@@ -131,7 +131,10 @@ export function resolveEventKeys(
   if (allowDottedIFallback && layoutKey === "i\u0307") keys.add("i");
   const letterCode = event.code?.match(/^Key([A-Z])$/)?.[1];
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
-  if (letterCode && !/^[a-z]$/.test(shortcutKey)) {
+  // A named key (an arrow from a layout's navigation layer, as Neo and Bone put on letter keys)
+  // is that key, not the letter printed on the keycap.
+  const typesCharacter = [...layoutKey].length === 1 || layoutKey === "dead";
+  if (letterCode && typesCharacter && !/^[a-z]$/.test(shortcutKey)) {
     keys.add(letterCode.toLowerCase());
   }
   keys.add(shortcutKey);

@@ -31,6 +31,19 @@ describe("resolveEventKeys", () => {
     expect(keys.has(",")).toBe(true);
     expect(keys.has("w")).toBe(true);
   });
+
+  it("keeps a navigation-layer arrow on a letter key as the arrow (Neo, Bone)", () => {
+    const keys = resolveEventKeys(
+      event("ArrowRight", { code: "KeyF", ctrlKey: true, shiftKey: true }),
+    );
+    expect(keys.has("arrowright")).toBe(true);
+    expect(keys.has("f")).toBe(false);
+  });
+
+  it("still adds the physical letter for a non-Latin letter", () => {
+    const keys = resolveEventKeys(event("а", { code: "KeyF", ctrlKey: true }));
+    expect(keys.has("f")).toBe(true);
+  });
 });
 
 describe("matchesKeybindingShortcutModifiers", () => {

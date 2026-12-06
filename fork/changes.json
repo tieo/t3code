@@ -5,6 +5,17 @@
       "summary": "Command palette lists threads above actions, empty and while searching",
       "terms": ["command palette recent threads", "palette threads first", "recent threads mod+e"],
       "upstream": ["https://github.com/pingdotgg/t3code/pull/26961"]
+    },
+    {
+      "id": "navigation-layer-arrows",
+      "summary": "A named key on a letter key (Neo/Bone navigation-layer arrows) no longer matches that letter's shortcuts",
+      "terms": [
+        "Neo layout shortcut",
+        "Bone layout",
+        "ArrowRight KeyF shortcut",
+        "keyboard layout layer arrows"
+      ],
+      "upstream": []
     }
   ]
 }
