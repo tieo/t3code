@@ -24,6 +24,16 @@
       "upstream": [
         "https://github.com/pingdotgg/t3code/issues/50201"
       ]
+    },
+    {
+      "id": "cli-thread-environment",
+      "summary": "t3 thread send/list/show --environment <linked env> over the peer link",
+      "terms": [
+        "t3 thread environment flag",
+        "cli linked environment",
+        "thread send remote environment"
+      ],
+      "upstream": []
     }
   ]
 }
