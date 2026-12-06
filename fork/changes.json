@@ -3,8 +3,14 @@
     {
       "id": "palette-threads-first",
       "summary": "Command palette lists threads above actions, empty and while searching",
-      "terms": ["command palette recent threads", "palette threads first", "recent threads mod+e"],
-      "upstream": ["https://github.com/pingdotgg/t3code/pull/26961"]
+      "terms": [
+        "command palette recent threads",
+        "palette threads first",
+        "recent threads mod+e"
+      ],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/pull/26961"
+      ]
     },
     {
       "id": "navigation-layer-arrows",
@@ -15,7 +21,9 @@
         "ArrowRight KeyF shortcut",
         "keyboard layout layer arrows"
       ],
-      "upstream": []
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/issues/50201"
+      ]
     }
   ]
 }
