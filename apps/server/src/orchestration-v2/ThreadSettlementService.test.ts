@@ -171,15 +171,16 @@ describe("isAutoSettlementCandidate", () => {
       snoozedUntil: at(60 * 60 * 1_000),
       snoozedAt: at(-60 * 60 * 1_000),
     });
-    expect(ThreadSettlementService.isSnoozed(snoozed, NOW_MS)).toBe(true);
+    expect(ThreadSettlementService.isSnoozed(snoozed, NOW_MS, false)).toBe(true);
     expect(
       ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, status: "failed", latestRunCompletedAt: at(-30 * 60 * 1_000) }),
         NOW_MS,
+        false,
       ),
     ).toBe(true);
     expect(
-      ThreadSettlementService.isSnoozed(shell({ ...snoozed, snoozedUntil: at(-1) }), NOW_MS),
+      ThreadSettlementService.isSnoozed(shell({ ...snoozed, snoozedUntil: at(-1) }), NOW_MS, false),
     ).toBe(false);
   });
 });
@@ -1896,24 +1897,28 @@ describe("isSnoozed", () => {
       ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, pendingRuntimeRequest: request }),
         NOW_MS,
+        false,
       ),
     ).toBe(true);
     expect(
       ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, pendingRuntimeRequest: { ...request, createdAt: at(-DAY_MS) } }),
         NOW_MS,
+        false,
       ),
     ).toBe(false);
     expect(
       ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, pendingRuntimeRequest: { ...request, kind: "command" } }),
         NOW_MS,
+        false,
       ),
     ).toBe(false);
     expect(
       ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, snoozedAt: null, pendingRuntimeRequest: request }),
         NOW_MS,
+        false,
       ),
     ).toBe(false);
   });
@@ -1928,6 +1933,7 @@ describe("isSnoozed", () => {
     "a guest message waiting for the owner": { pendingGuestMessageCount: 1 },
     "a failed run": { status: "failed" as const, latestRunCompletedAt: at(-DAY_MS) },
     "an agent message": { status: "completed" as const, latestRunCompletedAt: at(-DAY_MS) },
+    "a subagent or side chat asking": {},
   };
   it.each([
     [true, "a new question", true],
@@ -1935,22 +1941,25 @@ describe("isSnoozed", () => {
     [true, "a guest message waiting for the owner", true],
     [true, "a failed run", false],
     [true, "an agent message", false],
+    [true, "a subagent or side chat asking", true],
     [false, "a new question", false],
     [false, "an approval", false],
     [false, "a guest message waiting for the owner", false],
     [false, "a failed run", false],
     [false, "an agent message", false],
+    [false, "a subagent or side chat asking", false],
   ] as const)("with early wake %s, %s wakes the snooze early: %s", (wakeEarly, event, wakes) => {
     const thread = shell({
       ...snoozed,
       ...(wakeEarly ? {} : { snoozeWakesOnRequest: false }),
       ...events[event],
     });
-    expect(ThreadSettlementService.isSnoozed(thread, NOW_MS)).toBe(!wakes);
+    const childAsks = event === "a subagent or side chat asking";
+    expect(ThreadSettlementService.isSnoozed(thread, NOW_MS, childAsks)).toBe(!wakes);
     // The timer ends every snooze, whatever happened during it.
-    expect(ThreadSettlementService.isSnoozed({ ...thread, snoozedUntil: at(-1) }, NOW_MS)).toBe(
-      false,
-    );
+    expect(
+      ThreadSettlementService.isSnoozed({ ...thread, snoozedUntil: at(-1) }, NOW_MS, childAsks),
+    ).toBe(false);
   });
   it("keeps a run completed after snoozing parked until the timer or a merge", () => {
     const thread = shell({
@@ -1968,7 +1977,7 @@ describe("isSnoozed", () => {
       autoSettleAfterDays: 0,
       autoSettleOnMerge: true,
     };
-    expect(ThreadSettlementService.isSnoozed(thread, NOW_MS)).toBe(true);
+    expect(ThreadSettlementService.isSnoozed(thread, NOW_MS, false)).toBe(true);
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-DAY_MS));
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
