@@ -12,6 +12,7 @@ import {
   ProviderDriverKind,
   ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   WS_METHODS,
@@ -52,6 +53,7 @@ import {
   promoteQueuedRun,
   revertThreadCheckpoint,
   resumeThreadQueue,
+  respondToThreadUserInput,
   startThreadTurn,
   stopThreadSession,
 } from "./commands.ts";
@@ -572,6 +574,80 @@ describe("V2 environment commands", () => {
       expect(sendFiber.pollUnsafe()).toBeDefined();
       expect((yield* Fiber.join(sendFiber))._tag).toBe("EnvironmentRpcUnavailableError");
       expect(commands.map((command) => command.commandId)).toEqual(["command-unanswered"]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("fails an answer the host never confirms on a live socket", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      const silentClient = {
+        ...healthySession.client,
+        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+          Effect.sync(() => commands.push(command)).pipe(Effect.andThen(Effect.never)),
+      } as unknown as WsRpcProtocolClient;
+      yield* SubscriptionRef.set(
+        supervisor.session,
+        Option.some({ ...healthySession, client: silentClient }),
+      );
+
+      const answerFiber = yield* respondToThreadUserInput({
+        commandId: CommandId.make("command-unconfirmed-answer"),
+        threadId: v2ThreadId,
+        requestId: RuntimeRequestId.make("request-unconfirmed"),
+        answers: { q1: "yes" },
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.flip,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 minute");
+
+      expect(answerFiber.pollUnsafe()).toBeDefined();
+      expect((yield* Fiber.join(answerFiber))._tag).toBe("EnvironmentRpcUnavailableError");
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect("resends an answer lost with the socket under its same command id", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      const dyingClient: WsRpcProtocolClient = {
+        ...healthySession.client,
+        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+          Effect.gen(function* () {
+            commands.push(command);
+            yield* SubscriptionRef.set(supervisor.session, Option.some(healthySession));
+            return yield* new RpcClientError.RpcClientError({
+              reason: new RpcClientError.RpcClientDefect({
+                message: "socket closed",
+                cause: new Error("socket closed"),
+              }),
+            });
+          }),
+      } as unknown as WsRpcProtocolClient;
+      yield* SubscriptionRef.set(
+        supervisor.session,
+        Option.some({ ...healthySession, client: dyingClient }),
+      );
+
+      const exit = yield* respondToThreadUserInput({
+        commandId: CommandId.make("command-lost-answer"),
+        threadId: v2ThreadId,
+        requestId: RuntimeRequestId.make("request-lost"),
+        answers: { q1: "yes" },
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.exit,
+      );
+
+      expect(commands.map((command) => command.commandId)).toEqual([
+        "command-lost-answer",
+        "command-lost-answer",
+      ]);
+      expect(Exit.isSuccess(exit)).toBe(true);
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
