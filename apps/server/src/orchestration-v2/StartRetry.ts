@@ -10,8 +10,10 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import { isProviderStartFailure } from "@t3tools/provider-core/server/failure";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as DateTime from "effect/DateTime";
+import * as Predicate from "effect/Predicate";
 
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 
@@ -28,6 +30,19 @@ export function startRetryDelayMs(attempt: number): number {
   const index = Math.min(Math.max(1, Math.floor(attempt)), START_RETRY_MAX_ATTEMPTS) - 1;
   return START_RETRY_DELAYS_MS[index] ?? START_RETRY_DELAYS_MS[0];
 }
+
+const sessionOpenFailed = (error: unknown): boolean =>
+  Predicate.isTagged(error, "ProviderSessionOpenError") ||
+  Predicate.isTagged(error, "ProviderAdapterOpenSessionError") ||
+  (Predicate.hasProperty(error, "cause") && sessionOpenFailed(error.cause));
+
+/**
+ * Whether a failed start is worth these waits: the session never opened, or the provider process
+ * exited before reading the turn. A provider that answered and refused, such as a fork whose
+ * source session is gone, retries at once so the start reaches its fallback.
+ */
+export const startNeedsAWait = (error: unknown): boolean =>
+  sessionOpenFailed(error) || isProviderStartFailure(error);
 
 /** One row per run carries its start retries, so every attempt lands on the same line. */
 export const startRetryItemId = (runId: RunId): TurnItemId =>
