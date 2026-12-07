@@ -21,6 +21,9 @@ import {
   readHtmlRenderImageRequest,
   readHtmlRenderKeyDown,
   readHtmlRenderLinkRequest,
+  readHtmlRenderMockPin,
+  readHtmlRenderMockStates,
+  type HtmlRenderMockPinEvent,
 } from "@t3tools/shared/htmlRender";
 import {
   isMacPlatform,
@@ -318,6 +321,12 @@ export function HtmlRenderDocument(props: {
   readonly containScroll?: boolean | undefined;
   /** Reports fullscreen changes so virtualized rows can stay mounted. */
   readonly onFullscreenChange?: ((fullscreen: boolean) => void) | undefined;
+  /** The states a mock page can show, each time they or the shown one change. */
+  readonly onMockStates?:
+    | ((states: NonNullable<ReturnType<typeof readHtmlRenderMockStates>>) => void)
+    | undefined;
+  /** Pins the reader adds, notes or removes on the page. */
+  readonly onMockPin?: ((pin: HtmlRenderMockPinEvent) => void) | undefined;
 }) {
   const theme = useHtmlRenderTheme();
   const internalFrameRef = useRef<HTMLIFrameElement>(null);
@@ -424,7 +433,17 @@ export function HtmlRenderDocument(props: {
       props.onContentHeight?.(height);
       return;
     }
+    const mockStates = readHtmlRenderMockStates(event.data);
+    if (mockStates !== undefined) {
+      props.onMockStates?.(mockStates);
+      return;
+    }
     if (document.activeElement !== frame) return;
+    const pin = readHtmlRenderMockPin(event.data);
+    if (pin !== undefined) {
+      props.onMockPin?.(pin);
+      return;
+    }
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
     if (key?.key === "Escape") {

@@ -3,6 +3,20 @@ import { create } from "zustand";
 
 import type { ZenUndoAction } from "./ZenControls";
 
+/** A note the user pinned on a spot of a page, sent with the next thing sent for its item. */
+export interface ZenPin {
+  readonly page: string;
+  readonly pageTitle: string;
+  /** The page's state when pinned, when the page has states. */
+  readonly state: string | null;
+  readonly stateTitle: string | null;
+  readonly x: number;
+  readonly y: number;
+  /** The text of what was clicked, so the agent knows the spot without coordinates. */
+  readonly label: string;
+  readonly note: string;
+}
+
 export interface ZenUndo {
   readonly id: number;
   readonly action: ZenUndoAction;
@@ -21,6 +35,10 @@ interface ZenState {
   readonly parts: Readonly<Record<string, number>>;
   /** Text in the dock, by item key. */
   readonly dock: Readonly<Record<string, string>>;
+  /** Notes pinned on pages, by item key. */
+  readonly pins: Readonly<Record<string, ReadonlyArray<ZenPin>>>;
+  /** Clicking a page pins a note instead of using the page. */
+  readonly pinMode: boolean;
   readonly lastUndo: ZenUndo | null;
 }
 
@@ -31,11 +49,16 @@ export const useZenStore = create<ZenState>(() => ({
   drafts: {},
   parts: {},
   dock: {},
+  pins: {},
+  pinMode: false,
   lastUndo: null,
 }));
 
 export function setZenCurrent(key: string | null) {
-  useZenStore.setState({ currentKey: key });
+  // Pinning belongs to the pages of one item; the next item's pages start in use.
+  useZenStore.setState((state) =>
+    state.currentKey === key ? state : { currentKey: key, pinMode: false },
+  );
 }
 
 export function markZenHandled(key: string, handled: boolean) {
@@ -83,6 +106,30 @@ export function setZenPart(requestId: string, part: number) {
 
 export function setZenDock(key: string, text: string) {
   useZenStore.setState((state) => ({ dock: { ...state.dock, [key]: text } }));
+}
+
+export function setZenPins(key: string, pins: ReadonlyArray<ZenPin>) {
+  useZenStore.setState((state) => {
+    const next = { ...state.pins };
+    if (pins.length === 0) delete next[key];
+    else next[key] = pins;
+    return { pins: next };
+  });
+}
+
+export function setZenPinMode(pinMode: boolean) {
+  useZenStore.setState({ pinMode });
+}
+
+/** The pinned notes of an item as one message for its agent, or null when there are none. */
+export function zenPinsMessage(pins: ReadonlyArray<ZenPin>): string | null {
+  if (pins.length === 0) return null;
+  const lines = pins.map((pin, index) => {
+    const where = [pin.pageTitle, pin.stateTitle].filter(Boolean).join(", ");
+    const spot = pin.label ? ` at "${pin.label}"` : ` at ${pin.x}, ${pin.y}`;
+    return `${index + 1}. ${where}${spot}: ${pin.note.trim() || "(no note)"}`;
+  });
+  return ["Notes pinned on the pages:", ...lines].join("\n");
 }
 
 let undoId = 0;
