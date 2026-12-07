@@ -189,6 +189,7 @@ export function ZenItem(props: ZenItemProps) {
       ))}
       {userInput ? (
         <ZenQuestionItem
+          side={turn.pages.length > 0 && !phone}
           itemKey={item.key}
           threadRef={threadRef}
           userInput={userInput}
@@ -338,6 +339,7 @@ function useZenSnooze(threadRef: ScopedThreadRef, itemKey: string, now: string) 
 }
 
 function ZenQuestionItem({
+  side,
   itemKey,
   threadRef,
   userInput,
@@ -346,6 +348,7 @@ function ZenQuestionItem({
   answeredElsewhere,
   onAnswered,
 }: {
+  side: boolean;
   itemKey: string;
   threadRef: ScopedThreadRef;
   userInput: ThreadPendingUserInput;
@@ -388,6 +391,7 @@ function ZenQuestionItem({
 
   return (
     <ZenQuestions
+      side={side}
       questions={userInput.questions}
       drafts={drafts}
       answers={answeredElsewhere ? {} : undefined}
@@ -612,6 +616,7 @@ function ZenItemDock({
     textareaRef,
     onTextChange: (next) => setZenDock(item.key, next),
     disabled: !online,
+    offerSetup: true,
   });
 
   // The free answer belongs to the one question a message asks; several questions answer inline.
@@ -709,17 +714,17 @@ function ZenItemDock({
       placeholder={
         mode === "feedback"
           ? gt`Tell the agent what to do instead`
-          : mode === "reply"
-            ? gt`Reply to the thread`
-            : gt`Your answer`
+          : requestStaysOpen || mode === "answer"
+            ? gt`Your answer`
+            : gt`Reply to the thread`
       }
-      label={mode === "reply" ? gt`Reply to the thread` : gt`Your answer`}
+      label={requestStaysOpen || mode !== "reply" ? gt`Your answer` : gt`Reply to the thread`}
       submitLabel={
         mode === "feedback"
           ? gt`Decline and send this to the agent`
-          : mode === "reply"
-            ? gt`Send the reply`
-            : gt`Send your answer`
+          : requestStaysOpen || mode === "answer"
+            ? gt`Send your answer`
+            : gt`Send the reply`
       }
       lead={mode === "answer" && (freeQuestion?.options.length ?? 0) === 0}
       disabled={!online}
