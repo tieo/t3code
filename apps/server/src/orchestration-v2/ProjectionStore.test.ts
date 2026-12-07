@@ -8100,6 +8100,68 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         }
       }
 
+      // The question line comes from the request the shell names, even when an older pending
+      // request has a card and the newer one does not yet.
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-shell-question:card"),
+        type: "turn-item.updated",
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("item:projection-shell-question"),
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "running",
+          title: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          type: "user_input_request",
+          requestId,
+          questions: [{ id: "scope", header: "Scope", question: "Which scope?", options: [] }],
+        },
+      });
+      const newerRequestId = RuntimeRequestId.make("request:projection-shell-question:newer");
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-shell-question:newer"),
+        type: "runtime-request.updated",
+        threadId,
+        nodeId: rootNodeId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: newerRequestId,
+          nodeId: rootNodeId,
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: {
+            type: "live",
+            providerSessionId: ProviderSessionId.make("session:question"),
+          },
+          createdAt: DateTime.add(now, { seconds: 1 }),
+          resolvedAt: null,
+        },
+      });
+      const twoRequests = yield* projectionStore.getThreadProjection(threadId);
+      for (const questionShell of [
+        (yield* projectionStore.getShellSnapshot()).threads.find((row) => row.id === threadId)!,
+        ProjectionStore.threadShellFromProjection(twoRequests),
+      ]) {
+        assert.equal(questionShell.pendingRuntimeRequest?.id, newerRequestId);
+        assert.isUndefined(questionShell.pendingRuntimeRequest?.prompt);
+      }
+
       yield* projectionStore.apply({
         id: EventId.make("event:projection-shell-interruptible:waiting"),
         type: "run.updated",
