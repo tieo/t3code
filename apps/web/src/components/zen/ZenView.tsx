@@ -18,7 +18,7 @@ import { ZenQueueSheet, type ZenQueueGroup } from "./ZenQueueSheet";
 import { ZenTopBar, type ZenSegment } from "./ZenTopBar";
 import { useZenNow, useZenQueue, type ZenQueueState } from "./useZenQueue";
 import { resolveZenShown, zenThreadKey, type ZenShown } from "./zen.logic";
-import { clearZenUndo, pruneZenHandled, setZenCurrent, useZenStore } from "./zenStore";
+import { clearZenUndo, setZenCurrent, useZenStore } from "./zenStore";
 
 const UNDO_SHOWN_MS = 6_000;
 
@@ -51,8 +51,7 @@ export function ZenView() {
   const queue = useZenQueue();
   const phone = useMediaQuery("max-sm");
   const currentKey = useZenStore((state) => state.currentKey);
-  const handled = useZenStore((state) => state.handled);
-  const answering = useZenStore((state) => state.answering);
+  const leaving = useZenStore((state) => state.leaving);
   const lastUndo = useZenStore((state) => state.lastUndo);
   const threadUndo = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -75,19 +74,14 @@ export function ZenView() {
     liveKeys: queue.liveKeys,
     currentKey,
     shown,
-    handled,
-    answering,
+    handled: queue.handled,
+    leaving,
   });
   if (current !== null && !keptShown && (shown?.item !== current || shown.index !== index))
     setShown({ item: current, index });
   const next = items.length > 1 && current ? items[(index + 1) % items.length] : null;
   const mockState =
     mock.key === current?.key ? mock : { key: current?.key ?? null, full: false, index: 0 };
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets local marks once no listed item names them and the server had time to agree
-  useEffect(() => {
-    pruneZenHandled(queue.liveMarks, Date.now());
-  }, [queue.liveMarks]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an undo is offered for a few seconds, then the bar leaves
   useEffect(() => {
@@ -104,6 +98,15 @@ export function ZenView() {
     if (items.length === 0) return;
     const from = keptShown ? index - (direction === 1 ? 1 : 0) : index;
     go(items[(from + direction + items.length) % items.length]!.key);
+  };
+  // Leaves the item in view for the one after it; the item itself goes once the server agrees.
+  const advance = () => {
+    const following = keptShown
+      ? items[index]
+      : items.length > 1
+        ? items[(index + 1) % items.length]
+        : undefined;
+    setZenCurrent(following?.key ?? null);
   };
   const leave = () => void navigate({ href: getMainAppHref() });
   const openThread = (item: ZenQueueItem) =>
@@ -272,6 +275,7 @@ export function ZenView() {
           className="relative flex min-h-0 flex-1 motion-safe:animate-zen-enter"
         >
           <ZenItem
+            key={current.key}
             item={current}
             thread={thread}
             project={project}
@@ -282,7 +286,7 @@ export function ZenView() {
             mockIndex={mockState.index}
             onMockFullChange={(full) => setMock({ ...mockState, full })}
             onMockIndexChange={(mockIndex) => setMock({ ...mockState, index: mockIndex })}
-            onNext={() => setZenCurrent(null)}
+            onNext={advance}
             onOpenThread={() => openThread(current)}
             onOpenProject={() => {
               setListFocus(itemLabel(queue, current).groupKey);
