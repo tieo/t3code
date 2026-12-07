@@ -8,21 +8,39 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
+import type {
+  ThreadPendingApproval,
+  ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
 import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 
 import {
   addZenPin,
+  liveZenHandled,
   readLatestTurn,
   readOptionLabel,
+  resolveZenSections,
   resolveZenShown,
   visibleZenItems,
+  zenDockTarget,
   zenMarkOf,
   zenPinPlace,
   zenPinsMessage,
   zenRequestMark,
   ZEN_MAX_PINS,
 } from "./zen.logic";
-import { dropZenOutboxEntry, putZenOutboxEntry, readZenOutbox } from "./zenOutbox";
+import {
+  attemptZenOutboxEntry,
+  canTakeBackZenOutbox,
+  dropZenOutboxEntry,
+  isZenOutboxSentElsewhere,
+  putZenOutboxEntry,
+  queueZenOutboxEntry,
+  readZenOutbox,
+  takeBackZenOutboxEntry,
+  writeZenOutbox,
+  zenOutboxWaits,
+} from "./zenOutbox";
 
 describe("readOptionLabel", () => {
   it.each([
@@ -119,23 +137,21 @@ describe("resolveZenShown", () => {
   const asked = item("request:env:t:req-1");
   const later = item("request:env:t2:req-2");
 
-  it("keeps the item it showed when it leaves after an answer sent here", () => {
+  it("keeps the item it showed when it leaves without the user's doing", () => {
     const shown = { item: asked, index: 0 };
-    const view = (marks: { answering?: boolean; handled?: boolean }) =>
+    const view = (marks: { leaving?: boolean; handled?: boolean }) =>
       resolveZenShown({
         items: [later],
         liveKeys: new Set([later.key]),
         currentKey: asked.key,
         shown,
-        handled: marks.handled ? { [zenMarkOf(asked)]: 1 } : {},
-        answering: marks.answering ? { [zenMarkOf(asked)]: 1 } : {},
+        handled: new Set(marks.handled ? [zenMarkOf(asked)] : []),
+        leaving: marks.leaving ? { [asked.key]: true } : {},
       });
-    expect(view({ answering: true })).toMatchObject({ current: asked, answeredElsewhere: false });
     expect(view({})).toMatchObject({ current: asked, answeredElsewhere: true });
-    expect(view({ answering: true, handled: true })).toMatchObject({
-      current: later,
-      answeredElsewhere: false,
-    });
+    // Done, Keep, snooze or Remind here, or the last request answered here: Zen moves on.
+    expect(view({ leaving: true })).toMatchObject({ current: later, answeredElsewhere: false });
+    expect(view({ handled: true })).toMatchObject({ current: later, answeredElsewhere: false });
   });
 });
 
@@ -198,24 +214,98 @@ describe("zenPinsMessage", () => {
   });
 });
 
-describe("visibleZenItems", () => {
-  const environmentId = "env";
-  const asking = (requestId: string) =>
+describe("zen card sections", () => {
+  const approval = (requestId: string, createdAt: string) =>
     ({
-      key: "request:env:t",
-      kind: "approval",
       requestId,
-      thread: { environmentId, threadId: "t" },
-      since: "",
-      openItems: [],
-    }) as unknown as ZenItem;
+      createdAt,
+      requestKind: "command",
+      responseCapability: "live",
+      supportsFeedback: true,
+    }) as unknown as ThreadPendingApproval;
+  const question = (requestId: string, createdAt: string) =>
+    ({
+      requestId,
+      createdAt,
+      questions: [{ id: "q", question: "Which?", options: [], allowCustomAnswer: true }],
+      responseCapability: "live",
+      dismissible: false,
+    }) as unknown as ThreadPendingUserInput;
+  const q1 = question("Q1", "2026-12-08T10:00:00.000Z");
+  const q2 = question("Q2", "2026-12-08T10:01:00.000Z");
+  const a1 = approval("A1", "2026-12-08T10:02:00.000Z");
+  const none = () => false;
 
-  it("keeps a thread waiting on another request after one of its requests is answered", () => {
-    const marks = { [zenRequestMark(environmentId, "A1")]: true as const };
-    expect(visibleZenItems([asking("A2")], marks, null)).toHaveLength(1);
-    expect(visibleZenItems([asking("A1")], marks, null)).toHaveLength(0);
-    // The item in view stays until the user moves on.
-    expect(visibleZenItems([asking("A1")], marks, "request:env:t")).toHaveLength(1);
+  it("shows every pending request of the thread, oldest first", () => {
+    const sections = resolveZenSections({
+      pending: { approvals: [a1], userInputs: [q2, q1] },
+      previous: [],
+      handled: none,
+    });
+    expect(sections.map((section) => section.requestId)).toEqual(["Q1", "Q2", "A1"]);
+  });
+
+  it("takes only the answered request out, and marks one gone elsewhere on its own section", () => {
+    const previous = resolveZenSections({
+      pending: { approvals: [a1], userInputs: [q1, q2] },
+      previous: [],
+      handled: none,
+    });
+    const sections = resolveZenSections({
+      pending: { approvals: [], userInputs: [q2] },
+      previous,
+      handled: (requestId) => requestId === "Q1",
+    });
+    expect(sections.map((section) => [section.requestId, section.answeredElsewhere])).toEqual([
+      ["Q2", false],
+      ["A1", true],
+    ]);
+  });
+
+  it("keeps the dock on the request the user answers when another one arrives", () => {
+    const before = resolveZenSections({
+      pending: { approvals: [], userInputs: [q2] },
+      previous: [],
+      handled: none,
+    });
+    expect(zenDockTarget(before, null)).toBe("Q2");
+    const after = resolveZenSections({
+      pending: { approvals: [a1], userInputs: [q2, q1] },
+      previous: before,
+      handled: none,
+    });
+    expect(zenDockTarget(after, "Q2")).toBe("Q2");
+    // Once that request is answered the dock moves to the oldest one left.
+    expect(
+      zenDockTarget(
+        after.filter((section) => section.requestId !== "Q2"),
+        "Q2",
+      ),
+    ).toBe("Q1");
+  });
+
+  it("forgets a mark once its thread asks nothing any more", () => {
+    const marks = {
+      [zenRequestMark("env", "A1")]: "env:t",
+      [zenRequestMark("env", "B1")]: "env:u",
+    };
+    expect([...liveZenHandled(marks, new Set(["env:t"]))]).toEqual([zenRequestMark("env", "A1")]);
+  });
+
+  it("hides a card only while the request its thread shows was answered here", () => {
+    const card = (requestId: string) =>
+      ({
+        key: "request:env:t",
+        kind: "approval",
+        requestId,
+        thread: { environmentId: "env", threadId: "t" },
+        since: 0,
+        openItems: [],
+      }) as unknown as ZenItem;
+    const handled = new Set([zenRequestMark("env", "A1")]);
+    expect(visibleZenItems([card("A2")], handled, null)).toHaveLength(1);
+    expect(visibleZenItems([card("A1")], handled, null)).toHaveLength(0);
+    expect(visibleZenItems([card("A1")], handled, "request:env:t")).toHaveLength(1);
   });
 });
 
@@ -258,6 +348,76 @@ describe("zen outbox storage", () => {
     const first = readZenOutbox(null, legacy);
     expect(first["a"]?.commandId).toBeTruthy();
     expect(readZenOutbox(null, legacy)["a"]?.commandId).toBe(first["a"]?.commandId);
+  });
+
+  it("offers taking back only before the first send was tried", () => {
+    const queued = entry("answer:x", "cmd-1", "an answer");
+    const tried = attemptZenOutboxEntry(
+      { "answer:x": queued },
+      "answer:x",
+      "cmd-1",
+      "2026-12-08T10:00:00.000Z",
+      "window-1",
+    );
+    expect(canTakeBackZenOutbox(queued)).toBe(true);
+    expect(canTakeBackZenOutbox(tried["answer:x"]!)).toBe(false);
+    expect(takeBackZenOutboxEntry(tried, "answer:x", "cmd-1")).toBe(tried);
+    // An answer typed while the queued one is on its way never replaces it.
+    expect(queueZenOutboxEntry(tried, entry("answer:x", "cmd-2", "a new answer"))).toBe(tried);
+  });
+
+  it("leaves an entry to the window sending it until that send is given up", () => {
+    const tried = attemptZenOutboxEntry(
+      { "answer:x": entry("answer:x", "cmd-1", "an answer") },
+      "answer:x",
+      "cmd-1",
+      "2026-12-08T10:00:00.000Z",
+      "window-1",
+    )["answer:x"]!;
+    const at = Date.parse("2026-12-08T10:00:30.000Z");
+    expect(isZenOutboxSentElsewhere(tried, at, "window-1")).toBe(false);
+    expect(isZenOutboxSentElsewhere(tried, at, "window-2")).toBe(true);
+    expect(isZenOutboxSentElsewhere(tried, at + 3 * 60_000, "window-2")).toBe(false);
+  });
+
+  it("keeps an entry whose write failed and saves it with the next write that works", () => {
+    const stored = new Map<string, string>();
+    let full = true;
+    const store = {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        if (full) throw new Error("quota exceeded");
+        stored.set(key, value);
+      },
+      removeItem: (key: string) => void stored.delete(key),
+    };
+    const first = entry("answer:a", "cmd-a", "first");
+    const second = entry("message:b", "cmd-b", "second");
+    let write = writeZenOutbox(store, (entries) => putZenOutboxEntry(entries, first), {});
+    expect(write.failed).toBe(true);
+    write = writeZenOutbox(store, (entries) => putZenOutboxEntry(entries, second), write.unsaved);
+    expect(Object.keys(write.entries).toSorted()).toEqual(["answer:a", "message:b"]);
+    full = false;
+    write = writeZenOutbox(
+      store,
+      (entries) => dropZenOutboxEntry(entries, "message:b", "cmd-b"),
+      write.unsaved,
+    );
+    expect(write.failed).toBe(false);
+    expect(write.unsaved).toEqual({});
+    expect(Object.keys(readZenOutbox(stored.get("t3code:zen-outbox:v2") ?? null, null))).toEqual([
+      "answer:a",
+    ]);
+  });
+
+  it("holds notes queued with an answer until that answer is gone", () => {
+    const answer = entry("answer:x", "cmd-1", "an answer");
+    const notes = {
+      ...(entry("message:n", "cmd-n", "notes") as object),
+      after: "answer:x",
+    } as never;
+    expect(zenOutboxWaits({ "answer:x": answer, "message:n": notes }, notes)).toBe(true);
+    expect(zenOutboxWaits({ "message:n": notes }, notes)).toBe(false);
   });
 
   it("never loses another window's entry when an older copy writes", () => {

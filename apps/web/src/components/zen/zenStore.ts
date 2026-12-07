@@ -30,19 +30,21 @@ interface ZenState {
   /** The item in view; it stays in view while other items come and go. */
   readonly currentKey: string | null;
   /**
-   * Requests (and replies) answered or set aside here, by mark (zenMarkOf), with when: kept out of
-   * view until the server agrees.
+   * Requests answered here, by mark (zenRequestMark), with their thread's key: their sections leave
+   * at once, and a mark counts only while its thread still asks (liveZenHandled).
    */
-  readonly handled: Readonly<Record<string, number>>;
-  /** Requests whose answer was sent here, so their going is never taken for an answer elsewhere. */
-  readonly answering: Readonly<Record<string, number>>;
+  readonly handled: Readonly<Record<string, string>>;
+  /** Items the user closed here (Done, Keep, snooze, Remind), so their going is no answer elsewhere. */
+  readonly leaving: Readonly<Record<string, true>>;
   /** Answers in progress, by request id, so leaving an item and coming back keeps them. */
   readonly drafts: Readonly<Record<string, Record<string, PendingUserInputDraftAnswer>>>;
   /** Which question of a message the phone shows, by request id. */
   readonly parts: Readonly<Record<string, number>>;
-  /** Text in the dock, by item key. */
+  /** Text in the dock, by the request it answers (or the item, for a reply). */
   readonly dock: Readonly<Record<string, string>>;
-  /** Notes pinned on pages, by item key. */
+  /** The request the dock answers on each card, by thread key, once the user chose or typed. */
+  readonly dockTarget: Readonly<Record<string, string>>;
+  /** Notes pinned on pages, by the request they go with (or the item, for a reply). */
   readonly pins: Readonly<Record<string, ReadonlyArray<ZenPin>>>;
   /** Clicking a page pins a note instead of using the page. */
   readonly pinMode: boolean;
@@ -55,10 +57,11 @@ interface ZenState {
 export const useZenStore = create<ZenState>(() => ({
   currentKey: null,
   handled: {},
-  answering: {},
+  leaving: {},
   drafts: {},
   parts: {},
   dock: {},
+  dockTarget: {},
   pins: {},
   pinMode: false,
   focusPin: null,
@@ -66,53 +69,37 @@ export const useZenStore = create<ZenState>(() => ({
 }));
 
 export function setZenCurrent(key: string | null) {
-  // Pinning belongs to the pages of one item; the next item's pages start in use.
-  useZenStore.setState((state) =>
-    state.currentKey === key ? state : { currentKey: key, pinMode: false },
-  );
-}
-
-function setMark(marks: Readonly<Record<string, number>>, key: string, on: boolean) {
-  if (on === (marks[key] !== undefined)) return marks;
-  const next = { ...marks };
-  if (on) next[key] = Date.now();
-  else delete next[key];
-  return next;
-}
-
-export function markZenHandled(key: string, handled: boolean) {
+  // Pinning belongs to the pages of one item; the next item's pages start in use. An item opened
+  // again is no longer one the user is closing.
   useZenStore.setState((state) => {
-    const next = setMark(state.handled, key, handled);
-    return next === state.handled ? state : { handled: next };
+    if (state.currentKey === key) return state;
+    if (key === null || state.leaving[key] === undefined)
+      return { currentKey: key, pinMode: false };
+    const leaving = { ...state.leaving };
+    delete leaving[key];
+    return { currentKey: key, pinMode: false, leaving };
   });
 }
 
-export function setZenAnswering(key: string, answering: boolean) {
+/** Marks a request answered here, with its thread, or takes the mark back when the answer failed. */
+export function markZenHandled(mark: string, threadKey: string, handled: boolean) {
   useZenStore.setState((state) => {
-    const next = setMark(state.answering, key, answering);
-    return next === state.answering ? state : { answering: next };
+    if (handled === (state.handled[mark] !== undefined)) return state;
+    const next = { ...state.handled };
+    if (handled) next[mark] = threadKey;
+    else delete next[mark];
+    return { handled: next };
   });
 }
 
-// Long enough for the server to take an answer; a request still pending after it shows again.
-const MARK_KEPT_MS = 2 * 60_000;
-
-/** Forgets marks no item the server lists still names, once the server had time to agree. */
-export function pruneZenHandled(liveMarks: ReadonlySet<string>, now: number) {
-  const { handled, answering } = useZenStore.getState();
-  const keep = (marks: Readonly<Record<string, number>>) => {
-    const stale = Object.entries(marks).filter(
-      ([key, at]) => !liveMarks.has(key) && now - at > MARK_KEPT_MS,
-    );
-    if (stale.length === 0) return marks;
-    const next = { ...marks };
-    for (const [key] of stale) delete next[key];
-    return next;
-  };
-  const nextHandled = keep(handled);
-  const nextAnswering = keep(answering);
-  if (nextHandled !== handled || nextAnswering !== answering)
-    useZenStore.setState({ handled: nextHandled, answering: nextAnswering });
+export function setZenLeaving(key: string, leaving: boolean) {
+  useZenStore.setState((state) => {
+    if (leaving === (state.leaving[key] !== undefined)) return state;
+    const next = { ...state.leaving };
+    if (leaving) next[key] = true;
+    else delete next[key];
+    return { leaving: next };
+  });
 }
 
 export function setZenDraft(
@@ -139,7 +126,20 @@ export function setZenPart(requestId: string, part: number) {
 }
 
 export function setZenDock(key: string, text: string) {
-  useZenStore.setState((state) => ({ dock: { ...state.dock, [key]: text } }));
+  useZenStore.setState((state) => {
+    const dock = { ...state.dock };
+    if (text.length === 0) delete dock[key];
+    else dock[key] = text;
+    return { dock };
+  });
+}
+
+export function setZenDockTarget(threadKey: string, requestId: string) {
+  useZenStore.setState((state) =>
+    state.dockTarget[threadKey] === requestId
+      ? state
+      : { dockTarget: { ...state.dockTarget, [threadKey]: requestId } },
+  );
 }
 
 export function setZenPins(key: string, pins: ReadonlyArray<ZenPin>) {

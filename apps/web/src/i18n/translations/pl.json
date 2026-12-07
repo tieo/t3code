@@ -24974,5 +24974,7 @@
   "1a17a3b7ceee4110": ["Notatka ", ["number"]],
   "71db5885825c7c72": ["Usuń pinezkę ", ["number"]],
   "d6235c65f75e6536": "Wątek nie jest jeszcze wczytany.",
-  "de5dd95927ea9cdb": "Wyślij ponownie"
+  "de5dd95927ea9cdb": "Wyślij ponownie",
+  "17d816f9f12bebda": "To urządzenie nie mogło zapisać tego, co czeka na wysłanie",
+  "309df65050a67025": "Zostaje w tym oknie i stąd zostanie wysłane. Nie zamykaj okna."
 }

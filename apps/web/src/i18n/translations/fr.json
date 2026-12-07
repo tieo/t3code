@@ -23447,5 +23447,7 @@
   "1a17a3b7ceee4110": ["Note ", ["number"]],
   "71db5885825c7c72": ["Retirer l’épingle ", ["number"]],
   "d6235c65f75e6536": "Le fil n'est pas encore chargé.",
-  "de5dd95927ea9cdb": "Renvoyer"
+  "de5dd95927ea9cdb": "Renvoyer",
+  "17d816f9f12bebda": "Cet appareil n'a pas pu enregistrer ce qui attend d'être envoyé",
+  "309df65050a67025": "Il reste dans cette fenêtre et part d'ici. Garde la fenêtre ouverte."
 }

@@ -94,7 +94,8 @@ export function ZenApproval({
           {[approval.appName, approval.reason].filter(Boolean).join(" · ")}
         </p>
       ) : null}
-      {live ? (
+      {/* Decided elsewhere: its status takes the place of the choices. */}
+      {decided ? null : live ? (
         <div className="grid gap-2 sm:flex sm:flex-wrap sm:items-center">
           {options.map((option) => {
             const primary = option.decision === "accept";
