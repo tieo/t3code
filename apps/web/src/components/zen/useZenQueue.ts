@@ -17,6 +17,7 @@ import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environment
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import type { ZenConnection } from "./ZenTopBar";
+import { visibleZenItems, zenMarkOf } from "./zen.logic";
 import { useZenStore } from "./zenStore";
 
 const NO_OPEN_ITEMS: ReadonlyArray<ZenOpenItem> = [];
@@ -113,6 +114,8 @@ export interface ZenQueueState {
   readonly items: ReadonlyArray<ZenItem>;
   /** Every item the server lists, handled ones included, so a vanished item can be told apart. */
   readonly liveKeys: ReadonlySet<string>;
+  /** The marks those items name, so marks no item names any more can be forgotten. */
+  readonly liveMarks: ReadonlySet<string>;
   readonly threads: ReadonlyMap<string, EnvironmentThreadShell>;
   readonly projects: ReadonlyMap<string, EnvironmentProject>;
   readonly connection: ZenConnection;
@@ -137,9 +140,11 @@ export function useZenQueue(): ZenQueueState {
   );
   const now = useZenNow();
   const handled = useZenStore((state) => state.handled);
+  const currentKey = useZenStore((state) => state.currentKey);
   const queue = deriveZenQueue({ threads: shells, openItems: open.items, now });
-  const items = queue.filter((item) => handled[item.key] !== true);
+  const items = visibleZenItems(queue, handled, currentKey);
   const liveKeys = new Set(queue.map((item) => item.key));
+  const liveMarks = new Set(queue.map(zenMarkOf));
   const threads = new Map(shells.map((shell) => [`${shell.environmentId}:${shell.id}`, shell]));
   const projects = new Map(
     projectList.map((project) => [`${project.environmentId}:${project.id}`, project]),
@@ -155,6 +160,7 @@ export function useZenQueue(): ZenQueueState {
   return {
     items,
     liveKeys,
+    liveMarks,
     threads,
     projects,
     connection,
