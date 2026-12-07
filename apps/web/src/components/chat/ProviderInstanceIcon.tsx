@@ -1,13 +1,23 @@
 import { type CSSProperties, memo } from "react";
+import {
+  BotIcon,
+  BriefcaseIcon,
+  KeyRoundIcon,
+  type LucideIcon,
+  ServerIcon,
+  ShuffleIcon,
+  UserIcon,
+} from "lucide-react";
 
 import {
   normalizeProviderAccentColor,
+  normalizeProviderBadgeIcon,
   providerAccentForegroundColor,
   providerInstanceGlyphs,
   providerInstanceInitials,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind, type ProviderInstanceBadgeIcon } from "@t3tools/contracts";
 import {
   AnthropicIcon,
   AntigravityIcon,
@@ -19,6 +29,7 @@ import {
 } from "../Icons";
 
 import { cn } from "~/lib/utils";
+import { useSharedTooltip } from "../ui/shared-tooltip";
 import { providerClients } from "../settings/providerDriverMeta";
 import { ProviderPackageIcon } from "./ProviderPackageIcon";
 import {
@@ -36,6 +47,18 @@ const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
   [ProviderDriverKind.make("anthropic")]: AnthropicIcon,
   [ProviderDriverKind.make("openrouter")]: OpenRouterIcon,
   [ProviderDriverKind.make("ollama")]: OllamaIcon,
+};
+
+export const PROVIDER_INSTANCE_BADGE_ICON_COMPONENTS: Record<
+  ProviderInstanceBadgeIcon,
+  LucideIcon
+> = {
+  user: UserIcon,
+  briefcase: BriefcaseIcon,
+  shuffle: ShuffleIcon,
+  server: ServerIcon,
+  key: KeyRoundIcon,
+  bot: BotIcon,
 };
 
 const PROVIDER_TEXT_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
@@ -91,10 +114,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   driverKind: ProviderDriverKind;
   displayName: string;
   accentColor?: string | undefined;
+  badgeIcon?: string | undefined;
   acpRegistryAgentId?: string | undefined;
   acpRegistryIconUrl?: string | undefined;
   showBadge?: boolean;
   badgeContent?: "initials" | "none";
+  /** False where the surrounding control's own tooltip already names the instance. */
+  nameTooltip?: boolean;
   size?: "default" | "compact";
   className?: string;
   iconClassName?: string;
@@ -112,6 +138,8 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       } as CSSProperties)
     : undefined;
   const badgeContent = props.badgeContent ?? "initials";
+  const badgeIconName = normalizeProviderBadgeIcon(props.badgeIcon);
+  const BadgeIcon = badgeIconName ? PROVIDER_INSTANCE_BADGE_ICON_COMPONENTS[badgeIconName] : null;
   const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
   const isAcpRegistry = props.driverKind === "acpRegistry";
   // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
@@ -124,6 +152,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     agentId: props.acpRegistryAgentId,
     iconUrl: props.acpRegistryIconUrl,
   });
+  // A badge alone does not say which account it marks, so the icon names it.
+  const namesInstance = Boolean(props.showBadge) && !isCustomEndpoint;
+  const showsNameTooltip = namesInstance && props.nameTooltip !== false;
+  const nameTooltip = useSharedTooltip(
+    { render: () => props.displayName, contentKey: props.displayName },
+    showsNameTooltip,
+  );
 
   return (
     <span
@@ -133,6 +168,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
       )}
       style={accentStyle}
       data-provider-accent-color={accentColor}
+      {...(namesInstance
+        ? {
+            role: "img",
+            "aria-label": props.displayName,
+            ...(showsNameTooltip ? (nameTooltip ?? { title: props.displayName }) : {}),
+          }
+        : {})}
     >
       {isAcpRegistry ? (
         <AcpRegistryAgentIcon
@@ -193,7 +235,11 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           style={{ borderColor: indicatorBackground }}
           aria-hidden
         >
-          {badgeContent === "initials" ? providerInstanceInitials(props.displayName) : null}
+          {badgeContent === "none" ? null : BadgeIcon ? (
+            <BadgeIcon className="size-[1.2em] shrink-0" strokeWidth={2.5} data-badge-icon />
+          ) : (
+            providerInstanceInitials(props.displayName)
+          )}
         </span>
       ) : null}
     </span>
