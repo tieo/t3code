@@ -1,4 +1,4 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, OpenItemId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -12,7 +12,7 @@ export type ZenItemKind = "approval" | "question" | "reply" | "openItem";
 /** A request the user made that a thread still owes an answer on. */
 export interface ZenOpenItem {
   readonly environmentId: EnvironmentId;
-  readonly itemId: string;
+  readonly itemId: OpenItemId;
   readonly text: string;
   readonly askerThreadId: ThreadId;
   readonly blockedOnThreadId: ThreadId | null;

@@ -87,6 +87,7 @@ import {
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
+  WavesIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
@@ -2073,6 +2074,18 @@ function OpenCommandPaletteDialog(props: {
     shortcutCommand: "usage.open",
     run: async () => {
       await navigate({ to: "/usage" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:zen",
+    searchTerms: ["zen", "focus", "inbox", "waiting", "questions", "approvals", "answer"],
+    title: gt`Open Zen`,
+    icon: <WavesIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "zen.toggle",
+    run: async () => {
+      await navigate({ to: "/zen" });
     },
   });
 
