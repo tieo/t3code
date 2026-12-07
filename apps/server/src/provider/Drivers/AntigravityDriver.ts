@@ -62,6 +62,7 @@ import {
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
+  readAntigravityAccountEmail,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
@@ -1134,7 +1135,20 @@ export const AntigravityDriver: ProviderDriver<
       probeUsage: usage.probe,
       usageAccess,
       clearUsage: usage.clear,
-      readAccountEmail: usage.accountEmail,
+      // The usage probe names the account; a personal sign-in's profile names it before any probe.
+      readAccountEmail:
+        auth.authMethod === "oauth-personal"
+          ? usage.accountEmail.pipe(
+              Effect.flatMap((email) =>
+                email
+                  ? Effect.succeed(email)
+                  : readAntigravityAccountEmail(profileDirectory).pipe(
+                      Effect.provideService(FileSystem.FileSystem, fileSystem),
+                      Effect.provideService(Path.Path, path),
+                    ),
+              ),
+            )
+          : usage.accountEmail,
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>
