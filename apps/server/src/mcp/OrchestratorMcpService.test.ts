@@ -4158,7 +4158,20 @@ describe("OrchestratorMcpService thread list", () => {
         },
       ],
     },
+    ...["1", "2"].map((n) => ({
+      ...shell(`thread:c-snoozed-remote-slow-${n}`, "project:c", true),
+      pendingBackgroundTasks: [
+        {
+          taskId: `task-slow-${n}`,
+          kind: "subagent" as const,
+          description: "Run it on a machine that answers slowly",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      ],
+    })),
   ];
+  // Each remote task's machine takes this long to answer, as an unreachable one runs into its timeout.
+  let remoteDelay = Duration.zero;
   // A live subagent of a snoozed thread waits on an approval, so its parent is awake.
   const askingChild = {
     ...shell("thread:c-asking-child", "project:c", false),
@@ -4205,22 +4218,23 @@ describe("OrchestratorMcpService thread list", () => {
           },
           getThreadRecords: (threadId) =>
             Effect.succeed({
-              subagents:
-                threadId === "thread:c-snoozed-remote-asks"
-                  ? [
-                      {
-                        id: "task-remote",
-                        threadId,
-                        status: "running",
-                        remoteChild: {
-                          environmentId: "environment:remote",
-                          threadId: "thread:remote-task",
-                          label: "Build box",
-                          runId: "run:remote-task",
-                        },
+              subagents: threadId.startsWith("thread:c-snoozed-remote")
+                ? [
+                    {
+                      id: threadId.startsWith("thread:c-snoozed-remote-slow")
+                        ? `task-slow-${threadId.slice(-1)}`
+                        : "task-remote",
+                      threadId,
+                      status: "running",
+                      remoteChild: {
+                        environmentId: "environment:remote",
+                        threadId: "thread:remote-task",
+                        label: "Build box",
+                        runId: "run:remote-task",
                       },
-                    ]
-                  : [],
+                    },
+                  ]
+                : [],
             } as never),
           readShellSnapshot: (options) =>
             Effect.succeed(
@@ -4254,7 +4268,9 @@ describe("OrchestratorMcpService thread list", () => {
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({
           asksUser: (_parent, task) =>
-            Effect.succeed(task.id === "task-remote" ? "approval" : null),
+            task.id.startsWith("task-slow")
+              ? Effect.sleep(remoteDelay).pipe(Effect.as("approval" as const))
+              : Effect.succeed(task.id === "task-remote" ? "approval" : null),
         }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
       ),
@@ -4323,6 +4339,22 @@ describe("OrchestratorMcpService thread list", () => {
           ?.snoozed,
       );
     }).pipe(Effect.provide(service)),
+  );
+
+  it.effect(
+    "asks every snoozed family's remote tasks at once, so a slow machine costs its wait once",
+    () =>
+      Effect.gen(function* () {
+        remoteDelay = Duration.seconds(3);
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const listing = yield* mcp
+          .listThreads(client, { projectId: ProjectId.make("project:c") })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("3 seconds");
+        const done = listing.pollUnsafe();
+        remoteDelay = Duration.zero;
+        assert.isDefined(done);
+      }).pipe(Effect.provide(service)),
   );
 
   it.effect("counts a thread holding awaited background work as live in the status filter", () =>

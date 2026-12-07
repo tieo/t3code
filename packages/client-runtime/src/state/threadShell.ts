@@ -10,9 +10,9 @@ import type {
 } from "@t3tools/contracts";
 import { isListedThreadLineage, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import {
+  delegatedTaskRollUp,
   EMPTY_SUBAGENT_REQUESTS,
   pendingSubagentRequestsByThread,
-  rolledUpRequest,
   sideChatRequest,
   subagentRequest,
   type RolledUpRequest,
@@ -407,9 +407,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       const next = new Map(flags);
       for (const [environmentId, tasks] of tasksByDelegator) {
         const delegated = tasks.flatMap(({ runsIn, thread, parentThreadId }) => {
-          const own = rolledUpRequest(thread, subagentRequest(thread));
-          const nested = requestsOf(runsIn).get(thread.id);
-          const request = own === "approval" ? own : (nested ?? own);
+          const request = delegatedTaskRollUp(thread, requestsOf(runsIn).get(thread.id));
           return request === null ? [] : [{ parentThreadId, request }];
         });
         if (delegated.length === 0) continue;
