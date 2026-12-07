@@ -215,6 +215,7 @@ function DockDemo(props: {
   lead?: boolean;
   disabled?: boolean;
   pending?: boolean;
+  waiting?: boolean;
 }) {
   const [value, setValue] = useState(props.initial ?? "");
   return (
@@ -228,6 +229,7 @@ function DockDemo(props: {
       lead={props.lead ?? false}
       disabled={props.disabled ?? false}
       pending={props.pending ?? false}
+      waiting={props.waiting ?? false}
     />
   );
 }
@@ -251,7 +253,15 @@ function ApprovalDemo(props: {
   );
 }
 
-function TopBarDemo({ count, connection }: { count: number; connection: ZenConnection }) {
+function TopBarDemo({
+  count,
+  connection,
+  offlineSince = null,
+}: {
+  count: number;
+  connection: ZenConnection;
+  offlineSince?: string | null;
+}) {
   const list = segments(count, (index) =>
     index > count - 6 ? "read" : index === count - 6 ? "behind" : "ask",
   );
@@ -266,6 +276,7 @@ function TopBarDemo({ count, connection }: { count: number; connection: ZenConne
       segments={list}
       currentKey={current}
       connection={connection}
+      offlineSince={offlineSince}
       onSelect={setCurrent}
       onPrevious={() => step(-1)}
       onNext={() => step(1)}
@@ -280,6 +291,7 @@ const OPTION_STATES: ReadonlyArray<ZenOptionState> = [
   "idle",
   "picked",
   "sending",
+  "queued",
   "chosen",
   "muted",
 ];
@@ -298,8 +310,11 @@ export function ZenPlayground() {
         <Case title="Top bar: 44 items, connecting" wide>
           <TopBarDemo count={44} connection="connecting" />
         </Case>
-        <Case title="Top bar: offline" wide>
+        <Case title="Top bar: offline, since unknown" wide>
           <TopBarDemo count={8} connection="offline" />
+        </Case>
+        <Case title="Top bar: offline since it was seen to go" wide>
+          <TopBarDemo count={8} connection="offline" offlineSince="2026-12-07T22:41:00.000Z" />
         </Case>
 
         <Case title="Certainty: 35, 65, 80, 95 %, not given">
@@ -379,10 +394,11 @@ export function ZenPlayground() {
           <ApprovalDemo approval={approval({ responseCapability: "not_resumable" })} />
         </Case>
 
-        <Case title="Dock: idle, typed, offline, sending, the only way to answer">
+        <Case title="Dock: idle, typed, offline, answered elsewhere, sending, the only way to answer">
           <div className="flex flex-col gap-3">
             <DockDemo />
             <DockDemo initial="Run it on the build host" />
+            <DockDemo initial="Run it on the build host" waiting />
             <DockDemo initial="Run it on the build host" disabled />
             <DockDemo initial="Run it on the build host" pending />
             <DockDemo lead />
