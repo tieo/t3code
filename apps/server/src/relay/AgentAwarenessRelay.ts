@@ -362,7 +362,7 @@ export function resolveAgentAwarenessRelayPublishSnapshot(input: {
     state?.phase !== projectThreadAwarenessV2(awarenessInput)?.phase;
   return {
     projectId: input.thread.value.projectId,
-    state: snoozedCompletion(input.thread.value, state)
+    state: snoozedCompletion(input.thread.value, state, input.pendingSubagentRequest !== null)
       ? null
       : sanitizeRelayAgentActivityState(state),
     subagentWait: childDrivesWait ? input.pendingSubagentRequest : null,
@@ -374,13 +374,14 @@ export function resolveAgentAwarenessRelayPublishSnapshot(input: {
 function snoozedCompletion(
   thread: AgentAwarenessThread,
   state: { readonly phase: string } | null,
+  childAsks: boolean,
 ): boolean {
   if (state?.phase !== "completed" || thread.latestRunCompletedAt == null) return false;
   const completedAt = DateTime.toEpochMillis(thread.latestRunCompletedAt);
   if (thread.snoozedAt != null && completedAt < DateTime.toEpochMillis(thread.snoozedAt)) {
     return false;
   }
-  return isSnoozed(thread, completedAt);
+  return isSnoozed(thread, completedAt, childAsks);
 }
 
 function terminalWorkSinceStart(thread: AgentAwarenessThread, startedAt: number): boolean {
