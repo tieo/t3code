@@ -26,7 +26,7 @@ export function ZenQuestionTitle({
   threadRef?: ScopedThreadRef | undefined;
 }) {
   return (
-    <h2 className="flex gap-2.5 text-pretty text-xl leading-snug font-medium tracking-tight text-foreground sm:text-2xl lg:text-3xl [@media(max-height:700px)]:text-xl">
+    <h2 className="m-0 flex gap-2.5">
       {number !== null ? (
         <span className="mt-[0.3em] grid size-6 shrink-0 place-items-center rounded-full bg-muted text-xs font-medium text-muted-foreground tabular-nums">
           {number}
@@ -37,7 +37,8 @@ export function ZenQuestionTitle({
         cwd={undefined}
         threadRef={threadRef}
         lineBreaks
-        className="min-w-0 [&_p]:m-0"
+        // ChatMarkdown sets body text size; a question reads as the heading of its item.
+        className="min-w-0 text-xl leading-snug font-medium tracking-tight text-pretty text-foreground sm:text-2xl lg:text-3xl [@media(max-height:700px)]:text-xl [&_p]:m-0"
       />
     </h2>
   );
