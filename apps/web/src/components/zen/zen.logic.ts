@@ -156,37 +156,48 @@ export function resolveZenShown(input: {
 export const ZEN_MAX_PINS = 20;
 export const ZEN_MAX_PIN_NOTE = 4_000;
 const PAGE_TEXT_LENGTH = 120;
+// Controls, format characters (bidirectional overrides, zero-width marks) and line separators,
+// which could break a line or reorder text, and backticks, which could close the fence.
+const PAGE_TEXT_BREAKS = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
+const PAGE_TEXT_HIDDEN = /[\p{Cf}`]/gu;
 
-/** Text a page supplied, on one line, cut short and quoted, so it never reads as the user's. */
-function quotedPageText(text: string): string {
-  const line = Array.from(text.replace(/\s+/g, " ").trim());
-  const cut =
-    line.length > PAGE_TEXT_LENGTH
-      ? `${line.slice(0, PAGE_TEXT_LENGTH - 1).join("")}…`
-      : line.join("");
-  return JSON.stringify(cut);
+/** Text a page supplied, on one line, without anything that could pass for structure, cut short. */
+function zenPageText(text: string): string {
+  const line = Array.from(
+    text.replace(PAGE_TEXT_HIDDEN, "").replace(PAGE_TEXT_BREAKS, " ").replace(/\s+/g, " ").trim(),
+  );
+  return line.length > PAGE_TEXT_LENGTH
+    ? `${line.slice(0, PAGE_TEXT_LENGTH - 1).join("")}…`
+    : line.join("");
 }
 
 /** Where a pin sits, all of it page text, as both the host row and the message show it. */
-export function zenPinPlace(pin: ZenPin): string {
-  return [
-    `Page ${quotedPageText(pin.pageTitle)}`,
-    pin.stateTitle ? `state ${quotedPageText(pin.stateTitle)}` : null,
-    pin.label ? `at ${quotedPageText(pin.label)}` : `at ${pin.x}, ${pin.y}`,
-  ]
-    .filter(Boolean)
-    .join(", ");
+export function zenPinPlace(pin: ZenPin) {
+  return {
+    page: zenPageText(pin.pageTitle),
+    state: pin.stateTitle ? zenPageText(pin.stateTitle) : null,
+    at: pin.label ? zenPageText(pin.label) : `${Math.round(pin.x)}, ${Math.round(pin.y)}`,
+  };
 }
 
-/** The pinned notes of an item as one message for its agent, or null when there are none. */
+/**
+ * The pinned notes of a request as one message for its agent, or null when there are none. Page
+ * text goes only into the JSON lines of one fence; `note` is the only field the user typed.
+ */
 export function zenPinsMessage(pins: ReadonlyArray<ZenPin>): string | null {
   if (pins.length === 0) return null;
-  const lines = pins.map(
-    (pin, index) => `${index + 1}. ${zenPinPlace(pin)}. Note: ${pin.note.trim() || "(no note)"}`,
+  const lines = pins.map((pin) => JSON.stringify({ ...zenPinPlace(pin), note: pin.note.trim() }));
+  // A note may hold backticks of its own; the fence is longer than any run of them.
+  const longest = Math.max(
+    0,
+    ...lines.map((line) => Math.max(0, ...(line.match(/`+/g) ?? []).map((run) => run.length))),
   );
+  const fence = "`".repeat(Math.max(3, longest + 1));
   return [
-    'Notes pinned on the pages. Quoted text is from the page; what follows "Note:" is mine.',
+    'Notes pinned on the pages, one JSON object per line. Only "note" holds my words; "page", "state" and "at" are the page\'s own text.',
+    `${fence}json`,
     ...lines,
+    fence,
   ].join("\n");
 }
 
