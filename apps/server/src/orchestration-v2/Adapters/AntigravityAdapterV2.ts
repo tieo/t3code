@@ -31,6 +31,7 @@ import {
   type AntigravityAcpRuntimeInput,
   waitForAntigravityProfileMcpServers,
 } from "../../provider/acp/AntigravityAcpSupport.ts";
+import { ANTIGRAVITY_INSTRUCTION_SOURCES } from "@t3tools/provider-core/server/userInstructions";
 import {
   ANTIGRAVITY_SUBAGENT_BATCH_TITLE,
   antigravitySubagentLaunches,
@@ -189,7 +190,9 @@ export function makeAntigravityAcpAdapterFlavor(
             ...input,
             ...(profileMcpLogFile === undefined ? {} : { profileMcpLogFile }),
             clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
+            sessionSystemPromptAppend: [PULL_REQUEST_LINKING_INSTRUCTIONS, input.userInstructions]
+              .filter((part) => part !== undefined && part !== "")
+              .join("\n\n"),
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -298,6 +301,8 @@ export function makeAntigravityAcpAdapterFlavor(
     // Antigravity freezes its toolbox per turn, so optional T3 tools run through `tool_call`.
     deferMcpTools: "proxy",
     sessionCarriesPullRequestLinking: antigravityAppendsSystemPrompt,
+    sessionCarriesUserInstructions: antigravityAppendsSystemPrompt,
+    nativeInstructionSources: ANTIGRAVITY_INSTRUCTION_SOURCES,
     makeRuntime,
     buildAttachmentPrompt: ({ text, attachments, resolveAttachmentPath, promptCapabilities }) =>
       buildAntigravityPrompt({
