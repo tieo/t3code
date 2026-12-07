@@ -73,26 +73,34 @@ const openItem = (itemId: string, owner: string, createdAt: string): ZenOpenItem
 });
 
 describe("deriveZenQueue", () => {
-  it("names an item by its request or reply, so a mark on one never hides the next", () => {
+  it("keeps one key while a thread asks, so a new request never reads as the shown one going", () => {
     const keyOf = (patch: Partial<ZenQueueThread>) =>
-      deriveZenQueue({ threads: [thread("t", patch)], openItems: [], now: NOW })[0]?.key;
-    const first = keyOf(asking("2026-12-07T10:00:00.000Z"));
-    const second = keyOf(asking("2026-12-07T11:00:00.000Z"));
-    expect(first).toBeDefined();
-    expect(second).not.toBe(first);
-    const approval = (id: string) => ({
+      deriveZenQueue({ threads: [thread("t", patch)], openItems: [], now: NOW })[0];
+    const question = keyOf(asking("2026-12-07T10:00:00.000Z"));
+    const approvalToo = keyOf({
+      ...asking("2026-12-07T10:00:00.000Z"),
       hasPendingApprovals: true,
       source: {
         pendingRuntimeRequest: {
-          id: RuntimeRequestId.make(id),
+          id: RuntimeRequestId.make("approval-a"),
           kind: "command" as const,
-          createdAt: DateTime.makeUnsafe("2026-12-07T10:00:00.000Z"),
+          createdAt: DateTime.makeUnsafe("2026-12-07T11:00:00.000Z"),
         },
       },
     });
-    expect(keyOf(approval("approval-a"))).not.toBe(keyOf(approval("approval-b")));
-    expect(keyOf(replied("2026-12-07T10:00:00.000Z"))).not.toBe(
-      keyOf(replied("2026-12-07T11:00:00.000Z")),
+    expect(approvalToo?.key).toBe(question?.key);
+    expect(approvalToo?.requestId).toBe("approval-a");
+  });
+
+  it("names a reply by its completion and a request by the one the shell shows", () => {
+    const itemOf = (patch: Partial<ZenQueueThread>) =>
+      deriveZenQueue({ threads: [thread("t", patch)], openItems: [], now: NOW })[0];
+    const first = itemOf(asking("2026-12-07T10:00:00.000Z"));
+    const second = itemOf(asking("2026-12-07T11:00:00.000Z"));
+    expect(first?.requestId).toBeDefined();
+    expect(second?.requestId).not.toBe(first?.requestId);
+    expect(itemOf(replied("2026-12-07T10:00:00.000Z"))?.key).not.toBe(
+      itemOf(replied("2026-12-07T11:00:00.000Z"))?.key,
     );
   });
 
