@@ -108,6 +108,7 @@ import {
   OrchestrationV2ThreadTranscript,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
+import { ProvidersReadout, ProvidersReadoutQuery } from "./providerReadout.ts";
 import {
   PullRequestDiffInput,
   PullRequestDiffResult,
@@ -451,6 +452,10 @@ const EnvironmentSessionRevokeErrors = [
   EnvironmentInternalError,
 ] as const;
 const EnvironmentProjectSnapshotErrors = [
+  EnvironmentScopeRequiredError,
+  EnvironmentInternalError,
+] as const;
+const EnvironmentProvidersReadoutErrors = [
   EnvironmentScopeRequiredError,
   EnvironmentInternalError,
 ] as const;
@@ -895,6 +900,15 @@ class EnvironmentProjectsHttpApi extends HttpApiGroup.make("projects")
     }).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
+class EnvironmentProvidersHttpApi extends HttpApiGroup.make("providers").add(
+  HttpApiEndpoint.get("readout", "/api/providers", {
+    headers: OptionalBearerHeaders,
+    query: ProvidersReadoutQuery,
+    success: ProvidersReadout,
+    error: EnvironmentProvidersReadoutErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+) {}
+
 class EnvironmentPullRequestsHttpApi extends HttpApiGroup.make("pullRequests").add(
   HttpApiEndpoint.post("diff", "/api/pull-requests/diff", {
     headers: OptionalBearerHeaders,
@@ -1294,6 +1308,7 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentOrchestrationHttpApi)
   .add(EnvironmentPullRequestsHttpApi)
   .add(EnvironmentProjectsHttpApi)
+  .add(EnvironmentProvidersHttpApi)
   .add(EnvironmentVoiceHttpApi)
   .add(EnvironmentConnectHttpApi)
   .add(EnvironmentWebhooksHttpApi)
