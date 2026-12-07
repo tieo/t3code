@@ -19,6 +19,7 @@ import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { zenRequestMark } from "./zen.logic";
 import { queueZenOutbox, removeZenOutbox, useZenOutbox, type ZenOutboxEntry } from "./zenOutbox";
 import { markZenHandled, setZenAnswering } from "./zenStore";
 
@@ -35,8 +36,10 @@ export function ZenOutboxDelivery() {
   const attempts = useRef(new Map<string, number>());
 
   const deliver = async (entry: ZenOutboxEntry) => {
-    // Its item leaving the list is this answer landing, not an answer from elsewhere.
-    if (entry.kind === "answer") setZenAnswering(entry.itemKey, true);
+    const mark =
+      entry.kind === "answer" ? zenRequestMark(entry.environmentId, entry.requestId) : null;
+    // Its request going is this answer landing, not an answer from elsewhere.
+    if (mark !== null) setZenAnswering(mark, true);
     const result =
       entry.kind === "answer"
         ? await respond({
@@ -68,10 +71,10 @@ export function ZenOutboxDelivery() {
     if (result._tag !== "Failure") {
       attempts.current.delete(entry.id);
       removeZenOutbox(entry.id);
-      if (entry.kind === "answer") markZenHandled(entry.itemKey, true);
+      if (mark !== null) markZenHandled(mark, true);
       return;
     }
-    if (entry.kind === "answer") setZenAnswering(entry.itemKey, false);
+    if (mark !== null) setZenAnswering(mark, false);
     if (isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
     if (shouldRetryThreadOutboxDelivery(error)) {
