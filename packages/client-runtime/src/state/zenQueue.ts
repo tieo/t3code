@@ -1,0 +1,162 @@
+import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+
+import type { EnvironmentThreadShell } from "./models.ts";
+import { effectiveSnoozed } from "./threadSettled.ts";
+import { toSortableTimestamp } from "./threadSort.ts";
+import { hasUnseenCompletion } from "./threadStatus.ts";
+
+/** What an item asks of the user: answer a request, read a reply, or follow a request of theirs. */
+export type ZenItemKind = "approval" | "question" | "reply" | "openItem";
+
+/** A request the user made that a thread still owes an answer on. */
+export interface ZenOpenItem {
+  readonly environmentId: EnvironmentId;
+  readonly itemId: string;
+  readonly text: string;
+  readonly askerThreadId: ThreadId;
+  readonly blockedOnThreadId: ThreadId | null;
+  readonly createdAt: string;
+  readonly lastProgressAt: string | null;
+  readonly lastNote: string | null;
+}
+
+export interface ZenItem {
+  /** Stable across queue changes, so the item in view stays in view while others come and go. */
+  readonly key: string;
+  readonly kind: ZenItemKind;
+  readonly thread: ScopedThreadRef;
+  /** When the item started waiting, in epoch milliseconds. */
+  readonly since: number;
+  /** The user wrote in the thread after the question without answering it. */
+  readonly repliedWithoutAnswer: boolean;
+  /** The user's own requests this item is about, oldest first. */
+  readonly openItems: ReadonlyArray<ZenOpenItem>;
+}
+
+export type ZenQueueThread = Pick<
+  EnvironmentThreadShell,
+  | "environmentId"
+  | "id"
+  | "lineage"
+  | "archivedAt"
+  | "deletedAt"
+  | "settledOverride"
+  | "snoozedUntil"
+  | "snoozedAt"
+  | "hasPendingApprovals"
+  | "hasPendingUserInput"
+  | "pendingUserInputAt"
+  | "pendingSubagentRequest"
+  | "pendingGuestMessageCount"
+  | "latestUserAuthoredMessageAt"
+  | "latestUserMessageAt"
+  | "lastVisitedAt"
+  | "latestRun"
+  | "runtime"
+  | "updatedAt"
+> & {
+  readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
+};
+
+const threadKeyOf = (environmentId: string, threadId: string) => `${environmentId}:${threadId}`;
+
+function requestSince(thread: ZenQueueThread): number {
+  const request = thread.source?.pendingRuntimeRequest;
+  if (request != null) return DateTime.toEpochMillis(request.createdAt);
+  return (
+    toSortableTimestamp(thread.pendingUserInputAt ?? undefined) ??
+    toSortableTimestamp(thread.updatedAt) ??
+    0
+  );
+}
+
+function kindOf(thread: ZenQueueThread): ZenItemKind | null {
+  if (thread.hasPendingApprovals) return "approval";
+  if (thread.hasPendingUserInput) return "question";
+  // A subagent's finished turn is read by the thread that started it, not by the user.
+  if (thread.lineage.relationshipToParent === "subagent") return null;
+  if (thread.settledOverride === "settled") return null;
+  return hasUnseenCompletion(thread) ? "reply" : null;
+}
+
+function repliedWithoutAnswer(thread: ZenQueueThread): boolean {
+  if (!thread.hasPendingUserInput) return false;
+  const askedAt = toSortableTimestamp(thread.pendingUserInputAt ?? undefined);
+  const wroteAt = toSortableTimestamp(
+    thread.latestUserAuthoredMessageAt ?? thread.latestUserMessageAt ?? undefined,
+  );
+  return askedAt !== null && wroteAt !== null && wroteAt > askedAt;
+}
+
+const KIND_RANK: Record<ZenItemKind, number> = { approval: 0, question: 0, openItem: 1, reply: 2 };
+
+function rank(item: ZenItem): number {
+  // A question the user talked past waits behind everything else.
+  return item.repliedWithoutAnswer ? 3 : KIND_RANK[item.kind];
+}
+
+/**
+ * Everything that waits on the user, across every environment, in the order Zen shows it:
+ * approvals and questions oldest first, then the user's open requests, then replies to read,
+ * then questions the user replied to without answering.
+ */
+export function deriveZenQueue(input: {
+  readonly threads: ReadonlyArray<ZenQueueThread>;
+  readonly openItems: ReadonlyArray<ZenOpenItem>;
+  readonly now: string;
+}): ZenItem[] {
+  const items: ZenItem[] = [];
+  const byThread = new Map<string, number>();
+  const threads = new Map<string, ZenQueueThread>();
+  for (const thread of input.threads) {
+    threads.set(threadKeyOf(thread.environmentId, thread.id), thread);
+    if (thread.archivedAt != null || thread.deletedAt != null) continue;
+    if (effectiveSnoozed(thread, { now: input.now })) continue;
+    const kind = kindOf(thread);
+    if (kind === null) continue;
+    const key = threadKeyOf(thread.environmentId, thread.id);
+    byThread.set(key, items.length);
+    items.push({
+      key: `${kind === "reply" ? "reply" : "request"}:${key}`,
+      kind,
+      thread: { environmentId: thread.environmentId, threadId: thread.id },
+      since:
+        kind === "reply"
+          ? (toSortableTimestamp(thread.latestRun?.completedAt ?? undefined) ?? 0)
+          : requestSince(thread),
+      repliedWithoutAnswer: kind === "question" && repliedWithoutAnswer(thread),
+      openItems: [],
+    });
+  }
+  const openItems = [...input.openItems].sort(
+    (left, right) =>
+      (toSortableTimestamp(left.createdAt) ?? 0) - (toSortableTimestamp(right.createdAt) ?? 0),
+  );
+  for (const openItem of openItems) {
+    const ownerId = openItem.blockedOnThreadId ?? openItem.askerThreadId;
+    const key = threadKeyOf(openItem.environmentId, ownerId);
+    const owner = threads.get(key);
+    if (owner?.deletedAt != null) continue;
+    // A snoozed owner keeps its requests out of view with it.
+    if (owner !== undefined && effectiveSnoozed(owner, { now: input.now })) continue;
+    const index = byThread.get(key);
+    if (index !== undefined) {
+      const item = items[index]!;
+      items[index] = { ...item, openItems: [...item.openItems, openItem] };
+      continue;
+    }
+    items.push({
+      key: `open:${openItem.environmentId}:${openItem.itemId}`,
+      kind: "openItem",
+      thread: { environmentId: openItem.environmentId, threadId: ownerId },
+      since: toSortableTimestamp(openItem.createdAt) ?? 0,
+      repliedWithoutAnswer: false,
+      openItems: [openItem],
+    });
+  }
+  return items.sort(
+    (left, right) =>
+      rank(left) - rank(right) || left.since - right.since || left.key.localeCompare(right.key),
+  );
+}
