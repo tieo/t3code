@@ -67,8 +67,10 @@ import {
   setZenDock,
   setZenDraft,
   setZenPart,
+  setZenPins,
   setZenUndo,
   useZenStore,
+  zenPinsMessage,
 } from "./zenStore";
 
 const NO_DRAFTS: Record<string, PendingUserInputDraftAnswer> = {};
@@ -179,6 +181,7 @@ export function ZenItem(props: ZenItemProps) {
       {approvals.map((approval) => (
         <ZenApprovalItem
           key={approval.requestId}
+          thread={thread}
           itemKey={item.key}
           threadRef={threadRef}
           approval={approval}
@@ -189,6 +192,7 @@ export function ZenItem(props: ZenItemProps) {
       ))}
       {userInput ? (
         <ZenQuestionItem
+          thread={thread}
           side={turn.pages.length > 0 && !phone}
           itemKey={item.key}
           threadRef={threadRef}
@@ -233,6 +237,7 @@ export function ZenItem(props: ZenItemProps) {
           <ZenDockArea narrow>{dock}</ZenDockArea>
         </div>
         <ZenMockPane
+          itemKey={item.key}
           environmentId={threadRef.environmentId}
           threadRef={threadRef}
           pages={turn.pages}
@@ -253,6 +258,7 @@ export function ZenItem(props: ZenItemProps) {
           {turn.pages.length > 0 ? (
             <div className="relative mt-5 flex h-[62dvh] flex-col">
               <ZenMockPane
+                itemKey={item.key}
                 environmentId={threadRef.environmentId}
                 threadRef={threadRef}
                 pages={turn.pages}
@@ -304,6 +310,32 @@ function ZenRequestSkeleton() {
   );
 }
 
+/** Sends an item's pinned notes to its thread after its answer, then forgets them. */
+function useSendPinnedNotes(
+  itemKey: string,
+  threadRef: ScopedThreadRef,
+  thread: EnvironmentThreadShell | null,
+) {
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  return async () => {
+    const text = zenPinsMessage(useZenStore.getState().pins[itemKey] ?? []);
+    if (text === null || thread === null) return;
+    const result = await startTurn({
+      environmentId: threadRef.environmentId,
+      input: {
+        threadId: threadRef.threadId,
+        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+        dispatchMode: "auto",
+        createdAt: new Date().toISOString(),
+      },
+    });
+    if (!reportFailure(m(msg("Failed to send the pinned notes")), result, threadRef))
+      setZenPins(itemKey, []);
+  };
+}
+
 function useZenSnooze(threadRef: ScopedThreadRef, itemKey: string, now: string) {
   const { snoozeThread } = useThreadActions();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
@@ -339,6 +371,7 @@ function useZenSnooze(threadRef: ScopedThreadRef, itemKey: string, now: string) 
 }
 
 function ZenQuestionItem({
+  thread,
   side,
   itemKey,
   threadRef,
@@ -348,6 +381,7 @@ function ZenQuestionItem({
   answeredElsewhere,
   onAnswered,
 }: {
+  thread: EnvironmentThreadShell | null;
   side: boolean;
   itemKey: string;
   threadRef: ScopedThreadRef;
@@ -360,6 +394,7 @@ function ZenQuestionItem({
   const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
     reportFailure: false,
   });
+  const sendPinnedNotes = useSendPinnedNotes(itemKey, threadRef, thread);
   const stored = useZenStore((state) => state.drafts[userInput.requestId]) ?? NO_DRAFTS;
   const drafts = seedUserInputDraftAnswers(userInput.questions, stored);
   const part = useZenStore((state) => state.parts[userInput.requestId]) ?? 0;
@@ -387,6 +422,7 @@ function ZenQuestionItem({
     }
     clearZenDraft(userInput.requestId);
     setZenUndo("answered", null);
+    void sendPinnedNotes();
   };
 
   return (
@@ -429,6 +465,7 @@ function ZenQuestionItem({
 }
 
 function ZenApprovalItem({
+  thread,
   itemKey,
   threadRef,
   approval,
@@ -436,6 +473,7 @@ function ZenApprovalItem({
   decided,
   onAnswered,
 }: {
+  thread: EnvironmentThreadShell | null;
   itemKey: string;
   threadRef: ScopedThreadRef;
   approval: ThreadPendingApproval;
@@ -447,6 +485,7 @@ function ZenApprovalItem({
     reportFailure: false,
   });
   const [responding, setResponding] = useState<ProviderApprovalDecision | null>(null);
+  const sendPinnedNotes = useSendPinnedNotes(itemKey, threadRef, thread);
   return (
     <ZenApproval
       approval={approval}
@@ -470,6 +509,7 @@ function ZenApprovalItem({
           return;
         }
         setZenUndo("answered", null);
+        void sendPinnedNotes();
       }}
     />
   );
@@ -608,6 +648,7 @@ function ZenItemDock({
     reportFailure: false,
   });
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const sendPinnedNotes = useSendPinnedNotes(item.key, threadRef, thread);
   const speech = useTextFieldSpeech({
     environmentId: threadRef.environmentId,
     projectId: thread?.projectId ?? null,
@@ -642,8 +683,12 @@ function ZenItemDock({
   if (mode === null) return null;
 
   const submit = async () => {
-    const value = text.trim();
-    if (value.length === 0 || pending) return;
+    const typed = text.trim();
+    if (typed.length === 0 || pending) return;
+    // Pinned notes travel in the same message as a reply or feedback.
+    const notes =
+      mode === "answer" ? null : zenPinsMessage(useZenStore.getState().pins[item.key] ?? []);
+    const value = notes === null ? typed : `${typed}\n\n${notes}`;
     setPending(true);
     let failed = false;
     if (mode === "answer" && freeQuestion && userInput) {
@@ -699,6 +744,8 @@ function ZenItemDock({
     }
     setPending(false);
     if (failed) return;
+    if (notes !== null) setZenPins(item.key, []);
+    else if (mode === "answer") void sendPinnedNotes();
     setZenDock(item.key, "");
     if (!requestStaysOpen) markZenHandled(item.key, true);
     setZenUndo(mode === "reply" ? "replied" : "answered", null);

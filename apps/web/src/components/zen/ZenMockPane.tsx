@@ -1,17 +1,27 @@
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-import { htmlRenderFileName, type HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import {
+  htmlRenderFileName,
+  htmlRenderMockPinModeMessage,
+  htmlRenderMockPinsMessage,
+  htmlRenderMockShowStateMessage,
+  type HtmlRenderMockPinEvent,
+  type HtmlRenderMockState,
+  type HtmlRenderReference,
+} from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
 import {
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   HandIcon,
+  MapPinIcon,
   Maximize2Icon,
   Minimize2Icon,
   RotateCwIcon,
   ZoomInIcon,
   ZoomOutIcon,
 } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
@@ -19,8 +29,25 @@ import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
+import { setZenPinMode, setZenPins, useZenStore, type ZenPin } from "./zenStore";
+
+const NO_PINS: ReadonlyArray<ZenPin> = [];
+
+interface ZenPageStates {
+  readonly states: ReadonlyArray<HtmlRenderMockState>;
+  readonly current: string | null;
+}
 
 /** A page is laid out as on a desktop and scaled down to fit, never below a readable scale. */
 const LAYOUT_WIDTH = 1440;
@@ -47,6 +74,7 @@ function fitScale(width: number, height: number, phone: boolean) {
  * Zoom, the hand and full screen belong to the page; flipping goes through every page of the turn.
  */
 export function ZenMockPane({
+  itemKey,
   environmentId,
   threadRef,
   pages,
@@ -57,6 +85,8 @@ export function ZenMockPane({
   onIndexChange,
   onFullChange,
 }: {
+  /** The item the pages belong to; notes pinned on them go out with its answer. */
+  itemKey: string;
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef;
   pages: ReadonlyArray<HtmlRenderReference>;
@@ -105,6 +135,72 @@ export function ZenMockPane({
   const flip = (direction: 1 | -1) =>
     onIndexChange((index + direction + pages.length) % pages.length);
 
+  // States and pins reach the page through its bridge; a page published without it shows neither.
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
+  const post = (message: unknown) => frameRef.current?.contentWindow?.postMessage(message, "*");
+  const [statesByPage, setStatesByPage] = useState<Readonly<Record<string, ZenPageStates>>>({});
+  const pageStates = statesByPage[page.attachmentId];
+  const states = pageStates?.states ?? [];
+  const currentState = states.find((state) => state.id === pageStates?.current) ?? null;
+  const showState = (id: string) => post(htmlRenderMockShowStateMessage(id));
+  const stepState = (direction: 1 | -1) => {
+    if (states.length === 0) return;
+    const at = currentState ? states.indexOf(currentState) : -1;
+    showState(states[(at + direction + states.length) % states.length]!.id);
+  };
+  // Runs of one group in page order; a state a page lists twice shows once.
+  const stateGroups: Array<{ label: string; states: HtmlRenderMockState[] }> = [];
+  const listed = new Set<string>();
+  for (const state of states) {
+    if (listed.has(state.id)) continue;
+    listed.add(state.id);
+    const last = stateGroups.at(-1);
+    if (last && last.label === state.group) last.states.push(state);
+    else stateGroups.push({ label: state.group, states: [state] });
+  }
+
+  const pins = useZenStore((state) => state.pins[itemKey]) ?? NO_PINS;
+  const pinMode = useZenStore((state) => state.pinMode);
+  const onPage = (pin: ZenPin) =>
+    pin.page === page.attachmentId && pin.state === (currentState?.id ?? null);
+  const pagePins = pins.filter(onPage);
+  const focusNewPin = useRef(false);
+  const pinLabels = { note: gt`Note`, remove: gt`Remove pin` };
+  const onPin = (event: HtmlRenderMockPinEvent) => {
+    if (event.action === "add") {
+      focusNewPin.current = true;
+      setZenPins(itemKey, [
+        ...pins,
+        {
+          page: page.attachmentId,
+          pageTitle: page.title,
+          state: currentState?.id ?? null,
+          stateTitle: currentState ? `${currentState.id} ${currentState.title}` : null,
+          x: event.x,
+          y: event.y,
+          label: event.label,
+          note: "",
+        },
+      ]);
+      return;
+    }
+    const target = pagePins[event.index];
+    if (!target) return;
+    setZenPins(
+      itemKey,
+      event.action === "remove"
+        ? pins.filter((pin) => pin !== target)
+        : pins.map((pin) => (pin === target ? { ...pin, note: event.note } : pin)),
+    );
+  };
+  const syncPins = () => {
+    post(htmlRenderMockPinModeMessage(pinMode));
+    post(htmlRenderMockPinsMessage(pagePins, pinLabels, focusNewPin.current));
+    focusNewPin.current = false;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors pin mode and this page's pins into the sandboxed page, which draws them
+  useEffect(syncPins, [syncPins]);
+
   // The hand layer sits over the page, so dragging moves the view and two fingers zoom.
   const pointers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ distance: number; zoom: number } | null>(null);
@@ -125,9 +221,74 @@ export function ZenMockPane({
       }}
     >
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1">
-        <span className="min-w-0 flex-1 truncate px-1 text-sm text-muted-foreground">
-          {page.title}
-        </span>
+        {states.length > 1 ? (
+          <div
+            className="flex min-w-0 flex-1 items-center gap-0.5"
+            role="group"
+            aria-label={gt`States`}
+          >
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              data-zen-mock-action="state-previous"
+              aria-label={gt`Previous state`}
+              title={gt`Show the previous state ([)`}
+              onClick={() => stepState(-1)}
+            >
+              <ChevronLeftIcon />
+            </Button>
+            <Menu>
+              <MenuTrigger
+                render={
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="min-w-0 justify-start"
+                    title={gt`Show all ${{ count: states.length }} states of this page`}
+                  />
+                }
+              >
+                <span className="font-medium tabular-nums">{currentState?.id ?? ""}</span>
+                <span className="min-w-0 truncate text-muted-foreground">
+                  {currentState?.title ?? ""}
+                </span>
+                <ChevronDownIcon />
+              </MenuTrigger>
+              <MenuPopup align="start" className="max-h-[min(28rem,70vh)]">
+                <MenuRadioGroup
+                  value={currentState?.id ?? ""}
+                  onValueChange={(id) => showState(String(id))}
+                >
+                  {stateGroups.map((group) => (
+                    <MenuGroup key={group.states[0]!.id}>
+                      {group.label ? <MenuGroupLabel>{group.label}</MenuGroupLabel> : null}
+                      {group.states.map((state) => (
+                        <MenuRadioItem key={state.id} value={state.id} closeOnClick>
+                          <span className="font-medium tabular-nums">{state.id}</span>
+                          <span className="text-muted-foreground">{state.title}</span>
+                        </MenuRadioItem>
+                      ))}
+                    </MenuGroup>
+                  ))}
+                </MenuRadioGroup>
+              </MenuPopup>
+            </Menu>
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              data-zen-mock-action="state-next"
+              aria-label={gt`Next state`}
+              title={gt`Show the next state (])`}
+              onClick={() => stepState(1)}
+            >
+              <ChevronRightIcon />
+            </Button>
+          </div>
+        ) : (
+          <span className="min-w-0 flex-1 truncate px-1 text-sm text-muted-foreground">
+            {page.title}
+          </span>
+        )}
         {phone ? null : (
           <Button
             size="icon-sm"
@@ -177,6 +338,35 @@ export function ZenMockPane({
         <Button
           size="icon-sm"
           variant="ghost-muted"
+          className="relative"
+          data-zen-mock-action="pin"
+          aria-pressed={pinMode}
+          data-pressed={pinMode ? "" : undefined}
+          aria-label={
+            pinMode
+              ? pins.length > 0
+                ? gt`Stop pinning notes, ${{ count: pins.length }} pinned`
+                : gt`Stop pinning notes`
+              : pins.length > 0
+                ? gt`Pin notes on the page, ${{ count: pins.length }} pinned`
+                : gt`Pin notes on the page`
+          }
+          title={pinMode ? gt`Stop pinning notes (P)` : gt`Pin notes: click a spot on the page (P)`}
+          onClick={() => setZenPinMode(!pinMode)}
+        >
+          <MapPinIcon />
+          {pins.length > 0 ? (
+            <span
+              aria-hidden
+              className="absolute -top-1 -right-1 min-w-4 rounded-full bg-warning-surface px-1 text-center text-xs leading-4 font-medium text-warning-foreground tabular-nums ring-1 ring-warning/40"
+            >
+              {pins.length}
+            </span>
+          ) : null}
+        </Button>
+        <Button
+          size="icon-sm"
+          variant="ghost-muted"
           data-zen-mock-action="full"
           aria-label={full ? gt`Leave full screen` : gt`Full screen`}
           title={full ? gt`Leave full screen (Esc)` : gt`Full screen (F)`}
@@ -207,6 +397,12 @@ export function ZenMockPane({
               width={layoutWidth}
               height={layoutHeight}
               scale={scale}
+              frameRef={frameRef}
+              onLoaded={syncPins}
+              onMockStates={(next) =>
+                setStatesByPage((current) => ({ ...current, [page.attachmentId]: next }))
+              }
+              onMockPin={onPin}
               onEscape={() => onFullChange(false)}
             />
             {view.hand ? (
@@ -300,6 +496,9 @@ export function ZenMockPane({
             </Button>
           </div>
         ) : null}
+        {states.length > 1 ? (
+          <span className="min-w-0 truncate text-sm text-muted-foreground">{page.title}</span>
+        ) : null}
         {footer}
       </div>
     </div>
@@ -314,6 +513,10 @@ function ZenPageFrame({
   width,
   height,
   scale,
+  frameRef,
+  onLoaded,
+  onMockStates,
+  onMockPin,
   onEscape,
 }: {
   environmentId: EnvironmentId;
@@ -322,6 +525,10 @@ function ZenPageFrame({
   width: number;
   height: number;
   scale: number;
+  frameRef: RefObject<HTMLIFrameElement | null>;
+  onLoaded: () => void;
+  onMockStates: (states: ZenPageStates) => void;
+  onMockPin: (event: HtmlRenderMockPinEvent) => void;
   onEscape: () => void;
 }) {
   const gt = useGT();
@@ -339,7 +546,6 @@ function ZenPageFrame({
   const refresh = useAssetUrlRefresh(environmentId, resource);
   const [loaded, setLoaded] = useState(false);
   const failed = src === null && assetUrl._tag === "Failure";
-  const frameRef = useRef<HTMLIFrameElement | null>(null);
   return (
     <>
       {src !== null ? (
@@ -350,7 +556,10 @@ function ZenPageFrame({
             const frame = element?.querySelector("iframe") ?? null;
             frameRef.current = frame;
             if (!frame) return;
-            const onLoad = () => setLoaded(true);
+            const onLoad = () => {
+              setLoaded(true);
+              onLoaded();
+            };
             frame.addEventListener("load", onLoad);
             return () => frame.removeEventListener("load", onLoad);
           }}
@@ -364,6 +573,8 @@ function ZenPageFrame({
             // Passing an Escape handler loads the frame at once: lazy frames stay blank in a
             // pane that is never scrolled into view.
             onUnhandledEscape={onEscape}
+            onMockStates={onMockStates}
+            onMockPin={onMockPin}
           />
         </div>
       ) : null}
