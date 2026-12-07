@@ -22608,6 +22608,137 @@
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
   "f105ebba00bd4f07": "Could not start a review guide",
+  "8bb424e9f3a01fd4": "Zen",
+  "0e0bb4f7ea55661a": "Open Zen",
+  "e40230cf696cc222": "Zen: Toggle",
+  "e8df527f9bcfdf0c": "Answer sent",
+  "44bb3fd2005f9a8a": "Reply sent",
+  "f1840c2f6e1464c7": "Marked read",
+  "ba6edce4c1e7f6f5": "Pinned and marked read",
+  "0308bab3285da649": "Snoozed",
+  "a042a1253e2bb639": "Request closed",
+  "291ab3dc77c99cbf": "Snooze this thread",
+  "27307c57a949dd08": "Snooze this thread (S)",
+  "25b63d95e074027f": "Show it again later",
+  "951bd2332d20459b": "Back to the threads (Esc)",
+  "eef54f304dc4813e": ["Undo (", ["shortcut"], ")"],
+  "9c4cfb94ffd1d392": "Wake early for a question or approval",
+  "6bb0f97bf3aac8e3": "Remind me",
+  "8cf4e057d1f5d498": "Nothing waiting",
+  "2bb388522d3b08f2": "Leave Zen",
+  "f510356291976f4f": "Undo",
+  "e3ab2e2511c53475": "Sending",
+  "0b957a5cd1101378": "Failed to close the request",
+  "4e40117c879ff563": "Failed to reopen the request",
+  "d207f95ecf88dd92": "Failed to mark the thread read",
+  "35781cde0409b9bd": "Failed to mark the thread unread",
+  "69985f3257490105": "Failed to send the message",
+  "dfcd6af6b6f8c027": "Tell the agent what to do instead",
+  "4b5b8ae60d132fd4": "Reply to the thread",
+  "2809aeaf6482b9b8": "Your answer",
+  "e1f00dffecc2a194": "Decline and send this to the agent",
+  "6dda90170fa84765": "Send the reply",
+  "981ecf36a9288b99": "Send your answer",
+  "997b0aea3bceef9a": ["Show what waits in ", ["project"]],
+  "f188695fee2dba31": "Open the thread",
+  "79b3931f2d02f290": "Open the thread (O)",
+  "7213844b348186cf": "Reading progress",
+  "c1ee7e5ced35a7ee": "Open the whole message here",
+  "c6ff9189befd5728": "Go to the next item",
+  "6c1cd838bd669ddd": "Mark as read and go on (Enter)",
+  "3883ba7884e78f5f": "Pin the thread and mark it read",
+  "e9d74fc1a11528a6": [
+    "of ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " characters"
+  ],
+  "94bb7e9a0113d090": "Read all",
+  "362b6aa7e7861fa0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " characters · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " min"
+  ],
+  "8c50d2eb412ea084": [
+    "You asked · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7c7f156f4c5f725a": "No progress reported yet",
+  "d5062f767f4b19cb": "Answered elsewhere",
+  "f81370897dcc6703": "Keep",
+  "c93ec061f3bf055b": "Zoom out (−)",
+  "2ed151ed01cf5c92": "Zoomed to fit",
+  "7ed5a367af861b7f": "Zoom to fit (0)",
+  "32f5268f2cbc8111": "Zoom in (+)",
+  "1f06daf4d681c77e": "Back to using the page",
+  "ca9cca6e8ba2aabf": "Drag to move the page",
+  "354324ab4b46a23a": "Back to using the page (H)",
+  "437367d4490a3bb6": "Drag to move the page (H)",
+  "307be76e598e5224": "Leave full screen",
+  "6c2d7560f06ab8b3": "Full screen",
+  "95b3f299275a65f0": "Leave full screen (Esc)",
+  "da417464b866a661": "Full screen (F)",
+  "551c7a2e98124f2a": "Pages",
+  "be0925c22928969c": "Show the previous page (←)",
+  "70f464539885b1f3": ["Show page ", ["number"], ": ", ["title"]],
+  "40f3fde14a8ef39d": ["Page ", ["number"], ": ", ["title"]],
+  "c1354570059cbb5c": "Show the next page (→)",
+  "ed5104f6c4530273": "Load the page again",
+  "1607b740958cffcb": "Recommended by the agent; it gave no certainty",
+  "c030f993b1aa215a": ["Recommended by the agent, ", ["certainty"], " % sure"],
+  "54533b78caa7c068": ["Answer to question ", ["number"]],
+  "7eb32a000c9db3a6": "Send all answers",
+  "745122de72bd2b7f": "Send the answers to the thread",
+  "4465ac04cd033a11": [
+    "Send ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " answer"],
+        "other": [["count"], " answers"]
+      }
+    ]
+  ],
+  "3c1b66a2c683daa3": "Send",
+  "0ef5f08743365669": [["answered"], " of ", ["total"], " answered"],
+  "6115e8a577211c08": ["Show question ", ["number"]],
+  "1c0ff364403af9e4": ["Question ", ["number"]],
+  "ee2e4562ff3c6874": "Waiting",
+  "6d1a31e428314435": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " in ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " projects"
+  ],
+  "f8de8a4d83ba3292": "Waiting items",
+  "5ad17e619ed4e704": ["Go to ", ["item"]],
+  "b22f1f463fc275b0": "Leave Zen",
+  "dd875531932531d4": "Leave Zen (Esc)",
+  "f85e96ecc7665a61": "Previous item",
+  "1bc21c4e81de4496": "Previous item (←)",
+  "49c03292943f1a4c": "Next item",
+  "d9589a26890ead2d": "Next item (→)",
+  "f08aa67ab199dc6a": ["Show all ", ["count"], " waiting"],
+  "d1e509892f907eea": "Show connected machines",
   "60b223a4ed49fb07": "This machine's key changed. Refresh and compare the code again.",
   "93cd1976850fed52": ["Relay rejected the machine request (", ["reason"], ")."],
   "2bd26446508bc312": "This machine request no longer exists.",
