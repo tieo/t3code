@@ -4147,6 +4147,17 @@ describe("OrchestratorMcpService thread list", () => {
       ],
     },
     shell("thread:c-snoozed-child-asks", "project:c", true),
+    {
+      ...shell("thread:c-snoozed-remote-asks", "project:c", true),
+      pendingBackgroundTasks: [
+        {
+          taskId: "task-remote",
+          kind: "subagent" as const,
+          description: "Run it on the other machine",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      ],
+    },
   ];
   // A live subagent of a snoozed thread waits on an approval, so its parent is awake.
   const askingChild = {
@@ -4192,6 +4203,25 @@ describe("OrchestratorMcpService thread list", () => {
               threads: shells.filter((thread) => threadIds.includes(thread.id)),
             } as never);
           },
+          getThreadRecords: (threadId) =>
+            Effect.succeed({
+              subagents:
+                threadId === "thread:c-snoozed-remote-asks"
+                  ? [
+                      {
+                        id: "task-remote",
+                        threadId,
+                        status: "running",
+                        remoteChild: {
+                          environmentId: "environment:remote",
+                          threadId: "thread:remote-task",
+                          label: "Build box",
+                          runId: "run:remote-task",
+                        },
+                      },
+                    ]
+                  : [],
+            } as never),
           readShellSnapshot: (options) =>
             Effect.succeed(
               Effect.succeed({
@@ -4222,7 +4252,10 @@ describe("OrchestratorMcpService thread list", () => {
               : Effect.succeedNone,
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({
+          asksUser: (_parent, task) =>
+            Effect.succeed(task.id === "task-remote" ? "approval" : null),
+        }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
       ),
     ),
@@ -4283,6 +4316,11 @@ describe("OrchestratorMcpService thread list", () => {
       const listed = yield* mcp.listThreads(client, { projectId: ProjectId.make("project:c") });
       assert.isFalse(
         listed.threads.find((thread) => thread.threadId === "thread:c-snoozed-child-asks")?.snoozed,
+      );
+      // A task delegated to a linked environment that waits on an approval there wakes it too.
+      assert.isFalse(
+        listed.threads.find((thread) => thread.threadId === "thread:c-snoozed-remote-asks")
+          ?.snoozed,
       );
     }).pipe(Effect.provide(service)),
   );

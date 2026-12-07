@@ -1479,6 +1479,7 @@ const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
 
   // A subagent or side chat asking wakes its parent's snooze, as in the client's lists, so only
   // the families of snoozed threads are read.
@@ -1497,11 +1498,50 @@ const make = Effect.gen(function* () {
     );
     for (const root of roots) {
       const family = yield* Effect.flatten(threadManagement.readShellSnapshot({ familyOf: root }));
-      for (const id of pendingSubagentRequestsByThread(family.threads).keys()) asking.add(id);
+      // Tasks delegated to linked environments have no thread here; ask each machine what its
+      // task waits on, as the clients count those tasks too.
+      const delegated = yield* Effect.forEach(
+        family.threads,
+        (thread) => {
+          const remoteTaskIds = (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
+            task.kind === "subagent" && task.childThreadId == null
+              ? [NodeId.make(task.taskId)]
+              : [],
+          );
+          if (remoteTaskIds.length === 0) return Effect.succeed([]);
+          return threadManagement
+            .getThreadRecords(thread.id, ["subagents"], { subagentIds: remoteTaskIds })
+            .pipe(
+              Effect.flatMap(({ subagents }) =>
+                Effect.forEach(
+                  subagents.filter((task) => task.remoteChild !== undefined),
+                  (task) =>
+                    remoteDelegation
+                      .asksUser(
+                        {
+                          threadId: thread.id,
+                          providerInstanceId: thread.modelSelection.instanceId,
+                        },
+                        task,
+                      )
+                      .pipe(
+                        Effect.map((request) =>
+                          request === null ? [] : [{ parentThreadId: thread.id, request }],
+                        ),
+                      ),
+                  { concurrency: 4 },
+                ),
+              ),
+              Effect.map((requests) => requests.flat()),
+            );
+        },
+        { concurrency: 4 },
+      );
+      for (const id of pendingSubagentRequestsByThread(family.threads, delegated.flat()).keys())
+        asking.add(id);
     }
     return asking;
   });
-  const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(

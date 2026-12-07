@@ -9,6 +9,17 @@ export type PendingSubagentRequest = "approval" | "user_input";
 
 export const EMPTY_SUBAGENT_REQUESTS: ReadonlyMap<ThreadId, never> = new Map<ThreadId, never>();
 
+/** What deciding whether a thread asks its parent reads from it. */
+export type AskingThread = Pick<
+  OrchestrationV2ThreadShell,
+  | "activityRunStatus"
+  | "creationSource"
+  | "delegatedFrom"
+  | "lineage"
+  | "pendingRuntimeRequest"
+  | "status"
+>;
+
 // An async question outlives the subagent's run, but once that run ends the
 // parent is no longer waiting on the answer, so it stops counting as input.
 // The activity run stays set when a follow-up is queued behind a blocked run;
@@ -22,7 +33,7 @@ const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunSta
       thread.status === "waiting";
 
 /** Provider-native subagents ask on their parent, so they are skipped. */
-export function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null {
+export function subagentRequest(thread: AskingThread): PendingSubagentRequest | null {
   const kind = thread.pendingRuntimeRequest?.kind;
   if (
     kind === undefined ||
@@ -40,7 +51,7 @@ export function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSuba
 export type RolledUpRequest = PendingSubagentRequest | "user_only_input";
 
 export const rolledUpRequest = (
-  thread: OrchestrationV2ThreadShell,
+  thread: Pick<OrchestrationV2ThreadShell, "pendingRuntimeRequest">,
   request: PendingSubagentRequest | null,
 ): RolledUpRequest | null =>
   request === "user_input" && thread.pendingRuntimeRequest?.userOnly === true
@@ -48,7 +59,9 @@ export const rolledUpRequest = (
     : request;
 
 /** A side chat asks its user directly, so questions roll up to the parent as well as approvals. */
-export function sideChatRequest(thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null {
+export function sideChatRequest(
+  thread: Pick<OrchestrationV2ThreadShell, "lineage" | "pendingRuntimeRequest">,
+): PendingSubagentRequest | null {
   const kind = thread.pendingRuntimeRequest?.kind;
   if (kind === undefined || kind === "auth_refresh" || thread.lineage.sideChat !== true) {
     return null;
