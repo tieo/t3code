@@ -629,6 +629,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** False when a question or approval leaves this snooze in place; absent means it wakes the thread. */
+  snoozeWakesOnRequest: Schema.optional(Schema.Boolean),
   lastSnoozeWakeAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
   guestShare: Schema.optional(Schema.NullOr(ThreadGuestShare)),
@@ -2741,6 +2743,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   unsettledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedUntil: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   snoozedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** False when a question or approval leaves this snooze in place; absent means it wakes the thread. */
+  snoozeWakesOnRequest: Schema.optional(Schema.Boolean),
   limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecovery)),
   pinnedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
@@ -2833,6 +2837,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   unsettledAt: OrchestrationV2ThreadShell.fields.unsettledAt,
   snoozedUntil: OrchestrationV2ThreadShell.fields.snoozedUntil,
   snoozedAt: OrchestrationV2ThreadShell.fields.snoozedAt,
+  snoozeWakesOnRequest: OrchestrationV2ThreadShell.fields.snoozeWakesOnRequest,
   limitRecovery: OrchestrationV2ThreadShell.fields.limitRecovery,
   pinnedAt: OrchestrationV2ThreadShell.fields.pinnedAt,
   autoSettleDisabledAt: OrchestrationV2ThreadShell.fields.autoSettleDisabledAt,
