@@ -23034,6 +23034,8 @@
   "9b2273a9a2920122": "An answer given offline could not be sent",
   "3372d09908f4443c": "A message written offline could not be sent",
   "651de4a1f6ea7060": ["since ", ["time"]],
+  "17d816f9f12bebda": "This device could not store what waits to be sent",
+  "309df65050a67025": "It stays in this window and goes out from here. Keep the window open.",
   "a804c7a7b6a0ddd5": "Final answers only",
   "20c621ed2ec3ba9a": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.",
   "51f059f59ea584f9": "hide tool calls commands edits searches work log activity quiet chat final answers only",
