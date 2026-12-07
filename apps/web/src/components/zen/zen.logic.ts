@@ -94,6 +94,33 @@ export interface ZenShown {
   readonly index: number;
 }
 
+/** A request answered or set aside here, by its id, so another request of its thread stays. */
+export const zenRequestMark = (environmentId: string, requestId: string) =>
+  `request:${environmentId}:${requestId}`;
+
+/**
+ * What a mark names for an item: the request its thread shows; a request the server does not name
+ * (from an older server) by when it started; anything else by the item itself.
+ */
+export const zenMarkOf = (item: ZenItem) =>
+  item.requestId !== null
+    ? zenRequestMark(item.thread.environmentId, item.requestId)
+    : item.kind === "question" || item.kind === "approval"
+      ? `${item.key}:${item.since}`
+      : item.key;
+
+/**
+ * Items still waiting here: one whose shown request (or reply) was handled here leaves, while the
+ * item in view stays until the user moves on, so its other requests can still be answered.
+ */
+export function visibleZenItems(
+  items: ReadonlyArray<ZenItem>,
+  handled: Readonly<Record<string, unknown>>,
+  currentKey: string | null,
+): ReadonlyArray<ZenItem> {
+  return items.filter((item) => item.key === currentKey || handled[zenMarkOf(item)] === undefined);
+}
+
 /**
  * The item in view. One that left the server's list while shown stays a moment: it was answered
  * elsewhere unless its answer went out from here, and it goes once it is marked handled.
@@ -103,8 +130,8 @@ export function resolveZenShown(input: {
   readonly liveKeys: ReadonlySet<string>;
   readonly currentKey: string | null;
   readonly shown: ZenShown | null;
-  readonly handled: Readonly<Record<string, true>>;
-  readonly answering: Readonly<Record<string, true>>;
+  readonly handled: Readonly<Record<string, unknown>>;
+  readonly answering: Readonly<Record<string, unknown>>;
 }) {
   const { items, shown, currentKey } = input;
   const liveIndex = currentKey === null ? -1 : items.findIndex((item) => item.key === currentKey);
@@ -113,7 +140,7 @@ export function resolveZenShown(input: {
     shown !== null &&
     shown.item.key === currentKey &&
     !input.liveKeys.has(shown.item.key) &&
-    input.handled[shown.item.key] !== true
+    input.handled[zenMarkOf(shown.item)] === undefined
       ? shown.item
       : null;
   const index =
@@ -122,13 +149,12 @@ export function resolveZenShown(input: {
     current: kept ?? items[index] ?? null,
     index,
     keptShown: kept !== null,
-    answeredElsewhere: kept !== null && input.answering[kept.key] !== true,
+    answeredElsewhere: kept !== null && input.answering[zenMarkOf(kept)] === undefined,
   };
 }
 
 export const ZEN_MAX_PINS = 20;
 export const ZEN_MAX_PIN_NOTE = 4_000;
-
 /**
  * A page's own script can post a click, so only a click the reader made while pinning is on
  * adds a pin. Its note is typed on the host, never taken from the page.
