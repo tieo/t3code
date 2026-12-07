@@ -117,12 +117,10 @@ export function ZenWords({
       text={open || fold === text.length ? text : text.slice(0, fold)}
       cwd={undefined}
       threadRef={threadRef}
-      className="text-pretty"
+      className="text-base leading-relaxed text-pretty text-muted-foreground [@media(max-height:700px)]:text-sm [&_strong]:font-medium [&_strong]:text-foreground"
     />
   );
-  const prose =
-    "text-base leading-relaxed text-muted-foreground lg:text-base [@media(max-height:700px)]:text-sm [&_strong]:font-medium [&_strong]:text-foreground";
-  if (fold === text.length) return <div className={cn(prose, className)}>{words}</div>;
+  if (fold === text.length) return <div className={className}>{words}</div>;
   const characters = text.length.toLocaleString();
   const minutes = Math.max(1, Math.round(text.split(/\s+/).length / 230));
   return (
@@ -130,7 +128,6 @@ export function ZenWords({
       {open ? (
         <div
           className={cn(
-            prose,
             "max-h-[min(440px,55vh)] overflow-auto pe-4 [@media(max-height:700px)]:max-h-[230px]",
           )}
           onScroll={(event) => {
@@ -145,7 +142,7 @@ export function ZenWords({
           {words}
         </div>
       ) : (
-        <div className={cn(prose, "max-h-[13.5em] overflow-hidden mask-b-from-60%")}>{words}</div>
+        <div className="max-h-[13.5em] overflow-hidden mask-b-from-60%">{words}</div>
       )}
       <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground tabular-nums">
         {open ? (
