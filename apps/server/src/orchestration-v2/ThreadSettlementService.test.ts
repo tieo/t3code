@@ -166,7 +166,7 @@ describe("isAutoSettlementCandidate", () => {
     ).toBe(false);
   });
 
-  it("keeps snoozed threads snoozed until a fresh failure or timer wake", () => {
+  it("keeps snoozed threads snoozed through failures until the timer", () => {
     const snoozed = shell({
       snoozedUntil: at(60 * 60 * 1_000),
       snoozedAt: at(-60 * 60 * 1_000),
@@ -175,24 +175,6 @@ describe("isAutoSettlementCandidate", () => {
     expect(
       ThreadSettlementService.isSnoozed(
         shell({ ...snoozed, status: "failed", latestRunCompletedAt: at(-30 * 60 * 1_000) }),
-        NOW_MS,
-      ),
-    ).toBe(false);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: at(-2 * 60 * 60 * 1_000) }),
-        NOW_MS,
-      ),
-    ).toBe(true);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: snoozed.snoozedAt }),
-        NOW_MS,
-      ),
-    ).toBe(true);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...snoozed, status: "failed", latestRunCompletedAt: null }),
         NOW_MS,
       ),
     ).toBe(true);
@@ -1935,31 +1917,40 @@ describe("isSnoozed", () => {
       ),
     ).toBe(false);
   });
-  it("keeps a snooze made with early wake off through requests, not failures", () => {
-    const parked = { ...snoozed, snoozeWakesOnRequest: false };
-    const request = {
-      id: RuntimeRequestId.make("question"),
-      kind: "user_input" as const,
-      createdAt: at(-DAY_MS),
-    };
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...parked, pendingRuntimeRequest: request }),
-        NOW_MS,
-      ),
-    ).toBe(true);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...parked, pendingRuntimeRequest: { ...request, kind: "command" } }),
-        NOW_MS,
-      ),
-    ).toBe(true);
-    expect(
-      ThreadSettlementService.isSnoozed(
-        shell({ ...parked, status: "failed", latestRunCompletedAt: at(-DAY_MS) }),
-        NOW_MS,
-      ),
-    ).toBe(false);
+  const request = {
+    id: RuntimeRequestId.make("question"),
+    kind: "user_input" as const,
+    createdAt: at(-DAY_MS),
+  };
+  const events = {
+    "a new question": { pendingRuntimeRequest: request },
+    "an approval": { pendingRuntimeRequest: { ...request, kind: "command" as const } },
+    "a guest message waiting for the owner": { pendingGuestMessageCount: 1 },
+    "a failed run": { status: "failed" as const, latestRunCompletedAt: at(-DAY_MS) },
+    "an agent message": { status: "completed" as const, latestRunCompletedAt: at(-DAY_MS) },
+  };
+  it.each([
+    [true, "a new question", true],
+    [true, "an approval", true],
+    [true, "a guest message waiting for the owner", true],
+    [true, "a failed run", false],
+    [true, "an agent message", false],
+    [false, "a new question", false],
+    [false, "an approval", false],
+    [false, "a guest message waiting for the owner", false],
+    [false, "a failed run", false],
+    [false, "an agent message", false],
+  ] as const)("with early wake %s, %s wakes the snooze early: %s", (wakeEarly, event, wakes) => {
+    const thread = shell({
+      ...snoozed,
+      ...(wakeEarly ? {} : { snoozeWakesOnRequest: false }),
+      ...events[event],
+    });
+    expect(ThreadSettlementService.isSnoozed(thread, NOW_MS)).toBe(!wakes);
+    // The timer ends every snooze, whatever happened during it.
+    expect(ThreadSettlementService.isSnoozed({ ...thread, snoozedUntil: at(-1) }, NOW_MS)).toBe(
+      false,
+    );
   });
   it("keeps a run completed after snoozing parked until the timer or a merge", () => {
     const thread = shell({
