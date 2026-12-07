@@ -15,6 +15,9 @@ import {
   readLatestTurn,
   readOptionLabel,
   resolveZenShown,
+  visibleZenItems,
+  zenMarkOf,
+  zenRequestMark,
   ZEN_MAX_PINS,
 } from "./zen.logic";
 
@@ -121,8 +124,8 @@ describe("resolveZenShown", () => {
         liveKeys: new Set([later.key]),
         currentKey: asked.key,
         shown,
-        handled: marks.handled ? { [asked.key]: true } : {},
-        answering: marks.answering ? { [asked.key]: true } : {},
+        handled: marks.handled ? { [zenMarkOf(asked)]: 1 } : {},
+        answering: marks.answering ? { [zenMarkOf(asked)]: 1 } : {},
       });
     expect(view({ answering: true })).toMatchObject({ current: asked, answeredElsewhere: false });
     expect(view({})).toMatchObject({ current: asked, answeredElsewhere: true });
@@ -151,5 +154,26 @@ describe("addZenPin", () => {
     expect(addZenPin([], pin, { pinMode: true, userActive: true })).toEqual([{ ...pin, note: "" }]);
     const full = Array.from({ length: ZEN_MAX_PINS }, () => ({ ...pin, note: "" }));
     expect(addZenPin(full, pin, { pinMode: true, userActive: true })).toBeNull();
+  });
+});
+
+describe("visibleZenItems", () => {
+  const environmentId = "env";
+  const asking = (requestId: string) =>
+    ({
+      key: "request:env:t",
+      kind: "approval",
+      requestId,
+      thread: { environmentId, threadId: "t" },
+      since: "",
+      openItems: [],
+    }) as unknown as ZenItem;
+
+  it("keeps a thread waiting on another request after one of its requests is answered", () => {
+    const marks = { [zenRequestMark(environmentId, "A1")]: true as const };
+    expect(visibleZenItems([asking("A2")], marks, null)).toHaveLength(1);
+    expect(visibleZenItems([asking("A1")], marks, null)).toHaveLength(0);
+    // The item in view stays until the user moves on.
+    expect(visibleZenItems([asking("A1")], marks, "request:env:t")).toHaveLength(1);
   });
 });

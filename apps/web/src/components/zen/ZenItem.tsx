@@ -62,7 +62,7 @@ import {
 } from "./ZenItemParts";
 import { ZenMockPane } from "./ZenMockPane";
 import { ZenQuestions } from "./ZenQuestions";
-import { readLatestTurn, ZEN_MAX_PIN_NOTE } from "./zen.logic";
+import { readLatestTurn, zenMarkOf, zenRequestMark, ZEN_MAX_PIN_NOTE } from "./zen.logic";
 import { queueZenOutbox, removeZenOutbox, useZenOutbox, zenOutboxAnswerId } from "./zenOutbox";
 import { useZenNow } from "./useZenQueue";
 import {
@@ -143,12 +143,18 @@ export function ZenItem(props: ZenItemProps) {
     setShownRequests(pending);
   const requests = props.answeredElsewhere ? shownRequests : pending;
   const loading = asks && requests === null;
-  const approvals = requests?.approvals ?? [];
-  const userInput = requests?.userInputs[0] ?? null;
+  // A request answered here leaves the item at once; the thread's other requests stay.
+  const handled = useZenStore((state) => state.handled);
+  const waiting = (requestId: string) =>
+    handled[zenRequestMark(threadRef.environmentId, requestId)] === undefined;
+  const approvals = (requests?.approvals ?? []).filter((approval) => waiting(approval.requestId));
+  const userInputs = (requests?.userInputs ?? []).filter((input) => waiting(input.requestId));
+  const userInput = userInputs[0] ?? null;
+  const waitingCount = approvals.length + userInputs.length;
 
   const now = useZenNow();
   const snoozeAllowed = thread !== null && canSnooze(thread, { now });
-  const snooze = useZenSnooze(threadRef, item.key, now);
+  const snooze = useZenSnooze(threadRef, zenMarkOf(item), now);
 
   const words = turn.messageItemIds.map((itemId) => (
     <ZenAgentMessage key={itemId} threadRef={threadRef} itemId={itemId} />
@@ -193,6 +199,7 @@ export function ZenItem(props: ZenItemProps) {
           itemKey={item.key}
           threadRef={threadRef}
           approval={approval}
+          othersWaiting={waitingCount > 1}
           disabled={!props.online || props.answeredElsewhere}
           decided={props.answeredElsewhere}
           onAnswered={props.onNext}
@@ -207,6 +214,7 @@ export function ZenItem(props: ZenItemProps) {
           userInput={userInput}
           phone={phone}
           online={props.online}
+          othersWaiting={waitingCount > 1}
           disabled={props.answeredElsewhere}
           answeredElsewhere={props.answeredElsewhere}
           onAnswered={props.onNext}
@@ -233,6 +241,7 @@ export function ZenItem(props: ZenItemProps) {
       thread={thread}
       approval={approvals[0] ?? null}
       userInput={userInput}
+      othersWaiting={waitingCount > 1}
       online={props.online}
       disabled={props.answeredElsewhere}
       onSent={props.onNext}
@@ -323,35 +332,36 @@ function ZenRequestSkeleton() {
 }
 
 /**
- * An answer sent here shows its check a moment, then the next item takes its place. Leaving Zen
- * in that moment still counts the item as answered here, without moving on.
+ * An answer sent here shows its check a moment, then the request leaves the item; the next item
+ * takes its place unless the thread still waits on another request. Leaving Zen in that moment
+ * still counts the request as answered here, without moving on.
  */
-function useLeaveAfterAnswer(itemKey: string, onAnswered: () => void) {
+function useLeaveAfterAnswer(mark: string, onAnswered: () => void) {
   const timer = useRef<number | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an answer sent just before Zen closes still marks its item, and its timer must not outlive the item
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an answer sent just before Zen closes still marks its request, and its timer must not outlive the item
   useEffect(
     () => () => {
       if (timer.current === null) return;
       window.clearTimeout(timer.current);
       timer.current = null;
-      markZenHandled(itemKey, true);
+      markZenHandled(mark, true);
     },
-    [itemKey],
+    [mark],
   );
   return {
-    start: () => {
-      setZenAnswering(itemKey, true);
+    start: (othersWaiting: boolean) => {
+      setZenAnswering(mark, true);
       timer.current = window.setTimeout(() => {
         timer.current = null;
-        markZenHandled(itemKey, true);
-        onAnswered();
+        markZenHandled(mark, true);
+        if (!othersWaiting) onAnswered();
       }, LEAVE_DELAY_MS);
     },
     cancel: () => {
       if (timer.current !== null) window.clearTimeout(timer.current);
       timer.current = null;
-      setZenAnswering(itemKey, false);
-      markZenHandled(itemKey, false);
+      setZenAnswering(mark, false);
+      markZenHandled(mark, false);
     },
   };
 }
@@ -491,7 +501,7 @@ function ZenPinnedNotes({ itemKey }: { itemKey: string }) {
   );
 }
 
-function useZenSnooze(threadRef: ScopedThreadRef, itemKey: string, now: string) {
+function useZenSnooze(threadRef: ScopedThreadRef, mark: string, now: string) {
   const { snoozeThread } = useThreadActions();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const wakeEarly = useEnvironmentSettings(
@@ -501,10 +511,10 @@ function useZenSnooze(threadRef: ScopedThreadRef, itemKey: string, now: string) 
   const updateSettings = useUpdateEnvironmentSettings(threadRef.environmentId);
   const resolve = useMessages();
   const apply = async (snoozedUntil: string) => {
-    markZenHandled(itemKey, true);
+    markZenHandled(mark, true);
     const result = await snoozeThread(threadRef, snoozedUntil);
     if (reportFailure(m(msg("Failed to snooze thread")), result, threadRef))
-      markZenHandled(itemKey, false);
+      markZenHandled(mark, false);
   };
   return {
     menu: {
@@ -533,6 +543,7 @@ function ZenQuestionItem({
   userInput,
   phone,
   online,
+  othersWaiting,
   disabled,
   answeredElsewhere,
   onAnswered,
@@ -545,6 +556,8 @@ function ZenQuestionItem({
   phone: boolean;
   /** Offline, an answer waits on this device and goes out when the machine is back. */
   online: boolean;
+  /** The thread waits on another request too, so answering this one keeps the item. */
+  othersWaiting: boolean;
   disabled: boolean;
   answeredElsewhere: boolean;
   onAnswered: () => void;
@@ -553,7 +566,10 @@ function ZenQuestionItem({
     reportFailure: false,
   });
   const sendPinnedNotes = useSendPinnedNotes(itemKey, threadRef, thread);
-  const leave = useLeaveAfterAnswer(itemKey, onAnswered);
+  const leave = useLeaveAfterAnswer(
+    zenRequestMark(threadRef.environmentId, userInput.requestId),
+    onAnswered,
+  );
   const stored = useZenStore((state) => state.drafts[userInput.requestId]) ?? NO_DRAFTS;
   const drafts = seedUserInputDraftAnswers(userInput.questions, stored);
   const part = useZenStore((state) => state.parts[userInput.requestId]) ?? 0;
@@ -592,7 +608,7 @@ function ZenQuestionItem({
     }
     if (answers === null || sending) return;
     setSending(true);
-    leave.start();
+    leave.start(othersWaiting);
     const result = await respond({
       environmentId: threadRef.environmentId,
       input: { threadId: threadRef.threadId, requestId: userInput.requestId, answers },
@@ -662,6 +678,7 @@ function ZenApprovalItem({
   itemKey,
   threadRef,
   approval,
+  othersWaiting,
   disabled,
   decided,
   onAnswered,
@@ -670,6 +687,8 @@ function ZenApprovalItem({
   itemKey: string;
   threadRef: ScopedThreadRef;
   approval: ThreadPendingApproval;
+  /** The thread waits on another request too, so deciding this one keeps the item. */
+  othersWaiting: boolean;
   disabled: boolean;
   decided: boolean;
   onAnswered: () => void;
@@ -679,7 +698,10 @@ function ZenApprovalItem({
   });
   const [responding, setResponding] = useState<ProviderApprovalDecision | null>(null);
   const sendPinnedNotes = useSendPinnedNotes(itemKey, threadRef, thread);
-  const leave = useLeaveAfterAnswer(itemKey, onAnswered);
+  const leave = useLeaveAfterAnswer(
+    zenRequestMark(threadRef.environmentId, approval.requestId),
+    onAnswered,
+  );
   return (
     <ZenApproval
       approval={approval}
@@ -688,7 +710,7 @@ function ZenApprovalItem({
       disabled={disabled}
       onDecide={async (decision) => {
         setResponding(decision);
-        leave.start();
+        leave.start(othersWaiting);
         const result = await respond({
           environmentId: threadRef.environmentId,
           input: { threadId: threadRef.threadId, requestId: approval.requestId, decision },
@@ -830,6 +852,7 @@ function ZenItemDock({
   thread,
   approval,
   userInput,
+  othersWaiting,
   online,
   disabled,
   onSent,
@@ -838,6 +861,8 @@ function ZenItemDock({
   thread: EnvironmentThreadShell | null;
   approval: ThreadPendingApproval | null;
   userInput: ThreadPendingUserInput | null;
+  /** The thread waits on another request too, so answering this one keeps the item. */
+  othersWaiting: boolean;
   /** Offline, an answer or a reply waits on this device; an approval cannot be decided. */
   online: boolean;
   disabled: boolean;
@@ -901,19 +926,27 @@ function ZenItemDock({
     // Pinned notes travel in the same message as a reply or feedback, and after an answer.
     const inline = sendMode === "answer" ? null : notes;
     const value = [typed, inline].filter(Boolean).join("\n\n");
+    // What this send answers: the question or approval it settles, or the reply item itself.
+    const mark =
+      sendMode === "answer" && userInput
+        ? zenRequestMark(threadRef.environmentId, userInput.requestId)
+        : sendMode === "feedback" && approval
+          ? zenRequestMark(threadRef.environmentId, approval.requestId)
+          : zenMarkOf(item);
+    const leaves = sendMode === "reply" || !othersWaiting;
     if (!online) {
       queueDockText(value, sendMode);
       if (notes !== null && inline === null) queueDockText(notes, "reply");
       if (notes !== null) setZenPins(item.key, []);
       setZenDock(item.key, "");
       if (!staysOpen && sendMode === "reply") {
-        markZenHandled(item.key, true);
+        markZenHandled(mark, true);
         onSent();
       }
       return;
     }
     setPending(true);
-    if (!staysOpen) setZenAnswering(item.key, true);
+    if (!staysOpen) setZenAnswering(mark, true);
     let failed = false;
     if (sendMode === "answer" && freeQuestion && userInput) {
       const draft = setPendingUserInputCustomAnswer(freeQuestion, undefined, value);
@@ -922,7 +955,7 @@ function ZenItemDock({
       });
       if (answers === null) {
         setPending(false);
-        setZenAnswering(item.key, false);
+        setZenAnswering(mark, false);
         return;
       }
       const result = await respondToInput({
@@ -969,16 +1002,16 @@ function ZenItemDock({
     }
     setPending(false);
     if (failed) {
-      setZenAnswering(item.key, false);
+      setZenAnswering(mark, false);
       return;
     }
     if (inline !== null) setZenPins(item.key, []);
     else if (sendMode === "answer") void sendPinnedNotes();
     setZenDock(item.key, "");
     if (staysOpen) return;
-    markZenHandled(item.key, true);
+    markZenHandled(mark, true);
     setZenUndo(sendMode === "reply" ? "replied" : "answered", null);
-    onSent();
+    if (leaves) onSent();
   };
 
   // Offline the text waits on this device: a typed answer as the request's answer, else a message.
