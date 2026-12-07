@@ -3164,10 +3164,7 @@ export const layerWsRpc = (
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
         [WS_METHODS.openItemsSubscribe]: (_input) =>
-          openItems.subscribeOpen().pipe(
-            Stream.map((items) => ({ items })),
-            Stream.mapError(toOpenItemsError),
-          ),
+          openItems.subscribeOpen().pipe(Stream.mapError(toOpenItemsError)),
         [WS_METHODS.openItemsClose]: (input) =>
           openItems.close(input).pipe(Effect.mapError(toOpenItemsError)),
         [WS_METHODS.openItemsReopen]: (input) =>

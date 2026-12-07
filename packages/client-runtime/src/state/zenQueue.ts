@@ -161,3 +161,44 @@ export function deriveZenQueue(input: {
       rank(left) - rank(right) || left.since - right.since || left.key.localeCompare(right.key),
   );
 }
+
+/** What one machine's open-request stream holds right now. */
+export type ZenOpenItemsResult =
+  | {
+      readonly _tag: "loaded";
+      readonly items: ReadonlyArray<ZenOpenItem>;
+      /** False when the machine sent only part of its open requests. */
+      readonly complete: boolean;
+    }
+  | { readonly _tag: "waiting" }
+  | { readonly _tag: "failed" };
+
+/**
+ * Open requests across machines. A machine that is reconnecting keeps its last known requests, so
+ * nothing on screen reads as answered elsewhere meanwhile. A connected machine whose stream has
+ * not answered, or sent only part of its requests, is unknown: it never counts as having none.
+ */
+export function readZenOpenItems(input: {
+  readonly machines: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly connected: boolean;
+    readonly result: ZenOpenItemsResult;
+  }>;
+  readonly lastKnown: ReadonlyMap<EnvironmentId, ReadonlyArray<ZenOpenItem>>;
+}) {
+  const lastKnown = new Map<EnvironmentId, ReadonlyArray<ZenOpenItem>>();
+  const unknown: EnvironmentId[] = [];
+  const items: ZenOpenItem[] = [];
+  for (const machine of input.machines) {
+    const known =
+      machine.result._tag === "loaded"
+        ? machine.result.items
+        : input.lastKnown.get(machine.environmentId);
+    if (machine.connected && (machine.result._tag !== "loaded" || !machine.result.complete))
+      unknown.push(machine.environmentId);
+    if (known === undefined) continue;
+    lastKnown.set(machine.environmentId, known);
+    items.push(...known);
+  }
+  return { items, unknown, lastKnown };
+}
