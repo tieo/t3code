@@ -1,6 +1,8 @@
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
+  htmlRenderMockPinModeMessage,
+  htmlRenderMockShowStateMessage,
   injectHtmlRenderBootstrap,
   readFilePreviewScroll,
 } from "@t3tools/shared/htmlRender";
@@ -70,6 +72,49 @@ describe("HtmlRenderDocument", () => {
 
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+  });
+
+  it("lists a mock's states, shows the one picked, and pins a note where the page is clicked", async () => {
+    const html = injectHtmlRenderBootstrap(`<!doctype html><html><body><h1 id="shown"></h1><script>
+      var STATES = [{ id: "A1", t: "Empty", g: "Start" }, { id: "A2", t: "Full", g: "Start" }];
+      var cur = "A1";
+      function render() { document.getElementById("shown").textContent = cur; }
+      render();
+    </script></body></html>`);
+    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const frameRef = { current: null as HTMLIFrameElement | null };
+    const onMockStates = vi.fn();
+    const onMockPin = vi.fn();
+    await using _screen = await render(
+      <HtmlRenderDocument
+        src={src}
+        title="Mock"
+        frameRef={frameRef}
+        onMockStates={onMockStates}
+        onMockPin={onMockPin}
+      />,
+    );
+    const states = [
+      { id: "A1", title: "Empty", group: "Start" },
+      { id: "A2", title: "Full", group: "Start" },
+    ];
+    await vi.waitFor(() =>
+      expect(onMockStates).toHaveBeenLastCalledWith({ states, current: "A1" }),
+    );
+
+    frameRef.current!.contentWindow!.postMessage(htmlRenderMockShowStateMessage("A2"), "*");
+    await vi.waitFor(() =>
+      expect(onMockStates).toHaveBeenLastCalledWith({ states, current: "A2" }),
+    );
+
+    frameRef.current!.contentWindow!.postMessage(htmlRenderMockPinModeMessage(true), "*");
+    await page.frameLocator(page.getByTitle("Mock")).getByText("A2").click();
+    await vi.waitFor(() =>
+      expect(onMockPin).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "add", label: "A2" }),
+      ),
+    );
   });
 
   it("reports the page's first height and ignores messages from other windows", async () => {
