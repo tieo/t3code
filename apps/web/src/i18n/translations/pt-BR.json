@@ -23344,5 +23344,7 @@
   "65fa0b1f44aaffa6": "Nada aguardando",
   "7f30824ff8c8cd55": "Notas fixadas nas páginas",
   "1a17a3b7ceee4110": ["Nota ", ["number"]],
-  "71db5885825c7c72": ["Remover alfinete ", ["number"]]
+  "71db5885825c7c72": ["Remover alfinete ", ["number"]],
+  "d6235c65f75e6536": "O thread ainda não foi carregado.",
+  "de5dd95927ea9cdb": "Enviar novamente"
 }
