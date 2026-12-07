@@ -586,6 +586,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt`Snooze options`]
       : []),
+    ...(settings.snoozeWakeOnRequest !== DEFAULT_UNIFIED_SETTINGS.snoozeWakeOnRequest
+      ? [gt`Wake early for a question or approval`]
+      : []),
     ...(settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? [gt`Word wrap`] : []),
     ...(settings.persistComposerContextStrip !==
     DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip
@@ -773,6 +776,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       limitWaitForResetMinutes: DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes,
       agentInstructionFiles: DEFAULT_UNIFIED_SETTINGS.agentInstructionFiles,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
+      snoozeWakeOnRequest: DEFAULT_UNIFIED_SETTINGS.snoozeWakeOnRequest,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
       enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
       continueThreadsAfterServerUpdate: DEFAULT_UNIFIED_SETTINGS.continueThreadsAfterServerUpdate,
@@ -2063,6 +2067,22 @@ export function ThreadsSettingsPanel() {
       {!isProjectScope ? (
         <SettingsSection id="snooze" title={gt`Snooze`}>
           <SnoozePresetsRow />
+          <SettingsRow
+            serverScoped
+            {...setting("snooze-wake-on-request")}
+            description={gt`A snoozed thread comes back before its time when its agent asks a question or needs an approval. Applies to snoozes from now on.`}
+            settingKeys={["snoozeWakeOnRequest"]}
+            control={
+              <ScopedSwitch
+                settingKeys={["snoozeWakeOnRequest"]}
+                checked={settings.snoozeWakeOnRequest}
+                onCheckedChange={(checked) =>
+                  updateSettings({ snoozeWakeOnRequest: Boolean(checked) })
+                }
+                aria-label={gt`Wake early for a question or approval`}
+              />
+            }
+          />
         </SettingsSection>
       ) : null}
 
