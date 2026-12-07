@@ -52,8 +52,9 @@ export function readLatestTurn(
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]!.item;
     if (item.type === "user_message") {
-      // Another thread's message or a scheduled run did not come from the user.
+      // Another thread's message, a scheduled run or the server's own turn check is not the user's.
       const fromUser =
+        item.createdBy === "user" &&
         item.senderThreadId === undefined &&
         item.scheduledTaskId === undefined &&
         item.text.trim().length > 0;
