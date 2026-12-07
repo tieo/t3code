@@ -424,7 +424,7 @@ export function HtmlRenderDocument(props: {
     onFullscreenChange?.(true);
     return () => onFullscreenChange?.(false);
   }, [expandedImage, onFullscreenChange]);
-  // Links, keys and images require frame focus and recent reader activity: a page can take
+  // Links, keys, images and pins require frame focus and recent reader activity: a page can take
   // focus by script, so this blocks opens on load, though not a page that waits for the
   // reader's next input.
   const onFrameMessage = useEffectEvent((frame: HTMLIFrameElement, event: MessageEvent) => {
@@ -439,11 +439,6 @@ export function HtmlRenderDocument(props: {
       return;
     }
     if (document.activeElement !== frame) return;
-    const pin = readHtmlRenderMockPin(event.data);
-    if (pin !== undefined) {
-      props.onMockPin?.(pin);
-      return;
-    }
     const key = readHtmlRenderKeyDown(event.data);
     // Escape does not grant transient user activation.
     if (key?.key === "Escape") {
@@ -451,6 +446,11 @@ export function HtmlRenderDocument(props: {
       return;
     }
     if (navigator.userActivation?.isActive === false) return;
+    const pin = readHtmlRenderMockPin(event.data);
+    if (pin !== undefined) {
+      props.onMockPin?.(pin);
+      return;
+    }
     const linkRequest = readHtmlRenderLinkRequest(event.data);
     if (linkRequest !== undefined) {
       open(linkRequest.url, linkRequest);

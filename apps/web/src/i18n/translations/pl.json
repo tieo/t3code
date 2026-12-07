@@ -24823,7 +24823,6 @@
   "eef54f304dc4813e": ["Cofnij (", ["shortcut"], ")"],
   "9c4cfb94ffd1d392": "Obudź wcześniej przy pytaniu lub zatwierdzeniu",
   "6bb0f97bf3aac8e3": "Przypomnij mi",
-  "8cf4e057d1f5d498": "Nic nie czeka",
   "2bb388522d3b08f2": "Opuść Zen",
   "f510356291976f4f": "Cofnij",
   "e3ab2e2511c53475": "Wysyłanie",
@@ -24969,5 +24968,10 @@
   "651de4a1f6ea7060": ["od ", ["time"]],
   "a804c7a7b6a0ddd5": "Tylko ostateczne odpowiedzi",
   "20c621ed2ec3ba9a": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Tylko ostateczne odpowiedzi ukrywa też wiadomości agenta sprzed jego ostatecznej odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze.",
-  "51f059f59ea584f9": "ukryj wywołania narzędzi komendy edycje wyszukiwania dziennik pracy aktywność cichy czat tylko ostateczne odpowiedzi"
+  "51f059f59ea584f9": "ukryj wywołania narzędzi komendy edycje wyszukiwania dziennik pracy aktywność cichy czat tylko ostateczne odpowiedzi",
+  "91a6076e21d94c38": ["Otwarte prośby na ", ["machines"], " są nieznane"],
+  "65fa0b1f44aaffa6": "Nic nie czeka",
+  "7f30824ff8c8cd55": "Notatki przypięte na stronach",
+  "1a17a3b7ceee4110": ["Notatka ", ["number"]],
+  "71db5885825c7c72": ["Usuń pinezkę ", ["number"]]
 }
