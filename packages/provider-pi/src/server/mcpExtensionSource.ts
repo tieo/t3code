@@ -6,6 +6,7 @@ import {
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { SKILL_TRAILING_PUNCTUATION } from "@t3tools/shared/composerInlineTokens";
 import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
+import { PI_TOOL_CALL_CHECK_TITLE, T3_PI_TOOL_GUARDS_ENV } from "./toolCallCheck.ts";
 
 export const PI_T3_MCP_EXTENSION_FILENAME = "pi-t3-mcp-extension.ts";
 
@@ -60,6 +61,8 @@ const ANTHROPIC_FAST_MODE_MODELS = new Set(${JSON.stringify(PI_ANTHROPIC_FAST_MO
 const PI_SKILL_MENTION_PATTERN = new RegExp(${JSON.stringify(String.raw`(?<=(?:^|\s|${SCRIPT_PUNCTUATION.source})[*~]*)\p{Sc}((?:(?!${SCRIPT_PUNCTUATION.source})\S)+)`)}, "gu");
 const PI_SKILL_TRAILING_PUNCTUATION = new Set(${JSON.stringify([...SKILL_TRAILING_PUNCTUATION])});
 const PI_CURRENCY_NAME_PATTERN = /^[0-9][0-9_]*(?:[kKmMbBtT]|[eE][0-9]+)?$/;
+const TOOL_GUARDS_ENV = ${JSON.stringify(T3_PI_TOOL_GUARDS_ENV)};
+const TOOL_CALL_CHECK_TITLE = ${JSON.stringify(PI_TOOL_CALL_CHECK_TITLE)};
 const PROTOCOL = "2025-06-18";
 const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
 const FILE_CHANGE_TOOLS = new Set(${JSON.stringify(PI_FILE_CHANGE_TOOLS)});
@@ -601,6 +604,15 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   };
 
   pi.on("tool_call", async (event, ctx) => {
+    // T3 Code's tool call guards answer through the same UI channel as approvals, in every mode.
+    if (env(TOOL_GUARDS_ENV) === "1" && ctx.hasUI) {
+      const refusal = await ctx.ui.input(
+        TOOL_CALL_CHECK_TITLE,
+        JSON.stringify({ toolName: event.toolName, toolCallId: event.toolCallId, input: event.input }),
+        { signal: ctx.signal },
+      );
+      if (refusal) return { block: true, reason: refusal };
+    }
     const mode = runtimeMode();
     if (mode === "full-access") return;
     const { toolName, input } = event;
