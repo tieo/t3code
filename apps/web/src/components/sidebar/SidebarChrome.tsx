@@ -14,7 +14,7 @@ import {
   type HistoryDirection,
 } from "../../navigationHistory";
 import { hasMcpFailuresAtom } from "../../state/presentation";
-import { primaryServerKeybindingsAtom } from "../../state/server";
+import { primaryServerKeybindingsAtom, primaryServerSettingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
@@ -39,6 +39,7 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+import { LinkedViewIcon } from "../views/LinkedViewIcon";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
@@ -239,6 +240,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
   const [hiddenEntries] = useHiddenNavigationEntries();
+  const linkedViews = useAtomValue(primaryServerSettingsAtom).linkedViews;
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -322,6 +324,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          {linkedViews.map((view) => (
+            <SidebarUtilityItem
+              key={view.id}
+              icon={<LinkedViewIcon name={view.icon} />}
+              label={view.label}
+              onClick={() => {
+                closeMobileSidebar();
+                void navigate({ to: "/views/$viewId", params: { viewId: view.id } });
+              }}
+            />
+          ))}
         </>
       )}
       <SidebarThreadUndoNotice />
