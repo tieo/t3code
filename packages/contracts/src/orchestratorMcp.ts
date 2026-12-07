@@ -496,6 +496,11 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   runCount: NonNegativeInt,
   itemCount: NonNegativeInt,
   pendingRequestCount: NonNegativeInt,
+  /**
+   * For a task another environment delegated here: what it and its subagents, side chats and tasks
+   * wait on the user for. Absent when nothing asks, and from environments that predate it.
+   */
+  asksUser: Schema.optional(Schema.Literals(["approval", "user_input", "user_only_input"])),
   archived: Schema.Boolean,
   settled: Schema.Boolean,
   settledAt: Schema.NullOr(IsoDateTime),

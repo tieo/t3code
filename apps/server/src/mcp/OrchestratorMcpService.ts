@@ -72,7 +72,11 @@ import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3too
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { pendingSubagentRequestsByThread } from "@t3tools/shared/subagentRequests";
+import {
+  delegatedTaskRollUp,
+  pendingSubagentRequestsByThread,
+  type RolledUpRequest,
+} from "@t3tools/shared/subagentRequests";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
@@ -1133,6 +1137,7 @@ function threadDetail(
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
   childAsks: boolean,
+  asksUser: RolledUpRequest | null,
   firstPage: boolean,
 ): OrchestratorMcpThreadDetail {
   return {
@@ -1181,6 +1186,7 @@ function threadDetail(
     pendingRequestCount: projection.runtimeRequests.filter(
       (request) => request.status === "pending",
     ).length,
+    ...(asksUser === null ? {} : { asksUser }),
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs, childAsks),
@@ -1481,14 +1487,67 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
 
-  // A subagent or side chat asking wakes its parent's snooze, as in the client's lists, so only
-  // the families of snoozed threads are read.
-  const childrenAsking = Effect.fnUntraced(function* (
-    shells: ReadonlyArray<OrchestrationV2ThreadShell>,
-    nowMs: number,
-  ) {
-    const asking = new Set<ThreadId>();
-    const roots = new Set(
+  // What each thread of the given families waits on the user for through its children: a subagent
+  // or side chat asking, or a task delegated to a linked environment, which that machine reports.
+  // Families are read at once, so a machine that never answers costs its timeout once.
+  const familyRollUps = Effect.fnUntraced(function* (roots: ReadonlySet<ThreadId>) {
+    const families = yield* Effect.forEach(
+      roots,
+      (root) =>
+        Effect.gen(function* () {
+          const family = yield* Effect.flatten(
+            threadManagement.readShellSnapshot({ familyOf: root }),
+          );
+          // Tasks delegated to linked environments have no thread here; ask each machine what
+          // its task waits on, as the clients count those tasks too.
+          const delegated = yield* Effect.forEach(
+            family.threads,
+            (thread) => {
+              const remoteTaskIds = (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
+                task.kind === "subagent" && task.childThreadId == null
+                  ? [NodeId.make(task.taskId)]
+                  : [],
+              );
+              if (remoteTaskIds.length === 0) return Effect.succeed([]);
+              return threadManagement
+                .getThreadRecords(thread.id, ["subagents"], { subagentIds: remoteTaskIds })
+                .pipe(
+                  Effect.flatMap(({ subagents }) =>
+                    Effect.forEach(
+                      subagents.filter((task) => task.remoteChild !== undefined),
+                      (task) =>
+                        remoteDelegation
+                          .asksUser(
+                            {
+                              threadId: thread.id,
+                              providerInstanceId: thread.modelSelection.instanceId,
+                            },
+                            task,
+                          )
+                          .pipe(
+                            Effect.map((request) =>
+                              request === null ? [] : [{ parentThreadId: thread.id, request }],
+                            ),
+                          ),
+                      { concurrency: "unbounded" },
+                    ),
+                  ),
+                  Effect.map((requests) => requests.flat()),
+                );
+            },
+            { concurrency: "unbounded" },
+          );
+          return pendingSubagentRequestsByThread(family.threads, delegated.flat());
+        }),
+      { concurrency: "unbounded" },
+    );
+    const rollUps = new Map<ThreadId, RolledUpRequest>();
+    for (const family of families) for (const [id, request] of family) rollUps.set(id, request);
+    return rollUps;
+  });
+
+  const snoozedRoots = (shells: ReadonlyArray<OrchestrationV2ThreadShell>, nowMs: number) =>
+    new Set(
       shells
         .filter(
           (shell) =>
@@ -1496,51 +1555,14 @@ const make = Effect.gen(function* () {
         )
         .map((shell) => shell.lineage.rootThreadId),
     );
-    for (const root of roots) {
-      const family = yield* Effect.flatten(threadManagement.readShellSnapshot({ familyOf: root }));
-      // Tasks delegated to linked environments have no thread here; ask each machine what its
-      // task waits on, as the clients count those tasks too.
-      const delegated = yield* Effect.forEach(
-        family.threads,
-        (thread) => {
-          const remoteTaskIds = (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
-            task.kind === "subagent" && task.childThreadId == null
-              ? [NodeId.make(task.taskId)]
-              : [],
-          );
-          if (remoteTaskIds.length === 0) return Effect.succeed([]);
-          return threadManagement
-            .getThreadRecords(thread.id, ["subagents"], { subagentIds: remoteTaskIds })
-            .pipe(
-              Effect.flatMap(({ subagents }) =>
-                Effect.forEach(
-                  subagents.filter((task) => task.remoteChild !== undefined),
-                  (task) =>
-                    remoteDelegation
-                      .asksUser(
-                        {
-                          threadId: thread.id,
-                          providerInstanceId: thread.modelSelection.instanceId,
-                        },
-                        task,
-                      )
-                      .pipe(
-                        Effect.map((request) =>
-                          request === null ? [] : [{ parentThreadId: thread.id, request }],
-                        ),
-                      ),
-                  { concurrency: 4 },
-                ),
-              ),
-              Effect.map((requests) => requests.flat()),
-            );
-        },
-        { concurrency: 4 },
-      );
-      for (const id of pendingSubagentRequestsByThread(family.threads, delegated.flat()).keys())
-        asking.add(id);
-    }
-    return asking;
+
+  // A subagent or side chat asking wakes its parent's snooze, as in the client's lists, so only
+  // the families of snoozed threads are read.
+  const childrenAsking = Effect.fnUntraced(function* (
+    shells: ReadonlyArray<OrchestrationV2ThreadShell>,
+    nowMs: number,
+  ) {
+    return new Set((yield* familyRollUps(snoozedRoots(shells, nowMs))).keys());
   });
 
   const requireProject = (projectId: ProjectId) =>
@@ -3937,9 +3959,11 @@ const make = Effect.gen(function* () {
       );
       const messagesByThreadId = new Map(sourceMessages);
       const nowMs = yield* Clock.currentTimeMillis;
-      const asking = yield* childrenAsking([shell], nowMs).pipe(
-        Effect.mapError(threadManagementFailure),
-      );
+      // A task delegated from another environment reports what it and its children ask, which
+      // that environment counts as the clients do.
+      const roots = snoozedRoots([shell], nowMs);
+      if (shell.delegatedFrom !== undefined) roots.add(shell.lineage.rootThreadId);
+      const rollUps = yield* familyRollUps(roots).pipe(Effect.mapError(threadManagementFailure));
       const thread = threadDetail(
         scope,
         target,
@@ -3947,7 +3971,10 @@ const make = Effect.gen(function* () {
         timeline.totalItems,
         shell,
         nowMs,
-        asking.has(shell.id),
+        rollUps.has(shell.id),
+        shell.delegatedFrom === undefined
+          ? null
+          : delegatedTaskRollUp(shell, rollUps.get(shell.id)),
         input.afterPosition === undefined &&
           input.itemId === undefined &&
           (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems),
