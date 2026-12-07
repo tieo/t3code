@@ -13353,6 +13353,8 @@
     ]
   ],
   "b86919fb8519c5a5": "The service behind this view is not answering.",
+  "9f9747252f83ad90": "転送",
+  "f02186ac429d0a25": [["environment"], " 経由"],
   "ed38905fcb789a13": [["targetName"], " でのセッションではペアリングコードを作成できません。"],
   "1ea17acfdb86b419": "代わりにペアリングコードを使う",
   "0f383e3376d7de0b": [["target"], " へのアクセスを確認しています…"],
