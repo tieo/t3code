@@ -225,21 +225,27 @@ export function ZenAnswerMark({ children }: { children: ReactNode }) {
 }
 
 /** Shown when the thread got its answer somewhere else while the item was on screen. */
-export function ZenAnsweredElsewhere({ onNext }: { onNext: () => void }) {
+/** A request (or the whole item, with a way on) settled somewhere else while it was shown. */
+export function ZenAnsweredElsewhere({ onNext }: { onNext?: () => void }) {
   const gt = useGT();
   return (
     <div
       role="status"
-      className="flex items-center gap-2.5 rounded-2xl bg-success/10 py-2.5 ps-3.5 pe-2.5 text-sm text-foreground"
+      className={cn(
+        "flex items-center gap-2.5 rounded-2xl bg-success/10 text-sm text-foreground",
+        onNext ? "py-2.5 ps-3.5 pe-2.5" : "px-3.5 py-2",
+      )}
     >
       <CheckCheckIcon className="size-4.5 text-success" aria-hidden />
       <span className="flex-1">
         <T>Answered elsewhere</T>
       </span>
-      <Button size="lg" title={gt`Go to the next item`} onClick={onNext}>
-        <T>Next</T>
-        <ChevronRightIcon />
-      </Button>
+      {onNext ? (
+        <Button size="lg" title={gt`Go to the next item`} onClick={onNext}>
+          <T>Next</T>
+          <ChevronRightIcon />
+        </Button>
+      ) : null}
     </div>
   );
 }
