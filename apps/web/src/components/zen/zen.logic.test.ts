@@ -21,6 +21,7 @@ import {
   zenRequestMark,
   ZEN_MAX_PINS,
 } from "./zen.logic";
+import { dropZenOutboxEntry, putZenOutboxEntry, readZenOutbox } from "./zenOutbox";
 
 describe("readOptionLabel", () => {
   it.each([
@@ -199,5 +200,59 @@ describe("visibleZenItems", () => {
     expect(visibleZenItems([asking("A1")], marks, null)).toHaveLength(0);
     // The item in view stays until the user moves on.
     expect(visibleZenItems([asking("A1")], marks, "request:env:t")).toHaveLength(1);
+  });
+});
+
+describe("zen outbox storage", () => {
+  const entry = (id: string, commandId: string, text: string) =>
+    ({
+      id,
+      commandId,
+      kind: "message",
+      environmentId: "env",
+      threadId: "t",
+      itemKey: "reply:env:t:1",
+      queuedAt: "2026-12-07T10:00:00.000Z",
+      messageId: "m",
+      text,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    }) as never;
+
+  it("gives an entry saved without a command id the same id on every read", () => {
+    const legacy = JSON.stringify({
+      state: {
+        entries: {
+          a: {
+            id: "a",
+            kind: "message",
+            environmentId: "env",
+            threadId: "t",
+            itemKey: "k",
+            queuedAt: "2026-12-07T10:00:00.000Z",
+            messageId: "m",
+            text: "hi",
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          },
+        },
+      },
+      version: 0,
+    });
+    const first = readZenOutbox(null, legacy);
+    expect(first["a"]?.commandId).toBeTruthy();
+    expect(readZenOutbox(null, legacy)["a"]?.commandId).toBe(first["a"]?.commandId);
+  });
+
+  it("never loses another window's entry when an older copy writes", () => {
+    const newer = entry("answer:x", "cmd-2", "second answer");
+    const other = entry("message:y", "cmd-3", "a reply");
+    expect(dropZenOutboxEntry({ "answer:x": newer }, "answer:x", "cmd-1")).toEqual({
+      "answer:x": newer,
+    });
+    expect(putZenOutboxEntry({ "message:y": other }, newer)).toEqual({
+      "message:y": other,
+      "answer:x": newer,
+    });
   });
 });
