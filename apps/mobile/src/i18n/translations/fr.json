@@ -14146,5 +14146,7 @@
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], " en cours"], "other": [["count"], " en cours"] }]
   ],
-  "b86919fb8519c5a5": "The service behind this view is not answering."
+  "b86919fb8519c5a5": "The service behind this view is not answering.",
+  "9f9747252f83ad90": "Transférée",
+  "f02186ac429d0a25": ["Via ", ["environment"]]
 }

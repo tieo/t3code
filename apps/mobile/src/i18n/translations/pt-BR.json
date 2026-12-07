@@ -14089,5 +14089,7 @@
       { "one": [["count"], " em execução"], "other": [["count"], " em execução"] }
     ]
   ],
-  "b86919fb8519c5a5": "The service behind this view is not answering."
+  "b86919fb8519c5a5": "The service behind this view is not answering.",
+  "9f9747252f83ad90": "Encaminhada",
+  "f02186ac429d0a25": ["Por meio de ", ["environment"]]
 }

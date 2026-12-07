@@ -13241,5 +13241,7 @@
   "7a101aceb8045610": [
     ["count", "plural", { "one": [["count"], "개 실행 중"], "other": [["count"], "개 실행 중"] }]
   ],
-  "b86919fb8519c5a5": "The service behind this view is not answering."
+  "b86919fb8519c5a5": "The service behind this view is not answering.",
+  "9f9747252f83ad90": "전달됨",
+  "f02186ac429d0a25": [["environment"], " 경유"]
 }
