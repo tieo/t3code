@@ -12637,6 +12637,9 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.equal(DateTime.toEpochMillis(armedShell.snoozedUntil!), Date.parse(resetAt));
       if (scenario === "cancel-resume-keep-snooze") {
         yield* TestClock.adjust("10 seconds");
+        // Updating the running limit snooze keeps the flag it started with, whatever the setting is now.
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({ snoozeWakeOnRequest: false });
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make(`recovery:independent-choice:${scenario}`),
@@ -12648,9 +12651,11 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             snooze: true,
           },
         });
+        yield* settings.updateSettings({ snoozeWakeOnRequest: true });
         armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
           (thread) => thread.id === threadId,
         )!;
+        assert.isUndefined(armedShell.snoozeWakesOnRequest);
         assert.equal(DateTime.toEpochMillis(armedShell.snoozedUntil!), Date.parse(resetAt));
         assert.equal(
           DateTime.toEpochMillis(armedShell.snoozedAt!),
