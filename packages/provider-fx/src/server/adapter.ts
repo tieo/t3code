@@ -21,6 +21,7 @@ import {
   applyFxModelSelection,
   FX_DRIVER_KIND,
   FX_SESSION_META,
+  fxParkedTurnFailure,
   fxPermissionDisposition,
   type FxModelChoice,
   FX_MODE_CONFIG_ID,
@@ -221,6 +222,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
     runtimeHarness: "fx",
     capabilities: FxProviderCapabilitiesV2,
     deferMcpTools: "proxy",
+    parkedTurnFailure: fxParkedTurnFailure,
     makeRuntime: (input) =>
       makeRuntime({ ...input, sessionMeta: () => FX_SESSION_META }).pipe(
         Effect.map(withFxSessionMode),
