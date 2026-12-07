@@ -259,13 +259,13 @@ export function ZenReadActions({
 }) {
   const gt = useGT();
   return (
-    <div className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center">
+    <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
       <Button
         size="xl"
         disabled={pending !== null}
         data-zen-primary=""
         title={gt`Mark as read and go on (Enter)`}
-        className="max-sm:col-span-3"
+        className="max-sm:col-span-2"
         onClick={onDone}
       >
         {pending === "done" ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />}
