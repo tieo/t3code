@@ -13942,6 +13942,7 @@
   "c073b03e09469b4c": "Collapses the outbox threads.",
   "aea1149cd3fa33bc": "Expands the outbox threads.",
   "88275480dffe412d": [["label"], ", ", ["count"]],
+  "8bb424e9f3a01fd4": "Zen",
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
   "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
