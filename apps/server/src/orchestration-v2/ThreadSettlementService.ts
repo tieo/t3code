@@ -208,8 +208,6 @@ export function isSnoozed(
     | "snoozedUntil"
     | "snoozedAt"
     | "snoozeWakesOnRequest"
-    | "latestRunCompletedAt"
-    | "status"
     | "pendingRuntimeRequest"
     | "pendingGuestMessageCount"
   >,
@@ -217,23 +215,18 @@ export function isSnoozed(
 ): boolean {
   const snoozedUntilMs = toMillis(thread.snoozedUntil);
   if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) return false;
-  // Same as the client: a waiting guest message wakes the thread, and the snooze stays stored.
+  // Same as the client: only a question or an approval wakes a snooze early, and only one made
+  // with early wake on. A waiting guest message counts as an approval; failures never wake it.
+  // The snooze stays stored, so the thread hides again once the request is answered.
+  if (thread.snoozeWakesOnRequest === false) return true;
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   const snoozedAtMs = toMillis(thread.snoozedAt);
-  if (
-    thread.snoozeWakesOnRequest !== false &&
+  return !(
     thread.pendingRuntimeRequest !== null &&
     (thread.pendingRuntimeRequest.kind !== "user_input" ||
       snoozedAtMs === null ||
       DateTime.toEpochMillis(thread.pendingRuntimeRequest.createdAt) > snoozedAtMs)
-  ) {
-    return false;
-  }
-  const completedAtMs = toMillis(thread.latestRunCompletedAt);
-  const wokeOnError =
-    thread.status === "failed" &&
-    (snoozedAtMs === null || (completedAtMs !== null && completedAtMs > snoozedAtMs));
-  return !wokeOnError;
+  );
 }
 
 export function resolveAutoSettlementAt(input: {
