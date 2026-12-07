@@ -75,7 +75,7 @@ function fitScale(width: number, height: number, phone: boolean) {
  * Zoom, the hand and full screen belong to the page; flipping goes through every page of the turn.
  */
 export function ZenMockPane({
-  itemKey,
+  pinKey,
   environmentId,
   threadRef,
   pages,
@@ -87,7 +87,7 @@ export function ZenMockPane({
   onFullChange,
 }: {
   /** The item the pages belong to; notes pinned on them go out with its answer. */
-  itemKey: string;
+  pinKey: string;
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef;
   pages: ReadonlyArray<HtmlRenderReference>;
@@ -160,7 +160,7 @@ export function ZenMockPane({
     else stateGroups.push({ label: state.group, states: [state] });
   }
 
-  const pins = useZenStore((state) => state.pins[itemKey]) ?? NO_PINS;
+  const pins = useZenStore((state) => state.pins[pinKey]) ?? NO_PINS;
   const pinMode = useZenStore((state) => state.pinMode);
   const onPage = (pin: ZenPin) =>
     pin.page === page.attachmentId && pin.state === (currentState?.id ?? null);
@@ -186,7 +186,7 @@ export function ZenMockPane({
       },
     );
     if (next === null) return;
-    setZenPins(itemKey, next);
+    setZenPins(pinKey, next);
     setZenFocusPin(id);
   };
   const syncPins = () => {
