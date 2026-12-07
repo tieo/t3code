@@ -23,6 +23,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
@@ -4145,7 +4146,24 @@ describe("OrchestratorMcpService thread list", () => {
         { taskId: "sleep-600", kind: "command" as const, awaited: true as const },
       ],
     },
+    shell("thread:c-snoozed-child-asks", "project:c", true),
   ];
+  // A live subagent of a snoozed thread waits on an approval, so its parent is awake.
+  const askingChild = {
+    ...shell("thread:c-asking-child", "project:c", false),
+    status: "running" as const,
+    lineage: {
+      rootThreadId: ThreadId.make("thread:c-snoozed-child-asks"),
+      parentThreadId: ThreadId.make("thread:c-snoozed-child-asks"),
+      relationshipToParent: "subagent" as const,
+    },
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make("request:c-asking-child"),
+      kind: "command" as const,
+      createdAt: DateTime.makeUnsafe("2026-01-03T00:00:00Z"),
+      blocking: true,
+    },
+  };
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorService.pipe(
     Layer.provide(
@@ -4174,6 +4192,14 @@ describe("OrchestratorMcpService thread list", () => {
               threads: shells.filter((thread) => threadIds.includes(thread.id)),
             } as never);
           },
+          readShellSnapshot: (options) =>
+            Effect.succeed(
+              Effect.succeed({
+                threads: [...shells, askingChild].filter(
+                  (thread) => thread.lineage.rootThreadId === options?.familyOf,
+                ),
+              } as never),
+            ),
         }),
         ServerSettings.layerTest(),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
@@ -4239,6 +4265,24 @@ describe("OrchestratorMcpService thread list", () => {
             ],
           ],
         ],
+      );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("counts a thread whose subagent asks as awake, as the client does", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const awake = yield* mcp.listThreads(client, {
+        projectId: ProjectId.make("project:c"),
+        snoozed: false,
+      });
+      assert.include(
+        awake.threads.map((thread) => thread.threadId),
+        ThreadId.make("thread:c-snoozed-child-asks"),
+      );
+      const listed = yield* mcp.listThreads(client, { projectId: ProjectId.make("project:c") });
+      assert.isFalse(
+        listed.threads.find((thread) => thread.threadId === "thread:c-snoozed-child-asks")?.snoozed,
       );
     }).pipe(Effect.provide(service)),
   );
