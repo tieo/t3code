@@ -23177,5 +23177,7 @@
   "65fa0b1f44aaffa6": "Inget väntar",
   "7f30824ff8c8cd55": "Anteckningar fästa på sidorna",
   "1a17a3b7ceee4110": ["Anteckning ", ["number"]],
-  "71db5885825c7c72": ["Ta bort nål ", ["number"]]
+  "71db5885825c7c72": ["Ta bort nål ", ["number"]],
+  "d6235c65f75e6536": "Tråden är inte inläst än.",
+  "de5dd95927ea9cdb": "Skicka igen"
 }
