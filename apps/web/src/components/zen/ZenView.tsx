@@ -84,10 +84,10 @@ export function ZenView() {
   const mockState =
     mock.key === current?.key ? mock : { key: current?.key ?? null, full: false, index: 0 };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets local marks once the server no longer lists their item, except the one in view, whose answer may still be landing
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets local marks once no listed item names them and the server had time to agree
   useEffect(() => {
-    pruneZenHandled(queue.liveKeys, currentKey);
-  }, [queue.liveKeys, currentKey]);
+    pruneZenHandled(queue.liveMarks, Date.now());
+  }, [queue.liveMarks]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an undo is offered for a few seconds, then the bar leaves
   useEffect(() => {

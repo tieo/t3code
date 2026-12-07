@@ -29,10 +29,13 @@ export interface ZenUndo {
 interface ZenState {
   /** The item in view; it stays in view while other items come and go. */
   readonly currentKey: string | null;
-  /** Items answered or set aside here, kept out of view until the server agrees. */
-  readonly handled: Readonly<Record<string, true>>;
-  /** Items whose answer was sent here, so their leaving is never taken for an answer elsewhere. */
-  readonly answering: Readonly<Record<string, true>>;
+  /**
+   * Requests (and replies) answered or set aside here, by mark (zenMarkOf), with when: kept out of
+   * view until the server agrees.
+   */
+  readonly handled: Readonly<Record<string, number>>;
+  /** Requests whose answer was sent here, so their going is never taken for an answer elsewhere. */
+  readonly answering: Readonly<Record<string, number>>;
   /** Answers in progress, by request id, so leaving an item and coming back keeps them. */
   readonly drafts: Readonly<Record<string, Record<string, PendingUserInputDraftAnswer>>>;
   /** Which question of a message the phone shows, by request id. */
@@ -69,38 +72,41 @@ export function setZenCurrent(key: string | null) {
   );
 }
 
+function setMark(marks: Readonly<Record<string, number>>, key: string, on: boolean) {
+  if (on === (marks[key] !== undefined)) return marks;
+  const next = { ...marks };
+  if (on) next[key] = Date.now();
+  else delete next[key];
+  return next;
+}
+
 export function markZenHandled(key: string, handled: boolean) {
   useZenStore.setState((state) => {
-    if (handled === (state.handled[key] === true)) return state;
-    const next = { ...state.handled };
-    if (handled) next[key] = true;
-    else delete next[key];
-    return { handled: next };
+    const next = setMark(state.handled, key, handled);
+    return next === state.handled ? state : { handled: next };
   });
 }
 
 export function setZenAnswering(key: string, answering: boolean) {
   useZenStore.setState((state) => {
-    if (answering === (state.answering[key] === true)) return state;
-    const next = { ...state.answering };
-    if (answering) next[key] = true;
-    else delete next[key];
-    return { answering: next };
+    const next = setMark(state.answering, key, answering);
+    return next === state.answering ? state : { answering: next };
   });
 }
 
-/**
- * Forgets marks for items the server no longer lists, except the item in view. Item keys name one
- * request or reply, so a mark left behind can never hide a later item; this only keeps the store
- * small.
- */
-export function pruneZenHandled(liveKeys: ReadonlySet<string>, inView: string | null) {
+// Long enough for the server to take an answer; a request still pending after it shows again.
+const MARK_KEPT_MS = 2 * 60_000;
+
+/** Forgets marks no item the server lists still names, once the server had time to agree. */
+export function pruneZenHandled(liveMarks: ReadonlySet<string>, now: number) {
   const { handled, answering } = useZenStore.getState();
-  const keep = (marks: Readonly<Record<string, true>>) => {
-    const stale = Object.keys(marks).filter((key) => key !== inView && !liveKeys.has(key));
+  const keep = (marks: Readonly<Record<string, number>>) => {
+    const stale = Object.entries(marks).filter(
+      ([key, at]) => !liveMarks.has(key) && now - at > MARK_KEPT_MS,
+    );
     if (stale.length === 0) return marks;
     const next = { ...marks };
-    for (const key of stale) delete next[key];
+    for (const [key] of stale) delete next[key];
     return next;
   };
   const nextHandled = keep(handled);
