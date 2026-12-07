@@ -10,9 +10,12 @@ import {
   fleetLinkAction,
   fleetLinkOffer,
   fleetSearch,
+  fleetTextLines,
+  fleetTextWidth,
   fleetStacks,
   isRouteEdge,
   layoutFleetGraph,
+  withFleetText,
   type FleetConnectMachineInput,
   type FleetEnvironmentInput,
   type FleetLayout,
@@ -377,6 +380,33 @@ describe("selecting and finding machines", () => {
   });
 });
 
+describe("forwarded routes", () => {
+  it("carries the forwarding environment onto the route edge", () => {
+    const graph = build([
+      environment("desktop", "hidden", {
+        routes: [{ id: "forward", kind: "loopback", label: "Through staging", via: "staging" }],
+        activeRouteId: "forward",
+      }),
+    ]);
+    const [route] = graph.edges.filter(isRouteEdge);
+    expect(route).toMatchObject({ routeLabel: "Through staging", via: "staging", state: "in-use" });
+    expect(graph.nodes.find((entry) => entry.id === node("desktop"))).toMatchObject({
+      outgoing: "hidden",
+    });
+  });
+});
+
+describe("fleet text sizing", () => {
+  it("wraps at spaces and breaks a word wider than a line", () => {
+    expect(fleetTextLines("", 11, 88)).toBe(1);
+    expect(fleetTextLines("2 links out", 11, 88)).toBe(1);
+    expect(fleetTextLines("Links not shared through staging", 11, 88)).toBe(3);
+    expect(fleetTextLines("x".repeat(40), 11, 88)).toBe(
+      Math.ceil(fleetTextWidth("x".repeat(40), 11) / 88),
+    );
+  });
+});
+
 describe("layoutFleetGraph", () => {
   const membersOf = (stacks: ReturnType<typeof fleetStacks>) =>
     new Map(stacks.flatMap((stack) => stack.memberIds.map((member) => [member, stack.id])));
@@ -397,5 +427,42 @@ describe("layoutFleetGraph", () => {
       "environments",
       "targets",
     ]);
+  });
+
+  it("sizes cards, route names and link names to their words, at every width", () => {
+    const access = "Auto-accept edits";
+    const graph = withFleetText(
+      build([
+        environment("staging", [link("desktop"), link("work-laptop WSL", { access: "auto-accept-edits" })]),
+        environment("work-laptop WSL", [link("staging", { access: "auto-accept-edits" })]),
+        environment("desktop", "hidden", {
+          routes: [{ id: "forward", kind: "loopback", label: "Through work-laptop WSL", via: "x" }],
+          activeRouteId: "forward",
+        }),
+      ]),
+      {
+        status: (entry) =>
+          entry.label === "desktop" ? "Links not shared through work-laptop WSL" : "2 links out",
+        access: () => access,
+      },
+    );
+    for (const width of [390, 1100, 1680]) {
+      const layout = layoutFleetGraph(graph, [], width);
+      expectNoOverlap(layout, new Map());
+      const desktop = layout.nodes.get(node("desktop"))!;
+      const short = layout.nodes.get(node("staging"))!;
+      // The status takes three lines or more under a one-line name.
+      expect(desktop.height).toBeGreaterThanOrEqual(20 + 4 * 16);
+      expect(short.height).toBe(56);
+      for (const geometry of layout.routes.values()) {
+        expect(geometry.pill.width).toBeGreaterThanOrEqual(
+          fleetTextWidth("Through work-laptop WSL", 11) + 12,
+        );
+      }
+      for (const geometry of layout.links.values()) {
+        if (geometry.badge === null) continue;
+        expect(geometry.badge.width).toBeGreaterThanOrEqual(fleetTextWidth(access, 11) + 31);
+      }
+    }
   });
 });
