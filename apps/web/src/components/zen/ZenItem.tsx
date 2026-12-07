@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/client-runtime/state/models";
 import {
   buildPendingUserInputAnswers,
+  isPendingUserInputOptionSelected,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
@@ -25,6 +26,7 @@ import {
 import type { ZenItem as ZenQueueItem } from "@t3tools/client-runtime/state/zen-queue";
 import type { ProviderApprovalDecision, ScopedThreadRef } from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
+import { ClockIcon, XIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import {
@@ -43,6 +45,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { requestCustomSnooze } from "../CustomSnoozeDialog";
 import { resolveSnoozePresets } from "../Sidebar.snooze";
+import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ZenApproval } from "./ZenApproval";
@@ -60,6 +63,7 @@ import {
 import { ZenMockPane } from "./ZenMockPane";
 import { ZenQuestions } from "./ZenQuestions";
 import { readLatestTurn } from "./zen.logic";
+import { queueZenOutbox, removeZenOutbox, useZenOutbox, zenOutboxAnswerId } from "./zenOutbox";
 import { useZenNow } from "./useZenQueue";
 import {
   clearZenDraft,
@@ -198,11 +202,13 @@ export function ZenItem(props: ZenItemProps) {
           threadRef={threadRef}
           userInput={userInput}
           phone={phone}
-          disabled={!props.online || props.answeredElsewhere}
+          online={props.online}
+          disabled={props.answeredElsewhere}
           answeredElsewhere={props.answeredElsewhere}
           onAnswered={props.onNext}
         />
       ) : null}
+      <ZenWaitingToSend itemKey={item.key} />
       {item.kind === "reply" || item.kind === "openItem" ? (
         <ZenReadItem
           item={item}
@@ -222,7 +228,8 @@ export function ZenItem(props: ZenItemProps) {
       thread={thread}
       approval={approvals[0] ?? null}
       userInput={userInput}
-      online={props.online && !props.answeredElsewhere}
+      online={props.online}
+      disabled={props.answeredElsewhere}
       onSent={props.onNext}
     />
   );
@@ -310,6 +317,43 @@ function ZenRequestSkeleton() {
   );
 }
 
+/** Text given offline for this item, waiting on this device; each can be taken back. */
+function ZenWaitingToSend({ itemKey }: { itemKey: string }) {
+  const gt = useGT();
+  const entries = useZenOutbox((state) => state.entries);
+  const waiting = Object.values(entries).filter(
+    (entry) => entry.itemKey === itemKey && entry.text !== undefined,
+  );
+  if (waiting.length === 0) return null;
+  return (
+    <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={gt`Waiting to send`}>
+      {waiting.map((entry) => (
+        <li
+          key={entry.id}
+          className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/8 py-2.5 ps-4 pe-2"
+        >
+          <ClockIcon
+            className="mt-1 size-4 shrink-0 text-warning"
+            aria-label={gt`Waiting to send until the machine is back`}
+          />
+          <p className="m-0 line-clamp-3 min-w-0 flex-1 py-0.5 text-sm whitespace-pre-wrap text-foreground">
+            {entry.text}
+          </p>
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            aria-label={gt`Take back`}
+            title={gt`Take this back before it is sent`}
+            onClick={() => removeZenOutbox(entry.id)}
+          >
+            <XIcon />
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** Sends an item's pinned notes to its thread after its answer, then forgets them. */
 function useSendPinnedNotes(
   itemKey: string,
@@ -377,6 +421,7 @@ function ZenQuestionItem({
   threadRef,
   userInput,
   phone,
+  online,
   disabled,
   answeredElsewhere,
   onAnswered,
@@ -387,6 +432,8 @@ function ZenQuestionItem({
   threadRef: ScopedThreadRef;
   userInput: ThreadPendingUserInput;
   phone: boolean;
+  /** Offline, an answer waits on this device and goes out when the machine is back. */
+  online: boolean;
   disabled: boolean;
   answeredElsewhere: boolean;
   onAnswered: () => void;
@@ -401,9 +448,27 @@ function ZenQuestionItem({
   const [sending, setSending] = useState(false);
   const canRespond = userInput.responseCapability !== "not_resumable";
   const several = userInput.questions.length > 1;
+  const outboxId = zenOutboxAnswerId(threadRef.environmentId, userInput.requestId);
+  const queued = useZenOutbox((state) => outboxId in state.entries);
 
   const send = async (answersDrafts: Record<string, PendingUserInputDraftAnswer>) => {
     const answers = buildPendingUserInputAnswers(userInput.questions, answersDrafts);
+    if (!online) {
+      // Picking the waiting answer again takes it back; another pick replaces it.
+      if (answers === null) removeZenOutbox(outboxId);
+      else
+        queueZenOutbox({
+          id: outboxId,
+          kind: "answer",
+          environmentId: threadRef.environmentId,
+          threadId: threadRef.threadId,
+          itemKey,
+          requestId: userInput.requestId,
+          answers,
+          queuedAt: new Date().toISOString(),
+        });
+      return;
+    }
     if (answers === null || sending) return;
     setSending(true);
     const leave = window.setTimeout(() => {
@@ -428,6 +493,7 @@ function ZenQuestionItem({
   return (
     <ZenQuestions
       side={side}
+      queued={queued}
       questions={userInput.questions}
       drafts={drafts}
       answers={answeredElsewhere ? {} : undefined}
@@ -439,6 +505,16 @@ function ZenQuestionItem({
       onToggle={(questionId, value) => {
         const question = userInput.questions.find((entry) => entry.id === questionId);
         if (!question) return;
+        if (
+          queued &&
+          !question.multiSelect &&
+          isPendingUserInputOptionSelected(question, drafts[questionId], value)
+        ) {
+          // The waiting answer, picked again, is taken back before it goes out.
+          removeZenOutbox(outboxId);
+          setZenDraft(userInput.requestId, questionId, { customAnswer: "" });
+          return;
+        }
         const next = togglePendingUserInputOptionSelection(question, drafts[questionId], value);
         setZenDraft(userInput.requestId, questionId, next);
         if (question.multiSelect) return;
@@ -627,13 +703,16 @@ function ZenItemDock({
   approval,
   userInput,
   online,
+  disabled,
   onSent,
 }: {
   item: ZenQueueItem;
   thread: EnvironmentThreadShell | null;
   approval: ThreadPendingApproval | null;
   userInput: ThreadPendingUserInput | null;
+  /** Offline, an answer or a reply waits on this device; an approval cannot be decided. */
   online: boolean;
+  disabled: boolean;
   onSent: () => void;
 }) {
   const gt = useGT();
@@ -656,7 +735,7 @@ function ZenItemDock({
     text,
     textareaRef,
     onTextChange: (next) => setZenDock(item.key, next),
-    disabled: !online,
+    disabled: disabled || !online,
     offerSetup: true,
   });
 
@@ -679,16 +758,27 @@ function ZenItemDock({
           ? "reply"
           : null;
   const requestStaysOpen = mode === "reply" && (approval !== null || userInput !== null);
+  const blocked = disabled || (!online && mode === "feedback");
 
   if (mode === null) return null;
 
   const submit = async () => {
     const typed = text.trim();
-    if (typed.length === 0 || pending) return;
+    if (typed.length === 0 || pending || blocked) return;
     // Pinned notes travel in the same message as a reply or feedback.
     const notes =
       mode === "answer" ? null : zenPinsMessage(useZenStore.getState().pins[item.key] ?? []);
     const value = notes === null ? typed : `${typed}\n\n${notes}`;
+    if (!online) {
+      queueDockText(value);
+      if (notes !== null) setZenPins(item.key, []);
+      setZenDock(item.key, "");
+      if (mode === "reply" && !requestStaysOpen) {
+        markZenHandled(item.key, true);
+        onSent();
+      }
+      return;
+    }
     setPending(true);
     let failed = false;
     if (mode === "answer" && freeQuestion && userInput) {
@@ -752,6 +842,43 @@ function ZenItemDock({
     onSent();
   };
 
+  // Offline the text waits on this device: a typed answer as the request's answer, else a message.
+  const queueDockText = (value: string) => {
+    const queuedAt = new Date().toISOString();
+    const base = {
+      environmentId: threadRef.environmentId,
+      threadId: threadRef.threadId,
+      itemKey: item.key,
+      queuedAt,
+    };
+    if (mode === "answer" && freeQuestion && userInput) {
+      const answers = buildPendingUserInputAnswers(userInput.questions, {
+        [freeQuestion.id]: setPendingUserInputCustomAnswer(freeQuestion, undefined, value),
+      });
+      if (answers === null) return;
+      queueZenOutbox({
+        ...base,
+        id: zenOutboxAnswerId(threadRef.environmentId, userInput.requestId),
+        kind: "answer",
+        requestId: userInput.requestId,
+        answers,
+        text: value,
+      });
+      return;
+    }
+    if (!thread) return;
+    const messageId = newMessageId();
+    queueZenOutbox({
+      ...base,
+      id: `message:${messageId}`,
+      kind: "message",
+      messageId,
+      text: value,
+      runtimeMode: thread.runtimeMode,
+      interactionMode: thread.interactionMode,
+    });
+  };
+
   return (
     <ZenDock
       textareaRef={textareaRef}
@@ -774,9 +901,10 @@ function ZenItemDock({
             : gt`Send the reply`
       }
       lead={mode === "answer" && (freeQuestion?.options.length ?? 0) === 0}
-      disabled={!online}
+      disabled={blocked}
       pending={pending}
-      voice={<TextFieldSpeechControls speech={speech} disabled={!online} />}
+      waiting={!online}
+      voice={<TextFieldSpeechControls speech={speech} disabled={disabled || !online} />}
     />
   );
 }
