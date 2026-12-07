@@ -159,13 +159,39 @@ describe("seatMoveCommands", () => {
     ...extra,
   });
   const source = provider("claude-a", [window(100)]);
+  const groups: ReadonlyMap<string, string> = new Map(
+    ["claude-a", "claude-b", "claude-c", "claude-d"].map((id) => [id, "personal"] as const),
+  );
   const switchTarget = (commands: ReadonlyArray<OrchestrationV2Command> | null) => {
     const command = commands?.[0];
     return command?.type === "provider.switch" ? command.modelSelection : undefined;
   };
 
   it("stays put without another instance", () => {
-    assert.isNull(seatMoveCommands(thread, context(), [source], nowMs));
+    assert.isNull(seatMoveCommands(thread, context(), [source], nowMs, groups));
+  });
+
+  it("moves only between instances of the failed instance's group", () => {
+    const providers = [source, provider("claude-b", [window(10)])];
+    // A seat without a group never moves, nor takes a thread.
+    assert.isNull(seatMoveCommands(thread, context(), providers, nowMs, new Map()));
+    assert.isNull(
+      seatMoveCommands(thread, context(), providers, nowMs, new Map([["claude-a", "personal"]])),
+    );
+    // A work seat with room never takes a personal thread.
+    assert.isNull(
+      seatMoveCommands(
+        thread,
+        context(),
+        providers,
+        nowMs,
+        new Map([
+          ["claude-a", "personal"],
+          ["claude-b", "work"],
+        ]),
+      ),
+    );
+    assert.isNotNull(seatMoveCommands(thread, context(), providers, nowMs, groups));
   });
 
   it("never moves to an instance that is itself limited", () => {
@@ -176,7 +202,7 @@ describe("seatMoveCommands", () => {
         window(100, { kind: "weekly", windowDurationMins: 10080 }),
       ]),
     ];
-    assert.isNull(seatMoveCommands(thread, context(), providers, nowMs));
+    assert.isNull(seatMoveCommands(thread, context(), providers, nowMs, groups));
   });
 
   it("treats unknown readings as no room", () => {
@@ -191,7 +217,7 @@ describe("seatMoveCommands", () => {
         },
       }),
     ]) {
-      assert.isNull(seatMoveCommands(thread, context(), [source, unknown], nowMs));
+      assert.isNull(seatMoveCommands(thread, context(), [source, unknown], nowMs, groups));
     }
   });
 
@@ -202,7 +228,7 @@ describe("seatMoveCommands", () => {
       provider("claude-b", [window(90), window(5, { kind: "weekly", windowDurationMins: 10080 })]),
       provider("claude-c", [window(30), window(80, { kind: "weekly", windowDurationMins: 10080 })]),
     ];
-    const commands = seatMoveCommands(thread, context(), providers, nowMs);
+    const commands = seatMoveCommands(thread, context(), providers, nowMs, groups);
     assert.deepStrictEqual(switchTarget(commands), {
       instanceId: ProviderInstanceId.make("claude-c"),
       model: "claude-opus",
@@ -216,7 +242,7 @@ describe("seatMoveCommands", () => {
       assert.equal(resume.creationSource, "server");
     }
     // A re-sweep of the same failure issues the same command ids.
-    assert.deepStrictEqual(seatMoveCommands(thread, context(), providers, nowMs), commands);
+    assert.deepStrictEqual(seatMoveCommands(thread, context(), providers, nowMs, groups), commands);
   });
 
   it("skips an instance the thread already hit its limit on until that reset", () => {
@@ -232,7 +258,7 @@ describe("seatMoveCommands", () => {
       ],
     });
     assert.equal(
-      switchTarget(seatMoveCommands(thread, limitedOnB, providers, nowMs))?.instanceId,
+      switchTarget(seatMoveCommands(thread, limitedOnB, providers, nowMs, groups))?.instanceId,
       "claude-c",
     );
     const passedOnB = context({
@@ -241,7 +267,7 @@ describe("seatMoveCommands", () => {
       ],
     });
     assert.equal(
-      switchTarget(seatMoveCommands(thread, passedOnB, providers, nowMs))?.instanceId,
+      switchTarget(seatMoveCommands(thread, passedOnB, providers, nowMs, groups))?.instanceId,
       "claude-b",
     );
   });
@@ -252,7 +278,7 @@ describe("seatMoveCommands", () => {
       provider("codex", [window(0)], { driver: ProviderDriverKind.make("codex") }),
       provider("claude-off", [window(0)], { enabled: false }),
     ];
-    assert.isNull(seatMoveCommands(thread, context(), providers, nowMs));
+    assert.isNull(seatMoveCommands(thread, context(), providers, nowMs, groups));
   });
 
   it("only continues once the thread already sits on a seat with room", () => {
@@ -263,7 +289,7 @@ describe("seatMoveCommands", () => {
         model: "claude-opus",
       },
     });
-    const commands = seatMoveCommands(thread, moved, providers, nowMs);
+    const commands = seatMoveCommands(thread, moved, providers, nowMs, groups);
     assert.deepStrictEqual(
       commands?.map((command) => command.type),
       ["message.dispatch"],
@@ -273,7 +299,7 @@ describe("seatMoveCommands", () => {
   it("leaves a failure whose reset passed to the plain resume", () => {
     const passed = failedThread(2 * HOUR_MS, HOUR_MS);
     const providers = [source, provider("claude-b", [window(10)])];
-    assert.isNull(seatMoveCommands(passed, context(), providers, nowMs));
+    assert.isNull(seatMoveCommands(passed, context(), providers, nowMs, groups));
   });
 });
 
