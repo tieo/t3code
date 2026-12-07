@@ -612,18 +612,18 @@ function ZenItemDock({
     userInput.questions[0]!.allowCustomAnswer !== false
       ? userInput.questions[0]!
       : null;
+  // Text that cannot answer the request goes to the thread as a reply; the request stays open.
   const mode =
-    approval !== null
-      ? approval.supportsFeedback && approval.responseCapability === "live"
-        ? "feedback"
-        : null
-      : userInput !== null
-        ? freeQuestion !== null && userInput.responseCapability !== "not_resumable"
-          ? "answer"
-          : null
+    approval !== null && approval.supportsFeedback && approval.responseCapability === "live"
+      ? "feedback"
+      : approval === null &&
+          freeQuestion !== null &&
+          userInput?.responseCapability !== "not_resumable"
+        ? "answer"
         : thread !== null
           ? "reply"
           : null;
+  const requestStaysOpen = mode === "reply" && (approval !== null || userInput !== null);
 
   if (mode === null) return null;
 
@@ -686,8 +686,8 @@ function ZenItemDock({
     setPending(false);
     if (failed) return;
     setZenDock(item.key, "");
-    markZenHandled(item.key, true);
-    setZenUndo("answered", null);
+    if (!requestStaysOpen) markZenHandled(item.key, true);
+    setZenUndo(mode === "reply" ? "replied" : "answered", null);
     onSent();
   };
 
