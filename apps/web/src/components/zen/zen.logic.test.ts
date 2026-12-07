@@ -8,7 +8,15 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { readLatestTurn, readOptionLabel } from "./zen.logic";
+import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
+
+import {
+  addZenPin,
+  readLatestTurn,
+  readOptionLabel,
+  resolveZenShown,
+  ZEN_MAX_PINS,
+} from "./zen.logic";
 
 describe("readOptionLabel", () => {
   it.each([
@@ -96,5 +104,52 @@ describe("readLatestTurn", () => {
     );
     expect(turn.userMessage).toBeNull();
     expect(turn.messageItemIds).toEqual([TurnItemId.make("second")]);
+  });
+});
+
+describe("resolveZenShown", () => {
+  const item = (key: string) =>
+    ({ key, kind: "question", thread: {}, since: "", openItems: [] }) as unknown as ZenItem;
+  const asked = item("request:env:t:req-1");
+  const later = item("request:env:t2:req-2");
+
+  it("keeps the item it showed when it leaves after an answer sent here", () => {
+    const shown = { item: asked, index: 0 };
+    const view = (marks: { answering?: boolean; handled?: boolean }) =>
+      resolveZenShown({
+        items: [later],
+        liveKeys: new Set([later.key]),
+        currentKey: asked.key,
+        shown,
+        handled: marks.handled ? { [asked.key]: true } : {},
+        answering: marks.answering ? { [asked.key]: true } : {},
+      });
+    expect(view({ answering: true })).toMatchObject({ current: asked, answeredElsewhere: false });
+    expect(view({})).toMatchObject({ current: asked, answeredElsewhere: true });
+    expect(view({ answering: true, handled: true })).toMatchObject({
+      current: later,
+      answeredElsewhere: false,
+    });
+  });
+});
+
+describe("addZenPin", () => {
+  const pin = {
+    id: "pin-1",
+    page: "p",
+    pageTitle: "Page",
+    state: null,
+    stateTitle: null,
+    x: 1,
+    y: 2,
+    label: "",
+  };
+
+  it("pins only a click the reader made while pinning, and never more than the cap", () => {
+    expect(addZenPin([], pin, { pinMode: false, userActive: true })).toBeNull();
+    expect(addZenPin([], pin, { pinMode: true, userActive: false })).toBeNull();
+    expect(addZenPin([], pin, { pinMode: true, userActive: true })).toEqual([{ ...pin, note: "" }]);
+    const full = Array.from({ length: ZEN_MAX_PINS }, () => ({ ...pin, note: "" }));
+    expect(addZenPin(full, pin, { pinMode: true, userActive: true })).toBeNull();
   });
 });

@@ -20,6 +20,7 @@ export function ZenDock({
   disabled = false,
   pending = false,
   waiting = false,
+  sendsAlone = false,
   voice,
   textareaRef,
   className,
@@ -35,12 +36,14 @@ export function ZenDock({
   pending?: boolean;
   /** The machine is offline: what is sent waits on this device until it is back. */
   waiting?: boolean;
+  /** Something besides the text goes with a send, such as pinned notes, so empty text sends too. */
+  sendsAlone?: boolean;
   voice?: ReactNode;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
   className?: string;
 }) {
   const gt = useGT();
-  const ready = value.trim().length > 0 && !disabled && !pending;
+  const ready = (value.trim().length > 0 || sendsAlone) && !disabled && !pending;
   return (
     <div
       data-zen-dock=""

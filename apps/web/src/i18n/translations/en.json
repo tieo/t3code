@@ -22892,7 +22892,6 @@
   "eef54f304dc4813e": ["Undo (", ["shortcut"], ")"],
   "9c4cfb94ffd1d392": "Wake early for a question or approval",
   "6bb0f97bf3aac8e3": "Remind me",
-  "8cf4e057d1f5d498": "Nothing waiting",
   "2bb388522d3b08f2": "Leave Zen",
   "f510356291976f4f": "Undo",
   "e3ab2e2511c53475": "Sending",
@@ -23036,5 +23035,10 @@
   "651de4a1f6ea7060": ["since ", ["time"]],
   "a804c7a7b6a0ddd5": "Final answers only",
   "20c621ed2ec3ba9a": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.",
-  "51f059f59ea584f9": "hide tool calls commands edits searches work log activity quiet chat final answers only"
+  "51f059f59ea584f9": "hide tool calls commands edits searches work log activity quiet chat final answers only",
+  "91a6076e21d94c38": ["Open requests on ", ["machines"], " are unknown"],
+  "65fa0b1f44aaffa6": "Nothing waiting",
+  "7f30824ff8c8cd55": "Notes pinned on the pages",
+  "1a17a3b7ceee4110": ["Note ", ["number"]],
+  "71db5885825c7c72": ["Remove pin ", ["number"]]
 }

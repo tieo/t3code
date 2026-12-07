@@ -5,6 +5,7 @@ import type { ZenUndoAction } from "./ZenControls";
 
 /** A note the user pinned on a spot of a page, sent with the next thing sent for its item. */
 export interface ZenPin {
+  readonly id: string;
   readonly page: string;
   readonly pageTitle: string;
   /** The page's state when pinned, when the page has states. */
@@ -14,6 +15,7 @@ export interface ZenPin {
   readonly y: number;
   /** The text of what was clicked, so the agent knows the spot without coordinates. */
   readonly label: string;
+  /** Typed in Zen itself; the page only shows it. */
   readonly note: string;
 }
 
@@ -29,6 +31,8 @@ interface ZenState {
   readonly currentKey: string | null;
   /** Items answered or set aside here, kept out of view until the server agrees. */
   readonly handled: Readonly<Record<string, true>>;
+  /** Items whose answer was sent here, so their leaving is never taken for an answer elsewhere. */
+  readonly answering: Readonly<Record<string, true>>;
   /** Answers in progress, by request id, so leaving an item and coming back keeps them. */
   readonly drafts: Readonly<Record<string, Record<string, PendingUserInputDraftAnswer>>>;
   /** Which question of a message the phone shows, by request id. */
@@ -39,6 +43,8 @@ interface ZenState {
   readonly pins: Readonly<Record<string, ReadonlyArray<ZenPin>>>;
   /** Clicking a page pins a note instead of using the page. */
   readonly pinMode: boolean;
+  /** The pin whose note field takes focus when it shows. */
+  readonly focusPin: string | null;
   readonly lastUndo: ZenUndo | null;
 }
 
@@ -46,11 +52,13 @@ interface ZenState {
 export const useZenStore = create<ZenState>(() => ({
   currentKey: null,
   handled: {},
+  answering: {},
   drafts: {},
   parts: {},
   dock: {},
   pins: {},
   pinMode: false,
+  focusPin: null,
   lastUndo: null,
 }));
 
@@ -71,14 +79,34 @@ export function markZenHandled(key: string, handled: boolean) {
   });
 }
 
-/** Forgets handled marks for items the server no longer lists, so a returning item shows again. */
-export function pruneZenHandled(liveKeys: ReadonlySet<string>) {
-  const { handled } = useZenStore.getState();
-  const stale = Object.keys(handled).filter((key) => !liveKeys.has(key));
-  if (stale.length === 0) return;
-  const next = { ...handled };
-  for (const key of stale) delete next[key];
-  useZenStore.setState({ handled: next });
+export function setZenAnswering(key: string, answering: boolean) {
+  useZenStore.setState((state) => {
+    if (answering === (state.answering[key] === true)) return state;
+    const next = { ...state.answering };
+    if (answering) next[key] = true;
+    else delete next[key];
+    return { answering: next };
+  });
+}
+
+/**
+ * Forgets marks for items the server no longer lists, except the item in view. Item keys name one
+ * request or reply, so a mark left behind can never hide a later item; this only keeps the store
+ * small.
+ */
+export function pruneZenHandled(liveKeys: ReadonlySet<string>, inView: string | null) {
+  const { handled, answering } = useZenStore.getState();
+  const keep = (marks: Readonly<Record<string, true>>) => {
+    const stale = Object.keys(marks).filter((key) => key !== inView && !liveKeys.has(key));
+    if (stale.length === 0) return marks;
+    const next = { ...marks };
+    for (const key of stale) delete next[key];
+    return next;
+  };
+  const nextHandled = keep(handled);
+  const nextAnswering = keep(answering);
+  if (nextHandled !== handled || nextAnswering !== answering)
+    useZenStore.setState({ handled: nextHandled, answering: nextAnswering });
 }
 
 export function setZenDraft(
@@ -119,6 +147,10 @@ export function setZenPins(key: string, pins: ReadonlyArray<ZenPin>) {
 
 export function setZenPinMode(pinMode: boolean) {
   useZenStore.setState({ pinMode });
+}
+
+export function setZenFocusPin(focusPin: string | null) {
+  useZenStore.setState({ focusPin });
 }
 
 /** The pinned notes of an item as one message for its agent, or null when there are none. */

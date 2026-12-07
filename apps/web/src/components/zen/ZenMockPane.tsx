@@ -25,7 +25,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
-import { cn } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { Button } from "../ui/button";
@@ -40,7 +40,8 @@ import {
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
-import { setZenPinMode, setZenPins, useZenStore, type ZenPin } from "./zenStore";
+import { addZenPin } from "./zen.logic";
+import { setZenFocusPin, setZenPinMode, setZenPins, useZenStore, type ZenPin } from "./zenStore";
 
 const NO_PINS: ReadonlyArray<ZenPin> = [];
 
@@ -164,14 +165,14 @@ export function ZenMockPane({
   const onPage = (pin: ZenPin) =>
     pin.page === page.attachmentId && pin.state === (currentState?.id ?? null);
   const pagePins = pins.filter(onPage);
-  const focusNewPin = useRef(false);
-  const pinLabels = { note: gt`Note`, remove: gt`Remove pin` };
+  const pinLabels = { remove: gt`Remove pin` };
   const onPin = (event: HtmlRenderMockPinEvent) => {
     if (event.action === "add") {
-      focusNewPin.current = true;
-      setZenPins(itemKey, [
-        ...pins,
+      const id = randomUUID();
+      const next = addZenPin(
+        pins,
         {
+          id,
           page: page.attachmentId,
           pageTitle: page.title,
           state: currentState?.id ?? null,
@@ -179,24 +180,27 @@ export function ZenMockPane({
           x: event.x,
           y: event.y,
           label: event.label,
-          note: "",
         },
-      ]);
+        {
+          pinMode: useZenStore.getState().pinMode,
+          userActive: navigator.userActivation?.isActive !== false,
+        },
+      );
+      if (next === null) return;
+      setZenPins(itemKey, next);
+      setZenFocusPin(id);
       return;
     }
     const target = pagePins[event.index];
-    if (!target) return;
-    setZenPins(
-      itemKey,
-      event.action === "remove"
-        ? pins.filter((pin) => pin !== target)
-        : pins.map((pin) => (pin === target ? { ...pin, note: event.note } : pin)),
-    );
+    if (target)
+      setZenPins(
+        itemKey,
+        pins.filter((pin) => pin !== target),
+      );
   };
   const syncPins = () => {
     post(htmlRenderMockPinModeMessage(pinMode));
-    post(htmlRenderMockPinsMessage(pagePins, pinLabels, focusNewPin.current));
-    focusNewPin.current = false;
+    post(htmlRenderMockPinsMessage(pagePins, pinLabels));
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors pin mode and this page's pins into the sandboxed page, which draws them
   useEffect(syncPins, [syncPins]);

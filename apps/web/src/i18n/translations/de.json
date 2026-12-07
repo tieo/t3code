@@ -23261,7 +23261,6 @@
   "eef54f304dc4813e": ["Rückgängig (", ["shortcut"], ")"],
   "9c4cfb94ffd1d392": "Früher wecken bei Frage oder Genehmigung",
   "6bb0f97bf3aac8e3": "Erinnern",
-  "8cf4e057d1f5d498": "Nichts wartet",
   "2bb388522d3b08f2": "Zen verlassen",
   "f510356291976f4f": "Rückgängig",
   "e3ab2e2511c53475": "Wird gesendet",
@@ -23404,5 +23403,10 @@
   "651de4a1f6ea7060": ["seit ", ["time"]],
   "a804c7a7b6a0ddd5": "Nur Endantworten",
   "20c621ed2ec3ba9a": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Nur Endantworten“ blendet auch die Nachrichten des Agenten vor seiner letzten Antwort aus. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "51f059f59ea584f9": "tool-aufrufe ausblenden befehle bearbeitungen suchen arbeitsprotokoll aktivität ruhiger chat nur endgültige antworten"
+  "51f059f59ea584f9": "tool-aufrufe ausblenden befehle bearbeitungen suchen arbeitsprotokoll aktivität ruhiger chat nur endgültige antworten",
+  "91a6076e21d94c38": ["Offene Anfragen auf ", ["machines"], " sind unbekannt"],
+  "65fa0b1f44aaffa6": "Nichts wartet",
+  "7f30824ff8c8cd55": "Auf den Seiten angeheftete Notizen",
+  "1a17a3b7ceee4110": ["Notiz ", ["number"]],
+  "71db5885825c7c72": ["Pin ", ["number"], " entfernen"]
 }
