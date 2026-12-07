@@ -20,7 +20,14 @@ import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { zenRequestMark } from "./zen.logic";
-import { queueZenOutbox, removeZenOutbox, useZenOutbox, type ZenOutboxEntry } from "./zenOutbox";
+import {
+  queueZenOutbox,
+  removeZenOutbox,
+  setZenOutboxSending,
+  useZenOutbox,
+  zenOutboxSendingStaleAt,
+  type ZenOutboxEntry,
+} from "./zenOutbox";
 import { markZenHandled, setZenAnswering } from "./zenStore";
 
 /** Sends what Zen queued while a machine was offline, as soon as that machine is connected. */
@@ -40,6 +47,8 @@ export function ZenOutboxDelivery() {
       entry.kind === "answer" ? zenRequestMark(entry.environmentId, entry.requestId) : null;
     // Its request going is this answer landing, not an answer from elsewhere.
     if (mark !== null) setZenAnswering(mark, true);
+    // On its way it may land whatever happens next, so it can no longer be taken back.
+    setZenOutboxSending(entry.id, entry.commandId, true);
     const result =
       entry.kind === "answer"
         ? await respond({
@@ -66,15 +75,18 @@ export function ZenOutboxDelivery() {
               interactionMode: entry.interactionMode,
               dispatchMode: "auto",
               createdAt: new Date().toISOString(),
+              // This outbox retries with the same command id; a lost socket fails this try fast.
+              resendAfterSocketLoss: false,
             },
           });
     if (result._tag !== "Failure") {
       attempts.current.delete(entry.id);
-      removeZenOutbox(entry.id);
+      removeZenOutbox(entry.id, entry.commandId, true);
       if (mark !== null) markZenHandled(mark, true);
       return;
     }
     if (mark !== null) setZenAnswering(mark, false);
+    setZenOutboxSending(entry.id, entry.commandId, false);
     if (isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
     if (shouldRetryThreadOutboxDelivery(error)) {
@@ -83,7 +95,7 @@ export function ZenOutboxDelivery() {
       // Putting the entry back as a new object runs delivery again; a removed entry stays removed.
       window.setTimeout(() => {
         const current = useZenOutbox.getState().entries[entry.id];
-        if (current) queueZenOutbox({ ...current });
+        if (current?.commandId === entry.commandId) queueZenOutbox({ ...current });
       }, threadOutboxRetryDelayMs(attempt));
       return;
     }
@@ -98,7 +110,7 @@ export function ZenOutboxDelivery() {
         .getState()
         .setPrompt(threadRef, before.length > 0 ? `${before}\n\n${entry.text}` : entry.text);
     }
-    removeZenOutbox(entry.id);
+    removeZenOutbox(entry.id, entry.commandId, true);
     toastManager.add(
       stackedThreadToast({
         type: "error",
@@ -126,11 +138,26 @@ export function ZenOutboxDelivery() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends queued answers to each machine as it connects, whatever screen is open
   useEffect(() => {
-    for (const entry of Object.values(entries)) {
-      if (!connected.includes(entry.environmentId) || inFlight.current.has(entry.id)) continue;
-      inFlight.current.add(entry.id);
-      void deliver(entry).finally(() => inFlight.current.delete(entry.id));
-    }
+    let timer: number | undefined;
+    const run = (all: Readonly<Record<string, ZenOutboxEntry>>) => {
+      const now = Date.now();
+      let recheckAt: number | null = null;
+      for (const entry of Object.values(all)) {
+        if (!connected.includes(entry.environmentId) || inFlight.current.has(entry.id)) continue;
+        // Another window is sending it; it comes back here only once that send goes stale.
+        const staleAt = zenOutboxSendingStaleAt(entry);
+        if (staleAt !== null && staleAt > now) {
+          recheckAt = recheckAt === null ? staleAt : Math.min(recheckAt, staleAt);
+          continue;
+        }
+        inFlight.current.add(entry.id);
+        void deliver(entry).finally(() => inFlight.current.delete(entry.id));
+      }
+      if (recheckAt !== null)
+        timer = window.setTimeout(() => run(useZenOutbox.getState().entries), recheckAt - now);
+    };
+    run(entries);
+    return () => window.clearTimeout(timer);
   }, [entries, connected, deliver]);
 
   return null;
