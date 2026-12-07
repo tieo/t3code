@@ -171,6 +171,8 @@ export function ZenView() {
         option.click();
       }
     } else if (key === "Enter") {
+      // A focused control answers its own Enter.
+      if (target instanceof HTMLElement && target.closest("button, a[href], [role=button]")) return;
       click("[data-zen-primary]");
     } else if (key === "/") {
       const field = root?.querySelector<HTMLTextAreaElement>("[data-zen-dock] textarea");
