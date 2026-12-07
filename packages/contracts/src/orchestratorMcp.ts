@@ -554,6 +554,11 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   pendingRequestCount: NonNegativeInt,
   /** Live questions the active turn waits on; answer them with `t3_pending_request`. Absent when none. */
   pendingQuestionRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
+  /**
+   * For a task another environment delegated here: what it and its subagents, side chats and tasks
+   * wait on the user for. Absent when nothing asks, and from environments that predate it.
+   */
+  asksUser: Schema.optional(Schema.Literals(["approval", "user_input", "user_only_input"])),
   archived: Schema.Boolean,
   settled: Schema.Boolean,
   settledAt: Schema.NullOr(IsoDateTime),
