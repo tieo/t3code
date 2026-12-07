@@ -220,7 +220,7 @@ export function ZenItem(props: ZenItemProps) {
 
   if (turn.pages.length > 0 && !phone) {
     return (
-      <div className="relative flex min-h-0 flex-1">
+      <div className="relative flex min-h-0 min-w-0 flex-1">
         <div className="relative flex w-100 shrink-0 flex-col border-e border-border/60 [@media(max-height:700px)]:w-75">
           <div className="min-h-0 flex-1 overflow-y-auto px-7 pt-7 pb-40 [@media(max-height:700px)]:px-4.5 [@media(max-height:700px)]:pt-3.5 [@media(max-height:700px)]:pb-28">
             {body}
@@ -241,7 +241,7 @@ export function ZenItem(props: ZenItemProps) {
     );
   }
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto" data-zen-scroll="">
         <div className="mx-auto w-full px-5 pt-4 pb-36 sm:w-[min(680px,calc(100%-48px))] sm:px-0 sm:pt-18 lg:w-[min(720px,calc(100%-48px))] lg:pb-48 [@media(max-height:700px)]:w-[min(620px,calc(100%-48px))] [@media(max-height:700px)]:pt-5 [@media(max-height:700px)]:pb-30">
           {body}
