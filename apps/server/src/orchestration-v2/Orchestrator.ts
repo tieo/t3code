@@ -1206,6 +1206,23 @@ function withoutPendingModelSelection(thread: OrchestrationV2AppThread): Orchest
   return rest;
 }
 
+/**
+ * Whether a request wakes a snooze belongs to that snooze: a snooze starting takes the setting
+ * in force (`startsWaking`), and a snooze that ends drops it, so no later snooze inherits it.
+ */
+function withSnoozeWake(
+  thread: OrchestrationV2AppThread,
+  startsWaking: boolean | null,
+): OrchestrationV2AppThread {
+  if (
+    startsWaking === null &&
+    (thread.snoozedUntil != null || thread.snoozeWakesOnRequest === undefined)
+  )
+    return thread;
+  const { snoozeWakesOnRequest: _previous, ...rest } = thread;
+  return startsWaking === false ? { ...rest, snoozeWakesOnRequest: false } : rest;
+}
+
 function effectiveThreadModelSelection(
   thread: Pick<OrchestrationV2AppThread, "modelSelection" | "pendingModelSelection">,
 ): ModelSelection {
@@ -5678,12 +5695,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
-    // The setting in force when the user snoozes decides whether a request wakes this snooze.
-    const snoozeWakesOnRequest =
-      command.type === "thread.snooze"
-        ? (yield* serverSettings.getSettings.pipe(Effect.orDie)).snoozeWakeOnRequest
-        : true;
-    const updatedThread: OrchestrationV2AppThread = (() => {
+    const nextThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
           return {
@@ -5738,13 +5750,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.snooze": {
           // Re-snoozing acknowledges the latest wake even at the same time; commandId deduplicates retries.
-          const { snoozeWakesOnRequest: _previous, ...rest } = thread;
           return {
-            ...rest,
+            ...thread,
             snoozedUntil,
             limitRecovery: thread.limitRecovery ? { ...thread.limitRecovery, snooze: false } : null,
             snoozedAt: now,
-            ...(snoozeWakesOnRequest ? {} : { snoozeWakesOnRequest: false }),
             updatedAt: now,
           };
         }
@@ -6305,6 +6315,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
       }
     })();
+    // A snooze that starts here, by the user or on a usage limit, takes the setting in force now.
+    const startsSnooze =
+      nextThread !== thread && nextThread.snoozedUntil != null && nextThread.snoozedAt === now;
+    const updatedThread = withSnoozeWake(
+      nextThread,
+      startsSnooze
+        ? (yield* serverSettings.getSettings.pipe(Effect.orDie)).snoozeWakeOnRequest
+        : null,
+    );
     if (command.type === "thread.pull-request-watch.checks-reopen") {
       if (updatedThread === thread) return;
       yield* emit(
@@ -8572,12 +8591,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.scheduledTaskId !== undefined;
     if (projection.thread.snoozedUntil != null && !automaticWake) {
       const now = yield* DateTime.now;
-      const thread: OrchestrationV2AppThread = {
-        ...projection.thread,
-        snoozedUntil: null,
-        snoozedAt: null,
-        updatedAt: now,
-      };
+      const thread = withSnoozeWake(
+        { ...projection.thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+        null,
+      );
       const event = yield* emit(
         events,
         command,
@@ -12650,7 +12667,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           providerInstanceId: projection.thread.providerInstanceId,
           occurredAt: now,
-          payload: { ...projection.thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+          payload: withSnoozeWake(
+            { ...projection.thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+            null,
+          ),
         });
       }
       yield* emit(
@@ -12975,7 +12995,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           providerInstanceId: projection.thread.providerInstanceId,
           occurredAt: now,
-          payload: { ...projection.thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+          payload: withSnoozeWake(
+            { ...projection.thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+            null,
+          ),
         });
       }
       yield* emit(
@@ -13523,7 +13546,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId: command.threadId,
             providerInstanceId: thread.providerInstanceId,
             occurredAt: now,
-            payload: { ...thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+            payload: withSnoozeWake(
+              { ...thread, snoozedUntil: null, snoozedAt: null, updatedAt: now },
+              null,
+            ),
           });
         }
       }
