@@ -198,6 +198,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --text-4xs--line-height: 1;
   --text-5xs: 0.4375rem;
   --text-5xs--line-height: 1;
+  /* Between text-2xl (24px) and text-3xl (30px) for a question that heads a screen of its own. */
+  --text-display: 1.75rem;
+  --text-display--line-height: 1.36;
   /* Motion. drawer is the decelerating curve for surfaces that slide or pop in
      (composer context, pills). */
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);
