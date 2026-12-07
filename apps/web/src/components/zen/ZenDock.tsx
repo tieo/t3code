@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { ArrowUpIcon, LoaderCircleIcon } from "lucide-react";
+import { ArrowUpIcon, ClockIcon, LoaderCircleIcon } from "lucide-react";
 import type { ReactNode, RefObject } from "react";
 
 import { cn } from "~/lib/utils";
@@ -19,6 +19,7 @@ export function ZenDock({
   lead = false,
   disabled = false,
   pending = false,
+  waiting = false,
   voice,
   textareaRef,
   className,
@@ -32,6 +33,8 @@ export function ZenDock({
   lead?: boolean;
   disabled?: boolean;
   pending?: boolean;
+  /** The machine is offline: what is sent waits on this device until it is back. */
+  waiting?: boolean;
   voice?: ReactNode;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
   className?: string;
@@ -66,13 +69,21 @@ export function ZenDock({
       {voice}
       <Button
         size="icon"
-        variant={ready ? "default" : "secondary"}
+        variant={ready ? (waiting ? "warning-outline" : "default") : "secondary"}
         disabled={!ready}
-        aria-label={submitLabel}
-        title={pending ? gt`Sending` : submitLabel}
+        aria-label={waiting ? gt`Send when the machine is back online` : submitLabel}
+        title={
+          pending ? gt`Sending` : waiting ? gt`Send when the machine is back online` : submitLabel
+        }
         onClick={onSubmit}
       >
-        {pending ? <LoaderCircleIcon className="animate-spin" /> : <ArrowUpIcon />}
+        {pending ? (
+          <LoaderCircleIcon className="animate-spin" />
+        ) : waiting ? (
+          <ClockIcon />
+        ) : (
+          <ArrowUpIcon />
+        )}
       </Button>
     </div>
   );
