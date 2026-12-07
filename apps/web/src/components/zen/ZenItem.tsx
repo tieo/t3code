@@ -26,7 +26,7 @@ import {
 import type { ZenItem as ZenQueueItem } from "@t3tools/client-runtime/state/zen-queue";
 import { CommandId, type ProviderApprovalDecision, type ScopedThreadRef } from "@t3tools/contracts";
 import { msg, useGT, useMessages } from "gt-react";
-import { ClockIcon, XIcon } from "lucide-react";
+import { ClockIcon, LoaderCircleIcon, XIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
@@ -70,7 +70,13 @@ import {
   zenRequestMark,
   ZEN_MAX_PIN_NOTE,
 } from "./zen.logic";
-import { queueZenOutbox, removeZenOutbox, useZenOutbox, zenOutboxAnswerId } from "./zenOutbox";
+import {
+  isZenOutboxSending,
+  queueZenOutbox,
+  removeZenOutbox,
+  useZenOutbox,
+  zenOutboxAnswerId,
+} from "./zenOutbox";
 import { useZenNow } from "./useZenQueue";
 import {
   clearZenDraft,
@@ -372,39 +378,55 @@ function useLeaveAfterAnswer(mark: string, onAnswered: () => void) {
   };
 }
 
-/** Text given offline for this item, waiting on this device; each can be taken back. */
+/**
+ * Text given offline for this item, waiting on this device; each can be taken back until a window
+ * starts sending it, since a send already on its way may still land.
+ */
 function ZenWaitingToSend({ itemKey }: { itemKey: string }) {
   const gt = useGT();
   const entries = useZenOutbox((state) => state.entries);
+  const now = useZenNow();
   const waiting = Object.values(entries).filter(
     (entry) => entry.itemKey === itemKey && entry.text !== undefined,
   );
   if (waiting.length === 0) return null;
   return (
     <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={gt`Waiting to send`}>
-      {waiting.map((entry) => (
-        <li
-          key={entry.id}
-          className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/8 py-2.5 ps-4 pe-2"
-        >
-          <ClockIcon
-            className="mt-1 size-4 shrink-0 text-warning"
-            aria-label={gt`Waiting to send until the machine is back`}
-          />
-          <p className="m-0 line-clamp-3 min-w-0 flex-1 py-0.5 text-sm whitespace-pre-wrap text-foreground">
-            {entry.text}
-          </p>
-          <Button
-            size="icon-sm"
-            variant="ghost-muted"
-            aria-label={gt`Take back`}
-            title={gt`Take this back before it is sent`}
-            onClick={() => removeZenOutbox(entry.id)}
+      {waiting.map((entry) => {
+        const sending = isZenOutboxSending(entry, Date.parse(now));
+        return (
+          <li
+            key={entry.id}
+            className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/8 py-2.5 ps-4 pe-2"
           >
-            <XIcon />
-          </Button>
-        </li>
-      ))}
+            {sending ? (
+              <LoaderCircleIcon
+                className="mt-1 size-4 shrink-0 animate-spin text-warning"
+                aria-label={gt`Sending`}
+              />
+            ) : (
+              <ClockIcon
+                className="mt-1 size-4 shrink-0 text-warning"
+                aria-label={gt`Waiting to send until the machine is back`}
+              />
+            )}
+            <p className="m-0 line-clamp-3 min-w-0 flex-1 py-0.5 text-sm whitespace-pre-wrap text-foreground">
+              {entry.text}
+            </p>
+            {sending ? null : (
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                aria-label={gt`Take back`}
+                title={gt`Take this back before it is sent`}
+                onClick={() => removeZenOutbox(entry.id, entry.commandId)}
+              >
+                <XIcon />
+              </Button>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -579,14 +601,19 @@ function ZenQuestionItem({
   const canRespond = userInput.responseCapability !== "not_resumable";
   const several = userInput.questions.length > 1;
   const outboxId = zenOutboxAnswerId(threadRef.environmentId, userInput.requestId);
-  const queued = useZenOutbox((state) => outboxId in state.entries);
+  const queuedEntry = useZenOutbox((state) => state.entries[outboxId]);
+  const queued = queuedEntry !== undefined;
+  // Once on its way the waiting answer may land, so it can no longer be changed or taken back.
+  const now = useZenNow();
+  const queuedSending =
+    queuedEntry !== undefined && isZenOutboxSending(queuedEntry, Date.parse(now));
 
   const send = async (answersDrafts: Record<string, PendingUserInputDraftAnswer>) => {
     const answers = buildPendingUserInputAnswers(userInput.questions, answersDrafts);
     if (!online) {
       // Picking the waiting answer again takes it back; another pick replaces it.
       if (answers === null) {
-        removeZenOutbox(outboxId);
+        removeZenOutbox(outboxId, null);
         return;
       }
       // What was typed is kept should the machine refuse it.
@@ -639,14 +666,14 @@ function ZenQuestionItem({
       onPart={(next) => setZenPart(userInput.requestId, next)}
       onToggle={(questionId, value) => {
         const question = userInput.questions.find((entry) => entry.id === questionId);
-        if (!question) return;
+        if (!question || queuedSending) return;
         if (
           queued &&
           !question.multiSelect &&
           isPendingUserInputOptionSelected(question, drafts[questionId], value)
         ) {
           // The waiting answer, picked again, is taken back before it goes out.
-          removeZenOutbox(outboxId);
+          removeZenOutbox(outboxId, null);
           setZenDraft(userInput.requestId, questionId, { customAnswer: "" });
           return;
         }
