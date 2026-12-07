@@ -357,6 +357,7 @@ export function renderThreadRowToken(
             iconUrl={iconUrl}
             displayName={instance.displayName}
             accentColor={instance.accentColor}
+            badgeIcon={instance.badgeIcon}
             showBadge={instance.showBadge}
             opacity={opacity}
           />
