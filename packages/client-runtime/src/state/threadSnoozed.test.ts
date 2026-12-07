@@ -85,6 +85,20 @@ describe("effectiveSnoozed", () => {
     expect(effectiveSnoozed({ ...shell, pendingUserInputAt: "invalid" }, { now: NOW })).toBe(false);
   });
 
+  it("keeps a snooze made with early wake off through questions and approvals, not failures", () => {
+    const snoozed = { ...makeShell({ snoozedUntil: FUTURE_WAKE }), snoozeWakesOnRequest: false };
+    const newQuestion = {
+      ...snoozed,
+      hasPendingUserInput: true,
+      pendingUserInputAt: "2026-04-10T10:00:00.000Z",
+    };
+    expect(effectiveSnoozed(newQuestion, { now: NOW })).toBe(true);
+    expect(threadWokeAt(newQuestion, { now: NOW })).toBeNull();
+    expect(effectiveSnoozed({ ...snoozed, hasPendingApprovals: true }, { now: NOW })).toBe(true);
+    expect(effectiveSnoozed({ ...snoozed, pendingGuestMessageCount: 1 }, { now: NOW })).toBe(false);
+    expect(effectiveSnoozed(newQuestion, { now: FUTURE_WAKE })).toBe(false);
+  });
+
   it.each([false])(
     "snoozes existing source questions with blocking=%s and wakes for newer ones",
     (blocking) => {

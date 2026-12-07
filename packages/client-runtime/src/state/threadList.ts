@@ -169,6 +169,7 @@ export type PartitionableThread = Pick<
   | "settledAt"
   | "settledOverride"
   | "snoozedAt"
+  | "snoozeWakesOnRequest"
   | "snoozedUntil"
   | "unsettledAt"
   | "updatedAt"
