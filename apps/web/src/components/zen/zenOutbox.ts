@@ -8,7 +8,12 @@ import {
   type RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { msg } from "gt-react";
 import { create } from "zustand";
+
+import { m } from "~/i18n/messages";
+import { randomUUID } from "~/lib/utils";
+import { toastManager } from "../ui/toast";
 
 interface ZenOutboxBase {
   readonly id: string;
@@ -18,8 +23,11 @@ interface ZenOutboxBase {
   readonly threadId: ThreadId;
   readonly itemKey: string;
   readonly queuedAt: string;
-  /** When a window started sending it; once on its way it may land, so it cannot be taken back. */
+  /** When a window first tried to send it: from then on it may land, so it cannot be taken back. */
+  readonly attemptedAt?: string;
+  /** When a window last started sending it, and which window, so others wait that send out. */
   readonly sendingAt?: string;
+  readonly sendingBy?: string;
 }
 
 /** An answer or a message given in Zen while its machine was offline, sent once it is back. */
@@ -37,6 +45,8 @@ export type ZenOutboxEntry =
       readonly text: string;
       readonly runtimeMode: RuntimeMode;
       readonly interactionMode: ProviderInteractionMode;
+      /** The entry it goes out after, as pinned notes go after their answer. */
+      readonly after?: string;
     });
 
 type ZenOutboxEntries = Readonly<Record<string, ZenOutboxEntry>>;
@@ -48,6 +58,8 @@ const LEGACY_STORAGE_KEY = "t3code:zen-outbox:v1";
 // Longer than a send can take (the dispatch gives up after 60 s), so a send whose window closed
 // mid-way counts as waiting again and goes out with its same command id.
 const SENDING_STALE_MS = 2 * 60_000;
+// Names this window's sends, so it keeps trying its own while other windows wait them out.
+const WINDOW_ID: string = randomUUID();
 
 /** When a send some window started counts as given up, or null when none is on its way. */
 export function zenOutboxSendingStaleAt(entry: ZenOutboxEntry): number | null {
@@ -58,6 +70,21 @@ export function zenOutboxSendingStaleAt(entry: ZenOutboxEntry): number | null {
 export function isZenOutboxSending(entry: ZenOutboxEntry, now: number): boolean {
   const staleAt = zenOutboxSendingStaleAt(entry);
   return staleAt !== null && now < staleAt;
+}
+
+/** Another window is sending it, so this one waits until that send is given up. */
+export function isZenOutboxSentElsewhere(entry: ZenOutboxEntry, now: number, windowId = WINDOW_ID) {
+  return entry.sendingBy !== windowId && isZenOutboxSending(entry, now);
+}
+
+/** Only an entry no window has tried to send can be taken back or replaced. */
+export function canTakeBackZenOutbox(entry: ZenOutboxEntry): boolean {
+  return entry.attemptedAt === undefined;
+}
+
+/** Waits on an entry it goes out after, which is still to be sent. */
+export function zenOutboxWaits(entries: ZenOutboxEntries, entry: ZenOutboxEntry): boolean {
+  return entry.kind === "message" && entry.after !== undefined && entry.after in entries;
 }
 
 function entriesOf(value: unknown): Record<string, ZenOutboxEntry> {
@@ -92,6 +119,14 @@ export function putZenOutboxEntry(entries: ZenOutboxEntries, entry: ZenOutboxEnt
   return { ...entries, [entry.id]: entry };
 }
 
+/** Queues an entry, unless one under its id was already tried: that one may land, so it stays. */
+export function queueZenOutboxEntry(entries: ZenOutboxEntries, entry: ZenOutboxEntry) {
+  const current = entries[entry.id];
+  return current !== undefined && !canTakeBackZenOutbox(current)
+    ? entries
+    : putZenOutboxEntry(entries, entry);
+}
+
 /** Removes an entry, unless another window has since replaced it with a newer one. */
 export function dropZenOutboxEntry(
   entries: ZenOutboxEntries,
@@ -104,6 +139,62 @@ export function dropZenOutboxEntry(
   const next = { ...entries };
   delete next[id];
   return next;
+}
+
+/** Takes an entry back, which only an entry never tried can be. */
+export function takeBackZenOutboxEntry(
+  entries: ZenOutboxEntries,
+  id: string,
+  commandId: CommandId | string | null,
+) {
+  const current = entries[id];
+  return current === undefined || !canTakeBackZenOutbox(current)
+    ? entries
+    : dropZenOutboxEntry(entries, id, commandId);
+}
+
+/** Marks an entry as on its way from a window; it keeps that mark until it is delivered or refused. */
+export function attemptZenOutboxEntry(
+  entries: ZenOutboxEntries,
+  id: string,
+  commandId: CommandId | string,
+  now: string,
+  windowId = WINDOW_ID,
+) {
+  const current = entries[id];
+  if (current === undefined || current.commandId !== commandId) return entries;
+  return putZenOutboxEntry(entries, {
+    ...current,
+    attemptedAt: current.attemptedAt ?? now,
+    sendingAt: now,
+    sendingBy: windowId,
+  });
+}
+
+type OutboxStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+/**
+ * Applies one change to the outbox as stored now, so no window drops another's entries. Entries
+ * this window could not store (`unsaved`) stay part of every change until a write takes them.
+ */
+export function writeZenOutbox(
+  store: OutboxStorage | null,
+  apply: (entries: ZenOutboxEntries) => ZenOutboxEntries,
+  unsaved: ZenOutboxEntries,
+): { entries: ZenOutboxEntries; unsaved: ZenOutboxEntries; failed: boolean } {
+  const stored =
+    store === null
+      ? {}
+      : readZenOutbox(store.getItem(STORAGE_KEY), store.getItem(LEGACY_STORAGE_KEY));
+  const entries = apply({ ...stored, ...unsaved });
+  if (store === null) return { entries, unsaved: entries, failed: false };
+  try {
+    store.setItem(STORAGE_KEY, JSON.stringify({ entries }));
+    store.removeItem(LEGACY_STORAGE_KEY);
+    return { entries, unsaved: {}, failed: false };
+  } catch {
+    return { entries, unsaved: entries, failed: true };
+  }
 }
 
 function storage(): Storage | null {
@@ -126,29 +217,34 @@ function load(): ZenOutboxEntries {
 
 interface ZenOutboxState {
   readonly entries: ZenOutboxEntries;
+  /** The device refused to store the outbox; what waits lives only in this window. */
+  readonly storeFailed: boolean;
 }
 
-export const useZenOutbox = create<ZenOutboxState>(() => ({ entries: load() }));
+export const useZenOutbox = create<ZenOutboxState>(() => ({ entries: load(), storeFailed: false }));
 
-/** Applies one change to the outbox as stored now, so no window drops another's entries. */
+let unsaved: ZenOutboxEntries = {};
+
 function change(apply: (entries: ZenOutboxEntries) => ZenOutboxEntries) {
+  const before = useZenOutbox.getState();
   const store = storage();
-  const before = store === null ? useZenOutbox.getState().entries : load();
-  const next = apply(before);
-  if (store !== null && next !== before) {
-    try {
-      store.setItem(STORAGE_KEY, JSON.stringify({ entries: next }));
-      store.removeItem(LEGACY_STORAGE_KEY);
-    } catch {
-      // Full or blocked storage keeps the entry in this window only; it still goes out from here.
-    }
+  const write = writeZenOutbox(store, apply, store === null ? before.entries : unsaved);
+  unsaved = store === null ? {} : write.unsaved;
+  if (write.failed && !before.storeFailed) {
+    console.error("Zen could not store its outbox on this device; it is kept in this window.");
+    toastManager.add({
+      type: "warning",
+      title: m(msg("This device could not store what waits to be sent")),
+      description: m(msg("It stays in this window and goes out from here. Keep the window open.")),
+    });
   }
-  useZenOutbox.setState({ entries: next });
+  useZenOutbox.setState({ entries: write.entries, storeFailed: write.failed });
 }
 
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
-    if (event.key === STORAGE_KEY || event.key === null) useZenOutbox.setState({ entries: load() });
+    if (event.key === STORAGE_KEY || event.key === null)
+      useZenOutbox.setState({ entries: { ...load(), ...unsaved } });
   });
 }
 
@@ -157,37 +253,28 @@ export function zenOutboxAnswerId(environmentId: EnvironmentId, requestId: Runti
   return `answer:${environmentId}:${requestId}`;
 }
 
-/** Queues an entry; one already on its way stays, since it may land. */
-export function queueZenOutbox(entry: ZenOutboxEntry) {
+/** Queues an entry. False when one under its id was already tried, which stays, since it may land. */
+export function queueZenOutbox(entry: ZenOutboxEntry): boolean {
+  let queued = false;
   change((entries) => {
-    const current = entries[entry.id];
-    if (current !== undefined && isZenOutboxSending(current, Date.now())) return entries;
-    return putZenOutboxEntry(entries, entry);
+    const next = queueZenOutboxEntry(entries, entry);
+    queued = next !== entries;
+    return next;
   });
+  return queued;
 }
 
-/**
- * Takes an entry back, or forgets one that was delivered. `commandId` names the copy meant, so a
- * newer one another window queued stays; null takes whatever waits under the id. Taking back a
- * send already on its way does nothing.
- */
-export function removeZenOutbox(id: string, commandId: CommandId | null, delivered = false) {
-  change((entries) => {
-    const current = entries[id];
-    if (current === undefined) return entries;
-    if (!delivered && isZenOutboxSending(current, Date.now())) return entries;
-    return dropZenOutboxEntry(entries, id, commandId);
-  });
+/** Takes back an entry no window has tried to send yet. `commandId` names the copy meant. */
+export function takeBackZenOutbox(id: string, commandId: CommandId | null) {
+  change((entries) => takeBackZenOutboxEntry(entries, id, commandId));
 }
 
-/** Marks an entry as on its way, or back to waiting when its send failed and will be tried again. */
-export function setZenOutboxSending(id: string, commandId: CommandId, sending: boolean) {
-  change((entries) => {
-    const current = entries[id];
-    if (current === undefined || current.commandId !== commandId) return entries;
-    if (sending)
-      return putZenOutboxEntry(entries, { ...current, sendingAt: new Date().toISOString() });
-    const { sendingAt: _cleared, ...rest } = current;
-    return putZenOutboxEntry(entries, rest as ZenOutboxEntry);
-  });
+/** Forgets an entry that was delivered, or that its machine refused. */
+export function forgetZenOutbox(id: string, commandId: CommandId) {
+  change((entries) => dropZenOutboxEntry(entries, id, commandId));
+}
+
+/** Marks an entry as on its way from this window. */
+export function attemptZenOutbox(id: string, commandId: CommandId) {
+  change((entries) => attemptZenOutboxEntry(entries, id, commandId, new Date().toISOString()));
 }

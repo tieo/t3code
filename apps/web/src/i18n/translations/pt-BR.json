@@ -23346,5 +23346,7 @@
   "1a17a3b7ceee4110": ["Nota ", ["number"]],
   "71db5885825c7c72": ["Remover alfinete ", ["number"]],
   "d6235c65f75e6536": "O thread ainda não foi carregado.",
-  "de5dd95927ea9cdb": "Enviar novamente"
+  "de5dd95927ea9cdb": "Enviar novamente",
+  "17d816f9f12bebda": "Este dispositivo não conseguiu guardar o que aguarda envio",
+  "309df65050a67025": "Fica nesta janela e é enviado daqui. Mantenha a janela aberta."
 }
