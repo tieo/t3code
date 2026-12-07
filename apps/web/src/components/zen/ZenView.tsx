@@ -186,10 +186,14 @@ export function ZenView() {
       click('[data-zen-mock-action="zoom-out"]');
     } else if (key === "0") {
       click('[data-zen-mock-action="fit"]');
+    } else if (key === "p") {
+      click('[data-zen-mock-action="pin"]');
     } else if (key === "]") {
-      click('[data-zen-mock-action="next"]');
+      // A page with states steps through them; otherwise the brackets flip pages.
+      if (!click('[data-zen-mock-action="state-next"]')) click('[data-zen-mock-action="next"]');
     } else if (key === "[") {
-      click('[data-zen-mock-action="previous"]');
+      if (!click('[data-zen-mock-action="state-previous"]'))
+        click('[data-zen-mock-action="previous"]');
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Zen's keys work anywhere on the page while it is open

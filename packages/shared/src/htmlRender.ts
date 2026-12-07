@@ -490,6 +490,177 @@ const openImageListener = (post: (message: string) => string) =>
 // Forward shortcuts after page handlers; text fields retain their keys.
 const BOOTSTRAP_SCRIPT = `(function(){var s=document.getElementById("t3-theme"),n=0,P=/[#&]${CONTAIN_SCROLL_FRAGMENT_KEY}(?:&|$)/.test(location.hash);if(!s)return;var b=${JSON.stringify(BASE_CSS)};function a(t){if(!t||typeof t!=="object"||!t.variables||typeof t.variables!=="object")return;var c=":root{color-scheme:"+(t.appearance==="light"?"light":"dark")+";";for(var k in t.variables){if(/^--[a-z0-9-]+$/.test(k))c+=k+":"+String(t.variables[k]).replace(/[;{}<>]/g,"")+";";}s.textContent=c+"}"+b;}try{var m=/[#&]${THEME_FRAGMENT_KEY}=([^&]*)/.exec(location.hash);if(m){a(JSON.parse(decodeURIComponent(m[1])));history.replaceState(history.state,"",location.pathname+location.search);}}catch(e){}window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(HOST_CONTEXT_CHANGED_METHOD)}&&p&&p.styles)a({appearance:p.theme,variables:p.styles.variables});});document.addEventListener("click",function(e){var l=e.isTrusted?e.composedPath().find(function(t){return t&&t.matches&&t.matches("a[href]");}):null,u;if(!l)return;try{u=new URL(l.getAttribute("href"),document.baseURI);}catch(x){return;}if(!/^https?:$/.test(u.protocol)||u.href.split("#")[0]===location.href.split("#")[0])return;if(window.parent!==window){e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",id:"t3-link-"+(++n),method:${JSON.stringify(OPEN_LINK_METHOD)},params:{url:u.href,metaKey:e.metaKey,ctrlKey:e.ctrlKey}},"*");}else{l.setAttribute("target","_blank");l.setAttribute("rel","noopener");}},true);document.addEventListener("click",function(e){var t=e.composedPath()[0],l=t&&t.closest?t.closest("label,a[href],button,input,select,textarea"):null,c=l&&l.tagName==="LABEL"?l.control:null;if(e.isTrusted&&c&&document.activeElement!==c)c.focus({preventScroll:true});},true);if(window.parent!==window){if(P){${CONTAINED_SCROLL_INTO_VIEW}}var h,o,z=function(){var r=document.documentElement,v=Math.ceil(r.scrollHeight>r.clientHeight?r.scrollHeight:r.getBoundingClientRect().height);if(v===h)return;h=v;window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(SIZE_CHANGED_METHOD)},params:{height:v}},"*");};if(window.ResizeObserver){o=new ResizeObserver(z);o.observe(document.documentElement);}document.addEventListener("DOMContentLoaded",function(){if(o&&document.body)o.observe(document.body);z();});window.addEventListener("load",z);${openImageListener((message) => `window.parent.postMessage(${message},"*")`)}var K=[],B=[],C=${JSON.stringify(EVENT_CODE_SHORTCUT_KEYS)};window.addEventListener("message",function(e){var d=e.data,p=d&&d.params;if(e.source===window.parent&&d&&d.jsonrpc==="2.0"&&d.method===${JSON.stringify(SHORTCUTS_METHOD)}&&p&&Array.isArray(p.shortcuts)&&Array.isArray(p.blocked)){K=p.shortcuts;B=p.blocked;}});window.addEventListener("keydown",function(e){var t=e.composedPath()[0],c=e.code||"",l=e.key.toLowerCase(),x=/^[a-z]$/.test(l)?[l]:[l,(e.key.length===1||e.key==="Dead")&&/^Key[A-Z]$/.test(c)?c.slice(3).toLowerCase():"",l==="+"&&!e.shiftKey&&!e.altKey&&!/^Digit/.test(c)?"":C.hasOwnProperty(c)?C[c]:""],f,m=function(s){return s&&s.metaKey===e.metaKey&&s.ctrlKey===e.ctrlKey&&s.shiftKey===e.shiftKey&&s.altKey===e.altKey&&x.indexOf(s.key)>-1;};if(!e.isTrusted||e.isComposing||e.getModifierState("AltGraph")&&!/^[a-z0-9]$/i.test(e.key)||t&&(t.isContentEditable||/^(?:INPUT|TEXTAREA|SELECT)$/.test(t.tagName))||!K.some(m)||B.some(m))return;f=function(v){window.removeEventListener("keydown",f);if(v!==e||e.defaultPrevented)return;e.preventDefault();window.parent.postMessage({jsonrpc:"2.0",method:${JSON.stringify(KEY_DOWN_METHOD)},params:{key:e.key,code:e.code,metaKey:e.metaKey,ctrlKey:e.ctrlKey,shiftKey:e.shiftKey,altKey:e.altKey,repeat:e.repeat}},"*");};window.addEventListener("keydown",f);setTimeout(function(){window.removeEventListener("keydown",f);});},true);}})();`;
 
+const MOCK_STATES_METHOD = "t3/notifications/mock-states";
+const MOCK_PIN_METHOD = "t3/notifications/mock-pin";
+const MOCK_SHOW_STATE_METHOD = "t3/mock/show-state";
+const MOCK_PIN_MODE_METHOD = "t3/mock/pin-mode";
+const MOCK_PINS_METHOD = "t3/mock/pins";
+const MOCK_MAX_STATES = 500;
+const MOCK_MAX_TEXT = 200;
+const MOCK_MAX_NOTE = 4000;
+
+/**
+ * A page lists the states it can show by defining `window.t3MockStates` with `list()` returning
+ * `[{ id, title, group }]`, `current()` and `show(id)`. Pages that keep a global `STATES` array
+ * with a `cur` id and a `render()` function work without it. The host switches states and pins
+ * notes on the page through this bridge; a page published before it shows without either.
+ */
+const MOCK_BRIDGE_SCRIPT = `(function(){
+if(window.parent===window)return;
+var P=window.parent,api=null,last="",mode=false,pins=[],labels={note:"Note",remove:"Remove"},style=null;
+function post(m,p){P.postMessage({jsonrpc:"2.0",method:m,params:p},"*");}
+function g(code){try{return(0,eval)(code);}catch(e){return undefined;}}
+function find(){
+  var a=window.t3MockStates;
+  if(a&&typeof a.list==="function"&&typeof a.show==="function")return a;
+  if(g("typeof STATES!=='undefined'&&Array.isArray(STATES)&&typeof render==='function'&&typeof cur!=='undefined'")===true)
+    return{list:function(){return g("STATES");},current:function(){return g("cur");},show:function(id){g("cur="+JSON.stringify(id)+";render()");}};
+  return null;
+}
+function text(v,n){return v==null?"":String(v).slice(0,n);}
+function report(){
+  api=api||find();if(!api)return;
+  try{
+    var list=(api.list()||[]).slice(0,${MOCK_MAX_STATES}).map(function(x){return{id:text(x.id,${MOCK_MAX_TEXT}),title:text(x.title==null?(x.t==null?x.id:x.t):x.title,${MOCK_MAX_TEXT}),group:text(x.group==null?x.g:x.group,${MOCK_MAX_TEXT})};});
+    var c=api.current?api.current():null,j=JSON.stringify([list,c]);
+    if(j===last)return;last=j;
+    post(${JSON.stringify(MOCK_STATES_METHOD)},{states:list,current:c==null?null:String(c)});
+  }catch(e){}
+}
+function css(){
+  if(style)return;style=document.createElement("style");
+  style.textContent="html.t3-pinning,html.t3-pinning *{cursor:crosshair!important}.t3-pin{position:absolute;z-index:2147483646;display:flex;align-items:flex-start;gap:6px;font:13px/1.4 system-ui,sans-serif;cursor:auto}.t3-pin b{display:grid;place-items:center;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:12px 12px 12px 2px;background:#f59e0b;color:#111;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.4)}.t3-pin textarea{width:200px;min-height:30px;margin-top:-14px;padding:5px 8px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:#18181b;color:#fafafa;font:inherit;resize:vertical;box-shadow:0 2px 10px rgba(0,0,0,.4)}.t3-pin button{display:grid;place-items:center;width:22px;height:22px;margin-top:-11px;border:0;border-radius:6px;background:#27272a;color:#d4d4d8;cursor:pointer}";
+  (document.head||document.documentElement).appendChild(style);
+}
+// Markers are kept by position in the list: the host echoes every note back, and rebuilding the
+// field being typed in would drop its focus and the keys typed meanwhile.
+function make(i){
+  var el=document.createElement("div"),b=document.createElement("b"),t=document.createElement("textarea"),x=document.createElement("button");
+  el.className="t3-pin";t.rows=1;x.type="button";
+  t.addEventListener("input",function(){post(${JSON.stringify(MOCK_PIN_METHOD)},{action:"note",index:i,note:t.value.slice(0,${MOCK_MAX_NOTE})});});
+  x.innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+  x.addEventListener("click",function(e){e.stopPropagation();post(${JSON.stringify(MOCK_PIN_METHOD)},{action:"remove",index:i});});
+  el.appendChild(b);el.appendChild(t);el.appendChild(x);document.documentElement.appendChild(el);
+  return el;
+}
+function draw(){
+  css();
+  var els=document.querySelectorAll(".t3-pin");
+  for(var k=pins.length;k<els.length;k++)els[k].remove();
+  pins.forEach(function(p,i){
+    var el=els[i]||make(i),b=el.children[0],t=el.children[1],x=el.children[2];
+    el.style.left=p.x+"px";el.style.top=p.y+"px";b.textContent=String(i+1);
+    t.placeholder=labels.note;t.setAttribute("aria-label",labels.note+" "+(i+1));
+    if(document.activeElement!==t||!document.hasFocus())t.value=p.note||"";
+    x.setAttribute("aria-label",labels.remove+" "+(i+1));x.title=labels.remove+" "+(i+1);
+    if(p.focus)t.focus({preventScroll:true});
+  });
+}
+document.addEventListener("click",function(e){
+  var t=e.composedPath()[0];
+  if(mode&&e.isTrusted&&!(t&&t.closest&&t.closest(".t3-pin"))){
+    e.preventDefault();e.stopPropagation();
+    var n=t&&t.nodeType===1?t:null,l="";
+    while(n&&!(l=(n.innerText||n.textContent||"").replace(/\\s+/g," ").trim()))n=n.parentElement;
+    post(${JSON.stringify(MOCK_PIN_METHOD)},{action:"add",x:Math.round(e.pageX),y:Math.round(e.pageY),label:l.slice(0,80)});
+    return;
+  }
+  setTimeout(report,60);
+},true);
+window.addEventListener("message",function(e){
+  var d=e.data,q=d&&d.params;if(e.source!==P||!d||d.jsonrpc!=="2.0"||!q)return;
+  if(d.method===${JSON.stringify(MOCK_SHOW_STATE_METHOD)}&&typeof q.id==="string"){api=api||find();if(api){try{api.show(q.id);}catch(x){}scrollTo(0,0);last="";report();}}
+  else if(d.method===${JSON.stringify(MOCK_PIN_MODE_METHOD)}){mode=q.on===true;document.documentElement.classList.toggle("t3-pinning",mode);}
+  else if(d.method===${JSON.stringify(MOCK_PINS_METHOD)}&&Array.isArray(q.pins)){
+    if(q.labels&&typeof q.labels.note==="string")labels={note:q.labels.note,remove:String(q.labels.remove)};
+    pins=q.pins.filter(function(p){return p&&typeof p.x==="number"&&typeof p.y==="number";});draw();
+  }
+});
+if(document.readyState==="complete")setTimeout(report,0);else window.addEventListener("load",function(){setTimeout(report,0);});
+})();`;
+
+export interface HtmlRenderMockState {
+  readonly id: string;
+  readonly title: string;
+  readonly group: string;
+}
+
+export function readHtmlRenderMockStates(
+  data: unknown,
+):
+  | { readonly states: ReadonlyArray<HtmlRenderMockState>; readonly current: string | null }
+  | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== MOCK_STATES_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { states, current } = params as Record<string, unknown>;
+  if (!Array.isArray(states)) return undefined;
+  const read: HtmlRenderMockState[] = [];
+  for (const entry of states.slice(0, MOCK_MAX_STATES)) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const { id, title, group } = entry as Record<string, unknown>;
+    if (typeof id !== "string" || id.length === 0) continue;
+    read.push({
+      id: id.slice(0, MOCK_MAX_TEXT),
+      title: typeof title === "string" && title.length > 0 ? title.slice(0, MOCK_MAX_TEXT) : id,
+      group: typeof group === "string" ? group.slice(0, MOCK_MAX_TEXT) : "",
+    });
+  }
+  return { states: read, current: typeof current === "string" ? current : null };
+}
+
+export type HtmlRenderMockPinEvent =
+  | { readonly action: "add"; readonly x: number; readonly y: number; readonly label: string }
+  | { readonly action: "note"; readonly index: number; readonly note: string }
+  | { readonly action: "remove"; readonly index: number };
+
+export function readHtmlRenderMockPin(data: unknown): HtmlRenderMockPinEvent | undefined {
+  if (typeof data !== "object" || data === null) return undefined;
+  const { jsonrpc, method, params } = data as Record<string, unknown>;
+  if (jsonrpc !== "2.0" || method !== MOCK_PIN_METHOD) return undefined;
+  if (typeof params !== "object" || params === null) return undefined;
+  const { action, x, y, label, index, note } = params as Record<string, unknown>;
+  const finite = (value: unknown): value is number =>
+    typeof value === "number" && Number.isFinite(value);
+  if (action === "add" && finite(x) && finite(y)) {
+    return { action, x, y, label: typeof label === "string" ? label.slice(0, 80) : "" };
+  }
+  if (action === "note" && finite(index) && typeof note === "string") {
+    return { action, index, note: note.slice(0, MOCK_MAX_NOTE) };
+  }
+  if (action === "remove" && finite(index)) return { action, index };
+  return undefined;
+}
+
+export function htmlRenderMockShowStateMessage(id: string) {
+  return { jsonrpc: "2.0", method: MOCK_SHOW_STATE_METHOD, params: { id } } as const;
+}
+
+export function htmlRenderMockPinModeMessage(on: boolean) {
+  return { jsonrpc: "2.0", method: MOCK_PIN_MODE_METHOD, params: { on } } as const;
+}
+
+export function htmlRenderMockPinsMessage(
+  pins: ReadonlyArray<{ readonly x: number; readonly y: number; readonly note: string }>,
+  labels: { readonly note: string; readonly remove: string },
+  focusLast = false,
+) {
+  return {
+    jsonrpc: "2.0",
+    method: MOCK_PINS_METHOD,
+    params: {
+      pins: pins.map((pin, index) => ({
+        x: pin.x,
+        y: pin.y,
+        note: pin.note,
+        focus: focusLast && index === pins.length - 1,
+      })),
+      labels,
+    },
+  } as const;
+}
+
 /**
  * A native WebView loads the render as its top page, where the bootstrap's frame bridge stays off.
  * Inject this there and read its messages with `readHtmlRenderImageRequest`.
@@ -524,6 +695,7 @@ function bootstrapMarkup(markup: string): string {
       : '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<style id="t3-theme">${defaultCss}</style>`,
     `<script>${BOOTSTRAP_SCRIPT}</script>`,
+    `<script>${MOCK_BRIDGE_SCRIPT}</script>`,
   ].join("");
 }
 
