@@ -72,6 +72,7 @@ import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3too
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { pendingSubagentRequestsByThread } from "@t3tools/shared/subagentRequests";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
@@ -994,8 +995,9 @@ function threadSettlement(
 function threadSnooze(
   thread: Parameters<typeof isSnoozed>[0],
   nowMs: number,
+  childAsks: boolean,
 ): Pick<OrchestratorMcpThreadListItem, "snoozed" | "snoozedUntil"> {
-  const snoozed = isSnoozed(thread, nowMs);
+  const snoozed = isSnoozed(thread, nowMs, childAsks);
   return {
     snoozed,
     snoozedUntil:
@@ -1077,6 +1079,7 @@ function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
+  childAsks: boolean,
 ): OrchestratorMcpThreadListItem {
   return {
     threadId: shell.id,
@@ -1097,7 +1100,7 @@ function listItemFromShell(
     linkedPullRequest: shell.linkedPullRequest ?? null,
     ...threadPullRequests(shell.pullRequests),
     ...threadSettlement(shell),
-    ...threadSnooze(shell, nowMs),
+    ...threadSnooze(shell, nowMs, childAsks),
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
     parentThreadId: shell.lineage.parentThreadId,
@@ -1130,6 +1133,7 @@ function threadDetail(
   itemCount: number,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
+  childAsks: boolean,
   firstPage: boolean,
 ): OrchestratorMcpThreadDetail {
   return {
@@ -1180,7 +1184,7 @@ function threadDetail(
     ).length,
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
-    ...threadSnooze(shell, nowMs),
+    ...threadSnooze(shell, nowMs, childAsks),
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
@@ -1476,6 +1480,28 @@ const make = Effect.gen(function* () {
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+
+  // A subagent or side chat asking wakes its parent's snooze, as in the client's lists, so only
+  // the families of snoozed threads are read.
+  const childrenAsking = Effect.fnUntraced(function* (
+    shells: ReadonlyArray<OrchestrationV2ThreadShell>,
+    nowMs: number,
+  ) {
+    const asking = new Set<ThreadId>();
+    const roots = new Set(
+      shells
+        .filter(
+          (shell) =>
+            shell.snoozedUntil != null && DateTime.toEpochMillis(shell.snoozedUntil) > nowMs,
+        )
+        .map((shell) => shell.lineage.rootThreadId),
+    );
+    for (const root of roots) {
+      const family = yield* Effect.flatten(threadManagement.readShellSnapshot({ familyOf: root }));
+      for (const id of pendingSubagentRequestsByThread(family.threads).keys()) asking.add(id);
+    }
+    return asking;
+  });
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
 
   const requireProject = (projectId: ProjectId) =>
@@ -3811,19 +3837,24 @@ const make = Effect.gen(function* () {
         page = yield* shellsOf(candidates.slice(cursor, cursor + limit));
       } else {
         // Status and snooze state are derived from the shell.
-        const filtered = (yield* shellsOf(candidates))
+        const shells = yield* shellsOf(candidates);
+        const asking = yield* childrenAsking(shells, nowMs).pipe(Effect.mapError(listFailure));
+        const filtered = shells
           .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
           .filter(
-            (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
+            (thread) =>
+              input.snoozed === undefined ||
+              isSnoozed(thread, nowMs, asking.has(thread.id)) === input.snoozed,
           );
         total = filtered.length;
         page = filtered.slice(cursor, cursor + limit);
       }
+      const asking = yield* childrenAsking(page, nowMs).pipe(Effect.mapError(listFailure));
       const nextCursor = cursor + limit < total ? cursor + limit : null;
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs, asking.has(shell.id))),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;
@@ -3867,13 +3898,18 @@ const make = Effect.gen(function* () {
         { concurrency: 1 },
       );
       const messagesByThreadId = new Map(sourceMessages);
+      const nowMs = yield* Clock.currentTimeMillis;
+      const asking = yield* childrenAsking([shell], nowMs).pipe(
+        Effect.mapError(threadManagementFailure),
+      );
       const thread = threadDetail(
         scope,
         target,
         runCount,
         timeline.totalItems,
         shell,
-        yield* Clock.currentTimeMillis,
+        nowMs,
+        asking.has(shell.id),
         input.afterPosition === undefined &&
           input.itemId === undefined &&
           (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems),
