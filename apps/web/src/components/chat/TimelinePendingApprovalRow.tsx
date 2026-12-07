@@ -17,7 +17,7 @@ import { ToolActivityIconView, type WorkEntryIconName } from "./TimelineToolActi
 import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogRow } from "./WorkLog";
 
-const APPROVAL_PRESENTATION = {
+export const APPROVAL_PRESENTATION = {
   command: {
     icon: "terminal",
     label: msg("Command approval"),
