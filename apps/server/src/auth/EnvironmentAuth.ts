@@ -1744,16 +1744,6 @@ export const make = Effect.gen(function* () {
               : "read-only",
             peerLink: session.peerLink === true,
           } satisfies McpClientSession;
-          // A row from before levels were kept learns its level from the token, once.
-          if (session.agentAccess === undefined) {
-            yield* sessions
-              .setAgentAccess(session.sessionId, {
-                access: client.access,
-                scopes: session.scopes,
-                onlyIfUnset: true,
-              })
-              .pipe(Effect.ignoreCause({ log: true }));
-          }
           if (
             session.peerLink !== true ||
             session.expiresAt === undefined ||
