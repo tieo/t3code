@@ -264,7 +264,7 @@ export function ZenItem(props: ZenItemProps) {
     return (
       <div className="relative flex min-h-0 min-w-0 flex-1">
         <div className="relative flex w-100 shrink-0 flex-col border-e border-border/60 [@media(max-height:700px)]:w-75">
-          <div className="min-h-0 flex-1 overflow-y-auto px-7 pt-7 pb-40 [@media(max-height:700px)]:px-4.5 [@media(max-height:700px)]:pt-3.5 [@media(max-height:700px)]:pb-28">
+          <div className="min-h-0 flex-1 overflow-y-auto px-7 pt-7 pb-6 [@media(max-height:700px)]:px-4.5 [@media(max-height:700px)]:pt-3.5 [@media(max-height:700px)]:pb-4">
             {body}
           </div>
           <ZenDockArea narrow>{dock}</ZenDockArea>
@@ -286,7 +286,7 @@ export function ZenItem(props: ZenItemProps) {
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto" data-zen-scroll="">
-        <div className="mx-auto w-full px-5 pt-4 pb-36 sm:w-[min(680px,calc(100%-48px))] sm:px-0 sm:pt-18 lg:w-[min(720px,calc(100%-48px))] lg:pb-48 [@media(max-height:700px)]:w-[min(620px,calc(100%-48px))] [@media(max-height:700px)]:pt-5 [@media(max-height:700px)]:pb-30">
+        <div className="mx-auto w-full px-5 pt-4 pb-6 sm:w-[min(680px,calc(100%-48px))] sm:px-0 sm:pt-18 lg:w-[min(720px,calc(100%-48px))] lg:pb-10 [@media(max-height:700px)]:w-[min(620px,calc(100%-48px))] [@media(max-height:700px)]:pt-5 [@media(max-height:700px)]:pb-4">
           {body}
           {turn.pages.length > 0 ? (
             <div className="relative mt-5 flex h-[62dvh] flex-col">
@@ -310,19 +310,20 @@ export function ZenItem(props: ZenItemProps) {
   );
 }
 
+/** The dock sits below what scrolls, so nothing the user acts on is ever under it. */
 function ZenDockArea({ narrow, children }: { narrow: boolean; children: ReactNode }) {
   return (
     <div
       className={cn(
-        "pointer-events-none absolute inset-x-0 bottom-0 flex justify-center bg-linear-to-t from-background from-60% to-transparent",
+        "flex shrink-0 justify-center border-t border-border/40 bg-background",
         narrow
           ? "p-4"
-          : "px-3 pt-4 pb-3 sm:p-6 [@media(max-height:700px)]:px-6 [@media(max-height:700px)]:py-3.5",
+          : "px-3 pt-3 pb-3 sm:px-6 sm:pt-4 sm:pb-6 [@media(max-height:700px)]:px-6 [@media(max-height:700px)]:py-3",
       )}
     >
       <div
         className={cn(
-          "pointer-events-auto w-full",
+          "w-full",
           !narrow &&
             "sm:w-[min(680px,100%)] lg:w-[min(720px,100%)] [@media(max-height:700px)]:w-[min(620px,100%)]",
         )}
