@@ -8,16 +8,19 @@ import {
   shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
 } from "@t3tools/client-runtime/state/thread-outbox";
+import { useNavigate } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import { useEffect, useRef } from "react";
 
+import { readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { m } from "~/i18n/messages";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { buildThreadRouteParams } from "~/threadRoutes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { queueZenOutbox, removeZenOutbox, useZenOutbox, type ZenOutboxEntry } from "./zenOutbox";
-import { markZenHandled } from "./zenStore";
+import { markZenHandled, setZenAnswering } from "./zenStore";
 
 /** Sends what Zen queued while a machine was offline, as soon as that machine is connected. */
 export function ZenOutboxDelivery() {
@@ -27,19 +30,28 @@ export function ZenOutboxDelivery() {
     reportFailure: false,
   });
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const navigate = useNavigate();
   const inFlight = useRef(new Set<string>());
   const attempts = useRef(new Map<string, number>());
 
   const deliver = async (entry: ZenOutboxEntry) => {
+    // Its item leaving the list is this answer landing, not an answer from elsewhere.
+    if (entry.kind === "answer") setZenAnswering(entry.itemKey, true);
     const result =
       entry.kind === "answer"
         ? await respond({
             environmentId: entry.environmentId,
-            input: { threadId: entry.threadId, requestId: entry.requestId, answers: entry.answers },
+            input: {
+              commandId: entry.commandId,
+              threadId: entry.threadId,
+              requestId: entry.requestId,
+              answers: entry.answers,
+            },
           })
         : await startTurn({
             environmentId: entry.environmentId,
             input: {
+              commandId: entry.commandId,
               threadId: entry.threadId,
               message: {
                 messageId: entry.messageId,
@@ -56,10 +68,10 @@ export function ZenOutboxDelivery() {
     if (result._tag !== "Failure") {
       attempts.current.delete(entry.id);
       removeZenOutbox(entry.id);
-      // Answered here, so Zen moves on instead of reporting it answered elsewhere.
       if (entry.kind === "answer") markZenHandled(entry.itemKey, true);
       return;
     }
+    if (entry.kind === "answer") setZenAnswering(entry.itemKey, false);
     if (isAtomCommandInterrupted(result)) return;
     const error = squashAtomCommandFailure(result);
     if (shouldRetryThreadOutboxDelivery(error)) {
@@ -73,7 +85,16 @@ export function ZenOutboxDelivery() {
       return;
     }
     // The machine refused it, as when the question was answered elsewhere: it can never go out.
+    // Typed text moves to its thread's message box, so nothing the user wrote is lost.
     attempts.current.delete(entry.id);
+    const threadRef = scopeThreadRef(entry.environmentId, entry.threadId);
+    const kept = entry.text !== undefined;
+    if (entry.text !== undefined) {
+      const before = readComposerDraftPrompt(threadRef)?.trim() ?? "";
+      useComposerDraftStore
+        .getState()
+        .setPrompt(threadRef, before.length > 0 ? `${before}\n\n${entry.text}` : entry.text);
+    }
     removeZenOutbox(entry.id);
     toastManager.add(
       stackedThreadToast({
@@ -83,7 +104,19 @@ export function ZenOutboxDelivery() {
             ? m(msg("An answer given offline could not be sent"))
             : m(msg("A message written offline could not be sent")),
         description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
-        data: { threadRef: scopeThreadRef(entry.environmentId, entry.threadId) },
+        ...(kept
+          ? {
+              actionProps: {
+                children: m(msg("Open the thread")),
+                onClick: () =>
+                  void navigate({
+                    to: "/$environmentId/$threadId",
+                    params: buildThreadRouteParams(threadRef),
+                  }),
+              },
+            }
+          : {}),
+        data: { threadRef },
       }),
     );
   };
