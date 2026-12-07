@@ -44,7 +44,6 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`hide tool calls`,
     msg({ context: "settings search keyword" })`commands edits searches`,
     msg({ context: "settings search keyword" })`work log`,
-    msg({ context: "settings search keyword" })`zen`,
     msg({ context: "settings search keyword" })`final answers only`,
   ],
   SettingsThreadRows: [

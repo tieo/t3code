@@ -1512,7 +1512,8 @@ const TOOL_CALL_VISIBILITY_LABELS: Record<ToolCallVisibility, string | Msg> = {
   showAll: msg("Show all"),
   hideSuccessful: msg("Hide successful"),
   hideAll: msg("Hide all"),
-  zen: msg({ context: "tool call visibility" })`Zen`,
+  // Saved settings store this choice as `zen`.
+  zen: msg("Final answers only"),
 };
 
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
@@ -1526,7 +1527,7 @@ function ToolCallVisibilityRow() {
   return (
     <SettingsRow
       {...setting("tool-call-visibility")}
-      description={gt`Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.`}
+      description={gt`Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.`}
       resetAction={
         settings.toolCallVisibility !== DEFAULT_UNIFIED_SETTINGS.toolCallVisibility ? (
           <SettingResetButton

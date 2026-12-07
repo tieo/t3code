@@ -64,7 +64,7 @@ const TOOL_CALL_VISIBILITY_OPTIONS: ReadonlyArray<{
   { value: "showAll", label: msg("Show all") },
   { value: "hideSuccessful", label: msg("Hide successful") },
   { value: "hideAll", label: msg("Hide all") },
-  { value: "zen", label: msg({ context: "tool call visibility: only final answers" })`Zen` },
+  { value: "zen", label: msg("Final answers only") },
 ];
 
 interface FontChoice<Id extends string> {
@@ -643,7 +643,7 @@ export function AppearanceScreen() {
         <Note>
           {m(
             msg(
-              "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
+              "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.",
             ),
           )}
         </Note>

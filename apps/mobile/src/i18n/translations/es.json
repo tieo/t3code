@@ -2229,7 +2229,6 @@
   "74f2a3cac928b01b": "Mostrar todo",
   "99143ca58211f28b": "Ocultar las correctas",
   "729aee320c60dae6": "Ocultar todo",
-  "85e05be6a9ae3c23": "Zen",
   "e6bbd3172ca966b4": "Sistema",
   "f2bd0a5c158efcdc": "DM Sans",
   "c62674929e46b540": "MesloLGS NF",
@@ -2242,7 +2241,6 @@
   "f9881573052f2f43": "Navegación flotante con un botón de redactar aparte.",
   "ca84d713416648b5": "Barra de navegación y barra lateral estándar de Android.",
   "9ef3a733ac26bb62": "Llamadas a herramientas en el chat",
-  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "55aec29d7cfee3b8": "Texto",
   "f4ae9e9654a0e0dc": "Tamaño del texto",
   "0fd6203341cdd1b0": [["size"], " pt"],
@@ -2884,7 +2882,6 @@
   "5f26aef235acd5f7": "modo claro",
   "0103d4f8f8979b54": "colores",
   "7b45dbcf50a8207a": "tool calls",
-  "721def379cf8e9e4": "zen",
   "c4ee23c8024d9ba1": "font",
   "97fee875c99d8eaf": "tamaño del texto",
   "11cb5459b77fda28": "code size",
@@ -13530,7 +13527,6 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran.",
   "206e7ded56e57bd0": "Guardado en Fotos",
   "3ddbe29369a0f958": "El video es demasiado grande para compartirlo como archivo",
   "83eb023509d8d7e6": "Los videos de más de 50 MB no se pueden compartir directamente. Guárdalo en Fotos o comparte un enlace temporal (los destinatarios deben poder acceder a este servidor).",
@@ -13971,5 +13967,8 @@
   "c073b03e09469b4c": "Contrae los hilos de la bandeja de salida.",
   "aea1149cd3fa33bc": "Expande los hilos de la bandeja de salida.",
   "88275480dffe412d": [["label"], ", ", ["count"]],
-  "8bb424e9f3a01fd4": "Zen"
+  "8bb424e9f3a01fd4": "Zen",
+  "a804c7a7b6a0ddd5": "Solo respuestas finales",
+  "20c621ed2ec3ba9a": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "e438445fb55e1387": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran."
 }
