@@ -14,6 +14,11 @@ export function isAppModalPage(pathname: string) {
   );
 }
 
+/** Zen replaces the whole app shell, so leaving it returns to the page it opened over. */
+export function isZenPage(pathname: string) {
+  return pathname === "/zen" || pathname.startsWith("/zen/");
+}
+
 export function isSidebarUtilityPage(pathname: string) {
   return (
     pathname.startsWith("/projects/") ||
@@ -75,7 +80,7 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
       if (key) appModalEntryKeys.push(key);
       return;
     }
-    if (isShellLessPage(pathname)) return;
+    if (isShellLessPage(pathname) || isZenPage(pathname)) return;
     appModalEntryKeys = [];
     const href = withoutAssistantCitationHash(router.state.location.href);
     appModalReturnHref = href;
@@ -105,6 +110,10 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
 /** The thread Settings or Usage opened over, for views mounted while the modal is open. */
 export function getAppModalReturnThreadTarget() {
   return appModalReturnThreadTarget;
+}
+
+export function getMainAppHref() {
+  return mainAppHref ?? "/";
 }
 
 export function useNavigateToMainApp() {

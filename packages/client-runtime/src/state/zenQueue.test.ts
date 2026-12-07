@@ -1,4 +1,4 @@
-import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, OpenItemId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -58,7 +58,7 @@ const replied = (at: string) => ({
 
 const openItem = (itemId: string, owner: string, createdAt: string): ZenOpenItem => ({
   environmentId,
-  itemId,
+  itemId: OpenItemId.make(itemId),
   text: `request ${itemId}`,
   askerThreadId: ThreadId.make("asker"),
   blockedOnThreadId: ThreadId.make(owner),

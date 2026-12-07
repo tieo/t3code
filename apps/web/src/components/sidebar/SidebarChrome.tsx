@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+  WavesIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -277,6 +283,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
+  const handleZenClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/zen" });
+  };
+
   const handleBackClick = () => {
     closeMobileSidebar();
     void navigateToMainApp();
@@ -330,6 +341,9 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               label={gt`Usage`}
               onClick={handleUsageClick}
             />
+          ) : null}
+          {!hiddenEntries.includes("zen") ? (
+            <SidebarUtilityItem icon={<WavesIcon />} label={gt`Zen`} onClick={handleZenClick} />
           ) : null}
           {linkedViews.map((entry) => (
             <SidebarUtilityItem
