@@ -555,12 +555,25 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const file = recordString(stateData, "sessionFile");
         return file === undefined ? undefined : path.resolve(cwd, file);
       };
+      const launchFlags = new Set(resolvedLaunchArgs.args);
       // Pi takes them from a file, since an environment variable this large fails on Windows.
       const userInstructions =
         input.userInstructions === undefined
           ? ""
           : formatUserInstructions(
-              yield* input.userInstructions({ cwd, ...PI_INSTRUCTION_SOURCES }),
+              yield* input.userInstructions({
+                cwd,
+                // --no-context-files stops Pi's own AGENTS.md lookup, so none of them count.
+                ...(launchFlags.has("--no-context-files") || launchFlags.has("-nc")
+                  ? { globalFiles: [], projectFileNames: [] }
+                  : PI_INSTRUCTION_SOURCES),
+                ...(launchFlags.has("--no-extensions") || launchFlags.has("-ne")
+                  ? {
+                      deliveryBlocked:
+                        "Pi runs with --no-extensions, which leaves out T3 Code's extension",
+                    }
+                  : {}),
+              }),
             );
       const userInstructionsPath =
         userInstructions === ""
