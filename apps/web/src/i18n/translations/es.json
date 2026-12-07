@@ -23333,5 +23333,7 @@
   "65fa0b1f44aaffa6": "Nada en espera",
   "7f30824ff8c8cd55": "Notas fijadas en las páginas",
   "1a17a3b7ceee4110": ["Nota ", ["number"]],
-  "71db5885825c7c72": ["Quitar chincheta ", ["number"]]
+  "71db5885825c7c72": ["Quitar chincheta ", ["number"]],
+  "d6235c65f75e6536": "El hilo aún no se ha cargado.",
+  "de5dd95927ea9cdb": "Enviar de nuevo"
 }
