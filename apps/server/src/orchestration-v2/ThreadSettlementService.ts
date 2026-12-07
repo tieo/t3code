@@ -239,7 +239,8 @@ export function resolveAutoSettlementAt(input: {
     return DateTime.makeUnsafe(activityAtMs);
   }
   // Snooze defers inactivity settlement only; a finished pull request still settles the thread.
-  if (isSnoozed(thread, input.nowMs)) return null;
+  // A subagent's request never ends that deferral: the parent must not settle while it waits.
+  if (isSnoozed(thread, input.nowMs, false)) return null;
   const hasPullRequest =
     hasOpenLink ||
     pullRequest !== null ||
@@ -362,7 +363,7 @@ export const make = Effect.gen(function* () {
     const settleThread = Effect.fnUntraced(
       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
         if (isDelegatedAppThread(thread)) {
-          if (isSnoozed(thread, nowMs)) return null;
+          if (isSnoozed(thread, nowMs, false)) return null;
           if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
           // The store returns a subagent once its parent is done, or once its own run ended and
           // the parent holds its result. A task delegated from a linked environment has no parent
