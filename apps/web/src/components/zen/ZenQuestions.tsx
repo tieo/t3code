@@ -20,10 +20,12 @@ function ZenQuestionTitle({
   text,
   number,
   threadRef,
+  side,
 }: {
   text: string;
   number: number | null;
   threadRef?: ScopedThreadRef | undefined;
+  side: boolean;
 }) {
   return (
     <h2 className="m-0 flex gap-2.5">
@@ -38,7 +40,11 @@ function ZenQuestionTitle({
         threadRef={threadRef}
         lineBreaks
         // ChatMarkdown sets body text size; a question reads as the heading of its item.
-        className="min-w-0 text-xl leading-snug font-medium tracking-tight text-pretty text-foreground sm:text-2xl lg:text-3xl [@media(max-height:700px)]:text-xl [&_p]:m-0"
+        className={cn(
+          "min-w-0 leading-snug font-medium tracking-tight text-pretty text-foreground [@media(max-height:700px)]:text-xl [&_p]:m-0",
+          // Beside a page the question shares a narrow column with its words.
+          side ? "text-2xl" : "text-xl sm:text-2xl lg:text-3xl",
+        )}
       />
     </h2>
   );
@@ -76,6 +82,7 @@ export function ZenQuestions({
   onCustomAnswer,
   onSend,
   onPart,
+  side = false,
 }: {
   questions: ReadonlyArray<ThreadUserInputQuestion>;
   drafts: Record<string, PendingUserInputDraftAnswer>;
@@ -89,6 +96,8 @@ export function ZenQuestions({
   onCustomAnswer: (questionId: string, text: string) => void;
   onSend: () => void;
   onPart?: ((part: number) => void) | undefined;
+  /** Shown in the narrow column beside a page. */
+  side?: boolean;
 }) {
   const gt = useGT();
   const several = questions.length > 1;
@@ -109,6 +118,7 @@ export function ZenQuestions({
             <ZenQuestionTitle
               text={question.question}
               number={several ? index + 1 : null}
+              side={side}
               threadRef={threadRef}
             />
             {question.options.length > 0 ? (
