@@ -15,7 +15,7 @@ import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 import { TimelineRowCtx } from "./timelineRowContext";
 
-const APPROVAL_PRESENTATION = {
+export const APPROVAL_PRESENTATION = {
   command: {
     label: msg("Command approval"),
     detailLabel: msg({ context: "noun, shell command awaiting approval" })`Command`,
