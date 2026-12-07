@@ -106,6 +106,7 @@ export function ZenEmpty({ onLeave }: { onLeave: () => void }) {
 
 const UNDO_SUMMARY = {
   answered: msg("Answer sent"),
+  replied: msg("Reply sent"),
   done: msg("Marked read"),
   kept: msg("Pinned and marked read"),
   snoozed: msg("Snoozed"),
