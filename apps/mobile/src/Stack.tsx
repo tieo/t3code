@@ -149,6 +149,7 @@ import { SettingsProjectGroupingRouteScreen } from "./features/settings/Settings
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { LinkedViewRouteScreen } from "./features/views/LinkedViewRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
@@ -449,6 +450,11 @@ const SETTINGS_SCREENS = {
   SettingsUsage: createNativeStackScreen({
     screen: UsageRouteScreen,
     linking: "settings/usage",
+    options: settingsPage(),
+  }),
+  SettingsLinkedView: createNativeStackScreen({
+    screen: LinkedViewRouteScreen,
+    linking: "settings/views/:environmentId/:viewId",
     options: settingsPage(),
   }),
   SettingsAuth: createNativeStackScreen({

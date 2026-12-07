@@ -23248,6 +23248,14 @@
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
   "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "ca39f0bd33ed16e8": "This view is no longer in the server's settings",
+  "0293884be8013348": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " could not be opened"
+  ],
   "ade31d8f3cd4a6ba": [
     "Copiar link ",
     [

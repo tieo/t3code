@@ -21666,6 +21666,14 @@
   "39b83a62239554fc": "将用量限制进度条方向重置为默认值",
   "1d28859f957f9a4b": "已用",
   "4817dcff4ca87b3a": ["此时应已用 ", ["elapsed"], "%"],
+  "ca39f0bd33ed16e8": "This view is no longer in the server's settings",
+  "0293884be8013348": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " could not be opened"
+  ],
   "ade31d8f3cd4a6ba": [
     "复制 ",
     [
