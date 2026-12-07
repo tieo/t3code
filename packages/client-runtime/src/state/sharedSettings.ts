@@ -13,6 +13,7 @@ const SHARED_SERVER_SETTING_KEYS = [
   "limitWaitForResetMinutes",
   "snoozeLimitedThreads",
   "snoozePresets",
+  "snoozeWakeOnRequest",
   "newWorktreesStartFromOrigin",
   "sourceControlWritingStyle",
   "textGenerationModelSelection",

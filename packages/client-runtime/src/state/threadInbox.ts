@@ -120,6 +120,7 @@ type TrackedInboxThread = WorkingThreadInput &
       | "settledOverride"
       | "settledAt"
       | "snoozedAt"
+      | "snoozeWakesOnRequest"
       | "snoozedUntil"
       | "activeOrderKey"
       | "pendingGuestMessageCount"

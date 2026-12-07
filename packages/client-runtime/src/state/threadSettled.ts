@@ -73,6 +73,7 @@ export interface ThreadSnoozeShell extends QueuedThreadShell {
   readonly source?: Pick<EnvironmentThreadShell["source"], "pendingRuntimeRequest">;
   readonly snoozedUntil?: string | null;
   readonly snoozedAt?: string | null;
+  readonly snoozeWakesOnRequest?: boolean;
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
@@ -94,6 +95,18 @@ function pendingQuestionAt(shell: ThreadSnoozeShell): string | null {
  * until its timer.
  */
 function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
+  // Matches the server's isSnoozed: a snooze made with early wake off ignores requests.
+  if (shell.snoozeWakesOnRequest !== false && threadRequestWakes(shell)) return true;
+  if ((shell.pendingGuestMessageCount ?? 0) > 0) return true;
+  const failedAt = failureEdgeAt(shell);
+  return (
+    failedAt !== undefined &&
+    (shell.snoozedAt == null ||
+      (failedAt != null && Date.parse(failedAt) > Date.parse(shell.snoozedAt)))
+  );
+}
+
+function threadRequestWakes(shell: ThreadSnoozeShell): boolean {
   const request = shell.source?.pendingRuntimeRequest;
   if (shell.hasPendingApprovals || (request != null && request.kind !== "user_input")) return true;
   const questionAt = pendingQuestionAt(shell);
@@ -107,14 +120,7 @@ function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
   ) {
     return true;
   }
-  if (shell.pendingSubagentRequest != null) return true;
-  if ((shell.pendingGuestMessageCount ?? 0) > 0) return true;
-  const failedAt = failureEdgeAt(shell);
-  return (
-    failedAt !== undefined &&
-    (shell.snoozedAt == null ||
-      (failedAt != null && Date.parse(failedAt) > Date.parse(shell.snoozedAt)))
-  );
+  return shell.pendingSubagentRequest != null;
 }
 
 // V2 runtime.updatedAt includes metadata writes, not just failures.
@@ -184,6 +190,7 @@ export function threadWokeAt(
       failedAt != null &&
       (shell.snoozedAt == null || Date.parse(failedAt) > Date.parse(shell.snoozedAt));
     const freshQuestion =
+      shell.snoozeWakesOnRequest !== false &&
       questionAt != null &&
       shell.snoozedAt != null &&
       Date.parse(questionAt) > Date.parse(shell.snoozedAt);
