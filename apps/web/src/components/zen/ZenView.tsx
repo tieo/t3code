@@ -16,7 +16,7 @@ import { ZenEmpty, ZenUndoBar } from "./ZenControls";
 import { ZenItem } from "./ZenItem";
 import { ZenQueueSheet, type ZenQueueGroup } from "./ZenQueueSheet";
 import { ZenTopBar, type ZenSegment } from "./ZenTopBar";
-import { useZenQueue, type ZenQueueState } from "./useZenQueue";
+import { useZenNow, useZenQueue, type ZenQueueState } from "./useZenQueue";
 import { zenThreadKey } from "./zen.logic";
 import { clearZenUndo, pruneZenHandled, setZenCurrent, useZenStore } from "./zenStore";
 
@@ -58,6 +58,13 @@ export function ZenView() {
   const [listOpen, setListOpen] = useState(false);
   const [listFocus, setListFocus] = useState<string | null>(null);
   const [mock, setMock] = useState({ key: null as string | null, full: false, index: 0 });
+  // When the machines went offline, as seen here; unknown when Zen opened already offline.
+  const now = useZenNow();
+  const [offline, setOffline] = useState<{ since: string | null } | null>(() =>
+    queue.connection === "offline" ? { since: null } : null,
+  );
+  if (queue.connection === "offline" && offline === null) setOffline({ since: now });
+  if (queue.connection !== "offline" && offline !== null) setOffline(null);
 
   // The item in view stays in view; when it leaves, the one after it takes its place.
   const [shown, setShown] = useState<{ item: ZenQueueItem; index: number } | null>(null);
@@ -242,6 +249,7 @@ export function ZenView() {
         segments={segments}
         currentKey={answeredElsewhere ? null : (current?.key ?? null)}
         connection={queue.connection}
+        offlineSince={offline?.since ?? null}
         onSelect={go}
         onPrevious={() => step(-1)}
         onNext={() => step(1)}
