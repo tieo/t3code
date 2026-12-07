@@ -54,7 +54,7 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web, deskt
 | Action      | When to use          | Effect                                                                                                                                         |
 | ----------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Settle**  | Task is done for now | Moves to **Settled**; stays searchable; any new message reactivates it. Closes idle terminals (and stops actions with `stopOnSettle: true`).   |
-| **Snooze**  | Defer until later    | Hides until wake time (thread keeps working in the background). Wakes early on approvals, questions, errors, or a message you send.            |
+| **Snooze**  | Defer until later    | Hides until wake time (thread keeps working in the background). Wakes early on approvals, questions, or a message you send.                    |
 | **Archive** | Out of the way       | Leaves sidebar and search; lives in **Settings → Archive**. Refuses new messages (including from agents and scheduled tasks) until unarchived. |
 
 > Tip: If a scheduled task targets a thread, settle it instead of archiving—archiving causes scheduled runs to fail.
@@ -71,9 +71,9 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web, deskt
 
 ### Snooze options
 
-Customize presets in **Settings → Threads → Snooze options** (durations like `3 hours` or times like `9:00 PM tomorrow`), or pick **Snooze → Custom…** for an exact date/time or duration. **Snooze → Indefinitely** keeps a thread snoozed until you wake it (it still wakes early on approvals, questions, errors, or a message you send; messages from agents and other sessions keep it snoozed). Choose **Wake thread** to bring a thread back early.
+Customize presets in **Settings → Threads → Snooze options** (durations like `3 hours` or times like `9:00 PM tomorrow`), or pick **Snooze → Custom…** for an exact date/time or duration. **Snooze → Indefinitely** keeps a thread snoozed until you wake it (it still wakes early on approvals, questions, or a message you send; errors and messages from agents and other sessions keep it snoozed). Choose **Wake thread** to bring a thread back early.
 
-Turn off **Wake early for a question or approval** (in **Settings → Threads → Snooze**, or the snooze menu in Zen) to keep snoozes made from then on through questions and approvals; errors and your own messages still wake them.
+Turn off **Wake early for a question or approval** (in **Settings → Threads → Snooze**, or the snooze menu in Zen) to keep snoozes made from then on until their time; only a message you send wakes them earlier.
 
 ## Link a pull request
 

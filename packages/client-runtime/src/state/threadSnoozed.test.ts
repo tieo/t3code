@@ -85,18 +85,41 @@ describe("effectiveSnoozed", () => {
     expect(effectiveSnoozed({ ...shell, pendingUserInputAt: "invalid" }, { now: NOW })).toBe(false);
   });
 
-  it("keeps a snooze made with early wake off through questions and approvals, not failures", () => {
-    const snoozed = { ...makeShell({ snoozedUntil: FUTURE_WAKE }), snoozeWakesOnRequest: false };
-    const newQuestion = {
-      ...snoozed,
-      hasPendingUserInput: true,
-      pendingUserInputAt: "2026-04-10T10:00:00.000Z",
+  const AFTER_SNOOZE = "2026-04-10T10:00:00.000Z";
+  const events: Record<string, Partial<ThreadSnoozeShell>> = {
+    "a new question": { hasPendingUserInput: true, pendingUserInputAt: AFTER_SNOOZE },
+    "an approval": { hasPendingApprovals: true },
+    "a guest message waiting for the owner": { pendingGuestMessageCount: 1 },
+    "a failed run": {
+      runtime: { status: "failed", updatedAt: AFTER_SNOOZE },
+      latestRun: { status: "failed", requestedAt: AFTER_SNOOZE, completedAt: AFTER_SNOOZE },
+    },
+    "an agent message": {
+      latestRun: { status: "completed", requestedAt: SNOOZED_AT, completedAt: AFTER_SNOOZE },
+    },
+  };
+  it.each([
+    [true, "a new question", true],
+    [true, "an approval", true],
+    [true, "a guest message waiting for the owner", true],
+    [true, "a failed run", false],
+    [true, "an agent message", false],
+    [false, "a new question", false],
+    [false, "an approval", false],
+    [false, "a guest message waiting for the owner", false],
+    [false, "a failed run", false],
+    [false, "an agent message", false],
+  ] as const)("with early wake %s, %s wakes the snooze early: %s", (wakeEarly, event, wakes) => {
+    const shell: ThreadSnoozeShell = {
+      ...makeShell({ snoozedUntil: FUTURE_WAKE }),
+      ...(wakeEarly ? {} : { snoozeWakesOnRequest: false }),
+      ...events[event],
     };
-    expect(effectiveSnoozed(newQuestion, { now: NOW })).toBe(true);
-    expect(threadWokeAt(newQuestion, { now: NOW })).toBeNull();
-    expect(effectiveSnoozed({ ...snoozed, hasPendingApprovals: true }, { now: NOW })).toBe(true);
-    expect(effectiveSnoozed({ ...snoozed, pendingGuestMessageCount: 1 }, { now: NOW })).toBe(false);
-    expect(effectiveSnoozed(newQuestion, { now: FUTURE_WAKE })).toBe(false);
+    expect(effectiveSnoozed(shell, { now: NOW })).toBe(!wakes);
+    expect(threadWokeAt(shell, { now: NOW }) !== null).toBe(wakes);
+    // The timer ends every snooze, whatever happened during it.
+    expect(effectiveSnoozed(shell, { now: FUTURE_WAKE })).toBe(false);
+    expect(threadWokeAt(shell, { now: FUTURE_WAKE })).not.toBeNull();
   });
 
   it.each([false])(
@@ -137,34 +160,6 @@ describe("effectiveSnoozed", () => {
       };
       expect(canSnooze(approval, { now: NOW })).toBe(false);
       expect(effectiveSnoozed(approval, { now: NOW })).toBe(false);
-    },
-  );
-
-  it.each([
-    {
-      reason: "stale failure",
-      completedAt: "2026-04-10T08:00:00.000Z",
-      pending: undefined,
-      wokeAt: null,
-    },
-    {
-      reason: "fresh failure",
-      completedAt: "2026-04-10T10:00:00.000Z",
-      pending: undefined,
-      wokeAt: "2026-04-10T10:00:00.000Z",
-    },
-  ] as const)(
-    "uses the wake event time for $reason despite newer metadata",
-    ({ completedAt, pending, wokeAt }) => {
-      const shell: ThreadSnoozeShell = {
-        ...makeShell({ snoozedUntil: FUTURE_WAKE }),
-        hasPendingApprovals: pending === "approval",
-        hasPendingUserInput: pending === "user-input",
-        runtime: { status: "failed", updatedAt: "2026-04-10T11:00:00.000Z" },
-        latestRun: { status: "failed", requestedAt: "2026-04-10T07:00:00.000Z", completedAt },
-      };
-      expect(effectiveSnoozed(shell, { now: NOW })).toBe(wokeAt === null);
-      expect(threadWokeAt(shell, { now: NOW })).toBe(wokeAt);
     },
   );
 
@@ -241,7 +236,6 @@ describe("threadWokeAt", () => {
   });
 
   it.each([
-    { reason: "failure", sessionStatus: "error" },
     { reason: "approval", sessionStatus: "ready", pending: "approval" },
     { reason: "user input", sessionStatus: "ready", pending: "user-input" },
   ] as const)("reports $reason activity instead of an already-requested completion", (activity) => {
