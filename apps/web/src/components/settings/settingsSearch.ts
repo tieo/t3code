@@ -593,7 +593,7 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/chat",
     searchTerms: [
       msg(
-        "hide tool calls commands edits searches work log activity quiet chat zen final answers only",
+        "hide tool calls commands edits searches work log activity quiet chat final answers only",
       ),
     ],
   },

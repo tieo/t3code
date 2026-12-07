@@ -2243,7 +2243,6 @@
   "74f2a3cac928b01b": "Mostrar tudo",
   "99143ca58211f28b": "Ocultar bem-sucedidas",
   "729aee320c60dae6": "Ocultar todas",
-  "85e05be6a9ae3c23": "Zen",
   "e6bbd3172ca966b4": "Sistema",
   "f2bd0a5c158efcdc": "DM Sans",
   "c62674929e46b540": "MesloLGS NF",
@@ -2256,7 +2255,6 @@
   "f9881573052f2f43": "Navegação flutuante com um botão de escrever separado.",
   "ca84d713416648b5": "Barra de navegação e barra lateral padrão do Android.",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
-  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "55aec29d7cfee3b8": "Texto",
   "f4ae9e9654a0e0dc": "Tamanho do texto",
   "0fd6203341cdd1b0": [["size"], " pt"],
@@ -2891,7 +2889,6 @@
   "5f26aef235acd5f7": "modo claro",
   "0103d4f8f8979b54": "cores",
   "7b45dbcf50a8207a": "tool calls",
-  "721def379cf8e9e4": "zen",
   "c4ee23c8024d9ba1": "font",
   "97fee875c99d8eaf": "tamanho do texto",
   "11cb5459b77fda28": "code size",
@@ -13737,6 +13734,8 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "8bb424e9f3a01fd4": "Zen"
+  "8bb424e9f3a01fd4": "Zen",
+  "a804c7a7b6a0ddd5": "Só respostas finais",
+  "20c621ed2ec3ba9a": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem.",
+  "e438445fb55e1387": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem."
 }

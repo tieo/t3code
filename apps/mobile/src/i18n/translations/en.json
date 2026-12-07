@@ -2221,7 +2221,6 @@
   "74f2a3cac928b01b": "Show all",
   "99143ca58211f28b": "Hide successful",
   "729aee320c60dae6": "Hide all",
-  "85e05be6a9ae3c23": "Zen",
   "e6bbd3172ca966b4": "System",
   "f2bd0a5c158efcdc": "DM Sans",
   "c62674929e46b540": "MesloLGS NF",
@@ -2234,7 +2233,6 @@
   "f9881573052f2f43": "Floating navigation with a separate compose button.",
   "ca84d713416648b5": "Standard Android navigation bar and side rail.",
   "9ef3a733ac26bb62": "Tool calls in chat",
-  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "55aec29d7cfee3b8": "Text",
   "f4ae9e9654a0e0dc": "Text size",
   "0fd6203341cdd1b0": [["size"], " pt"],
@@ -2852,7 +2850,6 @@
   "5f26aef235acd5f7": "light mode",
   "0103d4f8f8979b54": "colors",
   "7b45dbcf50a8207a": "tool calls",
-  "721def379cf8e9e4": "zen",
   "c4ee23c8024d9ba1": "font",
   "97fee875c99d8eaf": "text size",
   "11cb5459b77fda28": "code size",
@@ -13534,6 +13531,8 @@
   "1ab119761e56e578": "Sets both light and dark appearances",
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
-  "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "8bb424e9f3a01fd4": "Zen"
+  "8bb424e9f3a01fd4": "Zen",
+  "a804c7a7b6a0ddd5": "Final answers only",
+  "20c621ed2ec3ba9a": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.",
+  "e438445fb55e1387": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show."
 }
