@@ -117,7 +117,7 @@ export function ZenWords({
       text={open || fold === text.length ? text : text.slice(0, fold)}
       cwd={undefined}
       threadRef={threadRef}
-      className="text-base leading-relaxed text-pretty text-muted-foreground [@media(max-height:700px)]:text-sm [&_strong]:font-medium [&_strong]:text-foreground"
+      className="text-base leading-relaxed text-pretty text-muted-foreground max-sm:text-sm [@media(max-height:700px)]:text-sm [&_strong]:font-medium [&_strong]:text-foreground"
     />
   );
   if (fold === text.length) return <div className={className}>{words}</div>;
