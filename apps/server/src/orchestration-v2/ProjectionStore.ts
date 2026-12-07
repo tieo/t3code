@@ -1570,6 +1570,7 @@ type ShellThreadRow = {
   readonly blocking_run_background_wake: number;
   readonly blocking_failure_payload_json: string | null;
   readonly pending_request_payload_json: string | null;
+  readonly pending_request_prompt: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
@@ -2110,15 +2111,38 @@ function buildVisibleTurnItems(input: {
   );
 }
 
+// Lists show one line of what a waiting thread asks; the request's own card shows all of it.
+const PENDING_PROMPT_MAX_LENGTH = 200;
+
+function pendingRequestPrompt(text: string | null | undefined): string | undefined {
+  const line = text
+    ?.split("\n")
+    .map((part) => part.trim())
+    .find((part) => part.length > 0);
+  if (line === undefined) return undefined;
+  return line.length > PENDING_PROMPT_MAX_LENGTH
+    ? `${line.slice(0, PENDING_PROMPT_MAX_LENGTH - 1).trimEnd()}…`
+    : line;
+}
+
+function turnItemRequestPrompt(item: OrchestrationV2TurnItem): string | undefined {
+  if (item.type === "user_input_request") return pendingRequestPrompt(item.questions[0]?.question);
+  if (item.type === "approval_request") return pendingRequestPrompt(item.prompt ?? item.reason);
+  return undefined;
+}
+
 function pendingRuntimeRequestSummary(
   request: OrchestrationV2ThreadProjection["runtimeRequests"][number] | null,
+  prompt?: string | null,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
   if (request === null) return null;
+  const line = pendingRequestPrompt(prompt);
   return {
     id: request.id,
     kind: request.kind,
     createdAt: request.createdAt,
     blocking: request.responseCapability.type !== "message",
+    ...(line === undefined ? {} : { prompt: line }),
   };
 }
 
@@ -2183,14 +2207,25 @@ export function threadShellFromProjection(
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
   const liveRunIds = new Set(runs.filter(isActivityRunForShell).map((run) => run.id));
-  let pendingRuntimeRequest = pendingRuntimeRequestSummary(
+  const pendingRequest =
     projection.runtimeRequests
       .filter((request) => request.status === "pending")
       .toSorted(
         (left, right) =>
           Number(left.kind === "user_input") - Number(right.kind === "user_input") ||
           DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
-      )[0] ?? null,
+      )[0] ?? null;
+  const pendingRequestItem =
+    pendingRequest === null
+      ? undefined
+      : projection.turnItems.find(
+          (item) =>
+            (item.type === "user_input_request" || item.type === "approval_request") &&
+            item.requestId === pendingRequest.id,
+        );
+  let pendingRuntimeRequest = pendingRuntimeRequestSummary(
+    pendingRequest,
+    pendingRequestItem === undefined ? null : turnItemRequestPrompt(pendingRequestItem),
   );
 
   const userMessages = projection.messages
@@ -10802,6 +10837,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 LIMIT 1
               ) AS pending_request_payload_json,
               (
+                SELECT CASE item.type
+                  WHEN 'user_input_request'
+                    THEN json_extract(item.payload_json, '$.questions[0].question')
+                  ELSE COALESCE(
+                    json_extract(item.payload_json, '$.prompt'),
+                    json_extract(item.payload_json, '$.reason')
+                  )
+                END
+                FROM orchestration_v2_projection_runtime_requests request
+                JOIN orchestration_v2_projection_turn_items item
+                  ON item.thread_id = request.thread_id
+                  AND item.type IN ('user_input_request', 'approval_request')
+                  AND json_extract(item.payload_json, '$.requestId') = request.runtime_request_id
+                WHERE request.thread_id = t.thread_id
+                  AND request.status = 'pending'
+                ORDER BY (request.kind = 'user_input') ASC,
+                  request.created_at DESC, request.runtime_request_id DESC
+                LIMIT 1
+              ) AS pending_request_prompt,
+              (
                 SELECT secret.payload_json
                 -- Keep runs outermost and read only live items, so a running run's settled
                 -- history is never fetched. The status IN term must match active_run_idx exactly.
@@ -11581,6 +11636,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           row.pending_request_payload_json !== null
             ? pendingRuntimeRequestSummary(
                 yield* decodeRuntimeRequestPayload(row.pending_request_payload_json),
+                row.pending_request_prompt,
               )
             : null;
         if (
