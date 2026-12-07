@@ -23179,5 +23179,7 @@
   "1a17a3b7ceee4110": ["Anteckning ", ["number"]],
   "71db5885825c7c72": ["Ta bort nål ", ["number"]],
   "d6235c65f75e6536": "Tråden är inte inläst än.",
-  "de5dd95927ea9cdb": "Skicka igen"
+  "de5dd95927ea9cdb": "Skicka igen",
+  "17d816f9f12bebda": "Den här enheten kunde inte spara det som väntar på att skickas",
+  "309df65050a67025": "Det stannar i det här fönstret och skickas härifrån. Låt fönstret vara öppet."
 }

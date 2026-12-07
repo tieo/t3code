@@ -23409,5 +23409,7 @@
   "1a17a3b7ceee4110": ["Notiz ", ["number"]],
   "71db5885825c7c72": ["Pin ", ["number"], " entfernen"],
   "d6235c65f75e6536": "Der Thread ist noch nicht geladen.",
-  "de5dd95927ea9cdb": "Erneut senden"
+  "de5dd95927ea9cdb": "Erneut senden",
+  "17d816f9f12bebda": "Dieses Gerät konnte nicht speichern, was noch gesendet werden soll",
+  "309df65050a67025": "Es bleibt in diesem Fenster und wird von hier gesendet. Lass das Fenster offen."
 }

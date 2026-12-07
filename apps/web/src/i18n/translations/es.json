@@ -23335,5 +23335,7 @@
   "1a17a3b7ceee4110": ["Nota ", ["number"]],
   "71db5885825c7c72": ["Quitar chincheta ", ["number"]],
   "d6235c65f75e6536": "El hilo aún no se ha cargado.",
-  "de5dd95927ea9cdb": "Enviar de nuevo"
+  "de5dd95927ea9cdb": "Enviar de nuevo",
+  "17d816f9f12bebda": "Este dispositivo no pudo guardar lo que espera para enviarse",
+  "309df65050a67025": "Se queda en esta ventana y se envía desde aquí. Mantén la ventana abierta."
 }
