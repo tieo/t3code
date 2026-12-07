@@ -378,7 +378,7 @@ const layerTest = Layer.mergeAll(
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
   Layer.provide(layerGitWorkflowTest),
   Layer.provide(layerProjectServiceTest),
@@ -12604,6 +12604,18 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           requestId: CommandId.make(`recovery:stop:${scenario}`),
         });
       }
+      if (scenario === "wake") {
+        // A snooze the user made with early wake off leaves no flag on the usage-limit snooze.
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* settings.updateSettings({ snoozeWakeOnRequest: false });
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make("recovery:user-snooze:wake"),
+          threadId,
+          snoozedUntil: DateTime.formatIso(DateTime.add(now, { seconds: 30 })),
+        });
+        yield* settings.updateSettings({ snoozeWakeOnRequest: true });
+      }
       const armCommand = stopBeforeArm
         ? { ...arm, commandId: CommandId.make(`recovery:explicit-rearm:${scenario}`) }
         : arm;
@@ -12612,6 +12624,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       let armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
       )!;
+      if (scenario === "wake") assert.isUndefined(armedShell.snoozeWakesOnRequest);
       assert.deepEqual(armedShell.limitRecovery, {
         runId: run.id,
         resetAt,
