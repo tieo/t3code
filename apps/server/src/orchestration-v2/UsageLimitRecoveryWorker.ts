@@ -81,6 +81,7 @@ export function seatMoveCommands(
   context: ProjectionStore.ProjectionSeatMoveContext,
   providers: ReadonlyArray<ServerProvider>,
   nowMs: number,
+  seatGroups: ReadonlyMap<string, string>,
 ): ReadonlyArray<OrchestrationV2Command> | null {
   if (
     thread.status !== "failed" ||
@@ -97,6 +98,9 @@ export function seatMoveCommands(
   if (!Number.isFinite(resetMs) || resetMs <= nowMs) return null;
   const source = providers.find((provider) => provider.instanceId === context.failedInstanceId);
   if (source === undefined) return null;
+  // Accounts of different groups (personal, work) never take each other's threads.
+  const group = seatGroups.get(context.failedInstanceId);
+  if (group === undefined) return null;
   const limited = new Set(
     context.limitedInstances
       .filter((entry) => Date.parse(entry.resetAt) > nowMs)
@@ -106,6 +110,7 @@ export function seatMoveCommands(
   const targets = providers.flatMap((provider) => {
     if (
       provider.driver !== source.driver ||
+      seatGroups.get(provider.instanceId) !== group ||
       !provider.enabled ||
       (provider.status !== "ready" && provider.status !== "warning") ||
       provider.availability === "unavailable" ||
@@ -192,6 +197,7 @@ const makeSweep = Effect.gen(function* () {
       thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
       now: DateTime.Utc,
       providers: ReadonlyArray<ServerProvider>,
+      seatGroups: ReadonlyMap<string, string>,
     ) {
       if (thread.latestRunId === null) return false;
       const context = yield* projections.getSeatMoveContext({
@@ -200,7 +206,13 @@ const makeSweep = Effect.gen(function* () {
         now,
       });
       if (context === null) return false;
-      const commands = seatMoveCommands(thread, context, providers, DateTime.toEpochMillis(now));
+      const commands = seatMoveCommands(
+        thread,
+        context,
+        providers,
+        DateTime.toEpochMillis(now),
+        seatGroups,
+      );
       if (commands === null) return false;
       for (const command of commands) yield* threads.dispatch(command);
       return true;
@@ -232,8 +244,15 @@ const makeSweep = Effect.gen(function* () {
       preferences.moveLimitedThreads && candidates.length > 0
         ? yield* providerRegistry.getProviders
         : [];
+    const seatGroups = new Map(
+      preferences.moveLimitedThreads
+        ? Object.entries(preferences.providerInstances).flatMap(([instanceId, instance]) =>
+            instance.seatGroup === undefined ? [] : [[instanceId, instance.seatGroup] as const],
+          )
+        : [],
+    );
     for (const thread of candidates) {
-      if (preferences.moveLimitedThreads && (yield* moveSeat(thread, now, providers))) {
+      if (preferences.moveLimitedThreads && (yield* moveSeat(thread, now, providers, seatGroups))) {
         acted = true;
         continue;
       }
