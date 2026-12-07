@@ -15,11 +15,13 @@ Zen shows everything that waits on you, one item at a time, from every machine y
 - **Questions**: click an option, or press its number. With several questions in one message, answer each and press **Send**. An option the agent recommends comes first, with how sure the agent is when it said so.
 - **Approvals**: **Approve**, **Always allow this session**, **Decline**, or **Cancel**. `Enter` never approves.
 - **Replies and open requests**: **Done** marks the thread read, **Keep** pins it and marks it read, and **Remind me** snoozes it.
-- **The text field** at the bottom answers a question that takes free text. Anywhere else it sends your text to the thread as a message: the question or approval stays open and moves behind the other items. The microphone next to it dictates, as in the composer.
+- **The text field** at the bottom answers a question that takes free text, or declines an approval with what the agent should do instead. When a thread asks several things at once, each shows as its own part of the item, oldest first, and the text field answers the one marked beside it: click into another part to answer that one. A request that arrives later never takes the text field over. Anywhere else it sends your text to the thread as a message, and every question or approval stays open. The microphone next to it dictates, as in the composer.
+
+An answered question or approval leaves the item at once; the item stays while anything else in it waits. One answered somewhere else shows **Answered elsewhere** in its place.
 
 Answers go to the agent at once. **Done**, **Keep**, and snoozing can be undone with `mod+z` while the undo bar shows.
 
-**Offline**: when the item's machine is not connected, an answer or a message waits on this device, marked with a clock, and goes out as soon as the machine is back. Pick the waiting option again, or press the cross next to waiting text, to take it back; once it shows a spinner it is on its way and stays. When the machine refuses it, for example because the question was answered elsewhere, text you typed moves to the thread's message box. Approvals wait for the connection.
+**Offline**: when the item's machine is not connected, an answer or a message waits on this device, marked with a clock, and goes out as soon as the machine is back. Pick the waiting option again, or press the cross next to waiting text, to take it back. Once sending has started it may arrive, so it can no longer be taken back. When the machine refuses it, for example because the question was answered elsewhere, text you typed moves to the thread's message box. Approvals wait for the connection.
 
 ## Move around
 
@@ -43,6 +45,6 @@ The line at the top holds one mark per waiting item; click a mark to go there, o
 When an agent showed pages with [HTML renders](./html-renders.md) in its latest turn, Zen shows them next to the item: zoom with `Ctrl` and the scroll wheel or a pinch, drag with the hand, go full screen, and flip between pages with the marks below.
 
 - **States**: a mock that lists its states gets a switcher above it: step with the arrows or `[` and `]`, or pick one from the menu.
-- **Pins**: press the pin button (`p`) and click a spot on the page. Write the note in the list of pinned notes beside your answer; the page shows it at its spot. The list also shows the text the note takes from the page (its title, state and what you clicked), as the agent reads it, apart from your note. The notes go to the agent with your reply, answer, **Done** or **Keep**. With only notes and no text, send sends the notes alone.
+- **Pins**: press the pin button (`p`) and click a spot on the page. Write the note in the list of pinned notes beside your answer; the page shows it at its spot. The list also shows the text the note takes from the page (its title, state and what you clicked), as the agent reads it, apart from your note. Notes belong to the question or approval the text field answers and go to the agent with that answer, or with your reply, **Done** or **Keep**. With only notes and no text, send sends the notes alone.
 
 Pages published by an older T3 Code show without states and pins.
