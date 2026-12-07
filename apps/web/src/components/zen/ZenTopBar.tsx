@@ -73,6 +73,7 @@ export function ZenTopBar({
   segments,
   currentKey,
   connection,
+  offlineSince = null,
   onSelect,
   onPrevious,
   onNext,
@@ -83,6 +84,8 @@ export function ZenTopBar({
   segments: ReadonlyArray<ZenSegment>;
   currentKey: string | null;
   connection: ZenConnection;
+  /** When this device saw the machines go offline; null when it does not know. */
+  offlineSince?: string | null;
   onSelect: (key: string) => void;
   onPrevious: () => void;
   onNext: () => void;
@@ -172,6 +175,16 @@ export function ZenTopBar({
           <>
             <CloudOffIcon />
             <span>{gt`Offline`}</span>
+            {offlineSince === null ? null : (
+              <span className="text-muted-foreground max-sm:hidden">
+                {gt`since ${{
+                  time: new Date(offlineSince).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  }),
+                }}`}
+              </span>
+            )}
           </>
         )}
       </Button>
