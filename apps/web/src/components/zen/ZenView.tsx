@@ -262,7 +262,7 @@ export function ZenView() {
       />
       {current === null ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <ZenEmpty onLeave={leave} />
+          <ZenEmpty unknownMachines={queue.unknownMachines} onLeave={leave} />
         </div>
       ) : (
         <div

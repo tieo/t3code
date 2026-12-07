@@ -2,7 +2,12 @@ import { EnvironmentId, OpenItemId, RuntimeRequestId, ThreadId } from "@t3tools/
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveZenQueue, type ZenOpenItem, type ZenQueueThread } from "./zenQueue.ts";
+import {
+  deriveZenQueue,
+  readZenOpenItems,
+  type ZenOpenItem,
+  type ZenQueueThread,
+} from "./zenQueue.ts";
 
 const environmentId = EnvironmentId.make("environment-1");
 const NOW = "2026-12-07T12:00:00.000Z";
@@ -134,5 +139,49 @@ describe("deriveZenQueue", () => {
       ["reply", "owner"],
     ]);
     expect(queue[2]!.openItems.map((item) => item.itemId)).toEqual(["on-owner"]);
+  });
+});
+
+describe("readZenOpenItems", () => {
+  const other = EnvironmentId.make("environment-2");
+  const request = (environment: EnvironmentId, id: string): ZenOpenItem => ({
+    environmentId: environment,
+    itemId: OpenItemId.make(id),
+    text: "Check the build",
+    askerThreadId: ThreadId.make("asker"),
+    blockedOnThreadId: null,
+    createdAt: "2026-12-07T10:00:00.000Z",
+    lastProgressAt: null,
+    lastNote: null,
+  });
+
+  it("keeps a machine's last known requests while it reconnects and never reads a failure as none", () => {
+    const first = readZenOpenItems({
+      machines: [
+        {
+          environmentId,
+          connected: true,
+          result: { _tag: "loaded", items: [request(environmentId, "a")], complete: true },
+        },
+        { environmentId: other, connected: true, result: { _tag: "failed" } },
+      ],
+      lastKnown: new Map(),
+    });
+    expect(first.items.map((item) => item.itemId)).toEqual(["a"]);
+    expect(first.unknown).toEqual([other]);
+
+    const reconnecting = readZenOpenItems({
+      machines: [{ environmentId, connected: false, result: { _tag: "waiting" } }],
+      lastKnown: first.lastKnown,
+    });
+    expect(reconnecting.items.map((item) => item.itemId)).toEqual(["a"]);
+    expect(reconnecting.unknown).toEqual([]);
+
+    const failedAfterLoad = readZenOpenItems({
+      machines: [{ environmentId, connected: true, result: { _tag: "failed" } }],
+      lastKnown: first.lastKnown,
+    });
+    expect(failedAfterLoad.items.map((item) => item.itemId)).toEqual(["a"]);
+    expect(failedAfterLoad.unknown).toEqual([environmentId]);
   });
 });
