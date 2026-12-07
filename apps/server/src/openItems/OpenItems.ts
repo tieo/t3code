@@ -1,6 +1,6 @@
 // A user's requests and questions that are still owed an answer, tracked across threads so a
 // compaction or a hand-off between sessions cannot lose them. Plain rows, not orchestration events:
-// nothing replays them and no client renders them.
+// nothing replays them; clients follow the open ones through `subscribeOpen`.
 import {
   type MessageId,
   OpenItemId,
@@ -15,6 +15,8 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -94,6 +96,15 @@ export class OpenItems extends Context.Service<
       readonly resolution: OpenItemResolution;
       readonly note?: string | undefined;
     }) => Effect.Effect<OrchestratorMcpOpenItem, OpenItemNotFoundError | OpenItemsStorageError>;
+    /** Undoes a close: the item is open again with its progress kept. */
+    readonly reopen: (input: {
+      readonly itemId: OpenItemId;
+    }) => Effect.Effect<OrchestratorMcpOpenItem, OpenItemNotFoundError | OpenItemsStorageError>;
+    /** The open items now, then again after every change to any item. */
+    readonly subscribeOpen: () => Stream.Stream<
+      ReadonlyArray<OrchestratorMcpOpenItem>,
+      OpenItemsStorageError
+    >;
     /**
      * Open items oldest first, all of them; closed items newest closed first, up to `limit`.
      * `threadId` matches the thread that asked or the one an item is blocked on.
@@ -123,6 +134,9 @@ const make = Effect.gen(function* () {
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
   const storageError = (operation: string) => (cause: unknown) =>
     new OpenItemsStorageError({ operation, cause });
+  // One instance serves agents and clients, so a change from either reaches every subscriber.
+  const changes = yield* PubSub.sliding<void>(1);
+  const changed = PubSub.publish(changes, undefined);
 
   // A fork-only table, kept out of the numbered migrations so upstream's numbering never collides.
   yield* Effect.all([
@@ -163,6 +177,7 @@ const make = Effect.gen(function* () {
         source_message_id: input.sourceMessageId ?? null,
         created_at: createdAt,
       })}`;
+      yield* changed;
       return { itemId, createdAt };
     },
     Effect.mapError(storageError("create")),
@@ -182,6 +197,7 @@ const make = Effect.gen(function* () {
       RETURNING item_id
     `.pipe(Effect.mapError(storageError("record progress on")));
     if (updated.length === 0) return yield* new OpenItemNotFoundError({ itemId });
+    yield* changed;
     return { updatedAt };
   });
 
@@ -202,6 +218,21 @@ const make = Effect.gen(function* () {
       Effect.mapError(storageError("close")),
     );
     if (item === undefined) return yield* new OpenItemNotFoundError({ itemId });
+    yield* changed;
+    return item;
+  });
+
+  const reopen = Effect.fn("OpenItems.reopen")(function* ({
+    itemId,
+  }: Parameters<OpenItems["Service"]["reopen"]>[0]) {
+    yield* sql`
+      UPDATE open_items SET resolution = NULL, closed_at = NULL WHERE item_id = ${itemId}
+    `.pipe(Effect.mapError(storageError("reopen")));
+    const [item] = yield* select(sql.and([sql`item_id = ${itemId}`])).pipe(
+      Effect.mapError(storageError("reopen")),
+    );
+    if (item === undefined) return yield* new OpenItemNotFoundError({ itemId });
+    yield* changed;
     return item;
   });
 
@@ -234,6 +265,7 @@ const make = Effect.gen(function* () {
         WHERE blocked_on_thread_id = ${input.senderThreadId}
           AND asker_thread_id = ${input.targetThreadId} AND closed_at IS NULL
       `;
+      yield* changed;
       if (input.openItem === undefined) return {};
       const { itemId } = yield* create({
         text: input.openItem.text,
@@ -249,7 +281,18 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  return OpenItems.of({ create, progress, close, list, recordSend });
+  // Subscribed before the first list, so a change made while it runs is never missed.
+  const subscribeOpen = () =>
+    Stream.unwrap(
+      Effect.map(PubSub.subscribe(changes), (subscription) =>
+        Stream.fromSubscription(subscription).pipe(
+          Stream.prepend([undefined]),
+          Stream.mapEffect(() => list({ state: "open" })),
+        ),
+      ),
+    );
+
+  return OpenItems.of({ create, progress, close, reopen, list, subscribeOpen, recordSend });
 });
 
 export const layer = Layer.effect(OpenItems, make);
