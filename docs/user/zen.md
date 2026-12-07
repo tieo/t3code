@@ -15,9 +15,11 @@ Zen shows everything that waits on you, one item at a time, from every machine y
 - **Questions**: click an option, or press its number. With several questions in one message, answer each and press **Send**. An option the agent recommends comes first, with how sure the agent is when it said so.
 - **Approvals**: **Approve**, **Always allow this session**, **Decline**, or **Cancel**. `Enter` never approves.
 - **Replies and open requests**: **Done** marks the thread read, **Keep** pins it and marks it read, and **Remind me** snoozes it.
-- **The text field** at the bottom answers a question that takes free text. Anywhere else it sends your text to the thread as a message: the question or approval stays open and moves behind the other items.
+- **The text field** at the bottom answers a question that takes free text. Anywhere else it sends your text to the thread as a message: the question or approval stays open and moves behind the other items. The microphone next to it dictates, as in the composer.
 
 Answers go to the agent at once. **Done**, **Keep**, and snoozing can be undone with `mod+z` while the undo bar shows.
+
+**Offline**: when the item's machine is not connected, an answer or a message waits on this device, marked with a clock, and goes out as soon as the machine is back. Pick the waiting option again, or press the cross next to waiting text, to take it back. Approvals wait for the connection.
 
 ## Move around
 
@@ -33,8 +35,14 @@ The line at the top holds one mark per waiting item; click a mark to go there, o
 | `f`         | Show a page full screen                    |
 | `h`         | Drag the page around                       |
 | `+` `-` `0` | Zoom in, zoom out, zoom to fit             |
-| `[` `]`     | Previous or next page                      |
+| `[` `]`     | Previous or next state, or page            |
+| `p`         | Pin a note on the page                     |
 
 ## Pages
 
 When an agent showed pages with [HTML renders](./html-renders.md) in its latest turn, Zen shows them next to the item: zoom with `Ctrl` and the scroll wheel or a pinch, drag with the hand, go full screen, and flip between pages with the marks below.
+
+- **States**: a mock that lists its states gets a switcher above it: step with the arrows or `[` and `]`, or pick one from the menu.
+- **Pins**: press the pin button (`p`), click a spot on the page, and write a note there. The notes go to the agent with your reply or answer, naming the page, the state, and what you clicked.
+
+Pages published by an older T3 Code show without states and pins.
