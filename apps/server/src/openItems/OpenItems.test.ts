@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { MessageId, OpenItemId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -96,6 +97,22 @@ it.layer(layer)("OpenItems", (it) => {
       assert.deepStrictEqual(
         (yield* openItems.list({ state: "closed" })).map((item) => item.itemId),
         [unrelated.itemId, created.itemId],
+      );
+
+      // A client follows the open items: the list now, then again after each change.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const pull = yield* Stream.toPull(openItems.subscribeOpen());
+          assert.deepStrictEqual(yield* pull, [[]]);
+          const reopened = yield* openItems.reopen({ itemId: created.itemId });
+          assert.strictEqual(reopened.state, "open");
+          assert.strictEqual(reopened.resolution, undefined);
+          // Reopening undoes the close and keeps what was said on the way.
+          assert.strictEqual(reopened.lastNote, "shipped");
+          assert.deepStrictEqual(yield* pull, [[reopened]]);
+          yield* openItems.close({ itemId: created.itemId, resolution: "done" });
+          assert.deepStrictEqual(yield* pull, [[]]);
+        }),
       );
     }),
   );
