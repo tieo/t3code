@@ -17,7 +17,7 @@ import { ZenItem } from "./ZenItem";
 import { ZenQueueSheet, type ZenQueueGroup } from "./ZenQueueSheet";
 import { ZenTopBar, type ZenSegment } from "./ZenTopBar";
 import { useZenNow, useZenQueue, type ZenQueueState } from "./useZenQueue";
-import { zenThreadKey } from "./zen.logic";
+import { resolveZenShown, zenThreadKey, type ZenShown } from "./zen.logic";
 import { clearZenUndo, pruneZenHandled, setZenCurrent, useZenStore } from "./zenStore";
 
 const UNDO_SHOWN_MS = 6_000;
@@ -52,6 +52,7 @@ export function ZenView() {
   const phone = useMediaQuery("max-sm");
   const currentKey = useZenStore((state) => state.currentKey);
   const handled = useZenStore((state) => state.handled);
+  const answering = useZenStore((state) => state.answering);
   const lastUndo = useZenStore((state) => state.lastUndo);
   const threadUndo = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -67,28 +68,26 @@ export function ZenView() {
   if (queue.connection !== "offline" && offline !== null) setOffline(null);
 
   // The item in view stays in view; when it leaves, the one after it takes its place.
-  const [shown, setShown] = useState<{ item: ZenQueueItem; index: number } | null>(null);
+  const [shown, setShown] = useState<ZenShown | null>(null);
   const items = queue.items;
-  const liveIndex = currentKey === null ? -1 : items.findIndex((item) => item.key === currentKey);
-  const answeredElsewhere =
-    liveIndex === -1 &&
-    shown !== null &&
-    shown.item.key === currentKey &&
-    !queue.liveKeys.has(shown.item.key) &&
-    handled[shown.item.key] !== true;
-  const index =
-    liveIndex !== -1 ? liveIndex : Math.min(shown?.index ?? 0, Math.max(0, items.length - 1));
-  const current = answeredElsewhere ? shown!.item : (items[index] ?? null);
-  if (current !== null && !answeredElsewhere && (shown?.item !== current || shown.index !== index))
+  const { current, index, keptShown, answeredElsewhere } = resolveZenShown({
+    items,
+    liveKeys: queue.liveKeys,
+    currentKey,
+    shown,
+    handled,
+    answering,
+  });
+  if (current !== null && !keptShown && (shown?.item !== current || shown.index !== index))
     setShown({ item: current, index });
   const next = items.length > 1 && current ? items[(index + 1) % items.length] : null;
   const mockState =
     mock.key === current?.key ? mock : { key: current?.key ?? null, full: false, index: 0 };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets local handled marks once the server no longer lists the item
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets local marks once the server no longer lists their item, except the one in view, whose answer may still be landing
   useEffect(() => {
-    pruneZenHandled(queue.liveKeys);
-  }, [queue.liveKeys]);
+    pruneZenHandled(queue.liveKeys, currentKey);
+  }, [queue.liveKeys, currentKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an undo is offered for a few seconds, then the bar leaves
   useEffect(() => {
@@ -103,7 +102,7 @@ export function ZenView() {
   };
   const step = (direction: 1 | -1) => {
     if (items.length === 0) return;
-    const from = answeredElsewhere ? index - (direction === 1 ? 1 : 0) : index;
+    const from = keptShown ? index - (direction === 1 ? 1 : 0) : index;
     go(items[(from + direction + items.length) % items.length]!.key);
   };
   const leave = () => void navigate({ href: getMainAppHref() });
