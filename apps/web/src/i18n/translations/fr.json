@@ -23283,5 +23283,136 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "8bb424e9f3a01fd4": "Zen",
+  "0e0bb4f7ea55661a": "Ouvrir Zen",
+  "e40230cf696cc222": "Zen : basculer",
+  "e8df527f9bcfdf0c": "Réponse envoyée",
+  "44bb3fd2005f9a8a": "Message envoyé",
+  "f1840c2f6e1464c7": "Marqué comme lu",
+  "ba6edce4c1e7f6f5": "Épinglé et marqué comme lu",
+  "0308bab3285da649": "Reporté",
+  "a042a1253e2bb639": "Demande fermée",
+  "291ab3dc77c99cbf": "Reporter ce fil",
+  "27307c57a949dd08": "Reporter ce fil (S)",
+  "25b63d95e074027f": "Le réafficher plus tard",
+  "951bd2332d20459b": "Retour aux fils (Esc)",
+  "eef54f304dc4813e": ["Annuler (", ["shortcut"], ")"],
+  "9c4cfb94ffd1d392": "Réveiller plus tôt pour une question ou une approbation",
+  "6bb0f97bf3aac8e3": "Me le rappeler",
+  "8cf4e057d1f5d498": "Rien en attente",
+  "2bb388522d3b08f2": "Quitter Zen",
+  "f510356291976f4f": "Annuler",
+  "e3ab2e2511c53475": "Envoi en cours",
+  "0b957a5cd1101378": "Impossible de fermer la demande",
+  "4e40117c879ff563": "Impossible de rouvrir la demande",
+  "d207f95ecf88dd92": "Impossible de marquer le fil comme lu",
+  "35781cde0409b9bd": "Impossible de marquer le fil comme non lu",
+  "69985f3257490105": "Impossible d'envoyer le message",
+  "dfcd6af6b6f8c027": "Dites à l'agent quoi faire à la place",
+  "4b5b8ae60d132fd4": "Répondre au fil",
+  "2809aeaf6482b9b8": "Votre réponse",
+  "e1f00dffecc2a194": "Refuser et l'envoyer à l'agent",
+  "6dda90170fa84765": "Envoyer le message",
+  "981ecf36a9288b99": "Envoyer votre réponse",
+  "997b0aea3bceef9a": ["Afficher ce qui attend dans ", ["project"]],
+  "f188695fee2dba31": "Ouvrir le fil",
+  "79b3931f2d02f290": "Ouvrir le fil (O)",
+  "7213844b348186cf": "Progression de la lecture",
+  "c1ee7e5ced35a7ee": "Ouvrir le message en entier ici",
+  "c6ff9189befd5728": "Passer à l'élément suivant",
+  "6c1cd838bd669ddd": "Marquer comme lu et continuer (Enter)",
+  "3883ba7884e78f5f": "Épingler le fil et le marquer comme lu",
+  "e9d74fc1a11528a6": [
+    "sur ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " caractères"
+  ],
+  "94bb7e9a0113d090": "Tout lire",
+  "362b6aa7e7861fa0": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " caractères · ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " min"
+  ],
+  "8c50d2eb412ea084": [
+    "Vous avez demandé · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7c7f156f4c5f725a": "Aucune progression signalée pour le moment",
+  "d5062f767f4b19cb": "Répondu ailleurs",
+  "f81370897dcc6703": "Garder",
+  "c93ec061f3bf055b": "Zoom arrière (−)",
+  "2ed151ed01cf5c92": "Ajusté à la fenêtre",
+  "7ed5a367af861b7f": "Ajuster à la fenêtre (0)",
+  "32f5268f2cbc8111": "Zoom avant (+)",
+  "1f06daf4d681c77e": "Revenir à l'utilisation de la page",
+  "ca9cca6e8ba2aabf": "Faire glisser pour déplacer la page",
+  "354324ab4b46a23a": "Revenir à l'utilisation de la page (H)",
+  "437367d4490a3bb6": "Faire glisser pour déplacer la page (H)",
+  "307be76e598e5224": "Quitter le plein écran",
+  "6c2d7560f06ab8b3": "Plein écran",
+  "95b3f299275a65f0": "Quitter le plein écran (Esc)",
+  "da417464b866a661": "Plein écran (F)",
+  "551c7a2e98124f2a": "Pages",
+  "be0925c22928969c": "Afficher la page précédente (←)",
+  "70f464539885b1f3": ["Afficher la page ", ["number"], " : ", ["title"]],
+  "40f3fde14a8ef39d": ["Page ", ["number"], " : ", ["title"]],
+  "c1354570059cbb5c": "Afficher la page suivante (→)",
+  "ed5104f6c4530273": "Recharger la page",
+  "1607b740958cffcb": "Recommandé par l'agent, qui n'a pas indiqué son degré de certitude",
+  "c030f993b1aa215a": ["Recommandé par l'agent, sûr à ", ["certainty"], " %"],
+  "54533b78caa7c068": ["Réponse à la question ", ["number"]],
+  "7eb32a000c9db3a6": "Envoyer toutes les réponses",
+  "745122de72bd2b7f": "Envoyer les réponses au fil",
+  "4465ac04cd033a11": [
+    "Envoyer ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " réponse"],
+        "other": [["count"], " réponses"]
+      }
+    ]
+  ],
+  "3c1b66a2c683daa3": "Envoyer",
+  "0ef5f08743365669": [["answered"], " sur ", ["total"], " répondues"],
+  "6115e8a577211c08": ["Afficher la question ", ["number"]],
+  "1c0ff364403af9e4": ["Question ", ["number"]],
+  "ee2e4562ff3c6874": "En attente",
+  "6d1a31e428314435": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " dans ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " projets"
+  ],
+  "f8de8a4d83ba3292": "Éléments en attente",
+  "5ad17e619ed4e704": ["Aller à ", ["item"]],
+  "b22f1f463fc275b0": "Quitter Zen",
+  "dd875531932531d4": "Quitter Zen (Esc)",
+  "f85e96ecc7665a61": "Élément précédent",
+  "1bc21c4e81de4496": "Élément précédent (←)",
+  "49c03292943f1a4c": "Élément suivant",
+  "d9589a26890ead2d": "Élément suivant (→)",
+  "f08aa67ab199dc6a": ["Afficher les ", ["count"], " en attente"],
+  "d1e509892f907eea": "Afficher les machines connectées"
 }
