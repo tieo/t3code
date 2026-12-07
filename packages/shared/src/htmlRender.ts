@@ -496,7 +496,7 @@ const MOCK_MAX_NOTE = 4000;
  */
 const MOCK_BRIDGE_SCRIPT = `(function(){
 if(window.parent===window)return;
-var P=window.parent,api=null,last="",mode=false,pins=[],labels={note:"Note",remove:"Remove"},style=null;
+var P=window.parent,api=null,last="",mode=false,pins=[],labels={remove:"Remove"},style=null;
 function post(m,p){P.postMessage({jsonrpc:"2.0",method:m,params:p},"*");}
 function g(code){try{return(0,eval)(code);}catch(e){return undefined;}}
 function find(){
@@ -518,31 +518,21 @@ function report(){
 }
 function css(){
   if(style)return;style=document.createElement("style");
-  style.textContent="html.t3-pinning,html.t3-pinning *{cursor:crosshair!important}.t3-pin{position:absolute;z-index:2147483646;display:flex;align-items:flex-start;gap:6px;font:13px/1.4 system-ui,sans-serif;cursor:auto}.t3-pin b{display:grid;place-items:center;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:12px 12px 12px 2px;background:#f59e0b;color:#111;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.4)}.t3-pin textarea{width:200px;min-height:30px;margin-top:-14px;padding:5px 8px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:#18181b;color:#fafafa;font:inherit;resize:vertical;box-shadow:0 2px 10px rgba(0,0,0,.4)}.t3-pin button{display:grid;place-items:center;width:22px;height:22px;margin-top:-11px;border:0;border-radius:6px;background:#27272a;color:#d4d4d8;cursor:pointer}";
+  style.textContent="html.t3-pinning,html.t3-pinning *{cursor:crosshair!important}.t3-pin{position:absolute;z-index:2147483646;display:flex;align-items:flex-start;gap:6px;font:13px/1.4 system-ui,sans-serif;cursor:auto}.t3-pin b{display:grid;place-items:center;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:12px 12px 12px 2px;background:#f59e0b;color:#111;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.4)}.t3-pin span{max-width:200px;margin-top:-14px;padding:5px 8px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:#18181b;color:#fafafa;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 2px 10px rgba(0,0,0,.4)}.t3-pin button{display:grid;place-items:center;width:22px;height:22px;margin-top:-11px;border:0;border-radius:6px;background:#27272a;color:#d4d4d8;cursor:pointer}";
   (document.head||document.documentElement).appendChild(style);
 }
-// Markers are kept by position in the list: the host echoes every note back, and rebuilding the
-// field being typed in would drop its focus and the keys typed meanwhile.
-function make(i){
-  var el=document.createElement("div"),b=document.createElement("b"),t=document.createElement("textarea"),x=document.createElement("button");
-  el.className="t3-pin";t.rows=1;x.type="button";
-  t.addEventListener("input",function(){post(${JSON.stringify(MOCK_PIN_METHOD)},{action:"note",index:i,note:t.value.slice(0,${MOCK_MAX_NOTE})});});
-  x.innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
-  x.addEventListener("click",function(e){e.stopPropagation();post(${JSON.stringify(MOCK_PIN_METHOD)},{action:"remove",index:i});});
-  el.appendChild(b);el.appendChild(t);el.appendChild(x);document.documentElement.appendChild(el);
-  return el;
-}
+// The note beside a marker is the host's text, typed there; the page only reports where to pin.
 function draw(){
   css();
-  var els=document.querySelectorAll(".t3-pin");
-  for(var k=pins.length;k<els.length;k++)els[k].remove();
+  document.querySelectorAll(".t3-pin").forEach(function(e){e.remove();});
   pins.forEach(function(p,i){
-    var el=els[i]||make(i),b=el.children[0],t=el.children[1],x=el.children[2];
-    el.style.left=p.x+"px";el.style.top=p.y+"px";b.textContent=String(i+1);
-    t.placeholder=labels.note;t.setAttribute("aria-label",labels.note+" "+(i+1));
-    if(document.activeElement!==t||!document.hasFocus())t.value=p.note||"";
-    x.setAttribute("aria-label",labels.remove+" "+(i+1));x.title=labels.remove+" "+(i+1);
-    if(p.focus)t.focus({preventScroll:true});
+    var el=document.createElement("div"),b=document.createElement("b"),s=document.createElement("span"),x=document.createElement("button");
+    el.className="t3-pin";el.style.left=p.x+"px";el.style.top=p.y+"px";b.textContent=String(i+1);el.appendChild(b);
+    if(p.note){s.textContent=p.note;el.appendChild(s);}
+    x.type="button";x.setAttribute("aria-label",labels.remove+" "+(i+1));x.title=labels.remove+" "+(i+1);
+    x.innerHTML='<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
+    x.addEventListener("click",function(e){e.stopPropagation();post(${JSON.stringify(MOCK_PIN_METHOD)},{action:"remove",index:i});});
+    el.appendChild(x);document.documentElement.appendChild(el);
   });
 }
 document.addEventListener("click",function(e){
@@ -561,7 +551,7 @@ window.addEventListener("message",function(e){
   if(d.method===${JSON.stringify(MOCK_SHOW_STATE_METHOD)}&&typeof q.id==="string"){api=api||find();if(api){try{api.show(q.id);}catch(x){}scrollTo(0,0);last="";report();}}
   else if(d.method===${JSON.stringify(MOCK_PIN_MODE_METHOD)}){mode=q.on===true;document.documentElement.classList.toggle("t3-pinning",mode);}
   else if(d.method===${JSON.stringify(MOCK_PINS_METHOD)}&&Array.isArray(q.pins)){
-    if(q.labels&&typeof q.labels.note==="string")labels={note:q.labels.note,remove:String(q.labels.remove)};
+    if(q.labels&&typeof q.labels.remove==="string")labels={remove:q.labels.remove};
     pins=q.pins.filter(function(p){return p&&typeof p.x==="number"&&typeof p.y==="number";});draw();
   }
 });
@@ -599,9 +589,9 @@ export function readHtmlRenderMockStates(
   return { states: read, current: typeof current === "string" ? current : null };
 }
 
+/** A page reports where the reader pinned or which pin they removed; a note is never the page's. */
 export type HtmlRenderMockPinEvent =
   | { readonly action: "add"; readonly x: number; readonly y: number; readonly label: string }
-  | { readonly action: "note"; readonly index: number; readonly note: string }
   | { readonly action: "remove"; readonly index: number };
 
 export function readHtmlRenderMockPin(data: unknown): HtmlRenderMockPinEvent | undefined {
@@ -609,14 +599,11 @@ export function readHtmlRenderMockPin(data: unknown): HtmlRenderMockPinEvent | u
   const { jsonrpc, method, params } = data as Record<string, unknown>;
   if (jsonrpc !== "2.0" || method !== MOCK_PIN_METHOD) return undefined;
   if (typeof params !== "object" || params === null) return undefined;
-  const { action, x, y, label, index, note } = params as Record<string, unknown>;
+  const { action, x, y, label, index } = params as Record<string, unknown>;
   const finite = (value: unknown): value is number =>
     typeof value === "number" && Number.isFinite(value);
   if (action === "add" && finite(x) && finite(y)) {
     return { action, x, y, label: typeof label === "string" ? label.slice(0, 80) : "" };
-  }
-  if (action === "note" && finite(index) && typeof note === "string") {
-    return { action, index, note: note.slice(0, MOCK_MAX_NOTE) };
   }
   if (action === "remove" && finite(index)) return { action, index };
   return undefined;
@@ -632,19 +619,13 @@ export function htmlRenderMockPinModeMessage(on: boolean) {
 
 export function htmlRenderMockPinsMessage(
   pins: ReadonlyArray<{ readonly x: number; readonly y: number; readonly note: string }>,
-  labels: { readonly note: string; readonly remove: string },
-  focusLast = false,
+  labels: { readonly remove: string },
 ) {
   return {
     jsonrpc: "2.0",
     method: MOCK_PINS_METHOD,
     params: {
-      pins: pins.map((pin, index) => ({
-        x: pin.x,
-        y: pin.y,
-        note: pin.note,
-        focus: focusLast && index === pins.length - 1,
-      })),
+      pins: pins.map((pin) => ({ x: pin.x, y: pin.y, note: pin.note.slice(0, MOCK_MAX_NOTE) })),
       labels,
     },
   } as const;

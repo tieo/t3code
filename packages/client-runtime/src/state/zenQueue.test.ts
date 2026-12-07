@@ -73,6 +73,29 @@ const openItem = (itemId: string, owner: string, createdAt: string): ZenOpenItem
 });
 
 describe("deriveZenQueue", () => {
+  it("names an item by its request or reply, so a mark on one never hides the next", () => {
+    const keyOf = (patch: Partial<ZenQueueThread>) =>
+      deriveZenQueue({ threads: [thread("t", patch)], openItems: [], now: NOW })[0]?.key;
+    const first = keyOf(asking("2026-12-07T10:00:00.000Z"));
+    const second = keyOf(asking("2026-12-07T11:00:00.000Z"));
+    expect(first).toBeDefined();
+    expect(second).not.toBe(first);
+    const approval = (id: string) => ({
+      hasPendingApprovals: true,
+      source: {
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make(id),
+          kind: "command" as const,
+          createdAt: DateTime.makeUnsafe("2026-12-07T10:00:00.000Z"),
+        },
+      },
+    });
+    expect(keyOf(approval("approval-a"))).not.toBe(keyOf(approval("approval-b")));
+    expect(keyOf(replied("2026-12-07T10:00:00.000Z"))).not.toBe(
+      keyOf(replied("2026-12-07T11:00:00.000Z")),
+    );
+  });
+
   it("orders requests oldest first, then open requests, replies, and questions talked past", () => {
     const queue = deriveZenQueue({
       now: NOW,
