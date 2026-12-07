@@ -53,6 +53,11 @@ import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
+  ANTIGRAVITY_INSTRUCTION_SOURCES,
+  claudeCodeInstructionSources,
+  OPENCODE_INSTRUCTION_SOURCES,
+} from "@t3tools/provider-core/server/userInstructions";
+import {
   ProviderAdapterDriverCreateError,
   type ProviderAdapterDriver,
   type ProviderAdapterDriverCreateInput,
@@ -306,6 +311,17 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     // Both take effect only when the agent negotiates ACP v2.
     followAgentWorkState: true,
     extractSubagentSessionEvent: extractAcpSubagentSessionEvent,
+    ...(isClaude
+      ? {
+          nativeInstructionSources: claudeCodeInstructionSources(
+            options.environment.CLAUDE_CONFIG_DIR ?? "~/.claude",
+          ),
+        }
+      : isOpenCode
+        ? { nativeInstructionSources: OPENCODE_INSTRUCTION_SOURCES }
+        : isAntigravityCli
+          ? { nativeInstructionSources: ANTIGRAVITY_INSTRUCTION_SOURCES }
+          : {}),
     ...(isClaude
       ? {
           extractSubagentUpdate: extractClaudeSubagentUpdate,
