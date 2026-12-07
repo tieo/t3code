@@ -1,7 +1,6 @@
 import {
   isListedThreadLineage,
   type EnvironmentId,
-  isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
   type Project,
   type RuntimeRequestId,
@@ -13,6 +12,12 @@ import {
   backgroundWorkHoldsCompletion,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
+import {
+  rolledUpRequest,
+  sideChatRequest,
+  subagentRequest,
+  type AskingThread,
+} from "./subagentRequests.ts";
 
 export type AgentAwarenessPhase =
   | "starting"
@@ -40,25 +45,15 @@ export const turnItemCanChangeUserWait = (item: { readonly type: string }) =>
   item.type === "secret_request" || item.type === "link_request" || item.type === "user_message";
 
 /**
- * Provider-native subagents ask on their parent. The coordinator answers child questions,
- * but not a card only the user can answer, such as a secret.
+ * A subagent or side chat waiting on the user, by the same roll-up as the clients' lists: a side
+ * chat for any question or approval; a subagent for an approval or a card only the user can
+ * answer, since the coordinator answers its other questions.
  */
-export function subagentAwaitsUser(
-  thread: Pick<
-    OrchestrationV2ThreadShell,
-    "activityRunStatus" | "creationSource" | "lineage" | "pendingRuntimeRequest"
-  >,
-): boolean {
-  const kind = thread.pendingRuntimeRequest?.kind;
-  return (
-    kind !== undefined &&
-    kind !== "auth_refresh" &&
-    (kind !== "user_input" || thread.pendingRuntimeRequest?.userOnly === true) &&
-    thread.lineage.relationshipToParent === "subagent" &&
-    !isProviderNativeSubagentThread(thread) &&
-    // The activity run stays set when a follow-up is queued behind a blocked run.
-    thread.activityRunStatus != null
-  );
+export function subagentAwaitsUser(thread: AskingThread): boolean {
+  if (thread.lineage.sideChat === true) return sideChatRequest(thread) !== null;
+  if (thread.lineage.relationshipToParent !== "subagent") return false;
+  const request = rolledUpRequest(thread, subagentRequest(thread));
+  return request === "approval" || request === "user_only_input";
 }
 
 export interface AgentAwarenessState {

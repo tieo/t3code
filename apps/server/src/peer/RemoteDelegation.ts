@@ -17,8 +17,10 @@ import {
   type ProviderInstanceId,
   ProviderDriverKind,
   type RunId,
-  type ThreadId,
+  RuntimeRequestId,
+  ThreadId,
 } from "@t3tools/contracts";
+import type { RolledUpRequest } from "@t3tools/shared/subagentRequests";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -27,6 +29,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -79,6 +82,14 @@ type ThreadScope = McpInvocationContext.McpThreadInvocationScope;
 const RemoteCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+});
+
+// Lists the questions pending there; approvals are the requests it leaves out.
+const RemotePendingQuestionsTool = Tool.make("t3_pending_request", {
+  parameters: Schema.Struct({ action: Schema.Literal("list"), threadId: ThreadId }),
+  success: Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
 });
@@ -138,6 +149,15 @@ export class RemoteDelegation extends Context.Service<
      * restart, and a finished one again when a Stop here owes it a stop there.
      */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    /**
+     * What the task's thread there waits on the user for, as the clients' roll-up counts it: an
+     * approval. Its questions go to the coordinator here, and a card only the user can answer is
+     * not visible through a link, so neither counts. An unreachable machine reads as nothing.
+     */
+    readonly asksUser: (
+      parent: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
+      task: OrchestrationV2Subagent,
+    ) => Effect.Effect<RolledUpRequest | null>;
   }
 >()("t3/peer/RemoteDelegation") {}
 
@@ -1155,7 +1175,34 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  const asksUser = Effect.fn("RemoteDelegation.asksUser")(
+    function* (
+      parent: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
+      task: OrchestrationV2Subagent,
+    ) {
+      const remote = task.remoteChild;
+      if (remote === undefined || remote.stoppedThere === true) return null;
+      const there = followScope(parent, remote);
+      const read = yield* forwarding.readThread(there, remote.environmentId, {
+        threadId: remote.threadId,
+        limit: 1,
+        runLimit: 1,
+      });
+      const pending = read.thread.pendingRequestCount;
+      if (pending === 0) return null;
+      const { requestIds } = yield* forwarding.call(
+        there,
+        RemotePendingQuestionsTool,
+        remote.environmentId,
+        { action: "list", threadId: remote.threadId },
+      );
+      return pending > requestIds.length ? ("approval" as const) : null;
+    },
+    Effect.timeout("3 seconds"),
+    Effect.orElseSucceed(() => null),
+  );
+
+  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start, asksUser });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */
