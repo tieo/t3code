@@ -720,7 +720,12 @@ interface ComposerDraftStoreState {
       onCapacityExceeded?: (image: ComposerImageAttachment) => void;
     },
   ) => string[];
-  removeImage: (threadRef: ComposerThreadTarget, imageId: string) => void;
+  /** `keepPreview` leaves the preview URL alive for an image that undo may bring back. */
+  removeImage: (
+    threadRef: ComposerThreadTarget,
+    imageId: string,
+    options?: { keepPreview?: boolean },
+  ) => void;
   /** Swaps an image's bytes in place, keeping its id so references and position hold. */
   replaceImageFile: (threadRef: ComposerThreadTarget, imageId: string, file: File) => boolean;
   /** `addedIds` lists appended files; `committedIds` also lists re-picks that replaced a marker. */
@@ -3781,7 +3786,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           capacityRejections.forEach((image) => options?.onCapacityExceeded?.(image));
           return acceptedIds;
         },
-        removeImage: (threadRef, imageId) => {
+        removeImage: (threadRef, imageId, options) => {
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
@@ -3791,7 +3796,7 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return;
           }
           const removedImage = existing.images.find((image) => image.id === imageId);
-          if (removedImage) {
+          if (removedImage && !options?.keepPreview) {
             revokeObjectPreviewUrl(removedImage.previewUrl);
           }
           set((state) => {
