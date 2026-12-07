@@ -495,6 +495,14 @@ import {
   ScheduledTaskUpsertInput,
   ScheduledTaskMutationResult,
 } from "./scheduledTask.ts";
+import { OrchestratorMcpOpenItem } from "./orchestratorMcp.ts";
+import {
+  OpenItemsCloseInput,
+  OpenItemsError,
+  OpenItemsListResult,
+  OpenItemsReopenInput,
+  OpenItemsSubscribeInput,
+} from "./openItems.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -706,6 +714,9 @@ export const WS_METHODS = {
   workflowsSaveDefinition: "workflows.saveDefinition",
   workflowsDeleteDefinition: "workflows.deleteDefinition",
 
+  openItemsSubscribe: "openItems.subscribe",
+  openItemsClose: "openItems.close",
+  openItemsReopen: "openItems.reopen",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2638,6 +2649,25 @@ const WsWorkflowsDeleteDefinitionRpc = Rpc.make(WS_METHODS.workflowsDeleteDefini
   error: EnvironmentAuthorizationError,
 });
 
+const WsOpenItemsSubscribeRpc = Rpc.make(WS_METHODS.openItemsSubscribe, {
+  payload: OpenItemsSubscribeInput,
+  success: OpenItemsListResult,
+  error: Schema.Union([OpenItemsError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsOpenItemsCloseRpc = Rpc.make(WS_METHODS.openItemsClose, {
+  payload: OpenItemsCloseInput,
+  success: OrchestratorMcpOpenItem,
+  error: Schema.Union([OpenItemsError, EnvironmentAuthorizationError]),
+});
+
+const WsOpenItemsReopenRpc = Rpc.make(WS_METHODS.openItemsReopen, {
+  payload: OpenItemsReopenInput,
+  success: OrchestratorMcpOpenItem,
+  error: Schema.Union([OpenItemsError, EnvironmentAuthorizationError]),
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2835,6 +2865,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkflowsGetDefinitionRpc,
   WsWorkflowsSaveDefinitionRpc,
   WsWorkflowsDeleteDefinitionRpc,
+  WsOpenItemsSubscribeRpc,
+  WsOpenItemsCloseRpc,
+  WsOpenItemsReopenRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

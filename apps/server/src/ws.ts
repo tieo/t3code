@@ -1,6 +1,7 @@
 import {
   AgentToolsListError,
   GitCommandError,
+  OpenItemsError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -162,6 +163,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as OpenItems from "./openItems/OpenItems.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -2066,6 +2068,9 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
+      const openItems = yield* OpenItems.OpenItems;
+      const toOpenItemsError = (error: { readonly message: string }) =>
+        new OpenItemsError({ message: error.message });
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -3185,6 +3190,15 @@ export const layerWsRpc = (
         [WS_METHODS.workflowsSaveDefinition]: (input) =>
           workflowDefinitions.save(input.name, input.source),
         [WS_METHODS.workflowsDeleteDefinition]: (input) => workflowDefinitions.remove(input.name),
+        [WS_METHODS.openItemsSubscribe]: (_input) =>
+          openItems.subscribeOpen().pipe(
+            Stream.map((items) => ({ items })),
+            Stream.mapError(toOpenItemsError),
+          ),
+        [WS_METHODS.openItemsClose]: (input) =>
+          openItems.close(input).pipe(Effect.mapError(toOpenItemsError)),
+        [WS_METHODS.openItemsReopen]: (input) =>
+          openItems.reopen(input).pipe(Effect.mapError(toOpenItemsError)),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),
