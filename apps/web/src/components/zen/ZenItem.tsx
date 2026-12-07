@@ -1,0 +1,721 @@
+import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import {
+  buildPendingUserInputAnswers,
+  setPendingUserInputCustomAnswer,
+  togglePendingUserInputOptionSelection,
+  type PendingUserInputDraftAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
+import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  seedUserInputDraftAnswers,
+  sendApprovalFeedback,
+  type ThreadPendingApproval,
+  type ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
+import type { ZenItem as ZenQueueItem } from "@t3tools/client-runtime/state/zen-queue";
+import type { ProviderApprovalDecision, ScopedThreadRef } from "@t3tools/contracts";
+import { msg, useGT, useMessages } from "gt-react";
+import { useRef, useState, type ReactNode } from "react";
+
+import { useClientSettings } from "~/hooks/useSettings";
+import { useThreadActions } from "~/hooks/useThreadActions";
+import { m } from "~/i18n/messages";
+import { cn, newMessageId } from "~/lib/utils";
+import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import { useAssistantMessageText, useThreadVisibleTurnItems } from "~/state/entities";
+import { serverEnvironment } from "~/state/server";
+import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { requestCustomSnooze } from "../CustomSnoozeDialog";
+import { resolveSnoozePresets } from "../Sidebar.snooze";
+import { Skeleton } from "../ui/skeleton";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { ZenApproval } from "./ZenApproval";
+import { ZenRemindButton, ZenSnoozeButton, ZenSnoozeMenu, type ZenUndoAction } from "./ZenControls";
+import { ZenDock } from "./ZenDock";
+import {
+  ZenAnsweredElsewhere,
+  ZenAnswerMark,
+  ZenMeta,
+  ZenProgress,
+  ZenReadActions,
+  ZenWords,
+  ZenYouAsked,
+} from "./ZenItemParts";
+import { ZenMockPane } from "./ZenMockPane";
+import { ZenQuestions } from "./ZenQuestions";
+import { readLatestTurn } from "./zen.logic";
+import { useZenNow } from "./useZenQueue";
+import {
+  clearZenDraft,
+  markZenHandled,
+  setZenDock,
+  setZenDraft,
+  setZenPart,
+  setZenUndo,
+  useZenStore,
+} from "./zenStore";
+
+const NO_DRAFTS: Record<string, PendingUserInputDraftAnswer> = {};
+// An answered item stays a moment so its check is seen, then the next item takes its place.
+const LEAVE_DELAY_MS = 260;
+
+function reportFailure(
+  title: string,
+  result: AtomCommandResult<unknown, unknown>,
+  threadRef: ScopedThreadRef,
+): boolean {
+  if (result._tag !== "Failure") return false;
+  if (isAtomCommandInterrupted(result)) return true;
+  toastManager.add(
+    stackedThreadToast({
+      type: "error",
+      title,
+      description:
+        thrownErrorMessage(squashAtomCommandFailure(result), m) ?? m(msg("An error occurred.")),
+      data: { threadRef },
+    }),
+  );
+  return true;
+}
+
+/** One message of the agent's, its text read from the thread. */
+function ZenAgentMessage({ threadRef, itemId }: { threadRef: ScopedThreadRef; itemId: string }) {
+  const text = useAssistantMessageText(threadRef, itemId);
+  if (text === null || text.trim().length === 0) return null;
+  return <ZenWords text={text} threadRef={threadRef} />;
+}
+
+export interface ZenItemProps {
+  item: ZenQueueItem;
+  thread: EnvironmentThreadShell | null;
+  project: EnvironmentProject | null;
+  /** The item's machine answers; without it nothing can be sent. */
+  online: boolean;
+  /** The item left the queue while shown, without being answered here. */
+  answeredElsewhere: boolean;
+  phone: boolean;
+  mockFull: boolean;
+  mockIndex: number;
+  onMockFullChange: (full: boolean) => void;
+  onMockIndexChange: (index: number) => void;
+  onNext: () => void;
+  onOpenThread: () => void;
+  onOpenProject: () => void;
+}
+
+export function ZenItem(props: ZenItemProps) {
+  const { item, thread, phone } = props;
+  const gt = useGT();
+  const threadRef = item.thread;
+  const turnItems = useThreadVisibleTurnItems(threadRef);
+  const turn = readLatestTurn(turnItems);
+  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(threadRef));
+  const asks = item.kind === "approval" || item.kind === "question";
+  // The last request seen stays on screen when it is answered elsewhere, so the item never blanks.
+  const [shownRequests, setShownRequests] = useState(pending);
+  if (pending !== null && pending !== shownRequests && !props.answeredElsewhere)
+    setShownRequests(pending);
+  const requests = props.answeredElsewhere ? shownRequests : pending;
+  const loading = asks && requests === null;
+  const approvals = requests?.approvals ?? [];
+  const userInput = requests?.userInputs[0] ?? null;
+
+  const now = useZenNow();
+  const snoozeAllowed = thread !== null && canSnooze(thread, { now });
+  const snooze = useZenSnooze(threadRef, item.key, now);
+
+  const words = turn.messageItemIds.map((itemId) => (
+    <ZenAgentMessage key={itemId} threadRef={threadRef} itemId={itemId} />
+  ));
+  const showYouAsked = item.kind === "reply" && item.openItems.length === 0 && turn.userMessage;
+
+  const body = (
+    <article className="flex flex-col gap-4 [@media(max-height:700px)]:gap-3">
+      <ZenMeta
+        project={props.project}
+        threadTitle={thread?.title ?? gt`Thread`}
+        onOpenProject={props.onOpenProject}
+        onOpenThread={props.onOpenThread}
+        actions={
+          snoozeAllowed ? (
+            <ZenSnoozeMenu {...snooze.menu} trigger={<ZenSnoozeButton data-zen-snooze="" />} />
+          ) : null
+        }
+      />
+      {item.openItems.map((openItem) => (
+        <div key={openItem.itemId} className="flex flex-col gap-3">
+          <ZenYouAsked text={openItem.text} at={openItem.createdAt} />
+          <ZenProgress note={openItem.lastNote} at={openItem.lastProgressAt} />
+        </div>
+      ))}
+      {showYouAsked && turn.userMessage ? (
+        <ZenYouAsked text={turn.userMessage.text} at={turn.userMessage.at} />
+      ) : null}
+      {words.length > 0 ? (
+        item.kind === "reply" && (item.openItems.length > 0 || showYouAsked) ? (
+          <ZenAnswerMark>{words}</ZenAnswerMark>
+        ) : (
+          <div className="flex flex-col gap-3">{words}</div>
+        )
+      ) : null}
+      {props.answeredElsewhere ? <ZenAnsweredElsewhere onNext={props.onNext} /> : null}
+      {loading ? <ZenRequestSkeleton /> : null}
+      {approvals.map((approval) => (
+        <ZenApprovalItem
+          key={approval.requestId}
+          itemKey={item.key}
+          threadRef={threadRef}
+          approval={approval}
+          disabled={!props.online || props.answeredElsewhere}
+          decided={props.answeredElsewhere}
+          onAnswered={props.onNext}
+        />
+      ))}
+      {userInput ? (
+        <ZenQuestionItem
+          itemKey={item.key}
+          threadRef={threadRef}
+          userInput={userInput}
+          phone={phone}
+          disabled={!props.online || props.answeredElsewhere}
+          answeredElsewhere={props.answeredElsewhere}
+          onAnswered={props.onNext}
+        />
+      ) : null}
+      {item.kind === "reply" || item.kind === "openItem" ? (
+        <ZenReadItem
+          item={item}
+          thread={thread}
+          remind={
+            snoozeAllowed ? <ZenSnoozeMenu {...snooze.menu} trigger={<ZenRemindButton />} /> : null
+          }
+          onDone={props.onNext}
+        />
+      ) : null}
+    </article>
+  );
+
+  const dock = (
+    <ZenItemDock
+      item={item}
+      thread={thread}
+      approval={approvals[0] ?? null}
+      userInput={userInput}
+      online={props.online && !props.answeredElsewhere}
+      onSent={props.onNext}
+    />
+  );
+
+  if (turn.pages.length > 0 && !phone) {
+    return (
+      <div className="relative flex min-h-0 flex-1">
+        <div className="relative flex w-100 shrink-0 flex-col border-e border-border/60 [@media(max-height:700px)]:w-75">
+          <div className="min-h-0 flex-1 overflow-y-auto px-7 pt-7 pb-40 [@media(max-height:700px)]:px-4.5 [@media(max-height:700px)]:pt-3.5 [@media(max-height:700px)]:pb-28">
+            {body}
+          </div>
+          <ZenDockArea narrow>{dock}</ZenDockArea>
+        </div>
+        <ZenMockPane
+          environmentId={threadRef.environmentId}
+          threadRef={threadRef}
+          pages={turn.pages}
+          index={props.mockIndex}
+          full={props.mockFull}
+          phone={false}
+          onIndexChange={props.onMockIndexChange}
+          onFullChange={props.onMockFullChange}
+        />
+      </div>
+    );
+  }
+  return (
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto" data-zen-scroll="">
+        <div className="mx-auto w-full px-5 pt-4 pb-36 sm:w-[min(680px,calc(100%-48px))] sm:px-0 sm:pt-18 lg:w-[min(720px,calc(100%-48px))] lg:pb-48 [@media(max-height:700px)]:w-[min(620px,calc(100%-48px))] [@media(max-height:700px)]:pt-5 [@media(max-height:700px)]:pb-30">
+          {body}
+          {turn.pages.length > 0 ? (
+            <div className="relative mt-5 flex h-[62dvh] flex-col">
+              <ZenMockPane
+                environmentId={threadRef.environmentId}
+                threadRef={threadRef}
+                pages={turn.pages}
+                index={props.mockIndex}
+                full={props.mockFull}
+                phone
+                onIndexChange={props.onMockIndexChange}
+                onFullChange={props.onMockFullChange}
+              />
+            </div>
+          ) : null}
+        </div>
+      </div>
+      <ZenDockArea narrow={false}>{dock}</ZenDockArea>
+    </div>
+  );
+}
+
+function ZenDockArea({ narrow, children }: { narrow: boolean; children: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        "pointer-events-none absolute inset-x-0 bottom-0 flex justify-center bg-linear-to-t from-background from-60% to-transparent",
+        narrow
+          ? "p-4"
+          : "px-3 pt-4 pb-3 sm:p-6 [@media(max-height:700px)]:px-6 [@media(max-height:700px)]:py-3.5",
+      )}
+    >
+      <div
+        className={cn(
+          "pointer-events-auto w-full",
+          !narrow &&
+            "sm:w-[min(680px,100%)] lg:w-[min(720px,100%)] [@media(max-height:700px)]:w-[min(620px,100%)]",
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function ZenRequestSkeleton() {
+  return (
+    <div className="flex flex-col gap-3" aria-busy>
+      <Skeleton className="h-8 w-4/5" />
+      <Skeleton className="h-14 w-full" />
+      <Skeleton className="h-14 w-full" />
+    </div>
+  );
+}
+
+function useZenSnooze(threadRef: ScopedThreadRef, itemKey: string, now: string) {
+  const { snoozeThread } = useThreadActions();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const resolve = useMessages();
+  const apply = async (snoozedUntil: string) => {
+    markZenHandled(itemKey, true);
+    const result = await snoozeThread(threadRef, snoozedUntil);
+    if (reportFailure(m(msg("Failed to snooze thread")), result, threadRef))
+      markZenHandled(itemKey, false);
+  };
+  return {
+    menu: {
+      presets: resolveSnoozePresets(
+        new Date(now),
+        timestampFormat,
+        threadRef.environmentId,
+        resolve,
+      ),
+      wakeEarly: null,
+      onSnooze: (preset: { snoozedUntil: string }) => void apply(preset.snoozedUntil),
+      onCustom: async () => {
+        const choice = await requestCustomSnooze();
+        if (choice) await apply(choice.snoozedUntil);
+      },
+      onWakeEarlyChange: () => undefined,
+    },
+  };
+}
+
+function ZenQuestionItem({
+  itemKey,
+  threadRef,
+  userInput,
+  phone,
+  disabled,
+  answeredElsewhere,
+  onAnswered,
+}: {
+  itemKey: string;
+  threadRef: ScopedThreadRef;
+  userInput: ThreadPendingUserInput;
+  phone: boolean;
+  disabled: boolean;
+  answeredElsewhere: boolean;
+  onAnswered: () => void;
+}) {
+  const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
+    reportFailure: false,
+  });
+  const stored = useZenStore((state) => state.drafts[userInput.requestId]) ?? NO_DRAFTS;
+  const drafts = seedUserInputDraftAnswers(userInput.questions, stored);
+  const part = useZenStore((state) => state.parts[userInput.requestId]) ?? 0;
+  const [sending, setSending] = useState(false);
+  const canRespond = userInput.responseCapability !== "not_resumable";
+  const several = userInput.questions.length > 1;
+
+  const send = async (answersDrafts: Record<string, PendingUserInputDraftAnswer>) => {
+    const answers = buildPendingUserInputAnswers(userInput.questions, answersDrafts);
+    if (answers === null || sending) return;
+    setSending(true);
+    const leave = window.setTimeout(() => {
+      markZenHandled(itemKey, true);
+      onAnswered();
+    }, LEAVE_DELAY_MS);
+    const result = await respond({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, requestId: userInput.requestId, answers },
+    });
+    if (reportFailure(m(msg("Failed to submit user input.")), result, threadRef)) {
+      window.clearTimeout(leave);
+      markZenHandled(itemKey, false);
+      setSending(false);
+      return;
+    }
+    clearZenDraft(userInput.requestId);
+    setZenUndo("answered", null);
+  };
+
+  return (
+    <ZenQuestions
+      questions={userInput.questions}
+      drafts={drafts}
+      answers={answeredElsewhere ? {} : undefined}
+      sending={sending}
+      disabled={disabled || !canRespond}
+      part={phone && several ? Math.min(part, userInput.questions.length - 1) : null}
+      threadRef={threadRef}
+      onPart={(next) => setZenPart(userInput.requestId, next)}
+      onToggle={(questionId, value) => {
+        const question = userInput.questions.find((entry) => entry.id === questionId);
+        if (!question) return;
+        const next = togglePendingUserInputOptionSelection(question, drafts[questionId], value);
+        setZenDraft(userInput.requestId, questionId, next);
+        if (question.multiSelect) return;
+        if (!several) {
+          void send({ ...drafts, [questionId]: next });
+          return;
+        }
+        const index = userInput.questions.indexOf(question);
+        if (phone && index < userInput.questions.length - 1)
+          window.setTimeout(() => setZenPart(userInput.requestId, index + 1), LEAVE_DELAY_MS);
+      }}
+      onCustomAnswer={(questionId, text) => {
+        const question = userInput.questions.find((entry) => entry.id === questionId);
+        if (!question) return;
+        setZenDraft(
+          userInput.requestId,
+          questionId,
+          setPendingUserInputCustomAnswer(question, drafts[questionId], text),
+        );
+      }}
+      onSend={() => void send(drafts)}
+    />
+  );
+}
+
+function ZenApprovalItem({
+  itemKey,
+  threadRef,
+  approval,
+  disabled,
+  decided,
+  onAnswered,
+}: {
+  itemKey: string;
+  threadRef: ScopedThreadRef;
+  approval: ThreadPendingApproval;
+  disabled: boolean;
+  decided: boolean;
+  onAnswered: () => void;
+}) {
+  const respond = useOrchestrationCommand(threadEnvironment.respondToApproval, {
+    reportFailure: false,
+  });
+  const [responding, setResponding] = useState<ProviderApprovalDecision | null>(null);
+  return (
+    <ZenApproval
+      approval={approval}
+      responding={responding}
+      decided={decided}
+      disabled={disabled}
+      onDecide={async (decision) => {
+        setResponding(decision);
+        const leave = window.setTimeout(() => {
+          markZenHandled(itemKey, true);
+          onAnswered();
+        }, LEAVE_DELAY_MS);
+        const result = await respond({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId, requestId: approval.requestId, decision },
+        });
+        if (reportFailure(m(msg("Failed to submit approval decision.")), result, threadRef)) {
+          window.clearTimeout(leave);
+          markZenHandled(itemKey, false);
+          setResponding(null);
+          return;
+        }
+        setZenUndo("answered", null);
+      }}
+    />
+  );
+}
+
+function ZenReadItem({
+  item,
+  thread,
+  remind,
+  onDone,
+}: {
+  item: ZenQueueItem;
+  thread: EnvironmentThreadShell | null;
+  remind: ReactNode;
+  onDone: () => void;
+}) {
+  const threadRef = item.thread;
+  const visit = useOrchestrationCommand(threadEnvironment.visit, { reportFailure: false });
+  const markUnread = useOrchestrationCommand(threadEnvironment.markUnread, {
+    reportFailure: false,
+  });
+  const closeOpenItem = useAtomCommand(serverEnvironment.closeOpenItem, { reportFailure: false });
+  const reopenOpenItem = useAtomCommand(serverEnvironment.reopenOpenItem, {
+    reportFailure: false,
+  });
+  const { pinThread, unpinThread } = useThreadActions();
+  const [pending, setPending] = useState<"done" | "keep" | null>(null);
+
+  const leave = (action: ZenUndoAction, undo: () => Promise<void>) => {
+    markZenHandled(item.key, true);
+    setZenUndo(action, async () => {
+      markZenHandled(item.key, false);
+      await undo();
+    });
+    onDone();
+  };
+
+  const closeRequests = async () => {
+    for (const openItem of item.openItems) {
+      const result = await closeOpenItem({
+        environmentId: openItem.environmentId,
+        input: { itemId: openItem.itemId, resolution: "done" },
+      });
+      if (reportFailure(m(msg("Failed to close the request")), result, threadRef)) return false;
+    }
+    return true;
+  };
+  const reopenRequests = async () => {
+    for (const openItem of item.openItems) {
+      const result = await reopenOpenItem({
+        environmentId: openItem.environmentId,
+        input: { itemId: openItem.itemId },
+      });
+      reportFailure(m(msg("Failed to reopen the request")), result, threadRef);
+    }
+  };
+  const markRead = async () => {
+    if (item.kind !== "reply") return true;
+    const result = await visit({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, visitedAt: new Date().toISOString() },
+    });
+    return !reportFailure(m(msg("Failed to mark the thread read")), result, threadRef);
+  };
+  const markUnreadAgain = async () => {
+    if (item.kind !== "reply") return;
+    const result = await markUnread({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId },
+    });
+    reportFailure(m(msg("Failed to mark the thread unread")), result, threadRef);
+  };
+
+  return (
+    <ZenReadActions
+      pending={pending}
+      remind={remind}
+      onDone={async () => {
+        setPending("done");
+        const ok = (await markRead()) && (await closeRequests());
+        setPending(null);
+        if (!ok) return;
+        leave(
+          item.openItems.length > 0 && item.kind === "openItem" ? "closed" : "done",
+          async () => {
+            await Promise.all([markUnreadAgain(), reopenRequests()]);
+          },
+        );
+      }}
+      onKeep={
+        item.kind === "reply" && thread !== null && thread.pinnedAt == null
+          ? async () => {
+              setPending("keep");
+              const pinned = await pinThread(threadRef);
+              const ok =
+                !reportFailure(m(msg("Failed to pin thread")), pinned, threadRef) &&
+                (await markRead());
+              setPending(null);
+              if (!ok) return;
+              leave("kept", async () => {
+                await unpinThread(threadRef);
+                await markUnreadAgain();
+              });
+            }
+          : null
+      }
+    />
+  );
+}
+
+/** The dock answers what the item asks: a free answer, feedback on an approval, or a reply. */
+function ZenItemDock({
+  item,
+  thread,
+  approval,
+  userInput,
+  online,
+  onSent,
+}: {
+  item: ZenQueueItem;
+  thread: EnvironmentThreadShell | null;
+  approval: ThreadPendingApproval | null;
+  userInput: ThreadPendingUserInput | null;
+  online: boolean;
+  onSent: () => void;
+}) {
+  const gt = useGT();
+  const threadRef = item.thread;
+  const text = useZenStore((state) => state.dock[item.key]) ?? "";
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const [pending, setPending] = useState(false);
+  const respondToInput = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
+    reportFailure: false,
+  });
+  const respondToApproval = useOrchestrationCommand(threadEnvironment.respondToApproval, {
+    reportFailure: false,
+  });
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  const speech = useTextFieldSpeech({
+    environmentId: threadRef.environmentId,
+    projectId: thread?.projectId ?? null,
+    ownerKey: `zen:${item.key}`,
+    text,
+    textareaRef,
+    onTextChange: (next) => setZenDock(item.key, next),
+    disabled: !online,
+  });
+
+  // The free answer belongs to the one question a message asks; several questions answer inline.
+  const freeQuestion =
+    userInput !== null &&
+    userInput.questions.length === 1 &&
+    userInput.questions[0]!.allowCustomAnswer !== false
+      ? userInput.questions[0]!
+      : null;
+  const mode =
+    approval !== null
+      ? approval.supportsFeedback && approval.responseCapability === "live"
+        ? "feedback"
+        : null
+      : userInput !== null
+        ? freeQuestion !== null && userInput.responseCapability !== "not_resumable"
+          ? "answer"
+          : null
+        : thread !== null
+          ? "reply"
+          : null;
+
+  if (mode === null) return null;
+
+  const submit = async () => {
+    const value = text.trim();
+    if (value.length === 0 || pending) return;
+    setPending(true);
+    let failed = false;
+    if (mode === "answer" && freeQuestion && userInput) {
+      const draft = setPendingUserInputCustomAnswer(freeQuestion, undefined, value);
+      const answers = buildPendingUserInputAnswers(userInput.questions, {
+        [freeQuestion.id]: draft,
+      });
+      if (answers === null) {
+        setPending(false);
+        return;
+      }
+      const result = await respondToInput({
+        environmentId: threadRef.environmentId,
+        input: { threadId: threadRef.threadId, requestId: userInput.requestId, answers },
+      });
+      failed = reportFailure(m(msg("Failed to submit user input.")), result, threadRef);
+    } else if (mode === "feedback" && approval) {
+      const sent = await sendApprovalFeedback(approval, value, (requestId, decision, feedback) =>
+        respondToApproval({
+          environmentId: threadRef.environmentId,
+          input: {
+            threadId: threadRef.threadId,
+            requestId,
+            decision,
+            ...(feedback === undefined ? {} : { feedback }),
+          },
+        }),
+      );
+      failed = !sent;
+      if (failed) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg("Failed to submit approval decision.")),
+            data: { threadRef },
+          }),
+        );
+      }
+    } else if (mode === "reply" && thread) {
+      const createdAt = new Date().toISOString();
+      const result = await startTurn({
+        environmentId: threadRef.environmentId,
+        input: {
+          threadId: threadRef.threadId,
+          message: { messageId: newMessageId(), role: "user", text: value, attachments: [] },
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          dispatchMode: "auto",
+          createdAt,
+        },
+      });
+      failed = reportFailure(m(msg("Failed to send the message")), result, threadRef);
+    }
+    setPending(false);
+    if (failed) return;
+    setZenDock(item.key, "");
+    markZenHandled(item.key, true);
+    setZenUndo("answered", null);
+    onSent();
+  };
+
+  return (
+    <ZenDock
+      textareaRef={textareaRef}
+      value={text}
+      onChange={(next) => setZenDock(item.key, next)}
+      onSubmit={() => void submit()}
+      placeholder={
+        mode === "feedback"
+          ? gt`Tell the agent what to do instead`
+          : mode === "reply"
+            ? gt`Reply to the thread`
+            : gt`Your answer`
+      }
+      label={mode === "reply" ? gt`Reply to the thread` : gt`Your answer`}
+      submitLabel={
+        mode === "feedback"
+          ? gt`Decline and send this to the agent`
+          : mode === "reply"
+            ? gt`Send the reply`
+            : gt`Send your answer`
+      }
+      lead={mode === "answer" && (freeQuestion?.options.length ?? 0) === 0}
+      disabled={!online}
+      pending={pending}
+      voice={<TextFieldSpeechControls speech={speech} disabled={!online} />}
+    />
+  );
+}

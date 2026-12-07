@@ -1,0 +1,86 @@
+import type { OrchestrationV2ProjectedTurnItem, ScopedThreadRef } from "@t3tools/contracts";
+import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import * as DateTime from "effect/DateTime";
+
+/**
+ * Agents mark the option they would pick with "(Recommended)" at the end of its label, with the
+ * certainty when they give one: "Wait for the reset (Recommended, 80 %)". Only that mark counts as
+ * a recommendation; an option without it is shown as offered.
+ */
+const RECOMMENDED_MARK = /\s*\((?:recommended|empfohlen)(?:\s*[,:;]\s*(\d{1,3})\s*%)?\)\s*$/i;
+
+export interface ZenOptionLabel {
+  readonly label: string;
+  readonly recommended: boolean;
+  /** Percent, or null when the agent gave no certainty. */
+  readonly certainty: number | null;
+}
+
+export function readOptionLabel(label: string): ZenOptionLabel {
+  const match = RECOMMENDED_MARK.exec(label);
+  if (match === null) return { label, recommended: false, certainty: null };
+  const percent = match[1] === undefined ? null : Number.parseInt(match[1], 10);
+  return {
+    label: label.slice(0, match.index).trimEnd() || label,
+    recommended: true,
+    certainty: percent !== null && percent >= 0 && percent <= 100 ? percent : null,
+  };
+}
+
+export interface ZenTurnContent {
+  /** The agent's words in the turn that asked or answered, in order. */
+  readonly messageItemIds: ReadonlyArray<string>;
+  /** Pages the agent showed in that turn, newest last. */
+  readonly pages: ReadonlyArray<HtmlRenderReference>;
+  /** The user's own message that started that turn, when it is in the loaded window. */
+  readonly userMessage: { readonly text: string; readonly at: string } | null;
+}
+
+const NO_TURN_CONTENT: ZenTurnContent = { messageItemIds: [], pages: [], userMessage: null };
+
+/**
+ * What the latest turn holds for Zen: the turn is every item after the last user message, so
+ * a question asked mid-turn keeps the words the agent wrote before it.
+ */
+export function readLatestTurn(
+  items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+): ZenTurnContent {
+  if (items.length === 0) return NO_TURN_CONTENT;
+  let start = items.length;
+  let userMessage: ZenTurnContent["userMessage"] = null;
+  for (let index = items.length - 1; index >= 0; index--) {
+    const item = items[index]!.item;
+    if (item.type === "user_message") {
+      // Another thread's message or a scheduled run did not come from the user.
+      const fromUser =
+        item.senderThreadId === undefined &&
+        item.scheduledTaskId === undefined &&
+        item.text.trim().length > 0;
+      if (fromUser) userMessage = { text: item.text, at: DateTime.formatIso(item.updatedAt) };
+      break;
+    }
+    start = index;
+  }
+  const messageItemIds: string[] = [];
+  const pages: HtmlRenderReference[] = [];
+  for (const projected of items.slice(start)) {
+    const item = projected.item;
+    if (item.type === "assistant_message") messageItemIds.push(item.id);
+    if (item.type === "dynamic_tool" && item.status === "completed") {
+      const page = htmlRenderFromToolItem(item);
+      if (page !== undefined) pages.push(page);
+    }
+  }
+  return messageItemIds.length === 0 && pages.length === 0 && userMessage === null
+    ? NO_TURN_CONTENT
+    : { messageItemIds, pages, userMessage };
+}
+
+export const zenThreadKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
+
+/** Where the queue line puts each item: answerable ones bright, read-only ones faint. */
+export type ZenSegmentTone = "ask" | "read" | "behind";
+
+/** Long agent messages fold to their start; the rest opens in place. */
+export const ZEN_FOLD_CHARACTERS = 1_200;
