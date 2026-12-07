@@ -13886,5 +13886,7 @@
   "b3e9819921187846": "Não foi possível abrir a câmera.",
   "ee904ce2d9eb12e8": "Não foi possível carregar esta imagem.",
   "3b4425712658dc07": "Permita que o T3 Code adicione fotos nos Ajustes.",
-  "b86919fb8519c5a5": "The service behind this view is not answering."
+  "b86919fb8519c5a5": "The service behind this view is not answering.",
+  "9f9747252f83ad90": "Encaminhada",
+  "f02186ac429d0a25": ["Por meio de ", ["environment"]]
 }

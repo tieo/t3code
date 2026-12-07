@@ -14985,5 +14985,7 @@
   "b3e9819921187846": "Nie udało się otworzyć aparatu.",
   "ee904ce2d9eb12e8": "Nie udało się wczytać tego obrazu.",
   "3b4425712658dc07": "Zezwól aplikacji T3 Code na dodawanie zdjęć w Ustawieniach.",
-  "b86919fb8519c5a5": "The service behind this view is not answering."
+  "b86919fb8519c5a5": "The service behind this view is not answering.",
+  "9f9747252f83ad90": "Przekierowana",
+  "f02186ac429d0a25": ["Przez ", ["environment"]]
 }

@@ -14760,5 +14760,7 @@
   "b3e9819921187846": "Не удалось открыть камеру.",
   "ee904ce2d9eb12e8": "Не удалось загрузить это изображение.",
   "3b4425712658dc07": "Разрешите T3 Code добавлять фото в Настройках.",
-  "b86919fb8519c5a5": "The service behind this view is not answering."
+  "b86919fb8519c5a5": "The service behind this view is not answering.",
+  "9f9747252f83ad90": "Перенаправлен",
+  "f02186ac429d0a25": ["Через ", ["environment"]]
 }
