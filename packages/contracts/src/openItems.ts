@@ -4,7 +4,10 @@ import { OpenItemId, OpenItemResolution, OrchestratorMcpOpenItem } from "./orche
 
 /** The user's requests a thread still owes an answer on, as clients list them. */
 export const OpenItemsListResult = Schema.Struct({
+  /** The oldest open items, up to the server's bound. */
   items: Schema.Array(OrchestratorMcpOpenItem),
+  /** Every open item, so a client knows when `items` leaves some out. */
+  total: Schema.Number,
 });
 export type OpenItemsListResult = typeof OpenItemsListResult.Type;
 

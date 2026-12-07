@@ -6,6 +6,7 @@ import {
   OpenItemId,
   OpenItemKind,
   OpenItemResolution,
+  type OpenItemsListResult,
   type OpenItemState,
   type OrchestratorMcpOpenItem,
   ThreadId,
@@ -24,6 +25,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 const SEND_NOTE_LENGTH = 200;
 /** How many closed items a list returns when the caller names no limit. */
 const DEFAULT_CLOSED_LIMIT = 50;
+/**
+ * Every client gets the whole live list again on each change, so it is bounded: the oldest open
+ * items, each text cut short. `total` still counts them all; agents read every item in full.
+ */
+export const LIVE_OPEN_LIMIT = 200;
+export const LIVE_TEXT_LENGTH = 2_000;
 
 export class OpenItemNotFoundError extends Schema.TaggedError<OpenItemNotFoundError>()(
   "OpenItemNotFoundError",
@@ -100,11 +107,8 @@ export class OpenItems extends Context.Service<
     readonly reopen: (input: {
       readonly itemId: OpenItemId;
     }) => Effect.Effect<OrchestratorMcpOpenItem, OpenItemNotFoundError | OpenItemsStorageError>;
-    /** The open items now, then again after every change to any item. */
-    readonly subscribeOpen: () => Stream.Stream<
-      ReadonlyArray<OrchestratorMcpOpenItem>,
-      OpenItemsStorageError
-    >;
+    /** The open items now, then again whenever they change, bounded for clients. */
+    readonly subscribeOpen: () => Stream.Stream<OpenItemsListResult, OpenItemsStorageError>;
     /**
      * Open items oldest first, all of them; closed items newest closed first, up to `limit`.
      * `threadId` matches the thread that asked or the one an item is blocked on.
@@ -127,6 +131,27 @@ export class OpenItems extends Context.Service<
     }) => Effect.Effect<{ readonly openItemId?: OpenItemId }, OpenItemsStorageError>;
   }
 >()("t3/openItems/OpenItems") {}
+
+function liveItem(item: OrchestratorMcpOpenItem): OrchestratorMcpOpenItem {
+  // Counted in code points, so a cut never splits a surrogate pair.
+  const text = Array.from(item.text);
+  return text.length <= LIVE_TEXT_LENGTH
+    ? item
+    : { ...item, text: `${text.slice(0, LIVE_TEXT_LENGTH - 1).join("")}…` };
+}
+
+const sameLiveList = (left: OpenItemsListResult, right: OpenItemsListResult) =>
+  left.total === right.total &&
+  left.items.length === right.items.length &&
+  left.items.every((item, index) => {
+    const other = right.items[index]!;
+    return (
+      item.itemId === other.itemId &&
+      item.lastProgressAt === other.lastProgressAt &&
+      item.lastNote === other.lastNote &&
+      item.text === other.text
+    );
+  });
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -258,14 +283,16 @@ const make = Effect.gen(function* () {
       // Counted in code points, so a cut never splits a surrogate pair.
       const note = Array.from(input.message).slice(0, SEND_NOTE_LENGTH).join("");
       const updatedAt = yield* now;
-      yield* sql`
+      // Most sends wait on no open item; only one that moved an item tells the clients.
+      const moved = yield* sql`
         UPDATE open_items
         SET last_progress_at = ${updatedAt}, last_note = ${note},
           last_progress_by_thread_id = ${input.senderThreadId}
         WHERE blocked_on_thread_id = ${input.senderThreadId}
           AND asker_thread_id = ${input.targetThreadId} AND closed_at IS NULL
+        RETURNING item_id
       `;
-      yield* changed;
+      if (moved.length > 0) yield* changed;
       if (input.openItem === undefined) return {};
       const { itemId } = yield* create({
         text: input.openItem.text,
@@ -288,6 +315,11 @@ const make = Effect.gen(function* () {
         Stream.fromSubscription(subscription).pipe(
           Stream.prepend([undefined]),
           Stream.mapEffect(() => list({ state: "open" })),
+          Stream.map((items): OpenItemsListResult => ({
+            items: items.slice(0, LIVE_OPEN_LIMIT).map(liveItem),
+            total: items.length,
+          })),
+          Stream.changesWith(sameLiveList),
         ),
       ),
     );

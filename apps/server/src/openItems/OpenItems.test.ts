@@ -103,15 +103,42 @@ it.layer(layer)("OpenItems", (it) => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           const pull = yield* Stream.toPull(openItems.subscribeOpen());
-          assert.deepStrictEqual(yield* pull, [[]]);
+          assert.deepStrictEqual(yield* pull, [{ items: [], total: 0 }]);
           const reopened = yield* openItems.reopen({ itemId: created.itemId });
           assert.strictEqual(reopened.state, "open");
           assert.strictEqual(reopened.resolution, undefined);
           // Reopening undoes the close and keeps what was said on the way.
           assert.strictEqual(reopened.lastNote, "shipped");
-          assert.deepStrictEqual(yield* pull, [[reopened]]);
+          assert.deepStrictEqual(yield* pull, [{ items: [reopened], total: 1 }]);
           yield* openItems.close({ itemId: created.itemId, resolution: "done" });
-          assert.deepStrictEqual(yield* pull, [[]]);
+          assert.deepStrictEqual(yield* pull, [{ items: [], total: 0 }]);
+        }),
+      );
+    }),
+  );
+
+  it.effect("sends clients a bounded list of open items, each text cut to a bound", () =>
+    Effect.gen(function* () {
+      const openItems = yield* OpenItems.OpenItems;
+      for (let index = 0; index <= OpenItems.LIVE_OPEN_LIMIT; index += 1) {
+        yield* openItems.create({
+          text: index === 0 ? "y".repeat(OpenItems.LIVE_TEXT_LENGTH + 10) : `request ${index}`,
+          kind: "request",
+          askerThreadId: asker,
+        });
+      }
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const pull = yield* Stream.toPull(openItems.subscribeOpen());
+          const [live] = yield* pull;
+          assert.strictEqual(live?.total, OpenItems.LIVE_OPEN_LIMIT + 1);
+          assert.strictEqual(live?.items.length, OpenItems.LIVE_OPEN_LIMIT);
+          // Oldest first: the item waiting longest is never the one left out.
+          assert.strictEqual(
+            Array.from(live?.items[0]?.text ?? "").length,
+            OpenItems.LIVE_TEXT_LENGTH,
+          );
+          assert.isTrue(live?.items[0]?.text.endsWith("…"));
         }),
       );
     }),
