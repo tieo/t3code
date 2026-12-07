@@ -1390,7 +1390,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           ),
         ).toEqual([sessionId]);
         expect(
-          yield* imported(withoutDistro).pipe(Effect.provideService(HostProcess.KernelRelease, "6.18.0")),
+          yield* imported(withoutDistro).pipe(
+            Effect.provideService(HostProcess.KernelRelease, "6.18.0"),
+          ),
         ).toEqual([]);
       }),
     );
