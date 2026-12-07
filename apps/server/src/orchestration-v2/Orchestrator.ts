@@ -6209,9 +6209,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
       }
     })();
-    // A snooze that starts here, by the user or on a usage limit, takes the setting in force now.
+    // A snooze starts on the user's snooze, and on a limit update that turns on a usage-limit
+    // snooze the thread was not already under; it takes the setting in force now. An update to
+    // a limit snooze already running keeps that snooze's flag.
+    const sameLimitSnooze =
+      thread.limitRecovery?.snooze === true &&
+      thread.snoozedUntil != null &&
+      nextThread.snoozedUntil != null &&
+      DateTime.toEpochMillis(thread.snoozedUntil) ===
+        DateTime.toEpochMillis(nextThread.snoozedUntil);
     const startsSnooze =
-      nextThread !== thread && nextThread.snoozedUntil != null && nextThread.snoozedAt === now;
+      command.type === "thread.snooze" ||
+      (command.type === "thread.metadata.update" &&
+        command.limitRecovery != null &&
+        nextThread.snoozedUntil != null &&
+        nextThread.snoozedUntil !== thread.snoozedUntil &&
+        !sameLimitSnooze);
     const updatedThread = withSnoozeWake(
       nextThread,
       startsSnooze
