@@ -27,7 +27,11 @@ import type { ProviderApprovalDecision, ScopedThreadRef } from "@t3tools/contrac
 import { msg, useGT, useMessages } from "gt-react";
 import { useRef, useState, type ReactNode } from "react";
 
-import { useClientSettings } from "~/hooks/useSettings";
+import {
+  useClientSettings,
+  useEnvironmentSettings,
+  useUpdateEnvironmentSettings,
+} from "~/hooks/useSettings";
 import { useThreadActions } from "~/hooks/useThreadActions";
 import { m } from "~/i18n/messages";
 import { cn, newMessageId } from "~/lib/utils";
@@ -302,6 +306,11 @@ function ZenRequestSkeleton() {
 function useZenSnooze(threadRef: ScopedThreadRef, itemKey: string, now: string) {
   const { snoozeThread } = useThreadActions();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const wakeEarly = useEnvironmentSettings(
+    threadRef.environmentId,
+    (settings) => settings.snoozeWakeOnRequest,
+  );
+  const updateSettings = useUpdateEnvironmentSettings(threadRef.environmentId);
   const resolve = useMessages();
   const apply = async (snoozedUntil: string) => {
     markZenHandled(itemKey, true);
@@ -317,13 +326,13 @@ function useZenSnooze(threadRef: ScopedThreadRef, itemKey: string, now: string) 
         threadRef.environmentId,
         resolve,
       ),
-      wakeEarly: null,
+      wakeEarly,
       onSnooze: (preset: { snoozedUntil: string }) => void apply(preset.snoozedUntil),
       onCustom: async () => {
         const choice = await requestCustomSnooze();
         if (choice) await apply(choice.snoozedUntil);
       },
-      onWakeEarlyChange: () => undefined,
+      onWakeEarlyChange: (next: boolean) => updateSettings({ snoozeWakeOnRequest: next }),
     },
   };
 }

@@ -207,6 +207,7 @@ export function isSnoozed(
     ProjectionStore.ProjectionSettlementCandidate,
     | "snoozedUntil"
     | "snoozedAt"
+    | "snoozeWakesOnRequest"
     | "latestRunCompletedAt"
     | "status"
     | "pendingRuntimeRequest"
@@ -220,6 +221,7 @@ export function isSnoozed(
   if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
   const snoozedAtMs = toMillis(thread.snoozedAt);
   if (
+    thread.snoozeWakesOnRequest !== false &&
     thread.pendingRuntimeRequest !== null &&
     (thread.pendingRuntimeRequest.kind !== "user_input" ||
       snoozedAtMs === null ||
