@@ -73,6 +73,8 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web, deskt
 
 Customize presets in **Settings → Threads → Snooze options** (durations like `3 hours` or times like `9:00 PM tomorrow`), or pick **Snooze → Custom…** for an exact date/time or duration. **Snooze → Indefinitely** keeps a thread snoozed until you wake it (it still wakes early on approvals, questions, errors, or a message you send; messages from agents and other sessions keep it snoozed). Choose **Wake thread** to bring a thread back early.
 
+Turn off **Wake early for a question or approval** (in **Settings → Threads → Snooze**, or the snooze menu in Zen) to keep snoozes made from then on through questions and approvals; errors and your own messages still wake them.
+
 ## Link a pull request
 
 The server automatically links open PRs matching an unsettled thread's branch. On web/desktop, right-click any PR link in a thread and choose **Link to thread** or **Unlink from thread** to override it. Linked PRs participate in auto-settlement.
