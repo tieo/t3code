@@ -34,7 +34,7 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import { reportUnstartedSend } from "./StartFailureReport.ts";
-import { startRetryDelayMs } from "./StartRetry.ts";
+import { startNeedsAWait, startRetryDelayMs } from "./StartRetry.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
 
@@ -145,7 +145,8 @@ export const layerExecutor: Layer.Layer<
               if (
                 !ProviderTurnStartService.isProviderTurnStartError(failure) ||
                 failure.attemptId === undefined ||
-                failure.rootNodeId === undefined
+                failure.rootNodeId === undefined ||
+                !startNeedsAWait(failure)
               ) {
                 return yield* Effect.failCause(cause);
               }
@@ -843,7 +844,7 @@ const retryDelayMs = (effect: EffectOutbox.OrchestrationEffectV2, cause: Cause.C
   }
   // A provider start that fails transiently, as when the service manager agents launch under
   // restarts, needs seconds to clear, not the milliseconds other effects retry in.
-  return effect.request.type === "provider-turn.start"
+  return effect.request.type === "provider-turn.start" && startNeedsAWait(requested)
     ? startRetryDelayMs(effect.attemptCount)
     : Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1));
 };
