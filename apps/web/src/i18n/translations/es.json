@@ -23069,6 +23069,8 @@
   "7f30824ff8c8cd55": "Notas fijadas en las páginas",
   "1a17a3b7ceee4110": ["Nota ", ["number"]],
   "71db5885825c7c72": ["Quitar chincheta ", ["number"]],
+  "d6235c65f75e6536": "El hilo aún no se ha cargado.",
+  "de5dd95927ea9cdb": "Enviar de nuevo",
   "60b223a4ed49fb07": "La clave de este equipo cambió. Actualiza y vuelve a comparar el código.",
   "93cd1976850fed52": ["El relay rechazó la solicitud del equipo (", ["reason"], ")."],
   "2bd26446508bc312": "Esta solicitud de equipo ya no existe.",

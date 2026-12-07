@@ -22913,6 +22913,8 @@
   "7f30824ff8c8cd55": "Anteckningar fästa på sidorna",
   "1a17a3b7ceee4110": ["Anteckning ", ["number"]],
   "71db5885825c7c72": ["Ta bort nål ", ["number"]],
+  "d6235c65f75e6536": "Tråden är inte inläst än.",
+  "de5dd95927ea9cdb": "Skicka igen",
   "60b223a4ed49fb07": "Datorns nyckel har ändrats. Uppdatera och jämför koden igen.",
   "93cd1976850fed52": ["Relay avvisade datorbegäran (", ["reason"], ")."],
   "2bd26446508bc312": "Den här datorbegäran finns inte längre.",
