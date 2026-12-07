@@ -1,7 +1,10 @@
+import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 import type { OrchestrationV2ProjectedTurnItem, ScopedThreadRef } from "@t3tools/contracts";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
+
+import type { ZenPin } from "./zenStore";
 
 /**
  * Agents mark the option they would pick with "(Recommended)" at the end of its label, with the
@@ -85,3 +88,56 @@ export type ZenSegmentTone = "ask" | "read" | "behind";
 
 /** Long agent messages fold to their start; the rest opens in place. */
 export const ZEN_FOLD_CHARACTERS = 1_200;
+
+export interface ZenShown {
+  readonly item: ZenItem;
+  readonly index: number;
+}
+
+/**
+ * The item in view. One that left the server's list while shown stays a moment: it was answered
+ * elsewhere unless its answer went out from here, and it goes once it is marked handled.
+ */
+export function resolveZenShown(input: {
+  readonly items: ReadonlyArray<ZenItem>;
+  readonly liveKeys: ReadonlySet<string>;
+  readonly currentKey: string | null;
+  readonly shown: ZenShown | null;
+  readonly handled: Readonly<Record<string, true>>;
+  readonly answering: Readonly<Record<string, true>>;
+}) {
+  const { items, shown, currentKey } = input;
+  const liveIndex = currentKey === null ? -1 : items.findIndex((item) => item.key === currentKey);
+  const kept =
+    liveIndex === -1 &&
+    shown !== null &&
+    shown.item.key === currentKey &&
+    !input.liveKeys.has(shown.item.key) &&
+    input.handled[shown.item.key] !== true
+      ? shown.item
+      : null;
+  const index =
+    liveIndex !== -1 ? liveIndex : Math.min(shown?.index ?? 0, Math.max(0, items.length - 1));
+  return {
+    current: kept ?? items[index] ?? null,
+    index,
+    keptShown: kept !== null,
+    answeredElsewhere: kept !== null && input.answering[kept.key] !== true,
+  };
+}
+
+export const ZEN_MAX_PINS = 20;
+export const ZEN_MAX_PIN_NOTE = 4_000;
+
+/**
+ * A page's own script can post a click, so only a click the reader made while pinning is on
+ * adds a pin. Its note is typed on the host, never taken from the page.
+ */
+export function addZenPin(
+  pins: ReadonlyArray<ZenPin>,
+  pin: Omit<ZenPin, "note">,
+  reader: { readonly pinMode: boolean; readonly userActive: boolean },
+): ReadonlyArray<ZenPin> | null {
+  if (!reader.pinMode || !reader.userActive || pins.length >= ZEN_MAX_PINS) return null;
+  return [...pins, { ...pin, note: "" }];
+}
