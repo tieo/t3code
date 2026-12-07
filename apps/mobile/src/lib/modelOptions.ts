@@ -1,5 +1,6 @@
 import {
   normalizeProviderAccentColor,
+  normalizeProviderBadgeIcon,
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -47,6 +48,7 @@ export type ModelOption = {
   readonly providerBadge?: {
     readonly displayName: string;
     readonly accentColor?: string;
+    readonly badgeIcon?: string;
     readonly showBadge: boolean;
   };
   readonly isDefault: boolean;
@@ -451,6 +453,7 @@ function computeModelOptions(
     const accentColor = normalizeProviderAccentColor(
       snapshot?.accentColor ?? instance?.accentColor,
     );
+    const badgeIcon = normalizeProviderBadgeIcon(snapshot?.badgeIcon ?? instance?.badgeIcon);
     return {
       displayName: resolveProviderInstanceDisplayName({
         instanceId,
@@ -458,10 +461,12 @@ function computeModelOptions(
         displayName: snapshot?.displayName ?? instance?.displayName,
       }),
       ...(accentColor ? { accentColor } : {}),
+      ...(badgeIcon ? { badgeIcon } : {}),
       showBadge: shouldShowInstanceBadge(
         {
           driverKind: driver,
           accentColor,
+          badgeIcon,
           acpRegistryAgentId: registryAgentId(instanceId),
           enabled: snapshot?.enabled ?? instance?.enabled ?? false,
         },
