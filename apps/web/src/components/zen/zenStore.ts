@@ -159,17 +159,6 @@ export function setZenFocusPin(focusPin: string | null) {
   useZenStore.setState({ focusPin });
 }
 
-/** The pinned notes of an item as one message for its agent, or null when there are none. */
-export function zenPinsMessage(pins: ReadonlyArray<ZenPin>): string | null {
-  if (pins.length === 0) return null;
-  const lines = pins.map((pin, index) => {
-    const where = [pin.pageTitle, pin.stateTitle].filter(Boolean).join(", ");
-    const spot = pin.label ? ` at "${pin.label}"` : ` at ${pin.x}, ${pin.y}`;
-    return `${index + 1}. ${where}${spot}: ${pin.note.trim() || "(no note)"}`;
-  });
-  return ["Notes pinned on the pages:", ...lines].join("\n");
-}
-
 let undoId = 0;
 export function setZenUndo(action: ZenUndoAction, undo: (() => Promise<void>) | null) {
   undoId += 1;

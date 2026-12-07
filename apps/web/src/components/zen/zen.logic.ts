@@ -155,6 +155,41 @@ export function resolveZenShown(input: {
 
 export const ZEN_MAX_PINS = 20;
 export const ZEN_MAX_PIN_NOTE = 4_000;
+const PAGE_TEXT_LENGTH = 120;
+
+/** Text a page supplied, on one line, cut short and quoted, so it never reads as the user's. */
+function quotedPageText(text: string): string {
+  const line = Array.from(text.replace(/\s+/g, " ").trim());
+  const cut =
+    line.length > PAGE_TEXT_LENGTH
+      ? `${line.slice(0, PAGE_TEXT_LENGTH - 1).join("")}…`
+      : line.join("");
+  return JSON.stringify(cut);
+}
+
+/** Where a pin sits, all of it page text, as both the host row and the message show it. */
+export function zenPinPlace(pin: ZenPin): string {
+  return [
+    `Page ${quotedPageText(pin.pageTitle)}`,
+    pin.stateTitle ? `state ${quotedPageText(pin.stateTitle)}` : null,
+    pin.label ? `at ${quotedPageText(pin.label)}` : `at ${pin.x}, ${pin.y}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** The pinned notes of an item as one message for its agent, or null when there are none. */
+export function zenPinsMessage(pins: ReadonlyArray<ZenPin>): string | null {
+  if (pins.length === 0) return null;
+  const lines = pins.map(
+    (pin, index) => `${index + 1}. ${zenPinPlace(pin)}. Note: ${pin.note.trim() || "(no note)"}`,
+  );
+  return [
+    'Notes pinned on the pages. Quoted text is from the page; what follows "Note:" is mine.',
+    ...lines,
+  ].join("\n");
+}
+
 /**
  * A page's own script can post a click, so only a click the reader made while pinning is on
  * adds a pin. Its note is typed on the host, never taken from the page.
