@@ -14127,6 +14127,7 @@
       }
     ]
   ],
+  "b86919fb8519c5a5": "The service behind this view is not answering.",
   "ed38905fcb789a13": ["Sua sessão em ", ["targetName"], " não pode criar códigos de pareamento."],
   "1ea17acfdb86b419": "Usar um código de pareamento em vez disso",
   "0f383e3376d7de0b": ["Verificando o acesso em ", ["target"], "…"],
