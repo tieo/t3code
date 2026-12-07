@@ -42,7 +42,7 @@ export function ZenDock({
     <div
       data-zen-dock=""
       className={cn(
-        "flex w-full flex-wrap items-end gap-1.5 rounded-2xl border bg-popover py-1.5 ps-4 pe-1.5 shadow-sm transition-colors focus-within:border-ring/60 dark:bg-input/32",
+        "flex w-full flex-wrap items-end gap-1.5 rounded-2xl border bg-popover py-1.5 ps-4 pe-1.5 shadow-sm transition-colors focus-within:border-ring/60",
         lead ? "border-foreground/30" : "border-border/70",
         className,
       )}
