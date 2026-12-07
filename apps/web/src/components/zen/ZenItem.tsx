@@ -62,7 +62,14 @@ import {
 } from "./ZenItemParts";
 import { ZenMockPane } from "./ZenMockPane";
 import { ZenQuestions } from "./ZenQuestions";
-import { readLatestTurn, zenMarkOf, zenRequestMark, ZEN_MAX_PIN_NOTE } from "./zen.logic";
+import {
+  readLatestTurn,
+  zenMarkOf,
+  zenPinPlace,
+  zenPinsMessage,
+  zenRequestMark,
+  ZEN_MAX_PIN_NOTE,
+} from "./zen.logic";
 import { queueZenOutbox, removeZenOutbox, useZenOutbox, zenOutboxAnswerId } from "./zenOutbox";
 import { useZenNow } from "./useZenQueue";
 import {
@@ -76,7 +83,6 @@ import {
   setZenPins,
   setZenUndo,
   useZenStore,
-  zenPinsMessage,
   type ZenPin,
 } from "./zenStore";
 
@@ -445,58 +451,54 @@ function ZenPinnedNotes({ itemKey }: { itemKey: string }) {
       className="m-0 flex list-none flex-col gap-2 p-0"
       aria-label={gt`Notes pinned on the pages`}
     >
-      {pins.map((pin, index) => {
-        const where = [pin.pageTitle, pin.stateTitle].filter(Boolean).join(", ");
-        return (
-          <li
-            key={pin.id}
-            className="flex items-start gap-3 rounded-xl border border-border/70 bg-popover py-2 ps-3 pe-2"
-          >
-            <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full rounded-bl-sm bg-warning-surface text-xs font-semibold text-warning-foreground tabular-nums ring-1 ring-warning/40">
-              {index + 1}
-            </span>
-            <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <p className="m-0 truncate text-xs text-muted-foreground">
-                {pin.label ? `${where} · ${pin.label}` : where}
-              </p>
-              {/* A note field inside a list row, not a standalone form field, so it is a raw textarea. */}
-              <textarea
-                ref={(node) => {
-                  if (node === null || focusPin !== pin.id) return;
-                  node.focus({ preventScroll: false });
-                  setZenFocusPin(null);
-                }}
-                rows={1}
-                value={pin.note}
-                placeholder={gt`Note`}
-                aria-label={gt`Note ${{ number: index + 1 }}`}
-                maxLength={ZEN_MAX_PIN_NOTE}
-                className="field-sizing-content max-h-[6lh] min-h-7 w-full resize-none bg-transparent text-sm leading-normal text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground"
-                onChange={(event) => {
-                  const note = event.currentTarget.value;
-                  setZenPins(
-                    itemKey,
-                    pins.map((entry) => (entry.id === pin.id ? { ...entry, note } : entry)),
-                  );
-                }}
-              />
-            </div>
-            <Button
-              size="icon-sm"
-              variant="ghost-muted"
-              aria-label={gt`Remove pin ${{ number: index + 1 }}`}
-              onClick={() =>
+      {pins.map((pin, index) => (
+        <li
+          key={pin.id}
+          className="flex items-start gap-3 rounded-xl border border-border/70 bg-popover py-2 ps-3 pe-2"
+        >
+          <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full rounded-bl-sm bg-warning-surface text-xs font-semibold text-warning-foreground tabular-nums ring-1 ring-warning/40">
+            {index + 1}
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            {/* All of the page's text goes with the note, so all of it shows here first. */}
+            <p className="m-0 text-xs text-muted-foreground wrap-anywhere">{zenPinPlace(pin)}</p>
+            {/* A note field inside a list row, not a standalone form field, so it is a raw textarea. */}
+            <textarea
+              ref={(node) => {
+                if (node === null || focusPin !== pin.id) return;
+                node.focus({ preventScroll: false });
+                setZenFocusPin(null);
+              }}
+              rows={1}
+              value={pin.note}
+              placeholder={gt`Note`}
+              aria-label={gt`Note ${{ number: index + 1 }}`}
+              maxLength={ZEN_MAX_PIN_NOTE}
+              className="field-sizing-content max-h-[6lh] min-h-7 w-full resize-none bg-transparent text-sm leading-normal text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground"
+              onChange={(event) => {
+                const note = event.currentTarget.value;
                 setZenPins(
                   itemKey,
-                  pins.filter((entry) => entry.id !== pin.id),
-                )
-              }
-            >
-              <XIcon />
-            </Button>
-          </li>
-        );
-      })}
+                  pins.map((entry) => (entry.id === pin.id ? { ...entry, note } : entry)),
+                );
+              }}
+            />
+          </div>
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            aria-label={gt`Remove pin ${{ number: index + 1 }}`}
+            onClick={() =>
+              setZenPins(
+                itemKey,
+                pins.filter((entry) => entry.id !== pin.id),
+              )
+            }
+          >
+            <XIcon />
+          </Button>
+        </li>
+      ))}
     </ol>
   );
 }

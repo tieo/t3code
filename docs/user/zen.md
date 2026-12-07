@@ -43,6 +43,6 @@ The line at the top holds one mark per waiting item; click a mark to go there, o
 When an agent showed pages with [HTML renders](./html-renders.md) in its latest turn, Zen shows them next to the item: zoom with `Ctrl` and the scroll wheel or a pinch, drag with the hand, go full screen, and flip between pages with the marks below.
 
 - **States**: a mock that lists its states gets a switcher above it: step with the arrows or `[` and `]`, or pick one from the menu.
-- **Pins**: press the pin button (`p`) and click a spot on the page. Write the note in the list of pinned notes beside your answer; the page shows it at its spot. The notes go to the agent with your reply, answer, **Done** or **Keep**, naming the page, the state, and what you clicked. With only notes and no text, send sends the notes alone.
+- **Pins**: press the pin button (`p`) and click a spot on the page. Write the note in the list of pinned notes beside your answer; the page shows it at its spot. The list also shows all the text the note takes from the page (its title, state and what you clicked), quoted, since that text goes to the agent with it. The notes go to the agent with your reply, answer, **Done** or **Keep**, naming the page, the state, and what you clicked. With only notes and no text, send sends the notes alone.
 
 Pages published by an older T3 Code show without states and pins.
