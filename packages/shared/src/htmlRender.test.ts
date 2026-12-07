@@ -5,6 +5,7 @@ import {
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
+  readHtmlRenderMockPin,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
@@ -93,6 +94,26 @@ describe("readHtmlRenderLinkRequest", () => {
     expect(
       readHtmlRenderLinkRequest({ type: "t3-html-render-link", url: "https://example.com" }),
     ).toBeUndefined();
+  });
+});
+
+describe("readHtmlRenderMockPin", () => {
+  it("takes only a spot from the page, never a note or a removal", () => {
+    const pin = (params: unknown) => ({
+      jsonrpc: "2.0",
+      method: "t3/notifications/mock-pin",
+      params,
+    });
+    expect(readHtmlRenderMockPin(pin({ action: "add", x: 4, y: 8, label: "Save" }))).toEqual({
+      action: "add",
+      x: 4,
+      y: 8,
+      label: "Save",
+    });
+    expect(
+      readHtmlRenderMockPin(pin({ action: "note", index: 0, note: "wipe it" })),
+    ).toBeUndefined();
+    expect(readHtmlRenderMockPin(pin({ action: "remove", index: 0 }))).toBeUndefined();
   });
 });
 
