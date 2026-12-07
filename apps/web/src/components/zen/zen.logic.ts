@@ -1,3 +1,8 @@
+import type {
+  PendingThreadRequests,
+  ThreadPendingApproval,
+  ThreadPendingUserInput,
+} from "@t3tools/client-runtime/state/thread-requests";
 import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 import type { OrchestrationV2ProjectedTurnItem, ScopedThreadRef } from "@t3tools/contracts";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
@@ -94,7 +99,7 @@ export interface ZenShown {
   readonly index: number;
 }
 
-/** A request answered or set aside here, by its id, so another request of its thread stays. */
+/** A request answered here, by its id, so the thread's other requests stay. */
 export const zenRequestMark = (environmentId: string, requestId: string) =>
   `request:${environmentId}:${requestId}`;
 
@@ -110,28 +115,44 @@ export const zenMarkOf = (item: ZenItem) =>
       : item.key;
 
 /**
- * Items still waiting here: one whose shown request (or reply) was handled here leaves, while the
- * item in view stays until the user moves on, so its other requests can still be answered.
+ * Requests answered here that still count: a mark lives only while its thread still asks, so once
+ * the server stops listing the thread's requests nothing of it is left.
  */
-export function visibleZenItems(
-  items: ReadonlyArray<ZenItem>,
-  handled: Readonly<Record<string, unknown>>,
-  currentKey: string | null,
-): ReadonlyArray<ZenItem> {
-  return items.filter((item) => item.key === currentKey || handled[zenMarkOf(item)] === undefined);
+export function liveZenHandled(
+  marks: Readonly<Record<string, string>>,
+  askingThreads: ReadonlySet<string>,
+): ReadonlySet<string> {
+  return new Set(
+    Object.entries(marks)
+      .filter(([, threadKey]) => askingThreads.has(threadKey))
+      .map(([mark]) => mark),
+  );
 }
 
 /**
- * The item in view. One that left the server's list while shown stays a moment: it was answered
- * elsewhere unless its answer went out from here, and it goes once it is marked handled.
+ * Cards still waiting here: one whose shown request was answered here leaves, while the card in view
+ * stays until the user moves on, so its other requests can still be answered.
+ */
+export function visibleZenItems(
+  items: ReadonlyArray<ZenItem>,
+  handled: ReadonlySet<string>,
+  currentKey: string | null,
+): ReadonlyArray<ZenItem> {
+  return items.filter((item) => item.key === currentKey || !handled.has(zenMarkOf(item)));
+}
+
+/**
+ * The item in view: the current one while the server lists it. One that left the list stays in
+ * view, as answered elsewhere, unless the user's own action here took it: its last request
+ * answered here, or Done, Keep, snooze or Remind (`leaving`).
  */
 export function resolveZenShown(input: {
   readonly items: ReadonlyArray<ZenItem>;
   readonly liveKeys: ReadonlySet<string>;
   readonly currentKey: string | null;
   readonly shown: ZenShown | null;
-  readonly handled: Readonly<Record<string, unknown>>;
-  readonly answering: Readonly<Record<string, unknown>>;
+  readonly handled: ReadonlySet<string>;
+  readonly leaving: Readonly<Record<string, unknown>>;
 }) {
   const { items, shown, currentKey } = input;
   const liveIndex = currentKey === null ? -1 : items.findIndex((item) => item.key === currentKey);
@@ -140,7 +161,8 @@ export function resolveZenShown(input: {
     shown !== null &&
     shown.item.key === currentKey &&
     !input.liveKeys.has(shown.item.key) &&
-    input.handled[zenMarkOf(shown.item)] === undefined
+    !input.handled.has(zenMarkOf(shown.item)) &&
+    input.leaving[shown.item.key] === undefined
       ? shown.item
       : null;
   const index =
@@ -149,8 +171,109 @@ export function resolveZenShown(input: {
     current: kept ?? items[index] ?? null,
     index,
     keptShown: kept !== null,
-    answeredElsewhere: kept !== null && input.answering[zenMarkOf(kept)] === undefined,
+    answeredElsewhere: kept !== null,
   };
+}
+
+/** One pending request of a card's thread, shown as its own section. */
+export type ZenSection = (
+  | { readonly kind: "approval"; readonly approval: ThreadPendingApproval }
+  | { readonly kind: "question"; readonly userInput: ThreadPendingUserInput }
+) & {
+  readonly requestId: string;
+  readonly createdAt: string;
+  /** The request left the server's list while shown, without an answer from here. */
+  readonly answeredElsewhere: boolean;
+};
+
+const bySectionAge = (left: ZenSection, right: ZenSection) =>
+  left.createdAt.localeCompare(right.createdAt) || left.requestId.localeCompare(right.requestId);
+
+/**
+ * A card's sections: every request the thread waits on, oldest first, without those answered here.
+ * A request that left the list without an answer from here keeps its section, marked answered
+ * elsewhere, so the sections around it stay as they were.
+ */
+export function resolveZenSections(input: {
+  readonly pending: PendingThreadRequests | null;
+  readonly previous: ReadonlyArray<ZenSection>;
+  readonly handled: (requestId: string) => boolean;
+}): ReadonlyArray<ZenSection> {
+  if (input.pending === null) return input.previous;
+  const live: ZenSection[] = [
+    ...input.pending.approvals.map((approval) => ({
+      kind: "approval" as const,
+      approval,
+      requestId: approval.requestId,
+      createdAt: approval.createdAt,
+      answeredElsewhere: false,
+    })),
+    ...input.pending.userInputs.map((userInput) => ({
+      kind: "question" as const,
+      userInput,
+      requestId: userInput.requestId,
+      createdAt: userInput.createdAt,
+      answeredElsewhere: false,
+    })),
+  ].filter((section) => !input.handled(section.requestId));
+  const pendingIds = new Set([
+    ...input.pending.approvals.map((approval) => approval.requestId as string),
+    ...input.pending.userInputs.map((userInput) => userInput.requestId as string),
+  ]);
+  const gone = input.previous
+    .filter((section) => !pendingIds.has(section.requestId) && !input.handled(section.requestId))
+    .map((section) =>
+      section.answeredElsewhere ? section : { ...section, answeredElsewhere: true },
+    );
+  return [...live, ...gone].toSorted(bySectionAge);
+}
+
+export function sameZenSections(left: ReadonlyArray<ZenSection>, right: ReadonlyArray<ZenSection>) {
+  return (
+    left.length === right.length &&
+    left.every((section, index) => {
+      const other = right[index]!;
+      return (
+        section.requestId === other.requestId &&
+        section.answeredElsewhere === other.answeredElsewhere &&
+        (section.kind === "approval"
+          ? other.kind === "approval" && section.approval === other.approval
+          : other.kind === "question" && section.userInput === other.userInput)
+      );
+    })
+  );
+}
+
+/** A section the dock can answer: a lone question that takes free text, or an approval that takes feedback. */
+export function zenDockAnswers(section: ZenSection): boolean {
+  if (section.answeredElsewhere) return false;
+  if (section.kind === "approval")
+    return (
+      section.approval.supportsFeedback === true && section.approval.responseCapability === "live"
+    );
+  const [only, ...rest] = section.userInput.questions;
+  return (
+    rest.length === 0 &&
+    only !== undefined &&
+    only.allowCustomAnswer !== false &&
+    section.userInput.responseCapability !== "not_resumable"
+  );
+}
+
+/**
+ * The section the dock answers: the one the user chose while it still waits, else the oldest one
+ * the dock can answer. A request arriving later never moves it.
+ */
+export function zenDockTarget(
+  sections: ReadonlyArray<ZenSection>,
+  chosen: string | null,
+): string | null {
+  const answerable = sections.filter(zenDockAnswers);
+  return (
+    answerable.find((section) => section.requestId === chosen)?.requestId ??
+    answerable[0]?.requestId ??
+    null
+  );
 }
 
 export const ZEN_MAX_PINS = 20;
