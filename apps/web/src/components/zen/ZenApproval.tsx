@@ -19,7 +19,6 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { cn } from "~/lib/utils";
 import { ApprovalText } from "../chat/ApprovalText";
 import { DEFAULT_APPROVAL_OPTIONS } from "../chat/ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "../chat/PushHooksApprovalDetails";
@@ -96,7 +95,7 @@ export function ZenApproval({
         </p>
       ) : null}
       {live ? (
-        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+        <div className="grid gap-2 sm:flex sm:flex-wrap sm:items-center">
           {options.map((option) => {
             const primary = option.decision === "accept";
             const refusal = option.decision === "decline" || option.decision === "cancel";
@@ -107,7 +106,6 @@ export function ZenApproval({
                 variant={primary ? "default" : "outline"}
                 disabled={locked}
                 title={option.warning ?? option.label}
-                className={cn(primary && "max-sm:col-span-2")}
                 onClick={() => onDecide(option.decision)}
               >
                 {responding === option.decision ? (
