@@ -664,7 +664,12 @@ const boxToolkitLayer = (thread: BoxThread) => {
     McpHttpServer.layerThreadToolkit,
     McpHttpServer.layerProjectRegistration,
   ).pipe(
-    Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    Layer.provide(
+      Layer.merge(
+        SqlitePersistence.layerMemory,
+        DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    ),
     Layer.provide(NodeCrypto.layer),
     Layer.provide(layerBoxThreads),
     Layer.provide(layerBoxLaunches),
