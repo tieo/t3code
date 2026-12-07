@@ -1,8 +1,9 @@
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { BellIcon, CheckIcon, ClockIcon, Undo2Icon } from "lucide-react";
+import { BellIcon, CheckIcon, CircleHelpIcon, ClockIcon, Undo2Icon } from "lucide-react";
 import type { ReactElement } from "react";
 
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -87,15 +88,34 @@ export function ZenRemindButton(props: React.ComponentProps<typeof Button>) {
 }
 
 /** Nothing waits; Zen says so and offers the way back. */
-export function ZenEmpty({ onLeave }: { onLeave: () => void }) {
+/** Nothing left to answer, or, while a machine's open requests are unknown, no claim that none wait. */
+export function ZenEmpty({
+  unknownMachines,
+  onLeave,
+}: {
+  unknownMachines: ReadonlyArray<string>;
+  onLeave: () => void;
+}) {
   const gt = useGT();
+  const unknown = unknownMachines.length > 0;
   return (
     <div className="flex min-h-full flex-col items-center justify-center gap-6 p-6">
-      <div className="grid size-22 place-items-center rounded-full border-2 border-border text-success">
-        <CheckIcon className="size-7.5" aria-hidden />
+      <div
+        className={cn(
+          "grid size-22 place-items-center rounded-full border-2 border-border",
+          unknown ? "text-muted-foreground" : "text-success",
+        )}
+      >
+        {unknown ? (
+          <CircleHelpIcon className="size-7.5" aria-hidden />
+        ) : (
+          <CheckIcon className="size-7.5" aria-hidden />
+        )}
       </div>
-      <p className="m-0 text-lg font-medium text-foreground">
-        <T>Nothing waiting</T>
+      <p className="m-0 text-center text-lg font-medium text-foreground">
+        {unknown
+          ? gt`Open requests on ${{ machines: unknownMachines.join(", ") }} are unknown`
+          : gt`Nothing waiting`}
       </p>
       <Button variant="outline" size="lg" title={gt`Back to the threads (Esc)`} onClick={onLeave}>
         <T>Leave Zen</T>
