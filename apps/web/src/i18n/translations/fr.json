@@ -23445,5 +23445,7 @@
   "65fa0b1f44aaffa6": "Rien en attente",
   "7f30824ff8c8cd55": "Notes épinglées sur les pages",
   "1a17a3b7ceee4110": ["Note ", ["number"]],
-  "71db5885825c7c72": ["Retirer l’épingle ", ["number"]]
+  "71db5885825c7c72": ["Retirer l’épingle ", ["number"]],
+  "d6235c65f75e6536": "Le fil n'est pas encore chargé.",
+  "de5dd95927ea9cdb": "Renvoyer"
 }
