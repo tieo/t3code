@@ -19412,7 +19412,6 @@
   "555bc7814e684f24": "Double appui",
   "99143ca58211f28b": "Masquer les réussis",
   "729aee320c60dae6": "Tout masquer",
-  "4163cfa6a394f351": "Zen",
   "85ac30df7483e3fa": "Statut uniquement",
   "f3941fb9826ff5bc": "Statut et messages",
   "a6256e93c82bea1a": "Tout",
@@ -19563,7 +19562,6 @@
   "8467ff4782eb3d00": "Panneau latéral",
   "2843b5e02c1d158e": "Vue principale",
   "67ade6d93560c517": "Lecteur d’écran",
-  "f81a46ae2bdf1781": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
   "d9507e2ba61f5d8a": "Réinitialiser les appels d’outils dans la discussion à la valeur par défaut",
   "c805c04e419a7bda": "Ce que le lecteur d’écran annonce du fil ouvert : le début d’un tour, quand il a besoin de vous, et sa fin. Statut et messages ajoute ce que l’agent écrit avant son dernier message. Tout ajoute chaque étape.",
   "968e6c674606ef15": "Réinitialiser les annonces du lecteur d’écran à la valeur par défaut",
@@ -21523,7 +21521,6 @@
   "cac7d70a0cd22347": "masquer regrouper en cours surveillance fils boîte de réception barre latérale étagère",
   "743dda5e37bdd614": "bêta dossiers arborescence de projets barre latérale classique",
   "43eeee8c6cc810b8": "bêta barre latérale classique lignes de dossier multiligne branche détails pull request",
-  "87826b0c9c56666e": "masquer appels d’outils commandes modifications recherches journal de travail activité discussion silencieuse zen réponses finales uniquement",
   "c5fe746ec731243f": "accessibilité a11y lecteur d’écran nvda jaws voiceover orca narrateur synthèse vocale annoncer lire à voix haute messages activité étapes",
   "6a6e92b79568d715": "accessibilité a11y lecteur d’écran nvda jaws voiceover orca narrateur titre de fenêtre titre d’onglet alt tab barre des tâches statut du fil ordre en cours approbation",
   "88a0f175a2ee5030": "bêta partager invité invitation lien coéquipier regarder t3 connect tunnel",
@@ -23442,5 +23439,8 @@
   "f036d2d614fc72f3": ", en attente d’envoi",
   "9b2273a9a2920122": "Une réponse donnée hors ligne n’a pas pu être envoyée",
   "3372d09908f4443c": "Un message écrit hors ligne n’a pas pu être envoyé",
-  "651de4a1f6ea7060": ["depuis ", ["time"]]
+  "651de4a1f6ea7060": ["depuis ", ["time"]],
+  "a804c7a7b6a0ddd5": "Réponses finales uniquement",
+  "20c621ed2ec3ba9a": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours.",
+  "51f059f59ea584f9": "masquer appels d’outils commandes modifications recherches journal de travail activité discussion silencieuse réponses finales uniquement"
 }

@@ -20752,7 +20752,6 @@
   "555bc7814e684f24": "Podwójne naciśnięcie",
   "99143ca58211f28b": "Ukryj udane",
   "729aee320c60dae6": "Ukryj wszystkie",
-  "4163cfa6a394f351": "Zen",
   "85ac30df7483e3fa": "Tylko status",
   "f3941fb9826ff5bc": "Status i komunikaty",
   "a6256e93c82bea1a": "Wszystko",
@@ -20905,7 +20904,6 @@
   "8467ff4782eb3d00": "Panel boczny",
   "2843b5e02c1d158e": "Widok główny",
   "67ade6d93560c517": "Czytnik ekranu",
-  "f81a46ae2bdf1781": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko ostateczne odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze.",
   "d9507e2ba61f5d8a": "Zresetuj wywołania narzędzi w czacie do domyślnych",
   "c805c04e419a7bda": "To, co czytnik ekranu słyszy z otwartego wątku: początek tury, moment, gdy potrzebuje Cię, oraz jej zakończenie. Status i komunikaty dodają to, co agent pisze przed swoją ostatnią wiadomością. Wszystko dodaje każdy krok.",
   "968e6c674606ef15": "Zresetuj komunikaty czytnika ekranu do domyślnych",
@@ -22906,7 +22904,6 @@
   "cac7d70a0cd22347": "ukryj zwiń uruchomione monitorowane wątki skrzynka panel boczny półka",
   "743dda5e37bdd614": "beta foldery drzewo projektu klasyczny panel boczny",
   "43eeee8c6cc810b8": "beta nudny panel boczny foldery wiersze wielolinijkowe gałąź pull request szczegóły",
-  "87826b0c9c56666e": "ukryj wywołania narzędzi komendy edycje wyszukiwania dziennik pracy aktywność cichy czat zen tylko ostateczne odpowiedzi",
   "c5fe746ec731243f": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator mowa ogłaszaj czytaj na głos wiadomości aktywność kroki",
   "6a6e92b79568d715": "dostępność a11y czytnik ekranu nvda jaws voiceover orca narrator tytuł okna tytuł karty alt tab pasek zadań status wątku kolejność praca zatwierdzenie",
   "88a0f175a2ee5030": "beta udostępnianie gość zaproszenie link współpracownik oglądaj t3 connect tunel",
@@ -24969,5 +24966,8 @@
   "f036d2d614fc72f3": ", czeka na wysłanie",
   "9b2273a9a2920122": "Nie udało się wysłać odpowiedzi udzielonej offline",
   "3372d09908f4443c": "Nie udało się wysłać wiadomości napisanej offline",
-  "651de4a1f6ea7060": ["od ", ["time"]]
+  "651de4a1f6ea7060": ["od ", ["time"]],
+  "a804c7a7b6a0ddd5": "Tylko ostateczne odpowiedzi",
+  "20c621ed2ec3ba9a": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Tylko ostateczne odpowiedzi ukrywa też wiadomości agenta sprzed jego ostatecznej odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze.",
+  "51f059f59ea584f9": "ukryj wywołania narzędzi komendy edycje wyszukiwania dziennik pracy aktywność cichy czat tylko ostateczne odpowiedzi"
 }

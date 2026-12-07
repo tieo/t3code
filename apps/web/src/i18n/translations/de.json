@@ -19379,7 +19379,6 @@
   "555bc7814e684f24": "Doppelt drücken",
   "99143ca58211f28b": "Erfolgreiche ausblenden",
   "729aee320c60dae6": "Alle ausblenden",
-  "4163cfa6a394f351": "Zen",
   "85ac30df7483e3fa": "Nur Status",
   "f3941fb9826ff5bc": "Status und Nachrichten",
   "a6256e93c82bea1a": "Alles",
@@ -19530,7 +19529,6 @@
   "8467ff4782eb3d00": "Seitenleiste",
   "2843b5e02c1d158e": "Hauptansicht",
   "67ade6d93560c517": "Screenreader",
-  "f81a46ae2bdf1781": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
   "d9507e2ba61f5d8a": "Tool-Aufrufe im Chat auf Standard zurücksetzen",
   "c805c04e419a7bda": "Was ein Screenreader vom geöffneten Thread hört: wenn eine Runde beginnt, dich braucht und endet. „Status und Nachrichten“ ergänzt, was der Agent vor seiner letzten Nachricht schreibt. „Alles“ ergänzt jeden Schritt.",
   "968e6c674606ef15": "Screenreader-Ansagen auf Standard zurücksetzen",
@@ -21482,7 +21480,6 @@
   "cac7d70a0cd22347": "ausblenden einklappen laufende überwachende threads posteingang seitenleiste in arbeit ablage",
   "743dda5e37bdd614": "beta ordner projektbaum klassische seitenleiste",
   "43eeee8c6cc810b8": "beta schlichte seitenleiste ordner zeilen mehrzeilig branch pull request details",
-  "87826b0c9c56666e": "tool-aufrufe ausblenden befehle bearbeitungen suchen arbeitsprotokoll aktivität ruhiger chat zen nur endgültige antworten",
   "c5fe746ec731243f": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe ansagen vorlesen nachrichten aktivität schritte",
   "6a6e92b79568d715": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe fenstertitel tab-titel alt tab taskleiste thread status reihenfolge arbeitet genehmigung",
   "88a0f175a2ee5030": "beta teilen gast einladen link teammitglied zuschauen t3 connect tunnel",
@@ -23405,5 +23402,8 @@
   "f036d2d614fc72f3": ", wartet auf Senden",
   "9b2273a9a2920122": "Eine offline gegebene Antwort konnte nicht gesendet werden",
   "3372d09908f4443c": "Eine offline geschriebene Nachricht konnte nicht gesendet werden",
-  "651de4a1f6ea7060": ["seit ", ["time"]]
+  "651de4a1f6ea7060": ["seit ", ["time"]],
+  "a804c7a7b6a0ddd5": "Nur Endantworten",
+  "20c621ed2ec3ba9a": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Nur Endantworten“ blendet auch die Nachrichten des Agenten vor seiner letzten Antwort aus. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "51f059f59ea584f9": "tool-aufrufe ausblenden befehle bearbeitungen suchen arbeitsprotokoll aktivität ruhiger chat nur endgültige antworten"
 }

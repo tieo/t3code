@@ -2242,7 +2242,6 @@
   "74f2a3cac928b01b": "Tout afficher",
   "99143ca58211f28b": "Masquer les réussis",
   "729aee320c60dae6": "Tout masquer",
-  "85e05be6a9ae3c23": "Zen",
   "e6bbd3172ca966b4": "Système",
   "f2bd0a5c158efcdc": "DM Sans",
   "c62674929e46b540": "MesloLGS NF",
@@ -2255,7 +2254,6 @@
   "f9881573052f2f43": "Navigation flottante avec un bouton de rédaction séparé.",
   "ca84d713416648b5": "Barre de navigation et rail latéral Android standard.",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "f81a46ae2bdf1781": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
   "55aec29d7cfee3b8": "Texte",
   "f4ae9e9654a0e0dc": "Taille du texte",
   "0fd6203341cdd1b0": [["size"], " pt"],
@@ -2900,7 +2898,6 @@
   "5f26aef235acd5f7": "mode clair",
   "0103d4f8f8979b54": "couleurs",
   "7b45dbcf50a8207a": "tool calls",
-  "721def379cf8e9e4": "zen",
   "c4ee23c8024d9ba1": "font",
   "97fee875c99d8eaf": "taille du texte",
   "11cb5459b77fda28": "code size",
@@ -13565,7 +13562,6 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
   "206e7ded56e57bd0": "Enregistré dans Photos",
   "3ddbe29369a0f958": "La vidéo est trop volumineuse pour être partagée en tant que fichier",
   "83eb023509d8d7e6": "Les vidéos de plus de 50 Mo ne peuvent pas être partagées directement. Enregistrez-la dans Photos ou partagez un lien temporaire (les destinataires doivent pouvoir accéder à ce serveur).",
@@ -13985,5 +13981,8 @@
   "c073b03e09469b4c": "Réduit les fils de la boîte d'envoi.",
   "aea1149cd3fa33bc": "Développe les fils de la boîte d'envoi.",
   "88275480dffe412d": [["label"], ", ", ["count"]],
-  "8bb424e9f3a01fd4": "Zen"
+  "8bb424e9f3a01fd4": "Zen",
+  "a804c7a7b6a0ddd5": "Réponses finales uniquement",
+  "20c621ed2ec3ba9a": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours.",
+  "e438445fb55e1387": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours."
 }

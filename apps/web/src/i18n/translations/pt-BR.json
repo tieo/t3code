@@ -19333,7 +19333,6 @@
   "555bc7814e684f24": "Pressionar duas vezes",
   "99143ca58211f28b": "Ocultar bem-sucedidas",
   "729aee320c60dae6": "Ocultar todas",
-  "4163cfa6a394f351": "Zen",
   "85ac30df7483e3fa": "Só status",
   "f3941fb9826ff5bc": "Status e mensagens",
   "a6256e93c82bea1a": "Tudo",
@@ -19484,7 +19483,6 @@
   "8467ff4782eb3d00": "Painel lateral",
   "2843b5e02c1d158e": "Visualização principal",
   "67ade6d93560c517": "Leitor de tela",
-  "f81a46ae2bdf1781": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
   "d9507e2ba61f5d8a": "Redefinir as chamadas de ferramentas no chat para o padrão",
   "c805c04e419a7bda": "O que o leitor de tela ouve da thread aberta: um turno começando, precisando de você e terminando. \"Status e mensagens\" adiciona o que o agente escreve antes da última mensagem. \"Tudo\" adiciona cada etapa.",
   "968e6c674606ef15": "Redefinir os anúncios do leitor de tela para o padrão",
@@ -21426,7 +21424,6 @@
   "cac7d70a0cd22347": "ocultar agrupar em execução monitoramento threads caixa de entrada barra lateral prateleira",
   "743dda5e37bdd614": "beta pastas projeto árvore barra lateral clássica",
   "43eeee8c6cc810b8": "beta barra lateral sem graça pasta linhas várias linhas branch pull request detalhes",
-  "87826b0c9c56666e": "ocultar chamadas de ferramentas comandos edições pesquisas registro de trabalho atividade chat silencioso zen só respostas finais",
   "c5fe746ec731243f": "acessibilidade a11y leitor de tela nvda jaws voiceover orca narrador fala anunciar ler em voz alta mensagens atividade etapas",
   "6a6e92b79568d715": "acessibilidade a11y leitor de tela nvda jaws voiceover orca narrador título da janela título da aba alt tab barra de tarefas status da thread ordem trabalhando aprovação",
   "88a0f175a2ee5030": "beta compartilhar convidado convite link colega acompanhar t3 connect túnel",
@@ -23342,5 +23339,8 @@
   "f036d2d614fc72f3": ", aguardando envio",
   "9b2273a9a2920122": "Não foi possível enviar uma resposta dada offline",
   "3372d09908f4443c": "Não foi possível enviar uma mensagem escrita offline",
-  "651de4a1f6ea7060": ["desde ", ["time"]]
+  "651de4a1f6ea7060": ["desde ", ["time"]],
+  "a804c7a7b6a0ddd5": "Só respostas finais",
+  "20c621ed2ec3ba9a": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem.",
+  "51f059f59ea584f9": "ocultar chamadas de ferramentas comandos edições pesquisas registro de trabalho atividade chat silencioso só respostas finais"
 }
