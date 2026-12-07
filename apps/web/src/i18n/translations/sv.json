@@ -23030,7 +23030,6 @@
   "eef54f304dc4813e": ["Ångra (", ["shortcut"], ")"],
   "9c4cfb94ffd1d392": "Väck tidigare vid fråga eller godkännande",
   "6bb0f97bf3aac8e3": "Påminn mig",
-  "8cf4e057d1f5d498": "Inget väntar",
   "2bb388522d3b08f2": "Lämna Zen",
   "f510356291976f4f": "Ångra",
   "e3ab2e2511c53475": "Skickar",
@@ -23174,5 +23173,10 @@
   "651de4a1f6ea7060": ["sedan ", ["time"]],
   "a804c7a7b6a0ddd5": "Endast slutliga svar",
   "20c621ed2ec3ba9a": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "51f059f59ea584f9": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt bara slutliga svar"
+  "51f059f59ea584f9": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt bara slutliga svar",
+  "91a6076e21d94c38": ["Öppna förfrågningar på ", ["machines"], " är okända"],
+  "65fa0b1f44aaffa6": "Inget väntar",
+  "7f30824ff8c8cd55": "Anteckningar fästa på sidorna",
+  "1a17a3b7ceee4110": ["Anteckning ", ["number"]],
+  "71db5885825c7c72": ["Ta bort nål ", ["number"]]
 }
