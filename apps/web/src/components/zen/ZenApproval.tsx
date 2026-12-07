@@ -6,7 +6,18 @@ import {
   type ThreadPendingApproval,
 } from "@t3tools/client-runtime/state/thread-requests";
 import { T, useMessages } from "gt-react";
-import { BanIcon, CheckIcon, LoaderCircleIcon, TriangleAlertIcon } from "lucide-react";
+import {
+  BanIcon,
+  CheckIcon,
+  EyeIcon,
+  HammerIcon,
+  LoaderCircleIcon,
+  SquarePenIcon,
+  TerminalIcon,
+  TriangleAlertIcon,
+  WrenchIcon,
+  type LucideIcon,
+} from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { ApprovalText } from "../chat/ApprovalText";
@@ -16,6 +27,14 @@ import { APPROVAL_PRESENTATION } from "../chat/TimelinePendingApprovalRow";
 import { Button } from "../ui/button";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+
+const KIND_ICON: Record<ThreadPendingApproval["requestKind"], LucideIcon> = {
+  command: TerminalIcon,
+  "file-change": SquarePenIcon,
+  "file-read": EyeIcon,
+  permission: WrenchIcon,
+  "mcp-elicitation": HammerIcon,
+};
 
 // Approve leads; the session-wide allow and the refusals follow it.
 const DECISION_ORDER: Record<ProviderApprovalDecision, number> = {
@@ -49,7 +68,7 @@ export function ZenApproval({
   ].sort((left, right) => DECISION_ORDER[left.decision] - DECISION_ORDER[right.decision]);
   const live = approval.responseCapability === "live";
   const locked = disabled || responding !== null || decided || !live;
-  const command = approval.requestKind === "command" && !approval.pushHooks;
+  const KindIcon = KIND_ICON[approval.requestKind];
   return (
     <section className="flex flex-col gap-4" aria-label={m(presentation.label)}>
       {approval.pushHooks ? (
@@ -59,21 +78,17 @@ export function ZenApproval({
           </h2>
           <PushHooksApprovalDetails pushHooks={approval.pushHooks} />
         </>
-      ) : command ? (
-        <pre className="max-h-[50vh] overflow-auto rounded-xl bg-muted/60 px-4 py-3.5 font-mono text-sm leading-relaxed whitespace-pre-wrap text-foreground wrap-anywhere">
-          <span className="text-muted-foreground select-none">$ </span>
-          <ApprovalText
-            text={approval.detail || m(presentation.label)}
-            label={m(presentation.detailLabel)}
-          />
-        </pre>
       ) : (
-        <h2 className="text-xl leading-snug font-medium text-pretty text-foreground sm:text-2xl lg:text-2xl">
-          <ApprovalText
-            text={approval.detail || m(presentation.label)}
-            label={m(presentation.detailLabel)}
-          />
-        </h2>
+        <div className="flex gap-3 rounded-xl bg-muted/60 px-4 py-3.5">
+          <KindIcon className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <ApprovalText
+              text={approval.detail || m(presentation.label)}
+              label={m(presentation.detailLabel)}
+              className="max-h-[50vh] text-sm leading-6"
+            />
+          </div>
+        </div>
       )}
       {approval.appName || approval.reason ? (
         <p className="text-sm text-muted-foreground wrap-anywhere">
