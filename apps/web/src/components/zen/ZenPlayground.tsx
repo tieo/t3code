@@ -492,7 +492,12 @@ export function ZenPlayground() {
         </Case>
         <Case title="Nothing waiting" wide>
           <div className="h-80">
-            <ZenEmpty onLeave={noop} />
+            <ZenEmpty unknownMachines={[]} onLeave={noop} />
+          </div>
+        </Case>
+        <Case title="Nothing known: a machine's open requests did not load" wide>
+          <div className="h-80">
+            <ZenEmpty unknownMachines={["Build server"]} onLeave={noop} />
           </div>
         </Case>
       </div>
