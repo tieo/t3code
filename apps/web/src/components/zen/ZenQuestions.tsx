@@ -43,7 +43,7 @@ function ZenQuestionTitle({
         className={cn(
           "min-w-0 leading-snug font-medium tracking-tight text-pretty text-foreground [@media(max-height:700px)]:text-xl [&_p]:m-0",
           // Beside a page the question shares a narrow column with its words.
-          side ? "text-2xl" : "text-xl sm:text-2xl lg:text-3xl",
+          side ? "text-2xl" : "text-xl sm:text-2xl lg:text-display",
         )}
       />
     </h2>
