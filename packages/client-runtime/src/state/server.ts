@@ -2190,6 +2190,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    openItemsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:open-items:live",
+      tag: WS_METHODS.openItemsSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2561,6 +2565,14 @@ export function createServerEnvironmentAtoms<R, E>(
     runScheduledTaskNow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:run-now",
       tag: WS_METHODS.scheduledTasksRunNow,
+    }),
+    closeOpenItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:open-items:close",
+      tag: WS_METHODS.openItemsClose,
+    }),
+    reopenOpenItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:open-items:reopen",
+      tag: WS_METHODS.openItemsReopen,
     }),
     rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:rotate-webhook-token",
