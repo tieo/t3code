@@ -16,7 +16,7 @@ import { ZenDock } from "./ZenDock";
 import { ZenOption, type ZenOptionState } from "./ZenOption";
 import { readOptionLabel } from "./zen.logic";
 
-export function ZenQuestionTitle({
+function ZenQuestionTitle({
   text,
   number,
   threadRef,
