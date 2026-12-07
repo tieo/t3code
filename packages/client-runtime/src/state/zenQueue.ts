@@ -119,7 +119,12 @@ export function deriveZenQueue(input: {
     const key = threadKeyOf(thread.environmentId, thread.id);
     byThread.set(key, items.length);
     items.push({
-      key: `${kind === "reply" ? "reply" : "request"}:${key}`,
+      // Named by the request or reply itself: answering one approval must not hide the next one
+      // of the same thread, nor Done on a reply hide the thread's later replies.
+      key:
+        kind === "reply"
+          ? `reply:${key}:${thread.latestRun?.completedAt ?? ""}`
+          : `request:${key}:${thread.source?.pendingRuntimeRequest?.id ?? requestSince(thread)}`,
       kind,
       thread: { environmentId: thread.environmentId, threadId: thread.id },
       since:
