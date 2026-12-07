@@ -55,10 +55,19 @@ import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
 import {
+  isProviderStartFailure,
   knownProviderFailureMessage,
   makeProviderFailure,
   makeProviderFailureTurnItem,
 } from "@t3tools/provider-core/server/failure";
+import {
+  makeStartRetryItem,
+  settleStartRetryItem,
+  START_RETRY_MAX_ATTEMPTS,
+  startFailureReportEffect,
+  startRetryEffect,
+  type StartRetryItem,
+} from "./StartRetry.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -669,6 +678,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly readLatestProviderTurnOrdinal?: ProviderAdapter.ProviderAdapterV2TurnInput["readLatestProviderTurnOrdinal"];
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** The run's start retry row, which a start failure advances and any other ending settles. */
+  readonly loadStartRetry?: () => Effect.Effect<StartRetryItem | undefined, ProjectionStoreV2Error>;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
   readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
   readonly hasWorkspaceMoved?: () => Effect.Effect<boolean, never>;
@@ -758,6 +769,12 @@ export const layer: Layer.Layer<
         readonly providerThread: OrchestrationV2ProviderThread;
         readonly attempt: OrchestrationV2RunAttempt;
         readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
+        readonly loadStartRetry?: () => Effect.Effect<
+          StartRetryItem | undefined,
+          ProjectionStoreV2Error
+        >;
+        /** How a running start retry row ends when this ending is not another start failure. */
+        readonly startRetryOutcome?: "completed" | "interrupted";
         readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
         readonly loadRunInterruptReason?: () => Effect.Effect<string | undefined, never>;
         readonly openRunOwnedSubagents?: OpenRunOwnedSubagentProjection;
@@ -842,6 +859,163 @@ export const layer: Layer.Layer<
           }
           return false;
         }
+        const startRetry =
+          input.loadStartRetry === undefined ? undefined : yield* input.loadStartRetry();
+        const startFailed =
+          input.terminal.status === "failed" && input.terminal.startFailed === true;
+        const nextStartAttempt = (startRetry?.retry.attempt ?? 0) + 1;
+        // The provider never read this turn, so the same request starts again after a wait.
+        if (
+          startFailed &&
+          input.terminal.status === "failed" &&
+          input.writeIfRunCurrent !== undefined &&
+          nextStartAttempt <= START_RETRY_MAX_ATTEMPTS
+        ) {
+          const restoredHandoffEvents = yield* buildRestoredHandoffEvents();
+          const nextAttempt: OrchestrationV2RunAttempt = {
+            id: idAllocator.derive.runAttempt({
+              runId: input.run.id,
+              attemptOrdinal: input.attempt.attemptOrdinal + 1,
+            }),
+            runId: input.run.id,
+            attemptOrdinal: input.attempt.attemptOrdinal + 1,
+            rootNodeId: input.rootNode.id,
+            providerInstanceId: input.run.providerInstanceId,
+            providerThreadId: input.providerThread.id,
+            providerTurnId: null,
+            reason: "retry",
+            status: "pending",
+            startedAt: null,
+            completedAt: null,
+          };
+          const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
+            input.run;
+          const common = {
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            nodeId: input.rootNode.id,
+            providerInstanceId: input.run.providerInstanceId,
+            occurredAt: completedAt,
+          };
+          const retryItem = makeStartRetryItem({
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            nodeId: input.rootNode.id,
+            providerThreadId: input.terminal.providerThreadId,
+            providerTurnId: input.terminal.providerTurnId,
+            ordinal: startRetry?.ordinal ?? input.terminal.failureItemOrdinal,
+            failure: input.terminal.failure,
+            attempt: nextStartAttempt,
+            status: "running",
+            startedAt: startRetry?.startedAt ?? completedAt,
+            now: completedAt,
+          });
+          const result = yield* eventSink.writeIfRunCurrent({
+            threadId: input.run.threadId,
+            runId: input.run.id,
+            activeAttemptId: input.writeIfRunCurrent.activeAttemptId,
+            expectedStatus: input.writeIfRunCurrent.expectedStatus,
+            unlessInterruptRequested: {
+              requestId: idAllocator.derive.runSignalTurnItem({
+                runId: input.run.id,
+                signal: "interrupt-request",
+              }),
+              resultId: idAllocator.derive.runSignalTurnItem({
+                runId: input.run.id,
+                signal: "interrupt-result",
+              }),
+            },
+            events: [
+              {
+                ...common,
+                id: yield* allocateEventId(),
+                type: "turn-item.updated",
+                payload: retryItem,
+              },
+              {
+                ...common,
+                id: yield* allocateEventId(),
+                type: "run-attempt.updated",
+                payload: finalizedAttempt,
+              },
+              {
+                ...common,
+                id: yield* allocateEventId(),
+                type: "run-attempt.updated",
+                payload: nextAttempt,
+              },
+              {
+                ...common,
+                id: yield* allocateEventId(),
+                type: "node.updated",
+                payload: {
+                  ...input.rootNode,
+                  status: "pending",
+                  startedAt: null,
+                  completedAt: null,
+                  checkpointScopeId: input.checkpointScope.id,
+                },
+              },
+              // Unstarted again: a restart during the wait resends or holds it like any unstarted run.
+              {
+                ...common,
+                id: yield* allocateEventId(),
+                type: "run.updated",
+                payload: {
+                  ...runWithoutDelegatedCompletion,
+                  status: "starting",
+                  activeAttemptId: nextAttempt.id,
+                  startedAt: null,
+                  completedAt: null,
+                },
+              },
+              {
+                id: yield* allocateEventId(),
+                type: "provider-thread.updated",
+                threadId: input.run.threadId,
+                providerInstanceId: input.run.providerInstanceId,
+                occurredAt: completedAt,
+                payload: {
+                  ...input.providerThread,
+                  status: finalProviderThreadStatus(input.terminal.threadDisposition),
+                  updatedAt: completedAt,
+                },
+              },
+              ...restoredHandoffEvents,
+            ],
+            effects: [
+              startRetryEffect({
+                threadId: input.run.threadId,
+                runId: input.run.id,
+                attempt: nextStartAttempt,
+                now: completedAt,
+              }),
+            ],
+          });
+          // Refused for a pending Stop or a run no longer current: it ends as any failure does.
+          if (result.committed) return true;
+        }
+        const startRetryEnded =
+          startRetry === undefined || startRetry.status !== "running"
+            ? []
+            : startFailed
+              ? []
+              : [
+                  {
+                    id: yield* allocateEventId(),
+                    type: "turn-item.updated" as const,
+                    threadId: input.run.threadId,
+                    runId: input.run.id,
+                    nodeId: input.rootNode.id,
+                    providerInstanceId: input.run.providerInstanceId,
+                    occurredAt: completedAt,
+                    payload: settleStartRetryItem(
+                      startRetry,
+                      input.startRetryOutcome ?? "completed",
+                      completedAt,
+                    ),
+                  },
+                ];
         const reason =
           input.terminal.status === "interrupted"
             ? ((input.loadRunInterruptReason === undefined
@@ -901,6 +1075,9 @@ export const layer: Layer.Layer<
           // after the turn settled may only be in the store.
           keepStoredContextUsage: true,
           effects: [
+            ...(startFailed
+              ? [startFailureReportEffect({ threadId: input.run.threadId, runId: input.run.id })]
+              : []),
             {
               id: `effect:checkpoint.capture:${input.run.id}`,
               commandId: checkpointCaptureCommandId,
@@ -913,6 +1090,7 @@ export const layer: Layer.Layer<
             },
           ],
           events: [
+            ...startRetryEnded,
             ...cascadedSubagentEvents,
             ...(yield* interruptLostToolCalls({
               run: input.run,
@@ -1024,6 +1202,17 @@ export const layer: Layer.Layer<
                       itemOrdinal: input.terminal.failureItemOrdinal,
                       failure: input.terminal.failure,
                       occurredAt: completedAt,
+                      // The last of a run's start retries ends on the row that showed them.
+                      ...(startFailed && startRetry !== undefined
+                        ? {
+                            id: startRetry.id,
+                            itemOrdinal: startRetry.ordinal,
+                            retry: { ...startRetry.retry, retryDelayMs: null },
+                            ...(startRetry.startedAt === null
+                              ? {}
+                              : { retryStartedAt: startRetry.startedAt }),
+                          }
+                        : {}),
                     }),
                   },
                 ]
@@ -1217,6 +1406,9 @@ export const layer: Layer.Layer<
                   input.providerTurnOrdinal * 100 + 1,
                 ),
                 failureItemPersisted: false,
+                ...(input.loadStartRetry === undefined
+                  ? {}
+                  : { loadStartRetry: input.loadStartRetry, startRetryOutcome: "interrupted" }),
                 refreshAfterTurn,
                 writeIfRunCurrent: {
                   activeAttemptId: input.attemptId,
@@ -1374,7 +1566,11 @@ export const layer: Layer.Layer<
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
-                failureItemPersisted: settledTerminal.status === "failed",
+                failureItemPersisted:
+                  settledTerminal.status === "failed" && settledTerminal.startFailed !== true,
+                ...(input.loadStartRetry === undefined
+                  ? {}
+                  : { loadStartRetry: input.loadStartRetry }),
                 refreshAfterTurn,
               });
             },
@@ -2259,6 +2455,9 @@ export const layer: Layer.Layer<
                         ...(droppedPrompt ? { promptDropped: true as const } : {}),
                       },
                       failureItemPersisted: false,
+                      ...(input.loadStartRetry === undefined
+                        ? {}
+                        : { loadStartRetry: input.loadStartRetry }),
                       refreshAfterTurn,
                     });
                   yield* writeFailedRun(abandonedProviderTurn).pipe(
@@ -2444,14 +2643,24 @@ export const layer: Layer.Layer<
                             expectedStatus: "running",
                           },
                           openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
-                            latestItemOrdinal + 1,
-                          ),
+                          terminal: {
+                            ...makeFailedTerminalEvent(
+                              makeProviderFailure({
+                                cause: Cause.squash(cause),
+                                class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                              }),
+                              latestItemOrdinal + 1,
+                            ),
+                            // The adapter could not start the turn because its process ended
+                            // before reading it, which a later start may get past.
+                            ...(isProviderStartFailure(cause)
+                              ? { startFailed: true as const }
+                              : {}),
+                          },
                           failureItemPersisted: false,
+                          ...(input.loadStartRetry === undefined
+                            ? {}
+                            : { loadStartRetry: input.loadStartRetry }),
                           refreshAfterTurn,
                         }),
                       ),

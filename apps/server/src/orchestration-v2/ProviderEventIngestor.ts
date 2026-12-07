@@ -829,7 +829,8 @@ export const layer: Layer.Layer<
                 )),
                 ...(yield* endRootProviderTurn(input, input.event)),
               ];
-              if (input.event.status !== "failed") {
+              // Run execution owns the failure row for a provider that never started.
+              if (input.event.status !== "failed" || input.event.startFailed === true) {
                 return ended;
               }
               const occurredAt = yield* DateTime.now;
