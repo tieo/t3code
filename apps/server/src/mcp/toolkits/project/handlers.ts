@@ -827,6 +827,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     Effect.gen(function* () {
       const importer = yield* AgentSessionImporter.AgentSessionImporter;
       const includeOlder = input.includeOlder === true ? { includeOlder: true } : {};
+      const top = input.top === undefined ? {} : { top: input.top };
       if (input.projectId === undefined) {
         if (input.workspaceRoot === undefined || input.dryRun !== true) {
           return yield* new OrchestratorMcpFailure({
@@ -835,7 +836,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           });
         }
         return yield* importer
-          .countFolderSessions({ workspaceRoot: input.workspaceRoot, ...includeOlder })
+          .countFolderSessions({ workspaceRoot: input.workspaceRoot, ...includeOlder, ...top })
           .pipe(
             Effect.mapError(
               (error) =>
@@ -847,6 +848,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         .importRecentAgentThreads({
           projectId: input.projectId,
           ...includeOlder,
+          ...top,
+          ...(input.folders === undefined ? {} : { folders: input.folders }),
           ...(input.dryRun === true ? { dryRun: true } : {}),
         })
         .pipe(
