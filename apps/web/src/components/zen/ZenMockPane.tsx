@@ -363,7 +363,7 @@ export function ZenMockPane({
           {pins.length > 0 ? (
             <span
               aria-hidden
-              className="absolute -top-1 -right-1 min-w-4 rounded-full bg-warning-surface px-1 text-center text-xs leading-4 font-medium text-warning-foreground tabular-nums ring-1 ring-warning/40"
+              className="absolute top-0 end-0 min-w-4 rounded-full bg-warning-surface px-1 text-center text-xs leading-4 font-medium text-warning-foreground tabular-nums ring-1 ring-warning/40"
             >
               {pins.length}
             </span>
