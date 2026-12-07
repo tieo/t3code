@@ -14162,6 +14162,8 @@
     ["count", "plural", { "one": [["count"], " läuft"], "other": [["count"], " laufen"] }]
   ],
   "b86919fb8519c5a5": "The service behind this view is not answering.",
+  "9f9747252f83ad90": "Weitergeleitet",
+  "f02186ac429d0a25": ["Über ", ["environment"]],
   "ed38905fcb789a13": [
     "Deine Sitzung auf ",
     ["targetName"],

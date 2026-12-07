@@ -17109,7 +17109,6 @@
   "f72516a40690ca9b": "Verknüpfungen werden geladen…",
   "d3f32dede5097df3": "Verknüpfungen konnten nicht geladen werden",
   "f35cf967407cad8c": "Verknüpfte Umgebungen sind aus",
-  "106b99257587dee9": "Verknüpfungen von hier nicht lesbar",
   "eea985e0ba09609c": [
     [
       "count",
@@ -17257,7 +17256,6 @@
     ["label"],
     " aus zu verknüpfen, schalte dort in den Labs-Einstellungen „Verknüpfte Umgebungen“ ein."
   ],
-  "c1bca9ffd214ed5b": ["Diese App darf die Verknüpfungen von ", ["label"], " nicht lesen."],
   "33eebd6e0005965c": [
     "Verknüpfungen von ",
     ["label"],
@@ -23366,6 +23364,24 @@
   "cc457355cf6b28e8": "Andere Geräte",
   "6009cf0928c3a321": ["Push beenden an ", ["label"]],
   "7888632a130a083d": ["Letzter Push ", { "i": 1, "v": "rt" }],
+  "9f9747252f83ad90": "Weitergeleitet",
+  "f02186ac429d0a25": ["Über ", ["environment"]],
+  "d00ca0d727c9190c": ["Verknüpfungen nicht über ", ["via"], " geteilt"],
+  "45138e01497975fb": "Verknüpfungen nicht mit dieser App geteilt",
+  "dc37334bb12421a4": "Verknüpfungen unbekannt",
+  "57f3f4d4732ebc15": [
+    "Diese App wurde ohne Zugriff auf die Verknüpfungen von ",
+    ["label"],
+    " gekoppelt und kann daher nicht zeigen, mit welchen Rechnern es verknüpft ist."
+  ],
+  "361dec82b9d7488a": [
+    ["label"],
+    " hat ",
+    ["via"],
+    " Zugriff ohne seine Verknüpfungen gegeben. Daher kann diese App, die es über ",
+    ["via"],
+    " erreicht, nicht zeigen, mit welchen Rechnern es verknüpft ist."
+  ],
   "ade31d8f3cd4a6ba": [
     [
       "term",
