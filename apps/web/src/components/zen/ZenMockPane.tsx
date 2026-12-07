@@ -165,42 +165,33 @@ export function ZenMockPane({
   const onPage = (pin: ZenPin) =>
     pin.page === page.attachmentId && pin.state === (currentState?.id ?? null);
   const pagePins = pins.filter(onPage);
-  const pinLabels = { remove: gt`Remove pin` };
+  // The page only says where the reader clicked; the note is typed and removed in Zen itself.
   const onPin = (event: HtmlRenderMockPinEvent) => {
-    if (event.action === "add") {
-      const id = randomUUID();
-      const next = addZenPin(
-        pins,
-        {
-          id,
-          page: page.attachmentId,
-          pageTitle: page.title,
-          state: currentState?.id ?? null,
-          stateTitle: currentState ? `${currentState.id} ${currentState.title}` : null,
-          x: event.x,
-          y: event.y,
-          label: event.label,
-        },
-        {
-          pinMode: useZenStore.getState().pinMode,
-          userActive: navigator.userActivation?.isActive !== false,
-        },
-      );
-      if (next === null) return;
-      setZenPins(itemKey, next);
-      setZenFocusPin(id);
-      return;
-    }
-    const target = pagePins[event.index];
-    if (target)
-      setZenPins(
-        itemKey,
-        pins.filter((pin) => pin !== target),
-      );
+    const id = randomUUID();
+    const next = addZenPin(
+      pins,
+      {
+        id,
+        page: page.attachmentId,
+        pageTitle: page.title,
+        state: currentState?.id ?? null,
+        stateTitle: currentState ? `${currentState.id} ${currentState.title}` : null,
+        x: event.x,
+        y: event.y,
+        label: event.label,
+      },
+      {
+        pinMode: useZenStore.getState().pinMode,
+        userActive: navigator.userActivation?.isActive !== false,
+      },
+    );
+    if (next === null) return;
+    setZenPins(itemKey, next);
+    setZenFocusPin(id);
   };
   const syncPins = () => {
     post(htmlRenderMockPinModeMessage(pinMode));
-    post(htmlRenderMockPinsMessage(pagePins, pinLabels));
+    post(htmlRenderMockPinsMessage(pagePins));
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors pin mode and this page's pins into the sandboxed page, which draws them
   useEffect(syncPins, [syncPins]);
