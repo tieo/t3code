@@ -55,6 +55,7 @@ function optionState(
   optionValue: string,
   draft: PendingUserInputDraftAnswer | undefined,
   sending: boolean,
+  queued: boolean,
   answer: PendingUserInputAnswer | null | undefined,
 ): ZenOptionState {
   if (answer !== undefined) {
@@ -63,6 +64,7 @@ function optionState(
   }
   const picked = isPendingUserInputOptionSelected(question, draft, optionValue);
   if (sending) return picked ? "sending" : "idle";
+  if (queued) return picked ? "queued" : "idle";
   return picked ? "picked" : "idle";
 }
 
@@ -83,6 +85,7 @@ export function ZenQuestions({
   onSend,
   onPart,
   side = false,
+  queued = false,
 }: {
   questions: ReadonlyArray<ThreadUserInputQuestion>;
   drafts: Record<string, PendingUserInputDraftAnswer>;
@@ -98,6 +101,8 @@ export function ZenQuestions({
   onPart?: ((part: number) => void) | undefined;
   /** Shown in the narrow column beside a page. */
   side?: boolean;
+  /** The answer waits on this device until the machine is back. */
+  queued?: boolean;
 }) {
   const gt = useGT();
   const several = questions.length > 1;
@@ -153,6 +158,7 @@ export function ZenQuestions({
                           value,
                           draft,
                           sending,
+                          queued,
                           answers === undefined ? undefined : (answers[question.id] ?? null),
                         )}
                         disabled={locked}
