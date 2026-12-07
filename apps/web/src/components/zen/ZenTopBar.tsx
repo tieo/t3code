@@ -15,7 +15,7 @@ export interface ZenSegment {
 }
 
 /** The whole queue as one line: a mark per item, the one in view bright. */
-export function ZenQueueLine({
+function ZenQueueLine({
   segments,
   currentKey,
   onSelect,
