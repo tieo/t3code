@@ -37,6 +37,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -69,6 +70,7 @@ const makeTestLayer = (
   wrapProjectionStore?: (
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape,
+  settings?: Parameters<typeof ServerSettings.layerTest>[0],
 ) =>
   Layer.mergeAll(
     layerDatabase,
@@ -81,6 +83,7 @@ const makeTestLayer = (
         databaseLayer: layerDatabase,
         runEffectWorker: false,
         ...(wrapProjectionStore ? { wrapProjectionStore } : {}),
+        ...(settings ? { settings } : {}),
       },
     ),
   );
@@ -650,6 +653,23 @@ it.effect("mark unread leaves a future snooze untouched", () =>
       lastVisitedAt: DateTime.subtract(completedAt, { milliseconds: 1 }),
     });
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a snooze made with early wake off drops that flag when it ends", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const { threadId } = yield* completeAndSnoozeThread("snooze-wake-flag", 60);
+    assert.isFalse((yield* projections.getThread(threadId)).snoozeWakesOnRequest);
+
+    yield* orchestrator.dispatch({
+      type: "thread.unsnooze",
+      commandId: CommandId.make("unsnooze-wake-flag"),
+      threadId,
+      reason: "user",
+    });
+    assert.isUndefined((yield* projections.getThread(threadId)).snoozeWakesOnRequest);
+  }).pipe(Effect.provide(makeTestLayer(undefined, { snoozeWakeOnRequest: false }))),
 );
 
 it.effect(
