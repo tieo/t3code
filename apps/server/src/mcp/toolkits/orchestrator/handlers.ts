@@ -1,7 +1,13 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadSendInput,
+  type OrchestratorMcpThreadSendResult,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
+import * as OpenItems from "../../../openItems/OpenItems.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -19,6 +25,58 @@ const groupsHidden = Effect.map(
   (scope) => scope.threadGroups !== true,
 );
 const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thread }: T) => thread;
+
+const openItemFailure = (
+  error: OpenItems.OpenItemNotFoundError | OpenItems.OpenItemsStorageError,
+) =>
+  new OrchestratorMcpFailure({
+    code: error._tag === "OpenItemNotFoundError" ? "open_item_not_found" : "orchestration_error",
+    message: error.message,
+  });
+
+/** The thread a call names, or the calling thread when it names none. */
+const threadOrCaller = Effect.fnUntraced(function* (threadId: ThreadId | undefined, field: string) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const resolved = threadId ?? scope.thread?.threadId;
+  if (resolved === undefined) {
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `Pass \`${field}\`: this call comes from no thread.`,
+    });
+  }
+  return resolved;
+});
+
+const isLinkedSender = (scope: McpInvocationContext.McpInvocationScope) =>
+  scope.client?.senderThread !== undefined;
+
+/** Records a send's open items after it was accepted; a failure says the message still went. */
+const recordSend = Effect.fnUntraced(function* (
+  senderThreadId: ThreadId,
+  input: { readonly threadId: ThreadId; readonly message: string },
+  sent: OrchestratorMcpThreadSendResult,
+  openItem: OrchestratorMcpThreadSendInput["openItem"],
+) {
+  const openItems = yield* OpenItems.OpenItems;
+  const recorded = yield* openItems
+    .recordSend({
+      senderThreadId,
+      targetThreadId: input.threadId,
+      messageId: sent.messageId,
+      message: input.message,
+      ...(openItem === undefined ? {} : { openItem }),
+    })
+    .pipe(
+      Effect.mapError(
+        (error) =>
+          new OrchestratorMcpFailure({
+            code: "orchestration_error",
+            message: `The message was sent as ${sent.messageId}, but its open items were not recorded: ${error.message} Do not send it again.${openItem === undefined ? "" : " Track it with `open_item_create`."}`,
+          }),
+      ),
+    );
+  return recorded.openItemId === undefined ? sent : { ...sent, openItemId: recorded.openItemId };
+});
 
 const handlers = {
   orchestrator_capabilities: McpToolAccess.reads((input) =>
@@ -148,6 +206,46 @@ const handlers = {
       return yield* service.deleteScheduledTask(scope, input);
     }),
   ),
+  // Open items belong to no thread, and a linked environment's agent may track what it asked here.
+  open_item_create: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const askerThreadId = yield* threadOrCaller(input.askerThreadId, "askerThreadId");
+        const openItems = yield* OpenItems.OpenItems;
+        return yield* openItems
+          .create({ ...input, askerThreadId })
+          .pipe(Effect.mapError(openItemFailure));
+      }),
+    { linkedCallers: "allowed" },
+  ),
+  open_item_progress: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const byThreadId = yield* threadOrCaller(input.byThreadId, "byThreadId");
+        const openItems = yield* OpenItems.OpenItems;
+        return yield* openItems
+          .progress({ ...input, byThreadId })
+          .pipe(Effect.mapError(openItemFailure));
+      }),
+    { linkedCallers: "allowed" },
+  ),
+  open_item_close: McpToolAccess.writes(
+    (input) =>
+      Effect.gen(function* () {
+        const openItems = yield* OpenItems.OpenItems;
+        return yield* openItems.close(input).pipe(Effect.mapError(openItemFailure));
+      }),
+    { linkedCallers: "allowed" },
+  ),
+  open_item_list: McpToolAccess.reads(({ state, threadId, limit }) =>
+    Effect.gen(function* () {
+      const openItems = yield* OpenItems.OpenItems;
+      const items = yield* openItems
+        .list({ state: state ?? "open", threadId, limit })
+        .pipe(Effect.mapError(openItemFailure));
+      return { items };
+    }),
+  ),
   request_secret: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -200,11 +298,21 @@ const handlers = {
   t3_thread_send: McpToolAccess.afterForwarding(
     McpToolAccess.writesThreads(
       (input) => [input.threadId],
-      (input) =>
+      ({ openItem, ...input }) =>
         Effect.gen(function* () {
           const scope = yield* McpInvocationContext.McpInvocationContext;
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          return yield* service.sendToThread(scope, input);
+          const sender = scope.thread?.threadId;
+          // A linked environment's agent asks from its own environment, which records the item.
+          if (openItem !== undefined && sender === undefined && !isLinkedSender(scope)) {
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "`openItem` needs a calling thread to ask it. Use `open_item_create`.",
+            });
+          }
+          const sent = yield* service.sendToThread(scope, input);
+          if (sender === undefined) return sent;
+          return yield* recordSend(sender, input, sent, openItem);
         }),
     ),
     // There the thread's parent is here, so only this side can make a follow-up a task.
@@ -212,7 +320,11 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const remote = yield* RemoteDelegation.RemoteDelegation;
-        return yield* remote.followUp(scope, environmentId, input, sent);
+        const followed = yield* remote.followUp(scope, environmentId, input, sent);
+        const sender = scope.thread?.threadId;
+        // The other environment's threads never ask here, so only a new item is recorded.
+        if (sender === undefined || input.openItem === undefined) return followed;
+        return yield* recordSend(sender, input, followed, input.openItem);
       }),
   ),
   t3_thread_wait: McpToolAccess.reads((input) =>
