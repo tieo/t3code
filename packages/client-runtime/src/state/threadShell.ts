@@ -18,9 +18,9 @@ import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2Pe
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import {
+  delegatedTaskRollUp,
   EMPTY_SUBAGENT_REQUESTS,
   pendingSubagentRequestsByThread,
-  rolledUpRequest,
   sideChatRequest,
   subagentRequest,
   type RolledUpRequest,
@@ -493,10 +493,7 @@ export function createEnvironmentThreadShellAtoms(input: {
       const next = new Map(flags);
       for (const [environmentId, tasks] of tasksByDelegator) {
         const delegated = tasks.flatMap(({ runsIn, thread, parentThreadId }) => {
-          const request = stronger(
-            requestsOf(runsIn).get(thread.id),
-            rolledUpRequest(thread, subagentRequest(thread)),
-          );
+          const request = delegatedTaskRollUp(thread, requestsOf(runsIn).get(thread.id));
           return request === null ? [] : [{ parentThreadId, request }];
         });
         if (delegated.length === 0) continue;

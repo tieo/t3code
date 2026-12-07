@@ -80,6 +80,18 @@ export const rolledUpRequest = (
     ? "user_only_input"
     : request;
 
+/**
+ * What a task delegated from another environment waits on the user for, its own request and what
+ * its subagents, side chats and tasks ask (`nested`, from pendingSubagentRequestsByThread), as the
+ * thread that delegated it counts it.
+ */
+export function delegatedTaskRollUp(
+  thread: AskingThread,
+  nested: RolledUpRequest | undefined,
+): RolledUpRequest | null {
+  return stronger(nested, rolledUpRequest(thread, subagentRequest(thread)));
+}
+
 /** A side chat asks its user directly, so questions roll up to the parent as well as approvals. */
 export function sideChatRequest(thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null {
   if (thread.lineage.sideChat !== true) return null;
