@@ -12769,5 +12769,7 @@
   "5a6ecd53c23f1ef1": [["address"], " · 已直接配对"],
   "d26940b4c84bc412": "无法直接配对",
   "cf60d69dc03bf548": "配对期间，此线路已更改或移除。",
-  "b86919fb8519c5a5": "The service behind this view is not answering."
+  "b86919fb8519c5a5": "The service behind this view is not answering.",
+  "9f9747252f83ad90": "转发",
+  "f02186ac429d0a25": ["通过 ", ["environment"]]
 }

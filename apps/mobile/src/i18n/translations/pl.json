@@ -15016,5 +15016,7 @@
   "5a6ecd53c23f1ef1": [["address"], " · sparowano bezpośrednio"],
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
-  "b86919fb8519c5a5": "The service behind this view is not answering."
+  "b86919fb8519c5a5": "The service behind this view is not answering.",
+  "9f9747252f83ad90": "Przekierowana",
+  "f02186ac429d0a25": ["Przez ", ["environment"]]
 }

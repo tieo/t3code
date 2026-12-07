@@ -19,6 +19,7 @@ import {
   insertRoute,
   entryWithRoutes,
   mergeLearnedRoutes,
+  routeForwarder,
   routeKeepsItsHost,
   routesAfterRemoving,
   sendsTokenInClear,
@@ -94,6 +95,41 @@ describe("connection routes", () => {
     expect(
       connectionRouteLabelText(direct("ts", "http://desk.tail1234.ts.net:3773/"), resolve),
     ).toBe("Tailscale");
+  });
+
+  it("names a forwarded route after the environment forwarding it, never its address", () => {
+    // A browser on the hub's own page through a tunnel: the hub, a laptop, and desktop forwarded.
+    const entry = (route: ConnectionRoute): ConnectionCatalogEntry => ({
+      target: route.target,
+      profile: route.profile,
+      enabled: true,
+    });
+    const saved = [
+      { label: "staging", entry: entry(direct("hub", "http://localhost:3773/")) },
+      {
+        label: "work-laptop WSL",
+        entry: { ...entry(direct("lw", "http://localhost:3774/")), alternateRoutes: [PUBLIC] },
+      },
+    ];
+    const forwarded = direct("desktop", "http://localhost:3773/peers/desktop/");
+    expect(routeForwarder(forwarded, saved)).toEqual({ via: "staging" });
+    expect(connectionRouteLabelText(forwarded, mFallback, "staging")).toBe("Through staging");
+    expect(routeForwarder(direct("desktop", "https://desk.example.com/peers/desktop/"), saved)).toEqual({
+      via: "work-laptop WSL",
+    });
+    // A forward from an origin no saved environment sits at, or from another forward's path.
+    const unknown = direct("desktop", "http://localhost:9999/peers/desktop/");
+    expect(routeForwarder(unknown, saved)).toEqual({ via: null });
+    expect(
+      routeForwarder(forwarded, [
+        { label: "other", entry: entry(direct("o", "http://localhost:3773/peers/other/")) },
+      ]),
+    ).toEqual({ via: null });
+    expect(connectionRouteLabelText(unknown)).toBe("Forwarded");
+    // A route straight to its machine keeps the name of its kind.
+    expect(routeForwarder(direct("hub", "http://localhost:3773/"), saved)).toBeNull();
+    expect(routeForwarder(RELAY, saved)).toBeNull();
+    expect(connectionRouteLabelText(LAN, mFallback, "staging")).toBe("LAN");
   });
 
   it("places a new route after faster kinds and ahead of T3 Connect", () => {

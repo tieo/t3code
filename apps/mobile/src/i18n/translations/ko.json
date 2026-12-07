@@ -13077,5 +13077,7 @@
   "5a6ecd53c23f1ef1": [["address"], " · 직접 페어링됨"],
   "d26940b4c84bc412": "직접 페어링하지 못했습니다",
   "cf60d69dc03bf548": "페어링 중에 이 경로가 변경되거나 삭제되었습니다.",
-  "b86919fb8519c5a5": "The service behind this view is not answering."
+  "b86919fb8519c5a5": "The service behind this view is not answering.",
+  "9f9747252f83ad90": "전달됨",
+  "f02186ac429d0a25": [["environment"], " 경유"]
 }
