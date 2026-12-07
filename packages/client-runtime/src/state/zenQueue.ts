@@ -1,4 +1,10 @@
-import type { EnvironmentId, OpenItemId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OpenItemId,
+  RuntimeRequestId,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -25,6 +31,8 @@ export interface ZenItem {
   /** Stable across queue changes, so the item in view stays in view while others come and go. */
   readonly key: string;
   readonly kind: ZenItemKind;
+  /** The request the thread's shell shows, for a question or approval when the server names it. */
+  readonly requestId: RuntimeRequestId | null;
   readonly thread: ScopedThreadRef;
   /** When the item started waiting, in epoch milliseconds. */
   readonly since: number;
@@ -119,13 +127,15 @@ export function deriveZenQueue(input: {
     const key = threadKeyOf(thread.environmentId, thread.id);
     byThread.set(key, items.length);
     items.push({
-      // Named by the request or reply itself: answering one approval must not hide the next one
-      // of the same thread, nor Done on a reply hide the thread's later replies.
+      // A reply is named by its run, so Done on it never hides the thread's later replies. A
+      // thread that asks keeps one key whatever it asks next; marks name the request answered.
       key:
-        kind === "reply"
-          ? `reply:${key}:${thread.latestRun?.completedAt ?? ""}`
-          : `request:${key}:${thread.source?.pendingRuntimeRequest?.id ?? requestSince(thread)}`,
+        kind === "reply" ? `reply:${key}:${thread.latestRun?.completedAt ?? ""}` : `request:${key}`,
       kind,
+      requestId:
+        kind === "question" || kind === "approval"
+          ? (thread.source?.pendingRuntimeRequest?.id ?? null)
+          : null,
       thread: { environmentId: thread.environmentId, threadId: thread.id },
       since:
         kind === "reply"
@@ -155,6 +165,7 @@ export function deriveZenQueue(input: {
     items.push({
       key: `open:${openItem.environmentId}:${openItem.itemId}`,
       kind: "openItem",
+      requestId: null,
       thread: { environmentId: openItem.environmentId, threadId: ownerId },
       since: toSortableTimestamp(openItem.createdAt) ?? 0,
       repliedWithoutAnswer: false,
