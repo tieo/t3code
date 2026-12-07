@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- A loopback fake of Cursor's backend drives the real SDK.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -2623,7 +2624,7 @@ describe("CursorAdapterV2", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-ancestor-rules-" });
+      const home = yield* scopedSdkHome("cursor-ancestor-rules-");
       const workspace = path.join(home, "repo");
       const rules = path.join(home, ".cursor", "rules");
       yield* fileSystem.makeDirectory(workspace);
@@ -2679,9 +2680,8 @@ describe("CursorAdapterV2", () => {
 
   it.live("opens a model added to the account after its workspace already ran an agent", () =>
     Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-new-model-" });
+      const home = yield* scopedSdkHome("cursor-new-model-");
       const backend = yield* fakeCursorBackend;
       yield* scopedProcessEnv({
         HOME: home,
@@ -3711,6 +3711,17 @@ const runCursorTaskTurn = Effect.fnUntraced(function* (
   assert.isDefined(childThreadId);
   return { events, childThreadId };
 });
+
+// A HOME the real SDK runs in. Its `cursorsandbox` preflight can outlive the agent, detached, and
+// still write its walk cache there, so removing the directory retries.
+const scopedSdkHome = (prefix: string) =>
+  Effect.acquireRelease(
+    Effect.flatMap(FileSystem.FileSystem, (fileSystem) => fileSystem.makeTempDirectory({ prefix })),
+    (home) =>
+      Effect.promise(() =>
+        NodeFSP.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+      ),
+  );
 
 const scopedProcessEnv = (values: Record<string, string>) =>
   Effect.acquireRelease(
