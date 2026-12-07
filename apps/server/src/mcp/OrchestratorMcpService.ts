@@ -1089,6 +1089,9 @@ function listItemFromShell(
     latestRunId: shell.latestRunId,
     providerInstanceId: shell.modelSelection.instanceId,
     model: shell.modelSelection.model,
+    ...(shell.pendingModelSelection == null
+      ? {}
+      : { pendingModelSelection: shell.pendingModelSelection }),
     runtimeMode: shell.runtimeMode,
     interactionMode: shell.interactionMode,
     linkedPullRequest: shell.linkedPullRequest ?? null,
@@ -1141,6 +1144,9 @@ function threadDetail(
     activeRunId: detailActiveRunId(shell, projection),
     providerInstanceId: projection.thread.modelSelection.instanceId,
     model: projection.thread.modelSelection.model,
+    ...(projection.thread.pendingModelSelection == null
+      ? {}
+      : { pendingModelSelection: projection.thread.pendingModelSelection }),
     runtimeMode: projection.thread.runtimeMode,
     interactionMode: projection.thread.interactionMode,
     linkedPullRequest: projection.thread.linkedPullRequest ?? null,
