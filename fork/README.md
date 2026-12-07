@@ -38,16 +38,27 @@ built-in Actions token is not, so the sync runs on a host and not in Actions.
 
 ## What a build must pass before it is published
 
-`fork-release.yml` on a GitHub-hosted runner:
+`fork-release.yml` on GitHub-hosted runners, as two gates that run side by side:
 
-1. `vp run check:changed <base tag>`: format, lint, typecheck of affected packages
-   and the tests beside the files our commits change.
-2. Build of the server and web client, the single executable, and the CLI archive
-   with upstream's own scripts.
-3. `scripts/smoke-cli-archive.ts` on the archive.
-4. Only then the release.
+1. Check and build:
+   - `vp run check:changed <base tag>`: format, lint, typecheck of affected packages
+     and the tests beside the files our commits change.
+   - Build of the server and web client, the single executable, and the CLI archive
+     with upstream's own scripts.
+   - `scripts/smoke-cli-archive.ts` on the archive.
+2. The full server test suite in 8 shards, which also covers the tests of code that
+   depends on what we changed.
 
-A failed check, build or smoke test publishes nothing; hosts keep the last release.
+Only when both pass does the publish job release the archive, after verifying its
+checksum. A failed check, build, smoke test or shard publishes nothing; hosts keep
+the last release.
+
+Running the workflow by hand on a branch, or with `dry_run`, runs every gate and
+publishes nothing:
+
+```
+gh workflow run fork-release.yml --repo tieo/t3code --ref <branch> -f dry_run=true
+```
 
 Upstream's own workflows are disabled on the fork: they need Blacksmith runners
 and upstream secrets.
