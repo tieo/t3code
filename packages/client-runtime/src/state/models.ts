@@ -21,6 +21,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+import type { PendingSubagentRequest } from "@t3tools/shared/subagentRequests";
 
 import { formatSubagentDisplayTitle } from "./subagentDisplay.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -328,7 +329,7 @@ export function scopeProject(
   return { ...project, environmentId };
 }
 
-export type PendingSubagentRequest = "approval" | "user_input";
+export type { PendingSubagentRequest };
 
 export function presentThreadShell(
   environmentId: EnvironmentId,

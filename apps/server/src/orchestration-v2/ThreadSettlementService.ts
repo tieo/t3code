@@ -201,7 +201,11 @@ export function isAutoSettlementCandidate(
   return !threadHasQueuedTurnStart(thread, nowMs);
 }
 
-/** Match client effectiveSnoozed so agents and sidebar agree. */
+/**
+ * The client's effectiveSnoozed rule, so agents and the sidebar agree. `childAsks`: a subagent or
+ * side chat under the thread asks (pendingSubagentRequestsByThread). The snooze stays stored, so
+ * the thread hides again once the request is answered.
+ */
 export function isSnoozed(
   thread: Pick<
     ProjectionStore.ProjectionSettlementCandidate,
@@ -212,14 +216,12 @@ export function isSnoozed(
     | "pendingGuestMessageCount"
   >,
   nowMs: number,
+  childAsks: boolean,
 ): boolean {
   const snoozedUntilMs = toMillis(thread.snoozedUntil);
   if (snoozedUntilMs === null || snoozedUntilMs <= nowMs) return false;
-  // Same as the client: only a question or an approval wakes a snooze early, and only one made
-  // with early wake on. A waiting guest message counts as an approval; failures never wake it.
-  // The snooze stays stored, so the thread hides again once the request is answered.
   if (thread.snoozeWakesOnRequest === false) return true;
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
+  if (childAsks || (thread.pendingGuestMessageCount ?? 0) > 0) return false;
   const snoozedAtMs = toMillis(thread.snoozedAt);
   return !(
     thread.pendingRuntimeRequest !== null &&
@@ -265,7 +267,8 @@ export function resolveAutoSettlementAt(input: {
     return DateTime.makeUnsafe(activityAtMs);
   }
   // Snooze defers inactivity settlement only; a finished pull request still settles the thread.
-  if (isSnoozed(thread, input.nowMs)) return null;
+  // A subagent's request never ends that deferral: the parent must not settle while it waits.
+  if (isSnoozed(thread, input.nowMs, false)) return null;
   const hasPullRequest =
     hasOpenLink ||
     pullRequest !== null ||
@@ -389,7 +392,7 @@ export const make = Effect.gen(function* () {
     const settleThread = Effect.fnUntraced(
       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
         if (isDelegatedAppThread(thread)) {
-          if (isSnoozed(thread, nowMs)) return null;
+          if (isSnoozed(thread, nowMs, false)) return null;
           if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
           // The store returns a subagent once its parent is done, or once its own run ended and
           // the parent holds its result. A task delegated from a linked environment has no parent

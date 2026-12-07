@@ -24,6 +24,10 @@
       "types": "./src/pullRequestAnchor.ts",
       "import": "./src/pullRequestAnchor.ts"
     },
+    "./subagentRequests": {
+      "types": "./src/subagentRequests.ts",
+      "import": "./src/subagentRequests.ts"
+    },
     "./changedFileKind": {
       "types": "./src/changedFileKind.ts",
       "import": "./src/changedFileKind.ts"
