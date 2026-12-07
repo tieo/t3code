@@ -88,6 +88,13 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import {
+  asStartRetryItem,
+  makeStartRetryItem,
+  START_RETRY_MAX_ATTEMPTS,
+  startFailureReportEffect,
+  startRetryItemId,
+} from "./StartRetry.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import {
   isRestartNoteContinuation,
@@ -367,7 +374,7 @@ const RESUME_PROMPT = "Continue where you left off.";
 const START_GAVE_UP_MESSAGE =
   "T3 Code could not start this turn. Send the message again; if it keeps failing, check the server logs.";
 
-const startFailureMessage = (error: Error): string => {
+export const startFailureMessage = (error: Error): string => {
   const nestedCause = "cause" in error ? error.cause : undefined;
   return (
     knownProviderFailureMessage(error) ??
@@ -392,6 +399,17 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly rootNodeId: NodeId;
     readonly message?: string;
   }) => Effect.Effect<void, ProviderTurnStartError | ProviderTurnStartRunStateMissingError>;
+  /**
+   * Shows on a starting run that its start failed before reaching the provider and runs again,
+   * or answers "exhausted" once the run has spent its start retries.
+   */
+  readonly recordStartRetry: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly attemptId: RunAttemptId;
+    readonly rootNodeId: NodeId;
+    readonly cause: Error;
+  }) => Effect.Effect<{ readonly attempt: number } | "exhausted", ProviderTurnStartError>;
 }
 
 export class ProviderTurnStartServiceV2 extends Context.Service<
@@ -494,6 +512,10 @@ export const layer: Layer.Layer<
           ),
         shouldStartProviderTurn: () => isCurrentAttemptInStatus("running"),
         shouldFinalizeRun: () => isCurrentAttemptIn(["starting", "running"]),
+        loadStartRetry: () =>
+          projectionStore
+            .getTurnItem({ threadId: input.threadId, itemId: startRetryItemId(input.runId) })
+            .pipe(Effect.map(asStartRetryItem)),
         hasUnpairedRunInterruptRequest: () =>
           projectionStore
             .hasUnpairedRunInterruptRequest(
@@ -621,26 +643,42 @@ export const layer: Layer.Layer<
         const { run, rootNode, attempt, turnItems, now, status } = input;
         const runId = run.id;
         const started = input.startedAt === undefined ? {} : { startedAt: input.startedAt };
-        const item: OrchestrationV2TurnItem = {
-          id: idAllocator.derive.runSignalTurnItem({ runId, signal: input.signal }),
-          threadId: run.threadId,
-          runId,
-          nodeId: rootNode.id,
-          providerThreadId: input.itemProviderThreadId,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal:
-            Math.max(
-              0,
-              ...turnItems.filter((item) => item.runId === runId).map((item) => item.ordinal),
-            ) + 1,
-          status,
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          ...input.item,
-        };
+        // A start that was retried ends on its retry row, so the run shows one line for it.
+        const startRetry =
+          status === "failed" && input.item.type === "error"
+            ? asStartRetryItem(turnItems.find((item) => item.id === startRetryItemId(runId)))
+            : undefined;
+        const item: OrchestrationV2TurnItem =
+          startRetry !== undefined && input.item.type === "error"
+            ? {
+                ...startRetry,
+                status: "failed",
+                title: input.item.title,
+                failure: input.item.failure,
+                retry: { ...startRetry.retry, retryDelayMs: null },
+                completedAt: now,
+                updatedAt: now,
+              }
+            : {
+                id: idAllocator.derive.runSignalTurnItem({ runId, signal: input.signal }),
+                threadId: run.threadId,
+                runId,
+                nodeId: rootNode.id,
+                providerThreadId: input.itemProviderThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal:
+                  Math.max(
+                    0,
+                    ...turnItems.filter((item) => item.runId === runId).map((item) => item.ordinal),
+                  ) + 1,
+                status,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                ...input.item,
+              };
         const eventPayloads = [
           { type: "turn-item.updated", payload: item },
           { type: "run.updated", payload: { ...run, status, ...started, completedAt: now } },
@@ -680,6 +718,10 @@ export const layer: Layer.Layer<
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
           events,
+          // The message never reached the provider; a steering restart's earlier turns did.
+          ...(status === "failed" && attempt.reason !== "steering_restart"
+            ? { effects: [startFailureReportEffect({ threadId: run.threadId, runId })] }
+            : {}),
         });
         // A steering restart that cannot start still ends a run whose earlier turns counted.
         if (written.committed) {
@@ -3004,6 +3046,7 @@ export const layer: Layer.Layer<
         readLatestProviderTurnOrdinal: runControls.readLatestProviderTurnOrdinal,
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
         shouldFinalizeRun: runControls.shouldFinalizeRun,
+        loadStartRetry: runControls.loadStartRetry,
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,
         loadRunInterruptReason: runControls.loadRunInterruptReason,
         hasWorkspaceMoved: runControls.hasWorkspaceMoved,
@@ -3158,6 +3201,70 @@ export const layer: Layer.Layer<
                 : new ProviderTurnStartError({ runId, cause }),
             ),
           ),
+      ),
+      recordStartRetry: Effect.fn("ProviderTurnStartService.recordStartRetry")(
+        function* ({ threadId, runId, attemptId, rootNodeId, cause }) {
+          const projection = yield* projectionStore.getTurnStartContext(threadId, runId);
+          const run = projection.runs.find((candidate) => candidate.id === runId);
+          const attempt = projection.attempts.find((candidate) => candidate.id === attemptId);
+          if (
+            run === undefined ||
+            attempt === undefined ||
+            run.status !== "starting" ||
+            run.activeAttemptId !== attemptId ||
+            run.rootNodeId !== rootNodeId
+          ) {
+            // Nothing starts this run again, so the outbox retry finds it settled.
+            return { attempt: 1 };
+          }
+          const previous = asStartRetryItem(
+            projection.turnItems.find((item) => item.id === startRetryItemId(runId)),
+          );
+          const attemptNumber = (previous?.retry.attempt ?? 0) + 1;
+          if (attemptNumber > START_RETRY_MAX_ATTEMPTS) return "exhausted" as const;
+          const now = yield* DateTime.now;
+          const item = makeStartRetryItem({
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            providerThreadId: run.providerThreadId,
+            providerTurnId: null,
+            ordinal:
+              previous?.ordinal ??
+              Math.max(
+                0,
+                ...projection.turnItems
+                  .filter((candidate) => candidate.runId === runId)
+                  .map((candidate) => candidate.ordinal),
+              ) + 1,
+            failure: makeProviderFailure({ cause, message: startFailureMessage(cause) }),
+            attempt: attemptNumber,
+            status: "running",
+            startedAt: previous?.startedAt ?? now,
+            now,
+          });
+          yield* eventSink.writeIfRunCurrent({
+            threadId,
+            runId,
+            activeAttemptId: attemptId,
+            expectedStatus: "starting",
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "turn-item.updated",
+                threadId,
+                runId,
+                nodeId: rootNodeId,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: now,
+                payload: item,
+              },
+            ],
+          });
+          return { attempt: attemptNumber };
+        },
+        (effect, { runId }) =>
+          effect.pipe(Effect.mapError((cause) => new ProviderTurnStartError({ runId, cause }))),
       ),
     });
   }),
