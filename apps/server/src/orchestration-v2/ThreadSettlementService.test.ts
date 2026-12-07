@@ -1935,6 +1935,32 @@ describe("isSnoozed", () => {
       ),
     ).toBe(false);
   });
+  it("keeps a snooze made with early wake off through requests, not failures", () => {
+    const parked = { ...snoozed, snoozeWakesOnRequest: false };
+    const request = {
+      id: RuntimeRequestId.make("question"),
+      kind: "user_input" as const,
+      createdAt: at(-DAY_MS),
+    };
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({ ...parked, pendingRuntimeRequest: request }),
+        NOW_MS,
+      ),
+    ).toBe(true);
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({ ...parked, pendingRuntimeRequest: { ...request, kind: "command" } }),
+        NOW_MS,
+      ),
+    ).toBe(true);
+    expect(
+      ThreadSettlementService.isSnoozed(
+        shell({ ...parked, status: "failed", latestRunCompletedAt: at(-DAY_MS) }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+  });
   it("keeps a run completed after snoozing parked until the timer or a merge", () => {
     const thread = shell({
       ...snoozed,
