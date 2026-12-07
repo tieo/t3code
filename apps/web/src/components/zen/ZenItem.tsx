@@ -378,6 +378,31 @@ function useLeaveAfterAnswer(mark: string, onAnswered: () => void) {
   };
 }
 
+/** Offline, the item's pinned notes wait as a message to its thread, sent with its answer. */
+function queuePinnedNotes(
+  itemKey: string,
+  threadRef: ScopedThreadRef,
+  thread: EnvironmentThreadShell | null,
+) {
+  const text = zenPinsMessage(useZenStore.getState().pins[itemKey] ?? []);
+  if (text === null || thread === null) return;
+  const messageId = newMessageId();
+  queueZenOutbox({
+    id: `message:${messageId}`,
+    commandId: CommandId.make(randomUUID()),
+    kind: "message",
+    environmentId: threadRef.environmentId,
+    threadId: threadRef.threadId,
+    itemKey,
+    queuedAt: new Date().toISOString(),
+    messageId,
+    text,
+    runtimeMode: thread.runtimeMode,
+    interactionMode: thread.interactionMode,
+  });
+  setZenPins(itemKey, []);
+}
+
 /**
  * Text given offline for this item, waiting on this device; each can be taken back until a window
  * starts sending it, since a send already on its way may still land.
@@ -433,7 +458,7 @@ function ZenWaitingToSend({ itemKey }: { itemKey: string }) {
 
 /**
  * Sends an item's pinned notes to its thread, then forgets them. Resolves false when they are
- * still to be sent.
+ * still to be sent; the pins stay and a toast offers to send them again.
  */
 function useSendPinnedNotes(
   itemKey: string,
@@ -441,25 +466,45 @@ function useSendPinnedNotes(
   thread: EnvironmentThreadShell | null,
 ) {
   const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
-  return async () => {
+  const send = async (): Promise<boolean> => {
     const text = zenPinsMessage(useZenStore.getState().pins[itemKey] ?? []);
     if (text === null) return true;
-    if (thread === null) return false;
-    const result = await startTurn({
-      environmentId: threadRef.environmentId,
-      input: {
-        threadId: threadRef.threadId,
-        message: { messageId: newMessageId(), role: "user", text, attachments: [] },
-        runtimeMode: thread.runtimeMode,
-        interactionMode: thread.interactionMode,
-        dispatchMode: "auto",
-        createdAt: new Date().toISOString(),
-      },
-    });
-    if (reportFailure(m(msg("Failed to send the pinned notes")), result, threadRef)) return false;
-    setZenPins(itemKey, []);
-    return true;
+    const result =
+      thread === null
+        ? null
+        : await startTurn({
+            environmentId: threadRef.environmentId,
+            input: {
+              threadId: threadRef.threadId,
+              message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+              runtimeMode: thread.runtimeMode,
+              interactionMode: thread.interactionMode,
+              dispatchMode: "auto",
+              createdAt: new Date().toISOString(),
+            },
+          });
+    if (result !== null && result._tag !== "Failure") {
+      setZenPins(itemKey, []);
+      return true;
+    }
+    // Interrupted means the item closed; its pins stay listed for its next send.
+    if (result !== null && isAtomCommandInterrupted(result)) return false;
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: m(msg("Failed to send the pinned notes")),
+        description:
+          result === null
+            ? m(msg("The thread is not loaded yet."))
+            : (thrownErrorMessage(squashAtomCommandFailure(result), m) ??
+              m(msg("An error occurred."))),
+        actionProps: { children: m(msg("Send again")), onClick: () => void send() },
+        data: { threadRef },
+      }),
+    );
+    return false;
   };
+  return send;
 }
 
 /** The notes pinned on this item's pages, typed here; they go out with what is sent next. */
@@ -633,6 +678,7 @@ function ZenQuestionItem({
         ...(typed.length > 0 ? { text: typed } : {}),
         queuedAt: new Date().toISOString(),
       });
+      queuePinnedNotes(itemKey, threadRef, thread);
       return;
     }
     if (answers === null || sending) return;
