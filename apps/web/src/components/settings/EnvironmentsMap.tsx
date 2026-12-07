@@ -97,6 +97,7 @@ import {
   fleetSearch,
   fleetLayoutWidth,
   fleetShapeKey,
+  fleetTextWidth,
   fleetStackPartial,
   fleetStacks,
   fleetTwoWayLinks,
@@ -124,6 +125,7 @@ import {
   layoutFleetGraph,
   linkNeedsAttention,
   linkTroubleRank,
+  withFleetStackText,
   withFleetText,
   worseLinkHealth,
   zoomFleetView,
@@ -384,6 +386,17 @@ function useFleetGraph() {
   );
   const graph = withFleetText(built, {
     status: (node) => {
+      if (node.kind === "target") {
+        // The card shows one of these as the focus moves, so it is sized for the longest.
+        const incoming = built.edges.filter(isLinkEdge).filter((edge) => edge.to === node.id);
+        const shown = incoming.map((edge) => targetLinkText(edge, gt, m));
+        const options = incoming.length > 1 ? [linksInText(incoming.length, gt), ...shown] : shown;
+        return options.reduce(
+          (longest, option) =>
+            fleetTextWidth(option, 11) > fleetTextWidth(longest, 11) ? option : longest,
+          "",
+        );
+      }
       if (node.kind === "connect") {
         return `${gt`Not added`} · ${connectAvailabilityText(node.availability, gt)}`;
       }
@@ -449,9 +462,10 @@ export function EnvironmentsMap(
     "renderSavedEnvironment" | "renderConnectMachine" | "onAddEnvironment"
   > & { readonly footerId?: string },
 ) {
+  const gt = useGT();
   const { graph, environments, connectProblem } = useFleetGraph();
   const [expanded, setExpanded] = useState(NO_STACKS);
-  const stacks = fleetStacks(graph, expanded);
+  const stacks = withFleetStackText(fleetStacks(graph, expanded), (stack) => stackText(stack, gt));
   const key = fleetShapeKey(graph, stacks);
   const [picked, setPicked] = useState<FleetFocus | null>(null);
   // Machines ticked for a batch link: apart from `picked`, which is what the details show.
@@ -1390,6 +1404,51 @@ function actionText(action: FleetLinkAction | null, target: string, gt: GT): str
     : gt`Link to ${{ target }} with a pairing code`;
 }
 
+function linksInText(count: number, gt: GT): string {
+  return gt({
+    context: "how many machines hold a link to this machine; pairs with '# links out'",
+  })`${plural(
+    { count },
+    {
+      one: part`${n} link in`,
+      other: part`${n} links in`,
+    },
+  )}`;
+}
+
+/** What a machine known only through a link says of one link into it. */
+function targetLinkText(edge: FleetLinkEdge, gt: GT, m: Messages): string {
+  const access = edge.accessLabel ?? m(accessConfig[edge.link.access].label);
+  return edge.health.kind === "reachable" && edge.health.expiresInDays === null
+    ? access
+    : `${access} · ${healthLabel(edge.health, gt)}`;
+}
+
+/** A stack card's name, the line under it, and its "more" card, which the layout sizes it by. */
+function stackText(stack: FleetStack, gt: GT): NonNullable<FleetStack["text"]> {
+  const range =
+    stack.firstLabel === stack.lastLabel
+      ? stack.firstLabel
+      : `${stack.firstLabel} … ${stack.lastLabel}`;
+  const group = stack.group === null ? null : foldGroupLabel(stack.group, gt);
+  return {
+    title: group ?? range,
+    subtitle:
+      group !== null
+        ? range
+        : gt`${plural(
+            { machines: stack.memberIds.length },
+            {
+              one: part`${n} machine`,
+              other: part`${n} machines`,
+            },
+          )}`,
+    more: gt({
+      context: "a card standing for the machines of a group that are not drawn",
+    })`and ${{ count: stack.memberIds.length - stack.shownIds.length }} more`,
+  };
+}
+
 function foldGroupLabel(group: FleetFoldGroup, gt: GT): string {
   switch (group) {
     case "offline":
@@ -1885,20 +1944,9 @@ const FleetScene = memo(function FleetScene({
         if (geometry === undefined) return null;
         const { face, tray, more } = geometry;
         const count = stack.memberIds.length;
-        const range =
-          stack.firstLabel === stack.lastLabel
-            ? stack.firstLabel
-            : `${stack.firstLabel} … ${stack.lastLabel}`;
-        const rangeLabel =
-          stack.firstLabel === stack.lastLabel ? (
-            <span dir={textDirection(stack.firstLabel)}>{stack.firstLabel}</span>
-          ) : (
-            <>
-              <span dir={textDirection(stack.firstLabel)}>{stack.firstLabel}</span> …{" "}
-              <span dir={textDirection(stack.lastLabel)}>{stack.lastLabel}</span>
-            </>
-          );
-        const group = stack.group === null ? null : foldGroupLabel(stack.group, gt);
+        const text = stack.text ?? stackText(stack, gt);
+        const range = stack.group === null ? text.title : text.subtitle;
+        const group = stack.group === null ? null : text.title;
         const [only] = stack.sources;
         const summary =
           group !== null
@@ -1959,10 +2007,13 @@ const FleetScene = memo(function FleetScene({
                 holdsSelection(stack) && "ring-2 ring-primary ring-inset forced-colors:outline-2",
               )}
             >
-              <span className="flex min-h-0 min-w-0 flex-1 flex-col justify-center px-2.5 pr-8">
+              <span className="flex min-h-0 min-w-0 flex-1 flex-col justify-center px-2.5 pr-8 [overflow-wrap:anywhere]">
                 <span className="flex items-center gap-1.5">
-                  <span className="truncate text-xs leading-4 font-semibold text-foreground">
-                    {group ?? rangeLabel}
+                  <span
+                    className="min-w-0 text-xs leading-4 font-semibold text-foreground"
+                    dir={textDirection(text.title)}
+                  >
+                    {text.title}
                   </span>
                   {group === null ? null : (
                     <span className="shrink-0 rounded-full bg-muted px-1.5 text-2xs leading-4 text-muted-foreground tabular-nums forced-colors:border">
@@ -1971,23 +2022,18 @@ const FleetScene = memo(function FleetScene({
                   )}
                 </span>
                 {group !== null ? (
-                  <span className="block truncate text-2xs leading-4 text-muted-foreground">
-                    {rangeLabel}
+                  <span
+                    className="block text-2xs leading-4 text-muted-foreground"
+                    dir={textDirection(text.subtitle)}
+                  >
+                    {text.subtitle}
                   </span>
                 ) : (
                   <span className="flex items-center gap-1.5 text-2xs leading-4 text-muted-foreground">
                     {only !== undefined && stack.sources.length === 1 ? (
                       <AccessMeter access={only.access} className="text-foreground/70" />
                     ) : null}
-                    <span className="whitespace-nowrap tabular-nums">
-                      {gt`${plural(
-                        { machines: count },
-                        {
-                          one: part`${n} machine`,
-                          other: part`${n} machines`,
-                        },
-                      )}`}
-                    </span>
+                    <span className="min-w-0 tabular-nums">{text.subtitle}</span>
                   </span>
                 )}
               </span>
@@ -2049,17 +2095,13 @@ const FleetScene = memo(function FleetScene({
                 tabIndex={fleetMoreNodeId(stack.id) === tabStop ? 0 : -1}
                 style={{ left: more.x, top: more.y, width: more.width, height: more.height }}
                 className={cn(
-                  "absolute flex cursor-pointer items-center rounded-md border border-dashed border-foreground/30 px-2 text-2xs leading-none text-muted-foreground outline-none hover:border-foreground/55 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                  "absolute flex cursor-pointer items-center rounded-md border border-dashed border-foreground/30 px-2 text-2xs leading-3.5 text-muted-foreground outline-none [overflow-wrap:anywhere] hover:border-foreground/55 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
                   APPEAR,
                 )}
                 onClick={() => onSelect({ kind: "stack", id: stack.id })}
                 onFocus={() => setRoving(fleetMoreNodeId(stack.id))}
               >
-                <span className="truncate">
-                  {gt({
-                    context: "a card standing for the machines of a group that are not drawn",
-                  })`and ${{ count: hidden }} more`}
-                </span>
+                <span className="min-w-0">{text.more}</span>
               </button>
             )}
           </div>
@@ -2081,7 +2123,7 @@ const FleetScene = memo(function FleetScene({
               )}
             >
               <ClientIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-              <span className="truncate text-xs font-semibold" dir={textDirection(node.label)}>
+              <span className="text-xs font-semibold whitespace-nowrap" dir={textDirection(node.label)}>
                 {node.label}
               </span>
             </button>
@@ -2095,7 +2137,7 @@ const FleetScene = memo(function FleetScene({
           const shown =
             incoming.length === 1 ? incoming[0] : focused.length === 1 ? focused[0] : undefined;
           const first = shown ?? incoming.toSorted(byTrouble)[0];
-          const compact = rect.height < 32;
+          const compact = layout.chips.has(node.id);
           return (
             <button
               key={node.id}
@@ -2121,11 +2163,11 @@ const FleetScene = memo(function FleetScene({
               <span className="flex w-3 shrink-0 justify-center">
                 {first ? <HealthGlyph health={first.health} /> : null}
               </span>
-              <span className="min-w-0 flex-1">
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 <span
                   className={cn(
-                    "block truncate",
-                    compact ? "text-2xs leading-none" : "text-xs leading-4 font-medium",
+                    "block",
+                    compact ? "text-2xs leading-3.5" : "text-xs leading-4 font-medium",
                   )}
                   dir={textDirection(node.label)}
                 >
@@ -2134,26 +2176,15 @@ const FleetScene = memo(function FleetScene({
                 {compact || !first ? null : (
                   <span
                     className={cn(
-                      "block truncate text-2xs leading-4",
+                      "block text-2xs leading-4",
                       first.health.kind === "reachable" && first.health.expiresInDays === null
                         ? "text-muted-foreground"
                         : healthTone(first.health),
                     )}
                   >
                     {shown === undefined
-                      ? gt({
-                          context:
-                            "how many machines hold a link to this machine; pairs with '# links out'",
-                        })`${plural(
-                          { count: incoming.length },
-                          {
-                            one: part`${n} link in`,
-                            other: part`${n} links in`,
-                          },
-                        )}`
-                      : first.health.kind === "reachable" && first.health.expiresInDays === null
-                        ? m(accessConfig[first.link.access].label)
-                        : `${m(accessConfig[first.link.access].label)} · ${healthLabel(first.health, gt)}`}
+                      ? linksInText(incoming.length, gt)
+                      : targetLinkText(first, gt, m)}
                   </span>
                 )}
               </span>
@@ -2163,7 +2194,7 @@ const FleetScene = memo(function FleetScene({
             </button>
           );
         }
-        if (rect.height < 32) {
+        if (layout.chips.has(node.id)) {
           // Inside an open group of environments: its name and state; the details have the rest.
           const state =
             node.kind === "connect"
@@ -2188,7 +2219,7 @@ const FleetScene = memo(function FleetScene({
                     : "bg-muted-foreground/40",
                 )}
               />
-              <span className="truncate text-2xs leading-none" dir={textDirection(node.label)}>
+              <span className="min-w-0 text-2xs leading-3.5 [overflow-wrap:anywhere]">
                 {node.label}
               </span>
             </button>
