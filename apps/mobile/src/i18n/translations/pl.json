@@ -15227,6 +15227,8 @@
     ]
   ],
   "b86919fb8519c5a5": "The service behind this view is not answering.",
+  "9f9747252f83ad90": "Przekierowana",
+  "f02186ac429d0a25": ["Przez ", ["environment"]],
   "ed38905fcb789a13": ["Twoja sesja na ", ["targetName"], " nie może tworzyć kodów parowania."],
   "1ea17acfdb86b419": "Użyj zamiast tego kodu parowania",
   "0f383e3376d7de0b": ["Sprawdzanie dostępu na ", ["target"], "…"],
