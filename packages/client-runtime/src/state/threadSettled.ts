@@ -90,10 +90,9 @@ function pendingQuestionAt(shell: ThreadSnoozeShell): string | null {
 }
 
 /**
- * Only a question or an approval ends a snooze early, and only when the snooze was made with
- * early wake on; a guest message waiting for the owner counts as an approval. Failures and
- * completed runs never do: the thread stays hidden until its timer or the user's own message.
- * Matches the server's isSnoozed.
+ * Only a question or approval ends a snooze early, and only one made with early wake on; a waiting
+ * guest message or a subagent or side chat asking counts too. Failures never do. Matches the
+ * server's isSnoozed.
  */
 function threadRaisedHandWhileSnoozed(shell: ThreadSnoozeShell): boolean {
   if (shell.snoozeWakesOnRequest === false) return false;
