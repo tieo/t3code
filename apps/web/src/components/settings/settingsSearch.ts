@@ -529,6 +529,14 @@ const SETTINGS_SEARCH_ITEMS = [
     scope: "environment-defaults",
   },
   {
+    id: "snooze-wake-on-request",
+    title: msg("Wake early for a question or approval"),
+    to: "/settings/threads",
+    searchTerms: [msg("snooze wake early question approval request zen")],
+    environmentOnly: true,
+    scope: "environment-defaults",
+  },
+  {
     id: "snooze-limited-threads",
     title: msg("Snooze until limits reset"),
     to: "/settings/threads",

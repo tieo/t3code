@@ -5583,6 +5583,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
+    // The setting in force when the user snoozes decides whether a request wakes this snooze.
+    const snoozeWakesOnRequest =
+      command.type === "thread.snooze"
+        ? (yield* serverSettings.getSettings.pipe(Effect.orDie)).snoozeWakeOnRequest
+        : true;
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -5638,11 +5643,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.snooze": {
           // Re-snoozing acknowledges the latest wake even at the same time; commandId deduplicates retries.
+          const { snoozeWakesOnRequest: _previous, ...rest } = thread;
           return {
-            ...thread,
+            ...rest,
             snoozedUntil,
             limitRecovery: thread.limitRecovery ? { ...thread.limitRecovery, snooze: false } : null,
             snoozedAt: now,
+            ...(snoozeWakesOnRequest ? {} : { snoozeWakesOnRequest: false }),
             updatedAt: now,
           };
         }
