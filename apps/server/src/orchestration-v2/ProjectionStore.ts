@@ -234,7 +234,10 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "updatedAt"
   | "limitRecovery"
   | "snoozedUntil"
->;
+> & {
+  /** The thread's seat is no longer the one its failed run used: the user picked another. */
+  readonly seatChanged?: boolean;
+};
 
 /** What a seat move reads beside the readings: where the run failed and where else the thread is limited. */
 export interface ProjectionSeatMoveContext {
@@ -6030,9 +6033,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly completed_at: string | null;
           readonly failure_payload_json: string;
           readonly last_error: string | null;
+          readonly seat_changed: number;
         }>`
           SELECT t.payload_json, r.run_id, r.completed_at,
             item.payload_json AS failure_payload_json,
+            (
+              json_extract(r.payload_json, '$.providerInstanceId') IS NOT NULL
+              AND json_extract(t.payload_json, '$.modelSelection.instanceId')
+                IS NOT json_extract(r.payload_json, '$.providerInstanceId')
+            ) AS seat_changed,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
               -- Keep bindings outermost: one provider instance can hold every session.
@@ -6117,7 +6126,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               )
               OR (
-                ${booleanInt(options.move ?? false)}
+                (
+                  ${booleanInt(options.move ?? false)}
+                  -- A seat the user picked takes the thread whatever the settings.
+                  OR (
+                    json_extract(r.payload_json, '$.providerInstanceId') IS NOT NULL
+                    AND json_extract(t.payload_json, '$.modelSelection.instanceId')
+                      IS NOT json_extract(r.payload_json, '$.providerInstanceId')
+                  )
+                )
                 AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
@@ -6160,6 +6177,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             pendingRuntimeRequest: null,
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
+            seatChanged: row.seat_changed === 1,
           });
         }
         return candidates;
