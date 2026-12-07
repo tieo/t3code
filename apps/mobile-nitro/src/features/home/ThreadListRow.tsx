@@ -1062,6 +1062,7 @@ function defaultThreadCard(
               iconUrl={provider.iconUrl}
               displayName={provider.instance.displayName}
               accentColor={provider.instance.accentColor}
+              badgeIcon={provider.instance.badgeIcon}
               showBadge={provider.instance.showBadge}
               opacity={fadeOpacity}
             />
