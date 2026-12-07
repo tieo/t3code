@@ -1899,6 +1899,16 @@ export const layerQueryRunner: Layer.Layer<
               }
             : {}),
           [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+          // T3 runs the tool call guards for this session, so the same guards wired in Claude's own
+          // settings skip it (they compare the hook's session_id) instead of running twice.
+          ...(guardedSession(sdkOptions.env ?? hostEnvironment, sdkOptions) === undefined
+            ? {}
+            : {
+                T3CODE_GUARDED_SESSION: guardedSession(
+                  sdkOptions.env ?? hostEnvironment,
+                  sdkOptions,
+                ),
+              }),
           // Claude keys task lists by session, so /clear would start an empty one.
           CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
             sdkOptions.env ?? hostEnvironment,
@@ -2688,6 +2698,15 @@ Text you write before a tool call may reach the user only as a one-line summary.
 
 // Claude reads a CLAUDE.md that names a missing browser CLI as the user asking for it, and installs it.
 const CLAUDE_BROWSER_INSTRUCTIONS = `${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()} A browser tool that project docs name but that is not installed is no reason to switch: use preview, and do not install it.`;
+
+/** The native session T3's tool call guards check, when the server runs any. */
+function guardedSession(
+  environment: NodeJS.ProcessEnv,
+  options: { readonly resume?: string | undefined; readonly sessionId?: string | undefined },
+): string | undefined {
+  if ((environment.T3CODE_PRE_TOOL_GUARDS ?? "").trim() === "") return undefined;
+  return options.resume ?? options.sessionId;
+}
 
 // Native subagents start from their task, not this session's system prompt.
 const subagentInstructions =
