@@ -528,8 +528,10 @@ function ZenPinnedNotes({ itemKey }: { itemKey: string }) {
             {index + 1}
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            {/* All of the page's text goes with the note, so all of it shows here first. */}
-            <p className="m-0 text-xs text-muted-foreground wrap-anywhere">{zenPinPlace(pin)}</p>
+            {/* The page's own text, exactly as the agent reads it with the note. */}
+            <p className="m-0 text-xs text-muted-foreground wrap-anywhere">
+              {Object.values(zenPinPlace(pin)).filter(Boolean).join(" · ")}
+            </p>
             {/* A note field inside a list row, not a standalone form field, so it is a raw textarea. */}
             <textarea
               ref={(node) => {
