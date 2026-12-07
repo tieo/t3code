@@ -2187,10 +2187,12 @@ export function threadShellFromProjection(
   const pendingRequest =
     projection.runtimeRequests
       .filter((request) => request.status === "pending")
+      // Same order as the SQL shell's pending request, its id last, so both name one request.
       .toSorted(
         (left, right) =>
           Number(left.kind === "user_input") - Number(right.kind === "user_input") ||
-          DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
+          DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt) ||
+          (right.id < left.id ? -1 : right.id > left.id ? 1 : 0),
       )[0] ?? null;
   const pendingRequestItem =
     pendingRequest === null
@@ -10813,6 +10815,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   request.created_at DESC, request.runtime_request_id DESC
                 LIMIT 1
               ) AS pending_request_payload_json,
+              -- The card of the request pending_request_payload_json names, never another one.
               (
                 SELECT CASE item.type
                   WHEN 'user_input_request'
@@ -10822,15 +10825,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     json_extract(item.payload_json, '$.reason')
                   )
                 END
-                FROM orchestration_v2_projection_runtime_requests request
-                JOIN orchestration_v2_projection_turn_items item
-                  ON item.thread_id = request.thread_id
+                FROM orchestration_v2_projection_turn_items item
+                WHERE item.thread_id = t.thread_id
                   AND item.type IN ('user_input_request', 'approval_request')
-                  AND json_extract(item.payload_json, '$.requestId') = request.runtime_request_id
-                WHERE request.thread_id = t.thread_id
-                  AND request.status = 'pending'
-                ORDER BY (request.kind = 'user_input') ASC,
-                  request.created_at DESC, request.runtime_request_id DESC
+                  AND json_extract(item.payload_json, '$.requestId') = (
+                    SELECT request.runtime_request_id
+                    FROM orchestration_v2_projection_runtime_requests request
+                    WHERE request.thread_id = t.thread_id
+                      AND request.status = 'pending'
+                    ORDER BY (request.kind = 'user_input') ASC,
+                      request.created_at DESC, request.runtime_request_id DESC
+                    LIMIT 1
+                  )
                 LIMIT 1
               ) AS pending_request_prompt,
               (
