@@ -22,28 +22,19 @@ import { clearZenUndo, pruneZenHandled, setZenCurrent, useZenStore } from "./zen
 
 const UNDO_SHOWN_MS = 6_000;
 
-function firstLine(text: string | undefined) {
-  return text
-    ?.split("\n")
-    .map((line) => line.replaceAll("**", "").replaceAll("`", "").trim())
-    .find((line) => line.length > 0);
-}
-
 function itemLabel(queue: ZenQueueState, item: ZenQueueItem) {
   const thread = queue.threads.get(zenThreadKey(item.thread));
   const project = thread ? queue.projects.get(`${thread.environmentId}:${thread.projectId}`) : null;
   const title = item.kind === "openItem" ? (item.openItems[0]?.text ?? "") : (thread?.title ?? "");
-  // What the item asks or says, from the thread data already here; the title when there is none.
-  const said =
-    item.kind === "openItem"
-      ? undefined
-      : item.kind === "reply"
-        ? firstLine(thread?.source.latestVisibleMessage?.text)
-        : firstLine(thread?.source.pendingRuntimeRequest?.prompt);
+  // The server sends one line of what a pending request asks; the list drops its markdown marks.
+  const asked =
+    item.kind === "question" || item.kind === "approval"
+      ? thread?.source.pendingRuntimeRequest?.prompt?.replaceAll("**", "").replaceAll("`", "")
+      : undefined;
   return {
     project: project ?? null,
     title,
-    said: said ?? title,
+    said: asked || title,
     groupKey: project ? project.id : item.thread.environmentId,
   };
 }
