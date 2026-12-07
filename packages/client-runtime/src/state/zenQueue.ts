@@ -43,6 +43,7 @@ export type ZenQueueThread = Pick<
   | "deletedAt"
   | "settledOverride"
   | "snoozedUntil"
+  | "snoozeWakesOnRequest"
   | "snoozedAt"
   | "hasPendingApprovals"
   | "hasPendingUserInput"
