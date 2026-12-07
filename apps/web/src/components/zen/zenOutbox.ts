@@ -1,5 +1,6 @@
 import type { PendingUserInputAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type {
+  CommandId,
   EnvironmentId,
   MessageId,
   ProviderInteractionMode,
@@ -14,6 +15,8 @@ import { resolveStorage } from "~/lib/storage";
 
 interface ZenOutboxBase {
   readonly id: string;
+  /** Sent with every try, so a retry or a second window replays the first delivery. */
+  readonly commandId: CommandId;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly itemKey: string;
