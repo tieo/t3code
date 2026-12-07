@@ -244,6 +244,7 @@ interface AntigravityProviderOptions {
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
   readonly canInstall?: boolean;
   readonly auth?: { readonly type: string; readonly label: string };
+  readonly readAccountEmail?: Effect.Effect<string | undefined>;
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
@@ -274,6 +275,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
 ) {
   const usesCredentials =
     options.auth?.type === "gemini-api-key" || options.auth?.type === "agent-platform";
+  const readAccountEmail =
+    (options.auth?.type ?? "oauth-personal") === "oauth-personal" && options.readAccountEmail
+      ? options.readAccountEmail.pipe(Effect.map((email) => email?.trim() || undefined))
+      : Effect.undefined;
+  const withAuthEmail = (
+    auth: ServerProviderDraft["auth"],
+    email: string | undefined,
+  ): ServerProviderDraft["auth"] => {
+    const { email: _previousEmail, ...rest } = auth;
+    return auth.status !== "unauthenticated" && email ? { ...rest, email } : rest;
+  };
   const signInMessage = usesCredentials
     ? `Connect with ${options.auth.label} to use Antigravity and load models.`
     : SIGN_IN_MESSAGE;
@@ -447,6 +459,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               : `Antigravity did not respond to its local health check within ${timeoutMs / 1_000} seconds.`;
     const supportsTextGeneration =
       initialized !== undefined ? yield* options.supportsTextGeneration : false;
+    const accountEmail = initialized !== undefined ? yield* readAccountEmail : undefined;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const applyCheck = (state: AntigravityProviderState) => {
       if (state.authRevision !== before.authRevision) return state;
@@ -454,6 +467,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const previousVersion =
         initialized?.invalidatedVersion === draft.version ? null : draft.version;
       const authenticated = draft.auth.status === "authenticated";
+      const auth = initialized === undefined ? draft.auth : withAuthEmail(draft.auth, accountEmail);
       const message =
         errorMessage ??
         (authenticated
@@ -465,6 +479,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ...state,
         draft: {
           ...draft,
+          auth,
           installed: !missingInstallation,
           // Lightweight custom-launcher probes lack versions; preserve the real handshake's version.
           version: version === "unknown" ? previousVersion : version || previousVersion,
@@ -545,6 +560,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     observeThinkingLevels(started.sessionSetupResult.configOptions, authoritative);
     const before = yield* SubscriptionRef.get(metadata);
     const supportsTextGeneration = yield* options.supportsTextGeneration;
+    const accountEmail = yield* readAccountEmail;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const supportedRuntimeModes = antigravityRuntimeModes(started.sessionSetupResult);
     const previousModes = yield* SubscriptionRef.modify(metadata, (state) => {
@@ -569,6 +585,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             status: "authenticated",
             type: options.auth?.type ?? "oauth-personal",
             label: options.auth?.label ?? "Google account",
+            ...(accountEmail ? { email: accountEmail } : {}),
           },
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
@@ -749,10 +766,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     // The new sign-in may be another account. Clear and republish its limits so a failed read
     // cannot fall back to them; the session start then reads the new account's limits.
     onSignedIn: resetUsage.pipe(
-      Effect.andThen(
+      Effect.andThen(readAccountEmail),
+      Effect.flatMap((accountEmail) =>
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
-          return { ...state, draft };
+          return {
+            ...state,
+            draft: {
+              ...draft,
+              auth: withAuthEmail(draft.auth, accountEmail),
+            },
+          };
         }),
       ),
       Effect.andThen(
