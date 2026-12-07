@@ -19,7 +19,7 @@ Zen shows everything that waits on you, one item at a time, from every machine y
 
 Answers go to the agent at once. **Done**, **Keep**, and snoozing can be undone with `mod+z` while the undo bar shows.
 
-**Offline**: when the item's machine is not connected, an answer or a message waits on this device, marked with a clock, and goes out as soon as the machine is back. Pick the waiting option again, or press the cross next to waiting text, to take it back. When the machine refuses it, for example because the question was answered elsewhere, text you typed moves to the thread's message box. Approvals wait for the connection.
+**Offline**: when the item's machine is not connected, an answer or a message waits on this device, marked with a clock, and goes out as soon as the machine is back. Pick the waiting option again, or press the cross next to waiting text, to take it back; once it shows a spinner it is on its way and stays. When the machine refuses it, for example because the question was answered elsewhere, text you typed moves to the thread's message box. Approvals wait for the connection.
 
 ## Move around
 
