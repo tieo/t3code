@@ -223,7 +223,8 @@ export function ZenMockPane({
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1">
         {states.length > 1 ? (
           <div
-            className="flex min-w-0 flex-1 items-center gap-0.5"
+            // On a phone the state takes a row of its own, above the page controls.
+            className={cn("flex min-w-0 flex-1 items-center gap-0.5", phone && "basis-full")}
             role="group"
             aria-label={gt`States`}
           >
@@ -243,7 +244,7 @@ export function ZenMockPane({
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="min-w-0 justify-start"
+                    className={cn("min-w-0 shrink justify-start", phone && "flex-1")}
                     title={gt`Show all ${{ count: states.length }} states of this page`}
                   />
                 }
