@@ -10,6 +10,7 @@ import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { projectThreadAwarenessV2, subagentAwaitsUser } from "./agentAwareness.ts";
+import { delegatedTaskRollUp } from "./subagentRequests.ts";
 
 const NOW = "2026-05-22T12:00:00.000Z";
 
@@ -255,5 +256,40 @@ describe("subagentAwaitsUser", () => {
     expect(subagentAwaitsUser(child(subagent, "command"))).toBe(true);
     // The coordinator answers its subagent's ordinary questions.
     expect(subagentAwaitsUser(child(subagent, "user_input"))).toBe(false);
+  });
+});
+
+describe("delegatedTaskRollUp", () => {
+  const task = (kind: "user_input" | "command" | null, userOnly = false) => ({
+    id: "task" as ThreadId,
+    lineage: { rootThreadId: "task" as ThreadId, parentThreadId: null, relationshipToParent: null },
+    delegatedFrom: {
+      environmentId: "environment:laptop" as EnvironmentId,
+      threadId: "parent" as ThreadId,
+      title: "Parent",
+    },
+    creationSource: "mcp" as const,
+    activityRunStatus: "waiting" as const,
+    status: "waiting" as const,
+    pendingRuntimeRequest:
+      kind === null
+        ? null
+        : {
+            id: RuntimeRequestId.make("request"),
+            kind,
+            createdAt: DateTime.makeUnsafe(NOW),
+            blocking: true,
+            ...(userOnly ? { userOnly } : {}),
+          },
+  });
+
+  it("reports what a delegated task and everything under it waits on the user for", () => {
+    expect(delegatedTaskRollUp(task("command"), undefined)).toBe("approval");
+    expect(delegatedTaskRollUp(task("user_input", true), undefined)).toBe("user_only_input");
+    // Its own approval outranks what its children ask; otherwise the children's request counts.
+    expect(delegatedTaskRollUp(task("command"), "user_only_input")).toBe("approval");
+    expect(delegatedTaskRollUp(task("user_input"), "approval")).toBe("approval");
+    expect(delegatedTaskRollUp(task(null), "user_only_input")).toBe("user_only_input");
+    expect(delegatedTaskRollUp(task(null), undefined)).toBeNull();
   });
 });

@@ -17,8 +17,7 @@ import {
   type ProviderInstanceId,
   ProviderDriverKind,
   type RunId,
-  RuntimeRequestId,
-  ThreadId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import type { RolledUpRequest } from "@t3tools/shared/subagentRequests";
 import * as Cause from "effect/Cause";
@@ -29,7 +28,6 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -82,14 +80,6 @@ type ThreadScope = McpInvocationContext.McpThreadInvocationScope;
 const RemoteCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
-  failure: OrchestratorMcpFailure,
-  failureMode: "return",
-});
-
-// Lists the questions pending there; approvals are the requests it leaves out.
-const RemotePendingQuestionsTool = Tool.make("t3_pending_request", {
-  parameters: Schema.Struct({ action: Schema.Literal("list"), threadId: ThreadId }),
-  success: Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
 });
@@ -150,9 +140,8 @@ export class RemoteDelegation extends Context.Service<
      */
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     /**
-     * What the task's thread there waits on the user for, as the clients' roll-up counts it: an
-     * approval. Its questions go to the coordinator here, and a card only the user can answer is
-     * not visible through a link, so neither counts. An unreachable machine reads as nothing.
+     * What the task's thread there, with its own children, waits on the user for, as that machine
+     * rolls it up. An unreachable machine, or one that predates the roll-up, reads as nothing.
      */
     readonly asksUser: (
       parent: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
@@ -1188,15 +1177,8 @@ const make = Effect.gen(function* () {
         limit: 1,
         runLimit: 1,
       });
-      const pending = read.thread.pendingRequestCount;
-      if (pending === 0) return null;
-      const { requestIds } = yield* forwarding.call(
-        there,
-        RemotePendingQuestionsTool,
-        remote.environmentId,
-        { action: "list", threadId: remote.threadId },
-      );
-      return pending > requestIds.length ? ("approval" as const) : null;
+      // That machine rolls up its own thread and children; one that predates it reports nothing.
+      return read.thread.asksUser ?? null;
     },
     Effect.timeout("3 seconds"),
     Effect.orElseSucceed(() => null),
