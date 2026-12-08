@@ -5,6 +5,7 @@ import type { ReactElement } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import type { ZenUndoAction } from "./zenMachine";
 import {
   Menu,
   MenuCheckboxItem,
@@ -131,9 +132,7 @@ const UNDO_SUMMARY = {
   kept: msg("Pinned and marked read"),
   snoozed: msg("Snoozed"),
   closed: msg("Request closed"),
-};
-
-export type ZenUndoAction = keyof typeof UNDO_SUMMARY;
+} satisfies Record<ZenUndoAction, unknown>;
 
 /** What the last action did, with its way back while one exists. */
 export function ZenUndoBar({
