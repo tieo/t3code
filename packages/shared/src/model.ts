@@ -115,7 +115,7 @@ export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection
  * Whether a composer's draft model pick is what the thread already runs. Web sends
  * `fastMode: false` for models with a fast toggle while mobile omits it, so off counts as unset.
  */
-export function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelSelection): boolean {
+function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelSelection): boolean {
   const withoutFastModeOff = (selection: ModelSelection) => {
     const fastMode = selection.options?.find((option) => option.id === "fastMode");
     return createModelSelection(selection.instanceId, selection.model, [
@@ -124,6 +124,35 @@ export function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelS
     ]);
   };
   return modelSelectionsEqual(withoutFastModeOff(pick), withoutFastModeOff(thread));
+}
+
+/** The thread's model at the time a composer pick was made. */
+export interface ComposerModelPickBasis {
+  readonly pick: ModelSelection;
+  readonly thread: ModelSelection;
+}
+
+export type ComposerModelPickReconciliation =
+  | { readonly _tag: "keep" }
+  | { readonly _tag: "release" }
+  | { readonly _tag: "record"; readonly basis: ComposerModelPickBasis };
+
+/**
+ * What a composer does with its pick when the thread's live model is `thread`. The pick
+ * lapses once the thread runs it, or once something else changes the thread's model after
+ * the pick (a seat move, another client, an agent); a basis recorded for an older pick does
+ * not count, so a pick made after that change is recorded anew and kept.
+ */
+export function reconcileComposerModelPick(
+  pick: ModelSelection,
+  basis: ComposerModelPickBasis | null | undefined,
+  thread: ModelSelection,
+): ComposerModelPickReconciliation {
+  if (draftModelPickMatchesThread(pick, thread)) return { _tag: "release" };
+  if (!basis || !draftModelPickMatchesThread(basis.pick, pick)) {
+    return { _tag: "record", basis: { pick, thread } };
+  }
+  return draftModelPickMatchesThread(basis.thread, thread) ? { _tag: "keep" } : { _tag: "release" };
 }
 
 /** Cursor ACP can default Fast to true; T3 requires a user selection. */
