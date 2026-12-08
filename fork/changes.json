@@ -149,6 +149,17 @@
         "provider-unsupported enterprise host"
       ],
       "upstream": []
+    },
+    {
+      "id": "web-linked-views-all-environments",
+      "summary": "Show and open linked views from any connected environment on web and desktop, not only the primary environment, matching mobile",
+      "terms": [
+        "linkedViews multi-environment web",
+        "SidebarChrome linkedViews",
+        "LinkedViewPage environmentId",
+        "primaryServerSettingsAtom linkedViews"
+      ],
+      "upstream": []
     }
   ]
 }
