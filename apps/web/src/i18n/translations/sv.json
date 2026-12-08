@@ -23183,5 +23183,10 @@
   "17d816f9f12bebda": "Den här enheten kunde inte spara det som väntar på att skickas",
   "309df65050a67025": "Det stannar i det här fönstret och skickas härifrån. Låt fönstret vara öppet.",
   "2c05ecfa22bfcc81": [["host"], " bekräftade inte beslutet inom 60 sekunder."],
-  "411b20b3ebef8867": [["host"], " bekräftade inte svaret inom 60 sekunder."]
+  "411b20b3ebef8867": [["host"], " bekräftade inte svaret inom 60 sekunder."],
+  "fdbef417d4c9a964": "Avbruten",
+  "cc56385c4822c684": "Utgången",
+  "20ca790e0c14ee4d": "Väntar inte längre",
+  "9696ea5ac782776a": "Det som väntar på att skickas kunde inte ändras",
+  "29a12371719f5c37": "Den här enheten kan inte spara ändringar just nu. Försök igen om en stund."
 }

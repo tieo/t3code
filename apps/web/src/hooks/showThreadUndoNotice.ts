@@ -212,9 +212,20 @@ function refreshNotice() {
 
 ThreadUndo.subscribe(refreshNotice);
 
+const undoListeners = new Set<() => void>();
+
+/** Runs `listener` whenever the latest thread action is undone, until the returned stop runs. */
+export function onThreadUndo(listener: () => void): () => void {
+  undoListeners.add(listener);
+  return () => {
+    undoListeners.delete(listener);
+  };
+}
+
 export function undoLatestThreadAction(): boolean {
   const notice = useThreadUndoNotice.getState().notice;
   if (!notice) return false;
+  for (const listener of undoListeners) listener();
   void notice.undo();
   return true;
 }

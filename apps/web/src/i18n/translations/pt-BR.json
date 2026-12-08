@@ -23350,5 +23350,10 @@
   "17d816f9f12bebda": "Este dispositivo não conseguiu guardar o que aguarda envio",
   "309df65050a67025": "Fica nesta janela e é enviado daqui. Mantenha a janela aberta.",
   "2c05ecfa22bfcc81": [["host"], " não confirmou a decisão em 60 segundos."],
-  "411b20b3ebef8867": [["host"], " não confirmou a resposta em 60 segundos."]
+  "411b20b3ebef8867": [["host"], " não confirmou a resposta em 60 segundos."],
+  "fdbef417d4c9a964": "Cancelada",
+  "cc56385c4822c684": "Expirado",
+  "20ca790e0c14ee4d": "Não aguarda mais",
+  "9696ea5ac782776a": "Não foi possível alterar o que aguarda envio",
+  "29a12371719f5c37": "Este dispositivo não consegue guardar alterações agora. Tente novamente em instantes."
 }

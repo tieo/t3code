@@ -43,6 +43,13 @@ import {
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
 
+/** How a runtime request that is no longer pending ended. */
+export type RuntimeRequestOutcome = Exclude<
+  OrchestrationV2ThreadProjection["runtimeRequests"][number]["status"],
+  "pending"
+>;
+const NO_REQUEST_OUTCOMES: ReadonlyMap<string, RuntimeRequestOutcome> = new Map();
+
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
   [],
 );
@@ -604,6 +611,30 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-pending-requests:${key}`));
   });
 
+  // How each request of the thread ended, so a request that leaves is told apart from one answered.
+  const requestOutcomesAtomFamily = Atom.family((key: string) => {
+    let previous: OrchestrationV2ThreadProjection["runtimeRequests"] | null = null;
+    let value: ReadonlyMap<string, RuntimeRequestOutcome> = NO_REQUEST_OUTCOMES;
+    return Atom.make((get) => {
+      const requests =
+        Option.getOrNull(get(threadStateValueAtomFamily(key)).data)?.runtimeRequests ?? null;
+      if (requests === null) {
+        previous = null;
+        value = NO_REQUEST_OUTCOMES;
+        return value;
+      }
+      if (previous === null || !arrayElementsEqual(previous, requests)) {
+        previous = requests;
+        value = new Map(
+          requests.flatMap((request) =>
+            request.status === "pending" ? [] : [[request.id as string, request.status] as const],
+          ),
+        );
+      }
+      return value;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-request-outcomes:${key}`));
+  });
+
   const statusAtomFamily = Atom.family((key: string) =>
     Atom.make((get) => get(threadStateValueAtomFamily(key)).status).pipe(
       Atom.setIdleTTL(0),
@@ -645,6 +676,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     updatedAtAtom: (ref: ScopedThreadRef) => updatedAtAtomFamily(threadKey(ref)),
     lastVisitedAtAtom: (ref: ScopedThreadRef) => lastVisitedAtAtomFamily(threadKey(ref)),
     pendingRequestsAtom: (ref: ScopedThreadRef) => pendingRequestsAtomFamily(threadKey(ref)),
+    requestOutcomesAtom: (ref: ScopedThreadRef) => requestOutcomesAtomFamily(threadKey(ref)),
     queueWorkflowAtom: (ref: ScopedThreadRef) => queueWorkflowAtomFamily(threadKey(ref)),
     queuedCountAtom: (ref: ScopedThreadRef) => queuedCountAtomFamily(threadKey(ref)),
     runStopAtom: (ref: ScopedThreadRef) => runStopAtomFamily(threadKey(ref)),

@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -52,8 +53,8 @@ import { ZenApproval } from "./ZenApproval";
 import { ZenRemindButton, ZenSnoozeButton, ZenSnoozeMenu, type ZenUndoAction } from "./ZenControls";
 import { ZenDock } from "./ZenDock";
 import {
-  ZenAnsweredElsewhere,
   ZenAnswerMark,
+  ZenEnded,
   ZenMeta,
   ZenProgress,
   ZenReadActions,
@@ -66,8 +67,9 @@ import {
   readLatestTurn,
   resolveZenSections,
   sameZenSections,
-  zenDockAnswers,
-  zenDockTarget,
+  zenActiveSection,
+  zenCardEnd,
+  zenDockSection,
   zenPinPlace,
   zenPinsMessage,
   zenRequestMark,
@@ -86,7 +88,7 @@ import {
 import { useZenNow } from "./useZenQueue";
 import {
   clearZenDraft,
-  markZenHandled,
+  endZenAnswer,
   setZenDock,
   setZenDraft,
   setZenDockTarget,
@@ -95,6 +97,7 @@ import {
   setZenPart,
   setZenPins,
   setZenUndo,
+  startZenAnswer,
   useZenStore,
   type ZenPin,
 } from "./zenStore";
@@ -124,6 +127,10 @@ function reportFailure(
   return true;
 }
 
+/** How an answer that did not land ends: one that may have landed still counts as given here. */
+const answerEnd = (result: AtomCommandResult<unknown, unknown>) =>
+  isAtomCommandOutcomeUnknown(result) ? "unknown" : "failed";
+
 /** One message of the agent's, its text read from the thread. */
 function ZenAgentMessage({ threadRef, itemId }: { threadRef: ScopedThreadRef; itemId: string }) {
   const text = useAssistantMessageText(threadRef, itemId);
@@ -137,8 +144,8 @@ export interface ZenItemProps {
   project: EnvironmentProject | null;
   /** The item's machine answers; without it nothing can be sent. */
   online: boolean;
-  /** The item left the queue while shown, without being answered here. */
-  answeredElsewhere: boolean;
+  /** The item left the queue while shown, without an action from here. */
+  ended: boolean;
   phone: boolean;
   mockFull: boolean;
   mockIndex: number;
@@ -160,24 +167,30 @@ export function ZenItem(props: ZenItemProps) {
   const asks = item.kind === "approval" || item.kind === "question";
   // Each pending request is a section; one answered here leaves at once, one answered elsewhere
   // stays, marked, so the sections around it never move.
-  const marks = useZenStore((state) => state.handled);
+  const answers = useZenStore((state) => state.answers);
+  const outcomes = useAtomValue(environmentThreadDetails.requestOutcomesAtom(threadRef));
+  const answerOf = (requestId: string) =>
+    answers[zenRequestMark(threadRef.environmentId, requestId)];
   const [sections, setSections] = useState<ReadonlyArray<ZenSection>>(NO_SECTIONS);
   const nextSections = resolveZenSections({
     pending,
     previous: sections,
-    handled: (requestId) => marks[zenRequestMark(threadRef.environmentId, requestId)] !== undefined,
+    hidden: (requestId) => answerOf(requestId) === "sending",
+    answeredHere: (requestId) => answerOf(requestId) !== undefined,
+    outcome: (requestId) => outcomes.get(requestId),
   });
   if (!sameZenSections(nextSections, sections)) setSections(nextSections);
-  const waitingCount = nextSections.filter((section) => !section.answeredElsewhere).length;
+  const waitingCount = nextSections.filter((section) => section.ended === null).length;
   const loading = asks && pending === null && nextSections.length === 0;
 
-  // The dock answers one section; text and pins belong to that request, never to the thread.
+  // The user is in one section: the dock, number keys and pins act on it, and its text and pins
+  // belong to that request, never to the thread.
   const chosen = useZenStore((state) => state.dockTarget[threadKey]) ?? null;
-  const target = zenDockTarget(nextSections, chosen);
-  const targetSection = nextSections.find((section) => section.requestId === target) ?? null;
+  const active = zenActiveSection(nextSections, chosen);
+  const target = active?.requestId ?? null;
   const dockKey = target === null ? item.key : zenRequestMark(threadRef.environmentId, target);
   const choose = (section: ZenSection) => {
-    if (zenDockAnswers(section)) setZenDockTarget(threadKey, section.requestId);
+    if (section.ended === null) setZenDockTarget(threadKey, section.requestId);
   };
 
   const now = useZenNow();
@@ -217,7 +230,15 @@ export function ZenItem(props: ZenItemProps) {
           <div className="flex flex-col gap-3">{words}</div>
         )
       ) : null}
-      {props.answeredElsewhere ? <ZenAnsweredElsewhere onNext={props.onNext} /> : null}
+      {props.ended ? (
+        <ZenEnded
+          end={zenCardEnd(
+            nextSections,
+            item.requestId === null ? undefined : outcomes.get(item.requestId),
+          )}
+          onNext={props.onNext}
+        />
+      ) : null}
       {loading ? <ZenRequestSkeleton /> : null}
       {parts.map(({ openItem, section }, index) =>
         openItem !== null ? (
@@ -229,6 +250,8 @@ export function ZenItem(props: ZenItemProps) {
           <section
             key={section.requestId}
             data-zen-section=""
+            data-zen-request={section.requestId}
+            data-zen-active={section.requestId === target ? "" : undefined}
             aria-current={waitingCount > 1 && section.requestId === target ? "true" : undefined}
             className={cn(
               "flex flex-col gap-3",
@@ -247,8 +270,8 @@ export function ZenItem(props: ZenItemProps) {
                 threadRef={threadRef}
                 approval={section.approval}
                 othersWaiting={waitingCount > 1}
-                disabled={!props.online || section.answeredElsewhere}
-                decided={section.answeredElsewhere}
+                disabled={!props.online || section.ended !== null}
+                decided={section.ended !== null}
                 onAnswered={props.onNext}
               />
             ) : (
@@ -261,11 +284,11 @@ export function ZenItem(props: ZenItemProps) {
                 phone={phone}
                 online={props.online}
                 othersWaiting={waitingCount > 1}
-                answeredElsewhere={section.answeredElsewhere}
+                ended={section.ended !== null}
                 onAnswered={props.onNext}
               />
             )}
-            {section.answeredElsewhere ? <ZenAnsweredElsewhere /> : null}
+            {section.ended !== null ? <ZenEnded end={section.ended} /> : null}
           </section>
         ) : null,
       )}
@@ -290,11 +313,11 @@ export function ZenItem(props: ZenItemProps) {
       item={item}
       thread={thread}
       dockKey={dockKey}
-      section={targetSection}
+      section={zenDockSection(active)}
       sectionsWaiting={waitingCount > 0}
       othersWaiting={waitingCount > 1}
       online={props.online}
-      disabled={props.answeredElsewhere}
+      disabled={props.ended}
       onSent={props.onNext}
     />
   );
@@ -389,13 +412,14 @@ function ZenRequestSkeleton() {
  */
 function answerRequest(threadRef: ScopedThreadRef, requestId: string, onAnswered: () => void) {
   const mark = zenRequestMark(threadRef.environmentId, requestId);
-  const threadKey = zenThreadKey(threadRef);
   return {
     start: (othersWaiting: boolean) => {
-      markZenHandled(mark, threadKey, true);
+      startZenAnswer(mark, "sending");
       if (!othersWaiting) onAnswered();
     },
-    cancel: () => markZenHandled(mark, threadKey, false),
+    cancel: (result: AtomCommandResult<unknown, unknown>) => endZenAnswer(mark, answerEnd(result)),
+    /** Given offline: it waits on this device, and its request still shows. */
+    queued: () => startZenAnswer(mark, "waiting"),
   };
 }
 
@@ -407,7 +431,8 @@ function queuePinnedNotes(
   thread: EnvironmentThreadShell | null,
   after: string,
 ) {
-  const text = zenPinsMessage(useZenStore.getState().pins[pinKey] ?? []);
+  const pins = useZenStore.getState().pins[pinKey] ?? [];
+  const text = zenPinsMessage(pins);
   if (text === null || thread === null) return;
   const messageId = newMessageId();
   queueZenOutbox({
@@ -423,6 +448,7 @@ function queuePinnedNotes(
     runtimeMode: thread.runtimeMode,
     interactionMode: thread.interactionMode,
     after,
+    pins: { key: pinKey, pins },
   });
   setZenPins(pinKey, []);
 }
@@ -651,7 +677,7 @@ function ZenQuestionItem({
   phone,
   online,
   othersWaiting,
-  answeredElsewhere,
+  ended,
   onAnswered,
 }: {
   thread: EnvironmentThreadShell | null;
@@ -664,7 +690,8 @@ function ZenQuestionItem({
   online: boolean;
   /** The thread waits on another request too, so answering this one keeps the card. */
   othersWaiting: boolean;
-  answeredElsewhere: boolean;
+  /** The request left the list without an answer from here. */
+  ended: boolean;
   onAnswered: () => void;
 }) {
   const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
@@ -712,8 +739,10 @@ function ZenQuestionItem({
           ...(typed.length > 0 ? { text: typed } : {}),
           queuedAt: new Date().toISOString(),
         })
-      )
+      ) {
+        answer.queued();
         queuePinnedNotes(pinKey, itemKey, threadRef, thread, outboxId);
+      }
       return;
     }
     if (answers === null || sending) return;
@@ -724,7 +753,7 @@ function ZenQuestionItem({
       input: { threadId: threadRef.threadId, requestId: userInput.requestId, answers },
     });
     if (reportFailure(m(msg("Failed to submit user input.")), result, threadRef)) {
-      answer.cancel();
+      answer.cancel(result);
       setSending(false);
       return;
     }
@@ -740,9 +769,9 @@ function ZenQuestionItem({
       queued={queued}
       questions={userInput.questions}
       drafts={drafts}
-      answers={answeredElsewhere ? {} : undefined}
+      answers={ended ? {} : undefined}
       sending={sending || queuedFixed}
-      disabled={answeredElsewhere || !canRespond}
+      disabled={ended || !canRespond}
       part={phone && several ? Math.min(part, userInput.questions.length - 1) : null}
       threadRef={threadRef}
       onPart={(next) => setZenPart(userInput.requestId, next)}
@@ -826,7 +855,7 @@ function ZenApprovalItem({
           input: { threadId: threadRef.threadId, requestId: approval.requestId, decision },
         });
         if (reportFailure(m(msg("Failed to submit approval decision.")), result, threadRef)) {
-          answer.cancel();
+          answer.cancel(result);
           setResponding(null);
           return;
         }
@@ -1055,7 +1084,9 @@ function ZenItemDock({
     if (!online) {
       const answerId = queueDockText(value, sendMode, null);
       if (answerId === false) return;
-      if (notes !== null && inline === null) queueDockText(notes, "reply", answerId);
+      if (answerId !== null && mark !== null) startZenAnswer(mark, "waiting");
+      if (notes !== null && inline === null)
+        queueDockText(notes, "reply", answerId, useZenStore.getState().pins[dockKey]);
       if (notes !== null) setZenPins(dockKey, []);
       setZenDock(dockKey, "");
       if (!staysOpen && sendMode === "reply") {
@@ -1065,9 +1096,10 @@ function ZenItemDock({
       return;
     }
     setPending(true);
-    if (mark !== null) markZenHandled(mark, threadKey, true);
+    if (mark !== null) startZenAnswer(mark, "sending");
     else if (!staysOpen) setZenLeaving(item.key, true);
     let failed = false;
+    let unknown = false;
     if (sendMode === "answer" && freeQuestion && userInput) {
       const draft = setPendingUserInputCustomAnswer(freeQuestion, undefined, value);
       const answers = buildPendingUserInputAnswers(userInput.questions, {
@@ -1075,7 +1107,7 @@ function ZenItemDock({
       });
       if (answers === null) {
         setPending(false);
-        if (mark !== null) markZenHandled(mark, threadKey, false);
+        if (mark !== null) endZenAnswer(mark, "failed");
         return;
       }
       const result = await respondToInput({
@@ -1083,6 +1115,7 @@ function ZenItemDock({
         input: { threadId: threadRef.threadId, requestId: userInput.requestId, answers },
       });
       failed = reportFailure(m(msg("Failed to submit user input.")), result, threadRef);
+      unknown = failed && answerEnd(result) === "unknown";
     } else if (sendMode === "feedback" && approval) {
       const sent = await sendApprovalFeedback(approval, value, (requestId, decision, feedback) =>
         respondToApproval({
@@ -1122,7 +1155,7 @@ function ZenItemDock({
     }
     setPending(false);
     if (failed) {
-      if (mark !== null) markZenHandled(mark, threadKey, false);
+      if (mark !== null) endZenAnswer(mark, unknown ? "unknown" : "failed");
       else setZenLeaving(item.key, false);
       return;
     }
@@ -1140,6 +1173,7 @@ function ZenItemDock({
     value: string,
     sendMode: typeof mode,
     after: string | null,
+    pins?: ReadonlyArray<ZenPin>,
   ): string | null | false => {
     const queuedAt = new Date().toISOString();
     const base = {
@@ -1175,6 +1209,7 @@ function ZenItemDock({
       runtimeMode: thread.runtimeMode,
       interactionMode: thread.interactionMode,
       ...(after === null ? {} : { after }),
+      ...(pins === undefined ? {} : { pins: { key: dockKey, pins } }),
     });
     return null;
   };
