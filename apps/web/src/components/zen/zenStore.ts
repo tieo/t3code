@@ -1,7 +1,7 @@
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import { create } from "zustand";
 
-import type { ZenAnswer } from "./zen.logic";
+import { zenAnswerStep, type ZenAnswer, type ZenAnswerEvent } from "./zen.logic";
 import type { ZenUndoAction } from "./ZenControls";
 
 /** A note the user pinned on a spot of a page, sent with the next thing sent for its item. */
@@ -79,21 +79,13 @@ export function setZenCurrent(key: string | null) {
   });
 }
 
-/** An answer given here, on its way or waiting on this device to go. */
-export function startZenAnswer(mark: string, answer: "waiting" | "sending") {
-  useZenStore.setState((state) => ({ answers: { ...state.answers, [mark]: answer } }));
-}
-
-/**
- * An answer that did not land: refused, failed or taken back, it is forgotten; one whose outcome
- * is unknown shows its request again, and still counts as the one that took it should it go.
- */
-export function endZenAnswer(mark: string, outcome: "failed" | "unknown") {
+/** Records what happened to an answer given here (zenAnswerStep). */
+export function stepZenAnswer(mark: string, event: ZenAnswerEvent) {
   useZenStore.setState((state) => {
-    if (state.answers[mark] === undefined) return state;
+    const next = zenAnswerStep(state.answers[mark], event);
     const answers = { ...state.answers };
-    if (outcome === "failed") delete answers[mark];
-    else answers[mark] = "unknown";
+    if (next === undefined) delete answers[mark];
+    else answers[mark] = next;
     return { answers };
   });
 }
