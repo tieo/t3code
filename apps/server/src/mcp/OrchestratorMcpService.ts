@@ -1502,9 +1502,32 @@ const make = Effect.gen(function* () {
     roots: ReadonlySet<ThreadId>,
   ) {
     const callerWithinMs = scope.client?.answerWithinMs;
-    const remoteWithinMs =
-      callerWithinMs === undefined ? REMOTE_ASKS_USER_WITHIN_MS : callerWithinMs / 2;
+    const withinMs =
+      callerWithinMs === undefined
+        ? REMOTE_ASKS_USER_WITHIN_MS
+        : Math.min(callerWithinMs / 2, REMOTE_ASKS_USER_WITHIN_MS);
+    // Every machine asked shares one deadline, its wait for a permit included, so a full set of
+    // permits never stretches the roll-up past the wait it was given.
+    const deadline = (yield* Clock.currentTimeMillis) + withinMs;
     const remoteAsks = yield* Semaphore.make(REMOTE_ASKS_USER_CONCURRENCY);
+    const askRemote = Effect.fn("OrchestratorMcpService.askRemote")(function* (
+      parent: Parameters<typeof remoteDelegation.asksUser>[0],
+      task: OrchestrationV2Subagent,
+    ) {
+      const left = deadline - (yield* Clock.currentTimeMillis);
+      if (left < MIN_REMOTE_ASKS_USER_WITHIN_MS) return null;
+      const asked = yield* remoteAsks
+        .withPermits(1)(
+          Effect.gen(function* () {
+            const remaining = deadline - (yield* Clock.currentTimeMillis);
+            return remaining < MIN_REMOTE_ASKS_USER_WITHIN_MS
+              ? null
+              : yield* remoteDelegation.asksUser(parent, task, remaining);
+          }),
+        )
+        .pipe(Effect.timeoutOption(Duration.millis(left)));
+      return Option.getOrNull(asked);
+    });
     const families = yield* Effect.forEach(
       roots,
       (root) =>
@@ -1528,26 +1551,19 @@ const make = Effect.gen(function* () {
                 .pipe(
                   Effect.flatMap(({ subagents }) =>
                     Effect.forEach(
-                      remoteWithinMs < MIN_REMOTE_ASKS_USER_WITHIN_MS
-                        ? []
-                        : subagents.filter((task) => task.remoteChild !== undefined),
+                      subagents.filter((task) => task.remoteChild !== undefined),
                       (task) =>
-                        remoteAsks
-                          .withPermits(1)(
-                            remoteDelegation.asksUser(
-                              {
-                                threadId: thread.id,
-                                providerInstanceId: thread.modelSelection.instanceId,
-                              },
-                              task,
-                              remoteWithinMs,
-                            ),
-                          )
-                          .pipe(
-                            Effect.map((request) =>
-                              request === null ? [] : [{ parentThreadId: thread.id, request }],
-                            ),
+                        askRemote(
+                          {
+                            threadId: thread.id,
+                            providerInstanceId: thread.modelSelection.instanceId,
+                          },
+                          task,
+                        ).pipe(
+                          Effect.map((request) =>
+                            request === null ? [] : [{ parentThreadId: thread.id, request }],
                           ),
+                        ),
                       { concurrency: "unbounded" },
                     ),
                   ),
