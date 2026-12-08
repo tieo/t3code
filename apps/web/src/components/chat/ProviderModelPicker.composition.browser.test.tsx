@@ -151,3 +151,68 @@ it("marks a seat whose usage readings are full and still lets it be picked", asy
   await opus.click();
   expect(picked).toEqual(["claudeAgent/claude-opus-5-5"]);
 });
+
+it("marks a seat full for the model a move would run there when it lacks the composer's", async () => {
+  const current = ProviderInstanceId.make("claudeAgent");
+  const other = ProviderInstanceId.make("seat-second");
+  const seat = (instanceId: ProviderInstanceId, displayName: string, usedPercent: number) => ({
+    instanceId,
+    displayName,
+    driver: ProviderDriverKind.make("claudeAgent"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready" as const,
+    auth: { status: "authenticated" as const },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models:
+      instanceId === current
+        ? [{ slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: {} }]
+        : [
+            {
+              slug: "claude-sonnet-5-5",
+              name: "Claude Sonnet 5.5",
+              isCustom: false,
+              isDefault: true,
+              capabilities: {},
+            },
+          ],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      windows: [
+        {
+          id: "seven_day_sonnet",
+          kind: "weekly" as const,
+          label: "Weekly Sonnet",
+          usedPercent,
+          modelIds: ["claude-sonnet-5-5"],
+        },
+      ],
+    },
+  });
+  await using _screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={current}
+      model="claude-opus-5-5"
+      lockedProvider={null}
+      instanceEntries={deriveProviderInstanceEntries([
+        seat(current, "Auto seat", 0),
+        seat(other, "Second seat", 100),
+      ])}
+      modelOptionsByInstance={
+        new Map([
+          [current, [{ slug: "claude-opus-5-5", name: "Claude Opus 5.5" }]],
+          [other, [{ slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" }]],
+        ])
+      }
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={() => {}}
+    />,
+  );
+  await page.getByRole("button", { name: "Choose model" }).click();
+  await expect.element(page.getByRole("button", { name: "Second seat: Limited." })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Auto seat", exact: true })).toBeVisible();
+});
