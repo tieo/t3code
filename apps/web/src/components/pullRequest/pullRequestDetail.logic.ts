@@ -144,10 +144,15 @@ export function loadingPullRequestCheckoutCommand(
   identity: RepositoryIdentity | null | undefined,
 ): string | null {
   const host = reference.host?.trim().toLowerCase();
+  const recognized =
+    !identity?.provider && host ? sourceControlClients.recognizeRemote(`https://${host}`) : null;
   const definition = identity?.provider
     ? sourceControlClients.find(identity.provider)
     : host
-      ? sourceControlClients.findByPublicHost(host)
+      ? (sourceControlClients.findByPublicHost(host) ??
+        (recognized && recognized.kind !== "unknown"
+          ? sourceControlClients.find(recognized.kind)
+          : undefined))
       : undefined;
   const command = definition?.checkoutCommand({ number: reference.number, headBranch: "" });
   if (!definition || !command) return null;
@@ -1683,11 +1688,19 @@ export function pullRequestReferenceHostTarget(
   identity: RepositoryIdentity | null | undefined,
 ): { readonly provider: SourceControlProviderKind | undefined; readonly url: string | null } {
   // Only another forge's own public host is foreign: a self-hosted project host has no public
-  // definition, and stays the project's.
+  // definition, and stays the project's. When a project has no repository identity, a recognized
+  // self-hosted forge host still provides its provider and URL shape.
+  const recognized =
+    reference.host !== undefined && identity == null
+      ? sourceControlClients.recognizeRemote(`https://${reference.host}`)
+      : null;
   const definition =
     reference.host === undefined
       ? undefined
-      : sourceControlClients.findByPublicHost(reference.host);
+      : (sourceControlClients.findByPublicHost(reference.host) ??
+        (recognized && recognized.kind !== "unknown"
+          ? sourceControlClients.find(recognized.kind)
+          : undefined));
   if (reference.host === undefined || !definition || definition.kind === identity?.provider) {
     return {
       provider: identity?.provider,

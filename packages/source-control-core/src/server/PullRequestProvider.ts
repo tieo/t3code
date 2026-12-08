@@ -391,6 +391,12 @@ export interface PullRequestProviderApi {
    * definition's `publicHost` can be read from a project with no checkout of its repository.
    */
   readonly readsPublicHostWithoutCheckout?: boolean;
+  /**
+   * True when this server already holds a local credential for `host` (settings, env, or CLI)
+   * without making any network request, allowing reads on a self-hosted instance without a
+   * matching local checkout.
+   */
+  readonly hasConfiguredHost?: (host: string) => Effect.Effect<boolean>;
   /** Concurrent summary reads share requests, so callers may keep many in flight. */
   readonly batchesReads?: boolean;
   /**

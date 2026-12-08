@@ -3996,3 +3996,74 @@ it.effect(
       assert.strictEqual(summaryReads, readsBeforeV3 + 1);
     }),
 );
+
+it.effect(
+  "reads a self-hosted GitHub Enterprise PR without a checkout when the host has local credentials",
+  () =>
+    Effect.gen(function* () {
+      const requestedHosts: string[] = [];
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "parent-workspace",
+            title: "parent-workspace",
+            workspaceRoot: "/workspace",
+          }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            readsPublicHostWithoutCheckout: true,
+            hasConfiguredHost: (host) => Effect.succeed(host === "corp-github.example.com"),
+            getChangeRequest: (input) =>
+              Effect.sync(() => {
+                requestedHosts.push(`${input.host}:${input.repository}#${input.number}`);
+                return {
+                  ...hostedChangeRequest("Enterprise PR body"),
+                  number: input.number,
+                  title: "Fix copy race",
+                  url: `https://${input.host}/${input.repository}/pull/${input.number}`,
+                };
+              }),
+          }),
+        ],
+      });
+
+      const detail = yield* service.detail({
+        projectId: "parent-workspace" as ProjectId,
+        host: "corp-github.example.com",
+        repository: "acme/tools",
+        number: 110,
+      });
+      assert.strictEqual(detail.number, 110);
+      assert.strictEqual(detail.title, "Fix copy race");
+      assert.deepStrictEqual(requestedHosts, ["corp-github.example.com:acme/tools#110"]);
+
+      const unauth = yield* service
+        .detail({
+          projectId: "parent-workspace" as ProjectId,
+          host: "other-github.example.com",
+          repository: "acme/app",
+          number: 7,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(unauth._tag, "PullRequestUnavailableError");
+      assert.strictEqual(
+        unauth._tag === "PullRequestUnavailableError" ? unauth.reason : null,
+        "cli-unauthenticated",
+      );
+
+      const unknown = yield* service
+        .detail({
+          projectId: "parent-workspace" as ProjectId,
+          host: "random.internal.test",
+          repository: "acme/app",
+          number: 7,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(unknown._tag, "PullRequestUnavailableError");
+      assert.strictEqual(
+        unknown._tag === "PullRequestUnavailableError" ? unknown.reason : null,
+        "provider-unsupported",
+      );
+    }),
+);
