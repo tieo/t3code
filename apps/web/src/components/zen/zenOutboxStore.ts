@@ -9,6 +9,7 @@ import {
   type ZenOutboxGone,
   type ZenOutboxOp,
   type ZenOutboxOpResult,
+  type ZenOutboxReceipts,
 } from "./zenOutbox";
 
 /**
@@ -22,8 +23,13 @@ export interface ZenOutboxStore {
     entries: ZenOutboxEntries;
     results: ReadonlyArray<ZenOutboxOpResult>;
     gone: ZenOutboxGone;
+    receipts: ZenOutboxReceipts;
   }>;
-  readonly read: () => Promise<{ entries: ZenOutboxEntries; gone: ZenOutboxGone }>;
+  readonly read: () => Promise<{
+    entries: ZenOutboxEntries;
+    gone: ZenOutboxGone;
+    receipts: ZenOutboxReceipts;
+  }>;
   /** Called after another window changed the outbox. */
   readonly onChange: (listener: () => void) => () => void;
   /**
@@ -43,6 +49,7 @@ const META = "meta";
 const CHANNEL = "t3code:zen-outbox";
 const HAND_OFF = "t3code:zen-outbox-handoff:";
 const GONE = "gone";
+const RECEIPTS = "receipts";
 
 function requestOf<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -153,14 +160,16 @@ function onHandOff(listener: () => void) {
 function memoryStore(): ZenOutboxStore {
   let entries: ZenOutboxEntries = {};
   let gone: ZenOutboxGone = {};
+  let receipts: ZenOutboxReceipts = {};
   return {
     transact: async (ops) => {
-      const applied = applyZenOutboxOps(entries, ops, Date.now(), gone);
+      const applied = applyZenOutboxOps(entries, ops, Date.now(), gone, receipts);
       entries = applied.entries;
       gone = applied.gone;
+      receipts = applied.receipts;
       return applied;
     },
-    read: async () => ({ entries, gone }),
+    read: async () => ({ entries, gone, receipts }),
     onChange: () => () => {},
     // What this window holds dies with it: there is no store to hand it on to.
     handOff: () => {},
@@ -171,40 +180,78 @@ function memoryStore(): ZenOutboxStore {
 
 export function openZenOutboxStore(): ZenOutboxStore {
   if (typeof indexedDB === "undefined") return memoryStore();
-  const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel(CHANNEL);
-  const ready = open().then(async (db) => {
-    await migrate(db).catch((error: unknown) => {
-      console.error("Zen could not move its earlier outbox into IndexedDB.", error);
+  let channel: BroadcastChannel | null = null;
+  if (typeof BroadcastChannel !== "undefined") {
+    try {
+      channel = new BroadcastChannel(CHANNEL);
+    } catch {
+      channel = null;
+    }
+  }
+  let ready: Promise<IDBDatabase> | null = null;
+  const getDb = () => {
+    if (ready !== null) return ready;
+    const attempt = open().then(async (db) => {
+      db.onclose = () => {
+        if (ready === attempt) ready = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        if (ready === attempt) ready = null;
+      };
+      await migrate(db).catch((error: unknown) => {
+        console.error("Zen could not move its earlier outbox into IndexedDB.", error);
+      });
+      return db;
     });
-    return db;
-  });
+    ready = attempt.catch((error: unknown) => {
+      if (ready === attempt) ready = null;
+      throw error;
+    });
+    return ready;
+  };
   return {
     transact: async (ops) => {
-      const db = await ready;
+      const db = await getDb();
       const transaction = db.transaction([OUTBOX, META], "readwrite");
       const outbox = transaction.objectStore(OUTBOX);
       const meta = transaction.objectStore(META);
       const stored = byId(await requestOf(outbox.getAll() as IDBRequest<ZenOutboxEntry[]>));
-      const gone = ((await requestOf(meta.get(GONE))) ?? {}) as ZenOutboxGone;
-      const applied = applyZenOutboxOps(stored, ops, Date.now(), gone);
+      const [gone, receipts] = await Promise.all([
+        requestOf(meta.get(GONE)),
+        requestOf(meta.get(RECEIPTS)),
+      ]);
+      const applied = applyZenOutboxOps(
+        stored,
+        ops,
+        Date.now(),
+        (gone ?? {}) as ZenOutboxGone,
+        (receipts ?? {}) as ZenOutboxReceipts,
+      );
       for (const id of Object.keys(stored))
         if (applied.entries[id] === undefined) outbox.delete(id);
       for (const entry of Object.values(applied.entries))
         if (stored[entry.id] !== entry) outbox.put(entry);
       meta.put(applied.gone, GONE);
+      meta.put(applied.receipts, RECEIPTS);
       await done(transaction);
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- BroadcastChannel is scoped to the origin
       channel?.postMessage("changed");
       return applied;
     },
     read: async () => {
-      const db = await ready;
+      const db = await getDb();
       const transaction = db.transaction([OUTBOX, META], "readonly");
-      const [rows, gone] = await Promise.all([
+      const [rows, gone, receipts] = await Promise.all([
         requestOf(transaction.objectStore(OUTBOX).getAll() as IDBRequest<ZenOutboxEntry[]>),
         requestOf(transaction.objectStore(META).get(GONE)),
+        requestOf(transaction.objectStore(META).get(RECEIPTS)),
       ]);
-      return { entries: byId(rows), gone: (gone ?? {}) as ZenOutboxGone };
+      return {
+        entries: byId(rows),
+        gone: (gone ?? {}) as ZenOutboxGone,
+        receipts: (receipts ?? {}) as ZenOutboxReceipts,
+      };
     },
     handOff,
     takeHandOffs,
