@@ -4,7 +4,6 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
-import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import {
   seedUserInputDraftAnswers,
   type ThreadPendingApproval,
@@ -52,13 +51,17 @@ import {
   type ZenSection,
 } from "./zen.logic";
 import {
+  zenCanTakeBack,
   zenCardView,
   zenDockPending,
+  zenEntrySending,
+  zenItemActions,
+  zenLeaveFailure,
   zenLeavePending,
   zenRequestState,
   type ZenMachine,
 } from "./zenMachine";
-import { canTakeBackZenOutbox, isZenOutboxSending, type ZenOutboxEntry } from "./zenOutbox";
+import type { ZenOutboxEntry } from "./zenOutbox";
 import { useZenNow } from "./useZenQueue";
 import { dispatchZen, setZenFocusPin, setZenPart, useZenStore } from "./zenStore";
 
@@ -120,7 +123,8 @@ export function ZenItem(props: ZenItemProps) {
   };
 
   const now = useZenNow();
-  const snoozeAllowed = thread !== null && canSnooze(thread, { now });
+  const actions = zenItemActions(machine, item);
+  const snoozeAllowed = actions.remind;
   const snooze = useZenSnooze(threadRef, now);
   const leaving = zenLeavePending(machine, item.key, Date.parse(now));
 
@@ -219,7 +223,7 @@ export function ZenItem(props: ZenItemProps) {
       <ZenWaitingToSend machine={machine} itemKey={item.key} />
       <ZenLeaveState machine={machine} itemKey={item.key} now={now} />
       <ZenPinnedNotes machine={machine} pinKey={dockKey} />
-      {item.kind === "reply" || item.kind === "openItem" ? (
+      {actions.done ? (
         <ZenReadActions
           pending={leaving}
           remind={
@@ -231,11 +235,7 @@ export function ZenItem(props: ZenItemProps) {
             ) : null
           }
           onDone={() => dispatchZen({ type: "done" })}
-          onKeep={
-            item.kind === "reply" && thread !== null && thread.pinnedAt == null
-              ? () => dispatchZen({ type: "keep" })
-              : null
-          }
+          onKeep={actions.keep ? () => dispatchZen({ type: "keep" }) : null}
         />
       ) : null}
     </article>
@@ -354,7 +354,7 @@ function ZenLeaveState({
 }) {
   const gt = useGT();
   const pending = zenLeavePending(machine, itemKey, Date.parse(now));
-  const failed = machine.failed[itemKey];
+  const failed = zenLeaveFailure(machine, itemKey);
   if (pending !== null) {
     const label = pending.sending
       ? { done: gt`Marking it done`, keep: gt`Keeping it`, snooze: gt`Snoozing it` }[pending.action]
@@ -377,7 +377,7 @@ function ZenLeaveState({
       </p>
     );
   }
-  if (failed === undefined) return null;
+  if (failed === null) return null;
   const title = { done: gt`Not marked done`, keep: gt`Not kept`, snooze: gt`Not snoozed` }[
     failed.action
   ];
@@ -415,7 +415,7 @@ function ZenWaitingToSend({ machine, itemKey }: { machine: ZenMachine; itemKey: 
   return (
     <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label={gt`Waiting to send`}>
       {waiting.map((entry) => {
-        const sending = isZenOutboxSending(entry, Date.parse(now));
+        const sending = zenEntrySending(machine, entry, Date.parse(now));
         return (
           <li
             key={entry.id}
@@ -435,7 +435,7 @@ function ZenWaitingToSend({ machine, itemKey }: { machine: ZenMachine; itemKey: 
             <p className="m-0 line-clamp-3 min-w-0 flex-1 py-0.5 text-sm whitespace-pre-wrap text-foreground">
               {entry.text}
             </p>
-            {entry.queuedBy === machine.windowId && canTakeBackZenOutbox(entry) ? (
+            {zenCanTakeBack(machine, entry) ? (
               <Button
                 size="icon-sm"
                 variant="ghost-muted"
