@@ -358,8 +358,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        "  const unstored = state.outbox.writes.flatMap((write) =>",
-        "  const unstored = state.outbox.writes.slice(0, 0).flatMap((write) =>",
+        "  const rawUnstored = state.outbox.writes.flatMap((write) =>",
+        "  const rawUnstored = state.outbox.writes.slice(0, 0).flatMap((write) =>",
       ],
     ],
   },
@@ -450,7 +450,10 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     rule: "delivered once",
     file: "zenMachine.ts",
     edits: [
-      ["(!write.failed || write.hadUncertain === true) &&", "!write.failed &&"],
+      [
+        '        (!write.failed || write.hadUncertain === true) &&\n        write.ops.some((op) => op.op === "queue" && op.entry.id === id),',
+        '        !write.failed &&\n        write.ops.some((op) => op.op === "queue" && op.entry.id === id),',
+      ],
       ["      write.failed &&\n      write.hadUncertain !== true &&", "      write.failed &&"],
     ],
   },
@@ -588,12 +591,7 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     name: "R52 closing page drops unstored ok settle for an already-stored entry",
     rule: "delivered once",
     file: "zenMachine.ts",
-    edits: [
-      [
-        '      if (op.op === "settle" && op.outcome === "ok")\n        return unstoredQueued.has(op.commandId) ? [] : [op];',
-        '      if (op.op === "settle" && op.outcome === "ok") return [];',
-      ],
-    ],
+    edits: [["        return onlyLocal || sameAtomicQueue ? [] : [op];", "        return [];"]],
   },
   {
     name: "R53 refused pins-only message dropped on settle omits refused gone tombstone",
@@ -639,6 +637,146 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
       ],
     ],
   },
+  {
+    name: "R57 split-write in-flight queue plus settle(ok) drops settle(ok) on zenHandOff",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "        const onlyLocal = unstoredQueued.has(op.commandId) && !maybeStoredQueued.has(op.commandId);",
+        "        const onlyLocal = unstoredQueued.has(op.commandId);",
+      ],
+    ],
+  },
+  {
+    name: "R58 split-write in-flight queue plus pending settle(refused) hands off settled entry",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "          pendingRefused.has(op.entry.commandId) &&",
+        "          pendingRefused.has(op.entry.commandId) && false &&",
+      ],
+    ],
+  },
+  {
+    name: "R59 follow-up notes keep afterCommand when their answer settled ok before hand-off",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      ["        if (settledOk.has(target)) {", "        if (settledOk.has(target) && false) {"],
+    ],
+  },
+  {
+    name: "R60 follow-up notes stay pointed at replaced answer instead of retargeting to replacement",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "        if (target !== baseOp.afterCommand) return [{ ...baseOp, afterCommand: target }];",
+        "        if (target !== baseOp.afterCommand && false) return [{ ...baseOp, afterCommand: target }];",
+      ],
+    ],
+  },
+  {
+    name: "R61 readOwnAnswers ignores refused gone tombstone for offline reply closing flags",
+    rule: "Zen moves on",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "        if (ctx.s.outbox.gone[`refused:${commandId}`] !== undefined) dropClosingOf(ctx, commandId);",
+        "        if (ctx.s.outbox.gone[`refused:${commandId}`] !== undefined && false) dropClosingOf(ctx, commandId);",
+      ],
+    ],
+  },
+  {
+    name: "R62 earlier refused answer on same request suppresses pin recovery for newer orphaned notes",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        '                  ((queueOp?.op === "queue" && queueOp.afterCommand === op.commandId) ||',
+        '                  (true || (queueOp?.op === "queue" && queueOp.afterCommand === op.commandId) ||',
+      ],
+    ],
+  },
+  {
+    name: "R63 adopted settle(refused) runs locally on a failing store instead of waiting",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        '    if (then.kind === "settled") return then.adopted !== true && onlyHere(outbox, then.entry.id);',
+        '    if (then.kind === "settled") return onlyHere(outbox, then.entry.id);',
+      ],
+    ],
+  },
+  {
+    name: "R64 applyZenOutboxOps picks oldest claimReceipts entry instead of newest on out-of-order late commits",
+    rule: "pins reach the agent",
+    file: "zenOutbox.ts",
+    edits: [
+      [
+        "          ? op.claimReceipts?.findLast((id) => receipts[id] !== undefined)",
+        "          ? op.claimReceipts?.find((id) => receipts[id] !== undefined)",
+      ],
+    ],
+  },
+  {
+    name: "R65 zenHandOff ignores op drop and resurrects dismissed direct refusal on a failing store",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "        droppedHere.has(op.entry.commandId) ||",
+        "        (droppedHere.has(op.entry.commandId) && false) ||",
+      ],
+    ],
+  },
+  {
+    name: "R66 retryStore keeps afterCommand on notes whose answer already settled ok locally",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "        settledOk.has(finalCommand(op.afterCommand))",
+        "        settledOk.has(finalCommand(op.afterCommand)) && false",
+      ],
+    ],
+  },
+  {
+    name: "R67 storeMaySend ignores answers queued in in-flight or timed-out writes after take-back",
+    rule: "answered elsewhere",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "  return s.outbox.writes.some(\n    (write) =>\n      (!write.failed || write.hadUncertain === true) &&",
+        "  return s.outbox.writes.some(\n    (write) =>\n      false && (!write.failed || write.hadUncertain === true) &&",
+      ],
+    ],
+  },
+  {
+    name: "R68 settling one window's refused answer drops another window's follow-up notes for the same request",
+    rule: "pins reach the agent",
+    file: "zenOutbox.ts",
+    edits: [
+      [
+        "          canTakeBackZenOutbox(note) &&\n          (parent.queuedBy === undefined ||\n            note.queuedBy === undefined ||\n            note.queuedBy === parent.queuedBy),",
+        "          true,",
+      ],
+    ],
+  },
+  {
+    name: "R69 orphaned notes whose answer was already taken back locally return pins twice on retryStore",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        '                other.op === "take-back" &&',
+        '                other.op === "take-back" && false &&',
+      ],
+    ],
+  },
 ];
 
 const web = NodePath.join(import.meta.dirname, "..");
@@ -681,7 +819,10 @@ function check(mutation: Mutation, index: number): Promise<Result> {
     `src/components/zen-mutant-${index}/zen.model.test.ts`,
   ];
   if (mutation.rule !== "")
-    args.push("-t", `${mutation.rule}|Zen model regressions|Zen Round 9 invariants`);
+    args.push(
+      "-t",
+      `${mutation.rule}|Zen model regressions|Zen Round 9 invariants|Zen Round 10 invariants`,
+    );
   return new Promise((resolve) => {
     NodeChildProcess.execFile(
       NodePath.join(web, "../../node_modules/.bin/vp"),
