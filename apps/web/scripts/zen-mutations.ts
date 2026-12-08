@@ -135,8 +135,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        "if (entry.settled !== undefined && replaced?.commandId !== entry.commandId)",
-        "if (entry.settled !== undefined && replaced?.commandId === entry.commandId)",
+        "    entry.settled !== undefined &&\n    entry.settled.handled !== true &&\n    replaced?.commandId !== entry.commandId",
+        "    entry.settled !== undefined &&\n    entry.settled.handled !== true &&\n    replaced?.commandId === entry.commandId",
       ],
     ],
   },
@@ -157,7 +157,7 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        '    if (then.kind === "taken-back") return onlyHere(outbox, then.id);',
+        '    if (then.kind === "taken-back") return then.adopted !== true && onlyHere(outbox, then.id);',
         '    if (then.kind === "taken-back") return true;',
       ],
     ],
@@ -235,7 +235,10 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     rule: "delivered once",
     file: "zenMachine.ts",
     edits: [
-      ['const drop = own && (outcome === "ok" || entry.kind === "reopen");', "const drop = own;"],
+      [
+        'const drop = own && (outcome === "ok" || !zenOutboxShowsRefusal(entry));',
+        "const drop = own;",
+      ],
     ],
   },
   {
@@ -388,8 +391,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        '    case "reply":\n      if (outcome === "unknown" && sendFromOutbox(ctx, command)) {',
-        '    case "reply":\n      if (outcome === "unknown" && !sendFromOutbox(ctx, command) && false) {',
+        '    case "reply": {\n      const clearDock = (ctx.s.dock[command.dockKey] ?? "").trim() === command.text;\n      if (movedToOutbox) {',
+        '    case "reply": {\n      const clearDock = (ctx.s.dock[command.dockKey] ?? "").trim() === command.text;\n      if (movedToOutbox && false) {',
       ],
     ],
   },
@@ -518,6 +521,124 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
       ],
     ],
   },
+  {
+    name: "R46 handing off an ok-settled entry from a failing store re-sends it",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "        settledOk.has(op.entry.commandId) ||",
+        "        (settledOk.has(op.entry.commandId) && false) ||",
+      ],
+    ],
+  },
+  {
+    name: "R47 handing off a locally settled refusal duplicates composer text and toast",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      ["    entry.settled.handled !== true &&", "    (entry.settled.handled !== true || true) &&"],
+    ],
+  },
+  {
+    name: "R48 two-hop hand-off drops intermediate opId receipt",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "return { ...rest, claimReceipts: [...(op.claimReceipts ?? []), opId] };",
+        "return { ...rest, claimReceipts: [op.claimReceipts?.[0] ?? opId] };",
+      ],
+    ],
+  },
+  {
+    name: "R49 zenDrafts keeps untrimmed dock text of an in-flight reply",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        'if (command.kind === "reply" && (dock[command.dockKey] ?? "").trim() === command.text)',
+        'if (command.kind === "reply" && dock[command.dockKey] === command.text)',
+      ],
+    ],
+  },
+  {
+    name: "R50 refused pins-only message stays in IndexedDB instead of being dropped",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        'const drop = own && (outcome === "ok" || !zenOutboxShowsRefusal(entry));',
+        'const drop = own && (outcome === "ok" || entry.kind === "reopen");',
+      ],
+    ],
+  },
+  {
+    name: "R51 direct reply moving to outbox on unknown outcome still fires send-failed toast",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        'if (result?.kind === "failure" && !result.interrupted && !movedToOutbox)',
+        'if (result?.kind === "failure" && !result.interrupted)',
+      ],
+    ],
+  },
+  {
+    name: "R52 closing page drops unstored ok settle for an already-stored entry",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        '      if (op.op === "settle" && op.outcome === "ok")\n        return unstoredQueued.has(op.commandId) ? [] : [op];',
+        '      if (op.op === "settle" && op.outcome === "ok") return [];',
+      ],
+    ],
+  },
+  {
+    name: "R53 refused pins-only message dropped on settle omits refused gone tombstone",
+    rule: "Zen moves on",
+    file: "zenOutbox.ts",
+    edits: [
+      [
+        '          if (op.outcome === "refused") gone[`refused:${op.commandId}`] = iso(now);',
+        '          if (op.outcome === "refused" && false) gone[`refused:${op.commandId}`] = iso(now);',
+      ],
+    ],
+  },
+  {
+    name: "R54 adopted take-back runs locally on a full store instead of waiting",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        '    if (then.kind === "taken-back") return then.adopted !== true && onlyHere(outbox, then.id);',
+        '    if (then.kind === "taken-back") return onlyHere(outbox, then.id);',
+      ],
+    ],
+  },
+  {
+    name: "R55 orphaned notes whose answer was already settled refused locally return pins twice on retryStore",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "                  then.entry.after === op.id &&",
+        "                  then.entry.after === op.id && false &&",
+      ],
+    ],
+  },
+  {
+    name: "R56 locally replaced answer whose replacement was taken back is still handed off on close",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "        replacedHere.has(op.entry.commandId)",
+        "        (replacedHere.has(op.entry.commandId) && false)",
+      ],
+    ],
+  },
 ];
 
 const web = NodePath.join(import.meta.dirname, "..");
@@ -559,7 +680,8 @@ function check(mutation: Mutation, index: number): Promise<Result> {
     "--testTimeout=3000000",
     `src/components/zen-mutant-${index}/zen.model.test.ts`,
   ];
-  if (mutation.rule !== "") args.push("-t", `${mutation.rule}|Zen model regressions`);
+  if (mutation.rule !== "")
+    args.push("-t", `${mutation.rule}|Zen model regressions|Zen Round 9 invariants`);
   return new Promise((resolve) => {
     NodeChildProcess.execFile(
       NodePath.join(web, "../../node_modules/.bin/vp"),
@@ -573,7 +695,9 @@ function check(mutation: Mutation, index: number): Promise<Result> {
       (error, stdout, stderr) => {
         NodeFS.rmSync(dir, { recursive: true, force: true });
         const lines = `${stdout}${stderr}`.replaceAll(/\u001b\[[0-9;]*m/g, "").split("\n");
-        const violation = lines.find((line) => line.includes("✗"))?.trim();
+        const violation = lines
+          .find((line) => line.includes("✗") || line.trim().startsWith("AssertionError:"))
+          ?.trim();
         const failed = lines.find((line) => /^\w*Error\b/.test(line.trim()))?.trim();
         resolve(
           error === null
