@@ -3928,15 +3928,16 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       let page: ReadonlyArray<OrchestrationV2ThreadShell>;
       let total: number;
+      let asking: ReadonlySet<ThreadId>;
       if (statuses === null && input.snoozed === undefined) {
         total = candidates.length;
         page = yield* shellsOf(candidates.slice(cursor, cursor + limit));
+        asking = yield* childrenAsking(scope, page, nowMs).pipe(Effect.mapError(listFailure));
       } else {
-        // Status and snooze state are derived from the shell.
+        // Status and snooze state are derived from the shell. One roll-up over every candidate
+        // serves the page too, so linked machines are asked once within one wait.
         const shells = yield* shellsOf(candidates);
-        const asking = yield* childrenAsking(scope, shells, nowMs).pipe(
-          Effect.mapError(listFailure),
-        );
+        asking = yield* childrenAsking(scope, shells, nowMs).pipe(Effect.mapError(listFailure));
         const filtered = shells
           .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
           .filter(
@@ -3947,7 +3948,6 @@ const make = Effect.gen(function* () {
         total = filtered.length;
         page = filtered.slice(cursor, cursor + limit);
       }
-      const asking = yield* childrenAsking(scope, page, nowMs).pipe(Effect.mapError(listFailure));
       const nextCursor = cursor + limit < total ? cursor + limit : null;
       return {
         projectId,
