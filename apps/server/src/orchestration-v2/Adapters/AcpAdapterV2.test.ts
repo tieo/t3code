@@ -72,6 +72,7 @@ import {
 } from "@t3tools/provider-acp/server/sessionConfig";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import { ToolCallPolicy } from "@t3tools/provider-core/server/ToolCallPolicy";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -5442,6 +5443,37 @@ describe("AcpAdapterV2", () => {
       const [delivered] = yield* Fiber.join(followUp);
       assert.equal(delivered?.status, "completed");
       assert.equal(promptCalls, 3);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("tells the agent why a tool call guard refused its call", () =>
+    Effect.gen(function* () {
+      const reason = "Commit with git commit -F <file>; this guard reads no heredoc.";
+      const prompts: Array<string> = [];
+      const harness = yield* makePromptInactivityHarness({
+        // The mock agent asks before its shell call on every prompt and ends the prompt after.
+        environment: () => ({ T3_ACP_EMIT_TOOL_CALLS: "1" }),
+        wrapPrompt: (prompt) => (payload, options) =>
+          Effect.suspend(() => {
+            prompts.push(
+              payload.prompt
+                .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                .join(""),
+            );
+            return prompt(payload, options);
+          }),
+      }).pipe(
+        Effect.provideService(ToolCallPolicy, {
+          enabled: true,
+          check: () => Effect.succeed({ allow: false, reason }),
+        }),
+      );
+      yield* harness.startTurn(1);
+      const [terminal] = yield* harness.terminals(1);
+      assert.equal(terminal?.status, "completed");
+      assert.include(prompts.slice(1).join("\n"), reason);
+      // A model that retries every refused call still ends its turn.
+      assert.lengthOf(prompts, 4);
     }).pipe(Effect.provide(layerTest)),
   );
 
