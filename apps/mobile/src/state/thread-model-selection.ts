@@ -1,4 +1,5 @@
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
@@ -49,6 +50,7 @@ export function selectThreadModel(
   ) {
     return;
   }
+  rememberOwnThreadModelSelection(appAtomRegistry, ref, modelSelection);
   void runAtomCommand(
     appAtomRegistry,
     threadEnvironment.setModelSelection,

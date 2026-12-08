@@ -45,6 +45,7 @@ import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./route
 import { beginNewChat } from "./state/newChat.ts";
 import { loadPreferences, preferencesAtom, preferencesLoadedAtom } from "./state/preferences.ts";
 import { resolveAndroidNavigationStyle } from "./state/preferences.logic.ts";
+import { installComposerModelPickReconciliation } from "./state/threads.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { startThreadOutbox } from "./state/threadOutbox.ts";
@@ -156,7 +157,9 @@ export function App() {
     const stopShortcuts = installAppShortcuts();
     const stopShares = installIncomingShareRuntime();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
+    const stopModelPicks = installComposerModelPickReconciliation();
     return () => {
+      stopModelPicks();
       stopShortcuts();
       stopShares();
       stopSplitSync();

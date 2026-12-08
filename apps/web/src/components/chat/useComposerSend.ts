@@ -133,6 +133,7 @@ import {
   startAttachmentUpload,
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import {
   countPreparingComposerImages,
   holdComposerSend,
@@ -1576,6 +1577,12 @@ export function useComposerSend(input: ComposerSendInput) {
         ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
           handleNewThreadInActiveProject)
         : null;
+    // The thread reaching this model later, even from a queued turn, is this composer's doing.
+    rememberOwnThreadModelSelection(
+      appAtomRegistry,
+      scopeThreadRef(environmentId, threadIdForSend),
+      ctxSelectedModelSelection,
+    );
     if (failure === null && compactBeforeSend) {
       const compactResult = await startThreadTurn({
         environmentId,
