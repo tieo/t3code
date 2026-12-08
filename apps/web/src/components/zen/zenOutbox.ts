@@ -3,6 +3,7 @@ import {
   CommandId,
   type EnvironmentId,
   type MessageId,
+  type OpenItemId,
   type ProviderInteractionMode,
   type RuntimeMode,
   type RuntimeRequestId,
@@ -27,10 +28,32 @@ interface ZenOutboxBase {
   /** The window that queued it, which alone may take it back; absent on entries from before. */
   readonly queuedBy?: string;
   /** How another window's send of it ended, kept for the window that queued it to read. */
-  readonly settled?: { readonly outcome: "ok" | "refused"; readonly at: string };
+  readonly settled?: {
+    readonly outcome: "ok" | "refused";
+    readonly at: string;
+    /** A Done's or Keep's pinned notes went out before the rest was refused. */
+    readonly notesSent?: true;
+  };
 }
 
-/** An answer or a message given in Zen while its machine was offline, sent once it is back. */
+/** Notes pinned on an item's pages, sent as their own message. */
+export interface ZenOutboxNotes {
+  readonly messageId: MessageId;
+  readonly text: string;
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  /** Where the pins were kept, so a send that cannot go puts them back. */
+  readonly pins: {
+    readonly key: string;
+    readonly requestId?: string | null;
+    readonly pins: ReadonlyArray<ZenPin>;
+  };
+}
+
+/**
+ * What the user gave in Zen, kept on the device until it is sent: answers and messages given
+ * offline, and every Done, Keep and Remind, which wait out a cut send the same way.
+ */
 export type ZenOutboxEntry =
   | (ZenOutboxBase & {
       readonly kind: "answer";
@@ -53,6 +76,23 @@ export type ZenOutboxEntry =
         readonly requestId?: string | null;
         readonly pins: ReadonlyArray<ZenPin>;
       };
+    })
+  | (ZenOutboxBase & {
+      /** Done, or Keep, which pins the thread too. */
+      readonly kind: "read";
+      readonly keep: boolean;
+      /** A reply is marked read as of when the user read it, not when the send got through. */
+      readonly readAt: string | null;
+      readonly openItems: ReadonlyArray<{
+        readonly environmentId: EnvironmentId;
+        readonly itemId: OpenItemId;
+      }>;
+      /** Sent first, so notes that cannot go keep the item open with its pins. */
+      readonly notes?: ZenOutboxNotes;
+    })
+  | (ZenOutboxBase & {
+      readonly kind: "snooze";
+      readonly until: string;
     });
 
 export type ZenOutboxEntries = Readonly<Record<string, ZenOutboxEntry>>;
@@ -343,7 +383,7 @@ export function writeZenOutbox(
   store: ZenOutboxStorage | null,
   apply: (entries: ZenOutboxEntries) => ZenOutboxEntries,
   pending: ZenOutboxPending,
-  options: { readonly forget?: boolean } = {},
+  options: { readonly forget?: boolean; readonly now?: string } = {},
 ): {
   entries: ZenOutboxEntries;
   pending: ZenOutboxPending;
@@ -355,7 +395,20 @@ export function writeZenOutbox(
       ? {}
       : readZenOutbox(store.getItem(STORAGE_KEY), store.getItem(LEGACY_STORAGE_KEY));
   const { entries: base, lost } = joinZenOutbox(stored, pending);
-  const entries = apply(base);
+  const applied = apply(base);
+  // A mark of how an entry ended counts its time from when other windows can first read it, so
+  // one held back while the device could not store it is not dropped unread.
+  const now = options.now;
+  const entries =
+    now === undefined
+      ? applied
+      : Object.fromEntries(
+          Object.entries(applied).map(([id, entry]) =>
+            entry.settled !== undefined && stored[id]?.settled === undefined
+              ? [id, { ...entry, settled: { ...entry.settled, at: now } }]
+              : [id, entry],
+          ),
+        );
   if (store === null) return { entries, pending: NO_ZEN_OUTBOX_PENDING, failed: false, lost };
   try {
     store.setItem(STORAGE_KEY, JSON.stringify({ entries }));
