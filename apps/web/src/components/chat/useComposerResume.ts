@@ -88,7 +88,7 @@ export function useComposerResume(input: ComposerResumeInput) {
   const isResuming = resumingThreadKeys.has(routeThreadKey);
   const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
 
-  const onResume = async () => {
+  const onResume = async (): Promise<boolean> => {
     if (
       !activeThread ||
       !canResume ||
@@ -99,7 +99,7 @@ export function useComposerResume(input: ComposerResumeInput) {
       activeEnvironmentUnavailable ||
       sendInFlightRef.current
     ) {
-      return;
+      return false;
     }
     const threadId = activeThread.id;
     sendInFlightRef.current = true;
@@ -146,7 +146,8 @@ export function useComposerResume(input: ComposerResumeInput) {
       return resumeThreadQueue({ environmentId, input: { threadId } });
     };
     const result = await resume();
-    if (result._tag === "Failure") {
+    const succeeded = result._tag !== "Failure";
+    if (!succeeded) {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         setThreadError(
@@ -164,6 +165,7 @@ export function useComposerResume(input: ComposerResumeInput) {
       next.delete(routeThreadKey);
       return next;
     });
+    return succeeded;
   };
 
   return { onResume, isResuming };
