@@ -141,6 +141,8 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+    /** Display names of the models each window meters, by window id. */
+    readonly usageModelNames?: Readonly<Record<string, ReadonlyArray<string>>>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   } = {},
@@ -160,7 +162,13 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
       ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
-      ...(probeUsage ? { probeUsage: () => probeUsage } : {}),
+      ...(probeUsage
+        ? {
+            probeUsage: probeUsage.pipe(
+              Effect.map((limits) => ({ limits, modelNames: options.usageModelNames ?? {} })),
+            ),
+          }
+        : {}),
       usageAccess: options.usageAccess ?? Effect.succeed(true),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
@@ -877,6 +885,52 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* harness.provider.snapshot.refresh;
         expect((yield* unsupported)?.usageLimits?.windows).toEqual([]);
       }),
+  );
+
+  it.effect("names the models of quota windows again when the model list changes", () =>
+    Effect.gen(function* () {
+      const reads = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        probeUsage: Ref.update(reads, (count) => count + 1).pipe(
+          Effect.as({
+            checkedAt: "2026-10-09T12:00:00.000Z",
+            windows: [
+              { id: "gemini-weekly", kind: "weekly", label: "Gemini · Weekly", usedPercent: 40 },
+            ],
+          } satisfies ServerProviderUsageLimits),
+        ),
+        usageModelNames: { "gemini-weekly": ["gemini 3.8 flash", "gemini 3.9 flash"] },
+      });
+      const modelIds = harness.provider.snapshot.getSnapshot.pipe(
+        Effect.map((snapshot) => snapshot.usageLimits?.windows[0]?.modelIds),
+      );
+      const read = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      yield* harness.initialize;
+      yield* read;
+      const named = yield* harness.nextPublish(
+        (snapshot) => snapshot.usageLimits?.windows[0]?.modelIds !== undefined,
+      );
+      yield* harness.provider.onSessionStarted(started, "/workspace");
+      yield* named;
+      expect(yield* modelIds).toEqual([
+        "gemini-3.8-flash-high",
+        "gemini-3.8-flash-medium",
+        "gemini-3.8-flash-low",
+      ]);
+      const renamed = yield* harness.nextPublish(
+        (snapshot) => snapshot.usageLimits?.windows[0]?.modelIds?.[0] === "gemini-3.9-flash-high",
+      );
+      yield* harness.provider.onConfigOptionsUpdated([
+        {
+          ...modelConfig,
+          currentValue: "gemini-3.9-flash-high",
+          options: [{ value: "gemini-3.9-flash-high", name: "Gemini 3.9 Flash (High)" }],
+        },
+      ]);
+      yield* renamed;
+      expect(yield* modelIds).toEqual(["gemini-3.9-flash-high"]);
+      expect(yield* Ref.get(reads)).toBe(1);
+    }),
   );
 
   it.effect("only a user's limits refresh starts a quota read inside the interval", () =>

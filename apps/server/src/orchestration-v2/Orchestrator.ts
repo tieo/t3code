@@ -6229,6 +6229,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               deferModelSelection = true;
             }
           }
+          // A planned switch for an idle thread never waits as a pending selection for later turns.
+          if (
+            deferModelSelection &&
+            command.type === "provider.switch" &&
+            command.expectedModelSelection !== undefined
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: `Thread ${command.threadId} started a run since this switch was planned.`,
+            });
+          }
           return plan;
         })
       : null;
