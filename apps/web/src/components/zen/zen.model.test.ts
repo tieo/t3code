@@ -20,6 +20,7 @@ import {
   zenDrafts,
   zenThreadInfo,
   type ZenDrafts,
+  type ZenEffect,
   type ZenEvent,
   type ZenMachine,
   type ZenSendResult,
@@ -2756,7 +2757,9 @@ function endGiven(world: World) {
           (held.has(later) ||
             world.applied.has(later) ||
             other.end === "taken back" ||
-            other.end === "replaced"),
+            other.end === "replaced" ||
+            other.end === "lost" ||
+            lostWithClosedPage(world, later)),
       )
     )
       given.end = "replaced";
@@ -6673,6 +6676,130 @@ const REGRESSIONS: ReadonlyArray<{
       "new request",
     ],
   },
+  {
+    name: "follow-up notes whose answer already settled ok locally are not orphaned on retryStore while in flight",
+    rule: "pins",
+    threads: 2,
+    script: [
+      "t1 deleted#11619",
+      "a reply arrives on t2#16382",
+      "w1 hears t2#35956",
+      "w1's store falls behind#9352",
+      "an open item arrives on t2#12304",
+      "w1 snoozes#9648",
+      "store open fails#16278",
+      "w1 reloads#17782",
+      "w1 hears t1#3262",
+      "new request#11653",
+      "w0 hears t2#72820",
+      "w0 hears detail t2#57292",
+      "w0 pins#8124",
+      "w1 hears t2#91345",
+      "offline#81663",
+      "w1 hears detail t2#40661",
+      "online#122613",
+      "w1 snoozes briefly#8723",
+      "w0 snoozes briefly#9170",
+      "offline",
+      "w0 hears t1#20712",
+      "w0 picks A in r1#7316",
+      "w1 number key#2377",
+      "new request",
+    ],
+  },
+  {
+    name: "an answer queued in a timed-out write that another window sent does not show answered elsewhere after replacement and take-back",
+    rule: "elsewhere",
+    threads: 3,
+    script: [
+      "new request#102622",
+      "w0 hears t2#5391",
+      "w0 hears t1#67170",
+      "w0 hears detail t2#34305",
+      "offline#61592",
+      "online#48511",
+      "w0 hears t3#119795",
+      "w0's store falls behind#682",
+      "w0 loads its config#38709",
+      "new request",
+      "offline#77911",
+      "w0 hears t1#35907",
+      "w0 picks B in r1#13421",
+      "new request",
+      "new request",
+      "online#53926",
+      "w0 picks A in r1#38718",
+      "w0's store commits a change after its bound#10167",
+      "new request",
+      "time passes#19013",
+      "w1 reloads#8925",
+      "w0 loads its config#34546",
+      "w0 number key#29077",
+      "new request",
+      "new request",
+      "w1 loads its config#91089",
+      "server takes c1#7016",
+      "w0 picks B in r1#9786",
+      "w0 hears detail t2#11537",
+    ],
+  },
+  {
+    name: "settling one window's refused answer does not drop another window's follow-up notes for the same request",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "store open fails#2038",
+      "an open item arrives on t1#13722",
+      "w0 hears t1#17005",
+      "w1 hears t1#76940",
+      "new request#8889",
+      "w1 hears detail t1#441",
+      "offline#54065",
+      "w1 hears t1#33067",
+      "w0 hears detail t1#2818",
+      "w0 hears t1#8968",
+      "w1 types#12827",
+      "w1 picks A in r1#2262",
+      "guest writes on t1#9177",
+      "online#101690",
+      "w0 pins#4001",
+      "new request",
+      "offline#53993",
+      "w0 picks B in r1#2225",
+      "w0's store falls behind#16133",
+      "t1 archived#11004",
+      "time passes#2859",
+    ],
+  },
+  {
+    name: "orphaned notes whose answer was already taken back locally on a failing store do not return pins twice on retryStore",
+    rule: "pins",
+    threads: 2,
+    script: [
+      "t1 deleted#11619",
+      "a reply arrives on t2#16382",
+      "w1 hears t2#35956",
+      "w1's store falls behind#9352",
+      "an open item arrives on t2#12304",
+      "w1 snoozes#9648",
+      "store open fails#16278",
+      "w1 reloads#17782",
+      "w1 hears t1#3262",
+      "new request#11653",
+      "offline#47949",
+      "w0 hears t2#72820",
+      "w0 hears detail t2#57292",
+      "w0 pins#8124",
+      "w1 hears t2#91345",
+      "w0 picks A in r1#5157",
+      "store open recovers#8128",
+      "w1 hears detail t2#10358",
+      "w1 picks B in r1#10171",
+      "w0 duplicated#6706",
+      "w0 picks A in r1#1945",
+      "new request",
+    ],
+  },
 ];
 
 describe("Zen model regressions", () => {
@@ -7089,6 +7216,649 @@ describe("Zen Round 9 invariants", () => {
     dispatch(world, world.windows[1], { type: "adopt", ops: handed });
     expect(world.store.size).toBe(0);
     expect(world.rpcs.length).toBe(sendsBefore);
+  });
+});
+
+describe("Zen Round 10 invariants", () => {
+  const makePin = (id: string) => ({
+    id,
+    page: "page",
+    pageTitle: "Page",
+    state: null,
+    stateTitle: null,
+    x: 1,
+    y: 1,
+    label: `<${id}>`,
+  });
+
+  const makeReplyItems = (count: number) => {
+    const world = fresh(count);
+    for (const threadId of world.threadIds) {
+      world.threads.get(threadId)!.runMs = world.clock;
+      hearShell(world, world.windows[0], threadId);
+    }
+    return {
+      queue: heardQueue(world, world.windows[0]),
+      threads: threadInfo(world.windows[0], world),
+    };
+  };
+
+  const makeQuestionSetup = () => {
+    const world = fresh(1);
+    world.requests.push({
+      id: "r1",
+      thread: "t1",
+      kind: "question",
+      questions: 1,
+      freeText: false,
+      capability: "live",
+      createdMs: world.clock,
+      status: "pending",
+      by: null,
+    });
+    hearShell(world, world.windows[0], "t1");
+    return {
+      queue: heardQueue(world, world.windows[0]),
+      threads: threadInfo(world.windows[0], world),
+      pending: asPending(world, "t1"),
+    };
+  };
+
+  it("hands off settle(ok) when queue+claim write is still in flight so a split commit does not re-send", () => {
+    let nextId = 1;
+    let now = START;
+    const step = (m: ZenMachine, event: ZenEvent) =>
+      zenReduce(m, event, { now, newId: () => `c${nextId++}` });
+    const { queue, threads } = makeReplyItems(1);
+
+    let w1 = zenMachine("w1");
+    w1 = step(w1, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} }).state;
+    w1 = step(w1, { type: "connected", environmentIds: new Set(), ready: new Set() }).state;
+    w1 = step(w1, { type: "queue", items: queue, threads }).state;
+    w1 = step(w1, { type: "dock-text", text: "typed-r10-1a" }).state;
+    const queued = step(w1, { type: "dock-send" });
+    w1 = queued.state;
+    const qStore = queued.effects.find((e) => e.type === "store")!;
+    if (qStore.type !== "store") throw new Error("expected queue store effect");
+    // Initial queue write fails cleanly so W1 can claim and send via ownOnlyHere.
+    w1 = step(w1, { type: "store-failed", write: qStore.write }).state;
+
+    const online = step(w1, {
+      type: "connected",
+      environmentIds: new Set([ENV]),
+      ready: new Set([ENV]),
+    });
+    w1 = online.state;
+    const sendEff = online.effects.find((e) => e.type === "send")!;
+    if (sendEff.type !== "send") throw new Error("expected send effect");
+
+    // retryStore puts [queue(E1), claim(E1)] in flight; while in flight, E1 settles ok in a second write.
+    now += 6_000;
+    const retried = step(w1, { type: "tick" });
+    w1 = retried.state;
+    const retryStore = retried.effects.find((e) => e.type === "store")!;
+    if (retryStore.type !== "store") throw new Error("expected retry store effect");
+
+    const settled = step(w1, { type: "sent", id: sendEff.id, result: okResult });
+    w1 = settled.state;
+    const settleStore = settled.effects.find((e) => e.type === "store");
+    expect(settleStore).toBeDefined();
+
+    // W1 closes: retryStore commits to IDB while settleStore aborts.
+    const handed = zenHandOff(w1);
+    const committed = applyZenOutboxOps({}, retryStore.ops, now, {}, {});
+    expect(Object.keys(committed.entries).length).toBe(1);
+
+    // W2 loads IDB and adopts handed ops; E1 must be settled/dropped, not left unsettled to re-send.
+    let w2 = zenMachine("w2");
+    w2 = step(w2, {
+      type: "stored",
+      write: null,
+      entries: committed.entries,
+      gone: committed.gone,
+      receipts: committed.receipts,
+    }).state;
+    const adopted = step(w2, { type: "adopt", ops: handed });
+    const w2Store = adopted.effects.find((e) => e.type === "store");
+    expect(w2Store).toBeDefined();
+    if (w2Store?.type !== "store") throw new Error("expected W2 store effect");
+    const afterAdopt = applyZenOutboxOps(
+      committed.entries,
+      w2Store.ops,
+      now + 1_000,
+      committed.gone,
+      committed.receipts,
+    );
+    expect(Object.keys(afterAdopt.entries)).toEqual([]);
+  });
+
+  it("hands off unsettled queue plus settle(refused) on split in-flight writes so adopting window runs settledHere once", () => {
+    let nextId = 1;
+    let now = START;
+    const step = (m: ZenMachine, event: ZenEvent) =>
+      zenReduce(m, event, { now, newId: () => `c${nextId++}` });
+    const { queue, threads } = makeReplyItems(1);
+
+    let w1 = zenMachine("w1");
+    w1 = step(w1, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} }).state;
+    w1 = step(w1, { type: "connected", environmentIds: new Set(), ready: new Set() }).state;
+    w1 = step(w1, { type: "queue", items: queue, threads }).state;
+    w1 = step(w1, { type: "dock-text", text: "typed-r10-1b" }).state;
+    const queued = step(w1, { type: "dock-send" });
+    w1 = queued.state;
+    const qStore = queued.effects.find((e) => e.type === "store")!;
+    if (qStore.type !== "store") throw new Error("expected queue store effect");
+    w1 = step(w1, { type: "store-failed", write: qStore.write }).state;
+
+    const online = step(w1, {
+      type: "connected",
+      environmentIds: new Set([ENV]),
+      ready: new Set([ENV]),
+    });
+    w1 = online.state;
+    const sendEff = online.effects.find((e) => e.type === "send")!;
+    if (sendEff.type !== "send") throw new Error("expected send effect");
+
+    now += 6_000;
+    const retried = step(w1, { type: "tick" });
+    w1 = retried.state;
+    const retryStore = retried.effects.find((e) => e.type === "store")!;
+    if (retryStore.type !== "store") throw new Error("expected retry store effect");
+
+    const settled = step(w1, { type: "sent", id: sendEff.id, result: refusedResult });
+    w1 = settled.state;
+    const settleStore = settled.effects.find((e) => e.type === "store")!;
+    if (settleStore.type !== "store") throw new Error("expected settle store effect");
+
+    const handed = zenHandOff(w1);
+
+    // Case 1: both in-flight writes abort (empty store); W2 must still recover composer text and toast once.
+    let w2 = zenMachine("w2");
+    w2 = step(w2, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} }).state;
+    const w2Adopted = step(w2, { type: "adopt", ops: handed });
+    w2 = w2Adopted.state;
+    const w2Store = w2Adopted.effects.find((e) => e.type === "store")!;
+    if (w2Store.type !== "store") throw new Error("expected W2 store effect");
+    const w2Applied = applyZenOutboxOps({}, w2Store.ops, now + 1_000, {}, {});
+    const w2Done = step(w2, {
+      type: "stored",
+      write: w2Store.write,
+      entries: w2Applied.entries,
+      gone: w2Applied.gone,
+      receipts: w2Applied.receipts,
+      results: w2Applied.results,
+    });
+    expect(w2Done.effects.filter((e) => e.type === "composer").map((e) => e.text)).toEqual([
+      "typed-r10-1b",
+    ]);
+    expect(
+      w2Done.effects.filter((e) => e.type === "toast" && e.toast.kind === "unsent").length,
+    ).toBe(1);
+
+    // Case 2: both in-flight writes committed before W1 closed; W3 adopting must also recover text and toast once.
+    const c1 = applyZenOutboxOps({}, retryStore.ops, now + 500, {}, {});
+    const c2 = applyZenOutboxOps(c1.entries, settleStore.ops, now + 600, c1.gone, c1.receipts);
+    let w3 = zenMachine("w3");
+    w3 = step(w3, {
+      type: "stored",
+      write: null,
+      entries: c2.entries,
+      gone: c2.gone,
+      receipts: c2.receipts,
+    }).state;
+    const w3Adopted = step(w3, { type: "adopt", ops: handed });
+    w3 = w3Adopted.state;
+    const w3Store = w3Adopted.effects.find((e) => e.type === "store")!;
+    if (w3Store.type !== "store") throw new Error("expected W3 store effect");
+    const w3Applied = applyZenOutboxOps(c2.entries, w3Store.ops, now + 1_000, c2.gone, c2.receipts);
+    const w3Done = step(w3, {
+      type: "stored",
+      write: w3Store.write,
+      entries: w3Applied.entries,
+      gone: w3Applied.gone,
+      receipts: w3Applied.receipts,
+      results: w3Applied.results,
+    });
+    expect(w3Done.effects.filter((e) => e.type === "composer").map((e) => e.text)).toEqual([
+      "typed-r10-1b",
+    ]);
+    expect(
+      w3Done.effects.filter((e) => e.type === "toast" && e.toast.kind === "unsent").length,
+    ).toBe(1);
+  });
+
+  it("strips after and afterCommand from queued follow-up notes when their answer settled ok before hand-off", () => {
+    let nextId = 1;
+    const now = START;
+    const step = (m: ZenMachine, event: ZenEvent) =>
+      zenReduce(m, event, { now, newId: () => `c${nextId++}` });
+    const { queue, threads, pending } = makeQuestionSetup();
+
+    let w1 = zenMachine("w1");
+    w1 = step(w1, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} }).state;
+    w1 = step(w1, { type: "connected", environmentIds: new Set(), ready: new Set() }).state;
+    w1 = step(w1, { type: "queue", items: queue, threads }).state;
+    w1 = step(w1, {
+      type: "detail",
+      thread: { environmentId: ENV, threadId: "t1" } as never,
+      pending,
+      outcomes: new Map(),
+    }).state;
+
+    // Pin p1 before answering offline on a failing store so answering queues A1 + follow-up notes N1.
+    w1 = step(w1, { type: "pin-mode", on: true }).state;
+    w1 = step(w1, { type: "pin-add", pin: makePin("p1"), active: true }).state;
+    const answered = step(w1, { type: "key", digit: 1 });
+    w1 = answered.state;
+    const storeEffects = answered.effects.filter(
+      (e): e is Extract<ZenEffect, { type: "store" }> => e.type === "store",
+    );
+    expect(storeEffects.length).toBe(2);
+    expect(
+      storeEffects[1]?.ops.some((op) => op.op === "queue" && op.afterCommand !== undefined),
+    ).toBe(true);
+    for (const eff of storeEffects) w1 = step(w1, { type: "store-failed", write: eff.write }).state;
+
+    // Connect while store still fails: A1 sends via ownOnlyHere and settles ok locally.
+    const online = step(w1, {
+      type: "connected",
+      environmentIds: new Set([ENV]),
+      ready: new Set([ENV]),
+    });
+    w1 = online.state;
+    const sendEff = online.effects.find((e) => e.type === "send")!;
+    if (sendEff.type !== "send") throw new Error("expected answer send effect");
+    w1 = step(w1, { type: "sent", id: sendEff.id, result: okResult }).state;
+
+    // Hand off to W2: N1 must be stored cleanly (not orphaned) and ready to send without after.
+    const handed = zenHandOff(w1);
+    let w2 = zenMachine("w2");
+    w2 = step(w2, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} }).state;
+    const w2Adopted = step(w2, { type: "adopt", ops: handed });
+    const w2Store = w2Adopted.effects.find((e) => e.type === "store")!;
+    if (w2Store.type !== "store") throw new Error("expected W2 store effect");
+    const applied = applyZenOutboxOps({}, w2Store.ops, now + 1_000, {}, {});
+    const noteEntry = Object.values(applied.entries).find(
+      (entry) => entry.kind === "message" && entry.text.includes("<p1>"),
+    );
+    expect(noteEntry).toBeDefined();
+    expect(noteEntry?.kind === "message" ? noteEntry.after : undefined).toBeUndefined();
+  });
+
+  it("retargets follow-up notes onto replacement answer when handing off replaced answer + notes + replacement", () => {
+    let nextId = 1;
+    const now = START;
+    const step = (m: ZenMachine, event: ZenEvent) =>
+      zenReduce(m, event, { now, newId: () => `c${nextId++}` });
+    const { queue, threads, pending } = makeQuestionSetup();
+
+    let w1 = zenMachine("w1");
+    w1 = step(w1, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} }).state;
+    w1 = step(w1, { type: "connected", environmentIds: new Set(), ready: new Set() }).state;
+    w1 = step(w1, { type: "queue", items: queue, threads }).state;
+    w1 = step(w1, {
+      type: "detail",
+      thread: { environmentId: ENV, threadId: "t1" } as never,
+      pending,
+      outcomes: new Map(),
+    }).state;
+
+    // Pin p1, answer with A1 (queues A1 + N1 after A1, both fail), then replace A1 with A2.
+    w1 = step(w1, { type: "pin-mode", on: true }).state;
+    w1 = step(w1, { type: "pin-add", pin: makePin("p1"), active: true }).state;
+    const a1Step = step(w1, { type: "key", digit: 1 });
+    w1 = a1Step.state;
+    const storeEffects = a1Step.effects.filter(
+      (e): e is Extract<ZenEffect, { type: "store" }> => e.type === "store",
+    );
+    expect(storeEffects.length).toBe(2);
+    const a1CommandId =
+      storeEffects[0]?.ops[0]?.op === "queue" ? storeEffects[0].ops[0].entry.commandId : undefined;
+    expect(
+      storeEffects[1]?.ops.some((op) => op.op === "queue" && op.afterCommand === a1CommandId),
+    ).toBe(true);
+    for (const eff of storeEffects) w1 = step(w1, { type: "store-failed", write: eff.write }).state;
+
+    w1 = step(w1, { type: "key", digit: 2 }).state;
+
+    // Hand off to W2: A2 and N1 must both be stored (not orphaned), with N1 waiting on A2.
+    const handed = zenHandOff(w1);
+    let w2 = zenMachine("w2");
+    w2 = step(w2, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} }).state;
+    const w2Adopted = step(w2, { type: "adopt", ops: handed });
+    const w2Store = w2Adopted.effects.find((e) => e.type === "store")!;
+    if (w2Store.type !== "store") throw new Error("expected W2 store effect");
+    const applied = applyZenOutboxOps({}, w2Store.ops, now + 1_000, {}, {});
+    const answerEntry = Object.values(applied.entries).find((entry) => entry.kind === "answer");
+    const noteEntry = Object.values(applied.entries).find(
+      (entry) => entry.kind === "message" && entry.text.includes("<p1>"),
+    );
+    expect(answerEntry).toBeDefined();
+    expect(answerEntry?.commandId).not.toBe(a1CommandId);
+    expect(noteEntry).toBeDefined();
+    expect(noteEntry?.kind === "message" ? noteEntry.after : undefined).toBe(answerEntry?.id);
+  });
+
+  it("drops closing flag in readOwnAnswers when another window refused and dropped an offline reply", () => {
+    let nextId = 1;
+    const now = START;
+    const step = (m: ZenMachine, event: ZenEvent) =>
+      zenReduce(m, event, { now, newId: () => `c${nextId++}` });
+    const { queue, threads } = makeReplyItems(1);
+    const itemKey = queue[0]!.key;
+
+    let w1 = zenMachine("w1");
+    w1 = step(w1, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} }).state;
+    w1 = step(w1, { type: "connected", environmentIds: new Set(), ready: new Set() }).state;
+    w1 = step(w1, { type: "queue", items: queue, threads }).state;
+    w1 = step(w1, { type: "dock-text", text: "typed-r10-3" }).state;
+    const sent = step(w1, { type: "dock-send" });
+    w1 = sent.state;
+    const qStore = sent.effects.find((e) => e.type === "store")!;
+    if (qStore.type !== "store") throw new Error("expected queue store effect");
+    const applied = applyZenOutboxOps({}, qStore.ops, now, {}, {});
+    const commandId = Object.values(applied.entries)[0]!.commandId;
+    w1 = step(w1, {
+      type: "stored",
+      write: qStore.write,
+      entries: applied.entries,
+      gone: applied.gone,
+      receipts: applied.receipts,
+      results: applied.results,
+    }).state;
+    expect(w1.closing[itemKey]).toBeDefined();
+
+    // Another window settles the reply refused and drops it, leaving gone["refused:" + commandId].
+    const isoNow = new Date(now + 10_000).toISOString();
+    w1 = step(w1, {
+      type: "stored",
+      write: null,
+      entries: {},
+      gone: { [commandId]: isoNow, [`refused:${commandId}`]: isoNow },
+      receipts: {},
+    }).state;
+    expect(w1.closing[itemKey]).toBeUndefined();
+  });
+
+  it("recovers pins for newer orphaned notes in a retryStore merge that also contains an earlier refused answer on the same request", () => {
+    let nextId = 1;
+    let now = START;
+    const step = (m: ZenMachine, event: ZenEvent) =>
+      zenReduce(m, event, { now, newId: () => `c${nextId++}` });
+    const { queue, threads, pending } = makeQuestionSetup();
+
+    let w1 = zenMachine("w1");
+    w1 = step(w1, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} }).state;
+    w1 = step(w1, { type: "connected", environmentIds: new Set(), ready: new Set() }).state;
+    w1 = step(w1, { type: "queue", items: queue, threads }).state;
+    w1 = step(w1, {
+      type: "detail",
+      thread: { environmentId: ENV, threadId: "t1" } as never,
+      pending,
+      outcomes: new Map(),
+    }).state;
+
+    // A1 queued on failing store, sent via ownOnlyHere, refused locally (follows drained).
+    const a1Step = step(w1, { type: "key", digit: 1 });
+    w1 = a1Step.state;
+    const a1Store = a1Step.effects.find((e) => e.type === "store")!;
+    if (a1Store.type !== "store") throw new Error("expected A1 store effect");
+    const answerEntry = a1Store.ops[0]?.op === "queue" ? a1Store.ops[0].entry : undefined;
+    if (!answerEntry) throw new Error("expected answer entry");
+    w1 = step(w1, { type: "store-failed", write: a1Store.write }).state;
+
+    const online = step(w1, {
+      type: "connected",
+      environmentIds: new Set([ENV]),
+      ready: new Set([ENV]),
+    });
+    w1 = online.state;
+    const sendEff = online.effects.find((e) => e.type === "send")!;
+    if (sendEff.type !== "send") throw new Error("expected A1 send effect");
+    w1 = step(w1, { type: "sent", id: sendEff.id, result: refusedResult }).state;
+
+    // Go offline (store still failing): user pins p2 and gives a new answer A2 (queuing A2 + N2 after A2).
+    w1 = step(w1, { type: "connected", environmentIds: new Set(), ready: new Set() }).state;
+    w1 = step(w1, { type: "pin-mode", on: true }).state;
+    w1 = step(w1, { type: "pin-add", pin: makePin("p2"), active: true }).state;
+    w1 = step(w1, { type: "key", digit: 2 }).state;
+
+    // Meanwhile another window already stored a claimed answer A3 on the same request in IDB.
+    const otherAnswer: ZenOutboxEntry = {
+      ...answerEntry,
+      commandId: "other-c" as never,
+      queuedBy: "w-other",
+      queuedAt: new Date(now + 100).toISOString(),
+      attemptedAt: new Date(now + 200).toISOString(),
+      claim: { by: "w-other", until: new Date(now + 60_000).toISOString() },
+    };
+
+    // Store recovers: retryStore merges [queue(A1), settle(A1, refused), queue(A2), queue(N2)].
+    now += 6_000;
+    const retried = step(w1, { type: "tick" });
+    w1 = retried.state;
+    const retryStore = retried.effects.find((e) => e.type === "store")!;
+    if (retryStore.type !== "store") throw new Error("expected retry store effect");
+    const applied = applyZenOutboxOps(
+      { [otherAnswer.id]: otherAnswer },
+      retryStore.ops,
+      now,
+      {},
+      {},
+    );
+    w1 = step(w1, {
+      type: "stored",
+      write: retryStore.write,
+      entries: applied.entries,
+      gone: applied.gone,
+      receipts: applied.receipts,
+      results: applied.results,
+    }).state;
+
+    // N2 was orphaned because A2 failed against A3; p2 must be recovered to pins, not suppressed by A1's refusal.
+    const pinsInW1 = Object.values(w1.pins).flatMap((set) => set.pins.map((p) => p.id));
+    expect(pinsInW1).toContain("p2");
+  });
+
+  it("waits for store confirmation on an adopted settle(refused) when adopting window already has a failed write", () => {
+    let nextId = 1;
+    let now = START;
+    const step = (m: ZenMachine, event: ZenEvent) =>
+      zenReduce(m, event, { now, newId: () => `c${nextId++}` });
+    const { queue, threads } = makeReplyItems(1);
+
+    // W1 queues E1 on a failing store, sends via ownOnlyHere, then closes while queue+claim and settle(refused) are in flight.
+    let w1 = zenMachine("w1");
+    w1 = step(w1, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} }).state;
+    w1 = step(w1, { type: "connected", environmentIds: new Set(), ready: new Set() }).state;
+    w1 = step(w1, { type: "queue", items: queue, threads }).state;
+    w1 = step(w1, { type: "dock-text", text: "typed-r10-5" }).state;
+    const queued = step(w1, { type: "dock-send" });
+    w1 = queued.state;
+    const qStore = queued.effects.find((e) => e.type === "store")!;
+    if (qStore.type !== "store") throw new Error("expected queue store effect");
+    const queueOp = qStore.ops[0]!;
+    w1 = step(w1, { type: "store-failed", write: qStore.write }).state;
+
+    const online = step(w1, {
+      type: "connected",
+      environmentIds: new Set([ENV]),
+      ready: new Set([ENV]),
+    });
+    w1 = online.state;
+    const sendEff = online.effects.find((e) => e.type === "send")!;
+    if (sendEff.type !== "send") throw new Error("expected send effect");
+
+    now += 6_000;
+    w1 = step(w1, { type: "tick" }).state;
+    w1 = step(w1, { type: "sent", id: sendEff.id, result: refusedResult }).state;
+    const handed = zenHandOff(w1);
+    const settleOp = handed.find((op) => op.op === "settle" && op.outcome === "refused")!;
+    expect(settleOp).toBeDefined();
+
+    // W2 adopts queue(E1) while W2's store fails (putting E1 in W2's failed write so onlyHere is true),
+    // then adopts settle(E1, refused) while W2's store is still failing.
+    let w2 = zenMachine("w2");
+    w2 = step(w2, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} }).state;
+    const adoptQ = step(w2, { type: "adopt", ops: [queueOp] });
+    w2 = adoptQ.state;
+    const adoptQStore = adoptQ.effects.find((e) => e.type === "store")!;
+    if (adoptQStore.type !== "store") throw new Error("expected W2 queue store effect");
+    w2 = step(w2, { type: "store-failed", write: adoptQStore.write }).state;
+
+    const adoptSettle = step(w2, { type: "adopt", ops: [settleOp] });
+    w2 = adoptSettle.state;
+    // Adopted settle(refused) must wait for IDB confirmation instead of firing composer/toast locally.
+    expect(adoptSettle.effects.filter((e) => e.type === "composer")).toEqual([]);
+    expect(
+      adoptSettle.effects.filter((e) => e.type === "toast" && e.toast.kind === "unsent"),
+    ).toEqual([]);
+
+    // Meanwhile W3 already stored and settled E1 refused in IDB; when W2 retries against IDB, still no duplicate.
+    const baseEntry = queueOp.op === "queue" ? queueOp.entry : undefined;
+    if (!baseEntry || baseEntry.kind !== "message") throw new Error("expected message entry");
+    const alreadySettled: ZenOutboxEntry = {
+      ...baseEntry,
+      settled: { outcome: "refused", at: new Date(now + 100).toISOString(), by: "w3" },
+    };
+    now += 6_000;
+    const retried = step(w2, { type: "tick" });
+    w2 = retried.state;
+    const retryStore = retried.effects.find((e) => e.type === "store")!;
+    if (retryStore.type !== "store") throw new Error("expected W2 retry store effect");
+    const applied = applyZenOutboxOps(
+      { [alreadySettled.id]: alreadySettled },
+      retryStore.ops,
+      now,
+      {},
+      {},
+    );
+    const done = step(w2, {
+      type: "stored",
+      write: retryStore.write,
+      entries: applied.entries,
+      gone: applied.gone,
+      receipts: applied.receipts,
+      results: applied.results,
+    });
+    expect(done.effects.filter((e) => e.type === "composer")).toEqual([]);
+    expect(done.effects.filter((e) => e.type === "toast" && e.toast.kind === "unsent")).toEqual([]);
+  });
+
+  it("picks the newest matching claimReceipts entry when an earlier hop commits after a later hop", () => {
+    const entry: ZenOutboxEntry = {
+      id: "msg:c1",
+      commandId: "c1" as never,
+      kind: "message",
+      environmentId: ENV as never,
+      threadId: "t1" as never,
+      itemKey: "k1",
+      queuedAt: new Date(START).toISOString(),
+      queuedBy: "w1",
+      messageId: "m1" as never,
+      text: "Notes pinned:\n<p1>",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      pins: {
+        key: "k1",
+        requestId: null,
+        pins: [{ ...makePin("p1"), note: "" }],
+      },
+    };
+
+    // Hop 2 commits first and removes entry, recording { took: true, removed: [entry] } under w2:1:0.
+    const hop2 = applyZenOutboxOps(
+      { [entry.id]: entry },
+      [
+        {
+          op: "take-back",
+          id: entry.id,
+          commandId: entry.commandId,
+          opId: "w2:1:0",
+          claimReceipts: ["w1:1:0"],
+        },
+      ],
+      START + 1_000,
+      {},
+      {},
+    );
+    expect(hop2.results[0]).toEqual({ took: true, removed: [entry] });
+
+    // Stalled Hop 1 commits second: entry is already gone, so w1:1:0 records { took: false, removed: [] }.
+    const hop1Late = applyZenOutboxOps(
+      hop2.entries,
+      [
+        {
+          op: "take-back",
+          id: entry.id,
+          commandId: entry.commandId,
+          opId: "w1:1:0",
+        },
+      ],
+      START + 2_000,
+      hop2.gone,
+      hop2.receipts,
+    );
+    expect(hop1Late.results[0]).toEqual({ took: false, removed: [] });
+    expect(hop1Late.receipts["w1:1:0"]).toBeDefined();
+    expect(hop1Late.receipts["w2:1:0"]).toBeDefined();
+
+    // Hop 3 claims ["w1:1:0", "w2:1:0"] and must pick w2:1:0 ({ took: true, removed: [entry] }), not w1:1:0.
+    const hop3 = applyZenOutboxOps(
+      hop1Late.entries,
+      [
+        {
+          op: "take-back",
+          id: entry.id,
+          commandId: entry.commandId,
+          opId: "w3:1:0",
+          claimReceipts: ["w1:1:0", "w2:1:0"],
+        },
+      ],
+      START + 3_000,
+      hop1Late.gone,
+      hop1Late.receipts,
+    );
+    expect(hop3.results[0]).toEqual({ took: true, removed: [entry] });
+    expect(hop3.receipts["w1:1:0"]).toBeUndefined();
+    expect(hop3.receipts["w2:1:0"]).toBeUndefined();
+    expect(hop3.receipts["w3:1:0"]?.result).toEqual({ took: true, removed: [entry] });
+  });
+
+  it("does not resurrect a dismissed direct refusal across zenHandOff on a failing store", () => {
+    let nextId = 1;
+    const now = START;
+    const step = (m: ZenMachine, event: ZenEvent) =>
+      zenReduce(m, event, { now, newId: () => `c${nextId++}` });
+    const { queue, threads } = makeReplyItems(2);
+
+    let w1 = zenMachine("w1");
+    w1 = step(w1, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} }).state;
+    w1 = step(w1, {
+      type: "connected",
+      environmentIds: new Set([ENV]),
+      ready: new Set([ENV]),
+    }).state;
+    w1 = step(w1, { type: "queue", items: queue, threads }).state;
+    w1 = step(w1, { type: "dock-text", text: "typed-r10-7" }).state;
+    const sent = step(w1, { type: "dock-send" });
+    w1 = sent.state;
+    const sendEff = sent.effects.find((e) => e.type === "send")!;
+    if (sendEff.type !== "send") throw new Error("expected direct send effect");
+
+    // Direct send is refused -> recordRefusal queues refused:c1 -> store fails.
+    const refused = step(w1, { type: "sent", id: sendEff.id, result: refusedResult });
+    w1 = refused.state;
+    const refStore = refused.effects.find((e) => e.type === "store")!;
+    if (refStore.type !== "store") throw new Error("expected refusal store effect");
+    w1 = step(w1, { type: "store-failed", write: refStore.write }).state;
+
+    // User moves past the item -> dropRefusals queues drop(refused:c1) on the failing store.
+    w1 = step(w1, { type: "go", key: queue[1]!.key }).state;
+
+    // Closing page must not hand off the dismissed refusal.
+    const handed = zenHandOff(w1);
+    expect(handed.filter((op) => op.op === "queue" && op.entry.kind === "refused")).toEqual([]);
   });
 });
 
