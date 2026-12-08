@@ -56,10 +56,11 @@ import {
   zenDockPending,
   zenEntrySending,
   zenItemActions,
-  zenLeaveFailure,
+  zenRefusals,
   zenLeavePending,
   zenRequestState,
   type ZenMachine,
+  type ZenRefusal,
 } from "./zenMachine";
 import type { ZenOutboxEntry } from "./zenOutbox";
 import { useZenNow } from "./useZenQueue";
@@ -127,6 +128,7 @@ export function ZenItem(props: ZenItemProps) {
   const snoozeAllowed = actions.remind;
   const snooze = useZenSnooze(threadRef, now);
   const leaving = zenLeavePending(machine, item.key, Date.parse(now));
+  const refused = zenRefusals(machine, item.key);
 
   const words = turn.messageItemIds.map((itemId) => (
     <ZenAgentMessage key={itemId} threadRef={threadRef} itemId={itemId} />
@@ -216,12 +218,27 @@ export function ZenItem(props: ZenItemProps) {
                 ended={section.ended !== null}
               />
             )}
-            {section.ended !== null ? <ZenEnded end={section.ended} /> : null}
+            {/* An ended card's line above already says how its one request ended. */}
+            {section.ended !== null && !(props.ended && sections.length === 1) ? (
+              <ZenEnded end={section.ended} />
+            ) : null}
+            <ZenRefused
+              refused={refused.filter((refusal) => refusal.requestId === section.requestId)}
+              explained={section.ended !== null}
+            />
           </section>
         ) : null,
       )}
       <ZenWaitingToSend machine={machine} itemKey={item.key} />
       <ZenLeaveState machine={machine} itemKey={item.key} now={now} />
+      <ZenRefused
+        refused={refused.filter(
+          (refusal) =>
+            refusal.requestId === null ||
+            !sections.some((section) => section.requestId === refusal.requestId),
+        )}
+        explained={props.ended}
+      />
       <ZenPinnedNotes machine={machine} pinKey={dockKey} />
       {actions.done ? (
         <ZenReadActions
@@ -339,10 +356,7 @@ function ZenRequestSkeleton() {
   );
 }
 
-/**
- * A Done, Keep or Remind of this item still to settle, or the one the server refused, so a send
- * that cannot go yet or did not go is never quietly lost.
- */
+/** A Done, Keep or Remind of this item still to settle, so a send that cannot go yet shows. */
 function ZenLeaveState({
   machine,
   itemKey,
@@ -354,7 +368,6 @@ function ZenLeaveState({
 }) {
   const gt = useGT();
   const pending = zenLeavePending(machine, itemKey, Date.parse(now));
-  const failed = zenLeaveFailure(machine, itemKey);
   if (pending !== null) {
     const label = pending.sending
       ? { done: gt`Marking it done`, keep: gt`Keeping it`, snooze: gt`Snoozing it` }[pending.action]
@@ -377,23 +390,55 @@ function ZenLeaveState({
       </p>
     );
   }
-  if (failed === null) return null;
-  const title = { done: gt`Not marked done`, keep: gt`Not kept`, snooze: gt`Not snoozed` }[
-    failed.action
-  ];
+  return null;
+}
+
+/**
+ * What the machine refused on this item, from any window, until the user moves past it. Beside a
+ * section that says how its request ended, that says why.
+ */
+function ZenRefused({
+  refused,
+  explained = false,
+}: {
+  refused: ReadonlyArray<ZenRefusal>;
+  explained?: boolean;
+}) {
+  const gt = useGT();
+  if (refused.length === 0) return null;
+  const titles = {
+    answer: gt`Answer not counted`,
+    decision: gt`Decision not counted`,
+    message: gt`Message not sent`,
+    done: gt`Not marked done`,
+    keep: gt`Not kept`,
+    snooze: gt`Not snoozed`,
+  };
   return (
-    <p
-      className="m-0 flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/8 px-4 py-2.5 text-sm text-foreground"
-      role="alert"
-    >
-      <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
-      <span className="min-w-0">
-        {title}
-        {failed.message === null ? null : (
-          <span className="text-muted-foreground"> {failed.message}</span>
-        )}
-      </span>
-    </p>
+    <ul className="m-0 flex list-none flex-col gap-2 p-0">
+      {refused.map((refusal) => (
+        <li
+          key={refusal.id}
+          className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/8 px-4 py-2.5 text-sm text-foreground"
+          role="alert"
+        >
+          <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <span className="flex min-w-0 flex-col gap-1">
+            <span>
+              {titles[refusal.action]}
+              {refusal.message === null || explained ? null : (
+                <span className="line-clamp-2 text-muted-foreground"> {refusal.message}</span>
+              )}
+            </span>
+            {refusal.text === null ? null : (
+              <span className="line-clamp-3 border-s-2 border-destructive/40 ps-2 whitespace-pre-wrap text-muted-foreground">
+                {refusal.text}
+              </span>
+            )}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

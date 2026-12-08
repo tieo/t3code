@@ -1,4 +1,5 @@
 import type { PendingUserInputAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 import {
   CommandId,
   type EnvironmentId,
@@ -19,6 +20,8 @@ interface ZenOutboxBase {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly itemKey: string;
+  /** The item as the user saw it then, so its card can show a refusal after it left the list. */
+  readonly item?: ZenItem;
   readonly queuedAt: string;
   /** The window that queued it, which alone may take it back; absent on entries from before. */
   readonly queuedBy?: string;
@@ -31,7 +34,7 @@ interface ZenOutboxBase {
   readonly retryAt?: string;
   /** Steps that landed, so a send that goes again starts after them. */
   readonly landed?: ReadonlyArray<string>;
-  /** How its send ended, kept for the windows that still show it. */
+  /** How its send ended: a landing until every window read it, a refusal until the user moved past it. */
   readonly settled?: {
     readonly outcome: "ok" | "refused";
     readonly at: string;
@@ -110,6 +113,14 @@ export type ZenOutboxEntry =
       readonly unsnooze: boolean;
       readonly unread: boolean;
       readonly openItems: ReadonlyArray<ZenOutboxOpenItem>;
+    })
+  | (ZenOutboxBase & {
+      /** A send made while connected that the machine refused; never sent, always settled. */
+      readonly kind: "refused";
+      readonly what: "answer" | "decision" | "message";
+      readonly requestId: RuntimeRequestId | null;
+      /** What the user gave, which the card shows as not counted. */
+      readonly text?: string;
     });
 
 export type ZenOutboxEntries = Readonly<Record<string, ZenOutboxEntry>>;
@@ -131,6 +142,8 @@ export type ZenOutboxOp =
       readonly entry: ZenOutboxEntry;
       /** Notes another window queued after the entry it replaces go with that entry. */
       readonly dropOthersNotes?: boolean;
+      /** Notes go after this command of the entry they follow, and with no other. */
+      readonly afterCommand?: string;
     }
   | {
       readonly op: "drop";
@@ -175,9 +188,14 @@ export interface ZenOutboxOpResult {
   readonly removed: ReadonlyArray<ZenOutboxEntry>;
   /** The queued entry left the outbox before: it went out or was taken back. */
   readonly gone?: true;
+  /** Notes whose answer is no longer the one waiting, so they cannot follow it. */
+  readonly orphaned?: true;
 }
 
-/** When each command left the outbox, so a late copy of its queueing never sends it again. */
+/**
+ * When each command left the outbox or the store refused its queueing, so a late copy of the
+ * queueing never stores it again.
+ */
 export type ZenOutboxGone = Readonly<Record<string, string>>;
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -226,6 +244,8 @@ function zenOutboxSteps(entry: ZenOutboxEntry): ReadonlyArray<string> {
         ...(entry.unread ? ["unread"] : []),
         ...entry.openItems.map((item) => `reopen:${item.environmentId}:${item.itemId}`),
       ];
+    case "refused":
+      return [];
   }
 }
 
@@ -248,9 +268,14 @@ export function zenOutboxBackoffUntil(entry: ZenOutboxEntry, now: number) {
   return at > now ? at : null;
 }
 
-/** A settled entry every window had time to read, which the outbox no longer keeps. */
+/**
+ * A settled entry every window had time to read, which the outbox no longer keeps. A refusal stays
+ * until the user moves past its item, but for an undo's, which only a toast tells.
+ */
 export const isZenOutboxSettledStale = (entry: ZenOutboxEntry, now: number) =>
-  entry.settled !== undefined && Date.parse(entry.settled.at) + SETTLED_STALE_MS <= now;
+  entry.settled !== undefined &&
+  (entry.settled.outcome === "ok" || entry.kind === "reopen") &&
+  Date.parse(entry.settled.at) + SETTLED_STALE_MS <= now;
 
 /** One queued answer per request: answering again offline replaces it. */
 export function zenOutboxAnswerId(environmentId: string, requestId: string) {
@@ -284,7 +309,11 @@ export function applyZenOutboxOps(
   const remove = (ids: ReadonlyArray<string>) => {
     const removed = ids.flatMap((id) => (entries[id] === undefined ? [] : [entries[id]!]));
     for (const id of ids) delete entries[id];
-    for (const entry of removed) gone[entry.commandId] = iso(now);
+    for (const entry of removed) {
+      gone[entry.commandId] = iso(now);
+      // A window that never read the refusal learns from this that its entry did not land.
+      if (entry.settled?.outcome === "refused") gone[`refused:${entry.commandId}`] = iso(now);
+    }
     return removed;
   };
   const notesOf = (id: string) => zenOutboxNotesAfter(entries, id).map((note) => note.id);
@@ -303,11 +332,24 @@ export function applyZenOutboxOps(
           results.push({ took: false, removed: [], gone: true });
           break;
         }
+        if (op.afterCommand !== undefined && op.entry.kind === "message" && op.entry.after) {
+          const after = entries[op.entry.after];
+          if (after?.commandId !== op.afterCommand || after.settled?.outcome === "refused") {
+            gone[op.entry.commandId] = iso(now);
+            results.push({ took: false, removed: [], orphaned: true });
+            break;
+          }
+        }
+        // A later answer replaces one no window tried, or one refused; of two given in the same
+        // moment in two windows the one stored first stays, and the other window says so.
+        const older =
+          current !== undefined &&
+          (current.queuedAt < op.entry.queuedAt || current.queuedBy === op.entry.queuedBy);
         if (
           current !== undefined &&
-          !(canTakeBackZenOutbox(current) && current.queuedAt <= op.entry.queuedAt) &&
-          current.settled?.outcome !== "refused"
+          !(older && (canTakeBackZenOutbox(current) || current.settled?.outcome === "refused"))
         ) {
+          gone[op.entry.commandId] = iso(now);
           results.push({ took: false, removed: [] });
           break;
         }
@@ -319,8 +361,7 @@ export function applyZenOutboxOps(
                 .filter((note) => note.queuedBy === current.queuedBy)
                 .map((note) => note.id)
             : [];
-        const removed = [...(current === undefined ? [] : [current]), ...remove(others)];
-        if (current !== undefined) gone[current.commandId] = iso(now);
+        const removed = [...remove(current === undefined ? [] : [current.id]), ...remove(others)];
         entries[op.entry.id] = op.entry;
         results.push({ took: true, removed });
         break;
