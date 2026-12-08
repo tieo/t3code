@@ -95,7 +95,6 @@ import { shellEnvironment } from "../../state/shell.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
 import { type PendingThreadMessage, threadPendingMessageAtom } from "../../state/threadOutbox.ts";
 import {
-  composerModelPick,
   composerSettingsAtom,
   environmentProjects,
   environmentThreadDetails,
@@ -489,10 +488,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (missingWorkspace !== null) return Promise.resolve(null);
     return resumeThreadRun(
       threadRef,
-      composerModelPick(
-        appAtomRegistry.get(composerSettingsAtom(threadRef)),
-        appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef))?.modelSelection,
-      ) ?? null,
+      appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
     );
   };
   const resume = async () => {
