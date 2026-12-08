@@ -281,6 +281,7 @@ type ZenThen =
       readonly outcome: "ok" | "refused";
       readonly message: string | null;
       readonly notesSent: boolean;
+      readonly adopted?: true;
     }
   | { readonly kind: "queued"; readonly entry: ZenOutboxEntry }
   /** Adopted from a closed page, whose pins come back to this window as its own. */
@@ -794,18 +795,33 @@ function viewOf(
 export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
   const entries = state.outbox.entries;
   const unstoredQueued = new Set<string>();
+  const maybeStoredQueued = new Set<string>();
   const settledOk = new Set<string>();
+  const pendingRefused = new Set<string>();
   const handledRefused = new Set<string>();
   const droppedRefused = new Set<string>();
   const removedByHandled = new Set<string>();
   const takenBackHere = new Set<string>();
+  const droppedHere = new Set<string>();
   const replacedHere = new Set<string>();
+  const replacedBy = new Map<string, string>();
   for (const write of state.outbox.writes) {
     for (const [index, op] of write.ops.entries()) {
       if (op.op === "queue") {
         unstoredQueued.add(op.entry.commandId);
-        for (const gone of write.optimistic[index]?.removed ?? [])
+        if (!write.failed || write.hadUncertain === true) maybeStoredQueued.add(op.entry.commandId);
+        for (const gone of write.optimistic[index]?.removed ?? []) {
+          replacedBy.set(gone.commandId, op.entry.commandId);
           if (unstoredQueued.has(gone.commandId)) replacedHere.add(gone.commandId);
+        }
+        continue;
+      }
+      if (op.op === "drop") {
+        if (unstoredQueued.has(op.commandId)) {
+          droppedHere.add(op.commandId);
+          for (const gone of write.optimistic[index]?.removed ?? [])
+            droppedHere.add(gone.commandId);
+        }
         continue;
       }
       if (op.op === "take-back") {
@@ -827,18 +843,38 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
       const pending = write.follows.some(
         (item) => item.op === index && item.follow.kind === "settled",
       );
-      if (pending) continue;
+      if (pending) {
+        pendingRefused.add(op.commandId);
+        continue;
+      }
       handledRefused.add(op.commandId);
       if (op.drop) droppedRefused.add(op.commandId);
       for (const gone of write.optimistic[index]?.removed ?? [])
         removedByHandled.add(gone.commandId);
     }
   }
-  const unstored = state.outbox.writes.flatMap((write) =>
+  const finalCommand = (commandId: string) => {
+    let current = commandId;
+    const visited = new Set<string>();
+    while (replacedBy.has(current) && !visited.has(current)) {
+      visited.add(current);
+      current = replacedBy.get(current)!;
+    }
+    return current;
+  };
+  const rawUnstored = state.outbox.writes.flatMap((write) =>
     write.ops.flatMap((op, index): ReadonlyArray<ZenOutboxOp> => {
       if (op.op === "take-back") return takenBackHere.has(op.commandId) ? [] : [op];
-      if (op.op === "settle" && op.outcome === "ok")
-        return unstoredQueued.has(op.commandId) ? [] : [op];
+      if (op.op === "settle" && op.outcome === "ok") {
+        const onlyLocal = unstoredQueued.has(op.commandId) && !maybeStoredQueued.has(op.commandId);
+        const sameAtomicQueue =
+          write.hadUncertain !== true &&
+          write.ops.some(
+            (prev, prevIndex) =>
+              prevIndex < index && prev.op === "queue" && prev.entry.commandId === op.commandId,
+          );
+        return onlyLocal || sameAtomicQueue ? [] : [op];
+      }
       if (op.op === "settle" && op.outcome === "refused") {
         const match = write.follows.find(
           (item) => item.op === index && item.follow.kind === "settled",
@@ -852,23 +888,75 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
         droppedRefused.has(op.entry.commandId) ||
         removedByHandled.has(op.entry.commandId) ||
         takenBackHere.has(op.entry.commandId) ||
+        droppedHere.has(op.entry.commandId) ||
         replacedHere.has(op.entry.commandId)
       )
         return [];
       const seen = entries[op.entry.id];
-      if (seen?.commandId !== op.entry.commandId)
-        return handledRefused.has(op.entry.commandId) ? [] : [op];
-      const next =
-        seen.settled !== undefined && handledRefused.has(op.entry.commandId)
-          ? { ...seen, settled: { ...seen.settled, handled: true as const } }
-          : seen;
-      if (next.settled !== op.entry.settled) {
-        const { opId: _drop, claimReceipts: _claims, ...rest } = op;
-        return [{ ...rest, entry: next }];
+      if (seen?.commandId !== op.entry.commandId && handledRefused.has(op.entry.commandId))
+        return [];
+      const baseOp: Extract<ZenOutboxOp, { op: "queue" }> = (() => {
+        if (seen?.commandId !== op.entry.commandId) return op;
+        const next: ZenOutboxEntry =
+          pendingRefused.has(op.entry.commandId) &&
+          seen.kind !== "refused" &&
+          seen.settled !== undefined
+            ? (({ settled: _settled, ...unsettled }) => unsettled)(seen)
+            : seen.settled !== undefined && handledRefused.has(op.entry.commandId)
+              ? { ...seen, settled: { ...seen.settled, handled: true as const } }
+              : seen;
+        if (next.settled !== op.entry.settled) {
+          const { opId: _drop, claimReceipts: _claims, ...rest } = op;
+          return { ...rest, entry: next };
+        }
+        return { ...op, entry: next };
+      })();
+      if (
+        baseOp.afterCommand !== undefined &&
+        baseOp.entry.kind === "message" &&
+        baseOp.entry.after !== undefined
+      ) {
+        const target = finalCommand(baseOp.afterCommand);
+        if (settledOk.has(target)) {
+          const { afterCommand: _afterCommand, ...opRest } = baseOp;
+          const { after: _after, ...entryRest } = baseOp.entry;
+          return [{ ...opRest, entry: entryRest }];
+        }
+        if (target !== baseOp.afterCommand) return [{ ...baseOp, afterCommand: target }];
       }
-      return [{ ...op, entry: next }];
+      return [baseOp];
     }),
   );
+  // Notes retargeted onto a replacement answer go right after that answer is queued.
+  const queuedInUnstored = new Set<string>(
+    rawUnstored.flatMap((op) => (op.op === "queue" ? [op.entry.commandId] : [])),
+  );
+  const deferredByTarget = new Map<string, Array<ZenOutboxOp>>();
+  const seenQueued = new Set<string>();
+  const unstored: Array<ZenOutboxOp> = [];
+  for (const op of rawUnstored) {
+    if (
+      op.op === "queue" &&
+      op.afterCommand !== undefined &&
+      queuedInUnstored.has(op.afterCommand) &&
+      !seenQueued.has(op.afterCommand)
+    ) {
+      const bucket = deferredByTarget.get(op.afterCommand) ?? [];
+      bucket.push(op);
+      deferredByTarget.set(op.afterCommand, bucket);
+      continue;
+    }
+    unstored.push(op);
+    if (op.op === "queue") {
+      seenQueued.add(op.entry.commandId);
+      const waiting = deferredByTarget.get(op.entry.commandId);
+      if (waiting !== undefined) {
+        unstored.push(...waiting);
+        deferredByTarget.delete(op.entry.commandId);
+      }
+    }
+  }
+  for (const waiting of deferredByTarget.values()) unstored.push(...waiting);
   const out = Object.values(state.commands).flatMap((command): ReadonlyArray<ZenOutboxOp> => {
     const entry = sentMessageEntry(state, command);
     return entry === null ? [] : [{ op: "queue", entry: { ...entry, attempts: 1 } }];
@@ -2644,26 +2732,45 @@ function follow(ctx: Ctx, write: ZenWrite, results: ReadonlyArray<ZenOutboxOpRes
         else if (ctx.s.outbox.entries[then.entry.id]?.commandId !== then.entry.commandId)
           refusedAfterLeaving(ctx, then);
         break;
-      case "queued":
+      case "queued": {
+        const queueOp = write.ops[op];
         queued(
           ctx,
           then.entry,
           result,
           write.ops.some(
-            (op) =>
+            (op, opIndex) =>
               op.op === "settle" &&
               (op.commandId === then.entry.commandId ||
                 (op.outcome === "refused" &&
                   then.entry.kind === "message" &&
                   then.entry.after === op.id &&
+                  ((queueOp?.op === "queue" && queueOp.afterCommand === op.commandId) ||
+                    (write.optimistic[opIndex]?.removed.some(
+                      (gone) => gone.commandId === then.entry.commandId,
+                    ) ??
+                      false)) &&
                   !write.follows.some(
                     (item) =>
                       item.follow.kind === "settled" &&
                       item.follow.entry.commandId === op.commandId,
                   ))),
-          ),
+          ) ||
+            write.ops.some(
+              (other, opIndex) =>
+                other.op === "take-back" &&
+                !write.follows.some(
+                  (item) => item.op === opIndex && item.follow.kind === "taken-back",
+                ) &&
+                (other.commandId === then.entry.commandId ||
+                  (write.optimistic[opIndex]?.removed.some(
+                    (gone) => gone.commandId === then.entry.commandId,
+                  ) ??
+                    false)),
+            ),
         );
         break;
+      }
       case "taken-back": {
         if (result.took) {
           tookBack(ctx, result.removed, then.adopted === true);
@@ -2700,10 +2807,10 @@ function storeFailed(ctx: Ctx, writeId: number, uncertain = false) {
   // A write that timed out may still have committed, so its follow-ups wait for its retry receipt.
   const goesNow = ({ follow: then }: { readonly follow: ZenThen }) => {
     if (isUncertain || then.kind === "queued") return false;
-    // Only a take-back of a queueing the store refused too ends here; one handed on from a closed
-    // page may meet its entry in the store or a stale copy in another window, so it waits for the store.
+    // Only a take-back or settle of a queueing the store refused too ends here; one handed on from
+    // a closed page may meet its entry in the store or a stale copy in another window, so it waits.
     if (then.kind === "taken-back") return then.adopted !== true && onlyHere(outbox, then.id);
-    if (then.kind !== "claim") return onlyHere(outbox, then.entry.id);
+    if (then.kind === "settled") return then.adopted !== true && onlyHere(outbox, then.entry.id);
     const entry = outbox.entries[then.id];
     return entry !== undefined && ownOnlyHere(ctx.s, entry);
   };
@@ -2749,10 +2856,43 @@ function retryStore(ctx: Ctx) {
   const ops: ZenOutboxOp[] = [];
   const follows: Array<{ op: number; follow: ZenThen }> = [];
   const optimistic: ZenOutboxOpResult[] = [];
+  const settledOk = new Set<string>();
+  const replacedBy = new Map<string, string>();
+  for (const write of failed) {
+    for (const [index, op] of write.ops.entries()) {
+      if (op.op === "queue")
+        for (const gone of write.optimistic[index]?.removed ?? [])
+          replacedBy.set(gone.commandId, op.entry.commandId);
+      else if (op.op === "settle" && op.outcome === "ok") settledOk.add(op.commandId);
+    }
+  }
+  const finalCommand = (commandId: string) => {
+    let current = commandId;
+    const visited = new Set<string>();
+    while (replacedBy.has(current) && !visited.has(current)) {
+      visited.add(current);
+      current = replacedBy.get(current)!;
+    }
+    return current;
+  };
   for (const write of failed) {
     for (const item of write.follows)
       follows.push({ op: item.op + ops.length, follow: item.follow });
-    ops.push(...write.ops);
+    for (const op of write.ops) {
+      if (
+        op.op === "queue" &&
+        op.afterCommand !== undefined &&
+        op.entry.kind === "message" &&
+        op.entry.after !== undefined &&
+        settledOk.has(finalCommand(op.afterCommand))
+      ) {
+        const { afterCommand: _afterCommand, ...opRest } = op;
+        const { after: _after, ...entryRest } = op.entry;
+        ops.push({ ...opRest, entry: entryRest });
+      } else {
+        ops.push(op);
+      }
+    }
     optimistic.push(...write.optimistic);
   }
   // An entry on its way from here before the store had it reaches the store claimed.
@@ -2876,7 +3016,11 @@ function readOwnAnswers(ctx: Ctx) {
   for (const flag of Object.values(ctx.s.closing))
     for (const commandId of Object.keys(flag.commands)) {
       const entry = byCommand.get(commandId);
-      if (entry?.kind !== "message" || entry.settled === undefined) continue;
+      if (entry === undefined) {
+        if (ctx.s.outbox.gone[`refused:${commandId}`] !== undefined) dropClosingOf(ctx, commandId);
+        continue;
+      }
+      if (entry.kind !== "message" || entry.settled === undefined) continue;
       if (entry.settled.outcome === "ok") settleClosing(ctx, commandId);
       else dropClosingOf(ctx, commandId);
       if (entry.settled.outcome === "ok" && entry.queuedBy === ctx.s.windowId) dropMark(ctx, entry);
@@ -3099,15 +3243,28 @@ function resolveCard(ctx: Ctx) {
  * another window may still send it.
  */
 function storeMaySend(s: ZenMachine, id: string) {
-  const stored = s.outbox.stored[id];
-  if (stored === undefined || stored.settled !== undefined) return false;
   if (s.outbox.entries[id]?.settled !== undefined) return false;
-  return s.outbox.writes.some((write) =>
-    write.ops.some((op) =>
-      op.op === "queue"
-        ? op.entry.id === id && op.entry.commandId !== stored.commandId
-        : op.op === "take-back" && op.id === id && op.commandId === stored.commandId,
-    ),
+  const stored = s.outbox.stored[id];
+  if (
+    stored !== undefined &&
+    stored.settled === undefined &&
+    s.outbox.writes.some((write) =>
+      write.ops.some((op) =>
+        op.op === "queue"
+          ? op.entry.id === id && op.entry.commandId !== stored.commandId
+          : op.op === "take-back" && op.id === id && op.commandId === stored.commandId,
+      ),
+    )
+  )
+    return true;
+  // An answer queued in an in-flight or timed-out write may already be in the store for another
+  // window to send even after this window replaced or took it back in a later write.
+  return s.outbox.writes.some(
+    (write) =>
+      (!write.failed || write.hadUncertain === true) &&
+      write.ops.some(
+        (op) => op.op === "queue" && op.entry.id === id && op.entry.settled === undefined,
+      ),
   );
 }
 
@@ -3279,6 +3436,7 @@ function apply(ctx: Ctx, event: ZenEvent) {
                         outcome: op.outcome,
                         message: op.message,
                         notesSent: op.notesSent,
+                        adopted: true as const,
                       },
                     },
                   ]

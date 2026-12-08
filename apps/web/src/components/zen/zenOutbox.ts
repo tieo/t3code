@@ -231,7 +231,12 @@ export function canTakeBackZenOutbox(entry: ZenOutboxEntry): boolean {
 export function zenOutboxWaits(entries: ZenOutboxEntries, entry: ZenOutboxEntry): boolean {
   if (entry.kind !== "message" || entry.after === undefined) return false;
   const after = entries[entry.after];
-  return after !== undefined && after.settled?.outcome !== "ok";
+  if (after === undefined || after.settled?.outcome === "ok") return false;
+  return (
+    after.queuedBy === undefined ||
+    entry.queuedBy === undefined ||
+    after.queuedBy === entry.queuedBy
+  );
 }
 
 /** The notes waiting to go out after an entry. */
@@ -360,12 +365,22 @@ export function applyZenOutboxOps(
     }
     return removed;
   };
-  const notesOf = (id: string) => zenOutboxNotesAfter(entries, id).map((note) => note.id);
+  const notesOf = (parent: ZenOutboxEntry) =>
+    zenOutboxNotesAfter(entries, parent.id)
+      .filter(
+        (note) =>
+          note.settled === undefined &&
+          canTakeBackZenOutbox(note) &&
+          (parent.queuedBy === undefined ||
+            note.queuedBy === undefined ||
+            note.queuedBy === parent.queuedBy),
+      )
+      .map((note) => note.id);
   for (const op of ops) {
     if ("opId" in op && op.opId !== undefined) {
       const prior =
         "claimReceipts" in op
-          ? op.claimReceipts?.find((id) => receipts[id] !== undefined)
+          ? op.claimReceipts?.findLast((id) => receipts[id] !== undefined)
           : undefined;
       if (prior !== undefined) {
         const kept = receipts[prior]!;
@@ -418,9 +433,7 @@ export function applyZenOutboxOps(
           current !== undefined &&
           op.dropOthersNotes === true &&
           current.queuedBy !== op.entry.queuedBy
-            ? zenOutboxNotesAfter(entries, current.id)
-                .filter((note) => note.queuedBy === current.queuedBy)
-                .map((note) => note.id)
+            ? notesOf(current)
             : [];
         const removed = [...remove(current === undefined ? [] : [current.id]), ...remove(others)];
         entries[op.entry.id] = op.entry;
@@ -430,7 +443,7 @@ export function applyZenOutboxOps(
       case "drop":
         results.push(
           same
-            ? { took: true, removed: remove([op.id, ...(op.notes ? notesOf(op.id) : [])]) }
+            ? { took: true, removed: remove([op.id, ...(op.notes ? notesOf(current) : [])]) }
             : { took: false, removed: [] },
         );
         break;
@@ -438,7 +451,7 @@ export function applyZenOutboxOps(
         record(
           op,
           same && canTakeBackZenOutbox(current) && current.settled === undefined
-            ? { took: true, removed: remove([op.id, ...notesOf(op.id)]) }
+            ? { took: true, removed: remove([op.id, ...notesOf(current)]) }
             : { took: false, removed: [] },
         );
         break;
@@ -484,14 +497,14 @@ export function applyZenOutboxOps(
         }
         if (op.drop) {
           // Notes after an entry that was refused can never go: they leave with it.
-          const notes = op.outcome === "refused" ? notesOf(op.id) : [];
+          const notes = op.outcome === "refused" ? notesOf(current) : [];
           const removed = remove([op.id, ...notes]);
           if (op.outcome === "refused") gone[`refused:${op.commandId}`] = iso(now);
           record(op, { took: true, removed });
           break;
         }
         // The mark stays for the window that queued it; notes waiting on a refused entry go now.
-        const droppedNotes = op.outcome === "refused" ? remove(notesOf(op.id)) : [];
+        const droppedNotes = op.outcome === "refused" ? remove(notesOf(current)) : [];
         const { claim: _claim, ...rest } = current;
         entries[op.id] = {
           ...rest,
