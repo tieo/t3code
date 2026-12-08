@@ -24825,8 +24825,6 @@
   "2bb388522d3b08f2": "Opuść Zen",
   "f510356291976f4f": "Cofnij",
   "e3ab2e2511c53475": "Wysyłanie",
-  "4e40117c879ff563": "Nie udało się ponownie otworzyć prośby",
-  "35781cde0409b9bd": "Nie udało się oznaczyć wątku jako nieprzeczytanego",
   "69985f3257490105": "Nie udało się wysłać wiadomości",
   "dfcd6af6b6f8c027": "Powiedz agentowi, co ma zrobić zamiast tego",
   "4b5b8ae60d132fd4": "Odpowiedz w wątku",
@@ -24991,5 +24989,6 @@
   "56779e46aae59b5c": "Czeka na uśpienie",
   "adddca23fd349e17": "Nie oznaczono jako gotowe",
   "fc333b8a60e5fb1e": "Nie zachowano",
-  "dbbe834606bfabba": "Nie uśpiono"
+  "dbbe834606bfabba": "Nie uśpiono",
+  "ed3e38074ae85052": "Nie udało się cofnąć"
 }
