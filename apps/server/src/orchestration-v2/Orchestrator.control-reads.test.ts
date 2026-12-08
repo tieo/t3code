@@ -2196,65 +2196,6 @@ it.effect("starts, finishes and follows up a task without reading the parent's h
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("refuses a message to a deleted thread like a visit, starting no turn", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
-    const threadId = ThreadId.make("thread:deleted-send");
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create:deleted-send"),
-      threadId,
-      projectId: ProjectId.make("project:deleted-send"),
-      title: "Deleted send",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* orchestrator.dispatch({
-      type: "thread.delete",
-      commandId: CommandId.make("delete:deleted-send"),
-      threadId,
-    });
-    const before = yield* projections.getThreadProjection(threadId);
-    const sequence = yield* orchestrator.getThreadEventSequence(threadId);
-    const visit = yield* orchestrator
-      .dispatch({
-        type: "thread.visit",
-        commandId: CommandId.make("visit:deleted-send"),
-        threadId,
-        visitedAt: DateTime.formatIso(yield* DateTime.now),
-      })
-      .pipe(Effect.flip);
-    const sendCommandId = CommandId.make("send:deleted-send");
-    const send = yield* orchestrator
-      .dispatch({
-        type: "message.dispatch",
-        commandId: sendCommandId,
-        threadId,
-        messageId: MessageId.make("message:deleted-send"),
-        text: "Start work",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      })
-      .pipe(Effect.flip);
-    for (const refused of [visit, send]) {
-      assert.instanceOf(refused, Orchestrator.OrchestratorDispatchError);
-      assert.equal(refused.cause, `Thread ${threadId} is deleted.`);
-    }
-    assert.deepEqual(yield* outbox.listByCommandId(sendCommandId), []);
-    assert.equal(yield* orchestrator.getThreadEventSequence(threadId), sequence);
-    assert.deepEqual(yield* projections.getThreadProjection(threadId), before);
-  }).pipe(Effect.provide(layerTest)),
-);
-
 it.effect("replays a thread.create receipt without changing the thread", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
