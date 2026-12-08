@@ -10,6 +10,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { splitQueuedRuns } from "@t3tools/client-runtime/state/held-queue";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import type { ChatAttachment, EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -25,7 +26,6 @@ import ReanimatedSwipeable, {
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { SheetHeader } from "../../components/ui/SheetHeader";
@@ -74,7 +74,7 @@ type QueuedRunMessage = NonNullable<
 >;
 
 /** Who sent a queued message, as its sent form shows it in the thread. */
-function QueuedRunSender(props: {
+export function QueuedRunSender(props: {
   readonly environmentId: EnvironmentId;
   readonly message: QueuedRunMessage;
 }) {
@@ -149,15 +149,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
-  const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
-    label: "resume queue",
-    reportFailure: false,
-  });
-  const [resuming, setResuming] = useState(false);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
-  const queuedRuns = workflow?.queuedRuns ?? [];
+  // Held runs dock onto the composer in ThreadHeldOutboxTray; the queue sheet shows only unheld runs.
+  const queuedRuns = splitQueuedRuns(workflow?.queuedRuns ?? []).unheldQueuedRuns;
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pops the navigator once the server-side queue empties after it had runs
@@ -243,36 +239,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       contentContainerClassName="px-5 pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      {workflow?.isHeld && queuedRuns.length > 0 ? (
-        <View className="gap-2 py-3">
-          <Text className="text-sm text-foreground-muted">
-            <T>Queue paused</T>
-          </Text>
-          <Button
-            label={gt`Resume queue`}
-            disabled={workspaceMissing || resuming || busyRunId !== null}
-            onPress={async () => {
-              if (workspaceMissing || busyRef.current) return;
-              busyRef.current = true;
-              setResuming(true);
-              const result = await resumeHeldQueue({
-                ...target,
-                input: { threadId: target.threadId },
-              });
-              busyRef.current = false;
-              setResuming(false);
-              // A usage limit holds the queue until the composer's Resume thread continues the run.
-              if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                const error = squashAtomCommandFailure(result);
-                Dialog.alert(
-                  gt`Could not resume queue`,
-                  errorDisplayMessage(error, m) ?? gt`Try again.`,
-                );
-              }
-            }}
-          />
-        </View>
-      ) : null}
       {editBlockedReason !== null && queuedRuns.length > 0 ? (
         <Text className="py-3 text-sm text-foreground-muted">{editBlockedReason}</Text>
       ) : null}

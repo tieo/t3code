@@ -9,6 +9,7 @@ import type {
   MessageId,
   OrchestrationProjectShell,
   OrchestrationV2ProviderGoal,
+  OrchestrationV2QueueHoldReason,
   OrchestrationV2RunStatus,
   OrchestrationV2ProviderFailureClass,
   OrchestrationV2ThreadProjection,
@@ -190,6 +191,14 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
   );
 }
 
+export interface HeldQueueSummary {
+  readonly count: number;
+  readonly earliestHeldAt: string | null;
+  readonly reason: OrchestrationV2QueueHoldReason | null;
+  readonly firstPreview: string | null;
+  readonly usageLimitResetAt: string | null;
+}
+
 export interface EnvironmentThreadShell {
   readonly environmentId: EnvironmentId;
   /** Set only while `threadFollowsConnection`, so a phase change leaves idle rows as they are. */
@@ -218,6 +227,7 @@ export interface EnvironmentThreadShell {
   readonly activeProviderThreadId: OrchestrationV2ThreadShell["activeProviderThreadId"];
   readonly latestRun: ThreadRunSummary | null;
   readonly runtime: ThreadRuntimeSummary | null;
+  readonly heldQueue?: HeldQueueSummary | null;
   readonly blockedOnThreadWait?: boolean;
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
@@ -400,6 +410,16 @@ export function presentThreadShell(
     activeProviderThreadId: thread.activeProviderThreadId,
     latestRun,
     runtime,
+    heldQueue:
+      thread.heldQueue == null
+        ? null
+        : {
+            count: thread.heldQueue.count,
+            earliestHeldAt: nullableIso(thread.heldQueue.earliestHeldAt ?? null),
+            reason: thread.heldQueue.reason ?? null,
+            firstPreview: thread.heldQueue.firstPreview ?? null,
+            usageLimitResetAt: thread.heldQueue.usageLimitResetAt ?? null,
+          },
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
     latestUserMessageAt: nullableIso(thread.latestUserMessageAt),
     ...(thread.latestUserAuthoredMessageAt === undefined

@@ -8198,12 +8198,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const heldSqlShell = (yield* projectionStore.getShellSnapshot()).threads.find(
         (row) => row.id === threadId,
       )!;
+      const heldSingleShell = yield* projectionStore.getThreadShell(threadId);
+      assert.isNotNull(heldSingleShell);
       for (const heldShell of [
         heldSqlShell,
+        heldSingleShell,
         ProjectionStore.threadShellFromProjection(heldProjection),
       ]) {
         assert.equal(heldShell.latestRunId, runId);
         assert.equal(heldShell.status, "completed");
+        // Legacy held runs without queueHoldReason/queueHeldAt report reason: null and fall back to requestedAt.
+        assert.deepEqual(heldShell.heldQueue, {
+          count: 1,
+          earliestHeldAt: later,
+          reason: null,
+          firstPreview: null,
+          usageLimitResetAt: null,
+        });
       }
 
       yield* projectionStore.apply({
