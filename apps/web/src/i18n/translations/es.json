@@ -23337,5 +23337,7 @@
   "d6235c65f75e6536": "El hilo aún no se ha cargado.",
   "de5dd95927ea9cdb": "Enviar de nuevo",
   "17d816f9f12bebda": "Este dispositivo no pudo guardar lo que espera para enviarse",
-  "309df65050a67025": "Se queda en esta ventana y se envía desde aquí. Mantén la ventana abierta."
+  "309df65050a67025": "Se queda en esta ventana y se envía desde aquí. Mantén la ventana abierta.",
+  "2c05ecfa22bfcc81": [["host"], " no confirmó la decisión en 60 segundos."],
+  "411b20b3ebef8867": [["host"], " no confirmó la respuesta en 60 segundos."]
 }

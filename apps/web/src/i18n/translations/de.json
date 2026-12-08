@@ -23411,5 +23411,10 @@
   "d6235c65f75e6536": "Der Thread ist noch nicht geladen.",
   "de5dd95927ea9cdb": "Erneut senden",
   "17d816f9f12bebda": "Dieses Gerät konnte nicht speichern, was noch gesendet werden soll",
-  "309df65050a67025": "Es bleibt in diesem Fenster und wird von hier gesendet. Lass das Fenster offen."
+  "309df65050a67025": "Es bleibt in diesem Fenster und wird von hier gesendet. Lass das Fenster offen.",
+  "2c05ecfa22bfcc81": [
+    ["host"],
+    " hat die Entscheidung nicht innerhalb von 60 Sekunden bestätigt."
+  ],
+  "411b20b3ebef8867": [["host"], " hat die Antwort nicht innerhalb von 60 Sekunden bestätigt."]
 }

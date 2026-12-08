@@ -23043,5 +23043,7 @@
   "65fa0b1f44aaffa6": "Nothing waiting",
   "7f30824ff8c8cd55": "Notes pinned on the pages",
   "1a17a3b7ceee4110": ["Note ", ["number"]],
-  "71db5885825c7c72": ["Remove pin ", ["number"]]
+  "71db5885825c7c72": ["Remove pin ", ["number"]],
+  "2c05ecfa22bfcc81": [["host"], " did not confirm the decision within 60 seconds."],
+  "411b20b3ebef8867": [["host"], " did not confirm the answer within 60 seconds."]
 }
