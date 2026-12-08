@@ -287,7 +287,7 @@ type ZenThen =
 interface ZenWrite {
   readonly id: number;
   readonly ops: ReadonlyArray<ZenOutboxOp>;
-  readonly then: ReadonlyArray<{ readonly op: number; readonly then: ZenThen }>;
+  readonly follows: ReadonlyArray<{ readonly op: number; readonly follow: ZenThen }>;
   /** How the change went in this window's own copy, for entries only it holds. */
   readonly optimistic: ReadonlyArray<ZenOutboxOpResult>;
   readonly failed: boolean;
@@ -672,7 +672,7 @@ function setOutbox(ctx: Ctx, next: Partial<ZenOutboxState>) {
 function writeOutbox(
   ctx: Ctx,
   ops: ReadonlyArray<ZenOutboxOp>,
-  then: ReadonlyArray<{ readonly op: number; readonly then: ZenThen }> = [],
+  follows: ReadonlyArray<{ readonly op: number; readonly follow: ZenThen }> = [],
 ): ReadonlyArray<ZenOutboxOpResult> {
   const outbox = ctx.s.outbox;
   const applied = applyZenOutboxOps(outbox.entries, ops, ctx.io.now, outbox.gone);
@@ -681,7 +681,7 @@ function writeOutbox(
   const write: ZenWrite = {
     id: outbox.nextWrite,
     ops,
-    then,
+    follows,
     optimistic: applied.results,
     failed: behind,
     ...(behind ? { held: true as const } : {}),
@@ -893,7 +893,7 @@ function queueEntry(ctx: Ctx, entry: ZenOutboxEntry, extra: ReadonlyArray<ZenOut
         ...(after === undefined ? {} : { afterCommand: after }),
       },
     ],
-    [{ op: extra.length, then: { kind: "queued", entry } }],
+    [{ op: extra.length, follow: { kind: "queued", entry } }],
   );
   return results[extra.length]!;
 }
@@ -1212,7 +1212,7 @@ function takeBack(ctx: Ctx, id: string): boolean {
   const [result] = writeOutbox(
     ctx,
     [{ op: "take-back", id, commandId: entry.commandId }],
-    [{ op: 0, then: { kind: "taken-back", id, ...closed } }],
+    [{ op: 0, follow: { kind: "taken-back", id, ...closed } }],
   );
   // What it closed waits again at once; its pins come back once the store took it back.
   if (result!.took) dropClosingOf(ctx, entry.commandId);
@@ -2152,7 +2152,7 @@ function claimStep(ctx: Ctx, entry: ZenOutboxEntry, step: string, landed: Readon
   writeOutbox(
     ctx,
     [claim],
-    [{ op: 0, then: { kind: "claim", id: entry.id, commandId: entry.commandId, step, landed } }],
+    [{ op: 0, follow: { kind: "claim", id: entry.id, commandId: entry.commandId, step, landed } }],
   );
 }
 
@@ -2261,7 +2261,7 @@ function finish(
         drop,
       },
     ],
-    [{ op: 0, then: { kind: "settled", entry, outcome, message, notesSent } }],
+    [{ op: 0, follow: { kind: "settled", entry, outcome, message, notesSent } }],
   );
 }
 
@@ -2397,7 +2397,7 @@ function settledHere(
 
 /** What the store said of one of this window's changes. */
 function follow(ctx: Ctx, write: ZenWrite, results: ReadonlyArray<ZenOutboxOpResult>) {
-  for (const { op, then } of write.then) {
+  for (const { op, follow: then } of write.follows) {
     const result = results[op]!;
     switch (then.kind) {
       case "claim":
@@ -2453,7 +2453,7 @@ function storeFailed(ctx: Ctx, writeId: number) {
   if (write === undefined) return;
   // A claim goes on without the store only for an entry this window queued and alone holds.
   // A queueing waits for the store's word, which can still refuse it, as notes whose answer went.
-  const goesNow = ({ then }: { readonly then: ZenThen }) => {
+  const goesNow = ({ follow: then }: { readonly follow: ZenThen }) => {
     if (then.kind === "queued") return false;
     // Only a take-back of a queueing the store refused too ends here; one handed on from a closed
     // page may meet its entry in the store, so it waits for the store's word.
@@ -2470,21 +2470,21 @@ function storeFailed(ctx: Ctx, writeId: number) {
     const entry = outbox.entries[then.id];
     return entry !== undefined && ownOnlyHere(ctx.s, entry);
   };
-  const now = write.then.filter(goesNow);
-  const later = write.then.filter((item) => !goesNow(item));
+  const now = write.follows.filter(goesNow);
+  const later = write.follows.filter((item) => !goesNow(item));
   const retryAt = outbox.retryStoreAt ?? ctx.io.now + STORE_RETRY_MS;
   setOutbox(ctx, {
     writes: outbox.writes.map((candidate) => {
       if (candidate.id !== writeId) return candidate;
       const { held: _held, ...rest } = candidate;
-      return { ...rest, then: later, failed: true };
+      return { ...rest, follows: later, failed: true };
     }),
     storeFailed: true,
     retryStoreAt: retryAt,
   });
   if (!outbox.storeFailed) ctx.effects.push({ type: "toast", toast: { kind: "store-failed" } });
   ctx.effects.push({ type: "wake", at: retryAt });
-  follow(ctx, { ...write, then: now }, write.optimistic);
+  follow(ctx, { ...write, follows: now }, write.optimistic);
 }
 
 /** Changes made behind a refused one count as refused too, once the step that made them is done. */
@@ -2502,10 +2502,11 @@ function retryStore(ctx: Ctx) {
     return;
   }
   const ops: ZenOutboxOp[] = [];
-  const then: Array<{ op: number; then: ZenThen }> = [];
+  const follows: Array<{ op: number; follow: ZenThen }> = [];
   const optimistic: ZenOutboxOpResult[] = [];
   for (const write of failed) {
-    for (const item of write.then) then.push({ op: item.op + ops.length, then: item.then });
+    for (const item of write.follows)
+      follows.push({ op: item.op + ops.length, follow: item.follow });
     ops.push(...write.ops);
     optimistic.push(...write.optimistic);
   }
@@ -2521,7 +2522,7 @@ function retryStore(ctx: Ctx) {
       });
       optimistic.push({ took: true, removed: [] });
     }
-  const merged: ZenWrite = { id: outbox.nextWrite, ops, then, optimistic, failed: false };
+  const merged: ZenWrite = { id: outbox.nextWrite, ops, follows, optimistic, failed: false };
   setOutbox(ctx, {
     writes: [...outbox.writes.filter((write) => !write.failed), merged],
     nextWrite: outbox.nextWrite + 1,
@@ -2979,7 +2980,7 @@ function apply(ctx: Ctx, event: ZenEvent) {
         ops,
         ops.map((op, index) => ({
           op: index,
-          then:
+          follow:
             op.op === "queue"
               ? { kind: "queued" as const, entry: op.entry }
               : { kind: "taken-back" as const, id: op.id, adopted: true as const },
