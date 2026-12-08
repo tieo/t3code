@@ -91,6 +91,17 @@
       "summary": "Kiro's monthly usage limit error fails the turn as usage_limit; Kiro credits are read from kiro-cli /usage on a user's limits refresh",
       "terms": ["kiro monthly usage limit", "kiro usage limits", "kiro credits", "kiro-cli usage"],
       "upstream": []
+    },
+    {
+      "id": "acp-guard-refusal-reason",
+      "summary": "ACP agents hear a tool call guard's reason in a prompt that carries the refused turn on, and the thread shows it as a notice",
+      "terms": [
+        "permission rejected reason ACP",
+        "request_permission reject feedback",
+        "PreToolUse ACP",
+        "tool call guard"
+      ],
+      "upstream": []
     }
   ]
 }
