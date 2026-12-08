@@ -24977,5 +24977,10 @@
   "17d816f9f12bebda": "To urządzenie nie mogło zapisać tego, co czeka na wysłanie",
   "309df65050a67025": "Zostaje w tym oknie i stąd zostanie wysłane. Nie zamykaj okna.",
   "2c05ecfa22bfcc81": [["host"], " nie potwierdził decyzji w ciągu 60 sekund."],
-  "411b20b3ebef8867": [["host"], " nie potwierdził odpowiedzi w ciągu 60 sekund."]
+  "411b20b3ebef8867": [["host"], " nie potwierdził odpowiedzi w ciągu 60 sekund."],
+  "fdbef417d4c9a964": "Anulowane",
+  "cc56385c4822c684": "Wygasło",
+  "20ca790e0c14ee4d": "Już nie czeka",
+  "9696ea5ac782776a": "Nie udało się zmienić tego, co czeka na wysłanie",
+  "29a12371719f5c37": "To urządzenie nie może teraz zapisać zmian. Spróbuj ponownie za chwilę."
 }

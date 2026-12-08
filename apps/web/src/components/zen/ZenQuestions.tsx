@@ -119,7 +119,11 @@ export function ZenQuestions({
         const index = questions.indexOf(question);
         const draft = drafts[question.id];
         return (
-          <section key={question.id} data-zen-question="" className="flex flex-col gap-4 lg:gap-5">
+          <section
+            key={question.id}
+            data-zen-question={question.id}
+            className="flex flex-col gap-4 lg:gap-5"
+          >
             <ZenQuestionTitle
               text={question.question}
               number={several ? index + 1 : null}
