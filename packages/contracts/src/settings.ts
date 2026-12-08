@@ -1585,6 +1585,8 @@ export const ServerSettings = Schema.Struct({
   limitWaitForResetMinutes: LimitWaitForResetMinutes.pipe(
     Schema.withDecodingDefault(Effect.succeed(60)),
   ),
+  /** A limited thread no seat move can take continues on `fallbackModelSelection` when it has room. */
+  fallbackLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2305,6 +2307,7 @@ export const ServerSettingsPatch = Schema.Struct({
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   moveLimitedThreads: Schema.optionalKey(Schema.Boolean),
   limitWaitForResetMinutes: Schema.optionalKey(LimitWaitForResetMinutes),
+  fallbackLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   snoozeWakeOnRequest: Schema.optionalKey(Schema.Boolean),

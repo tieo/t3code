@@ -354,6 +354,14 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
   },
   {
+    id: "fallback-limited-threads",
+    title: msg("Continue on the fallback model"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("usage quota rate limit fallback model switch continue limited thread")],
+    environmentOnly: true,
+  },
+  {
     id: "default-permissions",
     title: msg("Permissions"),
     to: "/settings/threads",

@@ -161,12 +161,98 @@ export interface LimitedThreadRule {
   readonly move: boolean;
   /** A reset this close stays on its own seat; 0 never waits. */
   readonly waitForResetMs: number;
+  /** The fallback model a limited thread may continue on (`fallbackLimitedThreads`), else none. */
+  readonly fallback?: ModelSelection | null;
+}
+
+/**
+ * Percent left for `model` on `provider`, or null. A window that also meters a model the thread
+ * is limited on there counts as full: its reading may predate the limit.
+ */
+function roomBesideLimits(
+  provider: ServerProvider,
+  model: string,
+  context: ProjectionStore.ProjectionSeatMoveContext,
+  nowMs: number,
+): number | null {
+  const room = seatRoom(provider, model);
+  if (room === null) return null;
+  const limitedModels = context.limitedInstances.flatMap((entry) =>
+    entry.instanceId === provider.instanceId && Date.parse(entry.resetAt) > nowMs
+      ? [entry.model]
+      : [],
+  );
+  if (provider.instanceId === context.failedInstanceId) limitedModels.push(context.failedModel);
+  const shared = (provider.usageLimits?.windows ?? []).some(
+    (window) =>
+      (window.modelIds === undefined || window.modelIds.includes(model)) &&
+      limitedModels.some(
+        (limitedModel) =>
+          limitedModel === undefined ||
+          window.modelIds === undefined ||
+          window.modelIds.includes(limitedModel),
+      ),
+  );
+  return shared ? null : room;
+}
+
+/** The fallback model on `provider` with the room it reports there, or null. */
+function fallbackOnSeat(
+  provider: ServerProvider,
+  fallback: ModelSelection,
+  context: ProjectionStore.ProjectionSeatMoveContext,
+  nowMs: number,
+): { readonly selection: ModelSelection; readonly room: number } | null {
+  if (!seatReady(provider)) return null;
+  const model = provider.models.find(
+    (entry) => entry.slug === fallback.model || entry.aliases?.includes(fallback.model),
+  );
+  if (model === undefined) return null;
+  const room = roomBesideLimits(provider, model.slug, context, nowMs);
+  return room === null
+    ? null
+    : { selection: { ...fallback, instanceId: provider.instanceId, model: model.slug }, room };
+}
+
+/**
+ * The fallback model on its own seat while that seat reports room for it, else on the seat of
+ * the same driver and of the thread's group with the most room.
+ */
+function fallbackTarget(
+  fallback: ModelSelection,
+  context: ProjectionStore.ProjectionSeatMoveContext,
+  providers: ReadonlyArray<ServerProvider>,
+  nowMs: number,
+  seatGroups: ReadonlyMap<string, string>,
+): ModelSelection | null {
+  const own = providers.find((entry) => entry.instanceId === fallback.instanceId);
+  if (own === undefined) return null;
+  const onOwn = fallbackOnSeat(own, fallback, context, nowMs);
+  if (onOwn !== null) return onOwn.selection;
+  const group = seatGroups.get(context.failedInstanceId);
+  if (group === undefined) return null;
+  const pick = providers
+    .flatMap((provider) => {
+      if (
+        provider.instanceId === own.instanceId ||
+        provider.driver !== own.driver ||
+        seatGroups.get(provider.instanceId) !== group
+      )
+        return [];
+      const target = fallbackOnSeat(provider, fallback, context, nowMs);
+      return target === null ? [] : [target];
+    })
+    .toSorted(
+      (a, b) => b.room - a.room || a.selection.instanceId.localeCompare(b.selection.instanceId),
+    )[0];
+  return pick?.selection ?? null;
 }
 
 /**
  * Commands for a usage-limited thread, or null while it waits for its reset. A seat the user
  * picked takes it at once; otherwise a reset within the wait window keeps it on its seat and
- * a later one moves it, with seat moves on, to a seat of its driver and group with room.
+ * a later one moves it, with seat moves on, to a seat of its driver and group with room, or
+ * failing that, with a fallback in the rule, to the fallback model on a seat with room for it.
  */
 export function seatMoveCommands(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -209,7 +295,50 @@ export function seatMoveCommands(
       return null;
     return [continueCommand(thread.id, thread.latestRunId)];
   }
-  if (!rule.move || resetMs - nowMs <= rule.waitForResetMs) return null;
+  // The thread changed model on the failed seat (the user, or a fallback whose continue did
+  // not land): continue once that model has room of its own there.
+  const modelChanged = context.failedModel !== undefined && current.model !== context.failedModel;
+  if (modelChanged) {
+    const seat = providers.find((provider) => provider.instanceId === current.instanceId);
+    if (
+      seat !== undefined &&
+      seatReady(seat) &&
+      roomBesideLimits(seat, current.model, context, nowMs) !== null
+    )
+      return [continueCommand(thread.id, thread.latestRunId)];
+  }
+  if (resetMs - nowMs <= rule.waitForResetMs) return null;
+  // A model the user picked is never swapped for the fallback.
+  const fallback = modelChanged ? null : (rule.fallback ?? null);
+  const moved = rule.move ? seatMoveTarget(context, providers, seatGroups, limited) : null;
+  const target =
+    moved ??
+    (fallback === null ? null : fallbackTarget(fallback, context, providers, nowMs, seatGroups));
+  if (target === null) return null;
+  return [
+    {
+      type: "provider.switch",
+      commandId: CommandId.make(
+        moved === null
+          ? `limit-fallback:${thread.id}:${thread.latestRunId}:${target.instanceId}:${target.model}`
+          : `seat-move:${thread.id}:${thread.latestRunId}:${target.instanceId}`,
+      ),
+      threadId: thread.id,
+      modelSelection: target,
+      expectedModelSelection: current,
+    },
+    continueCommand(thread.id, thread.latestRunId),
+  ];
+}
+
+/** Another seat of the failed seat's driver and group with room for the current model. */
+function seatMoveTarget(
+  context: ProjectionStore.ProjectionSeatMoveContext,
+  providers: ReadonlyArray<ServerProvider>,
+  seatGroups: ReadonlyMap<string, string>,
+  limited: ReadonlySet<string>,
+): ModelSelection | null {
+  const current = context.currentModelSelection;
   const source = providers.find((provider) => provider.instanceId === context.failedInstanceId);
   if (source === undefined) return null;
   // Accounts of different groups (personal, work) never take each other's threads.
@@ -231,19 +360,7 @@ export function seatMoveCommands(
   const pick = targets.toSorted(
     (a, b) => b.room - a.room || a.selection.instanceId.localeCompare(b.selection.instanceId),
   )[0];
-  if (pick === undefined) return null;
-  return [
-    {
-      type: "provider.switch",
-      commandId: CommandId.make(
-        `seat-move:${thread.id}:${thread.latestRunId}:${pick.selection.instanceId}`,
-      ),
-      threadId: thread.id,
-      modelSelection: pick.selection,
-      expectedModelSelection: current,
-    },
-    continueCommand(thread.id, thread.latestRunId),
-  ];
+  return pick?.selection ?? null;
 }
 
 function continueCommand(
@@ -335,23 +452,25 @@ const makeSweep = Effect.gen(function* () {
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
+    const fallback = preferences.fallbackLimitedThreads ? preferences.fallbackModelSelection : null;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
-      move: preferences.moveLimitedThreads,
+      move: preferences.moveLimitedThreads || fallback !== null,
     });
     let acted = false;
     const rule = {
       move: preferences.moveLimitedThreads,
       waitForResetMs: preferences.limitWaitForResetMinutes * 60_000,
+      fallback,
     } satisfies LimitedThreadRule;
-    // With seat moves off only a seat the user picked can take a thread.
+    // With seat moves and the fallback off only a seat the user picked can take a thread.
     const readsSeats = (thread: ProjectionStore.ProjectionLimitRecoveryCandidate) =>
-      rule.move || thread.seatChanged === true;
+      rule.move || fallback !== null || thread.seatChanged === true;
     const providers = candidates.some(readsSeats) ? yield* providerRegistry.getProviders : [];
     const seatGroups = new Map(
-      rule.move
+      rule.move || fallback !== null
         ? Object.entries(preferences.providerInstances).flatMap(([instanceId, instance]) =>
             instance.seatGroup === undefined ? [] : [[instanceId, instance.seatGroup] as const],
           )
