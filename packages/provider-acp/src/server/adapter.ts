@@ -93,7 +93,12 @@ import { makeAcpMcpOverAcpBridge, type AcpMcpOverAcpBridge } from "./mcpOverAcpB
 import { mcpToolPresentation } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ToolCallPolicy } from "@t3tools/provider-core/server/ToolCallPolicy";
-import { acpToolCallCheck } from "./toolCallCheck.ts";
+import {
+  acpGuardRefusalPrompt,
+  acpGuardRefusalTool,
+  acpToolCallCheck,
+  type AcpGuardRefusal,
+} from "./toolCallCheck.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
   applyAcpAgentTerminalUpdate,
@@ -186,6 +191,9 @@ const ACP_OPEN_REPLY_QUIET_LIMIT: Duration.Input = "2 minutes";
 // An agent shutting down can answer its prompt `cancelled` just before its process exits.
 const ACP_UNREQUESTED_CANCEL_EXIT_GRACE: Duration.Input = "3 seconds";
 const ACP_BUSY_PROMPT_RETRY_INTERVAL: Duration.Input = "1 second";
+// A model that keeps retrying refused calls hears the guard this often in one turn; the turn then
+// ends with the refusal notices in view.
+const ACP_GUARD_FOLLOW_UP_LIMIT = 3;
 // Agents such as omp advertise a loaded session's commands shortly after answering session/load.
 const ACP_LOADED_COMMANDS_WAIT: Duration.Input = "2 seconds";
 const ACP_PROMPT_INACTIVITY_SLICE_MILLIS = 60_000;
@@ -2177,6 +2185,12 @@ interface ActiveAcpTurn {
   readonly pendingPromptSteers: Array<PendingPromptSteer>;
   /** Assistant reply anchored by `steerBoundary` while deferred steers are pending. */
   completedPreSteerReply: ActiveTextSegment | null;
+  /** Calls a tool call guard refused whose reasons the agent has not been sent yet. */
+  readonly guardRefusals: Array<AcpGuardRefusal>;
+  /** Prompts this turn sent with guard reasons. */
+  guardFollowUps: number;
+  /** A prompt with guard reasons is being sent; that prompt settles the turn. */
+  guardFollowUpSending: boolean;
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
@@ -6871,6 +6885,27 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           });
         });
 
+        /**
+         * ACP declines a call without a reason, and agents tell their model the user said no. The
+         * person sees the guard's reason now; the model gets it in a prompt once its own ends.
+         */
+        const recordGuardRefusal = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          request: EffectAcpSchema.RequestPermissionRequest,
+          reason: string,
+        ) {
+          if (context.finalized || context.interrupted) return;
+          const tool = acpGuardRefusalTool(request);
+          if (!context.guardRefusals.some((r) => r.tool === tool && r.reason === reason)) {
+            context.guardRefusals.push({ tool, reason });
+          }
+          yield* emitNotice(context, {
+            severity: "warning",
+            title: `Tool call guard refused ${tool}`,
+            description: reason,
+          });
+        });
+
         const emitPlan = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           update: AcpPlanUpdate,
@@ -9315,6 +9350,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     toolCallId: params.toolCall.toolCallId,
                     reason: verdict.reason,
                   });
+                  yield* runRuntimeCallbackAtGeneration(
+                    handlerGeneration,
+                    recordGuardRefusal(guardContext, params, verdict.reason),
+                  );
                   const optionId = selectPermissionOptionId(answerableParams, "decline");
                   return optionId === undefined
                     ? ({ outcome: { outcome: "cancelled" } } as const)
@@ -10635,6 +10674,63 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           });
         });
 
+        /**
+         * Carries the turn on with a prompt that tells the model why its calls were refused, so it
+         * answers with the reason in hand. Returns whether it sent one.
+         */
+        const sendGuardRefusals = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
+          if (
+            context.finalized ||
+            context.interrupted ||
+            context.guardRefusals.length === 0 ||
+            context.guardFollowUps >= ACP_GUARD_FOLLOW_UP_LIMIT
+          ) {
+            return false;
+          }
+          const refusals = context.guardRefusals.splice(0);
+          context.guardFollowUps += 1;
+          context.guardFollowUpSending = true;
+          // An idle report from before the agent takes the prompt must not end the turn.
+          context.workAccepted = false;
+          const generation = yield* Ref.get(runtimeCallbackGeneration);
+          yield* steerWithPrompt(
+            {
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              providerThread: context.input.providerThread,
+              providerTurnId: context.providerTurnId,
+              message: {
+                ...context.input.message,
+                text: acpGuardRefusalPrompt(refusals),
+                attachments: [],
+              },
+            },
+            false,
+          ).pipe(
+            Effect.exit,
+            Effect.flatMap((exit) =>
+              Effect.suspend(() => {
+                context.guardFollowUpSending = false;
+                return Exit.isSuccess(exit)
+                  ? Effect.void
+                  : Effect.logWarning("acp.guard-refusal-prompt-failed", {
+                      providerTurnId: context.providerTurnId,
+                      cause: exit.cause,
+                    }).pipe(
+                      Effect.andThen(
+                        runRuntimeCallbackAtGeneration(
+                          generation,
+                          finalizeTurn(context, "completed"),
+                        ),
+                      ),
+                    );
+              }),
+            ),
+            Effect.forkIn(sessionScope),
+          );
+          return true;
+        });
+
         const finalizeTurn = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           status: "completed" | "interrupted" | "failed" | "cancelled",
@@ -10645,6 +10741,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
+          // A prompt with guard reasons carries the turn on, and that prompt settles it.
+          if (
+            !context.interrupted &&
+            (status === "completed" || status === "cancelled") &&
+            (context.guardFollowUpSending || (yield* sendGuardRefusals(context)))
+          ) {
+            return;
+          }
           const settledStatus = context.interrupted ? "interrupted" : status;
           const threadDisposition = options?.threadDisposition ?? "reusable";
           context.finalizedStatus = settledStatus;
@@ -11479,6 +11583,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     });
                     return;
                   }
+                  if (yield* sendGuardRefusals(context)) return;
                   yield* reconcileOutlivingSubagents(context);
                   if (context.finalized) return;
                   const deferredBackgroundWork =
@@ -11825,6 +11930,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               steerBoundary: flavor.promptSteerBoundary?.(),
               pendingPromptSteers: [],
               completedPreSteerReply: null,
+              guardRefusals: [],
+              guardFollowUps: 0,
+              guardFollowUpSending: false,
             };
             const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
             let rehydratedCarryoverSubagents: ReadonlyArray<ActiveAcpSubagent> = [];
