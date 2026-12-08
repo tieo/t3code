@@ -23264,8 +23264,6 @@
   "2bb388522d3b08f2": "Zen verlassen",
   "f510356291976f4f": "Rückgängig",
   "e3ab2e2511c53475": "Wird gesendet",
-  "4e40117c879ff563": "Anfrage konnte nicht wieder geöffnet werden",
-  "35781cde0409b9bd": "Thread konnte nicht als ungelesen markiert werden",
   "69985f3257490105": "Nachricht konnte nicht gesendet werden",
   "dfcd6af6b6f8c027": "Dem Agenten sagen, was er stattdessen tun soll",
   "4b5b8ae60d132fd4": "Auf den Thread antworten",
@@ -23430,5 +23428,6 @@
   "56779e46aae59b5c": "Wartet darauf, zurückgestellt zu werden",
   "adddca23fd349e17": "Nicht als erledigt markiert",
   "fc333b8a60e5fb1e": "Nicht behalten",
-  "dbbe834606bfabba": "Nicht zurückgestellt"
+  "dbbe834606bfabba": "Nicht zurückgestellt",
+  "ed3e38074ae85052": "Rückgängigmachen fehlgeschlagen"
 }

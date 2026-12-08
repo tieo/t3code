@@ -22895,8 +22895,6 @@
   "2bb388522d3b08f2": "Leave Zen",
   "f510356291976f4f": "Undo",
   "e3ab2e2511c53475": "Sending",
-  "4e40117c879ff563": "Failed to reopen the request",
-  "35781cde0409b9bd": "Failed to mark the thread unread",
   "69985f3257490105": "Failed to send the message",
   "dfcd6af6b6f8c027": "Tell the agent what to do instead",
   "4b5b8ae60d132fd4": "Reply to the thread",
@@ -23059,5 +23057,6 @@
   "56779e46aae59b5c": "Waiting to snooze it",
   "adddca23fd349e17": "Not marked done",
   "fc333b8a60e5fb1e": "Not kept",
-  "dbbe834606bfabba": "Not snoozed"
+  "dbbe834606bfabba": "Not snoozed",
+  "ed3e38074ae85052": "Could not undo"
 }
