@@ -22924,6 +22924,7 @@
   "20ca790e0c14ee4d": "Väntar inte längre",
   "9696ea5ac782776a": "Det som väntar på att skickas kunde inte ändras",
   "29a12371719f5c37": "Den här enheten kan inte spara ändringar just nu. Försök igen om en stund.",
+  "c8cb96b82fb1d2f3": "Ett annat fönster skickade sitt eget svar först.",
   "60b223a4ed49fb07": "Datorns nyckel har ändrats. Uppdatera och jämför koden igen.",
   "93cd1976850fed52": ["Relay avvisade datorbegäran (", ["reason"], ")."],
   "2bd26446508bc312": "Den här datorbegäran finns inte längre.",
