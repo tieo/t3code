@@ -424,6 +424,285 @@ describe("seatMoveCommands", () => {
     });
   });
 
+  describe("the fallback model", () => {
+    // One Antigravity seat meters Gemini and Claude apart; the thread hit the Gemini quota.
+    const agy = ProviderInstanceId.make("agy-a");
+    const gemini = (usedPercent: number, extra: Partial<ServerProviderUsageWindow> = {}) =>
+      window(usedPercent, { id: `gemini-${usedPercent}`, modelIds: ["gemini-neon"], ...extra });
+    const claude = (usedPercent: number, extra: Partial<ServerProviderUsageWindow> = {}) =>
+      window(usedPercent, { id: `claude-${usedPercent}`, modelIds: ["claude-opus"], ...extra });
+    const agySeat = (
+      instanceId: string,
+      windows: ReadonlyArray<ServerProviderUsageWindow>,
+      extra: Partial<ServerProvider> = {},
+    ) =>
+      provider(instanceId, windows, {
+        driver: ProviderDriverKind.make("antigravity"),
+        models: [
+          { slug: "gemini-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+          { slug: "claude-opus", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+        ],
+        ...extra,
+      });
+    const onGemini = context({
+      failedInstanceId: agy,
+      failedModel: "gemini-neon",
+      currentModelSelection: { instanceId: agy, model: "gemini-neon" },
+      limitedInstances: [
+        { instanceId: agy, resetAt: thread.usageLimitResetAt!, model: "gemini-neon" },
+      ],
+    });
+    const toClaude = { instanceId: agy, model: "claude-opus" };
+    const fallbackOn = { move: false, waitForResetMs: HOUR_MS, fallback: toClaude };
+    const agyGroups: ReadonlyMap<string, string> = new Map([
+      ["agy-a", "personal"],
+      ["agy-b", "personal"],
+    ]);
+
+    it("is off by default", () => {
+      const providers = [agySeat("agy-a", [gemini(100), claude(20)])];
+      for (const rule of [
+        { move: true, waitForResetMs: HOUR_MS },
+        { move: true, waitForResetMs: HOUR_MS, fallback: null },
+      ]) {
+        assert.isNull(seatMoveCommands(thread, onGemini, providers, nowMs, agyGroups, rule));
+      }
+    });
+
+    it("continues on the fallback model of the same seat when its own quota has room", () => {
+      const providers = [agySeat("agy-a", [gemini(100), claude(20)])];
+      const commands = seatMoveCommands(thread, onGemini, providers, nowMs, agyGroups, fallbackOn);
+      assert.deepStrictEqual(switchTarget(commands), toClaude);
+      assert.deepStrictEqual(
+        commands?.map((command) => command.type),
+        ["provider.switch", "message.dispatch"],
+      );
+      assert.deepStrictEqual(
+        seatMoveCommands(thread, onGemini, providers, nowMs, agyGroups, fallbackOn),
+        commands,
+      );
+    });
+
+    it("continues on a fallback model of another provider", () => {
+      const codex = provider("codex-work", [window(10)], {
+        driver: ProviderDriverKind.make("codex"),
+        models: [{ slug: "gpt-5", name: "GPT-5", isCustom: false, capabilities: null }],
+      });
+      const toCodex = { instanceId: ProviderInstanceId.make("codex-work"), model: "gpt-5" };
+      assert.deepStrictEqual(
+        switchTarget(
+          seatMoveCommands(
+            thread,
+            onGemini,
+            [agySeat("agy-a", [gemini(100), claude(100)]), codex],
+            nowMs,
+            agyGroups,
+            { ...fallbackOn, fallback: toCodex },
+          ),
+        ),
+        toCodex,
+      );
+    });
+
+    it("comes after a move to another seat with room for the current model", () => {
+      const providers = [
+        agySeat("agy-a", [gemini(100), claude(20)]),
+        agySeat("agy-b", [gemini(30), claude(100)]),
+      ];
+      assert.deepStrictEqual(
+        switchTarget(
+          seatMoveCommands(thread, onGemini, providers, nowMs, agyGroups, {
+            ...fallbackOn,
+            move: true,
+          }),
+        ),
+        { instanceId: ProviderInstanceId.make("agy-b"), model: "gemini-neon" },
+      );
+    });
+
+    it("waits while the reset is within the wait window", () => {
+      const soon = failedThread(HOUR_MS, -HOUR_MS / 2);
+      assert.isNull(
+        seatMoveCommands(
+          soon,
+          onGemini,
+          [agySeat("agy-a", [gemini(100), claude(20)])],
+          nowMs,
+          agyGroups,
+          fallbackOn,
+        ),
+      );
+    });
+
+    it("waits when the fallback has no room of its own", () => {
+      for (const windows of [
+        [gemini(100), claude(100)],
+        // A quota shared with the limited model may be spent past its reading.
+        [gemini(100), window(20)],
+        [gemini(100), claude(20, { modelIds: ["claude-opus", "gemini-neon"] })],
+        // Readings that do not cover the fallback model.
+        [gemini(100)],
+      ]) {
+        assert.isNull(
+          seatMoveCommands(
+            thread,
+            onGemini,
+            [agySeat("agy-a", windows)],
+            nowMs,
+            agyGroups,
+            fallbackOn,
+          ),
+        );
+      }
+      // The thread already hit its limit on the fallback model too.
+      const limitedOnClaude = context({
+        ...onGemini,
+        limitedInstances: [
+          ...onGemini.limitedInstances,
+          { instanceId: agy, resetAt: thread.usageLimitResetAt!, model: "claude-opus" },
+        ],
+      });
+      assert.isNull(
+        seatMoveCommands(
+          thread,
+          limitedOnClaude,
+          [agySeat("agy-a", [gemini(100), claude(20)])],
+          nowMs,
+          agyGroups,
+          fallbackOn,
+        ),
+      );
+    });
+
+    it("waits when the fallback seat is disabled, not ready or lacks the model", () => {
+      for (const seat of [
+        agySeat("agy-a", [gemini(100), claude(20)], { enabled: false }),
+        agySeat("agy-a", [gemini(100), claude(20)], { status: "error" }),
+        agySeat("agy-a", [gemini(100), claude(20)], {
+          models: [
+            { slug: "gemini-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+          ],
+        }),
+      ]) {
+        assert.isNull(seatMoveCommands(thread, onGemini, [seat], nowMs, agyGroups, fallbackOn));
+      }
+    });
+
+    describe("on another seat of the fallback's driver", () => {
+      // The thread's Antigravity seat is out of both quotas; the fallback names a Claude seat.
+      const agyOut = agySeat("agy-a", [gemini(100), claude(100)]);
+      const claudeSeat = (
+        instanceId: string,
+        windows: ReadonlyArray<ServerProviderUsageWindow> | null,
+        extra: Partial<ServerProvider> = {},
+      ) => provider(instanceId, windows, extra);
+      const toAuto = { instanceId: ProviderInstanceId.make("claude-auto"), model: "claude-opus" };
+      const rule = { move: false, waitForResetMs: HOUR_MS, fallback: toAuto };
+      const seats: ReadonlyMap<string, string> = new Map([
+        ["agy-a", "personal"],
+        ["claude-auto", "personal"],
+        ["claude-b", "personal"],
+        ["claude-c", "personal"],
+        ["claude-work", "work"],
+      ]);
+
+      it("takes the fallback's own seat while it has room", () => {
+        const providers = [
+          agyOut,
+          claudeSeat("claude-auto", [window(40)]),
+          claudeSeat("claude-b", [window(3)]),
+        ];
+        assert.deepStrictEqual(
+          switchTarget(seatMoveCommands(thread, onGemini, providers, nowMs, seats, rule)),
+          toAuto,
+        );
+      });
+
+      it("moves to the seat of its driver and the thread's group with the most room", () => {
+        const providers = [
+          agyOut,
+          claudeSeat("claude-auto", [window(100, { kind: "weekly", windowDurationMins: 10080 })]),
+          claudeSeat("claude-b", [window(60)]),
+          claudeSeat("claude-c", [window(3)]),
+          claudeSeat("claude-work", [window(0)]),
+        ];
+        const commands = seatMoveCommands(thread, onGemini, providers, nowMs, seats, rule);
+        assert.deepStrictEqual(switchTarget(commands), {
+          instanceId: ProviderInstanceId.make("claude-c"),
+          model: "claude-opus",
+        });
+        assert.deepStrictEqual(
+          commands?.map((command) => command.type),
+          ["provider.switch", "message.dispatch"],
+        );
+      });
+
+      it("never takes a seat whose readings cannot show room", () => {
+        for (const unknown of [
+          claudeSeat("claude-b", null),
+          claudeSeat("claude-b", []),
+          claudeSeat("claude-b", [window(10)], {
+            usageLimits: {
+              checkedAt: "2026-10-19T11:59:00.000Z",
+              windows: [window(10)],
+              unavailable: { reason: "probeFailed" },
+            },
+          }),
+          claudeSeat("claude-b", [window(10)], { enabled: false }),
+          claudeSeat("claude-work", [window(0)]),
+        ]) {
+          for (const fallbackSeat of [
+            claudeSeat("claude-auto", [window(100)]),
+            claudeSeat("claude-auto", null),
+          ]) {
+            assert.isNull(
+              seatMoveCommands(
+                thread,
+                onGemini,
+                [agyOut, fallbackSeat, unknown],
+                nowMs,
+                seats,
+                rule,
+              ),
+            );
+          }
+        }
+        // A seat group is needed to look past the fallback's own seat.
+        assert.isNull(
+          seatMoveCommands(
+            thread,
+            onGemini,
+            [agyOut, claudeSeat("claude-auto", [window(100)]), claudeSeat("claude-b", [window(3)])],
+            nowMs,
+            new Map(),
+            rule,
+          ),
+        );
+      });
+    });
+
+    it("continues once the thread sits on the fallback model, never swaps a model the user picked", () => {
+      const providers = [agySeat("agy-a", [gemini(100), claude(20)])];
+      const onClaude = context({ ...onGemini, currentModelSelection: toClaude });
+      assert.deepStrictEqual(
+        seatMoveCommands(thread, onClaude, providers, nowMs, agyGroups, fallbackOn)?.map(
+          (command) => command.type,
+        ),
+        ["message.dispatch"],
+      );
+      const pickedOther = context({
+        ...onGemini,
+        currentModelSelection: { instanceId: agy, model: "gemini-carbon" },
+      });
+      assert.isNull(
+        seatMoveCommands(thread, pickedOther, providers, nowMs, agyGroups, {
+          ...fallbackOn,
+          fallback: toClaude,
+        }),
+      );
+    });
+  });
+
   it("leaves a failure whose reset passed to the plain resume", () => {
     const passed = failedThread(2 * HOUR_MS, HOUR_MS);
     const providers = [source, provider("claude-b", [window(10)])];
@@ -483,6 +762,110 @@ it.effect("a sweep with moveLimitedThreads off never reads seats and arms as bef
     assert.deepStrictEqual(armed, [
       `limit-arm:${thread.id}:${thread.latestRunId}:${Date.parse(thread.usageLimitResetAt!)}`,
     ]);
+  }),
+);
+
+it.effect("a sweep with the fallback on and seat moves off switches to the fallback model", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const thread = failedThread(HOUR_MS, -3 * HOUR_MS);
+    const agy = ProviderInstanceId.make("agy-a");
+    const fallbackModelSelection = { instanceId: agy, model: "claude-opus" };
+    const run = (fallbackLimitedThreads: boolean) =>
+      Effect.gen(function* () {
+        const dispatched: Array<unknown> = [];
+        const moveFlags: Array<boolean | undefined> = [];
+        const layer = UsageLimitRecoveryWorker.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(Scheduler.Scheduler, {
+                register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+                  work.pipe(Effect.orDie),
+              }),
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getLimitRecoveryCandidates: (options) => {
+                  moveFlags.push(options.move);
+                  return Effect.succeed([thread]);
+                },
+                getLimitRecoveryWakeAt: () => Effect.succeed(null),
+                getSeatMoveContext: () =>
+                  Effect.succeed({
+                    failedInstanceId: agy,
+                    failedModel: "gemini-neon",
+                    currentModelSelection: { instanceId: agy, model: "gemini-neon" },
+                    limitedInstances: [],
+                  }),
+              }),
+              Layer.mock(ThreadManagement.ThreadManagementService)({
+                dispatch: (command) =>
+                  Effect.sync(() => {
+                    dispatched.push(
+                      command.type === "provider.switch" ? command.modelSelection : command.type,
+                    );
+                  }) as never,
+              }),
+              Layer.mock(Orchestrator.OrchestratorV2)({
+                streamDomainEvents: Stream.never,
+                autoArmLimitRecovery: () => Effect.void as never,
+              }),
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.succeed([
+                  {
+                    instanceId: agy,
+                    driver: ProviderDriverKind.make("antigravity"),
+                    enabled: true,
+                    status: "ready",
+                    models: [
+                      { slug: "gemini-neon", name: "Gemini 4 Neon", isCustom: false },
+                      { slug: "claude-opus", name: "Claude Opus 5.5", isCustom: false },
+                    ],
+                    usageLimits: {
+                      checkedAt: "2026-10-19T11:59:00.000Z",
+                      windows: [
+                        {
+                          id: "gemini",
+                          kind: "session",
+                          label: "Gemini",
+                          usedPercent: 100,
+                          modelIds: ["gemini-neon"],
+                        },
+                        {
+                          id: "claude",
+                          kind: "session",
+                          label: "Claude",
+                          usedPercent: 10,
+                          modelIds: ["claude-opus"],
+                        },
+                      ],
+                    },
+                  } as unknown as ServerProvider,
+                ]),
+                streamChanges: Stream.never,
+              }),
+              Layer.mock(ServerSettings.ServerSettingsService)({
+                getSettings: Effect.succeed({
+                  autoResumeLimitedThreads: false,
+                  snoozeLimitedThreads: false,
+                  moveLimitedThreads: false,
+                  limitWaitForResetMinutes: 60,
+                  fallbackModelSelection,
+                  fallbackLimitedThreads,
+                  providerInstances: {},
+                } as never),
+                streamChanges: Stream.never,
+              }),
+            ),
+          ),
+        );
+        yield* Layer.build(layer).pipe(Effect.scoped);
+        return { dispatched, moveFlags };
+      });
+    const off = yield* run(false);
+    assert.deepStrictEqual(off.dispatched, []);
+    assert.deepStrictEqual(off.moveFlags, [false]);
+    const on = yield* run(true);
+    assert.deepStrictEqual(on.moveFlags, [true]);
+    assert.deepStrictEqual(on.dispatched, [fallbackModelSelection, "message.dispatch"]);
   }),
 );
 
