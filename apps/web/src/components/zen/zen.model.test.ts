@@ -16,7 +16,9 @@ import {
   zenMachine,
   zenReduce,
   zenRequestState,
+  zenDrafts,
   zenThreadInfo,
+  type ZenDrafts,
   type ZenEvent,
   type ZenMachine,
   type ZenSendResult,
@@ -29,6 +31,7 @@ import {
   type ZenOutboxGone,
   type ZenOutboxOp,
   type ZenOutboxOpResult,
+  zenOutboxAnswerId,
 } from "./zenOutbox";
 
 const ENV = "env";
@@ -114,7 +117,9 @@ interface Given {
   readonly requestId: string | null;
   readonly offline: boolean;
   readonly text: string | null;
-  end: "taken back" | "replaced" | "refused" | "lost" | null;
+  /** Answers to its request the window showed waiting in the outbox when it sent this one. */
+  readonly passed?: ReadonlyArray<string>;
+  end: "taken back" | "replaced" | "refused" | "lost" | "returned" | null;
 }
 
 /** The view a leaving action was taken from, as the user saw it. */
@@ -122,6 +127,8 @@ interface Expect {
   readonly keys: ReadonlyArray<string>;
   readonly index: number;
   readonly keptShown: boolean;
+  /** Items that showed a refusal when the user acted. */
+  readonly refused: ReadonlyArray<string>;
   readonly acted: string;
   readonly nav: number;
 }
@@ -141,7 +148,6 @@ interface Win {
   heardStorage: number;
   /** The card and the requests its last detail listed, once heard. */
   detail: { readonly card: string; readonly pending: ReadonlyArray<string> } | null;
-  readonly composer: string[];
   readonly toasts: string[];
   /** How often the user moved between items here. */
   nav: number;
@@ -159,6 +165,8 @@ interface Win {
   readonly sawReplaced: Set<string>;
   cardKey: string | null;
   readonly seenOnCard: Set<string>;
+  /** The item in view after the last step, to tell when the user left it. */
+  lastCurrent: string | null;
 }
 
 interface World {
@@ -170,6 +178,8 @@ interface World {
   readonly threads: Map<string, Th>;
   readonly applied: Set<string>;
   readonly messages: Array<{ readonly thread: string; readonly text: string }>;
+  /** What reached the threads' message boxes, which every window of the browser shares. */
+  readonly composer: string[];
   online: boolean;
   storageFull: boolean;
   /** Commands that left the store, which a late copy of their queueing never brings back. */
@@ -182,8 +192,24 @@ interface World {
   readonly handOffFailed: Set<string>;
   /** Done, Keep and Remind whose refusal every window's card showed for a while. */
   readonly leavesShownFailed: Set<string>;
-  /** Pins that sat in a page's memory, not in its outbox, as it closed. */
-  readonly pinsClosedWithPage: Set<string>;
+  /** Pins whose page closed while the device refused to keep what the tab had not sent. */
+  readonly pinsLostWithPage: Set<string>;
+  /** What each tab kept of its page's drafts as the page closed. */
+  readonly savedDrafts: Map<0 | 1, ZenDrafts>;
+  /**
+   * Refusals a window heard, by command id: the item they belong on, and the windows that had it
+   * in view since, knowing of the refusal, with how often the user had moved there by then.
+   */
+  readonly refusals: Map<
+    string,
+    { readonly key: string; readonly heardAt: number; readonly seenIn: Map<0 | 1, number> }
+  >;
+  /** Commands whose refusal a window heard: hearing it again from the receipt is the same refusal. */
+  readonly heardRefused: Set<string>;
+  /** The step the user last gave a Done, Keep or Remind on each item, which ends its refusals. */
+  readonly actedOn: Map<string, number>;
+  /** How many steps ran. */
+  step: number;
   /** The browser's shared outbox store. */
   readonly store: Map<string, ZenOutboxEntry>;
   storageVersion: number;
@@ -192,10 +218,18 @@ interface World {
   readonly cuts: Map<string, string>;
   readonly windows: [Win, Win];
   readonly rpcs: Rpc[];
+  /** Sends that never reached the server, until their window stops waiting on them. */
+  readonly dropped: Rpc[];
   readonly given: Map<string, Given>;
   readonly pins: Map<
     string,
-    { readonly window: 0 | 1; readonly author: Author; readonly meant: string | null }
+    {
+      readonly window: 0 | 1;
+      readonly author: Author;
+      readonly meant: string | null;
+      /** Pages the pin came from through a reload; answers they gave count as its own. */
+      readonly before?: ReadonlyArray<Author>;
+    }
   >;
   /** Pins that went into an outbox entry, which keeps them through a reload. */
   readonly queuedPins: Set<string>;
@@ -251,7 +285,6 @@ const newWin = (index: 0 | 1, windowId = index === 0 ? "w0" : "w1"): Win => ({
   heardAt: new Map(),
   heardStorage: 0,
   detail: null,
-  composer: [],
   toasts: [],
   nav: 0,
   chose: new Map(),
@@ -263,6 +296,7 @@ const newWin = (index: 0 | 1, windowId = index === 0 ? "w0" : "w1"): Win => ({
   sawReplaced: new Set(),
   cardKey: null,
   seenOnCard: new Set(),
+  lastCurrent: null,
 });
 
 function fresh(threadCount: number): World {
@@ -289,13 +323,19 @@ function fresh(threadCount: number): World {
     ),
     applied: new Set(),
     messages: [],
+    composer: [],
     online: true,
     storageFull: false,
     gone: {},
     handOffs: [],
     adopted: [],
     handOffFailed: new Set(),
-    pinsClosedWithPage: new Set(),
+    pinsLostWithPage: new Set(),
+    savedDrafts: new Map(),
+    refusals: new Map(),
+    heardRefused: new Set(),
+    actedOn: new Map(),
+    step: 0,
     leavesShownFailed: new Set(),
     store: new Map(),
     storageVersion: 0,
@@ -303,6 +343,7 @@ function fresh(threadCount: number): World {
     cuts: new Map(),
     windows: [newWin(0), newWin(1)],
     rpcs: [],
+    dropped: [],
     given: new Map(),
     pins: new Map(),
     queuedPins: new Set(),
@@ -481,8 +522,25 @@ function commit(world: World, win: Win) {
     ops.forEach((op, index) => {
       const result = results[index];
       if (result === undefined || !result.took) return;
+      // Taking back an entry the store holds waits for the store, which may find it sent, and
+      // with it the notes after it.
+      if (onlyHere && op.op === "take-back" && world.store.has(op.id)) return;
       for (const gone of result.removed) {
-        if (onlyHere && world.store.has(gone.id)) continue;
+        // Refused by the device, the change ends nothing another copy of the entry still holds.
+        if (
+          onlyHere &&
+          (world.store.has(gone.id) ||
+            world.windows.some(
+              (other) =>
+                other !== win && entriesOf(other).some((kept) => kept.commandId === gone.commandId),
+            ) ||
+            world.handOffs.some((ops) =>
+              ops.some(
+                (handed) => handed.op === "queue" && handed.entry.commandId === gone.commandId,
+              ),
+            ))
+        )
+          continue;
         const given = world.given.get(gone.commandId);
         // A closed page's changes reach the store through the window that took its hand-off.
         const own =
@@ -628,6 +686,13 @@ function dispatch(world: World, win: Win, event: ZenEvent, wakes = false) {
             requestId: answerOf(step),
             offline: false,
             text: null,
+            passed: entriesOf(win).flatMap((entry) =>
+              entry.kind === "answer" &&
+              entry.requestId === answerOf(step) &&
+              entry.settled === undefined
+                ? [entry.commandId as string]
+                : [],
+            ),
             end: null,
           });
       }
@@ -637,7 +702,7 @@ function dispatch(world: World, win: Win, event: ZenEvent, wakes = false) {
       world.txns.push({ author: win.author, write: effect.write, ops: effect.ops });
       continue;
     }
-    if (effect.type === "composer") win.composer.push(effect.text);
+    if (effect.type === "composer") world.composer.push(effect.text);
     else if (effect.type === "toast") {
       win.toasts.push(effect.toast.kind);
       if ("about" in effect.toast)
@@ -648,15 +713,19 @@ function dispatch(world: World, win: Win, event: ZenEvent, wakes = false) {
   settleStore(world, win);
   // A send the machine gave up on after its bound runs on at the server, unheard. A direct send
   // given up no longer closes its item: nobody knows whether it landed, so the item shows again.
+  // One that never arrived is given up the same way: its window cannot tell it from one cut off.
   if (world.windows[win.index] === win)
-    for (const rpc of world.rpcs)
+    for (const rpc of [...world.rpcs, ...world.dropped])
       if (rpc.window === win.index && rpc.orphan !== true && !awaited(win, rpc)) {
         rpc.orphan = true;
-        if (rpc.outbox) continue;
-        win.closedBy.delete(rpc.base);
+        // Whether it took is unknown here until a retry of the same command is refused.
         const answered = answerOf(rpc.step);
         if (answered !== null)
           win.unknown.set(answered, new Set([...(win.unknown.get(answered) ?? []), rpc.base]));
+        if (rpc.outbox) continue;
+        win.closedBy.delete(rpc.base);
+        // Nothing tells this window of its landing any more, so nothing moves on its account.
+        win.expect.delete(rpc.base);
       }
   // A refusal another window marked in storage opens what this window's send closed, once read,
   // even while its own send of the same stored command is still out.
@@ -694,6 +763,10 @@ function pendingEntries(world: World): ReadonlyArray<ZenOutboxEntry> {
     ...world.handOffs.flatMap(queued),
   ];
 }
+
+/** Entries closed pages handed on that no window took yet. */
+const handedOn = (world: World): ReadonlyArray<ZenOutboxEntry> =>
+  world.handOffs.flatMap((ops) => ops.flatMap((op) => (op.op === "queue" ? [op.entry] : [])));
 
 /** Notes entries and answers given offline, as each window queues them. */
 function trackGiven(world: World) {
@@ -750,6 +823,7 @@ function snapshotView(win: Win): Omit<Expect, "acted" | "nav"> {
     keys: viewKeys(win),
     index: win.machine.view.index,
     keptShown: win.machine.view.keptShown,
+    refused: [...refusedKeys(win)],
   };
 }
 
@@ -762,6 +836,8 @@ const closedNow = (world: World, win: Win, key: string) =>
   [...win.closedBy].some(
     ([commandId, closer]) =>
       closer.key === key &&
+      // A leave the server refused closes nothing.
+      ![...world.refused].some((refused) => baseOf(refused) === commandId) &&
       (closer.heard === (win.heardAt.get(closer.thread) ?? 0) ||
         // A send on its way keeps its item closed, if the item was still closed when it went and
         // is still the item the user closed.
@@ -803,19 +879,49 @@ function closer(world: World, win: Win, key: string, thread: string): Closer {
 const revisionOf = (world: World, win: Win, key: string) =>
   heardQueue(world, win).find((item) => item.key === key)?.revision ?? null;
 
+/** Items a window keeps for a refusal it read in the store, until the user moves past them. */
+const refusedKeys = (win: Win) =>
+  new Set(
+    entriesOf(win)
+      .filter(
+        (entry) =>
+          entry.settled?.outcome === "refused" &&
+          entry.kind !== "reopen" &&
+          !(entry.kind === "message" && !entry.text.includes("typed-")),
+      )
+      .map((entry) => entry.itemKey),
+  );
+
 /** Where Zen should go after leaving `acted`: the next item the user saw that they did not close or answer. */
-function expectedKeys(world: World, win: Win, expect: Expect): ReadonlyArray<string | null> {
-  const listed = new Set(heardQueue(world, win).map((item) => item.key));
+function expectedKeys(
+  world: World,
+  win: Win,
+  expect: Expect,
+  thenRefused = false,
+): ReadonlyArray<string | null> {
+  const refused = new Set([...refusedKeys(win), ...(thenRefused ? expect.refused : [])]);
+  const listed = new Set([...heardQueue(world, win).map((item) => item.key), ...refused]);
   const requestOf = (key: string) =>
     heardQueue(world, win).find((candidate) => candidate.key === key)?.requestId ?? null;
-  // Its own answer on its way, sent from here or by another window from storage.
-  const answered = (requestId: string) =>
-    win.accepted.has(requestId) ||
-    world.rpcs.some(
+  // Its own answer on its way, sent from here or by another window from storage. A direct send
+  // the window gave up on may have landed, so its item shows again.
+  const sends = (requestId: string) =>
+    world.rpcs.filter(
       (rpc) =>
         answerOf(rpc.step) === requestId &&
+        !(rpc.orphan === true && !rpc.outbox) &&
         (rpc.window === win.index || world.given.get(rpc.base)?.author === win.author),
     );
+  // Another window's send of it is known here once this window's store shows it tried.
+  const known = (rpc: Rpc) =>
+    rpc.window === win.index ||
+    entriesOf(win).some((entry) => entry.commandId === rpc.base && entry.attemptedAt !== undefined);
+  // One cut off from the outbox goes again by itself, so the item may be passed or shown.
+  const cut = (rpc: Rpc) => rpc.outbox && rpc.orphan === true;
+  const answered = (requestId: string) =>
+    win.accepted.has(requestId) || sends(requestId).some((rpc) => known(rpc) && !cut(rpc));
+  const sentUnheard = (requestId: string) =>
+    sends(requestId).some((rpc) => !known(rpc) || cut(rpc));
   // The server took an answer from here that the window may not have heard of yet.
   const tookOne = (requestId: string) =>
     [...world.applied].some(
@@ -829,11 +935,13 @@ function expectedKeys(world: World, win: Win, expect: Expect): ReadonlyArray<str
     : [...keys.slice(index + 1), ...keys.slice(0, index)];
   const fine: Array<string | null> = [];
   for (const key of after) {
-    if (key === expect.acted || !listed.has(key) || closedNow(world, win, key)) continue;
+    if (key === expect.acted || !listed.has(key)) continue;
+    if (closedNow(world, win, key) && !refused.has(key)) continue;
     const requestId = requestOf(key);
-    if (requestId !== null && answered(requestId)) continue;
+    // An item with a refusal to show is a place to go, though its request is answered now.
+    if (requestId !== null && answered(requestId) && !refused.has(key)) continue;
     fine.push(key);
-    if (requestId === null || !tookOne(requestId)) return fine;
+    if (requestId === null || (!tookOne(requestId) && !sentUnheard(requestId))) return fine;
   }
   return [...fine, null];
 }
@@ -901,12 +1009,17 @@ function checkMove(world: World, win: Win, expect: Expect, before: string | null
       );
     return;
   }
-  const wants = expectedKeys(world, win, expect);
+  // An item that showed a refusal when the user acted is a place to go, though another window may
+  // end the refusal meanwhile.
+  const wants = [
+    ...new Set([...expectedKeys(world, win, expect), ...expectedKeys(world, win, expect, true)]),
+  ];
   // With nothing after it, the view stays on whatever still waits that the user did not close.
   const stays =
     wants.includes(null) &&
     (now === null ||
-      (heardQueue(world, win).some((item) => item.key === now) && !closedNow(world, win, now)));
+      (heardQueue(world, win).some((item) => item.key === now) && !closedNow(world, win, now)) ||
+      refusedKeys(win).has(now));
   if (!wants.includes(now) && !stays)
     violate(
       world,
@@ -924,9 +1037,18 @@ function take(world: World, rpc: Rpc, stays: boolean) {
   const step = rpc.step;
   const commandId = rpc.commandId;
   const given = world.given.get(rpc.base);
-  if (given?.end === "taken back" || given?.end === "replaced")
+  // A copy that went before, which the server answers from its receipt, changes nothing.
+  if (
+    (given?.end === "taken back" || given?.end === "replaced") &&
+    !world.applied.has(commandId) &&
+    !world.refused.has(commandId)
+  )
     violate(world, "once", `${rpc.base}, ${given.end}, was sent`);
   const requestId = answerOf(step);
+  // An answer the window showed waiting goes out no more once the user sent a later one past it.
+  const later = [...world.given].find(([, other]) => other.passed?.includes(rpc.base) === true);
+  if (later !== undefined && !world.applied.has(rpc.base) && !world.refused.has(rpc.base))
+    violate(world, "once", `${rpc.base} went out after ${later[0]}, a later answer to its request`);
   // A command id keeps the outcome the server gave it first.
   if (world.refused.has(commandId)) {
     rpc.taken = "refused";
@@ -1003,7 +1125,9 @@ function take(world: World, rpc: Rpc, stays: boolean) {
   const landed = world.landedSteps.get(rpc.base) ?? new Set<string>();
   landed.add(step.kind);
   world.landedSteps.set(rpc.base, landed);
-  // One press of Done, Keep or Remind lands once, until the user brings the item back.
+  // One press of Done, Keep or Remind lands once, until the user brings the item back. One a
+  // closing page could not hand on is gone as far as its window knows, though a stale copy of an
+  // earlier hand-off may still send it.
   if (leave !== undefined && (step.kind === "visit" || step.kind === "snooze")) {
     const since = world.undoneAt.get(`${leave.window}:${leave.key}`) ?? -1;
     const twice = [...world.leaves].find(
@@ -1012,6 +1136,8 @@ function take(world: World, rpc: Rpc, stays: boolean) {
         earlier.window === leave.window &&
         earlier.key === leave.key &&
         earlier.pressedAt > since &&
+        !world.handOffFailed.has(other) &&
+        !world.handOffFailed.has(rpc.base) &&
         leaveLanded(world, other),
     );
     if (twice !== undefined)
@@ -1049,10 +1175,13 @@ const pinsTargetRequest = (world: World, key: string) => {
 
 /** A message reaches its thread: every pin in it was made for the request it goes with, after its answer. */
 function deliverText(world: World, thread: string, text: string, target: string | null) {
+  const before = world.messages.map((message) => message.text);
   world.messages.push({ thread, text });
   for (const [id, pin] of world.pins) {
     if (!text.includes(label(id)) || world.sentAlone.has(id)) continue;
-    const author = pin.author;
+    if (before.some((earlier) => earlier.includes(label(id))))
+      violate(world, "pins", `pin ${id} reached the agent twice`);
+    const authors = [pin.author, ...(pin.before ?? [])];
     if (pin.meant !== target)
       violate(
         world,
@@ -1061,14 +1190,133 @@ function deliverText(world: World, thread: string, text: string, target: string 
       );
     else if (
       target !== null &&
-      truth(world, target, author) !== "here" &&
+      authors.every((author) => truth(world, target, author) !== "here") &&
       ![...world.applied].some(
         (commandId) =>
           world.given.get(commandId)?.requestId === target &&
-          world.given.get(commandId)?.author === author,
+          authors.includes(world.given.get(commandId)!.author),
       )
     )
       violate(world, "pins", `notes for ${target} went out without its answer`);
+  }
+}
+
+/**
+ * A refusal the machine hears of something the user gave on an item: an answer, a message, a Done,
+ * Keep or Remind. Pinned notes alone go to the message box instead, and an undo says so in a toast.
+ */
+function noteRefusal(world: World, win: Win, rpc: Rpc) {
+  if (world.heardRefused.has(rpc.base)) return;
+  world.heardRefused.add(rpc.base);
+  const direct = win.machine.commands[rpc.commandId];
+  if (!rpc.outbox) {
+    if (direct?.kind === "answer" || direct?.kind === "reply")
+      world.refusals.set(rpc.commandId, {
+        key: direct.item.key,
+        heardAt: world.step,
+        seenIn: new Map(),
+      });
+    return;
+  }
+  const entry = entriesOf(win).find((candidate) => candidate.commandId === rpc.base);
+  if (entry === undefined || entry.kind === "reopen" || entry.kind === "refused") return;
+  if (entry.kind === "message" && !entry.text.includes("typed-")) return;
+  world.refusals.set(rpc.base, { key: entry.itemKey, heardAt: world.step, seenIn: new Map() });
+}
+
+const refusedMark = (commandId: string) => (entry: ZenOutboxEntry) =>
+  entry.commandId === commandId && entry.settled?.outcome === "refused";
+
+/** The user acts on an item with its refusals in view: those were seen. */
+function actWithRefusals(world: World, win: Win, key: string) {
+  for (const [commandId, refusal] of world.refusals)
+    if (refusal.key === key && refusal.seenIn.has(win.index)) world.refusals.delete(commandId);
+}
+
+/**
+ * Ends the refusals the user saw and left, or acted on since. Runs after every step, the ones
+ * that settle everything included, since a reply landing moves the window too.
+ */
+function watchRefusals(world: World) {
+  for (const [commandId, refusal] of world.refusals) {
+    const marked = refusedMark(commandId);
+    // A Done, Keep or Remind given on the item since, or a later answer to the same request,
+    // takes the refusal's place, as does another answer the store put in its place.
+    const given = world.given.get(commandId);
+    const number = (id: string) => Number(id.slice(1));
+    const replacedBy = (entry: ZenOutboxEntry) =>
+      entry.kind === "answer" &&
+      entry.requestId === given?.requestId &&
+      entry.commandId !== commandId;
+    if (
+      (world.actedOn.get(refusal.key) ?? -1) >= refusal.heardAt ||
+      (given?.requestId != null &&
+        ([...world.given].some(
+          ([later, other]) =>
+            other.requestId === given.requestId && number(later) > number(commandId),
+        ) ||
+          (!world.windows.some((win) => entriesOf(win).some(marked)) &&
+            [...stored(world), ...pendingEntries(world), ...world.windows.flatMap(entriesOf)].some(
+              replacedBy,
+            ))))
+    ) {
+      world.refusals.delete(commandId);
+      continue;
+    }
+    for (const win of world.windows) {
+      const knows = entriesOf(win).some(marked);
+      // The user saw it and then moved, though Zen may have had nowhere else to go.
+      const seen = refusal.seenIn.get(win.index);
+      if (
+        seen !== undefined &&
+        win.lastCurrent === refusal.key &&
+        (win.machine.currentKey !== refusal.key || win.nav > seen)
+      ) {
+        world.refusals.delete(commandId);
+        break;
+      }
+      if (knows && win.machine.currentKey === refusal.key && seen === undefined)
+        refusal.seenIn.set(win.index, win.nav);
+    }
+  }
+  for (const win of world.windows) win.lastCurrent = win.machine.currentKey;
+}
+
+/**
+ * A refusal stays on its item, in every window that knows of it, until the user had the item in
+ * view and left it.
+ */
+function checkRefusals(world: World) {
+  watchRefusals(world);
+  for (const [commandId, refusal] of world.refusals) {
+    const marked = refusedMark(commandId);
+    const holders = world.windows.filter((win) => entriesOf(win).some(marked));
+    if (
+      holders.length === 0 &&
+      !stored(world).some(marked) &&
+      !pendingEntries(world).some(marked)
+    ) {
+      // One whose mark went with a page that could not store it goes out again and is refused again.
+      const again =
+        [...stored(world), ...pendingEntries(world), ...world.windows.flatMap(entriesOf)].some(
+          (entry) => entry.commandId === commandId && entry.settled === undefined,
+        ) || world.rpcs.some((rpc) => rpc.base === commandId && rpc.orphan !== true);
+      if (!again && !lostWithClosedPage(world, commandId))
+        violate(
+          world,
+          "once",
+          `the refusal of ${commandId} left ${refusal.key} before the user saw it`,
+        );
+      world.refusals.delete(commandId);
+      continue;
+    }
+    for (const win of holders)
+      if (!viewKeys(win).includes(refusal.key) && win.machine.view.current?.key !== refusal.key)
+        violate(
+          world,
+          "once",
+          `w${win.index} knows ${commandId} was refused but does not show ${refusal.key}`,
+        );
   }
 }
 
@@ -1089,6 +1337,7 @@ function settleRpc(world: World, rpc: Rpc, outcome: "ok" | "refused" | "unknown"
   const before = win.machine.currentKey;
   const waited = awaited(win, rpc);
   if (outcome === "unknown") world.cuts.set(rpc.id, rpc.commandId);
+  if (outcome === "refused" && waited) noteRefusal(world, win, rpc);
   dispatch(world, win, {
     type: "sent",
     id: rpc.id,
@@ -1139,7 +1388,10 @@ function settleRpc(world: World, rpc: Rpc, outcome: "ok" | "refused" | "unknown"
     // An empty view takes up an item that waits again, this send's or one whose refusal the
     // window read from storage meanwhile.
     const shown = win.machine.view.current;
-    const returned = before === null && shown !== null && !closedNow(world, win, shown.key);
+    const returned =
+      before === null &&
+      shown !== null &&
+      (!closedNow(world, win, shown.key) || refusedKeys(win).has(shown.key));
     // The view cannot stay on an item the server stopped listing meanwhile.
     const gone = before !== null && !heardQueue(world, win).some((item) => item.key === before);
     if (
@@ -1219,22 +1471,69 @@ function connectWindow(world: World, win: Win) {
  */
 function reload(world: World, index: 0 | 1, handOffFails: boolean) {
   const old = world.windows[index];
-  for (const set of Object.values(old.machine.pins))
-    for (const pin of set.pins) world.pinsClosedWithPage.add(pin.id);
+  // The tab keeps what its page had not sent, unless the device refuses that too.
+  const kept = zenDrafts(old.machine);
   const handed = zenHandOff(old.machine);
+  if (world.storageFull && handOffFails) {
+    world.savedDrafts.delete(index);
+    for (const set of Object.values(kept.pins))
+      for (const pin of set.pins) world.pinsLostWithPage.add(pin.id);
+    // Pins given to an entry the page could not hand on went with it too.
+    for (const op of handed)
+      if (op.op === "queue") {
+        const pins =
+          op.entry.kind === "message"
+            ? op.entry.pins?.pins
+            : op.entry.kind === "read"
+              ? op.entry.notes?.pins.pins
+              : undefined;
+        for (const pin of pins ?? []) world.pinsLostWithPage.add(pin.id);
+      }
+  } else world.savedDrafts.set(index, kept);
   if (handed.length > 0 && world.storageFull && handOffFails) {
     for (const op of handed) if (op.op === "queue") world.handOffFailed.add(op.entry.commandId);
   } else if (handed.length > 0) world.handOffs.push(handed);
-  for (const rpc of world.rpcs) if (rpc.window === index) rpc.orphan = true;
+  for (const rpc of [...world.rpcs, ...world.dropped]) if (rpc.window === index) rpc.orphan = true;
   for (let at = world.txns.length - 1; at >= 0; at--)
     if (world.txns[at]!.author === old.author) world.txns.splice(at, 1);
   world.reloads += 1;
+  for (const refusal of world.refusals.values()) refusal.seenIn.delete(index);
   const win = newWin(index, `w${index}.${world.reloads}`);
   win.config = false;
   win.heardStorage = world.storageVersion;
   world.windows[index] = win;
   // The new page takes what closed pages handed on as it mounts, before its first read returns.
   adoptHandOffs(world, win);
+  const saved = world.savedDrafts.get(index);
+  if (saved !== undefined) {
+    dispatch(world, win, { type: "drafts", saved });
+    // Pins the new page holds now are its own, for the answers it gives.
+    for (const set of Object.values(win.machine.pins))
+      for (const pin of set.pins) {
+        const made = world.pins.get(pin.id);
+        if (made !== undefined)
+          world.pins.set(pin.id, {
+            ...made,
+            author: win.author,
+            before: [...(made.before ?? []), made.author],
+          });
+      }
+    // Typed text and picks come back as they were.
+    for (const [key, text] of Object.entries(saved.dock))
+      if (win.machine.dock[key] !== text)
+        violate(
+          world,
+          "once",
+          `w${index}'s text typed for ${key} did not come back after a reload`,
+        );
+    for (const [requestId, draft] of Object.entries(saved.drafts))
+      if (JSON.stringify(win.machine.drafts[requestId]) !== JSON.stringify(draft))
+        violate(
+          world,
+          "picked",
+          `w${index}'s picks in ${requestId} did not come back after a reload`,
+        );
+  }
   dispatch(world, win, { type: "stored", write: null, entries: snapshot(world), gone: world.gone });
   connectWindow(world, win);
 }
@@ -1275,6 +1574,7 @@ function userSteps(
       if (section !== null) win.chose.set(thread, section);
       const sent = world.rpcs.length;
       const known = new Set(world.given.keys());
+      actWithRefusals(world, win, card.key);
       dispatch(world, win, event, n % 2 === 0);
       const answered = world.rpcs.slice(sent).find((rpc) => answers(world, rpc, known));
       // An answer from here that went again in the same step can leave nothing to answer either;
@@ -1346,6 +1646,7 @@ function userSteps(
       const lastLive = sections.length === 1;
       const sent = world.rpcs.length;
       const known = new Set(world.given.keys());
+      actWithRefusals(world, win, card.key);
       dispatch(world, win, { type: "key", digit: 1 + (n % 2) });
       const afterAll = per(win.machine);
       const changed = sections.filter((_, index) => beforeAll[index] !== afterAll[index]);
@@ -1383,6 +1684,7 @@ function userSteps(
         for (const pin of win.machine.pins[view.dockKey]?.pins ?? []) world.sentAlone.add(pin.id);
       const sent = world.rpcs.length;
       const queuedBefore = new Set(entriesOf(win).map((entry) => entry.commandId as string));
+      actWithRefusals(world, win, card.key);
       dispatch(world, win, { type: "dock-send" });
       const rpc = world.rpcs.slice(sent).find((candidate) => !candidate.outbox);
       // A reply leaves a card where nothing waits, once a card that asks has loaded its requests.
@@ -1448,6 +1750,7 @@ function userSteps(
       );
       if (entry === undefined) return;
       const commandId = entry.commandId as string;
+      world.actedOn.set(card.key, world.step);
       win.expect.set(commandId, expectMove(win, from, card.key));
       const closed = closer(world, win, card.key, thread);
       if (world.rpcs.some((rpc) => rpc.base === commandId)) closed.sentClosed = true;
@@ -1461,8 +1764,7 @@ function userSteps(
       });
       if (event.type === "snooze") win.snoozedHere.add(thread);
     });
-  if (!win.machine.view.keptShown)
-    closing(`${w} snoozes`, { type: "snooze", until: SNOOZED_UNTIL });
+  if (!win.machine.view.ended) closing(`${w} snoozes`, { type: "snooze", until: SNOOZED_UNTIL });
   if (card.kind === "reply") {
     closing(`${w} done`, { type: "done" });
     closing(`${w} keeps`, { type: "keep" });
@@ -1474,6 +1776,7 @@ function userSteps(
         reopen(win, item);
         world.undoneAt.set(`${win.index}:${item}`, world.clock);
       }
+      win.nav += 1;
       const queuedBefore = new Set(entriesOf(win).map((entry) => entry.commandId as string));
       dispatch(world, win, { type: "undo" });
       for (const entry of entriesOf(win))
@@ -1511,8 +1814,18 @@ function steps(world: World): Record<Group, Step[]> {
     user1: [],
   };
   let group: Group = "server";
+  // A renderer reads a stale copy of storage only for a moment: never after a user acts or time
+  // passes.
   const add = (name: string, run: (world: World, n: number) => void) =>
-    out[group].push([name, run]);
+    out[group].push([
+      name,
+      group === "user0" || group === "user1"
+        ? (w, n) => {
+            w.adopted.length = 0;
+            run(w, n);
+          }
+        : run,
+    ]);
 
   // The server, the agents and other devices.
   if (world.requests.length < MAX_REQUESTS)
@@ -1579,9 +1892,10 @@ function steps(world: World): Record<Group, Step[]> {
           th.snoozedAtMs = null;
           touch(w, thread);
           win.snoozedHere.delete(thread);
+          // The thread is back for every window, so a press in any of them leaves it anew.
           for (const leave of w.leaves.values())
-            if (leave.window === win.index && leave.key.includes(`:${thread}`))
-              w.undoneAt.set(`${win.index}:${leave.key}`, w.clock);
+            if (leave.key.includes(`:${thread}`))
+              w.undoneAt.set(`${leave.window}:${leave.key}`, w.clock);
           // The thread's items wait again, and the user brought them back: nothing moves them on.
           for (const [commandId, closed] of win.closedBy)
             if (closed.thread === thread) win.closedBy.delete(commandId);
@@ -1654,7 +1968,10 @@ function steps(world: World): Record<Group, Step[]> {
           w.refused.add(id);
         });
       if (rpc.orphan === true)
-        add(`${id} never arrives`, (w) => void w.rpcs.splice(w.rpcs.indexOf(rpc), 1));
+        add(`${id} never arrives`, (w) => {
+          w.rpcs.splice(w.rpcs.indexOf(rpc), 1);
+          w.dropped.push(rpc);
+        });
     } else
       add(`reply ${id}`, (w) => {
         w.rpcs.splice(w.rpcs.indexOf(rpc), 1);
@@ -1689,10 +2006,12 @@ function steps(world: World): Record<Group, Step[]> {
   // The device and its windows.
   group = "device";
   add("time passes", (w) => {
+    w.adopted.length = 0;
     pass(w, QUIET_MS);
   });
   // Less than a step's bound, so one window can look while another's step is still out.
   add("a moment passes", (w) => {
+    w.adopted.length = 0;
     pass(w, MOMENT_MS);
   });
   add(world.storageFull ? "storage recovers" : "storage full", (w) => {
@@ -1742,10 +2061,19 @@ const unseenReplacement = (world: World, win: Win, requestId: string) =>
 function endLeaves(world: World) {
   const number = (commandId: string) => Number(commandId.slice(1));
   for (const [commandId, leave] of world.leaves) {
+    // A failure shows on the item's card in every window that reads the store, or, while the
+    // device cannot store it, in the window that holds it; a window that read the store before
+    // still holds it as waiting.
+    const refused = (entry: ZenOutboxEntry) =>
+      entry.commandId === commandId && entry.settled?.outcome === "refused";
+    const shown =
+      stored(world).some(refused) || world.windows.some((win) => entriesOf(win).some(refused));
+    if (shown) world.leavesShownFailed.add(commandId);
+    // A window's own unstored changes count as its view shows them, a settle included.
     const held =
       leaveLanded(world, commandId) ||
       world.rpcs.some((rpc) => rpc.base === commandId && rpc.orphan !== true) ||
-      [...stored(world), ...pendingEntries(world)].some(
+      [...stored(world), ...handedOn(world)].some(
         (entry) => entry.commandId === commandId && entry.settled === undefined,
       ) ||
       world.windows.some((win) =>
@@ -1758,17 +2086,10 @@ function endLeaves(world: World) {
       world.leaves.delete(commandId);
       continue;
     }
-    // A failure shows on the item's card in every window that reads the store, or, while the
-    // device cannot store it, in the window that holds it.
-    const refused = (entry: ZenOutboxEntry) =>
-      entry.commandId === commandId && entry.settled?.outcome === "refused";
-    const shown =
-      stored(world).some(refused) || world.windows.some((win) => entriesOf(win).some(refused));
     // A later Done, Keep or Remind on the item, from any window, takes the failure's place.
     const again = [...world.leaves].some(
       ([other, later]) => later.key === leave.key && number(other) > number(commandId),
     );
-    if (shown) world.leavesShownFailed.add(commandId);
     // Once shown, the mark goes when its item left the list and every window had time to read it.
     if (!shown && !again && !world.leavesShownFailed.has(commandId))
       violate(
@@ -1820,6 +2141,19 @@ function endUndos(world: World) {
       violate(world, "once", `the undo ${commandId} on ${undo.thread} was lost without a word`);
     world.undos.delete(commandId);
   }
+}
+
+/** Pinned notes whose pins came back to a page, which the pin rules follow from there. */
+function pinsBack(world: World, text: string | null) {
+  const pins = text?.match(/<p\d+>/g) ?? [];
+  if (text === null || !text.startsWith("Notes pinned") || pins.length === 0) return false;
+  const held = new Set(
+    world.windows.flatMap((win) =>
+      Object.values(win.machine.pins).flatMap((set) => set.pins.map((pin) => label(pin.id))),
+    ),
+  );
+  const said = [...world.composer, ...world.messages.map((message) => message.text)];
+  return pins.every((pin) => held.has(pin) || said.some((text) => text.includes(pin)));
 }
 
 /** How each answer or message given offline ended, once nothing holds it any more. */
@@ -1874,14 +2208,20 @@ function endGiven(world: World) {
       world.windows.some((win) => win.toasts.includes("lost"))
     )
       given.end = "lost";
+    else if (pinsBack(world, given.text)) given.end = "returned";
     else {
       violate(world, "once", `${commandId} for ${given.requestId ?? "a reply"} was lost`);
       continue;
     }
+    // Pinned notes may reach the message box together with others pinned since, or come back to
+    // their page, where the pin rules follow them.
     if (
       (given.end === "refused" || given.end === "lost") &&
       given.text !== null &&
-      !world.windows.some((win) => win.composer.some((text) => text.includes(given.text!)))
+      ![...world.composer, ...world.messages.map((message) => message.text)].some((held) =>
+        held.includes(given.text!),
+      ) &&
+      !pinsBack(world, given.text)
     )
       violate(world, "once", `${commandId}'s text was lost`);
   }
@@ -1893,6 +2233,7 @@ function check(world: World) {
   endGiven(world);
   endLeaves(world);
   endUndos(world);
+  checkRefusals(world);
   for (const win of world.windows) {
     const w = `w${win.index}`;
     const card = win.machine.view.current;
@@ -1985,7 +2326,7 @@ function check(world: World) {
     }
     // A card that left the list says how its own request ended in its banner.
     const banner =
-      card !== null && win.machine.view.keptShown
+      card !== null && win.machine.view.ended
         ? zenCardEnd(
             shown,
             card.requestId === null ? undefined : win.machine.card.outcomes.get(card.requestId),
@@ -2003,13 +2344,17 @@ function check(world: World) {
         if ((win.unknown.get(id)?.size ?? 0) > 0 && was === "elsewhere") continue;
         // The other window's answer took the place of one given here while this one did not look.
         if (was === "elsewhere" && unseenReplacement(world, win, id)) continue;
-        // An answer waiting in the outbox may yet be the one that took it, whichever window sends it.
+        // An answer waiting in the outbox may yet be the one that took it, whichever window sends it,
+        // as may one this window took back while the store has not run that yet.
         if (
           was === "elsewhere" &&
-          entriesOf(win).some(
+          (entriesOf(win).some(
             (entry) =>
               entry.kind === "answer" && entry.requestId === id && entry.settled === undefined,
-          )
+          ) ||
+            win.machine.outbox.writes.some((write) =>
+              write.ops.some((op) => op.op === "take-back" && op.id === zenOutboxAnswerId(ENV, id)),
+            ))
         )
           continue;
         // An answer from here still on its way may yet be the one that took it.
@@ -2024,7 +2369,7 @@ function check(world: World) {
         if (!shown.some((section) => section.requestId === id && section.ended !== null))
           violate(world, "elsewhere", `${w}: ${id} was ${was}, and nothing on its card says so`);
       }
-    if (win.machine.view.keptShown && card !== null && win.machine.card.pending !== null) {
+    if (win.machine.view.ended && card !== null && win.machine.card.pending !== null) {
       const ended = shown.filter((section) => section.ended !== null && section.ended !== "gone");
       for (const section of ended)
         if (truth(world, section.requestId, win.author) === "here")
@@ -2097,13 +2442,20 @@ function quiesce(world: World) {
     if (pick !== null) {
       pick[1](world, 0);
       trackGiven(world);
+      watchRefusals(world);
       if (env.ZEN_MODEL_TRACE !== undefined)
         world.settles.push(`\n  settles: ${pick[0]} ${traceOf(world)}`);
       continue;
     }
-    // Something still waits to go: a claim of a window that is gone, or a wait after a cut send.
+    // Something still waits to go: a claim of a window that is gone, a wait after a cut send, or a
+    // change the device refused, which goes again after its wait.
     if (
-      world.windows.some((win) => Object.keys(win.machine.outbox.sending).length > 0) ||
+      world.windows.some(
+        (win) =>
+          Object.keys(win.machine.outbox.sending).length > 0 ||
+          win.machine.outbox.writes.some((write) => write.failed) ||
+          entriesOf(win).some((entry) => entry.settled === undefined),
+      ) ||
       stored(world).some((entry) => entry.settled === undefined)
     ) {
       pass(world, QUIET_MS);
@@ -2118,8 +2470,7 @@ function checkPins(world: World) {
   for (const [id, pin] of world.pins) {
     if (world.removedPins.has(id)) continue;
     if (world.messages.some((message) => message.text.includes(label(id)))) continue;
-    if (world.windows.some((win) => win.composer.some((text) => text.includes(label(id)))))
-      continue;
+    if (world.composer.some((text) => text.includes(label(id)))) continue;
     // Notes of a Done or Keep still waiting to go out, which carry the pin or give it back; a
     // refused one's mark holds them no longer.
     const waiting = [
@@ -2136,14 +2487,13 @@ function checkPins(world: World) {
       )
     )
       continue;
-    const win = world.windows[pin.window];
-    // A pin only a page's memory held, never given to the outbox or given back to the page, went
-    // with that page on a reload.
-    if (
-      win.author !== pin.author &&
-      (!world.queuedPins.has(id) || world.pinsClosedWithPage.has(id))
-    )
-      continue;
+    // A pin only a page's memory held went with that page when the device could not keep it.
+    if (world.pinsLostWithPage.has(id)) continue;
+    // A take-back handed on gives its pins to the window that stores it, which may be another.
+    const holds = (other: Win) =>
+      Object.values(other.machine.pins).some((set) => set.pins.some((held) => held.id === id));
+    const win =
+      [world.windows[pin.window], ...world.windows].find(holds) ?? world.windows[pin.window];
     const kept = Object.entries(win.machine.pins).find(([, set]) =>
       set.pins.some((candidate) => candidate.id === id),
     );
@@ -2257,6 +2607,7 @@ function run(
     names.push(name);
     trail.push(name);
     script.push(n === 0 ? name : `${name}#${n}`);
+    world.step += 1;
     step(world, n);
     trackGiven(world);
     if (env.ZEN_MODEL_TRACE !== undefined) trail[trail.length - 1] += ` ${traceOf(world)}`;
@@ -2267,6 +2618,10 @@ function run(
   names.push("(everything settles)");
   trail.push("(everything settles)");
   quiesce(world);
+  if (env.ZEN_MODEL_TRACE !== undefined)
+    world.settles.push(
+      `\n  settled: ${traceOf(world)}\n    message boxes: ${JSON.stringify(world.composer)}`,
+    );
   check(world);
   checkPins(world);
   return { names, failure: fail() };
@@ -2668,7 +3023,6 @@ const REGRESSIONS: ReadonlyArray<{
       "w0 hears detail t2",
       "w0 picks A in r1#26853",
       "time passes#1895",
-      "c2 never arrives#14315",
     ],
   },
   {
@@ -2938,6 +3292,2295 @@ const REGRESSIONS: ReadonlyArray<{
       "w0 picks A in r1",
       "w1 picks B in r1",
       "new request",
+    ],
+  },
+  {
+    name: "a page closes with an answer it already sent while the device refused to store it",
+    rule: "once",
+    threads: 1,
+    script: [
+      "offline#105215",
+      "new request#82131",
+      "new request#120894",
+      "storage full#20536",
+      "w0 hears t1#47831",
+      "new request#224974",
+      "w0 hears detail t1#36462",
+      "online#119929",
+      "new request#34101",
+      "new request#90085",
+      "new request#179888",
+      "new request#81833",
+      "offline#42943",
+      "w0 number key#768",
+      "online#26015",
+      "w0 loads its config#8588",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "w0 reloads#41008",
+      "w0 loads its config#58",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "offline#19489",
+      "w0 picks A in r1#5836",
+      "time passes#7844",
+      "server takes c1",
+    ],
+  },
+  {
+    name: "an answer replaced while the device refused to store, with a stale copy in another window",
+    rule: "once",
+    threads: 1,
+    script: [
+      "storage full#16363",
+      "new request",
+      "w0 hears t1#87016",
+      "offline#130007",
+      "new request#75045",
+      "w0 hears detail t1#89319",
+      "w0 picks A in r2#17807",
+      "w0 hears t1#55544",
+      "w0 reloads#14590",
+      "new request#80196",
+      "w1 takes a stale copy of a hand-off#7601",
+      "new request#167422",
+      "new request",
+      "new request",
+      "w0 hears t1#14175",
+      "w0 hears detail t1#27499",
+      "new request",
+      "w0 picks B in r2#14254",
+    ],
+  },
+  {
+    name: "a Done with notes refused while the pages reload",
+    rule: "once",
+    threads: 2,
+    script: [
+      "offline#70568",
+      "a reply arrives on t1#30342",
+      "w0 hears t1#20904",
+      "w0 pins#2456",
+      "online#159209",
+      "new request#14918",
+      "w0 done#24182",
+      "a reply arrives on t2#351",
+      "offline#5279",
+      "w0 next#10152",
+      "w1 hears t1#2724",
+      "w1 snoozes#45995",
+      "w1's store falls behind#26914",
+      "online#125550",
+      "w1 next#4956",
+      "w1 hears t2#30847",
+      "w0's store falls behind#3800",
+      "w0 hears t1#1459",
+      "w1 loads its config#34776",
+      "new request",
+      "w0 snoozes#40821",
+      "w0 reloads#4489",
+      "w0 loads its config#58700",
+      "w0 hears t2#5422",
+      "a moment passes#1018",
+      "server refuses c3:notes#9672",
+      "reply c3:notes#16253",
+      "a moment passes#5249",
+      "time passes#13631",
+      "w0 reloads#2449",
+      "w0 hears t2#25188",
+      "a moment passes#2237",
+      "new request",
+    ],
+  },
+  {
+    name: "a refused message while another window keeps the item and reloads",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#46913",
+      "w1 hears t1#35996",
+      "w0 hears t1#6801",
+      "w1 pins#4922",
+      "offline#150355",
+      "w1 sends the dock#10699",
+      "w0 keeps#13215",
+      "online#83278",
+      "w0 loads its config#5610",
+      "server refuses c3#9681",
+      "new request",
+      "w0 hears detail t1#16043",
+      "offline#3752",
+      "w0 next#21349",
+      "reply c3#38769",
+      "w0 reloads#20392",
+    ],
+  },
+  {
+    name: "notes queued late after another window's answer took the request",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "new request#11571",
+      "w1 hears t1#102215",
+      "w1 hears detail t1#7328",
+      "storage full#16324",
+      "w0 hears t1#147056",
+      "w0 hears detail t1#41405",
+      "offline#137853",
+      "w0 types#22978",
+      "w1 reloads#18739",
+      "storage recovers#21182",
+      "w1 hears t1#56136",
+      "w1's store falls behind#17325",
+      "w1 hears detail t1#89933",
+      "w1 pins#12652",
+      "w1 picks A in r1#824",
+      "w0 picks A in r1#12551",
+    ],
+  },
+  {
+    name: "notes sent from the dock while the device refuses to store and the socket drops",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#27287",
+      "offline#2387",
+      "w0 hears t1#97438",
+      "storage full#6428",
+      "w0 pins#25170",
+      "w1 hears t1#89033",
+      "w0 sends the dock#3391",
+      "online#108454",
+      "new request",
+      "w0 hears t1#12067",
+      "w1 loads its config#40948",
+      "w0 loads its config#21337",
+      "w0 socket drops#24163",
+      "c3 never arrives#23918",
+    ],
+  },
+  {
+    name: "a Done whose notes were refused, then snoozed and reloaded",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#3758",
+      "w1 hears t1#55187",
+      "offline#197601",
+      "w1 pins#24428",
+      "online#48262",
+      "w1 done#4029",
+      "w1 loads its config#13203",
+      "server refuses c3:notes#30022",
+      "reply c3:notes#6195",
+      "w1 snoozes#24750",
+      "w1 reloads#7629",
+      "new request",
+    ],
+  },
+  {
+    name: "notes taken back, then the page reloads",
+    rule: "pins",
+    threads: 2,
+    script: [
+      "a reply arrives on t1#8408",
+      "w0 hears t2#14120",
+      "w0 hears t1#57431",
+      "w1 hears t1#2644",
+      "offline#139493",
+      "w0 pins#15946",
+      "w1 keeps#19071",
+      "new request",
+      "w0 sends the dock#8630",
+      "w0 hears t1#19133",
+      "w0 takes back c4#19174",
+      "w0 reloads#876",
+      "new request",
+    ],
+  },
+  {
+    name: "notes pinned after an offline answer whose request expired",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "new request#18395",
+      "w0 hears t1#2110",
+      "guest writes on t1#12375",
+      "w1 hears t1#11156",
+      "offline#79599",
+      "w0 hears detail t1#6065",
+      "w0 number key#10779",
+      "r1 expired#14255",
+      "storage full#7178",
+      "w0 pins#4063",
+      "w0 hears detail t1#29328",
+      "new request",
+    ],
+  },
+  {
+    name: "pins on a reply after its Done, with the store behind",
+    rule: "pins",
+    threads: 3,
+    script: [
+      "new request#24430",
+      "offline#19944",
+      "storage full#32587",
+      "w1 hears t2#2226",
+      "online#32726",
+      "a reply arrives on t3#12644",
+      "w1 hears t3#25211",
+      "w1 next#16002",
+      "w0 loads its config#4599",
+      "w1 done#10872",
+      "w1's store falls behind#23718",
+      "w1 pins#5841",
+      "w1 loads its config#87258",
+      "a moment passes#5738",
+      "w1 goes to request:env:t2#14766",
+      "w1's store runs a change#861",
+      "server refuses c1:visit#4989",
+      "w1 socket drops#56774",
+    ],
+  },
+  {
+    name: "pins after a Done whose visit was refused, on a page that moved on",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "new request",
+      "w1 hears t1#15359",
+      "storage full",
+      "a reply arrives on t1#23606",
+      "w0's store falls behind#4115",
+      "w1 reloads#1652",
+      "r1 answered elsewhere#10713",
+      "w0 hears t1#82456",
+      "w1 hears t1#15949",
+      "w0's store keeps up#7755",
+      "w0 done#3313",
+      "w0 pins#9258",
+      "w0 next",
+      "server refuses c1:visit#1068",
+      "offline",
+      "w0 socket drops#46886",
+    ],
+  },
+  {
+    name: "an accepted answer whose request still waits, stored late",
+    rule: "reachable",
+    threads: 1,
+    script: [
+      "new request#88757",
+      "new request",
+      "offline#236974",
+      "new request",
+      "w0's store falls behind#11553",
+      "online#120121",
+      "w0 hears t1#58006",
+      "offline#11273",
+      "w0 hears detail t1#99727",
+      "new request#49856",
+      "w0's store keeps up#7132",
+      "w0 picks B in r1#14372",
+      "new request#98943",
+      "online#147015",
+      "new request",
+      "w0 loads its config#8017",
+      "new request",
+      "w0's store falls behind#6957",
+      "server accepts c1, the request stays#25104",
+      "reply c1#29309",
+      "w0 hears t1",
+      "w0 hears detail t1",
+    ],
+  },
+  {
+    name: "an accepted answer with the device refusing to store",
+    rule: "reachable",
+    threads: 1,
+    script: [
+      "new request#9662",
+      "new request#35698",
+      "new request",
+      "new request#212962",
+      "storage full#15423",
+      "new request#152240",
+      "new request",
+      "new request",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "offline",
+      "w0 picks B in r2#5907",
+      "online",
+      "storage recovers#28191",
+      "w0 loads its config#2131",
+      "time passes#22825",
+      "server accepts c1, the request stays#11935",
+      "w0 picks B in r4#7764",
+      "w0 hears t1",
+      "storage full#33326",
+      "server takes c1",
+      "server accepts c1, the request stays#22597",
+      "reply c1#11657",
+    ],
+  },
+  {
+    name: "an accepted answer heard after the device filled up",
+    rule: "reachable",
+    threads: 1,
+    script: [
+      "new request#9141",
+      "new request#36420",
+      "offline#40573",
+      "new request#166785",
+      "new request",
+      "new request#22553",
+      "new request",
+      "new request",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "w0 number key#7734",
+      "w0 picks B in r1#5503",
+      "online",
+      "w0 loads its config#79511",
+      "server accepts c1, the request stays#28123",
+      "storage full#763",
+      "w0 hears t1",
+      "reply c1",
+    ],
+  },
+  {
+    name: "an accepted answer after a reload",
+    rule: "reachable",
+    threads: 1,
+    script: [
+      "w0's store falls behind#1359",
+      "new request#95245",
+      "w0 hears t1#35841",
+      "w0 hears detail t1#3702",
+      "offline#180974",
+      "new request#83984",
+      "online#24461",
+      "new request",
+      "w0 loads its config#14648",
+      "w1 loads its config#81583",
+      "offline#114407",
+      "new request#30684",
+      "w0 picks A in r1#38399",
+      "w0 reloads#2852",
+      "new request#5080",
+      "w0 hears t1#31221",
+      "w0 hears detail t1#149509",
+      "w0 picks B in r4#2116",
+      "new request",
+      "new request",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "online#69619",
+      "w1 loads its config#33367",
+      "w0 loads its config#139706",
+      "server takes c1",
+      "server accepts c2, the request stays#3670",
+      "storage full#4386",
+      "reply c2#2765",
+    ],
+  },
+  {
+    name: "an accepted answer with a decision on another request",
+    rule: "reachable",
+    threads: 1,
+    script: [
+      "new request#10317",
+      "w0 hears t1#165135",
+      "new request",
+      "new request",
+      "w0 hears detail t1#13049",
+      "new request",
+      "new request#177656",
+      "new request#153445",
+      "new request",
+      "offline#155306",
+      "w0 reloads#29428",
+      "w0's store falls behind#29688",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "w0 picks A in r5#3184",
+      "online",
+      "w0 loads its config#1908",
+      "w0's store keeps up#23925",
+      "server accepts c1, the request stays#2254",
+      "storage full#18860",
+      "w0 approves r4#11721",
+      "w0 hears t1#153828",
+      "reply c1",
+    ],
+  },
+  {
+    name: "an accepted answer whose settle the store runs late",
+    rule: "reachable",
+    threads: 1,
+    script: [
+      "new request#42635",
+      "storage full",
+      "new request#85671",
+      "new request",
+      "new request",
+      "storage recovers",
+      "new request#27391",
+      "w0 hears t1#113091",
+      "w0 hears detail t1#108971",
+      "offline#4313",
+      "w0 picks A in r5#15833",
+      "new request",
+      "new request",
+      "online#3",
+      "w1 loads its config#24151",
+      "w0 loads its config#13694",
+      "server accepts c1, the request stays#35735",
+      "w0's store falls behind",
+      "reply c1#1",
+      "w0 hears t1",
+      "w0 hears detail t1",
+    ],
+  },
+  {
+    name: "several accepted answers with the device filling up",
+    rule: "reachable",
+    threads: 1,
+    script: [
+      "new request#47391",
+      "offline#82050",
+      "new request#119614",
+      "w0 hears t1#1",
+      "w0 hears detail t1#83983",
+      "new request#10753",
+      "new request",
+      "new request#93239",
+      "storage full#17909",
+      "new request#138036",
+      "w0 picks A in r2#10078",
+      "w0 hears t1#32078",
+      "w0 hears detail t1#61436",
+      "storage recovers#10197",
+      "w0 picks A in r1#7491",
+      "w0 picks A in r6#8477",
+      "new request#244137",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "online#307497",
+      "time passes#21217",
+      "offline",
+      "w0 picks A in r7#10100",
+      "online",
+      "w0 loads its config#80854",
+      "server takes c1",
+      "storage full#29933",
+      "server takes c2",
+      "reply c1#22727",
+      "server accepts c3, the request stays#13774",
+      "w0 hears t1",
+    ],
+  },
+  {
+    name: "a reply given up after its bound while a snooze waits to be stored",
+    rule: "moves",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#28818",
+      "offline#12706",
+      "w0 hears t1#56063",
+      "w1's store falls behind#973",
+      "w1 hears t1#48140",
+      "online#13749",
+      "w1 snoozes#22489",
+      "w1 types#23657",
+      "w1 sends the dock#5949",
+      "server takes c3#14122",
+      "time passes#15439",
+      "c3 ends unheard#34269",
+      "w1's store runs a change#11531",
+    ],
+  },
+  {
+    name: "a reply given up after its bound across a reload",
+    rule: "moves",
+    threads: 2,
+    script: [
+      "a reply arrives on t2#13557",
+      "w0 hears t2#217",
+      "w1 hears t2#40508",
+      "new request",
+      "w1 hears detail t2",
+      "w1 types#22189",
+      "w1 hears t1#49690",
+      "w1 done#1404",
+      "w1 sends the dock#2146",
+      "r1 answered elsewhere#7508",
+      "w0 hears t1#158",
+      "w1 hears t1#30033",
+      "time passes#6625",
+      "w0 reloads#7596",
+      "server takes c2:visit#12860",
+      "c2:visit never arrives",
+      "w1 hears t2#2680",
+      "w1's store falls behind#26949",
+      "w0 hears t1#89826",
+      "server takes c4",
+      "w0 hears t2#7343",
+      "w1 hears t2#48454",
+      "w1 socket drops#14239",
+      "c4 ends unheard#2489",
+      "new request",
+      "w1's store runs a change#10651",
+    ],
+  },
+  {
+    name: "next after a direct decision given up after its bound",
+    rule: "moves",
+    threads: 3,
+    script: [
+      "new request",
+      "w1 hears t1#21852",
+      "w1 hears detail t1#19291",
+      "a reply arrives on t2#1751",
+      "w1 types#13017",
+      "r1 answered elsewhere#14463",
+      "w0 hears t2#14441",
+      "w1 hears t2#20028",
+      "a reply arrives on t3#4338",
+      "w1 hears t3#22724",
+      "w1 sends the dock#4547",
+      "time passes",
+      "w1 hears detail t1#7543",
+      "w1 goes to reply:env:t3:2026-12-08T12:00:04.000Z#21367",
+      "w1 next#16774",
+    ],
+  },
+  {
+    name: "an approval after a socket drop, with text typed for another request",
+    rule: "moves",
+    threads: 2,
+    script: [
+      "new request",
+      "w1 hears t1#365",
+      "w1 hears detail t1#40244",
+      "w0 hears t2",
+      "w0 hears t1#87806",
+      "w1 types#26435",
+      "r1 answered elsewhere#5759",
+      "new request#14991",
+      "w0 hears t2",
+      "offline#103785",
+      "w1 hears t2",
+      "w1 goes to request:env:t2#11654",
+      "a reply arrives on t1#11495",
+      "online#79033",
+      "w1 hears detail t2#27715",
+      "w1 picks B in r2#16531",
+      "w1 socket drops#2471",
+      "w1 hears t1#13235",
+      "w1 approves r1#19262",
+    ],
+  },
+  {
+    name: "a refusal heard while the user's own reply on the item lands",
+    rule: "once",
+    threads: 1,
+    script: [
+      "w1 hears t1#38778",
+      "w0 hears t1#116419",
+      "new request#13626",
+      "w0 hears t1#57496",
+      "r1 answered elsewhere#19140",
+      "new request",
+      "w0 pins#49149",
+      "w0 hears detail t1#47815",
+      "w0 approves r2#6080",
+      "w0 sends the dock#1205",
+      "r2 answered elsewhere#19706",
+      "new request",
+    ],
+  },
+  {
+    name: "notes sent from the dock, refused while the page reloads",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "new request",
+      "w1 hears t1#38572",
+      "w1 pins#2817",
+      "w1 sends the dock#28681",
+      "server refuses c2#34524",
+      "w1 reloads#1528",
+      "new request",
+    ],
+  },
+  {
+    name: "a snooze refused in another window leaves its item next in line",
+    rule: "moves",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#14845",
+      "w1 hears t1#37259",
+      "w1 snoozes#13516",
+      "server refuses c1#38893",
+      "a reply arrives on t1#22238",
+      "w0 hears t1#6196",
+      "w0 snoozes#13715",
+      "guest writes on t1#19338",
+    ],
+  },
+  {
+    name: "a refused approval on the only item, then Next",
+    rule: "once",
+    threads: 1,
+    script: [
+      "new request",
+      "w1 hears t1#89356",
+      "offline#75882",
+      "w1 hears detail t1#3228",
+      "online#195967",
+      "w1 approves r1#30323",
+      "server refuses c1#4765",
+      "reply c1#38484",
+      "new request",
+      "w1 types#6253",
+      "w1 next#8539",
+    ],
+  },
+  {
+    name: "notes of a Done the page could not hand on",
+    rule: "pins",
+    threads: 2,
+    script: [
+      "w1 hears t1#4732",
+      "a reply arrives on t2#2345",
+      "storage full#14588",
+      "w0 hears t2#30129",
+      "w0 pins#30683",
+      "w1's store falls behind#27555",
+      "w1 hears t2#49109",
+      "w1 keeps#418",
+      "w0 done#3288",
+      "w1 reloads#6924",
+      "w0 reloads#4231",
+      "w0 hears t2#23289",
+      "server refuses c4:notes#31386",
+      "new request",
+    ],
+  },
+  {
+    name: "a Keep refused while the device refuses to store, then Next",
+    rule: "once",
+    threads: 1,
+    script: [
+      "w1 hears t1#38778",
+      "w0 hears t1#116419",
+      "offline#54504",
+      "online#60300",
+      "a reply arrives on t1#5721",
+      "storage full#31705",
+      "w1 loads its config#28585",
+      "w1 hears t1#34642",
+      "w0 loads its config#27023",
+      "w1 keeps#26218",
+      "new request",
+      "server refuses c1#46941",
+      "reply c1#64140",
+      "w1 hears t1#47815",
+      "new request",
+      "w1 next#9962",
+    ],
+  },
+  {
+    name: "a refused snooze on an item a sent message also closes",
+    rule: "once",
+    threads: 2,
+    script: [
+      "a reply arrives on t2#31702",
+      "w1 hears t2#42938",
+      "w1 snoozes#28675",
+      "w0 hears t2#39998",
+      "w1 pins#7922",
+      "w1 sends the dock#456",
+      "w1 next#17556",
+      "server refuses c1",
+      "reply c1#10298",
+    ],
+  },
+  {
+    name: "a dock sent on an item whose refusal waits keeps the item",
+    rule: "moves",
+    threads: 2,
+    script: [
+      "a reply arrives on t1#8601",
+      "w1 hears t1#40945",
+      "w0 hears t1#25316",
+      "w0 done#4752",
+      "w1 pins#16807",
+      "w1 pins#8212",
+      "offline#31660",
+      "server refuses c1:visit#41126",
+      "reply c1:visit#11457",
+      "w1 sends the dock#7502",
+    ],
+  },
+  {
+    name: "a take-back a closed page handed on returns its pins",
+    rule: "pins",
+    threads: 3,
+    script: [
+      "a reply arrives on t3#3677",
+      "new request#15706",
+      "offline#213275",
+      "w0 hears t3#13950",
+      "w0 pins#8398",
+      "w0 sends the dock#5834",
+      "w0 hears t2#31513",
+      "storage full#1005",
+      "w0 takes back c3#28592",
+      "w0 reloads#7390",
+      "w1 takes a stale copy of a hand-off#233",
+    ],
+  },
+  {
+    name: "notes queued while the device refuses to store, after their answer was refused",
+    rule: "once",
+    threads: 1,
+    script: [
+      "new request#15514",
+      "w0 hears t1#106151",
+      "w1 hears t1#22390",
+      "w0 hears detail t1#8262",
+      "offline#48259",
+      "w0 pins#6077",
+      "w0 picks B in r1#12542",
+      "w0 pins#13856",
+      "storage full#10047",
+      "new request",
+      "r1 answered elsewhere#1185",
+      "w0 snoozes#9013",
+    ],
+  },
+  {
+    name: "two windows answer the same request in the same moment",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#62366",
+      "w0 hears t1#92284",
+      "new request#20336",
+      "w1 hears t1#22165",
+      "new request",
+      "w0's store falls behind#20870",
+      "offline#94783",
+      "w0 hears detail t1#10901",
+      "w0 picks A in r1#4441",
+      "w1 hears detail t1#859",
+      "w1 picks B in r1#5350",
+      "new request",
+    ],
+  },
+  {
+    name: "a take-back the store has not run yet reopens its item",
+    rule: "reachable",
+    threads: 2,
+    script: [
+      "a reply arrives on t2#499",
+      "new request",
+      "w1 hears t1#4111",
+      "r1 cancelled#15198",
+      "w1 hears t2#7062",
+      "w1 hears detail t1#11482",
+      "offline#182085",
+      "w1 pins#7088",
+      "w0 hears t2#21247",
+      "w1's store falls behind#11645",
+      "w1 sends the dock#4087",
+      "w1 takes back c3#11297",
+      "new request",
+    ],
+  },
+  {
+    name: "a refused snooze seen in one window while another reads a stale store",
+    rule: "once",
+    threads: 2,
+    script: [
+      "new request#2290",
+      "w0 hears t1#40821",
+      "w0 snoozes#11809",
+      "server refuses c1#7293",
+      "w1 hears t1#3675",
+      "w1 reloads#7044",
+      "reply c1#48561",
+      "new request",
+      "w0 next#28834",
+      "new request",
+    ],
+  },
+  {
+    name: "a refused snooze heard after a reload",
+    rule: "once",
+    threads: 3,
+    script: [
+      "offline#225974",
+      "a reply arrives on t2",
+      "online#3",
+      "w0 loads its config#51692",
+      "w0 hears t2#5415",
+      "w0 snoozes#31532",
+      "storage full#14369",
+      "w0 next#32082",
+      "server refuses c1#45338",
+      "reply c1#22653",
+      "new request",
+      "w0 next#26540",
+      "new request",
+    ],
+  },
+  {
+    name: "a refused message heard while the store recovers",
+    rule: "once",
+    threads: 2,
+    script: [
+      "storage full#3306",
+      "offline#245805",
+      "online#106561",
+      "storage recovers#1267",
+      "a reply arrives on t2#18553",
+      "w1 hears t2#30135",
+      "w1's store falls behind#4056",
+      "new request#24711",
+      "w1 loads its config#63197",
+      "offline#5072",
+      "w1 hears detail t2#30250",
+      "w1 picks B in r1#3767",
+      "w1's store keeps up#18021",
+      "storage full#3800",
+      "r1 answered elsewhere#3142",
+      "w1 keeps#1636",
+      "w1 pins#319",
+      "new request",
+    ],
+  },
+  {
+    name: "a second message sent from the item its refused one is on",
+    rule: "once",
+    threads: 1,
+    script: [
+      "offline#82332",
+      "storage full#31799",
+      "a reply arrives on t1#46474",
+      "w1 hears t1#2641",
+      "w1 hears detail t1#18836",
+      "w1 types#18027",
+      "w0 hears t1#88913",
+      "online#113007",
+      "w0 keeps#1145",
+      "w0 hears detail t1#40906",
+      "w1 keeps#4047",
+      "w1 pins#20360",
+      "new request",
+      "w0 loads its config#49749",
+      "w1 loads its config#28272",
+      "w1 sends the dock#4139",
+      "server refuses c7#15402",
+      "server takes c3#14169",
+      "w0 socket drops#21950",
+      "server refuses c2#5530",
+      "reply c7#8611",
+      "new request",
+      "w1 sends the dock#1183",
+      "r1 cancelled#1236",
+      "r2 cancelled#4186",
+    ],
+  },
+  {
+    name: "a refusal another window hears only after its own send on the item",
+    rule: "once",
+    threads: 1,
+    script: [
+      "offline",
+      "new request",
+      "w1 hears t1#119550",
+      "w1 pins#49999",
+      "w0 hears t1#74762",
+      "online#119481",
+      "w0 types#19816",
+      "storage full#10298",
+      "w1 hears detail t1#42154",
+      "new request",
+      "w1 approves r1#27570",
+      "w0 sends the dock",
+      "storage recovers",
+      "w1 socket drops#7906",
+      "server refuses c4#7066",
+      "reply c4#15551",
+      "w1 hears t1#16306",
+      "w1 approves r1#15071",
+      "new request",
+      "w1 sends the dock",
+    ],
+  },
+  {
+    name: "two windows answer one request offline and both are refused",
+    rule: "once",
+    threads: 1,
+    script: [
+      "new request",
+      "w0 hears t1#49604",
+      "offline#15685",
+      "r1 answered elsewhere#4827",
+      "new request#20640",
+      "w1 hears t1#29052",
+      "storage full",
+      "w0 hears detail t1",
+      "w1 hears detail t1#10419",
+      "w0 hears t1#1",
+      "w1 picks B in r2",
+      "w0 picks A in r2#17569",
+      "r2 answered elsewhere",
+      "new request",
+    ],
+  },
+  {
+    name: "notes pinned before a reload go with the answer given after it",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "new request#40226",
+      "w0 hears t1#47756",
+      "w0 hears detail t1#97590",
+      "w1 hears t1#141272",
+      "w1 hears detail t1#52219",
+      "w0 pins#16877",
+      "w0 reloads",
+      "w0 hears t1#90249",
+      "w1 reloads#10800",
+      "w0 hears detail t1#4866",
+      "w0 picks B in r1#1279",
+    ],
+  },
+  {
+    name: "next goes to an item that shows a refused Remind",
+    rule: "moves",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#61733",
+      "w0 hears t1",
+      "w1 hears t1#40148",
+      "new request#41666",
+      "w0 hears detail t1#9504",
+      "w1 hears t1#26258",
+      "offline#23396",
+      "w0 number key#488",
+      "w1 next#25539",
+      "w1 snoozes#33133",
+      "online#53495",
+      "w0 loads its config#43658",
+      "server takes c1",
+      "server refuses c2#1932",
+      "reply c2#4094",
+      "w0 next#437",
+    ],
+  },
+  {
+    name: "a Done lost with a page while a stale copy of an earlier hand-off still sends it",
+    rule: "once",
+    threads: 3,
+    script: [
+      "a reply arrives on t1#24051",
+      "storage full#23645",
+      "w1 hears t1#27717",
+      "w0 hears t1#31993",
+      "w0 pins#27126",
+      "w1 reloads#9869",
+      "w0 done#24999",
+      "w0 reloads",
+      "w1 takes a stale copy of a hand-off#22618",
+      "a moment passes#25604",
+      "w0 reloads#27291",
+      "w0 hears t1#33842",
+      "w0 keeps#6783",
+      "new request",
+    ],
+  },
+  {
+    name: "an approval given on the item that shows a refused message",
+    rule: "once",
+    threads: 3,
+    script: [
+      "new request#1199",
+      "w0 hears t3#26108",
+      "w1 hears t2#15395",
+      "w0 hears detail t3#18316",
+      "w0 types#23732",
+      "w0 sends the dock#12321",
+      "server refuses c2#40595",
+      "w1 hears t3#3540",
+      "reply c2#15963",
+      "w0 pins#11431",
+      "new request",
+      "w0 approves r1#9099",
+    ],
+  },
+  {
+    name: "an older answer retried by a window behind its store meets a later one's refusal",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#45820",
+      "w0's store falls behind#25136",
+      "storage full#26532",
+      "w0 hears t1#2104",
+      "w0 snoozes#26142",
+      "offline#138253",
+      "new request#21815",
+      "w0 hears detail t1#60721",
+      "w1's store falls behind#20789",
+      "w0's store keeps up#3605",
+      "w1 hears t1#31954",
+      "w1 hears detail t1#11077",
+      "w0 hears t1#34971",
+      "w0 picks B in r1#1497",
+      "w1 number key#7252",
+      "new request",
+    ],
+  },
+  {
+    name: "a number key on the item that shows a refused approval",
+    rule: "once",
+    threads: 1,
+    script: [
+      "new request",
+      "w0 hears t1#47733",
+      "w1 hears t1#20451",
+      "w0 reloads#11474",
+      "w0 hears t1#1353",
+      "w1 reloads#14513",
+      "w0 hears detail t1#99996",
+      "w0 approves r1#1663",
+      "w1 loads its config#2165",
+      "w0 goes to request:env:t1#151075",
+      "r1 expired#12115",
+      "new request#24942",
+      "w0 hears detail t1#35269",
+      "server takes c1#11705",
+      "reply c1#13962",
+      "w0 number key#24999",
+    ],
+  },
+  {
+    name: "notes on their way at a reload landing after the new page took the pins back",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "new request#18167",
+      "w0 hears t1#21335",
+      "w0 hears detail t1#3493",
+      "offline#71993",
+      "w0 types#4701",
+      "w0 pins#10065",
+      "online#144847",
+      "w1 hears t1#3342",
+      "w0 picks A in r1#1804",
+      "w1 loads its config#14057",
+      "w1 hears detail t1#9016",
+      "server accepts c3, the request stays#30382",
+      "reply c3#31630",
+      "w0 reloads#3505",
+      "new request",
+    ],
+  },
+  {
+    name: "a Remind sent by the next page, landed, and a Done on its stale card",
+    rule: "once",
+    threads: 2,
+    script: [
+      "a reply arrives on t2#23841",
+      "w0 hears t2#24089",
+      "w1 hears t2#34009",
+      "offline#3404",
+      "online#70026",
+      "w0 snoozes#22950",
+      "subagent asks on t2#2412",
+      "w0 reloads#10017",
+      "w0 loads its config#33500",
+      "w0 hears t2#3031",
+      "offline#12843",
+      "server takes c1#33138",
+      "reply c1#32702",
+      "w0 done#17759",
+      "new request",
+    ],
+  },
+  {
+    name: "notes cut off after their answer landed, sent again each time",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "new request#10607",
+      "w0 hears t1#70629",
+      "w1's store falls behind#3624",
+      "w0 hears detail t1#93181",
+      "w1 hears t1#6055",
+      "offline#160059",
+      "w1 snoozes#1527",
+      "storage full#18754",
+      "w1 hears detail t1#108980",
+      "a reply arrives on t1#20922",
+      "w0 pins#14492",
+      "w0 picks A in r1#115",
+      "w1 picks A in r1#638",
+      "new request",
+    ],
+  },
+  {
+    name: "a Done on a card listed from before another Done landed",
+    rule: "once",
+    threads: 3,
+    script: [
+      "w0 hears t2#5239",
+      "offline#141446",
+      "a reply arrives on t1#7635",
+      "w1 hears t1#39610",
+      "w1 pins#27969",
+      "new request#18976",
+      "w0 hears t2#3106",
+      "w1 snoozes#4827",
+      "new request#11015",
+      "w0 hears t3#15714",
+      "guest writes on t1#1378",
+      "w0 hears storage#5857",
+      "w1 reloads#14884",
+      "w1's store falls behind#16107",
+      "w1 hears t1#11551",
+      "w1's store keeps up#11586",
+      "online#95558",
+      "w1 loads its config#32713",
+      "server takes c2#14504",
+      "w0 pins#14275",
+      "w0 sends the dock#23288",
+      "reply c2#21053",
+      "w1 done#8753",
+      "new request",
+    ],
+  },
+  {
+    name: "an answer picked online while an offline one waits for the config",
+    rule: "once",
+    threads: 1,
+    script: [
+      "offline",
+      "new request#12",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "w0 picks B in r1",
+      "online",
+      "w0 picks A in r1",
+      "w0 loads its config",
+    ],
+  },
+  {
+    name: "a later pick the full device could not store, while another window sends the first",
+    rule: "once",
+    threads: 1,
+    script: [
+      "new request#221900",
+      "w0 hears t1#119873",
+      "w0 hears detail t1#7251",
+      "offline#39577",
+      "w0 picks A in r1#49744",
+      "storage full#25228",
+      "new request",
+      "w0 picks B in r1#47657",
+      "new request",
+    ],
+  },
+  {
+    name: "pins given back twice by a take-back and an orphaned note after a reload",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#51627",
+      "w0 hears t1#9976",
+      "storage full#19721",
+      "new request#17842",
+      "w0 hears t1#34641",
+      "w1 hears t1#65219",
+      "offline#101745",
+      "w1 hears detail t1#22889",
+      "w0 hears detail t1#30382",
+      "w1 pins#3626",
+      "w0 picks B in r1#4211",
+      "new request",
+      "w1 picks A in r1#7483",
+      "w1 takes back c5#9093",
+      "w1 number key#2593",
+      "w1 reloads#10472",
+      "w0 reloads#11616",
+      "new request",
+    ],
+  },
+  {
+    name: "an answer heard refused whose entry another window's answer replaced in the store",
+    rule: "elsewhere",
+    threads: 2,
+    script: [
+      "storage full#13520",
+      "offline#116979",
+      "new request#2085",
+      "w1 hears t2#28326",
+      "a reply arrives on t2#982",
+      "w0 hears t2#19262",
+      "w0 snoozes#3626",
+      "storage recovers#13739",
+      "w0 hears t1#28945",
+      "w0 hears detail t2#32565",
+      "w0 number key#10554",
+      "new request#5279",
+      "online#89111",
+      "w1 hears t1#32950",
+      "w0 loads its config#8555",
+      "w1 hears t2#646",
+      "offline#17677",
+      "w1 hears detail t2#1210",
+      "storage full#14025",
+      "w0 next#30155",
+      "w1 picks A in r1#6456",
+      "w0 hears t2#56127",
+      "storage recovers#8472",
+      "w0 reloads#12615",
+    ],
+  },
+  {
+    name: "a take-back the full device did not run, then a pick sent online",
+    rule: "once",
+    threads: 2,
+    script: [
+      "new request",
+      "new request",
+      "new request#122541",
+      "new request",
+      "new request#172091",
+      "new request#24087",
+      "new request#2530",
+      "w0 hears t2#33261",
+      "w0 hears detail t2#122712",
+      "w0 hears t1",
+      "storage full#845",
+      "w0's store falls behind#47612",
+      "offline",
+      "w0 picks B in r3#13783",
+      "w0 picks B in r3#14917",
+      "storage recovers#36524",
+      "w0's store runs a change#27455",
+      "online",
+      "w0 picks B in r3",
+      "server takes c2",
+      "storage full",
+      "w0 hears t2",
+      "w0 hears detail t2",
+      "w0 reloads#16376",
+      "w0 hears t1",
+    ],
+  },
+  {
+    name: "a request answered from a take-back the store had not run yet",
+    rule: "elsewhere",
+    threads: 1,
+    script: [
+      "new request",
+      "new request#221128",
+      "new request",
+      "offline#13830",
+      "new request#210416",
+      "w0 hears t1#30178",
+      "w0's store falls behind#22624",
+      "w0 hears detail t1#147440",
+      "new request#85588",
+      "new request",
+      "new request",
+      "w0 picks A in r2#15359",
+      "online#150255",
+      "w0 hears t1",
+      "w0's store runs a change#5869",
+      "w0 number key#16664",
+      "w0 hears detail t1",
+      "w0 loads its config#79428",
+      "w1 reloads#25674",
+      "w1 loads its config#116508",
+      "server takes c1#24085",
+      "w0 hears detail t1#7475",
+    ],
+  },
+  {
+    name: "a Keep refused and moved past in another window before this one read it",
+    rule: "pins",
+    threads: 2,
+    script: [
+      "a reply arrives on t2#26910",
+      "w1 hears t2#14312",
+      "offline#75605",
+      "online#25333",
+      "w1 hears detail t2#28779",
+      "w0 hears t2#41082",
+      "w1 keeps#983",
+      "w1 pins#19741",
+      "w0 reloads#9752",
+      "w0 loads its config#26719",
+      "w1 loads its config#11976",
+      "server refuses c1#1219",
+      "reply c1#9975",
+      "w0 next#16606",
+    ],
+  },
+  {
+    name: "a take-back of an answer the store has not stored yet",
+    rule: "elsewhere",
+    threads: 1,
+    script: [
+      "offline#13090",
+      "new request#5543",
+      "w1 hears t1#117338",
+      "online#146684",
+      "w1 hears detail t1#16595",
+      "w0 loads its config#31369",
+      "r1 answered elsewhere#8866",
+      "w1's store falls behind#22463",
+      "offline#72283",
+      "w1 picks B in r1#18427",
+      "w1 hears detail t1#45426",
+      "w1 takes back c1#22181",
+    ],
+  },
+  {
+    name: "Next to an item shown for its refusal keeps it closing",
+    rule: "moves",
+    threads: 2,
+    script: [
+      "new request#26387",
+      "offline#125223",
+      "a reply arrives on t1#13534",
+      "online#62095",
+      "w0 hears t1#30245",
+      "w0 loads its config#14423",
+      "w1 hears t2#24916",
+      "w0 snoozes#17276",
+      "w0 hears t2#7035",
+      "server refuses c1#23004",
+      "w0 pins#107",
+      "offline#12494",
+      "w0 sends the dock#4858",
+      "reply c1#16778",
+      "w0 next#18886",
+      "w0 goes to request:env:t2#8311",
+      "w0 next#10089",
+    ],
+  },
+  {
+    name: "a take-back the store has not run while the request was answered elsewhere",
+    rule: "elsewhere",
+    threads: 1,
+    script: [
+      "new request#861",
+      "w1 hears t1#37987",
+      "w0 hears t1#6516",
+      "new request",
+      "w0 hears t1#39121",
+      "w1 hears t1#18370",
+      "w1 hears detail t1#33794",
+      "w0 hears detail t1#19915",
+      "offline#31932",
+      "w0 picks B in r1#7329",
+      "w1 hears storage#124770",
+      "r1 answered elsewhere#3895",
+      "w0's store falls behind#7326",
+      "w0 hears detail t1#20534",
+      "w0 takes back c1#4662",
+    ],
+  },
+  {
+    name: "moving to an item whose refusal another window ended meanwhile",
+    rule: "moves",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#10218",
+      "offline#129886",
+      "w0 hears t1#74623",
+      "w0 keeps#10332",
+      "online#5867",
+      "w1 loads its config#24158",
+      "w1 hears storage#20981",
+      "w0 hears detail t1#14823",
+      "a reply arrives on t1#32626",
+      "w1 hears t1#9062",
+      "w1 types#1176",
+      "offline#11377",
+      "server refuses c1#7210",
+      "reply c1#33532",
+      "w0's store falls behind#20507",
+      "w0 hears storage#11126",
+      "w0 keeps#10171",
+      "w0's store runs a change#5737",
+      "w1 sends the dock#7134",
+    ],
+  },
+  {
+    name: "an item whose refusal ends during the move is skipped",
+    rule: "moves",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#28882",
+      "w0 reloads#22813",
+      "w0 hears t1#63846",
+      "w1 hears t1#48030",
+      "w1 snoozes#17946",
+      "w1 socket drops#23548",
+      "c1 never arrives#6421",
+      "w0 loads its config#74239",
+      "w0 hears detail t1#40841",
+      "w0 snoozes#12905",
+      "server refuses c3#2389",
+      "a reply arrives on t1#15331",
+      "w0 hears t1#10448",
+      "w1 types#2673",
+      "server refuses c1#15010",
+      "w1 pins#11593",
+      "w0 pins#15406",
+      "reply c1#25374",
+      "w1 reloads#3694",
+      "w0 socket drops#16042",
+      "w0 removes p8#6025",
+      "new request",
+      "w1 pins#21343",
+      "w1 next#5833",
+      "w0 next#11822",
+    ],
+  },
+  {
+    name: "notes orphaned by another window's answer come back to a snoozed page",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#6090",
+      "w1 hears t1#5846",
+      "new request#19957",
+      "w1 reloads#25390",
+      "w0 hears t1#58311",
+      "w0 hears detail t1#41590",
+      "w1 hears t1#19310",
+      "offline#2421",
+      "w0 picks A in r1#14753",
+      "w1 hears detail t1#57291",
+      "w1 hears storage#156685",
+      "w0's store falls behind#1454",
+      "w0 pins#20683",
+      "new request",
+      "w1 picks A in r1#16482",
+      "w0 number key#7687",
+      "w0 snoozes#8313",
+    ],
+  },
+  {
+    name: "notes that reach the message box together with a later pin",
+    rule: "once",
+    threads: 2,
+    script: [
+      "new request#10668",
+      "w0's store falls behind#21261",
+      "w1 hears t1#42817",
+      "w0 hears t1#45691",
+      "offline#14470",
+      "w0 hears detail t1#11879",
+      "w1 hears detail t1#13694",
+      "w1 hears t2#11865",
+      "w0 hears t2#112437",
+      "w0 pins#7479",
+      "new request",
+      "w0 picks A in r1#3366",
+      "w1 picks B in r1#9855",
+      "w0 pins#8760",
+      "new request",
+    ],
+  },
+  {
+    name: "a reply taken back after a reload while another window already sends it",
+    rule: "moves",
+    threads: 2,
+    script: [
+      "a reply arrives on t1#12889",
+      "w0 hears t1#603",
+      "guest writes on t1",
+      "offline#99769",
+      "online#127360",
+      "w1 hears t1#16332",
+      "w0 pins#27238",
+      "w0 hears t1",
+      "w1 loads its config#27773",
+      "w1 types#9578",
+      "w0 hears detail t1#37798",
+      "a reply arrives on t2#11671",
+      "w0 sends the dock#4001",
+      "offline#24037",
+      "server takes c3#2250",
+      "w1 hears t2#10683",
+      "w1 sends the dock#14606",
+      "w1 types#19196",
+      "w0 reloads#1681",
+      "c3 ends unheard#99994",
+      "w0's store falls behind#25369",
+      "online#25635",
+      "w0's store keeps up#8132",
+      "w0 hears t2#5850",
+      "w0 loads its config#30753",
+      "w1 takes back c6#6391",
+      "w1 next",
+    ],
+  },
+  {
+    name: "a reply taken back while another window already sends it stays closed",
+    rule: "moves",
+    threads: 3,
+    script: [
+      "offline#162534",
+      "online#50626",
+      "w1's store falls behind#6497",
+      "w1 loads its config#26556",
+      "a reply arrives on t3#10914",
+      "w1 hears t3#5166",
+      "w0 hears t3#3443",
+      "offline#1823",
+      "w0 types#5230",
+      "w0 sends the dock#5422",
+      "a reply arrives on t1#10362",
+      "w1's store keeps up#6158",
+      "w0 hears t1#26272",
+      "w1 done#1118",
+      "online#141455",
+      "w1 loads its config#6738",
+      "w0 takes back c3#5722",
+      "w0 next#4137",
+    ],
+  },
+  {
+    name: "notes queued for a cancelled request come back to the page after two reloads",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#57009",
+      "offline#144461",
+      "w0 hears t1#80304",
+      "w1's store falls behind#4351",
+      "new request#42587",
+      "online#35149",
+      "w0's store falls behind#1",
+      "w1's store keeps up#3167",
+      "w1 hears t1#27723",
+      "offline#24465",
+      "w1 snoozes#7681",
+      "w1 hears detail t1#39384",
+      "w1 pins#17026",
+      "w1 picks B in r1#7474",
+      "w0 keeps#19694",
+      "guest writes on t1#6515",
+      "w0 reloads#5703",
+      "w1 pins#18299",
+      "w1's store falls behind#14910",
+      "w1 hears storage#4919",
+      "w0 hears t1#1871",
+      "w0 hears detail t1#19555",
+      "w0 number key#9558",
+      "r1 cancelled#3471",
+      "w1 hears detail t1#18065",
+      "w0 reloads#16762",
+      "w1 reloads#17762",
+    ],
+  },
+  {
+    name: "an answer the server took while its request stays listed, read from a store that fell behind",
+    rule: "reachable",
+    threads: 1,
+    script: [
+      "new request#79394",
+      "new request#28138",
+      "new request#137541",
+      "w0's store falls behind#9779",
+      "w0 hears t1#31727",
+      "new request",
+      "new request#27071",
+      "offline#160198",
+      "new request",
+      "new request",
+      "w0 hears detail t1#78861",
+      "w0 picks B in r5#12625",
+      "w0 hears t1#130006",
+      "online",
+      "w0 loads its config#334",
+      "w0's store runs a change#19663",
+      "w0 approves r6#12068",
+      "w1 reloads#20861",
+      "w1 loads its config#12158",
+      "w0 hears storage",
+      "server takes c2",
+      "w0 socket drops#14009",
+      "server accepts c1, the request stays#38007",
+      "reply c1#18735",
+      "w0 hears t1",
+      "w0 hears detail t1",
+    ],
+  },
+  {
+    name: "an undo of a Done that the server refuses",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#17905",
+      "w1 hears t1#77467",
+      "w1 done#2155",
+      "w0 hears t1#12626",
+      "new request",
+      "server takes c1:visit#23547",
+      "w1 hears t1#5052",
+      "reply c1:visit#55482",
+      "w1 hears detail t1#6469",
+      "w1 undoes#10983",
+      "server refuses c3:unread#9050",
+      "new request",
+    ],
+  },
+  {
+    name: "an answer refused and moved past in one window, read late by the window that queued it",
+    rule: "elsewhere",
+    threads: 1,
+    script: [
+      "storage full#255",
+      "new request",
+      "a reply arrives on t1#30882",
+      "w0 hears t1#57321",
+      "storage recovers#2595",
+      "r1 answered elsewhere#2599",
+      "w0 hears t1#1127",
+      "offline#41617",
+      "online#188584",
+      "w0 goes to reply:env:t1:2026-12-08T12:00:02.000Z#9110",
+      "w0 done#26372",
+      "w1 hears t1#251",
+      "offline#762",
+      "new request#3327",
+      "w0 reloads#17851",
+      "w1 hears detail t1#10334",
+      "w1 picks B in r2#5666",
+      "online#142587",
+      "w0 loads its config#34532",
+      "w1 loads its config#4771",
+      "server refuses c2#12387",
+      "reply c2#11661",
+      "w0 hears t1#8398",
+      "subagent asks on t1#10902",
+      "w0 hears detail t1#13269",
+      "w0 picks A in r2#11643",
+      "new request",
+    ],
+  },
+  {
+    name: "notes refused while the store fell behind, then a reload",
+    rule: "pins",
+    threads: 2,
+    script: [
+      "a reply arrives on t1#11554",
+      "w0 hears t1#12159",
+      "w0 pins#2654",
+      "storage full#26654",
+      "w0 done#2707",
+      "subagent asks on t1#3963",
+      "a reply arrives on t2#340",
+      "w0's store falls behind#18936",
+      "a reply arrives on t2#6159",
+      "new request",
+      "new request",
+      "w0 hears t2#26034",
+      "server refuses c3:notes#2493",
+      "reply c3:notes#29051",
+      "w0 reloads#6882",
+      "new request",
+    ],
+  },
+  {
+    name: "notes refused after another page's Done, the store full and behind",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#57245",
+      "w1's store falls behind#5538",
+      "w1 hears t1#87445",
+      "w0 hears t1#9092",
+      "w1 done#14849",
+      "w0 pins#20703",
+      "w1 reloads#7177",
+      "storage full#20364",
+      "w0 keeps#23226",
+      "w0's store falls behind#26865",
+      "w0 next#27233",
+      "server refuses c4:notes#28116",
+      "a moment passes#17535",
+      "reply c4:notes#36152",
+      "w0 reloads#15670",
+      "new request",
+    ],
+  },
+  {
+    name: "Next past an item whose waiting answer another window sends before this one hears",
+    rule: "moves",
+    threads: 3,
+    script: [
+      "new request#13241",
+      "offline#148109",
+      "new request#7419",
+      "w1 hears t1#20684",
+      "w1 hears t2#7730",
+      "w0 hears t1#4234",
+      "w0 hears detail t1#897",
+      "w0 hears t3#24276",
+      "w0 picks A in r2 q2#961",
+      "w0 picks A in r2 q1#2842",
+      "r1 expired#4959",
+      "w0 sends r2#13010",
+      "w0 goes to request:env:t3#5647",
+      "a reply arrives on t3#276",
+      "online#124379",
+      "w1 snoozes#24669",
+      "w0 hears t3#6279",
+      "w1 loads its config#22614",
+      "w0 next#11375",
+    ],
+  },
+  {
+    name: "a take-back handed on from a closed page while the store is full and a window reads behind",
+    rule: "pins",
+    threads: 2,
+    script: [
+      "a reply arrives on t1#7379",
+      "offline#113265",
+      "w0 hears t1#36015",
+      "storage full#3050",
+      "a reply arrives on t2#28017",
+      "w1 hears t1#26204",
+      "storage recovers#10057",
+      "w1 pins#12871",
+      "new request",
+      "w0 reloads#13804",
+      "w1 sends the dock#20390",
+      "w1 hears t2#26656",
+      "w1's store falls behind#8846",
+      "storage full#17220",
+      "w1 takes back c3#9081",
+      "w1 reloads#7626",
+      "w0 takes a stale copy of a hand-off#8052",
+      "new request",
+    ],
+  },
+  {
+    name: "the last section answered while an unsure answer goes again in the same step",
+    rule: "moves",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#58089",
+      "w1 hears t1#47068",
+      "storage full#15257",
+      "new request#4332",
+      "offline#32948",
+      "new request#12487",
+      "w1 hears detail t1#39114",
+      "w1 picks A in r1#2952",
+      "online#60942",
+      "w1 hears t1#79564",
+      "w0 hears t1#93947",
+      "w1 loads its config#47660",
+      "w1 socket drops#11772",
+      "new request",
+      "w0 reloads#8649",
+      "w1 picks B in r2#2164",
+    ],
+  },
+  {
+    name: "the last section answered online while an older answer still waits in the outbox",
+    rule: "moves",
+    threads: 1,
+    script: [
+      "storage full#24382",
+      "new request#22414",
+      "w0 hears t1#88250",
+      "w0 hears detail t1#24410",
+      "w1 hears t1#3279",
+      "offline#147494",
+      "w0 pins#7446",
+      "w1 hears detail t1#11265",
+      "w0 number key#7586",
+      "w1 picks A in r1#23626",
+      "online#98240",
+      "w1 loads its config#53450",
+      "new request",
+      "w1 reloads#20469",
+      "r2 expired#2932",
+      "w0 reloads#14048",
+      "w0 hears t1#61189",
+      "w0 hears detail t1#3699",
+      "w0 snoozes#17612",
+      "w0 loads its config#6603",
+      "w0 number key#6580",
+    ],
+  },
+  {
+    name: "a refused item still a target after the user answers its thread's request elsewhere on the card",
+    rule: "moves",
+    threads: 2,
+    script: [
+      "new request",
+      "offline#8096",
+      "online#156393",
+      "w0 hears t1#2293",
+      "w0 hears detail t1#25240",
+      "r1 answered elsewhere#6833",
+      "w0 approves r1#13410",
+      "a reply arrives on t1#18381",
+      "w1 loads its config#19948",
+      "server refuses c1#10486",
+      "a reply arrives on t2#2049",
+      "w1 hears t1#32394",
+      "new request#7086",
+      "reply c1#13470",
+      "w1 hears detail t1#1884",
+      "w1 hears t1#19124",
+      "w1 hears t2#1247",
+      "w1 hears storage#3516",
+      "w1 picks A in r2#9809",
+    ],
+  },
+  {
+    name: "a reply's answer and notes sent from here while the store is full, then refused by a later answer",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "new request",
+      "w1 hears t1#45874",
+      "w0 hears t1#45076",
+      "new request#8549",
+      "storage full#22308",
+      "offline#64783",
+      "r1 answered elsewhere#1806",
+      "w0's store falls behind#23004",
+      "w1 hears detail t1#13201",
+      "w1 picks B in r2#7213",
+      "w0 hears detail t1#43859",
+      "w0 picks B in r2#7731",
+      "w0 reloads#12210",
+      "w0 hears t1#52965",
+      "w1 pins#413",
+      "new request",
+    ],
+  },
+  {
+    name: "notes of a closed page orphaned in the window that adopts its hand-off",
+    rule: "pins",
+    threads: 2,
+    script: [
+      "a reply arrives on t2#19572",
+      "w0's store falls behind#29486",
+      "w0 hears t2#44911",
+      "new request#16223",
+      "w0 hears t1#30092",
+      "w0 hears t2#39160",
+      "w0 hears detail t2#21045",
+      "w0's store keeps up#13134",
+      "a reply arrives on t1#16872",
+      "storage full#22305",
+      "w1 hears t2#1970",
+      "guest writes on t2#9179",
+      "w1 hears detail t2#5595",
+      "offline#58753",
+      "w1 pins#14733",
+      "w0's store falls behind#18063",
+      "w1 picks B in r1#5473",
+      "w0 picks A in r1#6480",
+      "w1 reloads#8072",
+      "w0's store runs a change#17054",
+      "w0 takes a stale copy of a hand-off#10084",
+      "new request",
+    ],
+  },
+  {
+    name: "a stale hand-off copy replaying an answer the store refused once",
+    rule: "once",
+    threads: 3,
+    script: [
+      "w1 hears t3#14241",
+      "w0 hears t1#1571",
+      "w0's store falls behind#3547",
+      "w0 hears t3#20435",
+      "new request#16834",
+      "w0 hears t2#17044",
+      "w1 hears t2#6289",
+      "offline#136550",
+      "new request",
+      "w1 hears detail t2#26859",
+      "w1 number key#19740",
+      "w0 hears detail t2#11022",
+      "w0 number key#16050",
+      "w0 hears t1#53749",
+      "new request",
+      "w0 picks B in r1#12138",
+      "w0 reloads#7257",
+      "w1 reloads#10764",
+      "w0 takes a stale copy of a hand-off#17156",
+      "new request",
+    ],
+  },
+  {
+    name: "a second snooze after another window undid the thread's snooze",
+    rule: "once",
+    threads: 2,
+    script: [
+      "offline#32447",
+      "online#188763",
+      "w0 hears t2#2387",
+      "w0 loads its config#40994",
+      "a reply arrives on t1#17139",
+      "w1 hears t1#4648",
+      "w0 hears t1#11733",
+      "w1's store falls behind#554",
+      "w1 snoozes#16595",
+      "w1 loads its config#53198",
+      "w1 types#1174",
+      "w0 snoozes#8351",
+      "w1 next#13021",
+      "server takes c3#29306",
+      "reply c3#3856",
+      "w0 reloads#5213",
+      "w1 undoes the snooze of t1#17393",
+      "w0 hears t1#443",
+      "w0 snoozes#22307",
+    ],
+  },
+  {
+    name: "an undo of a Done before a dock message on that item lands",
+    rule: "moves",
+    threads: 2,
+    script: [
+      "a reply arrives on t2#19003",
+      "w1 hears t2#38742",
+      "offline#21717",
+      "w1 done#25637",
+      "online#95611",
+      "w0 loads its config#36348",
+      "w1 loads its config#13839",
+      "a reply arrives on t1#8723",
+      "server takes c1:visit#37703",
+      "w1 pins#27017",
+      "w1 sends the dock#10660",
+      "reply c1:visit#8555",
+      "w1 hears t1#31828",
+      "w1 done#4048",
+      "w1 undoes#3387",
+      "new request",
+    ],
+  },
+  {
+    name: "pins of a take-back handed on come back to the window that stores it",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "new request",
+      "w0 hears t1#84068",
+      "w1 hears t1#88791",
+      "w1 pins#30004",
+      "offline#69510",
+      "w1 sends the dock#9676",
+      "storage full#10585",
+      "w1 takes back c3#29201",
+      "w1 reloads#2174",
+      "w0 takes a stale copy of a hand-off#8786",
+      "new request",
+    ],
+  },
+  {
+    name: "an answer cut off and replaced by another window's later one, read as maybe landed",
+    rule: "elsewhere",
+    threads: 1,
+    script: [
+      "offline#115641",
+      "a reply arrives on t1#23499",
+      "storage full#26505",
+      "w1 hears t1#94498",
+      "w1's store falls behind#24731",
+      "new request#14315",
+      "w1 hears detail t1#3277",
+      "w0 hears t1#5626",
+      "w1 number key#4691",
+      "online#107617",
+      "w0 loads its config#13292",
+      "w1 loads its config#44623",
+      "offline#26806",
+      "w1's store runs a change#9646",
+      "w0 hears detail t1#59518",
+      "w0's store falls behind#9162",
+      "a moment passes#444",
+      "time passes#426",
+      "w0 picks B in r1#17900",
+      "c1 never arrives#12022",
+    ],
+  },
+  {
+    name: "an answer replaced and taken back while the store is full, sent by another window meanwhile",
+    rule: "elsewhere",
+    threads: 3,
+    script: [
+      "new request#218302",
+      "new request#82101",
+      "w0 hears t2#9597",
+      "offline#67574",
+      "new request#118646",
+      "new request#239960",
+      "w0's store falls behind#31380",
+      "w0 hears detail t2#49374",
+      "new request#33910",
+      "online#92856",
+      "w0 picks A in r1#18915",
+      "w0 hears t1#3993",
+      "new request#32207",
+      "offline#22066",
+      "w0 hears detail t1#62075",
+      "new request#26770",
+      "w0 socket drops#19412",
+      "w0 hears t2",
+      "w0 number key#14562",
+      "online#42428",
+      "w0's store runs a change#27503",
+      "w0 picks B in r2#18805",
+      "w0 hears t3",
+      "w0 picks B in r2#20331",
+      "w1 reloads#3820",
+      "w0 loads its config#35268",
+      "c1 never arrives#43561",
+      "w1 loads its config#89974",
+      "server takes c2#15603",
+      "w0 hears t1",
+      "w0 hears detail t1",
+    ],
+  },
+  {
+    name: "the same with several requests on the card",
+    rule: "elsewhere",
+    threads: 2,
+    script: [
+      "new request#51923",
+      "new request#160338",
+      "new request#136209",
+      "new request#154086",
+      "new request#40113",
+      "new request",
+      "new request#22490",
+      "w0 hears t1",
+      "w0 hears t2#151390",
+      "w0 hears detail t1",
+      "w0 picks A in r4 q1#11098",
+      "offline",
+      "w0 picks B in r7#2492",
+      "storage full#26453",
+      "online",
+      "w0 picks A in r4 q2#3379",
+      "w1 reloads#31186",
+      "offline",
+      "w0 sends r4#547",
+      "w1's store falls behind#36251",
+      "w0 picks A in r4 q2#1688",
+      "online",
+      "w0 loads its config#106944",
+      "w1 loads its config#145627",
+      "storage recovers#18649",
+      "w1's store keeps up#4846",
+      "server takes c1#5736",
+      "w0 picks A in r7#5281",
+      "w0 number key#3894",
+      "w0 hears t1",
+      "w0 hears detail t1",
+    ],
+  },
+  {
+    name: "an outbox answer that never arrived, replaced by another window's answer",
+    rule: "elsewhere",
+    threads: 1,
+    script: [
+      "w1's store falls behind#8002",
+      "new request#19345",
+      "new request#25573",
+      "w1 hears t1",
+      "w0 hears t1#89818",
+      "w1 hears detail t1#49895",
+      "w0 reloads#2365",
+      "w1's store keeps up#1805",
+      "storage full#126",
+      "w0 hears t1#47571",
+      "w0 hears detail t1#46416",
+      "offline#19953",
+      "w1 picks B in r2#8879",
+      "w0 picks B in r2#18181",
+      "w0 reloads",
+      "online#63825",
+      "a moment passes",
+      "storage recovers#9412",
+      "w0 hears t1#128600",
+      "r2 answered elsewhere#8102",
+      "w1 loads its config#39354",
+      "time passes#6062",
+      "new request",
+    ],
+  },
+  {
+    name: "a refusal moved past before the store ran it, then the question answered elsewhere",
+    rule: "elsewhere",
+    threads: 1,
+    script: [
+      "new request",
+      "w0 hears t1#61790",
+      "w1 hears t1#72191",
+      "new request#8063",
+      "r1 expired#11891",
+      "offline#129762",
+      "new request",
+      "w1 hears detail t1#29770",
+      "w1 picks A in r2#13492",
+      "w0 reloads#10296",
+      "online#133552",
+      "w0 hears t1#29923",
+      "w0 loads its config#15948",
+      "server refuses c1#8917",
+      "r3 answered elsewhere#14646",
+      "w0's store falls behind#15235",
+      "w1 hears t1#8071",
+      "w1 hears storage#28525",
+      "w1 hears detail t1#46905",
+      "reply c1#10693",
+      "w0 hears t1#8634",
+      "w0 hears detail t1#24029",
+      "w0 next#22212",
+      "r2 answered elsewhere#19759",
+      "w0 hears detail t1#24479",
+    ],
+  },
+  {
+    name: "Next past an item whose outbox answer was cut and goes again",
+    rule: "moves",
+    threads: 3,
+    script: [
+      "w0's store falls behind#16869",
+      "a reply arrives on t2#19422",
+      "w0 hears t2#34791",
+      "new request#33",
+      "w0 hears t1#9229",
+      "w0 hears t3#28355",
+      "offline#22135",
+      "w0 next#18315",
+      "w0's store keeps up#20888",
+      "w1 hears t2#14320",
+      "w0 hears detail t1#12732",
+      "w0 picks A in r1#9412",
+      "new request#10673",
+      "new request",
+      "online#109566",
+      "w0 hears t3#991",
+      "w0 goes to reply:env:t2:2026-12-08T12:00:01.000Z#14377",
+      "w1 snoozes#5215",
+      "w0 loads its config#22939",
+      "w0 socket drops#10606",
+      "w0 next#760",
+    ],
+  },
+  {
+    name: "a refused mark dropped after a newer answer replaced it in the store",
+    rule: "once",
+    threads: 1,
+    script: [
+      "new request#8779",
+      "w0 hears t1#116109",
+      "w1 hears t1#7649",
+      "w1 hears detail t1#22517",
+      "offline#133479",
+      "w1 picks A in r1#7588",
+      "online#97867",
+      "w0 hears storage#58256",
+      "w0 loads its config#41281",
+      "w1 reloads#5062",
+      "storage full#7273",
+      "w0 hears detail t1#34645",
+      "storage recovers#954",
+      "w1 hears t1#137291",
+      "w1 loads its config#12628",
+      "w1's store falls behind#5970",
+      "a moment passes#9883",
+      "server refuses c1#11384",
+      "reply c1#17635",
+      "a moment passes#16261",
+      "w1 reloads#17354",
+      "offline#20249",
+      "w0 number key#14457",
+      "w1 pins#20529",
+      "w1 next#27032",
+      "new request",
+    ],
+  },
+  {
+    name: "notes of an answer whose take-back the store refused, as another window sent it",
+    rule: "once",
+    threads: 3,
+    script: [
+      "new request#18241",
+      "w1's store falls behind#19182",
+      "w1 hears t3#21101",
+      "w1 hears t1#19480",
+      "w0 hears t2#37284",
+      "w1 hears t2#28583",
+      "new request",
+      "w1 hears detail t2#26169",
+      "a reply arrives on t2#4312",
+      "w1 hears t1#13114",
+      "offline#125061",
+      "w1 pins#6109",
+      "w1 number key#10392",
+      "w1's store runs a change#19076",
+      "w0 reloads#118",
+      "storage full#20811",
+      "w1 takes back c2#15956",
+      "w1's store keeps up#18622",
+    ],
+  },
+  {
+    name: "a snooze landing after the view left its item and came back to it",
+    rule: "moves",
+    threads: 2,
+    script: [
+      "new request#1507",
+      "offline#122993",
+      "w0 hears t1#10699",
+      "w1 hears t1#28611",
+      "w1 hears t2#22724",
+      "online#16748",
+      "w0 hears t2#50610",
+      "w0 hears detail t2#10968",
+      "w0 loads its config#52044",
+      "w1 hears detail t2#18480",
+      "w0 snoozes#4555",
+      "r1 expired#9961",
+      "w0 picks A in r1#8419",
+      "new request",
+      "w1 number key#21026",
+      "w1 reloads#1731",
+      "new request#1895",
+      "w0 hears t2#3449",
+      "w0 pins#25230",
+      "server takes c1#4313",
+      "w0 sends the dock#13108",
+      "reply c1#969",
     ],
   },
 ];
