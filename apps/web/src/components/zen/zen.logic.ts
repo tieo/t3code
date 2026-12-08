@@ -102,8 +102,8 @@ export function readLatestTurn(
 
 export const zenThreadKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
-/** Where the queue line puts each item: answerable ones bright, read-only ones faint. */
-export type ZenSegmentTone = "ask" | "read" | "behind";
+/** Where the queue line puts each item: answerable ones bright, read-only ones faint, refused ones red. */
+export type ZenSegmentTone = "ask" | "read" | "behind" | "refused";
 
 /** Long agent messages fold to their start; the rest opens in place. */
 export const ZEN_FOLD_CHARACTERS = 1_200;
