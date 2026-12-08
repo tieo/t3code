@@ -51,6 +51,8 @@ export class PeerMcpClient extends Context.Service<
       readonly limits: PeerCallLimits;
       /** The thread here the call is made for, sent as `T3-Sender-Thread`. */
       readonly sender?: OrchestrationV2LinkedSender;
+      /** How long this side waits for the answer, sent as `T3-Answer-Within`. */
+      readonly answerWithinMs?: number;
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
@@ -309,6 +311,13 @@ const make = Effect.gen(function* () {
             ...limitHeader,
             ...senderHeader,
             ...labelHeader,
+            ...(input.answerWithinMs === undefined
+              ? {}
+              : {
+                  [McpInvocationContext.ANSWER_WITHIN_HEADER]: String(
+                    Math.round(input.answerWithinMs),
+                  ),
+                }),
             "mcp-session-id": sessionId,
             "mcp-protocol-version": PROTOCOL_VERSION,
           },
