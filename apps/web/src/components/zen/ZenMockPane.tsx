@@ -40,8 +40,8 @@ import {
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
-import { addZenPin, type ZenPin } from "./zen.logic";
-import { dispatchZen, setZenFocusPin, setZenPinMode, useZenStore } from "./zenStore";
+import type { ZenPin } from "./zen.logic";
+import { dispatchZen, setZenFocusPin, useZenStore } from "./zenStore";
 
 const NO_PINS: ReadonlyArray<ZenPin> = [];
 
@@ -161,16 +161,16 @@ export function ZenMockPane({
   }
 
   const pins = useZenStore((state) => state.machine.pins[pinKey]?.pins) ?? NO_PINS;
-  const pinMode = useZenStore((state) => state.pinMode);
+  const pinMode = useZenStore((state) => state.machine.pinMode);
   const onPage = (pin: ZenPin) =>
     pin.page === page.attachmentId && pin.state === (currentState?.id ?? null);
   const pagePins = pins.filter(onPage);
   // The page only says where the reader clicked; the note is typed and removed in Zen itself.
   const onPin = (event: HtmlRenderMockPinEvent) => {
     const id = randomUUID();
-    const next = addZenPin(
-      pins,
-      {
+    dispatchZen({
+      type: "pin-add",
+      pin: {
         id,
         page: page.attachmentId,
         pageTitle: page.title,
@@ -180,15 +180,12 @@ export function ZenMockPane({
         y: event.y,
         label: event.label,
       },
-      {
-        pinMode: useZenStore.getState().pinMode,
-        userActive: navigator.userActivation?.isActive !== false,
-      },
+      active: navigator.userActivation?.isActive !== false,
+    });
+    const kept = Object.values(useZenStore.getState().machine.pins).some((set) =>
+      set.pins.some((pin) => pin.id === id),
     );
-    const added = next?.at(-1);
-    if (added === undefined) return;
-    dispatchZen({ type: "pin-add", pin: added });
-    setZenFocusPin(id);
+    if (kept) setZenFocusPin(id);
   };
   const syncPins = () => {
     post(htmlRenderMockPinModeMessage(pinMode));
@@ -349,7 +346,7 @@ export function ZenMockPane({
                 : gt`Pin notes on the page`
           }
           title={pinMode ? gt`Stop pinning notes (P)` : gt`Pin notes: click a spot on the page (P)`}
-          onClick={() => setZenPinMode(!pinMode)}
+          onClick={() => dispatchZen({ type: "pin-mode", on: !pinMode })}
         >
           <MapPinIcon />
           {pins.length > 0 ? (

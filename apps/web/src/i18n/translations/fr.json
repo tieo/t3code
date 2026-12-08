@@ -23301,8 +23301,6 @@
   "2bb388522d3b08f2": "Quitter Zen",
   "f510356291976f4f": "Annuler",
   "e3ab2e2511c53475": "Envoi en cours",
-  "4e40117c879ff563": "Impossible de rouvrir la demande",
-  "35781cde0409b9bd": "Impossible de marquer le fil comme non lu",
   "69985f3257490105": "Impossible d'envoyer le message",
   "dfcd6af6b6f8c027": "Dites à l'agent quoi faire à la place",
   "4b5b8ae60d132fd4": "Répondre au fil",
@@ -23465,5 +23463,6 @@
   "56779e46aae59b5c": "En attente pour le reporter",
   "adddca23fd349e17": "Non marqué comme terminé",
   "fc333b8a60e5fb1e": "Non gardé",
-  "dbbe834606bfabba": "Non reporté"
+  "dbbe834606bfabba": "Non reporté",
+  "ed3e38074ae85052": "Impossible d’annuler"
 }

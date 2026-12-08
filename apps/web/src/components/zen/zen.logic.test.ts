@@ -28,17 +28,11 @@ import {
   ZEN_MAX_PINS,
 } from "./zen.logic";
 import {
-  attemptZenOutboxEntry,
+  applyZenOutboxOps,
   canTakeBackZenOutbox,
-  dropZenOutboxEntry,
-  isZenOutboxSentElsewhere,
-  NO_ZEN_OUTBOX_PENDING,
-  putZenOutboxEntry,
-  queueZenOutboxEntry,
-  readZenOutbox,
-  takeBackZenOutboxEntry,
-  writeZenOutbox,
+  readLegacyZenOutbox,
   zenOutboxWaits,
+  ZEN_STEP_BOUND_MS,
 } from "./zenOutbox";
 
 describe("readOptionLabel", () => {
@@ -312,7 +306,7 @@ describe("zen card sections", () => {
   });
 });
 
-describe("zen outbox storage", () => {
+describe("zen outbox", () => {
   const entry = (id: string, commandId: string, text: string) =>
     ({
       id,
@@ -327,6 +321,9 @@ describe("zen outbox storage", () => {
       runtimeMode: "full-access",
       interactionMode: "default",
     }) as never;
+  const at = Date.parse("2026-12-08T10:00:00.000Z");
+  const claim = (by: string) =>
+    ({ op: "claim", id: "answer:x", commandId: "cmd-1", by, landed: [] }) as const;
 
   it("gives an entry saved without a command id the same id on every read", () => {
     const legacy = JSON.stringify({
@@ -348,73 +345,77 @@ describe("zen outbox storage", () => {
       },
       version: 0,
     });
-    const first = readZenOutbox(null, legacy);
+    const first = readLegacyZenOutbox(null, legacy);
     expect(first["a"]?.commandId).toBeTruthy();
-    expect(readZenOutbox(null, legacy)["a"]?.commandId).toBe(first["a"]?.commandId);
+    expect(readLegacyZenOutbox(null, legacy)["a"]?.commandId).toBe(first["a"]?.commandId);
   });
 
   it("offers taking back only before the first send was tried", () => {
     const queued = entry("answer:x", "cmd-1", "an answer");
-    const tried = attemptZenOutboxEntry(
-      { "answer:x": queued },
-      "answer:x",
-      "cmd-1",
-      "2026-12-08T10:00:00.000Z",
-      "window-1",
-    );
+    const tried = applyZenOutboxOps({ "answer:x": queued }, [claim("window-1")], at);
     expect(canTakeBackZenOutbox(queued)).toBe(true);
-    expect(canTakeBackZenOutbox(tried["answer:x"]!)).toBe(false);
-    expect(takeBackZenOutboxEntry(tried, "answer:x", "cmd-1")).toBe(tried);
+    expect(canTakeBackZenOutbox(tried.entries["answer:x"]!)).toBe(false);
+    const back = applyZenOutboxOps(
+      tried.entries,
+      [{ op: "take-back", id: "answer:x", commandId: "cmd-1" }],
+      at,
+    );
+    expect(back.results[0]!.took).toBe(false);
     // An answer typed while the queued one is on its way never replaces it.
-    expect(queueZenOutboxEntry(tried, entry("answer:x", "cmd-2", "a new answer"))).toBe(tried);
+    const again = applyZenOutboxOps(
+      tried.entries,
+      [{ op: "queue", entry: entry("answer:x", "cmd-2", "a new answer") }],
+      at,
+    );
+    expect(again.results[0]!.took).toBe(false);
+    expect(again.entries).toEqual(tried.entries);
   });
 
-  it("leaves an entry to the window sending it until that send is given up", () => {
-    const tried = attemptZenOutboxEntry(
+  it("lets one window at a time send an entry, until its claim runs out", () => {
+    const { entries } = applyZenOutboxOps(
       { "answer:x": entry("answer:x", "cmd-1", "an answer") },
-      "answer:x",
-      "cmd-1",
-      "2026-12-08T10:00:00.000Z",
-      "window-1",
-    )["answer:x"]!;
-    const at = Date.parse("2026-12-08T10:00:30.000Z");
-    expect(isZenOutboxSentElsewhere(tried, at, "window-1")).toBe(false);
-    expect(isZenOutboxSentElsewhere(tried, at, "window-2")).toBe(true);
-    expect(isZenOutboxSentElsewhere(tried, at + 3 * 60_000, "window-2")).toBe(false);
+      [claim("window-1")],
+      at,
+    );
+    expect(applyZenOutboxOps(entries, [claim("window-2")], at + 30_000).results[0]!.took).toBe(
+      false,
+    );
+    expect(applyZenOutboxOps(entries, [claim("window-1")], at + 30_000).results[0]!.took).toBe(
+      true,
+    );
+    expect(
+      applyZenOutboxOps(entries, [claim("window-2")], at + ZEN_STEP_BOUND_MS + 60_000).results[0]!
+        .took,
+    ).toBe(true);
   });
 
-  it("keeps an entry whose write failed and saves it with the next write that works", () => {
-    const stored = new Map<string, string>();
-    let full = true;
-    const store = {
-      getItem: (key: string) => stored.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        if (full) throw new Error("quota exceeded");
-        stored.set(key, value);
-      },
-      removeItem: (key: string) => void stored.delete(key),
-    };
-    const first = entry("answer:a", "cmd-a", "first");
-    const second = entry("message:b", "cmd-b", "second");
-    let write = writeZenOutbox(
-      store,
-      (entries) => putZenOutboxEntry(entries, first),
-      NO_ZEN_OUTBOX_PENDING,
+  it("makes every window wait after a send nobody knows the end of", () => {
+    const claimed = applyZenOutboxOps(
+      { "answer:x": entry("answer:x", "cmd-1", "an answer") },
+      [claim("window-1")],
+      at,
+    ).entries;
+    const released = applyZenOutboxOps(
+      claimed,
+      [
+        {
+          op: "release",
+          id: "answer:x",
+          commandId: "cmd-1",
+          by: "window-1",
+          retryAt: new Date(at + 5_000).toISOString(),
+          landed: [],
+        },
+      ],
+      at,
+    ).entries;
+    expect(released["answer:x"]!.attempts).toBe(1);
+    expect(applyZenOutboxOps(released, [claim("window-2")], at + 1_000).results[0]!.took).toBe(
+      false,
     );
-    expect(write.failed).toBe(true);
-    write = writeZenOutbox(store, (entries) => putZenOutboxEntry(entries, second), write.pending);
-    expect(Object.keys(write.entries).toSorted()).toEqual(["answer:a", "message:b"]);
-    full = false;
-    write = writeZenOutbox(
-      store,
-      (entries) => dropZenOutboxEntry(entries, "message:b", "cmd-b"),
-      write.pending,
+    expect(applyZenOutboxOps(released, [claim("window-2")], at + 5_000).results[0]!.took).toBe(
+      true,
     );
-    expect(write.failed).toBe(false);
-    expect(write.pending).toEqual(NO_ZEN_OUTBOX_PENDING);
-    expect(Object.keys(readZenOutbox(stored.get("t3code:zen-outbox:v2") ?? null, null))).toEqual([
-      "answer:a",
-    ]);
   });
 
   it("holds notes queued with an answer until that answer is gone", () => {
@@ -426,19 +427,44 @@ describe("zen outbox storage", () => {
     expect(zenOutboxWaits({ "answer:x": answer, "message:n": notes }, notes)).toBe(true);
     expect(zenOutboxWaits({ "message:n": notes }, notes)).toBe(false);
     // Another window sent the answer and left word for the window that queued it.
-    const sent = { ...(answer as object), settled: { outcome: "ok", at: "" } } as never;
+    const sent = { ...(answer as object), settled: { outcome: "ok", at: "", by: "w" } } as never;
     expect(zenOutboxWaits({ "answer:x": sent, "message:n": notes }, notes)).toBe(false);
   });
 
-  it("never loses another window's entry when an older copy writes", () => {
+  it("never loses another window's entry when an older copy changes the outbox", () => {
     const newer = entry("answer:x", "cmd-2", "second answer");
     const other = entry("message:y", "cmd-3", "a reply");
-    expect(dropZenOutboxEntry({ "answer:x": newer }, "answer:x", "cmd-1")).toEqual({
-      "answer:x": newer,
-    });
-    expect(putZenOutboxEntry({ "message:y": other }, newer)).toEqual({
-      "message:y": other,
-      "answer:x": newer,
-    });
+    const dropped = applyZenOutboxOps(
+      { "answer:x": newer, "message:y": other },
+      [{ op: "drop", id: "answer:x", commandId: "cmd-1", notes: false }],
+      at,
+    );
+    expect(dropped.results[0]!.took).toBe(false);
+    expect(dropped.entries).toEqual({ "answer:x": newer, "message:y": other });
+  });
+
+  it("never sends again a command a closed page hands on after it went out", () => {
+    const answer = entry("answer:x", "cmd-1", "an answer");
+    const sent = applyZenOutboxOps(
+      { "answer:x": answer },
+      [
+        {
+          op: "settle",
+          id: "answer:x",
+          commandId: "cmd-1",
+          by: "window-1",
+          outcome: "ok",
+          message: null,
+          notesSent: false,
+          drop: true,
+        },
+      ],
+      at,
+    );
+    const again = applyZenOutboxOps(sent.entries, [{ op: "queue", entry: answer }], at, sent.gone);
+    expect(again.results[0]).toEqual({ took: false, removed: [], gone: true });
+    expect(again.entries).toEqual({});
+    // A day later nobody hands it on any more, and the store forgets it.
+    expect(applyZenOutboxOps({}, [], at + 86_400_000, sent.gone).gone).toEqual({});
   });
 });
