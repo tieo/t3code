@@ -13942,6 +13942,8 @@
   "a804c7a7b6a0ddd5": "Final answers only",
   "20c621ed2ec3ba9a": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.",
   "e438445fb55e1387": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.",
+  "2c05ecfa22bfcc81": [["host"], " did not confirm the decision within 60 seconds."],
+  "411b20b3ebef8867": [["host"], " did not confirm the answer within 60 seconds."],
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
   "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],
