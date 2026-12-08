@@ -247,11 +247,14 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 /** What a seat move reads beside the readings: where the run failed and where else the thread is limited. */
 export interface ProjectionSeatMoveContext {
   readonly failedInstanceId: ProviderInstanceId;
+  /** The model the failed run used, when its run records one. */
+  readonly failedModel?: string;
   readonly currentModelSelection: OrchestrationV2ThreadShell["modelSelection"];
   /** Instances a usage-limit failure of this thread reported limited until a reset still ahead. */
   readonly limitedInstances: ReadonlyArray<{
     readonly instanceId: ProviderInstanceId;
     readonly resetAt: string;
+    readonly model?: string;
   }>;
 }
 
@@ -867,7 +870,7 @@ export interface ProjectionStoreV2Shape {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
-    /** Also every failure whose reset is still ahead, armed or not, so a seat move can take it. */
+    /** Also every failure whose reset is still ahead, armed or not, so a seat move or the fallback model can take it. */
     readonly move?: boolean;
   }) => Effect.Effect<ReadonlyArray<ProjectionLimitRecoveryCandidate>, ProjectionStoreV2Error>;
   readonly getSeatMoveContext: (input: {
@@ -6474,9 +6477,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const threadRows = yield* sql<{
           readonly payload_json: string;
           readonly failed_instance_id: string | null;
+          readonly failed_model: string | null;
         }>`
           SELECT t.payload_json,
-            json_extract(r.payload_json, '$.providerInstanceId') AS failed_instance_id
+            json_extract(r.payload_json, '$.providerInstanceId') AS failed_instance_id,
+            json_extract(r.payload_json, '$.modelSelection.model') AS failed_model
           FROM orchestration_v2_projection_threads t
           INNER JOIN orchestration_v2_projection_runs r
             ON r.run_id = ${input.runId} AND r.thread_id = t.thread_id
@@ -6488,9 +6493,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const limitedRows = yield* sql<{
           readonly instance_id: string | null;
           readonly reset_at: string | null;
+          readonly model: string | null;
         }>`
           SELECT json_extract(run.payload_json, '$.providerInstanceId') AS instance_id,
-            json_extract(failure.payload_json, '$.failure.resetAt') AS reset_at
+            json_extract(failure.payload_json, '$.failure.resetAt') AS reset_at,
+            json_extract(run.payload_json, '$.modelSelection.model') AS model
           FROM orchestration_v2_projection_turn_items failure
           INNER JOIN orchestration_v2_projection_runs run ON run.run_id = failure.run_id
           -- Spelled as in 099_BackgroundRecoveryIndexes so the partial index serves it.
@@ -6508,11 +6515,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 {
                   instanceId: ProviderInstanceId.make(limited.instance_id),
                   resetAt: limited.reset_at,
+                  ...(limited.model === null ? {} : { model: limited.model }),
                 },
               ],
         );
         return {
           failedInstanceId: ProviderInstanceId.make(row.failed_instance_id),
+          ...(row.failed_model === null ? {} : { failedModel: row.failed_model }),
           currentModelSelection: thread.modelSelection,
           limitedInstances,
         } satisfies ProjectionSeatMoveContext;
