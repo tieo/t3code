@@ -11,6 +11,7 @@ import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
+  type CommandId,
   EnvironmentAuthorizationError,
   EnvironmentId,
   type ScopedThreadRef,
@@ -822,7 +823,10 @@ export function useThreadActions() {
     });
   };
 
-  const sendPin = async (target: ScopedThreadRef, opts: { orderKey?: string | null } = {}) => {
+  const sendPin = async (
+    target: ScopedThreadRef,
+    opts: { orderKey?: string | null; commandId?: CommandId } = {},
+  ) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -844,11 +848,15 @@ export function useThreadActions() {
       input: {
         threadId: target.threadId,
         ...(orderKey !== undefined ? { orderKey } : {}),
+        ...(opts.commandId !== undefined ? { commandId: opts.commandId } : {}),
       },
     });
   };
 
-  const pinThread = async (target: ScopedThreadRef, opts: { orderKey?: string } = {}) => {
+  const pinThread = async (
+    target: ScopedThreadRef,
+    opts: { orderKey?: string; commandId?: CommandId } = {},
+  ) => {
     const result = await sendPin(target, opts);
     if (result._tag === "Success") announce(m(msg("Pinned 1 thread")));
     return result;
@@ -997,7 +1005,11 @@ export function useThreadActions() {
     });
   };
 
-  const snoozeThread = async (target: ScopedThreadRef, snoozedUntil: string) => {
+  const snoozeThread = async (
+    target: ScopedThreadRef,
+    snoozedUntil: string,
+    opts: { commandId?: CommandId } = {},
+  ) => {
     if (!readEnvironmentServerConfigLoaded(target.environmentId)) {
       return AsyncResult.failure(
         Cause.fail(
@@ -1022,7 +1034,11 @@ export function useThreadActions() {
     const action = ThreadUndo.begin("snooze", scopedThreadKey(target));
     const result = await snoozeThreadMutation({
       environmentId: target.environmentId,
-      input: { threadId: target.threadId, snoozedUntil },
+      input: {
+        threadId: target.threadId,
+        snoozedUntil,
+        ...(opts.commandId !== undefined ? { commandId: opts.commandId } : {}),
+      },
     });
     if (result._tag !== "Success") {
       action.finish();
