@@ -110,16 +110,24 @@ export const definition = defineSourceControl({
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
   checkoutChangeRequestHost: () => null,
   changeRequestHeadRef: (number) => `refs/merge-requests/${number}/head`,
-  recognizeRemote: ({ host, hostname }) =>
-    hostname === "altssh.gitlab.com"
-      ? { kind: KIND, name: "GitLab", baseUrl: "https://gitlab.com" }
-      : hostname === "gitlab.com" || hostname.split(".").includes("gitlab")
-        ? {
-            kind: KIND,
-            name: hostname === "gitlab.com" ? "GitLab" : "GitLab Self-Hosted",
-            baseUrl: `https://${host}`,
-          }
-        : null,
+  recognizeRemote: ({ host, hostname }) => {
+    if (hostname === "altssh.gitlab.com") {
+      return { kind: KIND, name: "GitLab", baseUrl: "https://gitlab.com" };
+    }
+    const labels = hostname.toLowerCase().split(".");
+    const isGitLab =
+      hostname === "gitlab.com" ||
+      labels.includes("gitlab") ||
+      (labels.length >= 3 &&
+        labels.slice(0, -2).some((label) => /(?:^|-)gitlab(?:-|$)/u.test(label)));
+    return isGitLab
+      ? {
+          kind: KIND,
+          name: hostname === "gitlab.com" ? "GitLab" : "GitLab Self-Hosted",
+          baseUrl: `https://${host}`,
+        }
+      : null;
+  },
   repositoryKeyFromRemote,
   canonicalRepositoryKey,
   isChangeRequestInRepository: (saved, link) => {
