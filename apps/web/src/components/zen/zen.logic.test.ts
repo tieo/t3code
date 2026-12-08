@@ -6,7 +6,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import type {
   ThreadPendingApproval,
@@ -27,13 +27,16 @@ import {
   zenPinsMessage,
   ZEN_MAX_PINS,
 } from "./zen.logic";
+import { openZenDraftStore } from "./zenDraftStore";
 import {
   applyZenOutboxOps,
   canTakeBackZenOutbox,
+  isZenOutboxSettledStale,
   readLegacyZenOutbox,
   zenOutboxWaits,
   ZEN_STEP_BOUND_MS,
 } from "./zenOutbox";
+import { openZenOutboxStore } from "./zenOutboxStore";
 
 describe("readOptionLabel", () => {
   it.each([
@@ -466,5 +469,318 @@ describe("zen outbox", () => {
     expect(again.entries).toEqual({});
     // A day later nobody hands it on any more, and the store forgets it.
     expect(applyZenOutboxOps({}, [], at + 86_400_000, sent.gone).gone).toEqual({});
+  });
+
+  it("expires a refused pins-only message once other windows had time to read it", () => {
+    const pins = [
+      {
+        id: "p1",
+        page: "page",
+        pageTitle: "Page",
+        state: null,
+        stateTitle: null,
+        x: 1,
+        y: 1,
+        label: "note",
+        note: "",
+      },
+    ];
+    const pinsOnly = {
+      ...(entry("message:p1", "cmd-p1", zenPinsMessage(pins)!) as object),
+      pins: { key: "k", requestId: null, pins },
+      settled: { outcome: "refused" as const, at: new Date(at).toISOString(), by: "window-2" },
+    } as never;
+    expect(isZenOutboxSettledStale(pinsOnly, at + 10 * 60_000)).toBe(true);
+  });
+});
+
+describe("openZenOutboxStore", () => {
+  const originalIndexedDB = globalThis.indexedDB;
+  const originalBroadcastChannel = globalThis.BroadcastChannel;
+
+  afterEach(() => {
+    Object.defineProperty(globalThis, "indexedDB", {
+      value: originalIndexedDB,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "BroadcastChannel", {
+      value: originalBroadcastChannel,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  function installFakeIdb(outcomes: Array<"fail" | "ok">) {
+    const rows = new Map<string, unknown>();
+    const meta = new Map<string, unknown>();
+    const openedDbs: Array<{
+      onclose: (() => void) | null;
+      onversionchange: (() => void) | null;
+      closed: boolean;
+      close: () => void;
+    }> = [];
+    let openCalls = 0;
+
+    const makeRequest = <T>(run: () => T): IDBRequest<T> => {
+      const req: Record<string, unknown> = {
+        result: undefined,
+        error: null,
+        onsuccess: null,
+        onerror: null,
+      };
+      queueMicrotask(() => {
+        try {
+          req.result = run();
+          (req.onsuccess as (() => void) | null)?.();
+        } catch (error) {
+          req.error = error;
+          (req.onerror as (() => void) | null)?.();
+        }
+      });
+      return req as unknown as IDBRequest<T>;
+    };
+
+    const makeDb = () => {
+      const db = {
+        closed: false,
+        onclose: null as (() => void) | null,
+        onversionchange: null as (() => void) | null,
+        createObjectStore: () => ({}),
+        close() {
+          db.closed = true;
+        },
+        transaction: () => {
+          const tx: Record<string, unknown> = {
+            oncomplete: null,
+            onabort: null,
+            onerror: null,
+            error: null,
+            objectStore: (name: string) => ({
+              getAll: () => makeRequest(() => (name === "outbox" ? [...rows.values()] : [])),
+              get: (key: string) => makeRequest(() => meta.get(key)),
+              put: (value: unknown, key?: string) => {
+                if (name === "outbox") rows.set((value as { id: string }).id, value);
+                else if (key !== undefined) meta.set(key, value);
+              },
+              delete: (key: string) => {
+                rows.delete(key);
+              },
+            }),
+          };
+          queueMicrotask(() => (tx.oncomplete as (() => void) | null)?.());
+          return tx;
+        },
+      };
+      openedDbs.push(db);
+      return db;
+    };
+
+    Object.defineProperty(globalThis, "BroadcastChannel", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "indexedDB", {
+      value: {
+        open: () => {
+          const next = outcomes[openCalls] ?? "ok";
+          openCalls += 1;
+          const req: Record<string, unknown> = {
+            result: undefined,
+            error: null,
+            onupgradeneeded: null,
+            onsuccess: null,
+            onerror: null,
+            onblocked: null,
+          };
+          queueMicrotask(() => {
+            if (next === "fail") {
+              req.error = new Error("transient open failure");
+              (req.onerror as (() => void) | null)?.();
+              return;
+            }
+            req.result = makeDb();
+            (req.onupgradeneeded as (() => void) | null)?.();
+            (req.onsuccess as (() => void) | null)?.();
+          });
+          return req;
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    return {
+      get openCalls() {
+        return openCalls;
+      },
+      openedDbs,
+    };
+  }
+
+  it("retries opening IndexedDB after a transient open failure", async () => {
+    const idb = installFakeIdb(["fail", "ok"]);
+    const store = openZenOutboxStore();
+    await expect(store.read()).rejects.toThrow("transient open failure");
+    const snap = await store.read();
+    expect(snap.entries).toEqual({});
+    expect(idb.openCalls).toBe(2);
+  });
+
+  it("reopens IndexedDB after db.onclose", async () => {
+    const idb = installFakeIdb(["ok", "ok"]);
+    const store = openZenOutboxStore();
+    await store.read();
+    expect(idb.openCalls).toBe(1);
+    idb.openedDbs[0]!.onclose?.();
+    await store.read();
+    expect(idb.openCalls).toBe(2);
+  });
+
+  it("closes and reopens IndexedDB on db.onversionchange", async () => {
+    const idb = installFakeIdb(["ok", "ok"]);
+    const store = openZenOutboxStore();
+    await store.read();
+    expect(idb.openCalls).toBe(1);
+    idb.openedDbs[0]!.onversionchange?.();
+    expect(idb.openedDbs[0]!.closed).toBe(true);
+    await store.read();
+    expect(idb.openCalls).toBe(2);
+  });
+});
+
+describe("openZenDraftStore", () => {
+  const originalWindow = globalThis.window;
+  const originalNavigator = globalThis.navigator;
+  const originalBroadcastChannel = globalThis.BroadcastChannel;
+
+  afterEach(() => {
+    Object.defineProperty(globalThis, "window", {
+      value: originalWindow,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "navigator", {
+      value: originalNavigator,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "BroadcastChannel", {
+      value: originalBroadcastChannel,
+      configurable: true,
+      writable: true,
+    });
+  });
+
+  function makeStorage(initial: Record<string, string> = {}): Storage {
+    const map = new Map(Object.entries(initial));
+    return {
+      get length() {
+        return map.size;
+      },
+      clear: () => map.clear(),
+      getItem: (key: string) => map.get(key) ?? null,
+      key: (index: number) => [...map.keys()][index] ?? null,
+      removeItem: (key: string) => {
+        map.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        map.set(key, value);
+      },
+    };
+  }
+
+  function installBroadcastHub() {
+    const channels = new Set<{
+      name: string;
+      listeners: Set<(event: MessageEvent) => void>;
+    }>();
+    class FakeBroadcastChannel {
+      readonly name: string;
+      readonly listeners = new Set<(event: MessageEvent) => void>();
+      closed = false;
+      constructor(name: string) {
+        this.name = name;
+        channels.add(this);
+      }
+      addEventListener(_type: string, listener: (event: MessageEvent) => void) {
+        this.listeners.add(listener);
+      }
+      removeEventListener(_type: string, listener: (event: MessageEvent) => void) {
+        this.listeners.delete(listener);
+      }
+      postMessage(data: unknown) {
+        if (this.closed) return;
+        for (const peer of channels) {
+          if (peer === this || peer.name !== this.name) continue;
+          const event = { data } as MessageEvent;
+          queueMicrotask(() => {
+            for (const listener of peer.listeners) listener(event);
+          });
+        }
+      }
+      close() {
+        this.closed = true;
+        channels.delete(this);
+      }
+    }
+    Object.defineProperty(globalThis, "BroadcastChannel", {
+      value: FakeBroadcastChannel,
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  function installBrowser(sessionStorage: Storage) {
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        sessionStorage,
+        setTimeout: globalThis.setTimeout.bind(globalThis),
+        clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(globalThis, "navigator", {
+      value: {
+        locks: {
+          request: () => Promise.reject(new DOMException("blocked", "SecurityError")),
+        },
+      },
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  it("falls back to BroadcastChannel when Web Locks reject so reload keeps drafts and live duplicate drops them", async () => {
+    installBroadcastHub();
+    const saved = { dock: { k: "keep me" }, pins: {}, drafts: {} };
+
+    // Reload: no live tab answers the probe, so drafts come back despite Web Locks rejecting.
+    const reloadStorage = makeStorage({
+      "t3code:zen-tab-id": "tab-1",
+      "t3code:zen-drafts": JSON.stringify(saved),
+    });
+    installBrowser(reloadStorage);
+    const tab1 = openZenDraftStore()!;
+    const restored = await tab1.claim();
+    expect(restored).toEqual(saved);
+    expect(reloadStorage.getItem("t3code:zen-tab-id")).toBe("tab-1");
+
+    // Duplicate live tab: tab1 is still open and answers on BroadcastChannel, so tab2 drops copied drafts.
+    const dupStorage = makeStorage({
+      "t3code:zen-tab-id": "tab-1",
+      "t3code:zen-drafts": JSON.stringify(saved),
+    });
+    installBrowser(dupStorage);
+    const tab2 = openZenDraftStore()!;
+    const dupDrafts = await tab2.claim();
+    expect(dupDrafts).toBeNull();
+    expect(dupStorage.getItem("t3code:zen-tab-id")).not.toBe("tab-1");
+    expect(dupStorage.getItem("t3code:zen-drafts")).toBeNull();
+
+    tab1.release();
+    tab2.release();
   });
 });

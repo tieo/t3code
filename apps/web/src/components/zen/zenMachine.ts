@@ -62,6 +62,7 @@ import {
   zenOutboxBackoffUntil,
   zenOutboxHeldUntil,
   zenOutboxNextStep,
+  zenOutboxShowsRefusal,
   zenOutboxWaits,
   ZEN_STEP_BOUND_MS,
   type ZenOutboxEntries,
@@ -792,9 +793,52 @@ function viewOf(
  */
 export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
   const entries = state.outbox.entries;
+  const unstoredQueued = new Set<string>();
+  const settledOk = new Set<string>();
+  const handledRefused = new Set<string>();
+  const droppedRefused = new Set<string>();
+  const removedByHandled = new Set<string>();
+  const takenBackHere = new Set<string>();
+  const replacedHere = new Set<string>();
+  for (const write of state.outbox.writes) {
+    for (const [index, op] of write.ops.entries()) {
+      if (op.op === "queue") {
+        unstoredQueued.add(op.entry.commandId);
+        for (const gone of write.optimistic[index]?.removed ?? [])
+          if (unstoredQueued.has(gone.commandId)) replacedHere.add(gone.commandId);
+        continue;
+      }
+      if (op.op === "take-back") {
+        const pending = write.follows.some(
+          (item) => item.op === index && item.follow.kind === "taken-back",
+        );
+        if (!pending && unstoredQueued.has(op.commandId)) {
+          takenBackHere.add(op.commandId);
+          for (const gone of write.optimistic[index]?.removed ?? [])
+            takenBackHere.add(gone.commandId);
+        }
+        continue;
+      }
+      if (op.op !== "settle") continue;
+      if (op.outcome === "ok") {
+        settledOk.add(op.commandId);
+        continue;
+      }
+      const pending = write.follows.some(
+        (item) => item.op === index && item.follow.kind === "settled",
+      );
+      if (pending) continue;
+      handledRefused.add(op.commandId);
+      if (op.drop) droppedRefused.add(op.commandId);
+      for (const gone of write.optimistic[index]?.removed ?? [])
+        removedByHandled.add(gone.commandId);
+    }
+  }
   const unstored = state.outbox.writes.flatMap((write) =>
     write.ops.flatMap((op, index): ReadonlyArray<ZenOutboxOp> => {
-      if (op.op === "take-back") return [op];
+      if (op.op === "take-back") return takenBackHere.has(op.commandId) ? [] : [op];
+      if (op.op === "settle" && op.outcome === "ok")
+        return unstoredQueued.has(op.commandId) ? [] : [op];
       if (op.op === "settle" && op.outcome === "refused") {
         const match = write.follows.find(
           (item) => item.op === index && item.follow.kind === "settled",
@@ -803,13 +847,26 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
         return [{ ...op, entry: match.follow.entry }];
       }
       if (op.op !== "queue") return [];
+      if (
+        settledOk.has(op.entry.commandId) ||
+        droppedRefused.has(op.entry.commandId) ||
+        removedByHandled.has(op.entry.commandId) ||
+        takenBackHere.has(op.entry.commandId) ||
+        replacedHere.has(op.entry.commandId)
+      )
+        return [];
       const seen = entries[op.entry.id];
-      if (seen?.commandId !== op.entry.commandId) return [op];
-      if (seen.settled !== op.entry.settled) {
-        const { opId: _drop, ...rest } = op;
-        return [{ ...rest, entry: seen }];
+      if (seen?.commandId !== op.entry.commandId)
+        return handledRefused.has(op.entry.commandId) ? [] : [op];
+      const next =
+        seen.settled !== undefined && handledRefused.has(op.entry.commandId)
+          ? { ...seen, settled: { ...seen.settled, handled: true as const } }
+          : seen;
+      if (next.settled !== op.entry.settled) {
+        const { opId: _drop, claimReceipts: _claims, ...rest } = op;
+        return [{ ...rest, entry: next }];
       }
-      return [{ ...op, entry: seen }];
+      return [{ ...op, entry: next }];
     }),
   );
   const out = Object.values(state.commands).flatMap((command): ReadonlyArray<ZenOutboxOp> => {
@@ -828,7 +885,7 @@ export function zenDrafts(state: ZenMachine): ZenDrafts {
   const dock: Record<string, string> = { ...state.dock };
   const pins: Record<string, ZenPinSet> = { ...state.pins };
   for (const command of Object.values(state.commands)) {
-    if (command.kind === "reply" && dock[command.dockKey] === command.text)
+    if (command.kind === "reply" && (dock[command.dockKey] ?? "").trim() === command.text)
       delete dock[command.dockKey];
     if (command.kind !== "answer" || !command.notesAfter || command.pins === null) continue;
     const key = command.pinKey;
@@ -1457,8 +1514,12 @@ function queued(ctx: Ctx, entry: ZenOutboxEntry, result: ZenOutboxOpResult, ende
   }
   const replaced = result.removed.find((gone) => gone.id === entry.id);
   // A closed page handed it on already ended, before its end reached the store: what that end
-  // does happens here, once, where the store first took it.
-  if (entry.settled !== undefined && replaced?.commandId !== entry.commandId)
+  // does happens here, once, where the store first took it (unless the closing page already did it).
+  if (
+    entry.settled !== undefined &&
+    entry.settled.handled !== true &&
+    replaced?.commandId !== entry.commandId
+  )
     settledHere(
       ctx,
       {
@@ -1705,7 +1766,7 @@ const answerText = (answers: Readonly<Record<string, PendingUserInputAnswer>>) =
 
 /** What a refused entry tells on its item's card; an undo's refusal only a toast tells. */
 function refusalOf(entry: ZenOutboxEntry): ZenRefusal | null {
-  if (entry.settled?.outcome !== "refused") return null;
+  if (entry.settled?.outcome !== "refused" || !zenOutboxShowsRefusal(entry)) return null;
   const base = { id: entry.id, message: entry.settled.message ?? null, requestId: null };
   switch (entry.kind) {
     case "answer":
@@ -1716,8 +1777,6 @@ function refusalOf(entry: ZenOutboxEntry): ZenRefusal | null {
         requestId: entry.requestId,
       };
     case "message":
-      // Notes alone go to the message box with their pins, which is where the user finds them.
-      if (entry.pins !== undefined && entry.text === zenPinsMessage(entry.pins.pins)) return null;
       return { ...base, action: "message", text: entry.pins === undefined ? entry.text : null };
     case "read":
     case "snooze":
@@ -2096,8 +2155,12 @@ function settleDirect(ctx: Ctx, commandId: string, result: ZenSendResult | null)
   patch(ctx, { commands: without(ctx.s.commands, commandId) });
   // No result in time: it may have landed.
   const outcome = result === null ? "unknown" : zenSendOutcome(result, false);
-  // A failure says so, unless it was only cut off.
-  if (result?.kind === "failure" && !result.interrupted)
+  const movedToOutbox =
+    outcome === "unknown" &&
+    (command.kind === "notes" || command.kind === "reply") &&
+    sendFromOutbox(ctx, command);
+  // A failure says so, unless it was only cut off or moved into the outbox to retry.
+  if (result?.kind === "failure" && !result.interrupted && !movedToOutbox)
     ctx.effects.push({
       type: "toast",
       toast: {
@@ -2138,7 +2201,11 @@ function settleDirect(ctx: Ctx, commandId: string, result: ZenSendResult | null)
       }
       setCommandState(ctx, command.mark, thread, commandId, "landed");
       if (command.clearsDraft) patch(ctx, { drafts: without(ctx.s.drafts, command.requestId) });
-      if (command.dockKey !== null) patch(ctx, { dock: without(ctx.s.dock, command.dockKey) });
+      if (
+        command.dockKey !== null &&
+        (ctx.s.dock[command.dockKey] ?? "").trim() === (command.text ?? "")
+      )
+        patch(ctx, { dock: without(ctx.s.dock, command.dockKey) });
       setUndo(ctx, "answered", null, null);
       // Notes go after the answer, so the agent reads them with it.
       if (command.notesAfter && command.pins !== null) {
@@ -2149,18 +2216,18 @@ function settleDirect(ctx: Ctx, commandId: string, result: ZenSendResult | null)
       return;
     }
     case "notes":
-      if (outcome === "ok") return;
-      if (outcome === "unknown" && sendFromOutbox(ctx, command)) return;
+      if (outcome === "ok" || movedToOutbox) return;
       // Refused notes after an answer would go out again on their own: the message box keeps them.
       if (command.pins.requestId !== null) {
         const text = zenPinsMessage(command.pins.pins);
         if (text !== null) ctx.effects.push({ type: "composer", thread: command.thread, text });
       } else returnPins(ctx, command.key, command.pins);
       return;
-    case "reply":
-      if (outcome === "unknown" && sendFromOutbox(ctx, command)) {
+    case "reply": {
+      const clearDock = (ctx.s.dock[command.dockKey] ?? "").trim() === command.text;
+      if (movedToOutbox) {
         patch(ctx, {
-          dock: without(ctx.s.dock, command.dockKey),
+          ...(clearDock ? { dock: without(ctx.s.dock, command.dockKey) } : {}),
           ...(command.advance === null
             ? {}
             : {
@@ -2182,11 +2249,12 @@ function settleDirect(ctx: Ctx, commandId: string, result: ZenSendResult | null)
         dropClosingOf(ctx, commandId);
         return;
       }
-      patch(ctx, { dock: without(ctx.s.dock, command.dockKey) });
+      if (clearDock) patch(ctx, { dock: without(ctx.s.dock, command.dockKey) });
       settleClosing(ctx, commandId);
       if (!command.staysOpen) setUndo(ctx, "replied", null, null);
       if (command.advance !== null) advance(ctx, command.advance);
       return;
+    }
   }
 }
 
@@ -2403,9 +2471,9 @@ function finish(
   notesSent: boolean,
 ) {
   const own = entry.queuedBy === ctx.s.windowId;
-  // A refusal stays so every window's card says so until the user moves past it, but an undo's,
-  // which a toast tells; a landing is gone once the window that queued it knows.
-  const drop = own && (outcome === "ok" || entry.kind === "reopen");
+  // A refusal stays so every window's card says so until the user moves past it, except entries
+  // with no card refusal (undos and pins-only notes); a landing is gone once its window knows.
+  const drop = own && (outcome === "ok" || !zenOutboxShowsRefusal(entry));
   writeOutbox(
     ctx,
     [
@@ -2581,7 +2649,19 @@ function follow(ctx: Ctx, write: ZenWrite, results: ReadonlyArray<ZenOutboxOpRes
           ctx,
           then.entry,
           result,
-          write.ops.some((op) => op.op === "settle" && op.commandId === then.entry.commandId),
+          write.ops.some(
+            (op) =>
+              op.op === "settle" &&
+              (op.commandId === then.entry.commandId ||
+                (op.outcome === "refused" &&
+                  then.entry.kind === "message" &&
+                  then.entry.after === op.id &&
+                  !write.follows.some(
+                    (item) =>
+                      item.follow.kind === "settled" &&
+                      item.follow.entry.commandId === op.commandId,
+                  ))),
+          ),
         );
         break;
       case "taken-back": {
@@ -2621,8 +2701,8 @@ function storeFailed(ctx: Ctx, writeId: number, uncertain = false) {
   const goesNow = ({ follow: then }: { readonly follow: ZenThen }) => {
     if (isUncertain || then.kind === "queued") return false;
     // Only a take-back of a queueing the store refused too ends here; one handed on from a closed
-    // page may meet its entry in the store, so it waits for the store's word.
-    if (then.kind === "taken-back") return onlyHere(outbox, then.id);
+    // page may meet its entry in the store or a stale copy in another window, so it waits for the store.
+    if (then.kind === "taken-back") return then.adopted !== true && onlyHere(outbox, then.id);
     if (then.kind !== "claim") return onlyHere(outbox, then.entry.id);
     const entry = outbox.entries[then.id];
     return entry !== undefined && ownOnlyHere(ctx.s, entry);
@@ -3168,32 +3248,42 @@ function apply(ctx: Ctx, event: ZenEvent) {
           (op): op is Extract<ZenOutboxOp, { op: "queue" | "take-back" | "settle" }> =>
             op.op === "queue" ||
             op.op === "take-back" ||
-            (op.op === "settle" && op.entry !== undefined),
+            (op.op === "settle" && (op.outcome === "ok" || op.entry !== undefined)),
         )
         .map((op) => {
           if (op.opId === undefined) return op;
           const { opId, ...rest } = op;
-          return { ...rest, claimReceipt: op.claimReceipt ?? opId };
+          return { ...rest, claimReceipts: [...(op.claimReceipts ?? []), opId] };
         });
       if (ops.length === 0) return;
       writeOutbox(
         ctx,
         ops,
-        ops.map((op, index) => ({
-          op: index,
-          follow:
-            op.op === "queue"
-              ? { kind: "queued" as const, entry: op.entry }
-              : op.op === "take-back"
-                ? { kind: "taken-back" as const, id: op.id, adopted: true as const }
-                : {
-                    kind: "settled" as const,
-                    entry: op.entry!,
-                    outcome: op.outcome,
-                    message: op.message,
-                    notesSent: op.notesSent,
+        ops.flatMap((op, index): ReadonlyArray<{ readonly op: number; readonly follow: ZenThen }> =>
+          op.op === "queue"
+            ? [{ op: index, follow: { kind: "queued" as const, entry: op.entry } }]
+            : op.op === "take-back"
+              ? [
+                  {
+                    op: index,
+                    follow: { kind: "taken-back" as const, id: op.id, adopted: true as const },
                   },
-        })),
+                ]
+              : op.entry !== undefined
+                ? [
+                    {
+                      op: index,
+                      follow: {
+                        kind: "settled" as const,
+                        entry: op.entry,
+                        outcome: op.outcome,
+                        message: op.message,
+                        notesSent: op.notesSent,
+                      },
+                    },
+                  ]
+                : [],
+        ),
       );
       return;
     }

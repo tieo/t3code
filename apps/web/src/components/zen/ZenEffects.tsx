@@ -71,7 +71,11 @@ function armWake() {
   wakeTimer = window.setTimeout(
     () => {
       wakeTimerAt = null;
-      const now = Math.max(Date.now(), next);
+      const now = Date.now();
+      if (now < next) {
+        armWake();
+        return;
+      }
       for (let index = wakeTimes.length - 1; index >= 0; index--)
         if (wakeTimes[index]! <= now) wakeTimes.splice(index, 1);
       dispatchZen({ type: "tick" });
@@ -289,6 +293,7 @@ export function ZenEffects() {
             requestId: step.requestId,
             decision: step.decision,
             ...(step.feedback === null ? {} : { feedback: step.feedback }),
+            resendAfterSocketLoss: false,
           },
         });
       case "message":
