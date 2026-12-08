@@ -1,5 +1,6 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
+import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import {
   applyShellStreamEvent,
   createEnvironmentSnapshotAtom,
@@ -322,6 +323,11 @@ function modelReconciliationHarness(
   flush();
   return {
     flush,
+    /** What sending a turn or a selection with `selection` notes for this thread. */
+    sendOwn(selection: ModelSelection) {
+      rememberOwnThreadModelSelection(registry, { environmentId, threadId }, selection);
+      flush();
+    },
     setStatus(status: EnvironmentShellStatus) {
       registry.set(shellStateAtom, { ...registry.get(shellStateAtom), status });
       flush();
@@ -535,6 +541,50 @@ describe("mobile composer drafts", () => {
     expect(draft.modelSelection).toBeUndefined();
     expect(draft.text).toBe("continue");
     expect(draft.runtimeMode).toBe("full-access");
+  });
+
+  it("releases a pick restored without a basis once the thread runs another model", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const key = `${environmentId}:${threadId}`;
+    const restored = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+    };
+    const decoded = decodePersistedComposerState({
+      schemaVersion: 1,
+      drafts: { [key]: { text: "continue", attachments: [], modelSelection: restored } },
+    });
+    appAtomRegistry.set(composerDraftsAtom, decoded.drafts);
+    expect(getComposerDraftSnapshot(key).modelSelection).toEqual(restored);
+
+    modelReconciliationHarness(environmentId, threadId);
+    expect(getComposerDraftSnapshot(key).modelSelection).toBeUndefined();
+    expect(getComposerDraftSnapshot(key).text).toBe("continue");
+  });
+
+  it("keeps a newer pick when the thread reaches a model this client sent", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const key = `${environmentId}:${threadId}`;
+    const h = modelReconciliationHarness(environmentId, threadId);
+    const sent = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+    updateComposerDraftSettings(key, { modelSelection: sent });
+    h.flush();
+    h.sendOwn(sent);
+    const newer = {
+      instanceId: ProviderInstanceId.make("seat-second"),
+      model: "claude-sonnet-5-5",
+    };
+    updateComposerDraftSettings(key, { modelSelection: newer });
+    h.flush();
+
+    h.update({ modelSelection: sent });
+    expect(getComposerDraftSnapshot(key).modelSelection).toEqual(newer);
+    h.update({
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
+    });
+    expect(getComposerDraftSnapshot(key).modelSelection).toBeUndefined();
   });
 
   it("keeps a pick made after the server changed the thread's model", () => {
