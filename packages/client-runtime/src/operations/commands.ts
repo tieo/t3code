@@ -418,6 +418,13 @@ const dispatchConfirmed = Effect.fn("EnvironmentCommands.dispatchConfirmed")(fun
   maxResends?: number,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+  const host = supervisor.target.label;
+  const unconfirmed =
+    command.type !== "runtime-request.respond"
+      ? msg`${{ host }} did not confirm the message within 60 seconds.`
+      : command.decision !== undefined
+        ? msg`${{ host }} did not confirm the decision within 60 seconds.`
+        : msg`${{ host }} did not confirm the answer within 60 seconds.`;
   const attempt = dispatch(command).pipe(
     Effect.timeoutOrElse({
       duration: MESSAGE_DISPATCH_TIMEOUT,
@@ -425,9 +432,7 @@ const dispatchConfirmed = Effect.fn("EnvironmentCommands.dispatchConfirmed")(fun
         Effect.fail(
           new EnvironmentRpcUnavailableError({
             environmentId: supervisor.target.environmentId,
-            ...translatableMessage(
-              msg`${{ host: supervisor.target.label }} did not confirm the message within 60 seconds.`,
-            ),
+            ...translatableMessage(unconfirmed),
           }),
         ),
     }),

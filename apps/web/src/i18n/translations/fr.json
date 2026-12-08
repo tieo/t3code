@@ -23184,6 +23184,8 @@
   "de5dd95927ea9cdb": "Renvoyer",
   "17d816f9f12bebda": "Cet appareil n'a pas pu enregistrer ce qui attend d'être envoyé",
   "309df65050a67025": "Il reste dans cette fenêtre et part d'ici. Garde la fenêtre ouverte.",
+  "2c05ecfa22bfcc81": [["host"], " n’a pas confirmé la décision dans les 60 secondes."],
+  "411b20b3ebef8867": [["host"], " n’a pas confirmé la réponse dans les 60 secondes."],
   "60b223a4ed49fb07": "La clé de cette machine a changé. Actualisez et comparez à nouveau le code.",
   "93cd1976850fed52": ["Le relais a refusé la demande de la machine (", ["reason"], ")."],
   "2bd26446508bc312": "Cette demande de machine n'existe plus.",

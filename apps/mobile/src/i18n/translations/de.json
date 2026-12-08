@@ -14008,5 +14008,10 @@
   "8bb424e9f3a01fd4": "Zen",
   "a804c7a7b6a0ddd5": "Nur Endantworten",
   "20c621ed2ec3ba9a": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Nur Endantworten“ blendet auch die Nachrichten des Agenten vor seiner letzten Antwort aus. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "e438445fb55e1387": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Nur Endantworten“ blendet auch die Nachrichten des Agenten vor seiner letzten Antwort aus. Genehmigungen, Fragen und Fehler werden immer angezeigt."
+  "e438445fb55e1387": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Nur Endantworten“ blendet auch die Nachrichten des Agenten vor seiner letzten Antwort aus. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
+  "2c05ecfa22bfcc81": [
+    ["host"],
+    " hat die Entscheidung nicht innerhalb von 60 Sekunden bestätigt."
+  ],
+  "411b20b3ebef8867": [["host"], " hat die Antwort nicht innerhalb von 60 Sekunden bestätigt."]
 }

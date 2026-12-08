@@ -14015,5 +14015,7 @@
   "8bb424e9f3a01fd4": "Zen",
   "a804c7a7b6a0ddd5": "Réponses finales uniquement",
   "20c621ed2ec3ba9a": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours.",
-  "e438445fb55e1387": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours."
+  "e438445fb55e1387": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours.",
+  "2c05ecfa22bfcc81": [["host"], " n’a pas confirmé la décision dans les 60 secondes."],
+  "411b20b3ebef8867": [["host"], " n’a pas confirmé la réponse dans les 60 secondes."]
 }
