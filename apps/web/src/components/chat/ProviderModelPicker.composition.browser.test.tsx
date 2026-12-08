@@ -91,3 +91,63 @@ it("keeps composition keys out of model selection and dismissal", async () => {
   await userEvent.keyboard("{Escape}");
   await expect.element(search).not.toBeInTheDocument();
 });
+
+it("marks a seat whose usage readings are full and still lets it be picked", async () => {
+  const fullSeat = ProviderInstanceId.make("claudeAgent");
+  const picked: Array<string> = [];
+  const provider = (instance: ProviderInstanceId, usedPercent: number) => ({
+    instanceId: instance,
+    driver: ProviderDriverKind.make("claudeAgent"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready" as const,
+    auth: { status: "authenticated" as const },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    usageLimits: {
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      windows: [
+        { id: "seven_day", kind: "weekly" as const, label: "Weekly", usedPercent: 99 },
+        {
+          id: "seven_day_opus",
+          kind: "weekly" as const,
+          label: "Weekly Opus",
+          usedPercent,
+          modelIds: ["claude-opus-5-5"],
+        },
+      ],
+    },
+  });
+  await using _screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={fullSeat}
+      model="claude-sonnet-5-5"
+      lockedProvider={null}
+      instanceEntries={deriveProviderInstanceEntries([provider(fullSeat, 100)])}
+      modelOptionsByInstance={
+        new Map([
+          [
+            fullSeat,
+            [
+              { slug: "claude-opus-5-5", name: "Claude Opus 5.5" },
+              { slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+            ],
+          ],
+        ])
+      }
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={(instance, model) => picked.push(`${instance}/${model}`)}
+    />,
+  );
+  await page.getByRole("button", { name: "Choose model" }).click();
+  const opus = page.getByRole("option", { name: /Claude Opus 5\.5/ });
+  const sonnet = page.getByRole("option", { name: /Claude Sonnet 5\.5/ });
+  await expect.element(opus.getByText("Limited")).toBeVisible();
+  await expect.element(sonnet.getByText("Limited")).not.toBeInTheDocument();
+  await opus.click();
+  expect(picked).toEqual(["claudeAgent/claude-opus-5-5"]);
+});
