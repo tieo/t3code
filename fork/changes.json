@@ -102,6 +102,20 @@
         "tool call guard"
       ],
       "upstream": []
+    },
+    {
+      "id": "refuse-deleted-thread-message",
+      "summary": "A message to a deleted thread is refused like a visit instead of starting or queueing a turn on the hidden thread",
+      "terms": [
+        "message.dispatch deleted thread",
+        "deleted thread message",
+        "send to deleted thread",
+        "turn on deleted thread"
+      ],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/issues/41220",
+        "https://github.com/pingdotgg/t3code/pull/41240"
+      ]
     }
   ]
 }
