@@ -24973,7 +24973,6 @@
   "7f30824ff8c8cd55": "Notatki przypięte na stronach",
   "1a17a3b7ceee4110": ["Notatka ", ["number"]],
   "71db5885825c7c72": ["Usuń pinezkę ", ["number"]],
-  "d6235c65f75e6536": "Wątek nie jest jeszcze wczytany.",
   "de5dd95927ea9cdb": "Wyślij ponownie",
   "17d816f9f12bebda": "To urządzenie nie mogło zapisać tego, co czeka na wysłanie",
   "309df65050a67025": "Zostaje w tym oknie i stąd zostanie wysłane. Nie zamykaj okna.",
@@ -24984,5 +24983,7 @@
   "20ca790e0c14ee4d": "Już nie czeka",
   "9696ea5ac782776a": "Nie udało się zmienić tego, co czeka na wysłanie",
   "29a12371719f5c37": "To urządzenie nie może teraz zapisać zmian. Spróbuj ponownie za chwilę.",
-  "c8cb96b82fb1d2f3": "Inne okno wysłało najpierw własną odpowiedź."
+  "c8cb96b82fb1d2f3": "Inne okno wysłało najpierw własną odpowiedź.",
+  "1b1de9d83664643c": "Przypięte notatki nie zostały wysłane",
+  "e09b5c2a7aed376f": "Ich prośba się zakończyła. Są w polu wiadomości wątku."
 }

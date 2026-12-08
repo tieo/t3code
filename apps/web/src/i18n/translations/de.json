@@ -23409,7 +23409,6 @@
   "7f30824ff8c8cd55": "Auf den Seiten angeheftete Notizen",
   "1a17a3b7ceee4110": ["Notiz ", ["number"]],
   "71db5885825c7c72": ["Pin ", ["number"], " entfernen"],
-  "d6235c65f75e6536": "Der Thread ist noch nicht geladen.",
   "de5dd95927ea9cdb": "Erneut senden",
   "17d816f9f12bebda": "Dieses Gerät konnte nicht speichern, was noch gesendet werden soll",
   "309df65050a67025": "Es bleibt in diesem Fenster und wird von hier gesendet. Lass das Fenster offen.",
@@ -23423,5 +23422,7 @@
   "20ca790e0c14ee4d": "Wartet nicht mehr",
   "9696ea5ac782776a": "Was noch gesendet werden soll, ließ sich nicht ändern",
   "29a12371719f5c37": "Dieses Gerät kann gerade keine Änderungen speichern. Versuch es gleich noch einmal.",
-  "c8cb96b82fb1d2f3": "Ein anderes Fenster hat zuerst seine eigene Antwort gesendet."
+  "c8cb96b82fb1d2f3": "Ein anderes Fenster hat zuerst seine eigene Antwort gesendet.",
+  "1b1de9d83664643c": "Die angehefteten Notizen wurden nicht gesendet",
+  "e09b5c2a7aed376f": "Ihre Anfrage ist beendet. Sie stehen im Nachrichtenfeld des Threads."
 }

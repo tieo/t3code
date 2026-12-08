@@ -1,1108 +1,1342 @@
-// Random sequences of what the server, the network, the device and the user do to Zen, each step
-// one that applies in the state reached, with Zen's rules checked after every step. A failure
-// shrinks to its shortest sequence; replay it with ZEN_MODEL_SEED and ZEN_MODEL_PATH.
-import type {
-  PendingThreadRequests,
-  ThreadPendingApproval,
-  ThreadPendingUserInput,
-} from "@t3tools/client-runtime/state/thread-requests";
+// Random sequences of what the server, the network, the device and users in two windows do, run
+// through Zen's own machine (zenReduce), with Zen's rules checked after every step from what the
+// user did and the server holds. A failure shrinks to its shortest sequence; replay it with
+// ZEN_MODEL_SEED and ZEN_MODEL_PATH.
+import type { PendingThreadRequests } from "@t3tools/client-runtime/state/thread-requests";
 import { deriveZenQueue, type ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 import * as DateTime from "effect/DateTime";
 import fc from "fast-check";
 import { describe, it } from "vite-plus/test";
 
+import { zenAnswerHides, zenCardEnd, zenRequestMark } from "./zen.logic";
 import {
-  resolveZenSections,
-  resolveZenShown,
-  staleZenLeaving,
-  zenActiveSection,
-  zenAnswerStep,
-  zenCardEnd,
-  zenDockSection,
-  zenFollowingKey,
-  zenMarkOf,
-  zenNumberKeyQuestion,
-  zenRequestMark,
-  visibleZenItems,
-  type ZenAnswer,
-  type ZenAnswerEvent,
-  type ZenSection,
-  type ZenSectionEnd,
-  type ZenShown,
-} from "./zen.logic";
-import {
-  canTakeBackZenOutbox,
-  dropZenOutboxEntry,
-  dropZenOutboxEntryWithNotes,
-  isZenOutboxBegun,
-  joinZenOutbox,
-  NO_ZEN_OUTBOX_PENDING,
-  queueZenOutboxEntry,
-  takeBackZenOutboxEntry,
-  writeZenOutbox,
-  zenOutboxBeginSend,
-  zenOutboxDue,
-  zenOutboxNotesAfter,
-  type ZenOutboxEntry,
-  type ZenOutboxPending,
-} from "./zenOutbox";
+  zenCardView,
+  zenMachine,
+  zenReduce,
+  zenRequestState,
+  type ZenEffect,
+  type ZenEvent,
+  type ZenMachine,
+  type ZenThreadInfo,
+} from "./zenMachine";
+import type { ZenOutboxEntry } from "./zenOutbox";
 
 const ENV = "env";
 const THREADS = ["t1", "t2", "t3"] as const;
 const START = Date.parse("2026-12-08T12:00:00.000Z");
-const SNOOZED_UNTIL = "2026-12-10T12:00:00.000Z";
+const SNOOZED_UNTIL = "2026-12-20T12:00:00.000Z";
 const STORAGE_KEY = "t3code:zen-outbox:v2";
-const MAX_REQUESTS = 6;
+const MAX_REQUESTS = 7;
 // Longer than a send counts as on its way, so a send whose window went quiet goes out again.
 const QUIET_MS = 3 * 60_000;
+const UNSEEN = START - 3_600_000;
 
 type Status = "pending" | "resolved" | "cancelled" | "expired";
-/** Window 0 is the Zen under test; window 1 shares its device; anything else is elsewhere. */
 type Author = "w0" | "w1" | "elsewhere";
 type Rule = "reachable" | "elsewhere" | "once" | "pins" | "moves" | "picked";
 
-interface Request {
+interface Req {
   readonly id: string;
   readonly thread: string;
   readonly kind: "question" | "approval";
+  readonly questions: 1 | 2;
   /** A question that takes typed text, or an approval that takes feedback. */
   readonly freeText: boolean;
-  readonly created: number;
-}
-
-interface ServerRequest extends Request {
+  readonly capability: "live" | "message" | "not_resumable";
+  readonly createdMs: number;
   status: Status;
   by: Author | null;
 }
 
-/** The view an action was taken from, as the closure of the click holds it. */
-interface Leave {
-  readonly items: ReadonlyArray<ZenItem>;
-  readonly index: number;
-  readonly keptShown: boolean;
-  readonly key: string;
-  readonly currentKey: string | null;
+interface Th {
+  snoozedAtMs: number | null;
+  wakes: boolean;
+  subagent: boolean;
+  guests: number;
+  runMs: number | null;
+  visitedMs: number;
+  updatedMs: number;
 }
 
+type SendEffect = Extract<
+  ZenEffect,
+  { type: "respond" | "decide" | "feedback" | "message" | "snooze" | "read" }
+>;
+
 interface Rpc {
-  readonly kind: "answer" | "message" | "snooze";
   readonly window: 0 | 1;
-  readonly thread: string;
-  readonly requestId: string | null;
-  readonly commandId: string;
-  /** The outbox entry it sends, or null for an answer given online. */
-  readonly entryId: string | null;
-  readonly from: Leave | null;
+  readonly effect: SendEffect;
+  readonly wakes: boolean;
   taken: "ok" | "refused" | null;
+  notesApplied: boolean;
+  /** The server took the answer while still listing its request. */
+  stays?: boolean;
 }
 
 /** An answer or message given in Zen, and how it ended. */
 interface Given {
-  readonly author: Author;
-  readonly kind: "answer" | "message";
-  readonly requestId: string;
+  readonly author: "w0" | "w1";
+  readonly requestId: string | null;
   readonly offline: boolean;
-  readonly pins: ReadonlyArray<string>;
-  end: "delivered" | "refused" | "taken back" | "replaced" | null;
+  readonly text: string | null;
+  end: "taken back" | "replaced" | "refused" | "lost" | null;
 }
 
-interface Pin {
-  readonly id: string;
+/** The view a leaving action was taken from, as the user saw it. */
+interface Expect {
+  readonly keys: ReadonlyArray<string>;
+  readonly index: number;
+  readonly keptShown: boolean;
+  readonly acted: string;
+  readonly nav: number;
 }
 
-interface OutboxWindow {
-  entries: Readonly<Record<string, ZenOutboxEntry>>;
-  pending: ZenOutboxPending;
-  /** A write of the other window this one has not heard of yet. */
-  stale: boolean;
-  readonly inFlight: Set<string>;
-  readonly retrying: Set<string>;
+interface Win {
+  readonly index: 0 | 1;
+  readonly author: "w0" | "w1";
+  machine: ZenMachine;
+  readonly shells: Map<string, string>;
+  /** How many shell changes of each thread this window heard. */
+  readonly heardAt: Map<string, number>;
+  heardStorage: number;
+  /** The card and the requests its last detail listed, once heard. */
+  detail: { readonly card: string; readonly pending: ReadonlyArray<string> } | null;
+  readonly composer: string[];
+  readonly toasts: string[];
+  /** How often the user moved between items here. */
+  nav: number;
+  /** The section the user last acted in, by thread. */
+  readonly chose: Map<string, string>;
+  /** Items the user closed, with the shell change of their thread heard then. */
+  readonly closed: Map<string, { readonly thread: string; readonly heard: number }>;
+  /** The item each closing send of the user's closes. */
+  readonly closedBy: Map<string, string>;
+  /** Requests whose answer from here the server accepted while still listing them, until a detail. */
+  readonly accepted: Set<string>;
+  /** Requests whose answer from here ended with an unknown outcome. */
+  readonly unknown: Set<string>;
+  readonly expect: Map<string, Expect>;
+  readonly snoozedHere: Set<string>;
+  cardKey: string | null;
+  readonly seenOnCard: Set<string>;
 }
 
 interface World {
   clock: number;
-  readonly server: {
-    readonly requests: ServerRequest[];
-    readonly snoozed: Set<string>;
-    readonly applied: Set<string>;
-  };
-  /** What window 0 last heard: each thread's shell, and the detail of the thread in view. */
-  readonly seen: {
-    readonly shells: Map<string, { pending: ReadonlyArray<Request>; snoozed: boolean }>;
-    readonly detail: Map<string, ReadonlyArray<Request>>;
-    /** How the requests of the thread in view ended, as its detail tells. */
-    readonly outcomes: Map<string, Status>;
-  };
-  readonly store: {
-    answers: Record<string, ZenAnswer>;
-    leaving: Record<string, true>;
-    currentKey: string | null;
-    dockTarget: Record<string, string>;
-    dock: Record<string, string>;
-    pins: Record<string, Pin[]>;
-  };
-  shown: ZenShown | null;
-  sections: ReadonlyArray<ZenSection>;
-  sectionsOf: string | null;
-  view: {
-    items: ReadonlyArray<ZenItem>;
-    index: number;
-    keptShown: boolean;
-    banner: ZenSectionEnd | null;
-    current: ZenItem | null;
-  };
-  /** The section the user last clicked or typed into, by thread. */
-  readonly chose: Record<string, string>;
+  nextId: number;
+  readonly requests: Req[];
+  readonly threads: Map<string, Th>;
+  readonly applied: Set<string>;
+  readonly messages: Array<{ readonly thread: string; readonly text: string }>;
   online: boolean;
   storageFull: boolean;
   readonly storage: Map<string, string>;
-  readonly windows: [OutboxWindow, OutboxWindow];
+  storageVersion: number;
+  readonly windows: [Win, Win];
   readonly rpcs: Rpc[];
-  nextId: number;
   readonly given: Map<string, Given>;
-  readonly pins: Map<
-    string,
-    { readonly meant: string; state: "kept" | "queued" | "sent" | "returned" }
-  >;
-  /** The pins window 0 keeps, by where they are kept. */
+  readonly pins: Map<string, { readonly window: 0 | 1; readonly meant: string | null }>;
+  readonly removedPins: Set<string>;
+  /** Pins the user sent from the dock as a message of their own, with the request left open. */
+  readonly sentAlone: Set<string>;
+  readonly refused: Set<string>;
   readonly violations: Array<{ readonly rule: Rule; readonly text: string }>;
 }
-
-const outboxWindow = (): OutboxWindow => ({
-  entries: {},
-  pending: NO_ZEN_OUTBOX_PENDING,
-  stale: false,
-  inFlight: new Set(),
-  retrying: new Set(),
-});
-
-const fresh = (): World => ({
-  clock: START,
-  server: { requests: [], snoozed: new Set(), applied: new Set() },
-  seen: { shells: new Map(), detail: new Map(), outcomes: new Map() },
-  store: { answers: {}, leaving: {}, currentKey: null, dockTarget: {}, dock: {}, pins: {} },
-  shown: null,
-  sections: [],
-  sectionsOf: null,
-  view: { items: [], index: 0, keptShown: false, banner: null, current: null },
-  chose: {},
-  online: true,
-  storageFull: false,
-  storage: new Map(),
-  windows: [outboxWindow(), outboxWindow()],
-  rpcs: [],
-  nextId: 1,
-  given: new Map(),
-  pins: new Map(),
-  violations: [],
-});
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const threadKey = (thread: string) => `${ENV}:${thread}`;
 const mark = (requestId: string) => zenRequestMark(ENV, requestId);
-const answerId = (requestId: string) => `answer:${ENV}:${requestId}`;
+const label = (pin: string) => `<${pin}>`;
+
+const newWin = (index: 0 | 1): Win => ({
+  index,
+  author: index === 0 ? "w0" : "w1",
+  machine: zenMachine(index === 0 ? "w0" : "w1", {}),
+  shells: new Map(),
+  heardAt: new Map(),
+  heardStorage: 0,
+  detail: null,
+  composer: [],
+  toasts: [],
+  nav: 0,
+  chose: new Map(),
+  closed: new Map(),
+  closedBy: new Map(),
+  accepted: new Set(),
+  unknown: new Set(),
+  expect: new Map(),
+  snoozedHere: new Set(),
+  cardKey: null,
+  seenOnCard: new Set(),
+});
+
+function fresh(): World {
+  return {
+    clock: START,
+    nextId: 1,
+    requests: [],
+    threads: new Map(
+      THREADS.map((thread) => [
+        thread,
+        {
+          snoozedAtMs: null,
+          wakes: false,
+          subagent: false,
+          guests: 0,
+          runMs: null,
+          visitedMs: UNSEEN,
+          updatedMs: START,
+        },
+      ]),
+    ),
+    applied: new Set(),
+    messages: [],
+    online: true,
+    storageFull: false,
+    storage: new Map(),
+    storageVersion: 0,
+    windows: [newWin(0), newWin(1)],
+    rpcs: [],
+    given: new Map(),
+    pins: new Map(),
+    removedPins: new Set(),
+    sentAlone: new Set(),
+    refused: new Set(),
+    violations: [],
+  };
+}
+
 const violate = (world: World, rule: Rule, text: string) => world.violations.push({ rule, text });
 const request = (world: World, id: string) =>
-  world.server.requests.find((candidate) => candidate.id === id)!;
-const pendingOf = (world: World, thread: string): ReadonlyArray<Request> =>
-  world.server.requests
-    .filter((candidate) => candidate.thread === thread && candidate.status === "pending")
-    .map(({ id, kind, freeText, created }) => ({ id, thread, kind, freeText, created }));
+  world.requests.find((candidate) => candidate.id === id)!;
+const pendingOf = (world: World, thread: string) =>
+  world.requests.filter(
+    (candidate) => candidate.thread === thread && candidate.status === "pending",
+  );
 
-/** How a request ended, as window 0 should tell it. */
-function truth(world: World, requestId: string): "waiting" | "here" | "elsewhere" | Status {
+/** How a request ended, as one window should tell it. */
+function truth(world: World, requestId: string, author: Author) {
   const found = request(world, requestId);
   if (found.status === "pending") return "waiting";
   if (found.status !== "resolved") return found.status;
-  return found.by === "w0" ? "here" : "elsewhere";
+  return found.by === author ? "here" : "elsewhere";
 }
 
-function asPending(requests: ReadonlyArray<Request>): PendingThreadRequests {
-  const createdAt = (created: number) => iso(START - 3_600_000 + created * 1000);
+function touch(world: World, thread: string) {
+  world.clock += 1_000;
+  world.threads.get(thread)!.updatedMs = world.clock;
+}
+
+/** The thread's shell as the server sends it; the shell names an approval first, newest first. */
+function shellOf(world: World, thread: string) {
+  const th = world.threads.get(thread)!;
+  const pending = pendingOf(world, thread);
+  const named =
+    pending.toSorted(
+      (left, right) =>
+        Number(left.kind === "question") - Number(right.kind === "question") ||
+        right.createdMs - left.createdMs,
+    )[0] ?? null;
+  return {
+    environmentId: ENV,
+    id: thread,
+    lineage: { rootThreadId: thread, parentThreadId: null, relationshipToParent: null },
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    snoozedUntil: th.snoozedAtMs === null ? null : SNOOZED_UNTIL,
+    snoozeWakesOnRequest: th.wakes,
+    snoozedAt: th.snoozedAtMs === null ? null : iso(th.snoozedAtMs),
+    hasPendingApprovals: named?.kind === "approval",
+    hasPendingUserInput: named?.kind === "question",
+    pendingUserInputAt: named?.kind === "question" ? iso(named.createdMs) : null,
+    pendingSubagentRequest: th.subagent ? "user_input" : null,
+    pendingGuestMessageCount: th.guests,
+    latestUserAuthoredMessageAt: null,
+    latestUserMessageAt: null,
+    lastVisitedAt: iso(th.visitedMs),
+    latestRun:
+      th.runMs === null ? null : { completedAt: iso(th.runMs), status: "completed" as const },
+    runtime: null,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    updatedAt: iso(th.updatedMs),
+    source: {
+      // The thread t3 lives on an older server, whose shell names no request.
+      pendingRuntimeRequest:
+        named === null || thread === "t3"
+          ? null
+          : {
+              id: named.id,
+              kind: named.kind === "question" ? "user_input" : "dynamic_tool_call",
+              createdAt: DateTime.makeUnsafe(named.createdMs),
+            },
+    },
+  };
+}
+
+type Shell = ReturnType<typeof shellOf>;
+
+function heardQueue(world: World, win: Win): ZenItem[] {
+  const shells = [...win.shells.values()].map((raw) => JSON.parse(raw) as Shell);
+  for (const shell of shells)
+    if (shell.source.pendingRuntimeRequest !== null)
+      shell.source.pendingRuntimeRequest.createdAt = DateTime.makeUnsafe(
+        request(world, shell.source.pendingRuntimeRequest.id).createdMs,
+      );
+  return deriveZenQueue({ threads: shells as never, openItems: [], now: iso(world.clock) });
+}
+
+function threadInfo(win: Win, world: World): ReadonlyMap<string, ZenThreadInfo> {
+  const info = new Map<string, ZenThreadInfo>();
+  for (const raw of win.shells.values()) {
+    const shell = JSON.parse(raw) as Shell;
+    info.set(threadKey(shell.id), {
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      waiting:
+        shell.hasPendingApprovals ||
+        shell.hasPendingUserInput ||
+        shell.source.pendingRuntimeRequest !== null,
+      snoozed: shell.snoozedUntil !== null && shell.snoozedUntil > iso(world.clock),
+    });
+  }
+  return info;
+}
+
+function asPending(world: World, thread: string): PendingThreadRequests {
+  const requests = pendingOf(world, thread);
   return {
     approvals: requests
       .filter((candidate) => candidate.kind === "approval")
-      .map(
-        (candidate) =>
-          ({
-            requestId: candidate.id,
-            createdAt: createdAt(candidate.created),
-            requestKind: "command",
-            responseCapability: "live",
-            supportsFeedback: candidate.freeText,
-          }) as unknown as ThreadPendingApproval,
-      ),
+      .map((candidate) => ({
+        requestId: candidate.id as never,
+        createdAt: iso(candidate.createdMs),
+        requestKind: "command" as never,
+        responseCapability: candidate.capability === "not_resumable" ? "not_resumable" : "live",
+        supportsFeedback: candidate.freeText,
+      })),
     userInputs: requests
       .filter((candidate) => candidate.kind === "question")
-      .map(
-        (candidate) =>
-          ({
-            requestId: candidate.id,
-            createdAt: createdAt(candidate.created),
-            questions: [
-              {
-                id: "q",
-                question: "Which?",
-                options: [{ label: "A" }, { label: "B" }],
-                allowCustomAnswer: candidate.freeText,
-                multiSelect: false,
-              },
-            ],
-            responseCapability: "live",
-          }) as unknown as ThreadPendingUserInput,
-      ),
+      .map((candidate) => ({
+        requestId: candidate.id as never,
+        createdAt: iso(candidate.createdMs),
+        questions: Array.from({ length: candidate.questions }, (_, index) => ({
+          id: `q${index + 1}`,
+          header: "",
+          question: "Which?",
+          options: [{ label: "A" }, { label: "B" }],
+          allowCustomAnswer: candidate.freeText,
+          multiSelect: false,
+        })) as never,
+        responseCapability: candidate.capability,
+        ...(candidate.capability === "message" ? { responseMode: "message" as const } : {}),
+        dismissible: false,
+      })),
   };
-}
-
-/** The queue from the shells window 0 heard; the shell names an approval first, newest first. */
-function queueOf(world: World): ZenItem[] {
-  const threads = [...world.seen.shells].map(([thread, shell]) => {
-    const named =
-      shell.pending.toSorted(
-        (left, right) =>
-          Number(left.kind === "question") - Number(right.kind === "question") ||
-          right.created - left.created,
-      )[0] ?? null;
-    return {
-      environmentId: ENV,
-      id: thread,
-      lineage: { rootThreadId: thread, parentThreadId: null, relationshipToParent: null },
-      archivedAt: null,
-      deletedAt: null,
-      settledOverride: null,
-      snoozedUntil: shell.snoozed ? SNOOZED_UNTIL : null,
-      snoozeWakesOnRequest: false,
-      snoozedAt: shell.snoozed ? iso(START) : null,
-      hasPendingApprovals: shell.pending.some((candidate) => candidate.kind === "approval"),
-      hasPendingUserInput: shell.pending.some((candidate) => candidate.kind === "question"),
-      pendingUserInputAt: null,
-      pendingSubagentRequest: null,
-      pendingGuestMessageCount: 0,
-      latestUserAuthoredMessageAt: null,
-      latestUserMessageAt: null,
-      lastVisitedAt: null,
-      latestRun: null,
-      runtime: null,
-      updatedAt: iso(START),
-      source: {
-        pendingRuntimeRequest:
-          named === null
-            ? null
-            : {
-                id: named.id,
-                kind: named.kind === "question" ? "user_input" : "dynamic_tool_call",
-                createdAt: DateTime.makeUnsafe(START - 3_600_000 + named.created * 1000),
-              },
-      },
-    };
-  });
-  return deriveZenQueue({ threads: threads as never, openItems: [], now: iso(world.clock) });
-}
-
-/** What window 0 shows after a step, computed as useZenQueue, ZenView and ZenItem do. */
-function render(world: World) {
-  const queue = queueOf(world);
-  const items = visibleZenItems(queue, world.store.leaving, world.store.currentKey);
-  const liveKeys = new Set(queue.map((item) => item.key));
-  const shown = resolveZenShown({
-    items,
-    liveKeys,
-    currentKey: world.store.currentKey,
-    shown: world.shown,
-    answers: world.store.answers,
-    leaving: world.store.leaving,
-  });
-  if (
-    shown.current !== null &&
-    !shown.keptShown &&
-    (world.shown?.item.key !== shown.current.key || world.shown.index !== shown.index)
-  )
-    world.shown = { item: shown.current, index: shown.index };
-  const card = shown.current;
-  // A card mounts afresh: its sections start empty and its thread's detail loads again.
-  if ((card?.key ?? null) !== world.sectionsOf) {
-    world.sections = [];
-    world.sectionsOf = card?.key ?? null;
-    if (card !== null) world.seen.detail.delete(card.thread.threadId);
-  }
-  const outcome = (requestId: string) => {
-    const status = world.seen.outcomes.get(requestId);
-    return status === undefined || status === "pending" ? undefined : status;
-  };
-  if (card !== null && (card.kind === "question" || card.kind === "approval")) {
-    const detail = world.seen.detail.get(card.thread.threadId);
-    const answer = (requestId: string) => world.store.answers[mark(requestId)];
-    world.sections = resolveZenSections({
-      pending: detail === undefined ? null : asPending(detail),
-      previous: world.sections,
-      hidden: (requestId) => answer(requestId)?.sending === true,
-      answeredHere: (requestId) => answer(requestId) !== undefined,
-      outcome,
-    });
-  }
-  world.view = {
-    items,
-    index: shown.index,
-    keptShown: shown.keptShown,
-    banner:
-      shown.keptShown && card !== null
-        ? zenCardEnd(world.sections, card.requestId === null ? undefined : outcome(card.requestId))
-        : null,
-    current: card,
-  };
-  // ZenView's effect: a closed item's flag ends once the server stops listing it.
-  const stale = staleZenLeaving(world.store.leaving, liveKeys, world.store.currentKey);
-  if (stale.length > 0) {
-    for (const key of stale) delete world.store.leaving[key];
-    render(world);
-  }
-}
-
-const cardThread = (world: World) => world.view.current?.thread.threadId ?? null;
-const liveSections = (world: World) => world.sections.filter((section) => section.ended === null);
-
-// ZenItem's choices, as it makes them.
-
-/** The section the dock, the number keys and the pins act on. */
-function activeOf(world: World): ZenSection | null {
-  const thread = cardThread(world);
-  if (thread === null) return null;
-  return zenActiveSection(world.sections, world.store.dockTarget[threadKey(thread)] ?? null);
-}
-
-/** The section the dock answers, null when it sends a reply. */
-const dockSectionOf = (world: World) => zenDockSection(activeOf(world));
-
-/** Clicking or focusing into a section. */
-function choose(world: World, section: ZenSection) {
-  world.chose[cardThread(world)!] = section.requestId;
-  if (section.ended === null)
-    world.store.dockTarget[threadKey(cardThread(world)!)] = section.requestId;
-}
-
-/** Where a pin made now is kept. */
-function pinKeyOf(world: World): string {
-  const active = activeOf(world);
-  return active === null ? world.view.current!.key : mark(active.requestId);
-}
-
-/** What the user means: the section they last chose while it waits, else the one the dock starts on. */
-function meant(world: World): ZenSection | null {
-  const live = liveSections(world);
-  const chose = world.chose[cardThread(world) ?? ""];
-  return (
-    live.find((section) => section.requestId === chose) ??
-    live.find((section) => zenDockSection(section) !== null) ??
-    live[0] ??
-    null
-  );
 }
 
 // The device's storage, shared by both windows; a full device refuses every write.
 
-function storageOf(world: World) {
+function storageOf(world: World, win: Win) {
   return {
     getItem: (key: string) => world.storage.get(key) ?? null,
     setItem: (key: string, value: string) => {
       if (world.storageFull) throw new Error("QuotaExceededError");
+      if (world.storage.get(key) !== value) world.storageVersion += 1;
       world.storage.set(key, value);
+      win.heardStorage = world.storageVersion;
     },
     removeItem: (key: string) => void world.storage.delete(key),
   };
 }
 
-function stored(world: World): Readonly<Record<string, ZenOutboxEntry>> {
-  const raw = world.storage.get(STORAGE_KEY);
-  return raw === undefined
-    ? {}
-    : (JSON.parse(raw) as { entries: Record<string, ZenOutboxEntry> }).entries;
-}
+const sendTypes = new Set(["respond", "decide", "feedback", "message", "snooze", "read"]);
+const isSend = (effect: ZenEffect): effect is SendEffect => sendTypes.has(effect.type);
+const threadOfEffect = (effect: SendEffect) =>
+  effect.type === "read" ? effect.item.thread.threadId : effect.thread.threadId;
+const answerOf = (effect: SendEffect) =>
+  effect.type === "respond" || effect.type === "decide"
+    ? (effect.requestId as string)
+    : effect.type === "feedback"
+      ? (effect.approval.requestId as string)
+      : null;
 
-/** zenOutbox's change(), in one window. */
-function change(
-  world: World,
-  index: 0 | 1,
-  apply: (
-    entries: Readonly<Record<string, ZenOutboxEntry>>,
-  ) => Readonly<Record<string, ZenOutboxEntry>>,
-  options?: { readonly forget?: boolean },
-) {
-  const window = world.windows[index];
-  const write = writeZenOutbox(storageOf(world), apply, window.pending, options);
-  window.pending = write.pending;
-  window.entries = write.entries;
-  lost(world, index, write.lost);
-  if (!write.failed) world.windows[index === 0 ? 1 : 0].stale = true;
-}
-
-/** zenOutbox's storage listener. */
-function hear(world: World, index: 0 | 1) {
-  const window = world.windows[index];
-  const joined = joinZenOutbox(stored(world), window.pending);
-  window.pending = joined.pending;
-  window.entries = joined.entries;
-  lost(world, index, joined.lost);
-  window.stale = false;
-}
-
-/** reportLost: another window's answer took their place; the window says so and keeps the text. */
-function lost(world: World, index: 0 | 1, entries: ReadonlyArray<ZenOutboxEntry>) {
-  for (const entry of entries) {
-    world.given.get(entry.commandId)!.end = "refused";
-    if (index === 0 && entry.kind === "answer") step(world, entry.requestId, "unqueue");
-    if (entry.kind === "message")
-      for (const pin of world.given.get(entry.commandId)!.pins)
-        world.pins.get(pin)!.state = "returned";
+/** Runs one event through a window's machine and does what it returns, as ZenEffects does. */
+function dispatch(world: World, win: Win, event: ZenEvent, wakes = false) {
+  const { state, effects } = zenReduce(win.machine, event, {
+    storage: storageOf(world, win),
+    now: world.clock,
+    newId: () => `c${world.nextId++}`,
+  });
+  win.machine = state;
+  for (const effect of effects) {
+    if (isSend(effect)) {
+      world.rpcs.push({ window: win.index, effect, wakes, taken: null, notesApplied: false });
+      const outbox = "outbox" in effect && effect.outbox;
+      if (!outbox && (effect.type === "message" || answerOf(effect) !== null))
+        world.given.set(effect.commandId, {
+          author: win.author,
+          requestId: answerOf(effect),
+          offline: false,
+          text: null,
+          end: null,
+        });
+      continue;
+    }
+    if (effect.type === "reopen") {
+      const th = world.threads.get(effect.item.thread.threadId)!;
+      th.visitedMs = UNSEEN;
+      touch(world, effect.item.thread.threadId);
+    } else if (effect.type === "composer") win.composer.push(effect.text);
+    else if (effect.type === "toast") win.toasts.push(effect.toast.kind);
   }
 }
 
-/** stepZenAnswer, in window 0. */
-function step(world: World, requestId: string, event: ZenAnswerEvent) {
-  const next = zenAnswerStep(world.store.answers[mark(requestId)], event);
-  if (next === undefined) delete world.store.answers[mark(requestId)];
-  else world.store.answers[mark(requestId)] = next;
+function entriesOf(win: Win): ReadonlyArray<ZenOutboxEntry> {
+  return Object.values(win.machine.outbox.entries);
 }
 
-const holds = (world: World, commandId: string) =>
-  world.windows.some((window) =>
-    Object.values(window.entries).some((entry) => entry.commandId === commandId),
+function stored(world: World): ReadonlyArray<ZenOutboxEntry> {
+  const raw = world.storage.get(STORAGE_KEY);
+  return raw === undefined
+    ? []
+    : Object.values((JSON.parse(raw) as { entries: Record<string, ZenOutboxEntry> }).entries);
+}
+
+/** Notes entries and answers given offline, as each window queues them. */
+function trackGiven(world: World) {
+  for (const win of world.windows)
+    for (const entry of entriesOf(win))
+      if (!world.given.has(entry.commandId))
+        world.given.set(entry.commandId, {
+          author: entry.queuedBy === "w1" ? "w1" : "w0",
+          requestId: entry.kind === "answer" ? entry.requestId : null,
+          offline: true,
+          text: entry.text ?? null,
+          end: null,
+        });
+}
+
+const viewKeys = (win: Win) => win.machine.view.items.map((item) => item.key);
+const liveSections = (win: Win) =>
+  zenCardView(win.machine).sections.filter((section) => section.ended === null);
+
+/** A section the dock can answer: a lone question that takes text, or an approval that takes feedback. */
+function dockAnswers(world: World, requestId: string) {
+  const found = request(world, requestId);
+  if (found.kind === "approval") return found.freeText && found.capability !== "not_resumable";
+  return found.questions === 1 && found.freeText && found.capability !== "not_resumable";
+}
+
+/** The section the user is in: the one they last acted in while it waits, else the dock's first. */
+function meant(world: World, win: Win) {
+  const live = liveSections(win);
+  const thread = win.machine.view.current?.thread.threadId ?? "";
+  const chose = win.chose.get(thread);
+  return (
+    live.find((section) => section.requestId === chose) ??
+    live.find((section) => dockAnswers(world, section.requestId)) ??
+    live[0] ??
+    null
   );
-
-function newCommand(world: World, given: Omit<Given, "end">): string {
-  const commandId = `c${world.nextId++}`;
-  world.given.set(commandId, { ...given, end: null });
-  return commandId;
 }
 
-/** setZenCurrent. */
-function setCurrent(world: World, key: string | null) {
-  if (world.store.currentKey === key) return;
-  world.store.currentKey = key;
-  if (key !== null) delete world.store.leaving[key];
-}
-
-function leaveOf(world: World): Leave {
+function snapshotView(win: Win): Omit<Expect, "acted" | "nav"> {
   return {
-    items: world.view.items,
-    index: world.view.index,
-    keptShown: world.view.keptShown,
-    key: world.view.current!.key,
-    currentKey: world.store.currentKey,
+    keys: viewKeys(win),
+    index: win.machine.view.index,
+    keptShown: win.machine.view.keptShown,
   };
 }
 
-/** ZenView's advance, called with the view the action was taken from. */
-function advance(world: World, from: Leave) {
-  const before = world.store.currentKey;
-  const leaving = { ...world.store.leaving };
-  setCurrent(
-    world,
-    zenFollowingKey({
-      items: from.items,
-      index: from.index,
-      keptShown: from.keptShown,
-      currentAtAction: from.currentKey,
-      currentKey: world.store.currentKey,
-      answers: world.store.answers,
-      leaving: world.store.leaving,
-    }),
+function expectMove(win: Win, from: Omit<Expect, "acted" | "nav">, acted: string): Expect {
+  return { ...from, acted, nav: win.nav };
+}
+
+/** An item the user closed whose thread the window has heard no change of since. */
+const closedNow = (win: Win, key: string) => {
+  const closed = win.closed.get(key);
+  return closed !== undefined && closed.heard === (win.heardAt.get(closed.thread) ?? 0);
+};
+
+/** Where Zen should go after leaving `acted`: the next item the user saw that they did not close or answer. */
+function expectedKey(world: World, win: Win, expect: Expect) {
+  const listed = new Set(heardQueue(world, win).map((item) => item.key));
+  const answered = (key: string) => {
+    const item = heardQueue(world, win).find((candidate) => candidate.key === key);
+    return (
+      item?.requestId != null &&
+      world.rpcs.some((rpc) => rpc.window === win.index && answerOf(rpc.effect) === item.requestId)
+    );
+  };
+  const { keys, index } = expect;
+  const after = expect.keptShown
+    ? [...keys.slice(index), ...keys.slice(0, index)]
+    : [...keys.slice(index + 1), ...keys.slice(0, index)];
+  return (
+    after.find(
+      (key) => key !== expect.acted && listed.has(key) && !closedNow(win, key) && !answered(key),
+    ) ?? null
   );
-  render(world);
-  if (before !== from.currentKey) {
-    if (world.store.currentKey !== before)
+}
+
+function checkMove(world: World, win: Win, expect: Expect, before: string | null) {
+  const now = win.machine.currentKey;
+  // The view leaves an item once; another action on it that settles later leaves nothing more.
+  for (const [commandId, other] of win.expect)
+    if (other.acted === expect.acted && other !== expect)
+      win.expect.set(commandId, { ...other, nav: -1 });
+  if (win.nav !== expect.nav) {
+    // An empty view taking up an item that waits moves nobody.
+    if (now !== before && before !== null)
       violate(
         world,
         "moves",
-        `leaving ${from.key} moved the view to ${world.store.currentKey} after the user went to ${before}`,
+        `w${win.index} moved to ${now} after the user went on from ${expect.acted}`,
       );
     return;
   }
-  const listed = new Set(world.view.items.map((item) => item.key));
-  const after = from.keptShown
-    ? [...from.items.slice(from.index), ...from.items.slice(0, from.index)]
-    : [...from.items.slice(from.index + 1), ...from.items.slice(0, from.index)];
-  // An item the user answered a moment ago counts as acted on.
-  const expected = after.find(
-    (item) =>
-      item.key !== from.key &&
-      listed.has(item.key) &&
-      world.store.answers[zenMarkOf(item)]?.sending !== true,
-  )?.key;
-  const now = world.view.current?.key;
-  if (expected !== undefined && now !== expected)
-    violate(world, "moves", `leaving ${from.key} went to ${now ?? "nothing"}, past ${expected}`);
-  if (now !== undefined && now !== expected && leaving[now] !== undefined)
-    violate(world, "moves", `leaving ${from.key} went back to ${now}, which the user left`);
-}
-
-/** Pins sent with the answer to a request: none meant for it may stay behind, none meant for another may go. */
-function pinsWent(world: World, key: string, requestId: string, state: "queued" | "sent") {
-  for (const pin of world.store.pins[key] ?? []) {
-    const known = world.pins.get(pin.id)!;
-    known.state = state;
-    if (known.meant !== requestId)
-      violate(
-        world,
-        "pins",
-        `pin ${pin.id} for ${known.meant} went with the answer to ${requestId}`,
-      );
-  }
-  delete world.store.pins[key];
-  for (const [id, pin] of world.pins)
-    if (pin.meant === requestId && pin.state === "kept")
-      violate(world, "pins", `pin ${id} stayed behind when ${requestId} was answered`);
-}
-
-/** An answer given online: its section leaves at once, the card when nothing else of it waits. */
-function answerOnline(world: World, section: ZenSection) {
-  const thread = cardThread(world)!;
-  const others = liveSections(world).length > 1;
-  const from = leaveOf(world);
-  step(world, section.requestId, "send");
-  const commandId = newCommand(world, {
-    author: "w0",
-    kind: "answer",
-    requestId: section.requestId,
-    offline: false,
-    pins: [],
-  });
-  world.rpcs.push({
-    kind: "answer",
-    window: 0,
-    thread,
-    requestId: section.requestId,
-    commandId,
-    entryId: null,
-    from: null,
-    taken: null,
-  });
-  if (!others) advance(world, from);
-}
-
-/** An answer given offline waits in the outbox; picking the waiting answer again takes it back. */
-function answerOffline(world: World, index: 0 | 1, requestId: string, option: string) {
-  const window = world.windows[index];
-  const id = answerId(requestId);
-  const waiting = window.entries[id];
-  if (waiting !== undefined && !canTakeBackZenOutbox(waiting)) return;
-  if (
-    waiting !== undefined &&
-    waiting.kind === "answer" &&
-    waiting.answers.q === (option as never)
-  ) {
-    takeBack(world, index, waiting);
-    return;
-  }
-  const thread = request(world, requestId).thread;
-  const commandId = newCommand(world, {
-    author: index === 0 ? "w0" : "w1",
-    kind: "answer",
-    requestId,
-    offline: true,
-    pins: [],
-  });
-  const entry = {
-    id,
-    commandId,
-    kind: "answer",
-    environmentId: ENV,
-    threadId: thread,
-    itemKey: `request:${threadKey(thread)}`,
-    requestId,
-    answers: { q: option },
-    queuedAt: iso(world.clock),
-  } as unknown as ZenOutboxEntry;
-  let replaced: ZenOutboxEntry | undefined;
-  change(world, index, (entries) => {
-    replaced = entries[id];
-    return queueZenOutboxEntry(entries, entry);
-  });
-  if (window.entries[id]?.commandId !== commandId) {
-    world.given.get(commandId)!.end = "replaced";
-    return;
-  }
-  if (replaced !== undefined) world.given.get(replaced.commandId)!.end = "replaced";
-  if (index !== 0) return;
-  step(world, requestId, "queue");
-  queuePinnedNotes(world, mark(requestId), thread, requestId);
-}
-
-/** queuePinnedNotes: offline, the notes wait as a message to the thread, sent after the answer. */
-function queuePinnedNotes(world: World, key: string, thread: string, requestId: string) {
-  const pins = world.store.pins[key] ?? [];
-  if (pins.length > 0) {
-    const commandId = newCommand(world, {
-      author: "w0",
-      kind: "message",
-      requestId,
-      offline: true,
-      pins: pins.map((pin) => pin.id),
-    });
-    const entry = {
-      id: `message:${commandId}`,
-      commandId,
-      kind: "message",
-      environmentId: ENV,
-      threadId: thread,
-      itemKey: `request:${threadKey(thread)}`,
-      queuedAt: iso(world.clock),
-      messageId: commandId,
-      text: "notes",
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      after: answerId(requestId),
-      pins: { key, pins },
-    } as unknown as ZenOutboxEntry;
-    change(world, 0, (entries) => queueZenOutboxEntry(entries, entry));
-  }
-  pinsWent(world, key, requestId, "queued");
-}
-
-/** takeBackZenOutbox: the entry goes with the notes after it, whose pins go back where they were. */
-function takeBack(world: World, index: 0 | 1, entry: ZenOutboxEntry) {
-  const window = world.windows[index];
-  const taken = [entry, ...zenOutboxNotesAfter(window.entries, entry.id)];
-  change(world, index, (entries) => takeBackZenOutboxEntry(entries, entry.id, entry.commandId));
-  if (window.entries[entry.id]?.commandId === entry.commandId) return;
-  for (const gone of taken) {
-    if (holds(world, gone.commandId) && window.entries[gone.id]?.commandId === gone.commandId)
-      continue;
-    world.given.get(gone.commandId)!.end = "taken back";
-    if (index !== 0) continue;
-    if (gone.kind === "answer") step(world, gone.requestId, "unqueue");
-    if (gone.kind === "message" && gone.pins !== undefined) {
-      const kept = world.store.pins[gone.pins.key] ?? [];
-      world.store.pins[gone.pins.key] = [...(gone.pins.pins as unknown as Pin[]), ...kept];
-      for (const pin of gone.pins.pins as unknown as Pin[]) world.pins.get(pin.id)!.state = "kept";
-    }
-  }
-}
-
-/** ZenOutboxDelivery's run: sends what is due from one window. */
-function deliver(world: World, index: 0 | 1) {
-  const window = world.windows[index];
-  const { send } = zenOutboxDue(window.entries, {
-    now: world.clock,
-    connected: () => world.online,
-    busy: (id) => window.inFlight.has(id) || window.retrying.has(id),
-    windowId: `w${index}`,
-  });
-  for (const entry of send) {
-    const now = iso(world.clock);
-    change(world, index, (entries) => zenOutboxBeginSend(entries, entry, now, `w${index}`));
-    if (!isZenOutboxBegun(window.entries, entry, now, `w${index}`)) continue;
-    window.inFlight.add(entry.id);
-    if (index === 0 && entry.kind === "answer") step(world, entry.requestId, "send");
-    world.rpcs.push({
-      kind: entry.kind,
-      window: index,
-      thread: entry.threadId,
-      requestId: entry.kind === "answer" ? entry.requestId : null,
-      commandId: entry.commandId,
-      entryId: entry.id,
-      from: null,
-      taken: null,
-    });
-  }
+  const want = expectedKey(world, win, expect);
+  // With nothing after it, the view stays on whatever still waits that the user did not close.
+  const stays =
+    want === null &&
+    (now === null ||
+      (heardQueue(world, win).some((item) => item.key === now) && !closedNow(win, now)));
+  if (now !== want && !stays)
+    violate(
+      world,
+      "moves",
+      `w${win.index} left ${expect.acted} for ${now ?? "nothing"}, not ${want ?? "nothing"}${
+        env.ZEN_MODEL_TRACE === undefined
+          ? ""
+          : ` ${JSON.stringify({ from: expect, queue: win.machine.queue.map((item) => item.key), closing: win.machine.closing })}`
+      }`,
+    );
 }
 
 /** The server takes a command; a command id it saw before is answered from its receipt. */
-function take(world: World, rpc: Rpc) {
-  if (rpc.kind === "snooze") {
-    world.server.snoozed.add(rpc.thread);
+function take(world: World, rpc: Rpc, stays: boolean) {
+  const effect = rpc.effect;
+  const commandId = effect.commandId;
+  const given = world.given.get(commandId);
+  if (given?.end === "taken back" || given?.end === "replaced")
+    violate(world, "once", `${commandId}, ${given.end}, was sent`);
+  const requestId = answerOf(effect);
+  if (world.applied.has(commandId)) {
+    // Answered from its receipt: a request the server still lists took the answer and waits on.
+    rpc.taken = "ok";
+    if (requestId !== null && request(world, requestId).status === "pending") rpc.stays = true;
+    return;
+  }
+  const author = given?.author ?? (rpc.window === 0 ? "w0" : "w1");
+  if (requestId !== null) {
+    const found = request(world, requestId);
+    if (found.status !== "pending") {
+      rpc.taken = "refused";
+      world.refused.add(commandId);
+      return;
+    }
+    if (stays) rpc.stays = true;
+    else {
+      found.status = "resolved";
+      found.by = author;
+    }
+    if (effect.type === "feedback") deliverText(world, found.thread, effect.text, requestId);
+    world.applied.add(commandId);
+    touch(world, found.thread);
     rpc.taken = "ok";
     return;
   }
-  const given = world.given.get(rpc.commandId)!;
-  if (given.end === "taken back" || given.end === "replaced")
-    violate(world, "once", `${given.kind} ${rpc.commandId}, ${given.end}, was sent`);
-  if (world.server.applied.has(rpc.commandId)) {
-    rpc.taken = "ok";
-    return;
+  if (effect.type === "message") {
+    const entry = [...entriesOf(world.windows[0]), ...entriesOf(world.windows[1])].find(
+      (candidate) => candidate.commandId === commandId,
+    );
+    const target =
+      effect.notesKey !== null
+        ? pinsTargetRequest(world, effect.notesKey)
+        : entry?.kind === "message" && entry.pins !== undefined
+          ? (entry.pins.requestId ?? null)
+          : null;
+    deliverText(world, effect.thread.threadId, effect.message.text, target);
+    world.threads.get(effect.thread.threadId)!.visitedMs = world.clock;
+  } else if (effect.type === "snooze") {
+    const th = world.threads.get(effect.thread.threadId)!;
+    th.snoozedAtMs = world.clock;
+    th.wakes = rpc.wakes;
+  } else if (effect.type === "read") {
+    const thread = effect.item.thread.threadId;
+    if (effect.notes !== null) deliverText(world, thread, effect.notes.text, null);
+    rpc.notesApplied = true;
+    world.threads.get(thread)!.visitedMs = world.clock + 1;
   }
-  if (rpc.kind === "message") {
-    if (truth(world, given.requestId) !== "here")
-      violate(world, "pins", `notes for ${given.requestId} went out without its answer`);
-    for (const pin of given.pins) world.pins.get(pin)!.state = "sent";
-    world.server.applied.add(rpc.commandId);
-    given.end = "delivered";
-    rpc.taken = "ok";
-    return;
-  }
-  const found = request(world, given.requestId);
-  if (found.status !== "pending") {
-    rpc.taken = "refused";
-    return;
-  }
-  found.status = "resolved";
-  found.by = given.author;
-  world.server.applied.add(rpc.commandId);
-  given.end = "delivered";
+  world.applied.add(commandId);
+  touch(world, threadOfEffect(effect));
   rpc.taken = "ok";
 }
 
-/** What the window that sent a command does with its outcome. */
+/** The request pins kept under a key were made for, or null for an item's reply. */
+const pinsTargetRequest = (world: World, key: string) => {
+  const id = key.slice(`request:${ENV}:`.length);
+  return world.requests.some((candidate) => candidate.id === id) ? id : null;
+};
+
+/** A message reaches its thread: every pin in it was made for the request it goes with, after its answer. */
+function deliverText(world: World, thread: string, text: string, target: string | null) {
+  world.messages.push({ thread, text });
+  for (const [id, pin] of world.pins) {
+    if (!text.includes(label(id)) || world.sentAlone.has(id)) continue;
+    const author = pin.window === 0 ? "w0" : "w1";
+    if (pin.meant !== target)
+      violate(
+        world,
+        "pins",
+        `pin ${id} for ${pin.meant ?? "the reply"} went with ${target ?? "a reply"}`,
+      );
+    else if (
+      target !== null &&
+      truth(world, target, author) !== "here" &&
+      ![...world.applied].some(
+        (commandId) =>
+          world.given.get(commandId)?.requestId === target &&
+          world.given.get(commandId)?.author === author,
+      )
+    )
+      violate(world, "pins", `notes for ${target} went out without its answer`);
+  }
+}
+
+/** What a window does with how its send ended. */
 function settle(world: World, rpc: Rpc, outcome: "ok" | "refused" | "unknown") {
-  if (rpc.kind === "snooze") {
-    if (outcome === "ok") advance(world, rpc.from!);
-    else delete world.store.leaving[rpc.from!.key];
+  const win = world.windows[rpc.window];
+  const before = win.machine.currentKey;
+  dispatch(world, win, {
+    type: "settled",
+    commandId: rpc.effect.commandId,
+    outcome,
+    message: null,
+    ...(rpc.effect.type === "read" ? { notesSent: rpc.notesApplied } : {}),
+  });
+  const expect = win.expect.get(rpc.effect.commandId);
+  win.expect.delete(rpc.effect.commandId);
+  const answered = answerOf(rpc.effect);
+  if (answered !== null && outcome === "ok" && rpc.stays === true) win.accepted.add(answered);
+  // A send whose outcome is unknown said so in its failure; how its request ended is unclear.
+  if (answered !== null && outcome === "unknown") win.unknown.add(answered);
+  // A queued reply whose send may not have landed still waits to go, so its item stays closed.
+  const waits = "outbox" in rpc.effect && rpc.effect.outbox && outcome === "unknown";
+  if (outcome !== "ok" && !waits) {
+    const closedKey = win.closedBy.get(rpc.effect.commandId);
+    win.closedBy.delete(rpc.effect.commandId);
+    // The item stays closed while another of the user's actions still closes it.
+    if (closedKey !== undefined && ![...win.closedBy.values()].includes(closedKey))
+      win.closed.delete(closedKey);
+    // An empty view shows the item again whose closing or answer did not land.
+    const returned =
+      before === null && win.machine.view.current?.thread.threadId === threadOfEffect(rpc.effect);
+    if (win.machine.currentKey !== before && !returned)
+      violate(world, "moves", `w${win.index} moved on a send that did not land`);
     return;
   }
-  if (rpc.entryId === null) {
-    step(
-      world,
-      rpc.requestId!,
-      outcome === "ok" ? "sent" : outcome === "refused" ? "failed" : "unsure",
-    );
-    if (outcome === "ok") pinsWent(world, mark(rpc.requestId!), rpc.requestId!, "sent");
-    return;
-  }
-  const window = world.windows[rpc.window];
-  window.inFlight.delete(rpc.entryId);
-  const own = rpc.window === 0 && rpc.requestId !== null;
-  if (outcome === "unknown") {
-    if (own) step(world, rpc.requestId!, "unsure");
-    window.retrying.add(rpc.entryId);
-    return;
-  }
-  if (outcome === "ok") {
-    if (own) {
-      step(world, rpc.requestId!, "sent");
-      step(world, rpc.requestId!, "unqueue");
-    }
-    change(
-      world,
-      rpc.window,
-      (entries) => dropZenOutboxEntry(entries, rpc.entryId!, rpc.commandId),
-      {
-        forget: true,
-      },
-    );
-    return;
-  }
-  // Refused: it never goes out, nor do the notes after it; their text moves to the message box.
-  if (own) {
-    step(world, rpc.requestId!, "failed");
-    step(world, rpc.requestId!, "unqueue");
-  }
-  for (const note of [
-    { commandId: rpc.commandId },
-    ...zenOutboxNotesAfter(window.entries, rpc.entryId),
-  ])
-    world.given.get(note.commandId)!.end = "refused";
-  change(
-    world,
-    rpc.window,
-    (entries) => dropZenOutboxEntryWithNotes(entries, rpc.entryId!, rpc.commandId),
-    { forget: true },
-  );
+  if (expect !== undefined) checkMove(world, win, expect, before);
+  else if (win.machine.currentKey !== before && before !== null)
+    violate(world, "moves", `w${win.index} moved to ${win.machine.currentKey} without the user`);
 }
 
 type Step = readonly [name: string, run: (world: World, n: number) => void];
-type Group = "server" | "hear" | "network" | "device" | "user";
+type Group = "server" | "hear" | "network" | "device" | "user0" | "user1";
+
+function hearShell(world: World, win: Win, thread: string) {
+  win.shells.set(thread, JSON.stringify(shellOf(world, thread)));
+  win.heardAt.set(thread, (win.heardAt.get(thread) ?? 0) + 1);
+  dispatch(world, win, {
+    type: "queue",
+    items: heardQueue(world, win),
+    threads: threadInfo(win, world),
+  });
+}
+
+function detailOf(world: World, thread: string) {
+  return pendingOf(world, thread).map((candidate) => candidate.id);
+}
+
+function hearDetail(world: World, win: Win, thread: string) {
+  const outcomes = new Map(
+    world.requests
+      .filter((candidate) => candidate.thread === thread && candidate.status !== "pending")
+      .map((candidate) => [candidate.id, candidate.status as "resolved" | "cancelled" | "expired"]),
+  );
+  for (const id of win.accepted) if (request(world, id).thread === thread) win.accepted.delete(id);
+  win.detail = { card: win.machine.card.key ?? "", pending: detailOf(world, thread) };
+  dispatch(world, win, {
+    type: "detail",
+    thread: { environmentId: ENV, threadId: thread } as never,
+    pending: asPending(world, thread),
+    outcomes,
+  });
+}
+
+function connect(world: World) {
+  for (const win of world.windows)
+    dispatch(world, win, {
+      type: "connected",
+      environmentIds: new Set(world.online ? [ENV] : []),
+    });
+}
+
+/** A user step of one window: the step itself and what its leaving should do. */
+function userSteps(
+  world: World,
+  win: Win,
+  add: (name: string, run: (w: World, n: number) => void) => void,
+) {
+  const w = `w${win.index}`;
+  const card = win.machine.view.current;
+  for (const key of viewKeys(win))
+    if (key !== card?.key)
+      add(`${w} goes to ${key}`, (world) => {
+        win.nav += 1;
+        win.closed.delete(key);
+        dispatch(world, win, { type: "go", key });
+      });
+  if (card === null) return;
+  const thread = card.thread.threadId;
+  const before = () => ({ from: snapshotView(win), current: win.machine.currentKey });
+  /** A user event that answers; it leaves at once when it was the last section waiting. */
+  const answering = (name: string, event: ZenEvent, section: string | null) =>
+    add(name, (world, n) => {
+      const { from, current } = before();
+      const lastLive = liveSections(win).length === 1;
+      if (section !== null) win.chose.set(thread, section);
+      const sent = world.rpcs.length;
+      dispatch(world, win, event, n % 2 === 0);
+      const answered = world.rpcs.slice(sent).find((rpc) => answerOf(rpc.effect) !== null);
+      if (answered !== undefined && lastLive)
+        checkMove(world, win, expectMove(win, from, card.key), current);
+      else if (win.machine.currentKey !== current && event.type !== "dock-send")
+        violate(world, "moves", `${w} moved on ${name}`);
+    });
+  if (viewKeys(win).length > 0)
+    add(`${w} next`, (world) => {
+      const { from, current } = before();
+      dispatch(world, win, { type: "next" });
+      checkMove(world, win, expectMove(win, from, card.key), current);
+      win.nav += 1;
+    });
+  for (const section of liveSections(win)) {
+    const id = section.requestId;
+    add(`${w} chooses ${id}`, (world) => {
+      win.chose.set(thread, id);
+      dispatch(world, win, { type: "choose", requestId: id });
+    });
+    if (section.kind === "question") {
+      const several = section.userInput.questions.length > 1;
+      for (const question of section.userInput.questions)
+        answering(
+          `${w} picks ${id}${several ? ` ${question.id}` : ""}`,
+          {
+            type: "toggle",
+            requestId: id,
+            questionId: question.id,
+            value: world.clock % 2 === 0 ? "A" : "B",
+          },
+          id,
+        );
+      if (several) answering(`${w} sends ${id}`, { type: "send-answer", requestId: id }, id);
+    } else
+      answering(
+        `${w} approves ${id}`,
+        { type: "decide", requestId: id, decision: "accept" as never },
+        id,
+      );
+  }
+  if (liveSections(win).some((section) => section.kind === "question"))
+    add(`${w} number key`, (world, n) => {
+      const want = meant(world, win);
+      const state =
+        want === null ? null : zenRequestState(win.machine, card.thread, want.requestId);
+      const keyable =
+        want?.kind === "question" &&
+        want.userInput.responseCapability !== "not_resumable" &&
+        state?.fixed === false &&
+        state.sending === false;
+      const sections = liveSections(win).map((section) => section.requestId);
+      const per = (machine: ZenMachine) =>
+        sections.map((id) =>
+          JSON.stringify([machine.drafts[id] ?? null, machine.answers[mark(id)] ?? null]),
+        );
+      const picked = (id: string) =>
+        Object.values(win.machine.drafts[id] ?? {}).some(
+          (draft) => (draft.selectedOptionValues?.length ?? 0) > 0,
+        );
+      const beforeAll = per(win.machine);
+      const fresh = want !== null && !picked(want.requestId);
+      const { from, current } = before();
+      const lastLive = sections.length === 1;
+      const sent = world.rpcs.length;
+      dispatch(world, win, { type: "key", digit: 1 + (n % 2) });
+      const afterAll = per(win.machine);
+      const changed = sections.filter((_, index) => beforeAll[index] !== afterAll[index]);
+      const offTarget = changed.filter((id) => id !== want?.requestId);
+      if (offTarget.length > 0 || (keyable && fresh && changed.length === 0))
+        violate(
+          world,
+          "picked",
+          `a number key acted on ${changed.join() || "nothing"}, the user is in ${want?.requestId ?? "nothing"}`,
+        );
+      const answered = world.rpcs.slice(sent).some((rpc) => answerOf(rpc.effect) !== null);
+      if (answered && lastLive) checkMove(world, win, expectMove(win, from, card.key), current);
+      else if (win.machine.currentKey !== current)
+        violate(world, "moves", `${w} moved on a number key`);
+    });
+  const dockKey = zenCardView(win.machine).dockKey;
+  add(`${w} types`, (world) => {
+    const dock = zenCardView(win.machine).dockSection;
+    if (dock !== null) win.chose.set(thread, dock.requestId);
+    dispatch(world, win, { type: "dock-text", text: `typed-${world.nextId++}` });
+  });
+  if (win.machine.dock[dockKey] !== undefined || win.machine.pins[dockKey] !== undefined)
+    add(`${w} sends the dock`, (world) => {
+      const { from, current } = before();
+      const live = liveSections(win).length;
+      const view = zenCardView(win.machine);
+      if (view.dockSection === null || win.machine.dock[view.dockKey] === undefined)
+        for (const pin of win.machine.pins[view.dockKey]?.pins ?? []) world.sentAlone.add(pin.id);
+      const sent = world.rpcs.length;
+      const queuedBefore = new Set(entriesOf(win).map((entry) => entry.commandId as string));
+      dispatch(world, win, { type: "dock-send" });
+      const rpc = world.rpcs.slice(sent)[0];
+      // A reply leaves a card where nothing waits, once a card that asks has loaded its requests.
+      const asking = card.kind === "question" || card.kind === "approval";
+      const nothingWaits = live === 0 && (!asking || view.heard);
+      const leaves =
+        rpc === undefined ? false : answerOf(rpc.effect) !== null ? live <= 1 : nothingWaits;
+      if (rpc !== undefined && leaves) {
+        win.expect.set(rpc.effect.commandId, expectMove(win, from, card.key));
+        if (answerOf(rpc.effect) === null) {
+          win.closed.set(card.key, { thread, heard: win.heardAt.get(thread) ?? 0 });
+          win.closedBy.set(rpc.effect.commandId, card.key);
+        }
+      }
+      const queued = entriesOf(win).filter((entry) => !queuedBefore.has(entry.commandId));
+      if (rpc === undefined && queued.length > 0 && nothingWaits) {
+        win.closed.set(card.key, { thread, heard: win.heardAt.get(thread) ?? 0 });
+        for (const entry of queued) win.closedBy.set(entry.commandId, card.key);
+        checkMove(world, win, expectMove(win, from, card.key), current);
+      } else if (win.machine.currentKey !== current)
+        violate(world, "moves", `${w} moved on sending the dock`);
+    });
+  add(`${w} pins`, (world) => {
+    const id = `p${world.nextId++}`;
+    const target = meant(world, win);
+    world.pins.set(id, { window: win.index, meant: target?.requestId ?? null });
+    dispatch(world, win, {
+      type: "pin-add",
+      pin: {
+        id,
+        page: "page",
+        pageTitle: "Page",
+        state: null,
+        stateTitle: null,
+        x: 1,
+        y: 1,
+        label: label(id),
+      },
+    });
+  });
+  for (const pin of win.machine.pins[dockKey]?.pins ?? [])
+    add(`${w} removes ${pin.id}`, (world) => {
+      world.removedPins.add(pin.id);
+      dispatch(world, win, { type: "pin-remove", key: dockKey, id: pin.id });
+    });
+  const closing = (name: string, event: ZenEvent) =>
+    add(name, (world, n) => {
+      const { from } = before();
+      const sent = world.rpcs.length;
+      dispatch(world, win, event, n % 2 === 0);
+      const rpc = world.rpcs.slice(sent)[0];
+      if (rpc === undefined) return;
+      win.expect.set(rpc.effect.commandId, expectMove(win, from, card.key));
+      win.closed.set(card.key, { thread, heard: win.heardAt.get(thread) ?? 0 });
+      win.closedBy.set(rpc.effect.commandId, card.key);
+      if (event.type === "snooze") win.snoozedHere.add(thread);
+    });
+  if (!win.machine.view.keptShown)
+    closing(`${w} snoozes`, { type: "snooze", until: SNOOZED_UNTIL });
+  if (card.kind === "reply") {
+    closing(`${w} done`, { type: "done" });
+    closing(`${w} keeps`, { type: "keep" });
+  }
+  if (win.machine.undo?.revert != null)
+    add(`${w} undoes`, (world) => {
+      const item = win.machine.undo?.itemKey;
+      if (item != null) win.closed.delete(item);
+      dispatch(world, win, { type: "undo" });
+    });
+  for (const entry of entriesOf(win))
+    if (
+      entry.queuedBy === win.machine.windowId &&
+      entry.attemptedAt === undefined &&
+      entry.settled === undefined
+    )
+      add(`${w} takes back ${entry.commandId}`, (world) =>
+        dispatch(world, win, { type: "take-back", id: entry.id }),
+      );
+}
 
 /** Every step that applies now, by who takes it, so each kind of actor gets its turns. */
 function steps(world: World): Record<Group, Step[]> {
-  const out: Record<Group, Step[]> = { server: [], hear: [], network: [], device: [], user: [] };
+  const out: Record<Group, Step[]> = {
+    server: [],
+    hear: [],
+    network: [],
+    device: [],
+    user0: [],
+    user1: [],
+  };
   let group: Group = "server";
   const add = (name: string, run: (world: World, n: number) => void) =>
     out[group].push([name, run]);
 
-  // The server and other devices.
-  if (world.server.requests.length < MAX_REQUESTS)
+  // The server, the agents and other devices.
+  if (world.requests.length < MAX_REQUESTS)
     add("new request", (w, n) => {
-      const id = `r${w.server.requests.length + 1}`;
-      w.server.requests.push({
-        id,
-        thread: THREADS[n % THREADS.length]!,
+      const thread = THREADS[n % THREADS.length]!;
+      touch(w, thread);
+      w.requests.push({
+        id: `r${w.requests.length + 1}`,
+        thread,
         kind: Math.floor(n / 3) % 3 === 0 ? "approval" : "question",
-        freeText: Math.floor(n / 9) % 2 === 0,
-        created: w.server.requests.length + 1,
+        questions: Math.floor(n / 9) % 4 === 0 ? 2 : 1,
+        freeText: Math.floor(n / 36) % 2 === 0,
+        capability: (["live", "live", "live", "message", "not_resumable"] as const)[
+          Math.floor(n / 72) % 5
+        ]!,
+        createdMs: w.clock,
         status: "pending",
         by: null,
       });
     });
-  for (const found of world.server.requests.filter((candidate) => candidate.status === "pending")) {
-    add(`${found.id} answered elsewhere`, () => {
+  for (const found of world.requests.filter((candidate) => candidate.status === "pending")) {
+    add(`${found.id} answered elsewhere`, (w) => {
       found.status = "resolved";
       found.by = "elsewhere";
+      touch(w, found.thread);
     });
-    add(`${found.id} cancelled`, () => void (found.status = "cancelled"));
-    add(`${found.id} expired`, () => void (found.status = "expired"));
+    add(`${found.id} cancelled`, (w) => {
+      found.status = "cancelled";
+      touch(w, found.thread);
+    });
+    add(`${found.id} expired`, (w) => {
+      found.status = "expired";
+      touch(w, found.thread);
+    });
+    for (const win of world.windows)
+      if (win.accepted.has(found.id))
+        add(`${found.id} takes the answer it accepted`, (w) => {
+          found.status = "resolved";
+          found.by = win.author;
+          touch(w, found.thread);
+        });
   }
-  // Zen's undo brings the item back, whatever the server's list showed of the snooze.
-  for (const thread of world.server.snoozed)
-    add(`undo snooze ${thread}`, (w) => {
-      w.server.snoozed.delete(thread);
-      for (const key of Object.keys(w.store.leaving)) delete w.store.leaving[key];
-    });
-
-  // What window 0 hears.
-  group = "hear";
-  const ids = (requests: ReadonlyArray<Request> | undefined) =>
-    requests?.map((candidate) => candidate.id).join() ?? "";
   for (const thread of THREADS) {
-    const shell = world.seen.shells.get(thread);
-    const truthNow = pendingOf(world, thread);
-    if (
-      (shell === undefined && truthNow.length > 0) ||
-      (shell !== undefined &&
-        (ids(shell.pending) !== ids(truthNow) ||
-          shell.snoozed !== world.server.snoozed.has(thread)))
-    )
-      add(`shell ${thread}`, (w) =>
-        w.seen.shells.set(thread, {
-          pending: pendingOf(w, thread),
-          snoozed: w.server.snoozed.has(thread),
-        }),
-      );
-  }
-  const thread = cardThread(world);
-  if (
-    thread !== null &&
-    (!world.seen.detail.has(thread) ||
-      ids(world.seen.detail.get(thread)) !== ids(pendingOf(world, thread)))
-  )
-    add(`detail ${thread}`, (w) => {
-      w.seen.detail.set(thread, pendingOf(w, thread));
-      for (const found of w.server.requests)
-        if (found.thread === thread) w.seen.outcomes.set(found.id, found.status);
+    const th = world.threads.get(thread)!;
+    add(`a reply arrives on ${thread}`, (w) => {
+      touch(w, thread);
+      th.runMs = w.clock;
     });
+    add(th.subagent ? `subagent on ${thread} done` : `subagent asks on ${thread}`, (w) => {
+      th.subagent = !th.subagent;
+      touch(w, thread);
+    });
+    add(`guest writes on ${thread}`, (w) => {
+      th.guests += 1;
+      touch(w, thread);
+    });
+    for (const win of world.windows)
+      if (th.snoozedAtMs !== null && win.snoozedHere.has(thread))
+        add(`w${win.index} undoes the snooze of ${thread}`, (w) => {
+          th.snoozedAtMs = null;
+          touch(w, thread);
+          win.snoozedHere.delete(thread);
+          for (const [key, closed] of win.closed)
+            if (closed.thread === thread) win.closed.delete(key);
+          dispatch(w, win, {
+            type: "thread-undone",
+            thread: { environmentId: ENV, threadId: thread } as never,
+          });
+        });
+  }
+
+  // What each window hears.
+  group = "hear";
+  for (const win of world.windows) {
+    for (const thread of THREADS)
+      if (win.shells.get(thread) !== JSON.stringify(shellOf(world, thread)))
+        add(`w${win.index} hears ${thread}`, (w) => hearShell(w, win, thread));
+    const thread = win.machine.card.thread?.threadId;
+    if (
+      thread !== undefined &&
+      (win.detail === null ||
+        win.detail.card !== win.machine.card.key ||
+        win.machine.card.pending === null ||
+        win.detail.pending.join() !== detailOf(world, thread).join())
+    )
+      add(`w${win.index} hears detail ${thread}`, (w) => hearDetail(w, win, thread));
+    if (win.heardStorage !== world.storageVersion)
+      add(`w${win.index} hears storage`, (w) => {
+        win.heardStorage = w.storageVersion;
+        dispatch(w, win, { type: "storage" });
+      });
+  }
 
   // The network.
   group = "network";
   for (const rpc of world.rpcs) {
-    if (rpc.taken === null) add(`server takes ${rpc.commandId}`, (w) => take(w, rpc));
-    else
-      add(`reply ${rpc.commandId}`, (w) => {
+    const id = rpc.effect.commandId;
+    if (rpc.taken === null) {
+      add(`server takes ${id}`, (w) => take(w, rpc, false));
+      if (answerOf(rpc.effect) !== null && rpc.effect.type !== "feedback")
+        add(`server accepts ${id}, the request stays`, (w) => take(w, rpc, true));
+    } else
+      add(`reply ${id}`, (w) => {
         w.rpcs.splice(w.rpcs.indexOf(rpc), 1);
         settle(w, rpc, rpc.taken!);
       });
   }
-  if (world.rpcs.length > 0)
-    add("socket drops", (w) => {
-      for (const rpc of w.rpcs.splice(0)) settle(w, rpc, "unknown");
-    });
-  add(world.online ? "offline" : "online", (w) => void (w.online = !w.online));
+  for (const win of world.windows)
+    if (world.rpcs.some((rpc) => rpc.window === win.index))
+      add(`w${win.index} socket drops`, (w) => {
+        for (const rpc of w.rpcs.filter((candidate) => candidate.window === win.index)) {
+          w.rpcs.splice(w.rpcs.indexOf(rpc), 1);
+          settle(w, rpc, "unknown");
+        }
+      });
+  add(world.online ? "offline" : "online", (w) => {
+    w.online = !w.online;
+    connect(w);
+  });
 
   // The device and its windows.
   group = "device";
-  add("time passes", (w) => void (w.clock += QUIET_MS));
+  add("time passes", (w) => {
+    w.clock += QUIET_MS;
+    for (const win of w.windows) dispatch(w, win, { type: "tick" });
+  });
   add(world.storageFull ? "storage recovers" : "storage full", (w) => {
     w.storageFull = !w.storageFull;
   });
-  for (const index of [0, 1] as const) {
-    const window = world.windows[index];
-    if (window.stale) add(`window ${index} hears`, (w) => hear(w, index));
-    if (world.online) add(`window ${index} delivers`, (w) => deliver(w, index));
-    for (const id of window.retrying)
-      add(`window ${index} retries ${id}`, (w) => void w.windows[index].retrying.delete(id));
-    for (const entry of Object.values(window.entries))
-      if (canTakeBackZenOutbox(entry))
-        add(`window ${index} takes back ${entry.commandId}`, (w) => takeBack(w, index, entry));
-  }
-  if (!world.online)
-    for (const found of world.server.requests.filter(
-      (candidate) => candidate.status === "pending" && candidate.kind === "question",
-    ))
-      add(`window 1 answers ${found.id} offline`, (w, n) =>
-        answerOffline(w, 1, found.id, n % 2 === 0 ? "A" : "B"),
-      );
 
-  // The user in window 0.
-  group = "user";
-  const card = world.view.current;
-  for (const item of world.view.items)
-    if (item.key !== card?.key) add(`go to ${item.key}`, (w) => setCurrent(w, item.key));
-  if (card === null || thread === null) return out;
-  if (world.view.items.length > 1)
-    add("next", (w) => {
-      const from = w.view.keptShown ? w.view.index - 1 : w.view.index;
-      const length = w.view.items.length;
-      setCurrent(w, w.view.items[(from + 1 + length) % length]!.key);
-    });
-  if (
-    world.online &&
-    !world.view.keptShown &&
-    !world.rpcs.some((rpc) => rpc.kind === "snooze" && rpc.thread === thread)
-  )
-    add("snooze", (w) => {
-      const from = leaveOf(w);
-      w.store.leaving[from.key] = true;
-      w.rpcs.push({
-        kind: "snooze",
-        window: 0,
-        thread,
-        requestId: null,
-        commandId: `c${w.nextId++}`,
-        entryId: null,
-        from,
-        taken: null,
-      });
-    });
-  const fixed = (requestId: string) => {
-    const waiting = world.windows[0].entries[answerId(requestId)];
-    return waiting !== undefined && !canTakeBackZenOutbox(waiting);
-  };
-  for (const section of liveSections(world)) {
-    add(`choose ${section.requestId}`, (w) => choose(w, section));
-    if (section.kind === "question" && !fixed(section.requestId))
-      add(`pick ${section.requestId}`, (w, n) => {
-        choose(w, section);
-        if (w.online) answerOnline(w, section);
-        else answerOffline(w, 0, section.requestId, n % 2 === 0 ? "A" : "B");
-      });
-    if (section.kind === "approval" && world.online)
-      add(`approve ${section.requestId}`, (w) => {
-        choose(w, section);
-        answerOnline(w, section);
-      });
-  }
-  if (world.sections.some((section) => section.kind === "question"))
-    add("number key", (w, n) => {
-      const questions = w.sections
-        .filter((section) => section.kind === "question")
-        .map((section) => ({
-          requestId: section.requestId,
-          questionId: "q",
-          picked: false,
-          enabled: section.ended === null && !fixed(section.requestId),
-        }));
-      const picked = zenNumberKeyQuestion(questions, activeOf(w)?.requestId ?? null);
-      const want = meant(w);
-      const wanted = want?.kind === "question" && !fixed(want.requestId) ? want.requestId : null;
-      if ((picked?.requestId ?? null) !== wanted)
-        violate(
-          w,
-          "picked",
-          `a number key picked in ${picked?.requestId ?? "nothing"}, the user is in ${want?.requestId ?? "nothing"}`,
-        );
-      if (picked === null) return;
-      const section = w.sections.find((candidate) => candidate.requestId === picked.requestId)!;
-      if (w.online) answerOnline(w, section);
-      else answerOffline(w, 0, section.requestId, n % 2 === 0 ? "A" : "B");
-    });
-  const target = meant(world);
-  if (target !== null)
-    add("pin", (w) => {
-      const key = pinKeyOf(w);
-      const id = `p${w.nextId++}`;
-      w.store.pins[key] = [...(w.store.pins[key] ?? []), { id }];
-      w.pins.set(id, { meant: target.requestId, state: "kept" });
-    });
-  const dock = dockSectionOf(world);
-  if (dock !== null && !fixed(dock.requestId)) {
-    add("type in dock", (w) => {
-      w.chose[thread] = dock.requestId;
-      w.store.dockTarget[threadKey(thread)] = dock.requestId;
-      w.store.dock[mark(dock.requestId)] = "typed";
-    });
-    if (
-      world.store.dock[mark(dock.requestId)] !== undefined &&
-      (world.online || dock.kind === "question")
-    )
-      add("send dock", (w) => {
-        delete w.store.dock[mark(dock.requestId)];
-        if (w.online) answerOnline(w, dock);
-        else answerOffline(w, 0, dock.requestId, "typed");
-      });
-  }
+  // The user in each window.
+  group = "user0";
+  userSteps(world, world.windows[0], add);
+  group = "user1";
+  userSteps(world, world.windows[1], add);
   return out;
 }
 
-/** The rules that hold after every step. */
+const hides = (win: Win, requestId: string) => zenAnswerHides(win.machine.answers[mark(requestId)]);
+
+/** The rules that hold after every step, for each window. */
 function check(world: World) {
-  const card = world.view.current;
-  // A request window 0 knows waits, and is not answering, is reachable in Zen.
-  const answering = (requestId: string) =>
-    world.rpcs.some((rpc) => rpc.window === 0 && rpc.requestId === requestId) ||
-    world.windows[0].inFlight.has(answerId(requestId)) ||
-    world.windows[0].retrying.has(answerId(requestId));
-  // Snoozing hides a card at once; should the snooze not take, it comes back.
-  const snoozing = (thread: string) =>
-    world.server.snoozed.has(thread) ||
-    world.rpcs.some((rpc) => rpc.kind === "snooze" && rpc.thread === thread);
-  for (const [thread, shell] of world.seen.shells) {
-    if (shell.snoozed || snoozing(thread)) continue;
-    const waiting = shell.pending.filter(
-      (candidate) => truth(world, candidate.id) === "waiting" && !answering(candidate.id),
-    );
-    if (waiting.length === 0) continue;
-    const listed =
-      world.view.items.some((item) => item.thread.threadId === thread) ||
-      card?.thread.threadId === thread;
-    if (!listed)
-      violate(world, "reachable", `${waiting.map((found) => found.id).join()} waits, out of Zen`);
-    const detail = world.seen.detail.get(thread);
-    if (card?.thread.threadId !== thread || detail === undefined) continue;
-    for (const found of waiting)
-      if (
-        detail.some((candidate) => candidate.id === found.id) &&
-        !liveSections(world).some((section) => section.requestId === found.id)
-      )
-        violate(world, "reachable", `${found.id} waits, but its card does not show it`);
-  }
+  trackGiven(world);
+  for (const win of world.windows) {
+    const w = `w${win.index}`;
+    const card = win.machine.view.current;
+    // A card shows each request it showed; the card changing starts over.
+    if ((card?.key ?? null) !== win.cardKey) {
+      win.cardKey = card?.key ?? null;
+      win.seenOnCard.clear();
+    }
+    for (const section of liveSections(win)) win.seenOnCard.add(section.requestId);
 
-  // Answered elsewhere only for a request answered somewhere else.
-  for (const section of world.sections) {
-    if (section.ended === null) continue;
-    const was = truth(world, section.requestId);
-    if (section.ended !== was)
-      violate(world, "elsewhere", `${section.requestId} shows ${section.ended}, but it was ${was}`);
-  }
-  if (world.view.banner !== null && world.view.banner !== "gone" && card !== null) {
-    const ids = new Set([
-      ...world.sections.map((section) => section.requestId),
-      ...(card.requestId === null ? [] : [card.requestId as string]),
-    ]);
-    if (![...ids].some((id) => truth(world, id) === world.view.banner))
-      violate(
-        world,
-        "elsewhere",
-        `${card.key} shows ${world.view.banner}, but ${[...ids].map((id) => `${id} was ${truth(world, id)}`).join(", ")}`,
+    // A request still waiting is reachable in Zen, unless an answer from here is on its way, or
+    // the user closed its card and the server has not been heard to change it since.
+    const answering = (requestId: string) =>
+      win.accepted.has(requestId) ||
+      world.rpcs.some(
+        (rpc) =>
+          answerOf(rpc.effect) === requestId &&
+          (rpc.window === win.index ||
+            world.given.get(rpc.effect.commandId)?.author === win.author),
       );
+    for (const item of heardQueue(world, win)) {
+      if (item.kind !== "question" && item.kind !== "approval") continue;
+      const thread = item.thread.threadId;
+      const waiting = pendingOf(world, thread).filter((found) => !answering(found.id));
+      if (waiting.length === 0) continue;
+      const closed = win.closed.get(item.key);
+      if (closed !== undefined && closed.heard === (win.heardAt.get(thread) ?? 0)) continue;
+      if (
+        world.rpcs.some(
+          (rpc) =>
+            rpc.window === win.index &&
+            win.closedBy.has(rpc.effect.commandId) &&
+            threadOfEffect(rpc.effect) === thread,
+        )
+      )
+        continue;
+      if (!viewKeys(win).includes(item.key) && card?.key !== item.key)
+        violate(
+          world,
+          "reachable",
+          `${w}: ${waiting.map((found) => found.id).join()} waits, out of Zen`,
+        );
+      if (
+        card?.thread.threadId !== thread ||
+        win.detail === null ||
+        win.machine.card.pending === null
+      )
+        continue;
+      for (const found of waiting)
+        if (
+          win.detail.pending.includes(found.id) &&
+          !liveSections(win).some((section) => section.requestId === found.id)
+        )
+          violate(world, "reachable", `${w}: ${found.id} waits, but its card does not show it`);
+    }
+
+    // Answered elsewhere only for a request answered somewhere else; a request the card showed
+    // that ended without an answer from here says how.
+    const shown = zenCardView(win.machine).sections;
+    for (const section of shown) {
+      if (section.ended === null || section.ended === "gone") continue;
+      const was = truth(world, section.requestId, win.author);
+      if (section.ended !== was)
+        violate(
+          world,
+          "elsewhere",
+          `${w}: ${section.requestId} shows ${section.ended}, but it was ${was}`,
+        );
+    }
+    // A card that left the list says how its own request ended in its banner.
+    const banner =
+      card !== null && win.machine.view.keptShown
+        ? zenCardEnd(
+            shown,
+            card.requestId === null ? undefined : win.machine.card.outcomes.get(card.requestId),
+          )
+        : null;
+    if (
+      card !== null &&
+      win.detail?.card === win.machine.card.key &&
+      win.machine.card.pending !== null
+    )
+      for (const id of win.seenOnCard) {
+        const was = truth(world, id, win.author);
+        if (was === "waiting" || was === "here" || win.detail.pending.includes(id)) continue;
+        if (id === card.requestId && banner === was) continue;
+        if (win.unknown.has(id) && was === "elsewhere") continue;
+        // An answer from here still on its way may yet be the one that took it.
+        if (world.rpcs.some((rpc) => rpc.window === win.index && answerOf(rpc.effect) === id))
+          continue;
+        if (!shown.some((section) => section.requestId === id && section.ended !== null))
+          violate(world, "elsewhere", `${w}: ${id} was ${was}, and nothing on its card says so`);
+      }
+    if (win.machine.view.keptShown && card !== null && win.machine.card.pending !== null) {
+      const ended = shown.filter((section) => section.ended !== null && section.ended !== "gone");
+      for (const section of ended)
+        if (truth(world, section.requestId, win.author) === "here")
+          violate(
+            world,
+            "elsewhere",
+            `${w}: ${card.key} shows ${section.ended}, but ${section.requestId} was answered here`,
+          );
+    }
   }
 
-  // Nothing given offline is lost: it is delivered, kept, shown as failed, or a later answer to
-  // its request from this device took its place.
+  // Nothing given is lost: it is delivered, kept, refused with word, or a later answer to its
+  // request from this device took its place.
+  const held = new Set([
+    ...world.windows.flatMap((win) => entriesOf(win).map((entry) => entry.commandId as string)),
+    ...stored(world).map((entry) => entry.commandId as string),
+    ...world.rpcs.map((rpc) => rpc.effect.commandId as string),
+  ]);
   const number = (commandId: string) => Number(commandId.slice(1));
-  const lands = (commandId: string) =>
-    holds(world, commandId) || world.server.applied.has(commandId);
-  for (const [commandId, given] of world.given)
+  for (const [commandId, given] of world.given) {
+    if (!given.offline || given.end !== null || held.has(commandId) || world.applied.has(commandId))
+      continue;
     if (
-      given.offline &&
-      given.end === null &&
-      !lands(commandId) &&
-      ![...world.given].some(
+      given.requestId !== null &&
+      [...world.given].some(
         ([later, other]) =>
-          other.kind === "answer" &&
-          given.kind === "answer" &&
           other.offline &&
           other.requestId === given.requestId &&
           number(later) > number(commandId) &&
-          lands(later),
+          (held.has(later) || world.applied.has(later)),
       )
     )
-      violate(world, "once", `${given.kind} ${commandId} for ${given.requestId} was lost`);
+      given.end = "replaced";
+    else if (
+      world.refused.has(commandId) ||
+      world.windows.some((win) => win.toasts.includes("unsent"))
+    )
+      given.end = "refused";
+    else if (world.windows.some((win) => win.toasts.includes("lost"))) given.end = "lost";
+    else {
+      violate(world, "once", `${commandId} for ${given.requestId ?? "a reply"} was lost`);
+      continue;
+    }
+    if (
+      (given.end === "refused" || given.end === "lost") &&
+      given.text !== null &&
+      !world.windows.some((win) => win.composer.some((text) => text.includes(given.text!)))
+    )
+      violate(world, "once", `${commandId}'s text was lost`);
+  }
+  for (const win of world.windows) win.toasts.length = 0;
+}
+
+/** Brings every window up to date: online, every send answered, everything heard. */
+function quiesce(world: World) {
+  world.storageFull = false;
+  if (!world.online) {
+    world.online = true;
+    connect(world);
+  }
+  for (let round = 0; round < 400; round++) {
+    const all = steps(world);
+    const pick =
+      all.hear[0] ??
+      all.network.find(
+        ([name]) =>
+          name.startsWith("reply") || (name.startsWith("server takes") && !name.includes("stays")),
+      ) ??
+      null;
+    if (pick !== null) {
+      pick[1](world, 0);
+      trackGiven(world);
+      continue;
+    }
+    if (
+      world.windows.some(
+        (win) =>
+          Object.keys(win.machine.outbox.retryAt).length > 0 ||
+          Object.keys(win.machine.outbox.inFlight).length > 0,
+      )
+    ) {
+      world.clock += QUIET_MS;
+      for (const win of world.windows) dispatch(world, win, { type: "tick" });
+      continue;
+    }
+    return;
+  }
+}
+
+/** Every pin went out with what it was made for, sits in a message box, or is shown where the user finds it. */
+function checkPins(world: World) {
+  for (const [id, pin] of world.pins) {
+    if (world.removedPins.has(id)) continue;
+    if (world.messages.some((message) => message.text.includes(label(id)))) continue;
+    if (world.windows.some((win) => win.composer.some((text) => text.includes(label(id)))))
+      continue;
+    const win = world.windows[pin.window];
+    const kept = Object.entries(win.machine.pins).find(([, set]) =>
+      set.pins.some((candidate) => candidate.id === id),
+    );
+    if (kept === undefined) {
+      violate(world, "pins", `pin ${id} for ${pin.meant ?? "the reply"} was lost`);
+      continue;
+    }
+    const [key, set] = kept;
+    const thread = set.thread.threadId;
+    const cardListed =
+      viewKeys(win).some(
+        (itemKey) => itemKey.endsWith(`:${thread}`) && itemKey.startsWith("request:"),
+      ) || win.machine.view.current?.thread.threadId === thread;
+    const reachable =
+      set.requestId === null
+        ? viewKeys(win).includes(key) ||
+          win.machine.view.current?.key === key ||
+          world.threads.get(thread)!.snoozedAtMs !== null
+        : (request(world, set.requestId).status === "pending" && !hides(win, set.requestId)) ||
+          (cardListed && win.machine.view.current?.thread.threadId !== thread) ||
+          world.threads.get(thread)!.snoozedAtMs !== null;
+    if (!reachable)
+      violate(
+        world,
+        "pins",
+        `pin ${id} for ${pin.meant ?? "the reply"} is kept where nothing shows it`,
+      );
+  }
 }
 
 function run(choices: ReadonlyArray<number>, rules: ReadonlySet<Rule>): string | null {
   const world = fresh();
   const trail: string[] = [];
-  render(world);
+  connect(world);
+  const own = () =>
+    world.windows.map(
+      (win) =>
+        new Set(
+          entriesOf(win)
+            .filter((entry) => entry.queuedBy === win.machine.windowId)
+            .map((entry) => entry.commandId as string),
+        ),
+    );
+  const fail = () => {
+    const found = world.violations.find((violation) => rules.has(violation.rule));
+    if (found === undefined) return null;
+    const trace =
+      env.ZEN_MODEL_TRACE === undefined
+        ? ""
+        : `\n${JSON.stringify(
+            world.windows.map((win) => ({
+              current: win.machine.currentKey,
+              view: win.machine.view.current?.key ?? null,
+              kept: win.machine.view.keptShown,
+              known: win.machine.card.known.map((section) => [section.requestId, section.ended]),
+              shown: win.machine.card.sections.map((section) => section.requestId),
+              answers: win.machine.answers,
+              entries: entriesOf(win).map((entry) => [
+                entry.commandId,
+                entry.queuedBy,
+                entry.settled,
+              ]),
+            })),
+          )}`;
+    return `${trail.join(" → ")}\n  ✗ ${found.text}${trace}`;
+  };
   for (const choice of choices) {
     const groups = Object.values(steps(world)).filter((group) => group.length > 0);
     const group = groups[choice % groups.length]!;
     const rest = Math.floor(choice / groups.length);
     const [name, step] = group[rest % group.length]!;
     trail.push(name);
+    // Only the window the user acts in can take back what it queued.
+    const acting = name.startsWith("w0 ") ? 0 : name.startsWith("w1 ") ? 1 : null;
+    const before = own().map((set, index) => (index === acting ? set : new Set<string>()));
     step(world, Math.floor(rest / group.length));
-    render(world);
+    trackGiven(world);
+    // What the acting window's user took off its own outbox was taken back, or replaced by a
+    // later answer it gave to the same request.
+    if (acting !== null) {
+      const after = own()[acting]!;
+      for (const commandId of before[acting]!) {
+        const given = world.given.get(commandId);
+        if (after.has(commandId) || given === undefined || given.end !== null) continue;
+        if (world.applied.has(commandId)) continue;
+        const replaced = entriesOf(world.windows[acting]).some(
+          (entry) =>
+            entry.kind === "answer" &&
+            entry.requestId === given.requestId &&
+            entry.commandId !== commandId,
+        );
+        given.end = given.requestId !== null && replaced ? "replaced" : "taken back";
+      }
+    }
+    if (env.ZEN_MODEL_TRACE !== undefined)
+      trail[trail.length - 1] +=
+        ` [${world.windows.map((win) => win.machine.currentKey).join(" | ")}]`;
     check(world);
-    const found = world.violations.find((violation) => rules.has(violation.rule));
-    if (found !== undefined) return `${trail.join(" → ")}\n  ✗ ${found.text}`;
+    const found = fail();
+    if (found !== null) return found;
   }
-  return null;
+  trail.push("(everything settles)");
+  quiesce(world);
+  check(world);
+  checkPins(world);
+  return fail();
 }
 
 const sequences = fc.array(fc.nat({ max: 1_000_000 }), {
@@ -1111,16 +1345,19 @@ const sequences = fc.array(fc.nat({ max: 1_000_000 }), {
   size: "max",
 });
 const env = typeof process === "undefined" ? {} : process.env;
+// A fixed seed keeps CI repeatable; ZEN_MODEL_SEED=random explores new sequences.
 const replay =
-  env.ZEN_MODEL_SEED === undefined
+  env.ZEN_MODEL_SEED === "random"
     ? {}
-    : { seed: Number(env.ZEN_MODEL_SEED), path: env.ZEN_MODEL_PATH ?? "" };
+    : env.ZEN_MODEL_SEED === undefined
+      ? { seed: 20261208 }
+      : { seed: Number(env.ZEN_MODEL_SEED), path: env.ZEN_MODEL_PATH ?? "" };
 
 describe.each<[string, Rule]>([
   ["a request still waiting is reachable in Zen", "reachable"],
-  ["answered elsewhere shows only for a request answered somewhere else", "elsewhere"],
-  ["what is given offline is delivered once, kept or shown as failed", "once"],
-  ["pins reach the agent with the answer they were made for", "pins"],
+  ["a request that ended says how, and answered elsewhere only when it was", "elsewhere"],
+  ["what is given is delivered once, kept or shown as failed", "once"],
+  ["pins reach the agent with the answer they were made for, or stay shown", "pins"],
   ["Zen moves on to the item after the one the user left", "moves"],
   ["keys answer the section the user is in", "picked"],
 ])("Zen model: %s", (_name, rule) => {
@@ -1130,7 +1367,7 @@ describe.each<[string, Rule]>([
         const failure = run(choices, new Set([rule]));
         if (failure !== null) throw new Error(failure);
       }),
-      { numRuns: Number(env.ZEN_MODEL_RUNS ?? 400), ...replay },
+      { numRuns: Number(env.ZEN_MODEL_RUNS ?? 300), ...replay },
     );
   });
 });

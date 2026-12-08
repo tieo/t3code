@@ -23335,7 +23335,6 @@
   "7f30824ff8c8cd55": "Notas fijadas en las páginas",
   "1a17a3b7ceee4110": ["Nota ", ["number"]],
   "71db5885825c7c72": ["Quitar chincheta ", ["number"]],
-  "d6235c65f75e6536": "El hilo aún no se ha cargado.",
   "de5dd95927ea9cdb": "Enviar de nuevo",
   "17d816f9f12bebda": "Este dispositivo no pudo guardar lo que espera para enviarse",
   "309df65050a67025": "Se queda en esta ventana y se envía desde aquí. Mantén la ventana abierta.",
@@ -23346,5 +23345,7 @@
   "20ca790e0c14ee4d": "Ya no espera",
   "9696ea5ac782776a": "No se pudo cambiar lo que espera para enviarse",
   "29a12371719f5c37": "Este dispositivo no puede guardar cambios ahora. Inténtalo de nuevo en un momento.",
-  "c8cb96b82fb1d2f3": "Otra ventana envió primero su propia respuesta."
+  "c8cb96b82fb1d2f3": "Otra ventana envió primero su propia respuesta.",
+  "1b1de9d83664643c": "Las notas fijadas no se enviaron",
+  "e09b5c2a7aed376f": "Su solicitud terminó. Están en el cuadro de mensaje del hilo."
 }

@@ -40,6 +40,8 @@ export interface ZenItem {
   readonly repliedWithoutAnswer: boolean;
   /** The user's own requests this item is about, oldest first. */
   readonly openItems: ReadonlyArray<ZenOpenItem>;
+  /** Changes whenever the thread's waiting state does, so a step taken on the item can tell it landed. */
+  readonly revision: string;
 }
 
 export type ZenQueueThread = Pick<
@@ -69,6 +71,19 @@ export type ZenQueueThread = Pick<
 };
 
 const threadKeyOf = (environmentId: string, threadId: string) => `${environmentId}:${threadId}`;
+
+const revisionOf = (thread: ZenQueueThread) =>
+  JSON.stringify([
+    thread.updatedAt,
+    thread.snoozedUntil,
+    thread.snoozeWakesOnRequest,
+    thread.lastVisitedAt,
+    thread.source?.pendingRuntimeRequest?.id ?? null,
+    thread.pendingSubagentRequest ?? null,
+    thread.pendingGuestMessageCount,
+    thread.hasPendingApprovals,
+    thread.hasPendingUserInput,
+  ]);
 
 function requestSince(thread: ZenQueueThread): number {
   const request = thread.source?.pendingRuntimeRequest;
@@ -143,6 +158,7 @@ export function deriveZenQueue(input: {
           : requestSince(thread),
       repliedWithoutAnswer: kind === "question" && repliedWithoutAnswer(thread),
       openItems: [],
+      revision: revisionOf(thread),
     });
   }
   const openItems = [...input.openItems].sort(
@@ -170,6 +186,10 @@ export function deriveZenQueue(input: {
       since: toSortableTimestamp(openItem.createdAt) ?? 0,
       repliedWithoutAnswer: false,
       openItems: [openItem],
+      revision: JSON.stringify([
+        openItem.lastProgressAt,
+        owner === undefined ? null : revisionOf(owner),
+      ]),
     });
   }
   return items.sort(

@@ -40,8 +40,8 @@ import {
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
-import { addZenPin } from "./zen.logic";
-import { setZenFocusPin, setZenPinMode, setZenPins, useZenStore, type ZenPin } from "./zenStore";
+import { addZenPin, type ZenPin } from "./zen.logic";
+import { dispatchZen, setZenFocusPin, setZenPinMode, useZenStore } from "./zenStore";
 
 const NO_PINS: ReadonlyArray<ZenPin> = [];
 
@@ -160,7 +160,7 @@ export function ZenMockPane({
     else stateGroups.push({ label: state.group, states: [state] });
   }
 
-  const pins = useZenStore((state) => state.pins[pinKey]) ?? NO_PINS;
+  const pins = useZenStore((state) => state.machine.pins[pinKey]?.pins) ?? NO_PINS;
   const pinMode = useZenStore((state) => state.pinMode);
   const onPage = (pin: ZenPin) =>
     pin.page === page.attachmentId && pin.state === (currentState?.id ?? null);
@@ -185,8 +185,9 @@ export function ZenMockPane({
         userActive: navigator.userActivation?.isActive !== false,
       },
     );
-    if (next === null) return;
-    setZenPins(pinKey, next);
+    const added = next?.at(-1);
+    if (added === undefined) return;
+    dispatchZen({ type: "pin-add", pin: added });
     setZenFocusPin(id);
   };
   const syncPins = () => {
