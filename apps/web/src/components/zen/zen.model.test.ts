@@ -16,6 +16,7 @@ import {
   resolveZenShown,
   staleZenLeaving,
   zenActiveSection,
+  zenAnswerStep,
   zenCardEnd,
   zenDockSection,
   zenFollowingKey,
@@ -24,6 +25,7 @@ import {
   zenRequestMark,
   visibleZenItems,
   type ZenAnswer,
+  type ZenAnswerEvent,
   type ZenSection,
   type ZenSectionEnd,
   type ZenShown,
@@ -33,7 +35,7 @@ import {
   dropZenOutboxEntry,
   dropZenOutboxEntryWithNotes,
   isZenOutboxBegun,
-  mergeZenOutbox,
+  joinZenOutbox,
   NO_ZEN_OUTBOX_PENDING,
   queueZenOutboxEntry,
   takeBackZenOutboxEntry,
@@ -158,7 +160,10 @@ interface World {
   readonly rpcs: Rpc[];
   nextId: number;
   readonly given: Map<string, Given>;
-  readonly pins: Map<string, { readonly meant: string; state: "kept" | "queued" | "sent" }>;
+  readonly pins: Map<
+    string,
+    { readonly meant: string; state: "kept" | "queued" | "sent" | "returned" }
+  >;
   /** The pins window 0 keeps, by where they are kept. */
   readonly violations: Array<{ readonly rule: Rule; readonly text: string }>;
 }
@@ -330,7 +335,7 @@ function render(world: World) {
     world.sections = resolveZenSections({
       pending: detail === undefined ? null : asPending(detail),
       previous: world.sections,
-      hidden: (requestId) => answer(requestId) === "sending",
+      hidden: (requestId) => answer(requestId)?.sending === true,
       answeredHere: (requestId) => answer(requestId) !== undefined,
       outcome,
     });
@@ -426,14 +431,36 @@ function change(
   const write = writeZenOutbox(storageOf(world), apply, window.pending, options);
   window.pending = write.pending;
   window.entries = write.entries;
+  lost(world, index, write.lost);
   if (!write.failed) world.windows[index === 0 ? 1 : 0].stale = true;
 }
 
 /** zenOutbox's storage listener. */
 function hear(world: World, index: 0 | 1) {
   const window = world.windows[index];
-  window.entries = mergeZenOutbox(stored(world), window.pending);
+  const joined = joinZenOutbox(stored(world), window.pending);
+  window.pending = joined.pending;
+  window.entries = joined.entries;
+  lost(world, index, joined.lost);
   window.stale = false;
+}
+
+/** reportLost: another window's answer took their place; the window says so and keeps the text. */
+function lost(world: World, index: 0 | 1, entries: ReadonlyArray<ZenOutboxEntry>) {
+  for (const entry of entries) {
+    world.given.get(entry.commandId)!.end = "refused";
+    if (index === 0 && entry.kind === "answer") step(world, entry.requestId, "unqueue");
+    if (entry.kind === "message")
+      for (const pin of world.given.get(entry.commandId)!.pins)
+        world.pins.get(pin)!.state = "returned";
+  }
+}
+
+/** stepZenAnswer, in window 0. */
+function step(world: World, requestId: string, event: ZenAnswerEvent) {
+  const next = zenAnswerStep(world.store.answers[mark(requestId)], event);
+  if (next === undefined) delete world.store.answers[mark(requestId)];
+  else world.store.answers[mark(requestId)] = next;
 }
 
 const holds = (world: World, commandId: string) =>
@@ -499,7 +526,7 @@ function advance(world: World, from: Leave) {
     (item) =>
       item.key !== from.key &&
       listed.has(item.key) &&
-      world.store.answers[zenMarkOf(item)] !== "sending",
+      world.store.answers[zenMarkOf(item)]?.sending !== true,
   )?.key;
   const now = world.view.current?.key;
   if (expected !== undefined && now !== expected)
@@ -531,7 +558,7 @@ function answerOnline(world: World, section: ZenSection) {
   const thread = cardThread(world)!;
   const others = liveSections(world).length > 1;
   const from = leaveOf(world);
-  world.store.answers[mark(section.requestId)] = "sending";
+  step(world, section.requestId, "send");
   const commandId = newCommand(world, {
     author: "w0",
     kind: "answer",
@@ -596,7 +623,7 @@ function answerOffline(world: World, index: 0 | 1, requestId: string, option: st
   }
   if (replaced !== undefined) world.given.get(replaced.commandId)!.end = "replaced";
   if (index !== 0) return;
-  world.store.answers[mark(requestId)] = "waiting";
+  step(world, requestId, "queue");
   queuePinnedNotes(world, mark(requestId), thread, requestId);
 }
 
@@ -642,7 +669,7 @@ function takeBack(world: World, index: 0 | 1, entry: ZenOutboxEntry) {
       continue;
     world.given.get(gone.commandId)!.end = "taken back";
     if (index !== 0) continue;
-    if (gone.kind === "answer") delete world.store.answers[mark(gone.requestId)];
+    if (gone.kind === "answer") step(world, gone.requestId, "unqueue");
     if (gone.kind === "message" && gone.pins !== undefined) {
       const kept = world.store.pins[gone.pins.key] ?? [];
       world.store.pins[gone.pins.key] = [...(gone.pins.pins as unknown as Pin[]), ...kept];
@@ -665,8 +692,7 @@ function deliver(world: World, index: 0 | 1) {
     change(world, index, (entries) => zenOutboxBeginSend(entries, entry, now, `w${index}`));
     if (!isZenOutboxBegun(window.entries, entry, now, `w${index}`)) continue;
     window.inFlight.add(entry.id);
-    if (index === 0 && entry.kind === "answer")
-      world.store.answers[mark(entry.requestId)] = "sending";
+    if (index === 0 && entry.kind === "answer") step(world, entry.requestId, "send");
     world.rpcs.push({
       kind: entry.kind,
       window: index,
@@ -723,19 +749,27 @@ function settle(world: World, rpc: Rpc, outcome: "ok" | "refused" | "unknown") {
     return;
   }
   if (rpc.entryId === null) {
-    const key = mark(rpc.requestId!);
-    if (outcome === "ok") pinsWent(world, key, rpc.requestId!, "sent");
-    else if (outcome === "refused") delete world.store.answers[key];
-    else if (world.store.answers[key] !== undefined) world.store.answers[key] = "unknown";
+    step(
+      world,
+      rpc.requestId!,
+      outcome === "ok" ? "sent" : outcome === "refused" ? "failed" : "unsure",
+    );
+    if (outcome === "ok") pinsWent(world, mark(rpc.requestId!), rpc.requestId!, "sent");
     return;
   }
   const window = world.windows[rpc.window];
   window.inFlight.delete(rpc.entryId);
+  const own = rpc.window === 0 && rpc.requestId !== null;
   if (outcome === "unknown") {
+    if (own) step(world, rpc.requestId!, "unsure");
     window.retrying.add(rpc.entryId);
     return;
   }
   if (outcome === "ok") {
+    if (own) {
+      step(world, rpc.requestId!, "sent");
+      step(world, rpc.requestId!, "unqueue");
+    }
     change(
       world,
       rpc.window,
@@ -747,7 +781,10 @@ function settle(world: World, rpc: Rpc, outcome: "ok" | "refused" | "unknown") {
     return;
   }
   // Refused: it never goes out, nor do the notes after it; their text moves to the message box.
-  if (rpc.window === 0 && rpc.requestId !== null) delete world.store.answers[mark(rpc.requestId)];
+  if (own) {
+    step(world, rpc.requestId!, "failed");
+    step(world, rpc.requestId!, "unqueue");
+  }
   for (const note of [
     { commandId: rpc.commandId },
     ...zenOutboxNotesAfter(window.entries, rpc.entryId),
