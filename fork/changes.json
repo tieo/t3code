@@ -137,6 +137,18 @@
         "https://github.com/pingdotgg/t3code/issues/48620",
         "https://github.com/pingdotgg/t3code/issues/49383"
       ]
+    },
+    {
+      "id": "self-hosted-ghe-pr-without-checkout",
+      "summary": "Recognize hyphenated self-hosted GitHub/GitLab enterprise subdomains and allow reading PRs on hosts that already have local server credentials even when the project has no checkout on that host",
+      "terms": [
+        "hyphenated github enterprise host",
+        "isGitHubHost",
+        "hasConfiguredHost",
+        "self-hosted PR without checkout",
+        "provider-unsupported enterprise host"
+      ],
+      "upstream": []
     }
   ]
 }
