@@ -25,12 +25,14 @@ import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
+  zenDrafts,
   zenHandOff,
   type ZenEffect,
   type ZenSendResult,
   type ZenSendStep,
   type ZenToast,
 } from "./zenMachine";
+import { openZenDraftStore } from "./zenDraftStore";
 import { openZenOutboxStore } from "./zenOutboxStore";
 import { dispatchZen, setZenRunner, useZenStore } from "./zenStore";
 
@@ -66,6 +68,7 @@ function wake(at: number) {
 }
 
 const store = typeof window === "undefined" ? null : openZenOutboxStore();
+const drafts = typeof window === "undefined" ? null : openZenDraftStore();
 const STORE_BOUND_MS = 10_000;
 
 // Changes reach the store one at a time, in the order the machine made them. Once one is refused,
@@ -397,6 +400,24 @@ export function ZenEffects() {
       window.removeEventListener("pagehide", hide);
       window.removeEventListener("pageshow", show);
       stop();
+    };
+  }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- what this tab typed and pinned outlives a reload in the tab's own storage
+  useEffect(() => {
+    if (drafts === null) return;
+    const saved = drafts.read();
+    if (saved !== null) dispatchZen({ type: "drafts", saved });
+    let last = useZenStore.getState().machine;
+    const stop = useZenStore.subscribe(({ machine }) => {
+      const same = (key: "dock" | "pins" | "drafts" | "commands") => machine[key] === last[key];
+      if (same("dock") && same("pins") && same("drafts") && same("commands")) return;
+      last = machine;
+      drafts.save(zenDrafts(machine));
+    });
+    window.addEventListener("pagehide", drafts.flush);
+    return () => {
+      stop();
+      window.removeEventListener("pagehide", drafts.flush);
     };
   }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an undone snooze brings its item back, though the server's list may never have dropped it
