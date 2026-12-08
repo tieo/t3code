@@ -130,6 +130,18 @@ export function ModelRowContent(
               <Text className="text-xs text-foreground">
                 {gt({ context: "model cannot be used" })`Unavailable`}
               </Text>
+            ) : props.option.isLimited ? (
+              <View className="flex-row items-center gap-1">
+                <SymbolView
+                  name="exclamationmark.circle"
+                  size={12}
+                  tintColorClassName="accent-warning-foreground"
+                  type="monochrome"
+                />
+                <Text className="text-xs text-warning-foreground">
+                  {gt({ context: "model whose account has no usage left" })`Limited`}
+                </Text>
+              </View>
             ) : null}
           </View>
           {subtitle ? (
