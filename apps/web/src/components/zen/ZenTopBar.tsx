@@ -55,6 +55,8 @@ function ZenQueueLine({
                       "bg-foreground/8 group-hover/segment:bg-foreground/40",
                     segment.tone === "behind" &&
                       "bg-transparent ring-1 ring-foreground/30 ring-inset group-hover/segment:bg-foreground/40",
+                    segment.tone === "refused" &&
+                      "bg-destructive/60 group-hover/segment:bg-destructive",
                     current && "top-[9.5px] h-[5px] bg-foreground ring-0",
                   )}
                 />
