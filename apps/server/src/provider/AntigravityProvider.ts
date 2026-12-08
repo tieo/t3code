@@ -235,7 +235,10 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
-  readonly probeUsage?: Effect.Effect<ServerProviderUsageLimits>;
+  /** Reads the account's limits; windows name the given models they meter. */
+  readonly probeUsage?: (
+    models: ReadonlyArray<ServerProviderModel>,
+  ) => Effect.Effect<ServerProviderUsageLimits>;
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
@@ -372,7 +375,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     : (options.usageAccess ?? Effect.succeed(false));
   let lastUsageReadAt: number | undefined;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
-    if (!options.probeUsage || (yield* PublishingUsage)) return;
+    const probeUsage = options.probeUsage;
+    if (!probeUsage || (yield* PublishingUsage)) return;
     if (!(yield* usageAccess)) return yield* denyUsage;
     const now = yield* Clock.currentTimeMillis;
     if (
@@ -385,7 +389,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     lastUsageReadAt = now;
     yield* FiberHandle.run(
       usageRead,
-      withUsageAccess(usageAccess, options.probeUsage).pipe(
+      SubscriptionRef.get(metadata).pipe(
+        Effect.flatMap((state) => withUsageAccess(usageAccess, probeUsage(state.draft.models))),
         Effect.flatMap((probed) =>
           SubscriptionRef.update(metadata, (state) => ({
             ...state,
