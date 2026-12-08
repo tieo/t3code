@@ -9,17 +9,22 @@ import {
   type PendingUserInputAnswer,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
-import { threadOutboxRetryDelayMs } from "@t3tools/client-runtime/state/thread-outbox";
+import {
+  shouldRetryThreadOutboxDelivery,
+  threadOutboxRetryDelayMs,
+} from "@t3tools/client-runtime/state/thread-outbox";
 import {
   seedUserInputDraftAnswers,
   type PendingThreadRequests,
-  type ThreadPendingApproval,
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
+import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 import {
   CommandId,
   MessageId,
+  type EnvironmentId,
+  type OpenItemId,
   type ProviderApprovalDecision,
   type ProviderInteractionMode,
   type RuntimeMode,
@@ -28,6 +33,7 @@ import {
 } from "@t3tools/contracts";
 
 import {
+  addZenPin,
   resolveZenSections,
   resolveZenShown,
   sameZenSections,
@@ -41,7 +47,6 @@ import {
   zenPinsMessage,
   zenRequestMark,
   zenThreadKey,
-  ZEN_MAX_PINS,
   type ZenAnswer,
   type ZenCommandState,
   type ZenPin,
@@ -50,34 +55,57 @@ import {
   type ZenShown,
 } from "./zen.logic";
 import {
+  applyZenOutboxOps,
   canTakeBackZenOutbox,
-  dropZenOutboxEntry,
-  dropZenOutboxEntryWithNotes,
-  isZenOutboxBegun,
-  isZenOutboxSentElsewhere,
-  joinZenOutbox,
-  NO_ZEN_OUTBOX_PENDING,
-  putZenOutboxEntry,
-  queueZenOutboxEntry,
-  readStoredZenOutbox,
-  staleZenOutboxSettled,
-  takeBackZenOutboxEntry,
-  writeZenOutbox,
+  isZenOutboxSettledStale,
   zenOutboxAnswerId,
-  zenOutboxBeginSend,
-  zenOutboxDue,
-  zenOutboxNotesAfter,
+  zenOutboxBackoffUntil,
+  zenOutboxHeldUntil,
+  zenOutboxNextStep,
+  zenOutboxWaits,
+  ZEN_STEP_BOUND_MS,
   type ZenOutboxEntries,
+  type ZenOutboxGone,
   type ZenOutboxEntry,
-  type ZenOutboxNotes,
-  type ZenOutboxPending,
-  type ZenOutboxStorage,
+  type ZenOutboxOp,
+  type ZenOutboxOpenItem,
+  type ZenOutboxOpResult,
 } from "./zenOutbox";
 
 export type ZenUndoAction = "answered" | "replied" | "done" | "kept" | "snoozed" | "closed";
 
 /** How a command ended: it landed, it may have landed, or the machine refused it. */
 export type ZenOutcome = "ok" | "unknown" | "refused";
+
+/** How a send came back, as the client saw it. */
+export type ZenSendResult =
+  | { readonly kind: "ok" }
+  | {
+      readonly kind: "failure";
+      readonly error: unknown;
+      /** Cut off before an answer came: it may have landed. */
+      readonly interrupted: boolean;
+      /** The client cannot tell whether it landed, as when its socket was lost. */
+      readonly outcomeUnknown: boolean;
+      readonly message: string;
+    };
+
+// A window still loading its server's config refuses pinning and snoozing; that passes.
+const CONFIG_PENDING = new Set(["ThreadPinningUnsupportedError", "ThreadSnoozeUnsupportedError"]);
+
+/** Whether a send landed, may have landed, or was refused for good. */
+function zenSendOutcome(result: ZenSendResult, outbox: boolean): ZenOutcome {
+  if (result.kind === "ok") return "ok";
+  if (result.interrupted || result.outcomeUnknown) return "unknown";
+  const tag =
+    typeof result.error === "object" && result.error !== null && "_tag" in result.error
+      ? String(result.error._tag)
+      : null;
+  if (tag !== null && CONFIG_PENDING.has(tag)) return "unknown";
+  // An outbox entry keeps trying what its retry rule calls passing; a direct send says it failed.
+  if (outbox && shouldRetryThreadOutboxDelivery(result.error)) return "unknown";
+  return "refused";
+}
 
 /** What Zen needs of a thread beyond its queue item. */
 export interface ZenThreadInfo {
@@ -86,6 +114,30 @@ export interface ZenThreadInfo {
   /** The thread's shell names a pending request, snoozed or not. */
   readonly waiting: boolean;
   readonly snoozed: boolean;
+  readonly pinned: boolean;
+  readonly canSnooze: boolean;
+}
+
+type ZenThreadShell = Parameters<typeof canSnooze>[0] & {
+  readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ProviderInteractionMode;
+  readonly snoozedUntil?: string | null;
+  readonly pinnedAt?: string | null;
+};
+
+/** What Zen reads of a thread's shell at a time. */
+export function zenThreadInfo(shell: ZenThreadShell, now: string): ZenThreadInfo {
+  return {
+    runtimeMode: shell.runtimeMode,
+    interactionMode: shell.interactionMode,
+    waiting:
+      shell.hasPendingApprovals ||
+      shell.hasPendingUserInput ||
+      shell.source?.pendingRuntimeRequest != null,
+    snoozed: shell.snoozedUntil != null && shell.snoozedUntil > now,
+    pinned: shell.pinnedAt != null,
+    canSnooze: canSnooze(shell, { now }),
+  };
 }
 
 /** Pins kept for one request, or for an item's reply when `requestId` is null. */
@@ -113,7 +165,7 @@ export interface ZenClosing {
   readonly revisions: Readonly<Record<string, string>>;
 }
 
-type ZenCommand =
+type ZenCommand = (
   | {
       readonly kind: "answer";
       readonly mark: string;
@@ -126,6 +178,7 @@ type ZenCommand =
       readonly notesAfter: boolean;
       readonly dockKey: string | null;
       readonly advance: ZenFrom | null;
+      readonly what: "answer" | "decision";
     }
   | { readonly kind: "notes"; readonly key: string; readonly pins: ZenPinSet }
   | {
@@ -136,7 +189,11 @@ type ZenCommand =
       readonly staysOpen: boolean;
       readonly advance: ZenFrom | null;
     }
-  | { readonly kind: "outbox"; readonly entry: ZenOutboxEntry };
+) & {
+  readonly thread: ScopedThreadRef;
+  /** When it went out, so a send that never answers counts as one that may have landed. */
+  readonly at: number;
+};
 
 /** A Done, Keep or Remind this window gave, kept until its send settles. */
 type ZenLeaving =
@@ -147,12 +204,21 @@ type ZenLeaving =
       readonly pins: ZenPinSet | null;
       readonly from: ZenFrom;
     }
-  | { readonly kind: "snooze"; readonly itemKey: string; readonly from: ZenFrom };
+  | { readonly kind: "snooze"; readonly item: ZenItem; readonly from: ZenFrom };
 
 /** What the user did with an item that the server refused, shown on its card. */
 export interface ZenLeaveFailure {
   readonly action: "done" | "keep" | "snooze";
   readonly message: string | null;
+}
+
+/** What an undo brings back: the item, and what its Done, Keep or Remind changed. */
+export interface ZenReopen {
+  readonly item: ZenItem;
+  readonly unpin: boolean;
+  readonly unsnooze: boolean;
+  readonly unread: boolean;
+  readonly openItems: ReadonlyArray<ZenOutboxOpenItem>;
 }
 
 export interface ZenCard {
@@ -167,22 +233,70 @@ export interface ZenCard {
   readonly sections: ReadonlyArray<ZenSection>;
 }
 
+/** What happens once the store says whether one change of this window took. */
+type ZenThen =
+  | {
+      readonly kind: "claim";
+      readonly id: string;
+      readonly commandId: string;
+      readonly step: string;
+      readonly landed: ReadonlyArray<string>;
+    }
+  | {
+      readonly kind: "settled";
+      readonly entry: ZenOutboxEntry;
+      readonly outcome: "ok" | "refused";
+      readonly message: string | null;
+      readonly notesSent: boolean;
+    }
+  | { readonly kind: "queued"; readonly entry: ZenOutboxEntry }
+  | { readonly kind: "taken-back"; readonly entry: ZenOutboxEntry };
+
+/** A change this window made that the store has not confirmed yet. */
+interface ZenWrite {
+  readonly id: number;
+  readonly ops: ReadonlyArray<ZenOutboxOp>;
+  readonly then: ReadonlyArray<{ readonly op: number; readonly then: ZenThen }>;
+  /** How the change went in this window's own copy, for entries only it holds. */
+  readonly optimistic: ReadonlyArray<ZenOutboxOpResult>;
+  readonly failed: boolean;
+  /** Made while an earlier change waits to be retried, so it waits too, behind it. */
+  readonly held?: true;
+}
+
+/** An entry this window sends: the step on its way, once its claim took, and since when. */
+interface ZenSending {
+  readonly entry: ZenOutboxEntry;
+  readonly step: string;
+  readonly sendId: string | null;
+  readonly at: number;
+  readonly landed: ReadonlyArray<string>;
+}
+
 export interface ZenOutboxState {
+  /** The first read of the store came back; nothing goes out before. */
+  readonly loaded: boolean;
+  /** The store as last read or written here. */
+  readonly stored: ZenOutboxEntries;
+  /** What this window shows and decides from: the store with its own changes on top. */
   readonly entries: ZenOutboxEntries;
-  readonly pending: ZenOutboxPending;
+  /** The commands that left the outbox, in the same view. */
+  readonly gone: ZenOutboxGone;
+  readonly writes: ReadonlyArray<ZenWrite>;
+  readonly nextWrite: number;
   readonly storeFailed: boolean;
-  /** Entries this window is sending, by id, with the command id sent. */
-  readonly inFlight: Readonly<Record<string, string>>;
-  /** When this window tries an entry again, after a send that may not have landed. */
-  readonly retryAt: Readonly<Record<string, number>>;
-  readonly attempts: Readonly<Record<string, number>>;
+  /** When a change the store refused is tried again. */
+  readonly retryStoreAt: number | null;
+  readonly sending: Readonly<Record<string, ZenSending>>;
+  /** When the store last refused this window's claim on an entry, which waits before claiming again. */
+  readonly claimRefused: Readonly<Record<string, number>>;
 }
 
 export interface ZenUndoState {
   readonly id: number;
   readonly action: ZenUndoAction;
   /** Null when the action has no way back, such as an answer the agent already has. */
-  readonly revert: ZenEffect | null;
+  readonly revert: ZenReopen | null;
   readonly itemKey: string | null;
 }
 
@@ -201,6 +315,8 @@ export interface ZenMachine {
   readonly heardQueue: boolean;
   readonly threads: ReadonlyMap<string, ZenThreadInfo>;
   readonly connected: ReadonlySet<string>;
+  /** Connected machines whose config this window loaded, so every command it sends is known. */
+  readonly ready: ReadonlySet<string>;
   readonly currentKey: string | null;
   /** How often the user went to another item, so a send landing later moves nobody who did. */
   readonly moves: number;
@@ -219,15 +335,17 @@ export interface ZenMachine {
   /** Text in the dock, by the request it answers (or the item, for a reply). */
   readonly dock: Readonly<Record<string, string>>;
   readonly pins: Readonly<Record<string, ZenPinSet>>;
+  /** Clicking a page pins a note instead of using the page; it ends with the item. */
+  readonly pinMode: boolean;
   readonly outbox: ZenOutboxState;
   readonly undo: ZenUndoState | null;
   /** Done, Keep and Remind given here, by command id, until their send settles. */
   readonly leaving: Readonly<Record<string, ZenLeaving>>;
-  /** The last of those the server refused, by item key, until the user acts on the item again. */
-  readonly failed: Readonly<Record<string, ZenLeaveFailure>>;
   /** Items whose Done, Keep or Remind from here landed, with their thread: once off the list,
    * they are not kept in view. */
   readonly left: Readonly<Record<string, string>>;
+  /** Items a Done, Keep or Remind from here landed on, with their thread, until the list drops them. */
+  readonly doneOn: Readonly<Record<string, string>>;
 }
 
 export interface ZenMessage {
@@ -237,7 +355,8 @@ export interface ZenMessage {
 }
 
 export type ZenToast =
-  | { readonly kind: "lost" }
+  /** `about` names the command ids of what the toast speaks for. */
+  | { readonly kind: "lost"; readonly about: ReadonlyArray<string> }
   | { readonly kind: "store-failed" }
   | { readonly kind: "unchanged" }
   | {
@@ -246,61 +365,76 @@ export type ZenToast =
       readonly thread: ScopedThreadRef;
       readonly kept: boolean;
       readonly message: string | null;
+      readonly about: ReadonlyArray<string>;
     }
-  | { readonly kind: "pins-moved"; readonly thread: ScopedThreadRef };
-
-export type ZenEffect =
+  | { readonly kind: "pins-moved"; readonly thread: ScopedThreadRef }
+  /** A send made while connected failed; pinned notes offer to go again. */
   | {
-      readonly type: "respond";
+      readonly kind: "send-failed";
+      readonly what: "answer" | "decision" | "message" | "notes";
+      readonly thread: ScopedThreadRef;
+      readonly message: string | null;
+      readonly notesKey: string | null;
+    }
+  | {
+      readonly kind: "undo-failed";
+      readonly thread: ScopedThreadRef;
+      readonly message: string | null;
+      readonly about: ReadonlyArray<string>;
+    };
+
+/** One command a send makes; every one with a command id is answered from its receipt if repeated. */
+export type ZenSendStep =
+  | {
+      readonly kind: "respond";
       readonly commandId: CommandId;
       readonly thread: ScopedThreadRef;
       readonly requestId: RuntimeRequestId;
       readonly answers: Readonly<Record<string, PendingUserInputAnswer>>;
-      readonly outbox: boolean;
     }
   | {
-      readonly type: "decide";
+      readonly kind: "decide";
       readonly commandId: CommandId;
       readonly thread: ScopedThreadRef;
       readonly requestId: RuntimeRequestId;
       readonly decision: ProviderApprovalDecision;
+      readonly feedback: string | null;
     }
   | {
-      readonly type: "feedback";
-      readonly commandId: CommandId;
-      readonly thread: ScopedThreadRef;
-      readonly approval: ThreadPendingApproval;
-      readonly text: string;
-    }
-  | {
-      readonly type: "message";
+      readonly kind: "message";
       readonly commandId: CommandId;
       readonly thread: ScopedThreadRef;
       readonly messageId: MessageId;
       readonly message: ZenMessage;
-      readonly outbox: boolean;
-      /** Pinned notes kept under this key, which a failed send offers to send again. */
-      readonly notesKey: string | null;
     }
   | {
-      readonly type: "snooze";
+      readonly kind: "snooze";
       readonly commandId: CommandId;
       readonly thread: ScopedThreadRef;
       readonly until: string;
-      readonly outbox: true;
     }
   | {
-      readonly type: "read";
+      readonly kind: "unsnooze" | "pin" | "unpin" | "unread";
       readonly commandId: CommandId;
       readonly thread: ScopedThreadRef;
-      readonly keep: boolean;
-      readonly readAt: string | null;
-      readonly openItems: Extract<ZenOutboxEntry, { kind: "read" }>["openItems"];
-      /** Sent first, so a note that fails keeps the item open with its pins. */
-      readonly notes: ZenOutboxNotes | null;
-      readonly outbox: true;
     }
-  | { readonly type: "reopen"; readonly item: ZenItem; readonly keep: boolean }
+  | {
+      readonly kind: "visit";
+      readonly commandId: CommandId;
+      readonly thread: ScopedThreadRef;
+      readonly visitedAt: string;
+    }
+  | {
+      readonly kind: "close-item" | "reopen-item";
+      readonly environmentId: EnvironmentId;
+      readonly itemId: OpenItemId;
+    };
+
+export type ZenEffect =
+  /** One command to the machine; its result comes back as `sent` under the same id. */
+  | { readonly type: "send"; readonly id: string; readonly step: ZenSendStep }
+  /** One change to the shared outbox; how it went comes back as `stored` or `store-failed`. */
+  | { readonly type: "store"; readonly write: number; readonly ops: ReadonlyArray<ZenOutboxOp> }
   | { readonly type: "composer"; readonly thread: ScopedThreadRef; readonly text: string }
   | { readonly type: "toast"; readonly toast: ZenToast }
   /** Dispatch a tick at this time, for a send to try again. */
@@ -318,16 +452,23 @@ export type ZenEvent =
       readonly pending: PendingThreadRequests | null;
       readonly outcomes: ReadonlyMap<string, ZenRequestOutcome>;
     }
-  | { readonly type: "connected"; readonly environmentIds: ReadonlySet<string> }
-  | { readonly type: "storage" }
   | {
-      readonly type: "settled";
-      readonly commandId: string;
-      readonly outcome: ZenOutcome;
-      readonly message?: string | null;
-      /** A read whose pinned notes went out before a later step failed. */
-      readonly notesSent?: boolean;
+      readonly type: "connected";
+      readonly environmentIds: ReadonlySet<string>;
+      readonly ready: ReadonlySet<string>;
     }
+  /** The outbox as the store holds it: after one of this window's changes, or as read. */
+  | {
+      readonly type: "stored";
+      readonly write: number | null;
+      readonly entries: ZenOutboxEntries;
+      readonly gone: ZenOutboxGone;
+      readonly results?: ReadonlyArray<ZenOutboxOpResult>;
+    }
+  /** Changes a closed page handed on, which this window stores as its own. */
+  | { readonly type: "adopt"; readonly ops: ReadonlyArray<ZenOutboxOp> }
+  | { readonly type: "store-failed"; readonly write: number }
+  | { readonly type: "sent"; readonly id: string; readonly result: ZenSendResult }
   | { readonly type: "tick" }
   | { readonly type: "thread-undone"; readonly thread: ScopedThreadRef }
   | { readonly type: "go"; readonly key: string }
@@ -357,7 +498,9 @@ export type ZenEvent =
     }
   | { readonly type: "dock-text"; readonly text: string }
   | { readonly type: "dock-send" }
-  | { readonly type: "pin-add"; readonly pin: Omit<ZenPin, "note"> }
+  | { readonly type: "pin-mode"; readonly on: boolean }
+  /** A click on a page; it pins only one the reader made while pinning. */
+  | { readonly type: "pin-add"; readonly pin: Omit<ZenPin, "note">; readonly active: boolean }
   | { readonly type: "pin-note"; readonly key: string; readonly id: string; readonly note: string }
   | { readonly type: "pin-remove"; readonly key: string; readonly id: string }
   | { readonly type: "send-notes"; readonly key: string }
@@ -368,23 +511,27 @@ export type ZenEvent =
   | { readonly type: "undo-expired"; readonly id: number }
   | { readonly type: "take-back"; readonly id: string };
 
-/** What a step reads of the world: the device's storage, the clock, and fresh ids. */
+/** What a step reads of the world: the clock and fresh ids. */
 export interface ZenIo {
-  readonly storage: ZenOutboxStorage | null;
   readonly now: number;
   readonly newId: () => string;
 }
 
 const NO_OUTCOMES: ReadonlyMap<string, ZenRequestOutcome> = new Map();
 const RECENT_CARDS = 8;
+// How long before a change the store refused is tried again.
+const STORE_RETRY_MS = 5_000;
+// How long a window waits to claim an entry again after the store refused its claim.
+const CLAIM_PAUSE_MS = 1_000;
 
-export function zenMachine(windowId: string, entries: ZenOutboxEntries): ZenMachine {
+export function zenMachine(windowId: string): ZenMachine {
   return {
     windowId,
     queue: [],
     heardQueue: false,
     threads: new Map(),
     connected: new Set(),
+    ready: new Set(),
     currentKey: null,
     moves: 0,
     shown: null,
@@ -405,18 +552,23 @@ export function zenMachine(windowId: string, entries: ZenOutboxEntries): ZenMach
     drafts: {},
     dock: {},
     pins: {},
+    pinMode: false,
     outbox: {
-      entries,
-      pending: NO_ZEN_OUTBOX_PENDING,
+      loaded: false,
+      stored: {},
+      entries: {},
+      gone: {},
+      writes: [],
+      nextWrite: 1,
       storeFailed: false,
-      inFlight: {},
-      retryAt: {},
-      attempts: {},
+      retryStoreAt: null,
+      sending: {},
+      claimRefused: {},
     },
     undo: null,
     leaving: {},
-    failed: {},
     left: {},
+    doneOn: {},
   };
 }
 
@@ -435,6 +587,8 @@ const without = <T>(record: Readonly<Record<string, T>>, key: string): Record<st
   return next;
 };
 const newCommandId = (ctx: Ctx) => CommandId.make(ctx.io.newId());
+const threadOf = (entry: ZenOutboxEntry): ScopedThreadRef =>
+  ({ environmentId: entry.environmentId, threadId: entry.threadId }) as ScopedThreadRef;
 
 function patch(ctx: Ctx, next: Partial<ZenMachine>) {
   ctx.s = { ...ctx.s, ...next };
@@ -464,36 +618,88 @@ function setOutbox(ctx: Ctx, next: Partial<ZenOutboxState>) {
   patch(ctx, { outbox: { ...ctx.s.outbox, ...next } });
 }
 
-/** One change to the stored outbox; false when the device could not store it. */
+/**
+ * One change to the shared outbox. This window shows it at once; what it moves elsewhere (text
+ * to the message box, pins back, a toast) waits for the store to say it took, so only the window
+ * whose change took does it. Returns how it went in this window's copy.
+ */
 function writeOutbox(
   ctx: Ctx,
-  apply: (entries: ZenOutboxEntries) => ZenOutboxEntries,
-  options?: { readonly forget?: boolean },
-): boolean {
-  const before = ctx.s.outbox;
-  const write = writeZenOutbox(
-    ctx.io.storage,
-    apply,
-    ctx.io.storage === null ? { put: before.entries, removed: {} } : before.pending,
-    { ...options, now: iso(ctx.io.now) },
+  ops: ReadonlyArray<ZenOutboxOp>,
+  then: ReadonlyArray<{ readonly op: number; readonly then: ZenThen }> = [],
+): ReadonlyArray<ZenOutboxOpResult> {
+  const outbox = ctx.s.outbox;
+  const applied = applyZenOutboxOps(outbox.entries, ops, ctx.io.now, outbox.gone);
+  // The store takes changes in the order they were made, so none goes ahead of one it refused.
+  const behind = outbox.writes.some((candidate) => candidate.failed);
+  const write: ZenWrite = {
+    id: outbox.nextWrite,
+    ops,
+    then,
+    optimistic: applied.results,
+    failed: behind,
+    ...(behind ? { held: true as const } : {}),
+  };
+  setOutbox(ctx, {
+    entries: applied.entries,
+    gone: applied.gone,
+    writes: [...outbox.writes, write],
+    nextWrite: outbox.nextWrite + 1,
+  });
+  if (!behind) ctx.effects.push({ type: "store", write: write.id, ops });
+  return applied.results;
+}
+
+/** An entry the store has not got and no change on its way to the store carries. */
+function onlyHere(outbox: ZenOutboxState, id: string) {
+  return (
+    outbox.stored[id] === undefined &&
+    !outbox.writes.some(
+      (write) => !write.failed && write.ops.some((op) => op.op === "queue" && op.entry.id === id),
+    )
   );
-  setOutbox(ctx, { entries: write.entries, pending: write.pending, storeFailed: write.failed });
-  lostEntries(ctx, write.lost);
-  if (write.failed && !before.storeFailed)
-    ctx.effects.push({ type: "toast", toast: { kind: "store-failed" } });
-  return !write.failed;
+}
+
+/**
+ * What may go out from here while the store refuses changes: an entry this window queued and only
+ * it holds. A closed page's hand-off may sit in another window too, so it waits for the store.
+ */
+function ownOnlyHere(s: ZenMachine, entry: ZenOutboxEntry) {
+  return entry.queuedBy === s.windowId && onlyHere(s.outbox, entry.id);
+}
+
+/** The store's outbox with this window's unconfirmed changes on top. */
+function viewOf(
+  stored: ZenOutboxEntries,
+  gone: ZenOutboxGone,
+  writes: ReadonlyArray<ZenWrite>,
+  now: number,
+) {
+  return writes.reduce<{ entries: ZenOutboxEntries; gone: ZenOutboxGone }>(
+    (view, write) => applyZenOutboxOps(view.entries, write.ops, now, view.gone),
+    { entries: stored, gone },
+  );
+}
+
+/** What this window has not stored yet that a user gave: a closing page hands it on. */
+export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
+  return state.outbox.writes.flatMap((write) =>
+    write.ops.filter((op) => op.op === "queue" || op.op === "take-back"),
+  );
 }
 
 /** Moves text given offline that can no longer go out to its thread's message box. */
 function keepText(ctx: Ctx, entries: ReadonlyArray<ZenOutboxEntry>): boolean {
   let kept = false;
   for (const entry of entries) {
-    if ((entry.kind !== "answer" && entry.kind !== "message") || entry.text === undefined) continue;
-    ctx.effects.push({
-      type: "composer",
-      thread: { environmentId: entry.environmentId, threadId: entry.threadId },
-      text: entry.text,
-    });
+    const text =
+      entry.kind === "answer" || entry.kind === "message"
+        ? entry.text
+        : entry.kind === "read"
+          ? entry.notes?.text
+          : undefined;
+    if (text === undefined) continue;
+    ctx.effects.push({ type: "composer", thread: threadOf(entry), text });
     kept = true;
   }
   return kept;
@@ -528,6 +734,19 @@ function dropClosingOf(ctx: Ctx, commandId: string) {
   });
 }
 
+function settleClosing(ctx: Ctx, commandId: string) {
+  patch(ctx, {
+    closing: Object.fromEntries(
+      Object.entries(ctx.s.closing).map(([key, flag]) => [
+        key,
+        commandId in flag.commands
+          ? { ...flag, commands: { ...flag.commands, [commandId]: true } }
+          : flag,
+      ]),
+    ),
+  });
+}
+
 /** Another window's stored entry took the place of what this window gave offline. */
 function lostEntries(ctx: Ctx, lost: ReadonlyArray<ZenOutboxEntry>) {
   if (lost.length === 0) return;
@@ -540,15 +759,19 @@ function lostEntries(ctx: Ctx, lost: ReadonlyArray<ZenOutboxEntry>) {
         setCommandState(
           ctx,
           mark,
-          zenThreadKey({ environmentId: entry.environmentId, threadId: entry.threadId }),
+          zenThreadKey(threadOf(entry)),
           entry.commandId,
           state === undefined || state === "waiting" ? null : "unsure",
         );
     }
     dropClosingOf(ctx, entry.commandId);
+    patch(ctx, { leaving: without(ctx.s.leaving, entry.commandId) });
   }
   keepText(ctx, lost);
-  ctx.effects.push({ type: "toast", toast: { kind: "lost" } });
+  ctx.effects.push({
+    type: "toast",
+    toast: { kind: "lost", about: lost.map((entry) => entry.commandId) },
+  });
 }
 
 function takePins(ctx: Ctx, key: string): ZenPinSet | null {
@@ -570,6 +793,16 @@ const messageOf = (ctx: Ctx, thread: ScopedThreadRef, text: string): ZenMessage 
     ? null
     : { text, runtimeMode: info.runtimeMode, interactionMode: info.interactionMode };
 };
+
+/** Queues an entry; false when this window's copy already holds one that may land in its place. */
+function queueEntry(ctx: Ctx, entry: ZenOutboxEntry, extra: ReadonlyArray<ZenOutboxOp> = []) {
+  const results = writeOutbox(
+    ctx,
+    [...extra, { op: "queue", entry, dropOthersNotes: entry.kind === "answer" }],
+    [{ op: extra.length, then: { kind: "queued", entry } }],
+  );
+  return results[extra.length]!;
+}
 
 /** Queues a message to a thread; the entry, or null when it did not take. */
 function queueMessage(
@@ -609,8 +842,7 @@ function queueMessage(
           },
         }),
   };
-  writeOutbox(ctx, (entries) => queueZenOutboxEntry(entries, entry));
-  return ctx.s.outbox.entries[entry.id]?.commandId === entry.commandId ? entry : null;
+  return queueEntry(ctx, entry).took ? entry : null;
 }
 
 /** Offline, a request's pins wait as a message to its thread, sent after its answer. */
@@ -637,16 +869,28 @@ function sendNotes(ctx: Ctx, key: string) {
   if (message === null) return;
   takePins(ctx, key);
   const commandId = newCommandId(ctx);
-  patch(ctx, { commands: { ...ctx.s.commands, [commandId]: { kind: "notes", key, pins: set } } });
-  ctx.effects.push({
-    type: "message",
-    commandId,
-    thread: set.thread,
-    messageId: MessageId.make(ctx.io.newId()),
-    message,
-    outbox: false,
-    notesKey: key,
-  });
+  sendDirect(
+    ctx,
+    { kind: "notes", key, pins: set, thread: set.thread, at: ctx.io.now },
+    {
+      kind: "message",
+      commandId,
+      thread: set.thread,
+      messageId: MessageId.make(ctx.io.newId()),
+      message,
+    },
+  );
+}
+
+/** Starts a send made while connected; it is tracked here only, under its command id. */
+function sendDirect(
+  ctx: Ctx,
+  command: ZenCommand,
+  step: Extract<ZenSendStep, { commandId: CommandId }>,
+) {
+  patch(ctx, { commands: { ...ctx.s.commands, [step.commandId]: command } });
+  ctx.effects.push({ type: "send", id: step.commandId, step });
+  ctx.effects.push({ type: "wake", at: ctx.io.now + ZEN_STEP_BOUND_MS });
 }
 
 /** Pins whose request went without them being sent move to the thread's message box. */
@@ -748,7 +992,7 @@ function advance(ctx: Ctx, from: ZenFrom) {
 function setUndo(
   ctx: Ctx,
   action: ZenUndoAction,
-  revert: ZenEffect | null,
+  revert: ZenReopen | null,
   itemKey: string | null,
 ) {
   patch(ctx, { undo: { id: (ctx.s.undo?.id ?? 0) + 1, action, revert, itemKey } });
@@ -784,7 +1028,7 @@ export function zenRequestState(s: ZenMachine, thread: ScopedThreadRef, requestI
   return {
     queued: entry !== undefined,
     /** Queued by this window and not yet tried, so a second pick takes it back. */
-    ownQueued: entry !== undefined && entry.queuedBy === s.windowId && canTakeBackZenOutbox(entry),
+    ownQueued: entry !== undefined && zenCanTakeBack(s, entry),
     /** A window tried to send the waiting answer: it may land, so it can no longer change. */
     fixed: entry !== undefined && !canTakeBackZenOutbox(entry),
     sending: Object.entries(answer?.commands ?? {}).some(
@@ -808,36 +1052,41 @@ function setDraft(
   });
 }
 
+/** An entry on its way now, from this window or another. */
+export function zenEntrySending(s: ZenMachine, entry: ZenOutboxEntry, now: number) {
+  return (
+    s.outbox.sending[entry.id]?.sendId != null ||
+    zenOutboxHeldUntil(entry, now, s.windowId) !== null
+  );
+}
+
+/** What this window may take back: an answer or message it queued that no window tried yet. */
+export function zenCanTakeBack(s: ZenMachine, entry: ZenOutboxEntry) {
+  return (
+    (entry.kind === "answer" || entry.kind === "message") &&
+    entry.queuedBy === s.windowId &&
+    entry.settled === undefined &&
+    canTakeBackZenOutbox(entry)
+  );
+}
+
 /** Takes back an entry this window queued and no window tried yet, with the notes after it. */
 function takeBack(ctx: Ctx, id: string): boolean {
   const entry = ctx.s.outbox.entries[id];
-  if (
-    entry === undefined ||
-    entry.settled !== undefined ||
-    entry.queuedBy !== ctx.s.windowId ||
-    !canTakeBackZenOutbox(entry)
-  )
-    return false;
-  // The notes after it as stored now, another window's among them.
-  const seen = { notes: zenOutboxNotesAfter(ctx.s.outbox.entries, id) };
-  writeOutbox(ctx, (entries) => {
-    seen.notes = zenOutboxNotesAfter(entries, id);
-    return takeBackZenOutboxEntry(entries, id, entry.commandId);
-  });
-  const taken = [entry, ...seen.notes];
-  if (ctx.s.outbox.entries[id]?.commandId === entry.commandId) {
-    // Notes kept only in this window left with the write that failed; they stay after their answer.
-    const dropped = taken.slice(1).filter((note) => ctx.s.outbox.entries[note.id] === undefined);
-    if (dropped.length > 0)
-      writeOutbox(ctx, (entries) =>
-        dropped.reduce((rest, note) => putZenOutboxEntry(rest, note), entries),
-      );
-    if (ctx.s.outbox.storeFailed) ctx.effects.push({ type: "toast", toast: { kind: "unchanged" } });
-    return false;
-  }
+  if (entry === undefined || !zenCanTakeBack(ctx.s, entry)) return false;
+  const [result] = writeOutbox(
+    ctx,
+    [{ op: "take-back", id, commandId: entry.commandId }],
+    [{ op: 0, then: { kind: "taken-back", entry } }],
+  );
+  return result!.took;
+}
+
+/** What the store says this window took back: its marks clear and pinned notes come back. */
+function tookBack(ctx: Ctx, entry: ZenOutboxEntry, removed: ReadonlyArray<ZenOutboxEntry>) {
   const others: ZenOutboxEntry[] = [];
-  for (const gone of taken) {
-    const thread = { environmentId: gone.environmentId, threadId: gone.threadId };
+  for (const gone of removed.length === 0 ? [entry] : removed) {
+    const thread = threadOf(gone);
     if (gone.kind === "answer")
       setCommandState(
         ctx,
@@ -863,12 +1112,12 @@ function takeBack(ctx: Ctx, id: string): boolean {
       toast: {
         kind: "unsent",
         entry: "message",
-        thread: { environmentId: entry.environmentId, threadId: entry.threadId },
+        thread: threadOf(entry),
         kept: keepText(ctx, others),
         message: null,
+        about: others.map((gone) => gone.commandId),
       },
     });
-  return true;
 }
 
 /** Queues an answer given offline; true when it took. */
@@ -895,42 +1144,7 @@ function queueAnswer(
     queuedAt: iso(ctx.io.now),
     queuedBy: ctx.s.windowId,
   };
-  const seen: { replaced: ZenOutboxEntry | undefined; others: ZenOutboxEntry[] } = {
-    replaced: undefined,
-    others: [],
-  };
-  writeOutbox(ctx, (entries) => {
-    const replaced = entries[id];
-    seen.replaced = replaced;
-    // Notes another window queued after its own answer were written for that answer, not this one.
-    seen.others =
-      replaced?.queuedBy !== undefined && replaced.queuedBy !== ctx.s.windowId
-        ? zenOutboxNotesAfter(entries, id).filter((note) => note.queuedBy === replaced.queuedBy)
-        : [];
-    const next = queueZenOutboxEntry(entries, entry);
-    return next === entries
-      ? entries
-      : seen.others.reduce((rest, note) => dropZenOutboxEntry(rest, note.id, note.commandId), next);
-  });
-  if (ctx.s.outbox.entries[id]?.commandId !== entry.commandId) {
-    if (previous !== undefined && ctx.s.outbox.storeFailed)
-      ctx.effects.push({ type: "toast", toast: { kind: "unchanged" } });
-    return false;
-  }
-  // Text typed for the answer this one replaces, in any window, goes to the message box.
-  const replaced = seen.replaced;
-  if (replaced?.kind === "answer" && replaced.text !== typed) keepText(ctx, [replaced]);
-  if (seen.others.length > 0)
-    ctx.effects.push({
-      type: "toast",
-      toast: {
-        kind: "unsent",
-        entry: "message",
-        thread,
-        kept: keepText(ctx, seen.others),
-        message: null,
-      },
-    });
+  if (!queueEntry(ctx, entry).took) return false;
   const mark = markOf(thread, userInput.requestId);
   if (previous !== undefined)
     setCommandState(ctx, mark, zenThreadKey(thread), previous.commandId, null);
@@ -938,11 +1152,43 @@ function queueAnswer(
   return true;
 }
 
+/** What the store says came of an entry this window queued. */
+function queued(ctx: Ctx, entry: ZenOutboxEntry, result: ZenOutboxOpResult) {
+  if (!result.took) {
+    // One that left the outbox already went out or was taken back.
+    if (result.gone !== true) lostEntries(ctx, [entry]);
+    return;
+  }
+  // Text typed for the answer this one replaces, in any window, goes to the message box.
+  const replaced = result.removed.find((gone) => gone.id === entry.id);
+  if (
+    replaced?.kind === "answer" &&
+    replaced.settled === undefined &&
+    entry.kind === "answer" &&
+    replaced.text !== entry.text
+  )
+    keepText(ctx, [replaced]);
+  // Notes another window queued after its own answer were written for that answer, not this one.
+  const others = result.removed.filter((gone) => gone.id !== entry.id);
+  if (others.length > 0)
+    ctx.effects.push({
+      type: "toast",
+      toast: {
+        kind: "unsent",
+        entry: "message",
+        thread: threadOf(entry),
+        kept: keepText(ctx, others),
+        message: null,
+        about: others.map((gone) => gone.commandId),
+      },
+    });
+}
+
 /** Starts an answer to a request with its machine connected; its section leaves at once. */
 function startAnswer(
   ctx: Ctx,
   section: ZenSection,
-  effect: (commandId: CommandId) => ZenEffect,
+  step: (commandId: CommandId) => Extract<ZenSendStep, { kind: "respond" | "decide" }>,
   options: {
     readonly notesAfter: boolean;
     readonly dockKey: string | null;
@@ -955,24 +1201,25 @@ function startAnswer(
   setCommandState(ctx, mark, zenThreadKey(thread), commandId, "sending");
   const pinKey = options.dockKey ?? mark;
   const pins = takePins(ctx, pinKey);
-  patch(ctx, {
-    commands: {
-      ...ctx.s.commands,
-      [commandId]: {
-        kind: "answer",
-        mark,
-        thread,
-        requestId: section.requestId,
-        clearsDraft: section.kind === "question",
-        pinKey,
-        pins,
-        notesAfter: options.notesAfter,
-        dockKey: options.dockKey,
-        advance: options.advance,
-      },
+  const send = step(commandId);
+  sendDirect(
+    ctx,
+    {
+      kind: "answer",
+      mark,
+      thread,
+      requestId: section.requestId,
+      clearsDraft: section.kind === "question",
+      pinKey,
+      pins,
+      notesAfter: options.notesAfter,
+      dockKey: options.dockKey,
+      advance: options.advance,
+      what: send.kind === "respond" ? "answer" : "decision",
+      at: ctx.io.now,
     },
-  });
-  ctx.effects.push(effect(commandId));
+    send,
+  );
 }
 
 /** Sends a question's answer as drafted: now when its machine answers, else it waits here. */
@@ -1012,12 +1259,11 @@ function sendAnswer(
     ctx,
     section,
     (commandId) => ({
-      type: "respond",
+      kind: "respond",
       commandId,
       thread,
       requestId: userInput.requestId,
       answers,
-      outbox: false,
     }),
     { notesAfter: true, dockKey: null, advance: null },
   );
@@ -1081,24 +1327,6 @@ export function zenKeyTarget(s: ZenMachine): {
   };
 }
 
-/** Done or Keep on its way for an item. */
-/** A Done, Keep or Remind of an item still to settle: on its way now, or waiting to be sent. */
-export function zenLeavePending(
-  s: ZenMachine,
-  itemKey: string,
-  now: number,
-): { readonly action: ZenLeaveFailure["action"]; readonly sending: boolean } | null {
-  for (const entry of Object.values(s.outbox.entries)) {
-    if (entry.itemKey !== itemKey || entry.settled !== undefined) continue;
-    if (entry.kind !== "read" && entry.kind !== "snooze") continue;
-    const action = entry.kind === "snooze" ? "snooze" : entry.keep ? "keep" : "done";
-    const sending =
-      s.outbox.inFlight[entry.id] !== undefined || isZenOutboxSentElsewhere(entry, now, s.windowId);
-    return { action, sending };
-  }
-  return null;
-}
-
 /** What the dock sent is on its way. */
 export const zenDockPending = (s: ZenMachine, dockKey: string) =>
   Object.values(s.commands).some(
@@ -1123,6 +1351,179 @@ export function zenCardView(s: ZenMachine) {
       active === null || thread === null ? (item?.key ?? "") : markOf(thread, active.requestId),
     heard: s.card.pending !== null,
   };
+}
+
+const leaveAction = (entry: Extract<ZenOutboxEntry, { kind: "read" | "snooze" }>) =>
+  entry.kind === "snooze"
+    ? ("snooze" as const)
+    : entry.keep
+      ? ("keep" as const)
+      : ("done" as const);
+
+const isLeave = (
+  entry: ZenOutboxEntry,
+): entry is Extract<ZenOutboxEntry, { kind: "read" | "snooze" }> =>
+  entry.kind === "read" || entry.kind === "snooze";
+
+/** A Done, Keep or Remind of an item still to settle: on its way now, or waiting to be sent. */
+export function zenLeavePending(
+  s: ZenMachine,
+  itemKey: string,
+  now: number,
+): { readonly action: ZenLeaveFailure["action"]; readonly sending: boolean } | null {
+  for (const entry of Object.values(s.outbox.entries)) {
+    if (entry.itemKey !== itemKey || entry.settled !== undefined || !isLeave(entry)) continue;
+    const sending =
+      s.outbox.sending[entry.id]?.sendId != null ||
+      zenOutboxHeldUntil(entry, now, s.windowId) !== null;
+    return { action: leaveAction(entry), sending };
+  }
+  return null;
+}
+
+/** A Done, Keep or Remind of an item the server refused, from any window, until the user acts again. */
+export function zenLeaveFailure(s: ZenMachine, itemKey: string): ZenLeaveFailure | null {
+  for (const entry of Object.values(s.outbox.entries))
+    if (entry.itemKey === itemKey && isLeave(entry) && entry.settled?.outcome === "refused")
+      return { action: leaveAction(entry), message: entry.settled.message ?? null };
+  return null;
+}
+
+/** What the user can do with an item: one rule for the buttons and for what the machine takes. */
+export function zenItemActions(s: ZenMachine, item: ZenItem) {
+  const info = s.threads.get(zenThreadKey(item.thread));
+  const open = s.doneOn[item.key] === undefined;
+  return {
+    done: open && (item.kind === "reply" || item.kind === "openItem"),
+    keep: open && item.kind === "reply" && info !== undefined && !info.pinned,
+    remind: open && info?.canSnooze === true,
+  };
+}
+
+/** Queues a Done, Keep or Remind for the item in view; it goes once the store took it. */
+function queueLeave(
+  ctx: Ctx,
+  item: ZenItem,
+  fields:
+    | Pick<
+        Extract<ZenOutboxEntry, { kind: "read" }>,
+        "kind" | "keep" | "readAt" | "openItems" | "notes"
+      >
+    | Pick<Extract<ZenOutboxEntry, { kind: "snooze" }>, "kind" | "until">,
+  leaving: (from: ZenFrom) => ZenLeaving,
+): boolean {
+  const commandId = newCommandId(ctx);
+  const entry = {
+    id: `${fields.kind}:${commandId}`,
+    commandId,
+    environmentId: item.thread.environmentId,
+    threadId: item.thread.threadId,
+    itemKey: item.key,
+    queuedAt: iso(ctx.io.now),
+    queuedBy: ctx.s.windowId,
+    ...fields,
+  } as ZenOutboxEntry;
+  // The user acted on the item again: what said an earlier one failed goes.
+  const refused = Object.values(ctx.s.outbox.entries).filter(
+    (other) => other.itemKey === item.key && isLeave(other) && other.settled?.outcome === "refused",
+  );
+  const extra = refused.map((other): ZenOutboxOp => ({
+    op: "drop",
+    id: other.id,
+    commandId: other.commandId,
+    notes: false,
+  }));
+  if (!queueEntry(ctx, entry, extra).took) return false;
+  patch(ctx, {
+    closing: {
+      ...ctx.s.closing,
+      [item.key]: closingWith(
+        ctx.s.closing[item.key],
+        zenThreadKey(item.thread),
+        commandId,
+        item.revision,
+      ),
+    },
+    leaving: { ...ctx.s.leaving, [commandId]: leaving(fromView(ctx.s)) },
+  });
+  return true;
+}
+
+/** Queues the undo of a Done, Keep or Remind; it goes out like them, and says so if it fails. */
+function queueReopen(ctx: Ctx, revert: ZenReopen) {
+  const commandId = newCommandId(ctx);
+  queueEntry(ctx, {
+    id: `reopen:${commandId}`,
+    commandId,
+    kind: "reopen",
+    environmentId: revert.item.thread.environmentId,
+    threadId: revert.item.thread.threadId,
+    itemKey: revert.item.key,
+    queuedAt: iso(ctx.io.now),
+    queuedBy: ctx.s.windowId,
+    unpin: revert.unpin,
+    unsnooze: revert.unsnooze,
+    unread: revert.unread,
+    openItems: revert.openItems,
+  });
+}
+
+/** What this window shows once a Done, Keep or Remind of its own settled. */
+function leftHere(
+  ctx: Ctx,
+  commandId: string,
+  outcome: "ok" | "refused",
+  /** This window's send ended it, so the pins it took are this window's to give back. */
+  settledHere: boolean,
+  notesSent: boolean,
+) {
+  const leaving = ctx.s.leaving[commandId];
+  if (leaving === undefined) return;
+  patch(ctx, { leaving: without(ctx.s.leaving, commandId) });
+  const itemKey = leaving.item.key;
+  if (outcome === "refused") {
+    dropClosingOf(ctx, commandId);
+    // Another window's send moved the notes to the message box when it was refused.
+    if (settledHere && leaving.kind === "read" && !notesSent)
+      returnPins(ctx, itemKey, leaving.pins);
+    return;
+  }
+  const thread = zenThreadKey(leaving.item.thread);
+  patch(ctx, { doneOn: { ...ctx.s.doneOn, [itemKey]: thread } });
+  // Only while the user still holds it: after an undo or a move it is theirs to look at again.
+  if (ctx.s.moves === leaving.from.moves)
+    patch(ctx, { left: { ...ctx.s.left, [itemKey]: thread } });
+  settleClosing(ctx, commandId);
+  if (leaving.kind === "read") {
+    const item = leaving.item;
+    const action = leaving.keep
+      ? "kept"
+      : item.kind === "openItem" && item.openItems.length > 0
+        ? "closed"
+        : "done";
+    setUndo(
+      ctx,
+      action,
+      {
+        item,
+        unpin: leaving.keep,
+        unsnooze: false,
+        unread: item.kind === "reply",
+        openItems: item.openItems.map((open) => ({
+          environmentId: open.environmentId,
+          itemId: open.itemId,
+        })),
+      },
+      itemKey,
+    );
+  } else
+    setUndo(
+      ctx,
+      "snoozed",
+      { item: leaving.item, unpin: false, unsnooze: true, unread: false, openItems: [] },
+      itemKey,
+    );
+  advance(ctx, leaving.from);
 }
 
 function dockSend(ctx: Ctx) {
@@ -1222,290 +1623,100 @@ function dockSend(ctx: Ctx) {
       ctx,
       section!,
       (commandId) => ({
-        type: "respond",
+        kind: "respond",
         commandId,
         thread,
         requestId: userInput!.requestId,
         answers: freeAnswers!,
-        outbox: false,
       }),
       { notesAfter: true, dockKey, advance: leaves ? from : null },
     );
     return;
   }
   if (sendMode === "feedback") {
+    // Feedback goes as a decline that carries it; a request that takes none cannot get it.
+    if (approval!.supportsFeedback !== true || approval!.responseCapability !== "live") {
+      ctx.effects.push({
+        type: "toast",
+        toast: { kind: "send-failed", what: "decision", thread, message: null, notesKey: null },
+      });
+      return;
+    }
     startAnswer(
       ctx,
       section!,
-      (commandId) => ({ type: "feedback", commandId, thread, approval: approval!, text: value }),
+      (commandId) => ({
+        kind: "decide",
+        commandId,
+        thread,
+        requestId: approval!.requestId,
+        decision: "decline" as ProviderApprovalDecision,
+        feedback: value,
+      }),
       { notesAfter: false, dockKey, advance: leaves ? from : null },
     );
     return;
   }
   const commandId = newCommandId(ctx);
   const pins = inline === null ? null : takePins(ctx, dockKey);
-  patch(ctx, {
-    commands: {
-      ...ctx.s.commands,
-      [commandId]: {
-        kind: "reply",
-        itemKey: item.key,
-        dockKey,
-        pins,
-        staysOpen,
-        advance: leaves ? from : null,
+  if (!staysOpen)
+    patch(ctx, {
+      closing: {
+        ...ctx.s.closing,
+        [item.key]: closingWith(
+          ctx.s.closing[item.key],
+          zenThreadKey(thread),
+          commandId,
+          item.revision,
+        ),
+      },
+    });
+  sendDirect(
+    ctx,
+    {
+      kind: "reply",
+      itemKey: item.key,
+      dockKey,
+      pins,
+      staysOpen,
+      advance: leaves ? from : null,
+      thread,
+      at: ctx.io.now,
+    },
+    {
+      kind: "message",
+      commandId,
+      thread,
+      messageId: MessageId.make(ctx.io.newId()),
+      message: {
+        text: value,
+        runtimeMode: info!.runtimeMode,
+        interactionMode: info!.interactionMode,
       },
     },
-    ...(staysOpen
-      ? {}
-      : {
-          closing: {
-            ...ctx.s.closing,
-            [item.key]: closingWith(
-              ctx.s.closing[item.key],
-              zenThreadKey(thread),
-              commandId,
-              item.revision,
-            ),
-          },
-        }),
-  });
-  ctx.effects.push({
-    type: "message",
-    commandId,
-    thread,
-    messageId: MessageId.make(ctx.io.newId()),
-    message: {
-      text: value,
-      runtimeMode: info!.runtimeMode,
-      interactionMode: info!.interactionMode,
-    },
-    outbox: false,
-    notesKey: null,
-  });
-}
-
-function settleClosing(ctx: Ctx, commandId: string) {
-  patch(ctx, {
-    closing: Object.fromEntries(
-      Object.entries(ctx.s.closing).map(([key, flag]) => [
-        key,
-        commandId in flag.commands
-          ? { ...flag, commands: { ...flag.commands, [commandId]: true } }
-          : flag,
-      ]),
-    ),
-  });
-}
-
-function retryLater(ctx: Ctx, id: string) {
-  const attempt = (ctx.s.outbox.attempts[id] ?? 0) + 1;
-  const at = ctx.io.now + threadOutboxRetryDelayMs(attempt);
-  setOutbox(ctx, {
-    attempts: { ...ctx.s.outbox.attempts, [id]: attempt },
-    retryAt: { ...ctx.s.outbox.retryAt, [id]: at },
-  });
-  ctx.effects.push({ type: "wake", at });
-}
-
-/** How a Done, Keep or Remind this window sent ended: it waits again, or it settles for good. */
-function settleLeave(
-  ctx: Ctx,
-  entry: Extract<ZenOutboxEntry, { kind: "read" | "snooze" }>,
-  outcome: ZenOutcome,
-  message: string | null,
-  notesSent: boolean,
-  marker: boolean,
-) {
-  // Another window's word on the same command settled it here already.
-  const known = ctx.s.leaving[entry.commandId] === undefined;
-  if (outcome === "unknown") {
-    // It may have landed: it goes again under its same command id once the machine is back.
-    if (!known) retryLater(ctx, entry.id);
-    return;
-  }
-  setOutbox(ctx, { attempts: without(ctx.s.outbox.attempts, entry.id) });
-  const settled = outcome === "ok" ? "ok" : "refused";
-  writeOutbox(
-    ctx,
-    (entries) =>
-      marker
-        ? markSettled(entries, entry, settled, iso(ctx.io.now), notesSent)
-        : dropZenOutboxEntry(entries, entry.id, entry.commandId),
-    { forget: true },
   );
-  leftHere(ctx, entry.commandId, settled, message, notesSent);
 }
 
-/** What this window shows once its own Done, Keep or Remind settled, whichever window sent it. */
-function leftHere(
-  ctx: Ctx,
-  commandId: string,
-  outcome: "ok" | "refused",
-  message: string | null,
-  notesSent: boolean,
-) {
-  const leaving = ctx.s.leaving[commandId];
-  if (leaving === undefined) return;
-  patch(ctx, { leaving: without(ctx.s.leaving, commandId) });
-  const itemKey = leaving.kind === "read" ? leaving.item.key : leaving.itemKey;
-  if (outcome === "refused") {
-    dropClosingOf(ctx, commandId);
-    if (leaving.kind === "read" && !notesSent) returnPins(ctx, itemKey, leaving.pins);
-    const action = leaving.kind === "snooze" ? "snooze" : leaving.keep ? "keep" : "done";
-    patch(ctx, { failed: { ...ctx.s.failed, [itemKey]: { action, message } } });
-    return;
-  }
-  const item =
-    leaving.kind === "read"
-      ? leaving.item
-      : (leaving.from.items.find((candidate) => candidate.key === itemKey) ??
-        ctx.s.queue.find((candidate) => candidate.key === itemKey));
-  // Only while the user still holds it: after an undo or a move it is theirs to look at again.
-  if (item !== undefined && ctx.s.moves === leaving.from.moves)
-    patch(ctx, { left: { ...ctx.s.left, [itemKey]: zenThreadKey(item.thread) } });
-  settleClosing(ctx, commandId);
-  if (leaving.kind === "read") {
-    const action = leaving.keep
-      ? "kept"
-      : leaving.item.kind === "openItem" && leaving.item.openItems.length > 0
-        ? "closed"
-        : "done";
-    setUndo(ctx, action, { type: "reopen", item: leaving.item, keep: leaving.keep }, itemKey);
-  }
-  advance(ctx, leaving.from);
-}
-
-/** Queues a Done, Keep or Remind for the item in view; it goes at once while the machine answers. */
-function queueLeave(
-  ctx: Ctx,
-  item: ZenItem,
-  fields:
-    | Pick<
-        Extract<ZenOutboxEntry, { kind: "read" }>,
-        "kind" | "keep" | "readAt" | "openItems" | "notes"
-      >
-    | Pick<Extract<ZenOutboxEntry, { kind: "snooze" }>, "kind" | "until">,
-  leaving: (from: ZenFrom) => ZenLeaving,
-): boolean {
-  const commandId = newCommandId(ctx);
-  const entry = {
-    id: `${fields.kind}:${commandId}`,
-    commandId,
-    environmentId: item.thread.environmentId,
-    threadId: item.thread.threadId,
-    itemKey: item.key,
-    queuedAt: iso(ctx.io.now),
-    queuedBy: ctx.s.windowId,
-    ...fields,
-  } as ZenOutboxEntry;
-  writeOutbox(ctx, (entries) => putZenOutboxEntry(entries, entry));
-  if (ctx.s.outbox.entries[entry.id]?.commandId !== commandId) return false;
-  patch(ctx, {
-    closing: {
-      ...ctx.s.closing,
-      [item.key]: closingWith(
-        ctx.s.closing[item.key],
-        zenThreadKey(item.thread),
-        commandId,
-        item.revision,
-      ),
-    },
-    leaving: { ...ctx.s.leaving, [commandId]: leaving(fromView(ctx.s)) },
-    failed: without(ctx.s.failed, item.key),
-  });
-  return true;
-}
-
-/** What this window does with how its send of an outbox entry ended. */
-function settleOutbox(
-  ctx: Ctx,
-  entry: ZenOutboxEntry,
-  outcome: ZenOutcome,
-  message: string | null,
-  notesSent: boolean,
-) {
-  setOutbox(ctx, { inFlight: without(ctx.s.outbox.inFlight, entry.id) });
-  const thread = { environmentId: entry.environmentId, threadId: entry.threadId };
-  const own = entry.queuedBy === ctx.s.windowId;
-  const mark = entry.kind === "answer" ? markOf(thread, entry.requestId) : null;
-  // Another window queued it and reads the outcome from storage, to update its marks and pins.
-  const marker = entry.kind !== "message" && !own && entry.queuedBy !== undefined;
-  if (entry.kind === "read" || entry.kind === "snooze") {
-    settleLeave(ctx, entry, outcome, message, notesSent, marker);
-    return;
-  }
-  if (outcome === "unknown") {
-    // It may have landed: it goes again under its same command id, which the machine answers
-    // from its receipt.
-    if (own && mark !== null)
-      setCommandState(ctx, mark, zenThreadKey(thread), entry.commandId, "unsure");
-    retryLater(ctx, entry.id);
-    return;
-  }
-  setOutbox(ctx, { attempts: without(ctx.s.outbox.attempts, entry.id) });
-  if (outcome === "ok") {
-    if (own && mark !== null)
-      setCommandState(ctx, mark, zenThreadKey(thread), entry.commandId, "landed");
-    settleClosing(ctx, entry.commandId);
-    writeOutbox(
-      ctx,
-      (entries) =>
-        marker
-          ? markSettled(entries, entry, "ok", iso(ctx.io.now))
-          : dropZenOutboxEntry(entries, entry.id, entry.commandId),
-      { forget: true },
-    );
-    return;
-  }
-  // Refused, as when the question was answered elsewhere: it can never go out, nor can the notes
-  // after it. Typed text and notes move to the thread's message box.
-  if (own && mark !== null) setCommandState(ctx, mark, zenThreadKey(thread), entry.commandId, null);
-  const notes = zenOutboxNotesAfter(ctx.s.outbox.entries, entry.id);
-  const kept = keepText(ctx, [entry, ...notes]);
-  dropClosingOf(ctx, entry.commandId);
-  writeOutbox(
-    ctx,
-    (entries) =>
-      marker
-        ? markSettled(
-            notes.reduce(
-              (rest, note) => dropZenOutboxEntry(rest, note.id, note.commandId),
-              entries,
-            ),
-            entry,
-            "refused",
-            iso(ctx.io.now),
-          )
-        : dropZenOutboxEntryWithNotes(entries, entry.id, entry.commandId),
-    { forget: true },
-  );
-  ctx.effects.push({
-    type: "toast",
-    toast: { kind: "unsent", entry: entry.kind, thread, kept, message },
-  });
-}
-
-function markSettled(
-  entries: ZenOutboxEntries,
-  entry: ZenOutboxEntry,
-  outcome: "ok" | "refused",
-  at: string,
-  notesSent = false,
-): ZenOutboxEntries {
-  const current = entries[entry.id];
-  if (current?.commandId !== entry.commandId) return entries;
-  return putZenOutboxEntry(entries, {
-    ...current,
-    settled: { outcome, at, ...(notesSent ? { notesSent: true as const } : {}) },
-  });
-}
-
-function settle(ctx: Ctx, event: Extract<ZenEvent, { type: "settled" }>) {
-  const command = ctx.s.commands[event.commandId];
+/** How a send made while connected ended. */
+function settleDirect(ctx: Ctx, commandId: string, result: ZenSendResult | null) {
+  const command = ctx.s.commands[commandId];
   if (command === undefined) return;
-  patch(ctx, { commands: without(ctx.s.commands, event.commandId) });
-  const { outcome } = event;
+  patch(ctx, { commands: without(ctx.s.commands, commandId) });
+  // No result in time: it may have landed.
+  const outcome = result === null ? "unknown" : zenSendOutcome(result, false);
+  // A failure says so, unless it was only cut off.
+  if (result?.kind === "failure" && !result.interrupted)
+    ctx.effects.push({
+      type: "toast",
+      toast: {
+        kind: "send-failed",
+        what:
+          command.kind === "answer" ? command.what : command.kind === "notes" ? "notes" : "message",
+        thread: command.thread,
+        message: result.message,
+        notesKey: command.kind === "notes" ? command.key : null,
+      },
+    });
   switch (command.kind) {
     case "answer": {
       const thread = zenThreadKey(command.thread);
@@ -1514,13 +1725,13 @@ function settle(ctx: Ctx, event: Extract<ZenEvent, { type: "settled" }>) {
           ctx,
           command.mark,
           thread,
-          event.commandId,
+          commandId,
           outcome === "unknown" ? "unsure" : null,
         );
         returnPins(ctx, command.pinKey, command.pins);
         return;
       }
-      setCommandState(ctx, command.mark, thread, event.commandId, "landed");
+      setCommandState(ctx, command.mark, thread, commandId, "landed");
       if (command.clearsDraft) patch(ctx, { drafts: without(ctx.s.drafts, command.requestId) });
       if (command.dockKey !== null) patch(ctx, { dock: without(ctx.s.dock, command.dockKey) });
       setUndo(ctx, "answered", null, null);
@@ -1538,24 +1749,393 @@ function settle(ctx: Ctx, event: Extract<ZenEvent, { type: "settled" }>) {
     case "reply":
       if (outcome !== "ok") {
         returnPins(ctx, command.dockKey, command.pins);
-        dropClosingOf(ctx, event.commandId);
+        dropClosingOf(ctx, commandId);
         return;
       }
       patch(ctx, { dock: without(ctx.s.dock, command.dockKey) });
-      settleClosing(ctx, event.commandId);
+      settleClosing(ctx, commandId);
       if (!command.staysOpen) setUndo(ctx, "replied", null, null);
       if (command.advance !== null) advance(ctx, command.advance);
-      return;
-    case "outbox":
-      settleOutbox(ctx, command.entry, outcome, event.message ?? null, event.notesSent === true);
       return;
   }
 }
 
-/** Updates this window's answers from what other windows stored: sends begun, and how they ended. */
+/** The command a step of an entry's send makes; each step has its own id, made from the entry's. */
+function stepOf(entry: ZenOutboxEntry, step: string): ZenSendStep {
+  const thread = threadOf(entry);
+  const stepId = (name: string) => CommandId.make(`${entry.commandId}:${name}`);
+  if (step.startsWith("close:") || step.startsWith("reopen:")) {
+    const [kind, environmentId, ...itemId] = step.split(":");
+    return {
+      kind: kind === "close" ? "close-item" : "reopen-item",
+      environmentId: environmentId as EnvironmentId,
+      itemId: itemId.join(":") as OpenItemId,
+    };
+  }
+  switch (entry.kind) {
+    case "answer":
+      return {
+        kind: "respond",
+        commandId: entry.commandId,
+        thread,
+        requestId: entry.requestId,
+        answers: entry.answers,
+      };
+    case "message":
+      return {
+        kind: "message",
+        commandId: entry.commandId,
+        thread,
+        messageId: entry.messageId,
+        message: {
+          text: entry.text,
+          runtimeMode: entry.runtimeMode,
+          interactionMode: entry.interactionMode,
+        },
+      };
+    case "snooze":
+      return { kind: "snooze", commandId: entry.commandId, thread, until: entry.until };
+    case "read":
+      if (step === "notes" && entry.notes !== undefined)
+        return {
+          kind: "message",
+          commandId: stepId("notes"),
+          thread,
+          messageId: entry.notes.messageId,
+          message: {
+            text: entry.notes.text,
+            runtimeMode: entry.notes.runtimeMode,
+            interactionMode: entry.notes.interactionMode,
+          },
+        };
+      if (step === "visit")
+        return { kind: "visit", commandId: stepId("visit"), thread, visitedAt: entry.readAt! };
+      return { kind: "pin", commandId: entry.commandId, thread };
+    case "reopen":
+      return {
+        kind: step === "unpin" ? "unpin" : step === "unsnooze" ? "unsnooze" : "unread",
+        commandId: stepId(step),
+        thread,
+      };
+  }
+}
+
+/** Claims an entry for its next step; the step goes once the store says the claim took. */
+function claimStep(ctx: Ctx, entry: ZenOutboxEntry, step: string, landed: ReadonlyArray<string>) {
+  setOutbox(ctx, {
+    sending: {
+      ...ctx.s.outbox.sending,
+      [entry.id]: { entry, step, sendId: null, at: ctx.io.now, landed },
+    },
+  });
+  const claim: ZenOutboxOp = {
+    op: "claim",
+    id: entry.id,
+    commandId: entry.commandId,
+    by: ctx.s.windowId,
+    landed,
+  };
+  // While the store refuses changes, an entry this window queued and alone holds goes out at once;
+  // its claim stays in this window's changes, so the store gets the entry claimed when it recovers.
+  if (ctx.s.outbox.storeFailed && ownOnlyHere(ctx.s, entry)) {
+    writeOutbox(ctx, [claim]);
+    sendStep(ctx, entry.id, entry.commandId);
+    return;
+  }
+  writeOutbox(
+    ctx,
+    [claim],
+    [{ op: 0, then: { kind: "claim", id: entry.id, commandId: entry.commandId, step, landed } }],
+  );
+}
+
+/** The claim took: the step goes out, bounded, under an id that tells its result from a late one. */
+function sendStep(ctx: Ctx, id: string, commandId: string) {
+  const sending = ctx.s.outbox.sending[id];
+  if (sending === undefined || sending.entry.commandId !== commandId) return;
+  const entry = ctx.s.outbox.entries[id] ?? sending.entry;
+  const sendId = `${id}#${sending.step}#${ctx.io.newId()}`;
+  setOutbox(ctx, {
+    sending: { ...ctx.s.outbox.sending, [id]: { ...sending, entry, sendId, at: ctx.io.now } },
+  });
+  if (entry.kind === "answer" && entry.queuedBy === ctx.s.windowId && sending.landed.length === 0) {
+    const thread = threadOf(entry);
+    const mark = markOf(thread, entry.requestId);
+    setCommandState(ctx, mark, zenThreadKey(thread), entry.commandId, "sending");
+    // Pins added since the answer was given go after it too.
+    queueNotes(ctx, mark, entry.id, entry.itemKey);
+  }
+  ctx.effects.push({ type: "send", id: sendId, step: stepOf(entry, sending.step) });
+  ctx.effects.push({ type: "wake", at: ctx.io.now + ZEN_STEP_BOUND_MS });
+}
+
+/** How one step of an entry's send ended: the next step, a wait before trying again, or the end. */
+function stepEnded(ctx: Ctx, id: string, sending: ZenSending, result: ZenSendResult | null) {
+  const entry = sending.entry;
+  const outcome = result === null ? "unknown" : zenSendOutcome(result, true);
+  if (outcome === "unknown") {
+    setOutbox(ctx, { sending: without(ctx.s.outbox.sending, id) });
+    if (entry.kind === "answer" && entry.queuedBy === ctx.s.windowId) {
+      const thread = threadOf(entry);
+      setCommandState(
+        ctx,
+        markOf(thread, entry.requestId),
+        zenThreadKey(thread),
+        entry.commandId,
+        "unsure",
+      );
+    }
+    // It may have landed: it goes again under its same command id, from any window, after a wait.
+    const attempts = (ctx.s.outbox.entries[id]?.attempts ?? entry.attempts ?? 0) + 1;
+    const at = ctx.io.now + threadOutboxRetryDelayMs(attempts);
+    writeOutbox(ctx, [
+      {
+        op: "release",
+        id,
+        commandId: entry.commandId,
+        by: ctx.s.windowId,
+        retryAt: iso(at),
+        landed: sending.landed,
+      },
+    ]);
+    ctx.effects.push({ type: "wake", at });
+    return;
+  }
+  const landed = outcome === "ok" ? [...sending.landed, sending.step] : sending.landed;
+  const next = outcome === "ok" ? zenOutboxNextStep(entry, landed) : null;
+  if (next !== null) {
+    claimStep(ctx, entry, next, landed);
+    return;
+  }
+  setOutbox(ctx, { sending: without(ctx.s.outbox.sending, id) });
+  finish(
+    ctx,
+    entry,
+    outcome === "ok" ? "ok" : "refused",
+    result?.kind === "failure" ? result.message : null,
+    landed.includes("notes"),
+  );
+}
+
+/** Ends an entry in the store; its window reads the mark, or this window ends it for good. */
+function finish(
+  ctx: Ctx,
+  entry: ZenOutboxEntry,
+  outcome: "ok" | "refused",
+  message: string | null,
+  notesSent: boolean,
+) {
+  const own = entry.queuedBy === ctx.s.windowId;
+  // A refused Done, Keep or Remind stays so every window's card says so; the rest is gone once
+  // the window that queued it knows.
+  const drop = own && !(outcome === "refused" && isLeave(entry));
+  writeOutbox(
+    ctx,
+    [
+      {
+        op: "settle",
+        id: entry.id,
+        commandId: entry.commandId,
+        by: ctx.s.windowId,
+        outcome,
+        message,
+        notesSent,
+        drop,
+      },
+    ],
+    [{ op: 0, then: { kind: "settled", entry, outcome, message, notesSent } }],
+  );
+}
+
+/**
+ * What the window whose send ended an entry does about it: only that window moves text to the
+ * message box or says it failed, so that happens once whatever window queued it.
+ */
+function settledHere(
+  ctx: Ctx,
+  then: Extract<ZenThen, { kind: "settled" }>,
+  removed: ReadonlyArray<ZenOutboxEntry>,
+) {
+  const { entry, outcome, message, notesSent } = then;
+  const thread = threadOf(entry);
+  const own = entry.queuedBy === ctx.s.windowId;
+  switch (entry.kind) {
+    case "answer": {
+      const mark = markOf(thread, entry.requestId);
+      if (outcome === "ok") {
+        if (own) setCommandState(ctx, mark, zenThreadKey(thread), entry.commandId, "landed");
+        settleClosing(ctx, entry.commandId);
+        return;
+      }
+      if (own) setCommandState(ctx, mark, zenThreadKey(thread), entry.commandId, null);
+      // Refused, as when the question was answered elsewhere: it can never go out, nor can the
+      // notes after it. Typed text and notes move to the thread's message box.
+      const notes = removed.filter((gone) => gone.id !== entry.id);
+      const kept = keepText(ctx, [entry, ...notes]);
+      dropClosingOf(ctx, entry.commandId);
+      ctx.effects.push({
+        type: "toast",
+        toast: {
+          kind: "unsent",
+          entry: "answer",
+          thread,
+          kept,
+          message,
+          about: [entry, ...notes].map((gone) => gone.commandId),
+        },
+      });
+      return;
+    }
+    case "message":
+      if (outcome === "ok") {
+        settleClosing(ctx, entry.commandId);
+        return;
+      }
+      dropClosingOf(ctx, entry.commandId);
+      ctx.effects.push({
+        type: "toast",
+        toast: {
+          kind: "unsent",
+          entry: "message",
+          thread,
+          kept: keepText(ctx, [entry]),
+          message,
+          about: [entry.commandId],
+        },
+      });
+      return;
+    case "read":
+    case "snooze":
+      if (ctx.s.leaving[entry.commandId] !== undefined) {
+        leftHere(ctx, entry.commandId, outcome, true, notesSent);
+        return;
+      }
+      // Its window is gone, or another: notes that did not go reach the message box from here.
+      if (outcome === "refused" && entry.kind === "read" && entry.notes !== undefined && !notesSent)
+        ctx.effects.push({
+          type: "toast",
+          toast: {
+            kind: "unsent",
+            entry: "message",
+            thread,
+            kept: keepText(ctx, [entry]),
+            message,
+            about: [entry.commandId],
+          },
+        });
+      return;
+    case "reopen":
+      if (outcome === "refused")
+        ctx.effects.push({
+          type: "toast",
+          toast: { kind: "undo-failed", thread, message, about: [entry.commandId] },
+        });
+      return;
+  }
+}
+
+/** What the store said of one of this window's changes. */
+function follow(ctx: Ctx, write: ZenWrite, results: ReadonlyArray<ZenOutboxOpResult>) {
+  for (const { op, then } of write.then) {
+    const result = results[op]!;
+    switch (then.kind) {
+      case "claim":
+        if (result.took) sendStep(ctx, then.id, then.commandId);
+        else if (ctx.s.outbox.sending[then.id]?.sendId === null)
+          setOutbox(ctx, {
+            sending: without(ctx.s.outbox.sending, then.id),
+            claimRefused: { ...ctx.s.outbox.claimRefused, [then.id]: ctx.io.now },
+          });
+        break;
+      case "settled":
+        if (result.took) settledHere(ctx, then, result.removed);
+        break;
+      case "queued":
+        queued(ctx, then.entry, result);
+        break;
+      case "taken-back":
+        if (result.took) tookBack(ctx, then.entry, result.removed);
+        break;
+    }
+  }
+}
+
+/** The store refused a change: it is tried again; one about an entry only this window holds goes on. */
+function storeFailed(ctx: Ctx, writeId: number) {
+  const outbox = ctx.s.outbox;
+  const write = outbox.writes.find((candidate) => candidate.id === writeId);
+  if (write === undefined) return;
+  // A claim goes on without the store only for an entry this window queued and alone holds.
+  const goesNow = ({ then }: { readonly then: ZenThen }) => {
+    if (then.kind !== "claim") return onlyHere(outbox, then.entry.id);
+    const entry = outbox.entries[then.id];
+    return entry !== undefined && ownOnlyHere(ctx.s, entry);
+  };
+  const now = write.then.filter(goesNow);
+  const later = write.then.filter((item) => !goesNow(item));
+  const retryAt = outbox.retryStoreAt ?? ctx.io.now + STORE_RETRY_MS;
+  setOutbox(ctx, {
+    writes: outbox.writes.map((candidate) => {
+      if (candidate.id !== writeId) return candidate;
+      const { held: _held, ...rest } = candidate;
+      return { ...rest, then: later, failed: true };
+    }),
+    storeFailed: true,
+    retryStoreAt: retryAt,
+  });
+  if (!outbox.storeFailed) ctx.effects.push({ type: "toast", toast: { kind: "store-failed" } });
+  ctx.effects.push({ type: "wake", at: retryAt });
+  follow(ctx, { ...write, then: now }, write.optimistic);
+}
+
+/** Changes made behind a refused one count as refused too, once the step that made them is done. */
+function holdBehind(ctx: Ctx) {
+  for (const write of ctx.s.outbox.writes) if (write.held === true) storeFailed(ctx, write.id);
+}
+
+/** Changes the store refused go again as one, once their wait is over. */
+function retryStore(ctx: Ctx) {
+  const outbox = ctx.s.outbox;
+  if (outbox.retryStoreAt === null || outbox.retryStoreAt > ctx.io.now) return;
+  const failed = outbox.writes.filter((write) => write.failed);
+  if (failed.length === 0) {
+    setOutbox(ctx, { retryStoreAt: null });
+    return;
+  }
+  const ops: ZenOutboxOp[] = [];
+  const then: Array<{ op: number; then: ZenThen }> = [];
+  const optimistic: ZenOutboxOpResult[] = [];
+  for (const write of failed) {
+    for (const item of write.then) then.push({ op: item.op + ops.length, then: item.then });
+    ops.push(...write.ops);
+    optimistic.push(...write.optimistic);
+  }
+  // An entry on its way from here before the store had it reaches the store claimed.
+  for (const [id, sending] of Object.entries(outbox.sending))
+    if (sending.sendId !== null && onlyHere(outbox, id)) {
+      ops.push({
+        op: "claim",
+        id,
+        commandId: sending.entry.commandId,
+        by: ctx.s.windowId,
+        landed: sending.landed,
+      });
+      optimistic.push({ took: true, removed: [] });
+    }
+  const merged: ZenWrite = { id: outbox.nextWrite, ops, then, optimistic, failed: false };
+  setOutbox(ctx, {
+    writes: [...outbox.writes.filter((write) => !write.failed), merged],
+    nextWrite: outbox.nextWrite + 1,
+    retryStoreAt: null,
+  });
+  ctx.effects.push({ type: "store", write: merged.id, ops });
+}
+
+/** Updates this window's answers and leaves from what other windows' sends left in the store. */
 function readOwnAnswers(ctx: Ctx) {
+  const entries = ctx.s.outbox.entries;
   const byCommand = new Map(
-    Object.values(ctx.s.outbox.entries).map((entry) => [entry.commandId as string, entry]),
+    Object.values(entries).map((entry) => [entry.commandId as string, entry]),
   );
   for (const [mark, answer] of Object.entries(ctx.s.answers))
     for (const [commandId, state] of Object.entries(answer.commands)) {
@@ -1571,159 +2151,113 @@ function readOwnAnswers(ctx: Ctx) {
       if (entry.settled !== undefined) {
         const landed = entry.settled.outcome === "ok";
         setCommandState(ctx, mark, answer.thread, commandId, landed ? "landed" : null);
-        // Notes queued here after the deliverer refused it cannot go either: they move to the
-        // thread's message box, as with a refusal of this window's own send.
-        const notes = landed ? [] : zenOutboxNotesAfter(ctx.s.outbox.entries, entry.id);
-        writeOutbox(
-          ctx,
-          (entries) =>
-            landed
-              ? dropZenOutboxEntry(entries, entry.id, entry.commandId)
-              : dropZenOutboxEntryWithNotes(entries, entry.id, entry.commandId),
-          { forget: true },
-        );
-        if (notes.length > 0)
-          ctx.effects.push({
-            type: "toast",
-            toast: {
-              kind: "unsent",
-              entry: "message",
-              thread: { environmentId: entry.environmentId, threadId: entry.threadId },
-              kept: keepText(ctx, notes),
-              message: null,
-            },
-          });
+        if (entry.queuedBy === ctx.s.windowId) dropMark(ctx, entry);
         continue;
       }
-      if (isZenOutboxSentElsewhere(entry, ctx.io.now, ctx.s.windowId))
+      const sendingHere = ctx.s.outbox.sending[entry.id]?.sendId != null;
+      if (sendingHere || zenOutboxHeldUntil(entry, ctx.io.now, ctx.s.windowId) !== null)
         setCommandState(ctx, mark, answer.thread, commandId, "sending");
       else if (state === "sending") setCommandState(ctx, mark, answer.thread, commandId, "unsure");
     }
-  // Done, Keep and Remind another window sent for this one, as its mark in storage says.
+  // An answer this window gave and then replaced may still be the one that landed, sent by another
+  // window before the replacement reached the store.
+  for (const entry of Object.values(entries)) {
+    if (entry.kind !== "answer" || entry.queuedBy !== ctx.s.windowId) continue;
+    if (entry.settled?.outcome !== "ok") continue;
+    const thread = threadOf(entry);
+    const mark = markOf(thread, entry.requestId);
+    if (ctx.s.answers[mark]?.commands[entry.commandId] === "landed") continue;
+    setCommandState(ctx, mark, zenThreadKey(thread), entry.commandId, "landed");
+    dropMark(ctx, entry);
+  }
+  // Done, Keep and Remind another window's send ended, as its mark in the store says.
   for (const commandId of Object.keys(ctx.s.leaving)) {
     const entry = byCommand.get(commandId);
-    // While this window's own send is out, only another window's word on the same command counts.
-    if (ctx.s.commands[commandId] !== undefined && entry?.settled === undefined) continue;
     if (entry === undefined) {
-      // Gone from the outbox without word of how it ended: the card says it was not sent.
-      leftHere(ctx, commandId, "refused", null, false);
+      // Its mark went only after every window had time to read it, which only a landing leaves.
+      if (!ctx.s.outbox.loaded) continue;
+      leftHere(ctx, commandId, "ok", false, false);
       continue;
     }
     if (entry.settled === undefined) continue;
-    const settled = entry.settled;
-    writeOutbox(ctx, (entries) => dropZenOutboxEntry(entries, entry.id, entry.commandId), {
-      forget: true,
-    });
-    leftHere(ctx, commandId, settled.outcome, null, settled.notesSent === true);
+    leftHere(ctx, commandId, entry.settled.outcome, false, entry.settled.notesSent === true);
+    if (entry.settled.outcome === "ok") dropMark(ctx, entry);
   }
+  // Replies given offline here that another window's send ended.
+  for (const flag of Object.values(ctx.s.closing))
+    for (const commandId of Object.keys(flag.commands)) {
+      const entry = byCommand.get(commandId);
+      if (entry?.kind !== "message" || entry.settled === undefined) continue;
+      if (entry.settled.outcome === "ok") settleClosing(ctx, commandId);
+      else dropClosingOf(ctx, commandId);
+      if (entry.queuedBy === ctx.s.windowId) dropMark(ctx, entry);
+    }
 }
 
-/** Sends what waits in the outbox for each machine that is connected. */
+/** The window that queued an entry read how another window's send ended it; its mark goes. */
+function dropMark(ctx: Ctx, entry: ZenOutboxEntry) {
+  writeOutbox(ctx, [{ op: "drop", id: entry.id, commandId: entry.commandId, notes: false }]);
+}
+
+/** Sends what waits in the outbox for each machine that is ready, one step at a time. */
 function deliver(ctx: Ctx) {
+  const outbox = ctx.s.outbox;
+  if (!outbox.loaded) return;
   const now = ctx.io.now;
-  // Only a mark other windows could read: one held in memory while storage was full is not.
-  const stale = staleZenOutboxSettled(ctx.s.outbox.entries, now).filter(
-    (entry) => ctx.s.outbox.pending.put[entry.id] === undefined,
+  const listed = new Set(ctx.s.queue.map((item) => item.key));
+  // Marks every window had time to read; a failed Done, Keep or Remind stays while its item shows.
+  const stale = Object.values(outbox.entries).filter(
+    (entry) =>
+      isZenOutboxSettledStale(entry, now) &&
+      !(
+        isLeave(entry) &&
+        entry.settled?.outcome === "refused" &&
+        (!ctx.s.heardQueue || listed.has(entry.itemKey) || ctx.s.currentKey === entry.itemKey)
+      ),
   );
-  if (stale.length > 0) {
-    // Notes after a refusal no window read back in time can never go: they come out with it.
-    const notes = stale
-      .filter((entry) => entry.settled?.outcome !== "ok")
-      .flatMap((entry) => zenOutboxNotesAfter(ctx.s.outbox.entries, entry.id));
+  if (stale.length > 0)
     writeOutbox(
       ctx,
-      (entries) =>
-        stale.reduce(
-          (rest, entry) =>
-            entry.settled?.outcome === "ok"
-              ? dropZenOutboxEntry(rest, entry.id, entry.commandId)
-              : dropZenOutboxEntryWithNotes(rest, entry.id, entry.commandId),
-          entries,
-        ),
-      { forget: true },
+      stale.map((entry) => ({
+        op: "drop",
+        id: entry.id,
+        commandId: entry.commandId,
+        notes: false,
+      })),
     );
-    for (const note of notes)
-      ctx.effects.push({
-        type: "toast",
-        toast: {
-          kind: "unsent",
-          entry: "message",
-          thread: { environmentId: note.environmentId, threadId: note.threadId },
-          kept: keepText(ctx, [note]),
-          message: null,
-        },
-      });
-  }
-  const { send, recheckAt } = zenOutboxDue(ctx.s.outbox.entries, {
-    now,
-    connected: (environmentId) => ctx.s.connected.has(environmentId),
-    busy: (id) => ctx.s.outbox.inFlight[id] !== undefined || (ctx.s.outbox.retryAt[id] ?? 0) > now,
-    windowId: ctx.s.windowId,
-  });
-  for (const entry of send) {
-    const at = iso(now);
-    // From here it may land whatever happens next, so it can never be taken back.
-    writeOutbox(ctx, (entries) => zenOutboxBeginSend(entries, entry, at, ctx.s.windowId));
-    if (!isZenOutboxBegun(ctx.s.outbox.entries, entry, at, ctx.s.windowId)) {
-      if (ctx.s.outbox.storeFailed) retryLater(ctx, entry.id);
+  const rechecks: number[] = [];
+  for (const entry of Object.values(ctx.s.outbox.entries)) {
+    if (entry.settled !== undefined || ctx.s.outbox.sending[entry.id] !== undefined) continue;
+    if (!ctx.s.ready.has(entry.environmentId)) continue;
+    if (ctx.s.outbox.storeFailed && !ownOnlyHere(ctx.s, entry)) continue;
+    const refusedAt = ctx.s.outbox.claimRefused[entry.id];
+    if (refusedAt !== undefined && refusedAt + CLAIM_PAUSE_MS > now) {
+      rechecks.push(refusedAt + CLAIM_PAUSE_MS);
       continue;
     }
-    setOutbox(ctx, {
-      inFlight: { ...ctx.s.outbox.inFlight, [entry.id]: entry.commandId },
-      retryAt: without(ctx.s.outbox.retryAt, entry.id),
-    });
-    patch(ctx, { commands: { ...ctx.s.commands, [entry.commandId]: { kind: "outbox", entry } } });
-    const thread = { environmentId: entry.environmentId, threadId: entry.threadId };
-    if (entry.kind === "answer") {
-      if (entry.queuedBy === ctx.s.windowId) {
-        const mark = markOf(thread, entry.requestId);
-        setCommandState(ctx, mark, zenThreadKey(thread), entry.commandId, "sending");
-        // Pins added since the answer was given go after it too.
-        queueNotes(ctx, mark, entry.id, entry.itemKey);
-      }
-      ctx.effects.push({
-        type: "respond",
-        commandId: entry.commandId,
-        thread,
-        requestId: entry.requestId,
-        answers: entry.answers,
-        outbox: true,
-      });
-    } else if (entry.kind === "message")
-      ctx.effects.push({
-        type: "message",
-        commandId: entry.commandId,
-        thread,
-        messageId: entry.messageId,
-        message: {
-          text: entry.text,
-          runtimeMode: entry.runtimeMode,
-          interactionMode: entry.interactionMode,
-        },
-        outbox: true,
-        notesKey: null,
-      });
-    else if (entry.kind === "read")
-      ctx.effects.push({
-        type: "read",
-        commandId: entry.commandId,
-        thread,
-        keep: entry.keep,
-        readAt: entry.readAt,
-        openItems: entry.openItems,
-        notes: entry.notes ?? null,
-        outbox: true,
-      });
-    else
-      ctx.effects.push({
-        type: "snooze",
-        commandId: entry.commandId,
-        thread,
-        until: entry.until,
-        outbox: true,
-      });
+    // Notes go once their answer has; the answer's going changes the outbox and runs this again.
+    if (zenOutboxWaits(ctx.s.outbox.entries, entry)) continue;
+    const until =
+      zenOutboxHeldUntil(entry, now, ctx.s.windowId) ?? zenOutboxBackoffUntil(entry, now);
+    if (until !== null) {
+      rechecks.push(until);
+      continue;
+    }
+    const landed = entry.landed ?? [];
+    const step = zenOutboxNextStep(entry, landed);
+    if (step === null) finish(ctx, entry, "ok", null, landed.includes("notes"));
+    else claimStep(ctx, entry, step, landed);
   }
-  if (recheckAt !== null) ctx.effects.push({ type: "wake", at: recheckAt });
+  if (rechecks.length > 0) ctx.effects.push({ type: "wake", at: Math.min(...rechecks) });
+}
+
+/** A step that did not answer within its bound counts as one that may have landed. */
+function timeOut(ctx: Ctx) {
+  const bound = ctx.io.now - ZEN_STEP_BOUND_MS;
+  for (const [id, sending] of Object.entries(ctx.s.outbox.sending))
+    if (sending.sendId !== null && sending.at <= bound) stepEnded(ctx, id, sending, null);
+  for (const [commandId, command] of Object.entries(ctx.s.commands))
+    if (command.at <= bound) settleDirect(ctx, commandId, null);
 }
 
 /** Closing flags end once the server moved on from the item the user closed. */
@@ -1734,7 +2268,11 @@ function pruneClosing(ctx: Ctx) {
     patch(ctx, {
       left: Object.fromEntries(Object.entries(ctx.s.left).filter(([key]) => !gone.includes(key))),
     });
-  const queued = new Set(
+  if (Object.keys(ctx.s.doneOn).some((key) => !live.has(key)))
+    patch(ctx, {
+      doneOn: Object.fromEntries(Object.entries(ctx.s.doneOn).filter(([key]) => live.has(key))),
+    });
+  const queuedIds = new Set(
     Object.values(ctx.s.outbox.entries).map((entry) => entry.commandId as string),
   );
   const closing = Object.fromEntries(
@@ -1742,7 +2280,7 @@ function pruneClosing(ctx: Ctx) {
       const commands = Object.entries(flag.commands);
       if (commands.some(([commandId]) => ctx.s.commands[commandId] !== undefined)) return true;
       // A reply given offline settles once its entry left the outbox, whichever window sent it.
-      const settled = commands.every(([commandId, landed]) => landed || !queued.has(commandId));
+      const settled = commands.every(([commandId, landed]) => landed || !queuedIds.has(commandId));
       const item = live.get(key);
       if (item === undefined) return !settled || key === ctx.s.currentKey;
       return commands.some(([commandId]) => flag.revisions[commandId] === item.revision);
@@ -1890,9 +2428,11 @@ function placePins(ctx: Ctx) {
 }
 
 function normalize(ctx: Ctx) {
+  holdBehind(ctx);
+  timeOut(ctx);
+  retryStore(ctx);
   pruneClosing(ctx);
   deliver(ctx);
-  // Any write read storage too, so marks follow what other windows stored.
   readOwnAnswers(ctx);
   resolveView(ctx);
   resolveCard(ctx);
@@ -1902,6 +2442,7 @@ function normalize(ctx: Ctx) {
   // What the card learned can change which item the view holds; it settles in the same step.
   resolveView(ctx);
   resolveCard(ctx);
+  holdBehind(ctx);
 }
 
 function apply(ctx: Ctx, event: ZenEvent) {
@@ -1925,17 +2466,54 @@ function apply(ctx: Ctx, event: ZenEvent) {
       return;
     }
     case "connected":
-      patch(ctx, { connected: event.environmentIds });
+      patch(ctx, { connected: event.environmentIds, ready: event.ready });
       return;
-    case "storage": {
-      const joined = joinZenOutbox(readStoredZenOutbox(ctx.io.storage), s.outbox.pending);
-      setOutbox(ctx, { entries: joined.entries, pending: joined.pending });
-      lostEntries(ctx, joined.lost);
+    case "stored": {
+      const outbox = s.outbox;
+      const write =
+        event.write === null
+          ? undefined
+          : outbox.writes.find((candidate) => candidate.id === event.write);
+      const writes = outbox.writes.filter((candidate) => candidate.id !== event.write);
+      setOutbox(ctx, {
+        loaded: true,
+        stored: event.entries,
+        ...viewOf(event.entries, event.gone, writes, ctx.io.now),
+        writes,
+        storeFailed: writes.some((candidate) => candidate.failed),
+      });
+      if (write !== undefined && event.results !== undefined) follow(ctx, write, event.results);
       return;
     }
-    case "settled":
-      settle(ctx, event);
+    case "store-failed":
+      storeFailed(ctx, event.write);
       return;
+    case "adopt": {
+      const ops = event.ops.filter((op) => op.op === "queue" || op.op === "take-back");
+      if (ops.length === 0) return;
+      writeOutbox(
+        ctx,
+        ops,
+        ops.flatMap((op, index) =>
+          op.op === "queue"
+            ? [{ op: index, then: { kind: "queued" as const, entry: op.entry } }]
+            : [],
+        ),
+      );
+      return;
+    }
+    case "sent": {
+      if (s.commands[event.id] !== undefined) {
+        settleDirect(ctx, event.id, event.result);
+        return;
+      }
+      const found = Object.entries(s.outbox.sending).find(
+        ([, sending]) => sending.sendId === event.id,
+      );
+      // A step that ran past its bound was given up; its late answer changes nothing.
+      if (found !== undefined) stepEnded(ctx, found[0], found[1], event.result);
+      return;
+    }
     case "tick":
       return;
     case "thread-undone": {
@@ -1946,6 +2524,7 @@ function apply(ctx: Ctx, event: ZenEvent) {
           Object.entries(s.closing).filter(([, flag]) => flag.thread !== thread),
         ),
         left: Object.fromEntries(Object.entries(s.left).filter(([, left]) => left !== thread)),
+        doneOn: Object.fromEntries(Object.entries(s.doneOn).filter(([, done]) => done !== thread)),
         moves: s.moves + 1,
       });
       return;
@@ -2019,11 +2598,12 @@ function apply(ctx: Ctx, event: ZenEvent) {
         ctx,
         section,
         (commandId) => ({
-          type: "decide",
+          kind: "decide",
           commandId,
           thread,
           requestId: section.approval.requestId,
           decision: event.decision,
+          feedback: null,
         }),
         { notesAfter: true, dockKey: null, advance: null },
       );
@@ -2046,20 +2626,22 @@ function apply(ctx: Ctx, event: ZenEvent) {
     case "dock-send":
       dockSend(ctx);
       return;
+    case "pin-mode":
+      patch(ctx, { pinMode: event.on && s.view.current !== null });
+      return;
     case "pin-add": {
       const view = zenCardView(s);
       const thread = s.card.thread;
       if (thread === null) return;
-      const kept = s.pins[view.dockKey]?.pins ?? [];
-      if (kept.length >= ZEN_MAX_PINS) return;
+      const pins = addZenPin(s.pins[view.dockKey]?.pins ?? [], event.pin, {
+        pinMode: s.pinMode,
+        userActive: event.active,
+      });
+      if (pins === null) return;
       patch(ctx, {
         pins: {
           ...s.pins,
-          [view.dockKey]: {
-            thread,
-            requestId: view.active?.requestId ?? null,
-            pins: [...kept, { ...event.pin, note: "" }],
-          },
+          [view.dockKey]: { thread, requestId: view.active?.requestId ?? null, pins },
         },
       });
       return;
@@ -2086,10 +2668,11 @@ function apply(ctx: Ctx, event: ZenEvent) {
     case "snooze": {
       const item = s.view.current;
       if (item === null || s.view.keptShown || s.closing[item.key] !== undefined) return;
+      if (!zenItemActions(s, item).remind) return;
       if (zenLeavePending(s, item.key, ctx.io.now) !== null) return;
       queueLeave(ctx, item, { kind: "snooze", until: event.until }, (from) => ({
         kind: "snooze",
-        itemKey: item.key,
+        item,
         from,
       }));
       return;
@@ -2097,8 +2680,9 @@ function apply(ctx: Ctx, event: ZenEvent) {
     case "done":
     case "keep": {
       const item = s.view.current;
-      if (item === null || (item.kind !== "reply" && item.kind !== "openItem")) return;
-      if (s.closing[item.key] !== undefined) return;
+      if (item === null || s.closing[item.key] !== undefined) return;
+      const actions = zenItemActions(s, item);
+      if (!(event.type === "keep" ? actions.keep : actions.done)) return;
       if (zenLeavePending(s, item.key, ctx.io.now) !== null) return;
       const pins = takePins(ctx, item.key);
       const notesText = pins === null ? null : zenPinsMessage(pins.pins);
@@ -2137,9 +2721,14 @@ function apply(ctx: Ctx, event: ZenEvent) {
     case "undo": {
       const undo = s.undo;
       if (undo === null || undo.revert === null) return;
-      if (undo.itemKey !== null) patch(ctx, { closing: without(s.closing, undo.itemKey) });
+      if (undo.itemKey !== null)
+        patch(ctx, {
+          closing: without(s.closing, undo.itemKey),
+          left: without(s.left, undo.itemKey),
+          doneOn: without(s.doneOn, undo.itemKey),
+        });
       patch(ctx, { undo: null });
-      ctx.effects.push(undo.revert);
+      queueReopen(ctx, undo.revert);
       return;
     }
     case "undo-expired":
@@ -2160,5 +2749,7 @@ export function zenReduce(
   const ctx: Ctx = { s: state, io, effects: [] };
   apply(ctx, event);
   normalize(ctx);
+  // Pinning belongs to the pages of one item; the next item's pages start in use.
+  if (ctx.s.currentKey !== state.currentKey && ctx.s.pinMode) patch(ctx, { pinMode: false });
   return { state: ctx.s, effects: ctx.effects };
 }

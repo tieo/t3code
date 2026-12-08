@@ -20,17 +20,24 @@ interface ZenOutboxBase {
   readonly threadId: ThreadId;
   readonly itemKey: string;
   readonly queuedAt: string;
-  /** When a window first tried to send it: from then on it may land, so it cannot be taken back. */
-  readonly attemptedAt?: string;
-  /** When a window last started sending it, and which window, so others wait that send out. */
-  readonly sendingAt?: string;
-  readonly sendingBy?: string;
   /** The window that queued it, which alone may take it back; absent on entries from before. */
   readonly queuedBy?: string;
-  /** How another window's send of it ended, kept for the window that queued it to read. */
+  /** When a window first claimed it: from then on it may land, so it cannot be taken back. */
+  readonly attemptedAt?: string;
+  /** The window sending it now and until when that holds; renewed before every step it sends. */
+  readonly claim?: { readonly by: string; readonly until: string };
+  /** Sends whose outcome nobody knows, and when the next one may start, in every window. */
+  readonly attempts?: number;
+  readonly retryAt?: string;
+  /** Steps that landed, so a send that goes again starts after them. */
+  readonly landed?: ReadonlyArray<string>;
+  /** How its send ended, kept for the windows that still show it. */
   readonly settled?: {
     readonly outcome: "ok" | "refused";
     readonly at: string;
+    /** The window whose send ended it. */
+    readonly by: string;
+    readonly message?: string;
     /** A Done's or Keep's pinned notes went out before the rest was refused. */
     readonly notesSent?: true;
   };
@@ -50,9 +57,14 @@ export interface ZenOutboxNotes {
   };
 }
 
+export interface ZenOutboxOpenItem {
+  readonly environmentId: EnvironmentId;
+  readonly itemId: OpenItemId;
+}
+
 /**
  * What the user gave in Zen, kept on the device until it is sent: answers and messages given
- * offline, and every Done, Keep and Remind, which wait out a cut send the same way.
+ * offline, every Done, Keep and Remind, and every undo of them.
  */
 export type ZenOutboxEntry =
   | (ZenOutboxBase & {
@@ -83,45 +95,92 @@ export type ZenOutboxEntry =
       readonly keep: boolean;
       /** A reply is marked read as of when the user read it, not when the send got through. */
       readonly readAt: string | null;
-      readonly openItems: ReadonlyArray<{
-        readonly environmentId: EnvironmentId;
-        readonly itemId: OpenItemId;
-      }>;
+      readonly openItems: ReadonlyArray<ZenOutboxOpenItem>;
       /** Sent first, so notes that cannot go keep the item open with its pins. */
       readonly notes?: ZenOutboxNotes;
     })
   | (ZenOutboxBase & {
       readonly kind: "snooze";
       readonly until: string;
+    })
+  | (ZenOutboxBase & {
+      /** An undo of a Done, Keep or Remind: each part brings back what that action changed. */
+      readonly kind: "reopen";
+      readonly unpin: boolean;
+      readonly unsnooze: boolean;
+      readonly unread: boolean;
+      readonly openItems: ReadonlyArray<ZenOutboxOpenItem>;
     });
 
 export type ZenOutboxEntries = Readonly<Record<string, ZenOutboxEntry>>;
 
-// Kept on the device, so an answer given offline survives a reload before the machine is back.
-// Every window reads and writes it whole, so each write starts from what is stored now.
-const STORAGE_KEY = "t3code:zen-outbox:v2";
-const LEGACY_STORAGE_KEY = "t3code:zen-outbox:v1";
-// Longer than a send can take (the dispatch gives up after 60 s), so a send whose window closed
-// mid-way counts as waiting again and goes out with its same command id.
-const SENDING_STALE_MS = 2 * 60_000;
-// Long enough for the window that queued an entry to read how another window's send ended.
+/** The longest one step of a send may take before it counts as one that may have landed. */
+export const ZEN_STEP_BOUND_MS = 60_000;
+// Outlives the step it was renewed for, so no other window starts the entry while one goes.
+const CLAIM_MS = ZEN_STEP_BOUND_MS + 30_000;
+// Long enough for every window that shows an entry to read how it ended.
 const SETTLED_STALE_MS = 10 * 60_000;
+// Longer than any page stays closed before it is opened again to hand on what it held.
+const GONE_MS = 24 * 60 * 60_000;
 
-/** When a send some window started counts as given up, or null when none is on its way. */
-function zenOutboxSendingStaleAt(entry: ZenOutboxEntry): number | null {
-  return entry.sendingAt === undefined ? null : Date.parse(entry.sendingAt) + SENDING_STALE_MS;
+/** One change to the stored outbox. Each holds only if the outbox still is as it expects. */
+export type ZenOutboxOp =
+  /** Queues an entry, replacing one under its id that no window tried yet or that was refused. */
+  | {
+      readonly op: "queue";
+      readonly entry: ZenOutboxEntry;
+      /** Notes another window queued after the entry it replaces go with that entry. */
+      readonly dropOthersNotes?: boolean;
+    }
+  | {
+      readonly op: "drop";
+      readonly id: string;
+      readonly commandId: string;
+      readonly notes: boolean;
+    }
+  /** Takes back an entry no window tried yet, with the notes after it. */
+  | { readonly op: "take-back"; readonly id: string; readonly commandId: string }
+  /** Claims an entry for one step of its send, unless another window holds it or it backs off. */
+  | {
+      readonly op: "claim";
+      readonly id: string;
+      readonly commandId: string;
+      readonly by: string;
+      readonly landed: ReadonlyArray<string>;
+    }
+  /** Gives a claim up after a step whose outcome nobody knows; every window waits until `retryAt`. */
+  | {
+      readonly op: "release";
+      readonly id: string;
+      readonly commandId: string;
+      readonly by: string;
+      readonly retryAt: string;
+      readonly landed: ReadonlyArray<string>;
+    }
+  /** Ends an entry: removed, or kept with how it ended for the windows that show it. */
+  | {
+      readonly op: "settle";
+      readonly id: string;
+      readonly commandId: string;
+      readonly by: string;
+      readonly outcome: "ok" | "refused";
+      readonly message: string | null;
+      readonly notesSent: boolean;
+      readonly drop: boolean;
+    };
+
+export interface ZenOutboxOpResult {
+  readonly took: boolean;
+  /** Entries this op took out of the outbox, as they were. */
+  readonly removed: ReadonlyArray<ZenOutboxEntry>;
+  /** The queued entry left the outbox before: it went out or was taken back. */
+  readonly gone?: true;
 }
 
-/** A send started in some window and not yet given up. */
-export function isZenOutboxSending(entry: ZenOutboxEntry, now: number): boolean {
-  const staleAt = zenOutboxSendingStaleAt(entry);
-  return staleAt !== null && now < staleAt;
-}
+/** When each command left the outbox, so a late copy of its queueing never sends it again. */
+export type ZenOutboxGone = Readonly<Record<string, string>>;
 
-/** Another window is sending it, so this one waits until that send is given up. */
-export function isZenOutboxSentElsewhere(entry: ZenOutboxEntry, now: number, windowId: string) {
-  return entry.sendingBy !== windowId && isZenOutboxSending(entry, now);
-}
+const iso = (ms: number) => new Date(ms).toISOString();
 
 /** Only an entry no window has tried to send can be taken back or replaced. */
 export function canTakeBackZenOutbox(entry: ZenOutboxEntry): boolean {
@@ -135,12 +194,216 @@ export function zenOutboxWaits(entries: ZenOutboxEntries, entry: ZenOutboxEntry)
   return after !== undefined && after.settled?.outcome !== "ok";
 }
 
-/** Settled entries no window read back in time, as when the window that queued them closed. */
-export function staleZenOutboxSettled(entries: ZenOutboxEntries, now: number) {
+/** The notes waiting to go out after an entry. */
+function zenOutboxNotesAfter(entries: ZenOutboxEntries, id: string) {
   return Object.values(entries).filter(
-    (entry) =>
-      entry.settled !== undefined && Date.parse(entry.settled.at) + SETTLED_STALE_MS <= now,
+    (entry): entry is Extract<ZenOutboxEntry, { kind: "message" }> =>
+      entry.kind === "message" && entry.after === id,
   );
+}
+
+/** The steps an entry's send takes, in order; a send stops at the first that does not land. */
+function zenOutboxSteps(entry: ZenOutboxEntry): ReadonlyArray<string> {
+  switch (entry.kind) {
+    case "answer":
+      return ["respond"];
+    case "message":
+      return ["message"];
+    case "snooze":
+      return ["snooze"];
+    case "read":
+      return [
+        // Notes go first, so notes that cannot go keep the item open with its pins.
+        ...(entry.notes === undefined ? [] : ["notes"]),
+        ...(entry.keep ? ["pin"] : []),
+        ...(entry.readAt === null ? [] : ["visit"]),
+        ...entry.openItems.map((item) => `close:${item.environmentId}:${item.itemId}`),
+      ];
+    case "reopen":
+      return [
+        ...(entry.unpin ? ["unpin"] : []),
+        ...(entry.unsnooze ? ["unsnooze"] : []),
+        ...(entry.unread ? ["unread"] : []),
+        ...entry.openItems.map((item) => `reopen:${item.environmentId}:${item.itemId}`),
+      ];
+  }
+}
+
+/** The next step of an entry's send that has not landed, or null when all have. */
+export function zenOutboxNextStep(entry: ZenOutboxEntry, landed: ReadonlyArray<string>) {
+  return zenOutboxSteps(entry).find((step) => !landed.includes(step)) ?? null;
+}
+
+/** Until when another window's send of it holds it, or null when none does. */
+export function zenOutboxHeldUntil(entry: ZenOutboxEntry, now: number, windowId: string) {
+  if (entry.claim === undefined || entry.claim.by === windowId) return null;
+  const until = Date.parse(entry.claim.until);
+  return until > now ? until : null;
+}
+
+/** Until when every window waits to send it again after a send nobody knows the end of. */
+export function zenOutboxBackoffUntil(entry: ZenOutboxEntry, now: number) {
+  if (entry.retryAt === undefined) return null;
+  const at = Date.parse(entry.retryAt);
+  return at > now ? at : null;
+}
+
+/** A settled entry every window had time to read, which the outbox no longer keeps. */
+export const isZenOutboxSettledStale = (entry: ZenOutboxEntry, now: number) =>
+  entry.settled !== undefined && Date.parse(entry.settled.at) + SETTLED_STALE_MS <= now;
+
+/** One queued answer per request: answering again offline replaces it. */
+export function zenOutboxAnswerId(environmentId: string, requestId: string) {
+  return `answer:${environmentId}:${requestId}`;
+}
+
+function unite(left: ReadonlyArray<string> | undefined, right: ReadonlyArray<string>) {
+  return [...new Set([...(left ?? []), ...right])];
+}
+
+/**
+ * Applies changes to the outbox as one window finds it, each only where the outbox still is as the
+ * change expects, so a window that has not heard another's change never undoes it. `now` is the
+ * store's clock at the change.
+ */
+export function applyZenOutboxOps(
+  start: ZenOutboxEntries,
+  ops: ReadonlyArray<ZenOutboxOp>,
+  now: number,
+  startGone: ZenOutboxGone = {},
+): {
+  readonly entries: ZenOutboxEntries;
+  readonly results: ReadonlyArray<ZenOutboxOpResult>;
+  readonly gone: ZenOutboxGone;
+} {
+  const entries: Record<string, ZenOutboxEntry> = { ...start };
+  const gone: Record<string, string> = Object.fromEntries(
+    Object.entries(startGone).filter(([, at]) => Date.parse(at) + GONE_MS > now),
+  );
+  const results: ZenOutboxOpResult[] = [];
+  const remove = (ids: ReadonlyArray<string>) => {
+    const removed = ids.flatMap((id) => (entries[id] === undefined ? [] : [entries[id]!]));
+    for (const id of ids) delete entries[id];
+    for (const entry of removed) gone[entry.commandId] = iso(now);
+    return removed;
+  };
+  const notesOf = (id: string) => zenOutboxNotesAfter(entries, id).map((note) => note.id);
+  for (const op of ops) {
+    const current = entries[op.op === "queue" ? op.entry.id : op.id];
+    const same =
+      current !== undefined &&
+      current.commandId === (op.op === "queue" ? op.entry.commandId : op.commandId);
+    switch (op.op) {
+      case "queue": {
+        if (same) {
+          results.push({ took: true, removed: [] });
+          break;
+        }
+        if (gone[op.entry.commandId] !== undefined) {
+          results.push({ took: false, removed: [], gone: true });
+          break;
+        }
+        if (
+          current !== undefined &&
+          !(canTakeBackZenOutbox(current) && current.queuedAt <= op.entry.queuedAt) &&
+          current.settled?.outcome !== "refused"
+        ) {
+          results.push({ took: false, removed: [] });
+          break;
+        }
+        const others =
+          current !== undefined &&
+          op.dropOthersNotes === true &&
+          current.queuedBy !== op.entry.queuedBy
+            ? zenOutboxNotesAfter(entries, current.id)
+                .filter((note) => note.queuedBy === current.queuedBy)
+                .map((note) => note.id)
+            : [];
+        const removed = [...(current === undefined ? [] : [current]), ...remove(others)];
+        if (current !== undefined) gone[current.commandId] = iso(now);
+        entries[op.entry.id] = op.entry;
+        results.push({ took: true, removed });
+        break;
+      }
+      case "drop":
+        results.push(
+          same
+            ? { took: true, removed: remove([op.id, ...(op.notes ? notesOf(op.id) : [])]) }
+            : { took: false, removed: [] },
+        );
+        break;
+      case "take-back":
+        results.push(
+          same && canTakeBackZenOutbox(current) && current.settled === undefined
+            ? { took: true, removed: remove([op.id, ...notesOf(op.id)]) }
+            : { took: false, removed: [] },
+        );
+        break;
+      case "claim": {
+        const free =
+          same &&
+          current.settled === undefined &&
+          !zenOutboxWaits(entries, current) &&
+          zenOutboxHeldUntil(current, now, op.by) === null &&
+          zenOutboxBackoffUntil(current, now) === null;
+        if (!free) {
+          results.push({ took: false, removed: [] });
+          break;
+        }
+        entries[op.id] = {
+          ...current,
+          attemptedAt: current.attemptedAt ?? iso(now),
+          claim: { by: op.by, until: iso(now + CLAIM_MS) },
+          landed: unite(current.landed, op.landed),
+        };
+        results.push({ took: true, removed: [] });
+        break;
+      }
+      case "release": {
+        if (!same || current.settled !== undefined || current.claim?.by !== op.by) {
+          results.push({ took: false, removed: [] });
+          break;
+        }
+        const { claim: _claim, ...rest } = current;
+        entries[op.id] = {
+          ...rest,
+          attempts: (current.attempts ?? 0) + 1,
+          retryAt: op.retryAt,
+          landed: unite(current.landed, op.landed),
+        } as ZenOutboxEntry;
+        results.push({ took: true, removed: [] });
+        break;
+      }
+      case "settle": {
+        if (!same || current.settled !== undefined) {
+          results.push({ took: false, removed: [] });
+          break;
+        }
+        if (op.drop) {
+          // Notes after an entry that was refused can never go: they leave with it.
+          const notes = op.outcome === "refused" ? notesOf(op.id) : [];
+          results.push({ took: true, removed: remove([op.id, ...notes]) });
+          break;
+        }
+        // The mark stays for the window that queued it; notes waiting on a refused entry go now.
+        const gone = op.outcome === "refused" ? remove(notesOf(op.id)) : [];
+        const { claim: _claim, ...rest } = current;
+        entries[op.id] = {
+          ...rest,
+          settled: {
+            outcome: op.outcome,
+            at: iso(now),
+            by: op.by,
+            ...(op.message === null ? {} : { message: op.message }),
+            ...(op.notesSent ? { notesSent: true as const } : {}),
+          },
+        } as ZenOutboxEntry;
+        results.push({ took: true, removed: gone });
+        break;
+      }
+    }
+  }
+  return { entries, results, gone };
 }
 
 function entriesOf(value: unknown): Record<string, ZenOutboxEntry> {
@@ -148,19 +411,28 @@ function entriesOf(value: unknown): Record<string, ZenOutboxEntry> {
   const entries: Record<string, ZenOutboxEntry> = {};
   for (const [id, entry] of Object.entries(value as Record<string, unknown>)) {
     if (typeof entry !== "object" || entry === null) continue;
-    const stored = entry as ZenOutboxEntry & { readonly commandId?: string };
+    const stored = entry as ZenOutboxEntry & {
+      readonly commandId?: string;
+      readonly sendingAt?: string;
+      readonly sendingBy?: string;
+    };
+    // A send in progress under the earlier format belongs to a window that is gone.
+    const { sendingAt: _at, sendingBy: _by, ...rest } = stored;
     // Entries saved before they carried a command id get one from what never changes about
     // them, so every window derives the same id and a replay is still recognized.
     entries[id] = {
-      ...stored,
+      ...rest,
       commandId: CommandId.make(stored.commandId ?? `zen-outbox:${stored.id}:${stored.queuedAt}`),
-    };
+    } as ZenOutboxEntry;
   }
   return entries;
 }
 
-/** The stored outbox, or the one saved under the earlier key when there is none yet. */
-export function readZenOutbox(raw: string | null, legacyRaw: string | null): ZenOutboxEntries {
+/** The outbox saved in this browser's storage by an earlier version, under either of its keys. */
+export function readLegacyZenOutbox(
+  raw: string | null,
+  legacyRaw: string | null,
+): ZenOutboxEntries {
   try {
     if (raw !== null) return entriesOf((JSON.parse(raw) as { entries?: unknown }).entries);
     if (legacyRaw !== null)
@@ -171,276 +443,4 @@ export function readZenOutbox(raw: string | null, legacyRaw: string | null): Zen
   return {};
 }
 
-export function putZenOutboxEntry(entries: ZenOutboxEntries, entry: ZenOutboxEntry) {
-  return { ...entries, [entry.id]: entry };
-}
-
-/** Queues an entry, unless one under its id was already tried: that one may land, so it stays. */
-export function queueZenOutboxEntry(entries: ZenOutboxEntries, entry: ZenOutboxEntry) {
-  const current = entries[entry.id];
-  return current !== undefined && !canTakeBackZenOutbox(current)
-    ? entries
-    : putZenOutboxEntry(entries, entry);
-}
-
-/** Removes an entry, unless another window has since replaced it with a newer one. */
-export function dropZenOutboxEntry(
-  entries: ZenOutboxEntries,
-  id: string,
-  commandId: CommandId | string | null,
-) {
-  const current = entries[id];
-  if (current === undefined || (commandId !== null && current.commandId !== commandId))
-    return entries;
-  const next = { ...entries };
-  delete next[id];
-  return next;
-}
-
-/** The notes waiting to go out after an entry. */
-export function zenOutboxNotesAfter(entries: ZenOutboxEntries, id: string) {
-  return Object.values(entries).filter((entry) => entry.kind === "message" && entry.after === id);
-}
-
-/** Removes an entry with the notes waiting after it, which can no longer go with it. */
-export function dropZenOutboxEntryWithNotes(
-  entries: ZenOutboxEntries,
-  id: string,
-  commandId: CommandId | string | null,
-) {
-  const next = dropZenOutboxEntry(entries, id, commandId);
-  if (next === entries) return entries;
-  return zenOutboxNotesAfter(next, id).reduce(
-    (rest, note) => dropZenOutboxEntry(rest, note.id, note.commandId),
-    next,
-  );
-}
-
-/** Takes an entry back with its notes, which only an entry never tried can be. */
-export function takeBackZenOutboxEntry(
-  entries: ZenOutboxEntries,
-  id: string,
-  commandId: CommandId | string | null,
-) {
-  const current = entries[id];
-  return current === undefined || !canTakeBackZenOutbox(current)
-    ? entries
-    : dropZenOutboxEntryWithNotes(entries, id, commandId);
-}
-
-/** Marks an entry as on its way from a window; it keeps that mark until it is delivered or refused. */
-export function attemptZenOutboxEntry(
-  entries: ZenOutboxEntries,
-  id: string,
-  commandId: CommandId | string,
-  now: string,
-  windowId: string,
-) {
-  const current = entries[id];
-  if (current === undefined || current.commandId !== commandId) return entries;
-  return putZenOutboxEntry(entries, {
-    ...current,
-    attemptedAt: current.attemptedAt ?? now,
-    sendingAt: now,
-    sendingBy: windowId,
-  });
-}
-
-/**
- * Marks an entry as on its way from this window, unless it changed or another window is sending
- * it: a window that has not heard of a change yet must not send what it holds.
- */
-export function zenOutboxBeginSend(
-  entries: ZenOutboxEntries,
-  entry: ZenOutboxEntry,
-  now: string,
-  windowId: string,
-): ZenOutboxEntries {
-  const current = entries[entry.id];
-  if (
-    current === undefined ||
-    current.commandId !== entry.commandId ||
-    isZenOutboxSentElsewhere(current, Date.parse(now), windowId)
-  )
-    return entries;
-  return attemptZenOutboxEntry(entries, entry.id, entry.commandId, now, windowId);
-}
-
-/** This window's own mark of a send it began at `now`, so only that send goes out. */
-export function isZenOutboxBegun(
-  entries: ZenOutboxEntries,
-  entry: ZenOutboxEntry,
-  now: string,
-  windowId: string,
-) {
-  const current = entries[entry.id];
-  return (
-    current?.commandId === entry.commandId &&
-    current.sendingAt === now &&
-    current.sendingBy === windowId
-  );
-}
-
-/** The entries this window sends now, and when to look again for one another window is sending. */
-export function zenOutboxDue(
-  entries: ZenOutboxEntries,
-  input: {
-    readonly now: number;
-    readonly connected: (environmentId: string) => boolean;
-    /** Sending or waiting to send again in this window already. */
-    readonly busy: (id: string) => boolean;
-    readonly windowId: string;
-  },
-): { send: ReadonlyArray<ZenOutboxEntry>; recheckAt: number | null } {
-  const send: ZenOutboxEntry[] = [];
-  let recheckAt: number | null = null;
-  for (const entry of Object.values(entries)) {
-    if (entry.settled !== undefined) continue;
-    if (!input.connected(entry.environmentId) || input.busy(entry.id)) continue;
-    // Notes go once their answer has; the answer's going changes the outbox and runs this again.
-    if (zenOutboxWaits(entries, entry)) continue;
-    // Another window is sending it; it comes back here only once that send goes stale.
-    if (isZenOutboxSentElsewhere(entry, input.now, input.windowId)) {
-      const staleAt = zenOutboxSendingStaleAt(entry)!;
-      recheckAt = recheckAt === null ? staleAt : Math.min(recheckAt, staleAt);
-      continue;
-    }
-    send.push(entry);
-  }
-  return { send, recheckAt };
-}
-
-export type ZenOutboxStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-
-/** What this window changed and could not store yet: entries it put, and ones it removed. */
-export interface ZenOutboxPending {
-  readonly put: ZenOutboxEntries;
-  /** Removed entries, by id, with the command id of the copy removed. */
-  readonly removed: Readonly<Record<string, string>>;
-}
-export const NO_ZEN_OUTBOX_PENDING: ZenOutboxPending = { put: {}, removed: {} };
-
-/**
- * Whether this window's unsaved entry stays over the one another window stored under its id: a
- * later answer replaces one no window tried to send yet, as answering again does.
- */
-function keepsOver(stored: ZenOutboxEntry | undefined, mine: ZenOutboxEntry) {
-  return (
-    stored === undefined ||
-    stored.commandId === mine.commandId ||
-    (canTakeBackZenOutbox(stored) && stored.queuedAt < mine.queuedAt)
-  );
-}
-
-/**
- * The outbox as this window knows it: what is stored, with what it could not store yet. `lost`
- * holds this window's unsaved entries another window's stored one took the place of, with the
- * notes waiting after them; they can no longer go out.
- */
-export function joinZenOutbox(stored: ZenOutboxEntries, pending: ZenOutboxPending) {
-  const entries: Record<string, ZenOutboxEntry> = { ...stored };
-  for (const [id, commandId] of Object.entries(pending.removed))
-    if (entries[id]?.commandId === commandId) delete entries[id];
-  const put: Record<string, ZenOutboxEntry> = { ...pending.put };
-  const lost: ZenOutboxEntry[] = [];
-  for (const [id, entry] of Object.entries(pending.put)) {
-    if (keepsOver(entries[id], entry)) entries[id] = entry;
-    else lost.push(entry);
-  }
-  for (const entry of Object.values(pending.put))
-    if (entry.kind === "message" && lost.some((gone) => gone.id === entry.after)) {
-      lost.push(entry);
-      delete entries[entry.id];
-    }
-  for (const entry of lost) delete put[entry.id];
-  return {
-    entries: entries as ZenOutboxEntries,
-    pending: { put, removed: pending.removed } as ZenOutboxPending,
-    lost: lost as ReadonlyArray<ZenOutboxEntry>,
-  };
-}
-
-const sameEntry = (left: ZenOutboxEntry | undefined, right: ZenOutboxEntry | undefined) =>
-  left === right || JSON.stringify(left) === JSON.stringify(right);
-
-function pendingOf(stored: ZenOutboxEntries, entries: ZenOutboxEntries): ZenOutboxPending {
-  const put: Record<string, ZenOutboxEntry> = {};
-  for (const [id, entry] of Object.entries(entries))
-    if (!sameEntry(stored[id], entry)) put[id] = entry;
-  const removed: Record<string, string> = {};
-  for (const [id, entry] of Object.entries(stored))
-    if (entries[id] === undefined) removed[id] = entry.commandId;
-  return { put, removed };
-}
-
-/**
- * Applies one change to the outbox as stored now, so no window drops another's entries; what this
- * window could not store (`pending`) is part of every change until a write takes it. Another
- * window may hold a stored entry and send it, so while writes fail a stored entry changes only
- * when it settled (`forget`): it is never taken back, replaced or sent from memory alone.
- */
-export function writeZenOutbox(
-  store: ZenOutboxStorage | null,
-  apply: (entries: ZenOutboxEntries) => ZenOutboxEntries,
-  pending: ZenOutboxPending,
-  options: { readonly forget?: boolean; readonly now?: string } = {},
-): {
-  entries: ZenOutboxEntries;
-  pending: ZenOutboxPending;
-  failed: boolean;
-  lost: ReadonlyArray<ZenOutboxEntry>;
-} {
-  const stored =
-    store === null
-      ? {}
-      : readZenOutbox(store.getItem(STORAGE_KEY), store.getItem(LEGACY_STORAGE_KEY));
-  const { entries: base, lost } = joinZenOutbox(stored, pending);
-  const applied = apply(base);
-  // A mark of how an entry ended counts its time from when other windows can first read it, so
-  // one held back while the device could not store it is not dropped unread.
-  const now = options.now;
-  const entries =
-    now === undefined
-      ? applied
-      : Object.fromEntries(
-          Object.entries(applied).map(([id, entry]) =>
-            entry.settled !== undefined && stored[id]?.settled === undefined
-              ? [id, { ...entry, settled: { ...entry.settled, at: now } }]
-              : [id, entry],
-          ),
-        );
-  if (store === null) return { entries, pending: NO_ZEN_OUTBOX_PENDING, failed: false, lost };
-  try {
-    store.setItem(STORAGE_KEY, JSON.stringify({ entries }));
-    store.removeItem(LEGACY_STORAGE_KEY);
-    return { entries, pending: NO_ZEN_OUTBOX_PENDING, failed: false, lost };
-  } catch {
-    const kept: Record<string, ZenOutboxEntry> = { ...entries };
-    if (options.forget !== true)
-      for (const id of new Set([...Object.keys(base), ...Object.keys(entries)])) {
-        if (stored[id] === undefined || entries[id] === base[id]) continue;
-        if (base[id] === undefined) delete kept[id];
-        else kept[id] = base[id];
-      }
-    return { entries: kept, pending: pendingOf(stored, kept), failed: true, lost };
-  }
-}
-
-/** The outbox as stored on the device now. */
-export function readStoredZenOutbox(store: ZenOutboxStorage | null): ZenOutboxEntries {
-  if (store === null) return {};
-  try {
-    return readZenOutbox(store.getItem(STORAGE_KEY), store.getItem(LEGACY_STORAGE_KEY));
-  } catch {
-    // A device that refuses reads holds nothing this window can send.
-    return {};
-  }
-}
-
-/** A storage event that may change the outbox. */
-export const isZenOutboxStorageKey = (key: string | null) => key === null || key === STORAGE_KEY;
-
-/** One queued answer per request: answering again offline replaces it. */
-export function zenOutboxAnswerId(environmentId: string, requestId: string) {
-  return `answer:${environmentId}:${requestId}`;
-}
+export const LEGACY_ZEN_OUTBOX_KEYS = ["t3code:zen-outbox:v2", "t3code:zen-outbox:v1"] as const;

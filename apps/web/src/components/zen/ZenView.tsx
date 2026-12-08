@@ -18,7 +18,7 @@ import { ZenQueueSheet, type ZenQueueGroup } from "./ZenQueueSheet";
 import { ZenTopBar, type ZenSegment } from "./ZenTopBar";
 import { useZenNow, useZenQueue, type ZenQueueState } from "./useZenQueue";
 import { zenThreadKey } from "./zen.logic";
-import { zenKeyTarget, type ZenThreadInfo } from "./zenMachine";
+import { zenKeyTarget, zenThreadInfo, type ZenThreadInfo } from "./zenMachine";
 import { dispatchZen, useZenStore } from "./zenStore";
 
 const UNDO_SHOWN_MS = 6_000;
@@ -68,16 +68,7 @@ export function ZenView() {
 
   // Zen's machine keeps the item in view while others come and go; it hears the queue as it is.
   const threads = new Map<string, ZenThreadInfo>();
-  for (const [key, shell] of queue.threads)
-    threads.set(key, {
-      runtimeMode: shell.runtimeMode,
-      interactionMode: shell.interactionMode,
-      waiting:
-        shell.hasPendingApprovals ||
-        shell.hasPendingUserInput ||
-        shell.source?.pendingRuntimeRequest != null,
-      snoozed: shell.snoozedUntil != null && shell.snoozedUntil > now,
-    });
+  for (const [key, shell] of queue.threads) threads.set(key, zenThreadInfo(shell, now));
   const heard = JSON.stringify([queue.items, [...threads]]);
   const lastHeard = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the queue comes from the thread shells' store; the machine hears each change once, before paint
