@@ -89,27 +89,33 @@ export function openZenDraftStore() {
     return channel;
   };
 
-  const tryAcquireLock = (tabId: string, gen: number): Promise<boolean> => {
+  type LockAttempt = "acquired" | "held" | "unavailable";
+
+  const tryAcquireLock = (tabId: string, gen: number): Promise<LockAttempt> => {
     const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-    if (locks === undefined) return Promise.resolve(false);
-    return new Promise<boolean>((resolve) => {
-      void locks
-        .request(`${TAB_LOCK_PREFIX}${tabId}`, { ifAvailable: true }, (lock) => {
-          if (lock === null || gen !== generation) {
-            resolve(false);
-            return;
-          }
-          return new Promise<void>((release) => {
-            if (gen !== generation) {
-              release();
-              resolve(false);
+    if (locks === undefined) return Promise.resolve("unavailable");
+    return new Promise<LockAttempt>((resolve) => {
+      try {
+        void locks
+          .request(`${TAB_LOCK_PREFIX}${tabId}`, { ifAvailable: true }, (lock) => {
+            if (lock === null || gen !== generation) {
+              resolve("held");
               return;
             }
-            releaseLock = release;
-            resolve(true);
-          });
-        })
-        .catch(() => resolve(false));
+            return new Promise<void>((release) => {
+              if (gen !== generation) {
+                release();
+                resolve("held");
+                return;
+              }
+              releaseLock = release;
+              resolve("acquired");
+            });
+          })
+          .catch(() => resolve("unavailable"));
+      } catch {
+        resolve("unavailable");
+      }
     });
   };
 
@@ -179,18 +185,25 @@ export function openZenDraftStore() {
     const savedTabId = readTabId();
     const saved = readRaw();
     const hasLocks = typeof navigator !== "undefined" && navigator.locks !== undefined;
+    let locksWorking = hasLocks;
     let otherTabAlive = false;
     if (savedTabId !== null) {
       if (hasLocks) {
-        let acquired = await tryAcquireLock(savedTabId, gen);
+        let attempt = await tryAcquireLock(savedTabId, gen);
         if (gen !== generation) return null;
-        if (!acquired) {
+        if (attempt === "held") {
           await new Promise<void>((resolve) => window.setTimeout(resolve, LOCK_RETRY_MS));
           if (gen !== generation) return null;
-          acquired = await tryAcquireLock(savedTabId, gen);
+          attempt = await tryAcquireLock(savedTabId, gen);
           if (gen !== generation) return null;
         }
-        otherTabAlive = !acquired;
+        if (attempt === "unavailable") {
+          locksWorking = false;
+          otherTabAlive = await probeChannelAlive(savedTabId);
+          if (gen !== generation) return null;
+        } else {
+          otherTabAlive = attempt === "held";
+        }
       } else {
         otherTabAlive = await probeChannelAlive(savedTabId);
         if (gen !== generation) return null;
@@ -206,9 +219,12 @@ export function openZenDraftStore() {
         // Ignore storage errors when clearing a duplicated tab's copied drafts.
       }
     }
-    if (hasLocks && (savedTabId === null || resolved.duplicated))
-      void tryAcquireLock(resolved.tabId, gen);
-    if (!hasLocks) openChannel();
+    if (locksWorking && (savedTabId === null || resolved.duplicated)) {
+      void tryAcquireLock(resolved.tabId, gen).then((attempt) => {
+        if (attempt === "unavailable" && gen === generation) openChannel();
+      });
+    }
+    if (!locksWorking) openChannel();
     ready = true;
     return resolved.drafts;
   };
@@ -221,8 +237,11 @@ export function openZenDraftStore() {
     releaseLock = null;
     ownedTabId = tabId;
     const hasLocks = typeof navigator !== "undefined" && navigator.locks !== undefined;
-    if (hasLocks) void tryAcquireLock(tabId, gen);
-    else openChannel();
+    if (hasLocks) {
+      void tryAcquireLock(tabId, gen).then((attempt) => {
+        if (attempt === "unavailable" && gen === generation) openChannel();
+      });
+    } else openChannel();
   };
 
   return {
