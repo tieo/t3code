@@ -20,6 +20,14 @@ vi.mock("react-native-keyboard-controller/src/bindings", () => ({
 
 import { useKeyboardState } from "react-native-keyboard-controller/src/hooks/useKeyboardState";
 import { KeyboardController } from "react-native-keyboard-controller/src/module";
+import { KeyboardEvents } from "react-native-keyboard-controller/src/bindings";
+
+vi.mock("react-native-keyboard-controller", () => ({
+  KeyboardController,
+  KeyboardEvents,
+}));
+
+import { useSoftKeyboardShowing } from "./useSoftKeyboardShowing";
 
 function emit(name: string, height: number) {
   const event: KeyboardEventData = {
@@ -38,6 +46,10 @@ function emit(name: string, height: number) {
 function KeyboardState() {
   const { isVisible, height } = useKeyboardState();
   return <output>{JSON.stringify({ isVisible, height })}</output>;
+}
+
+function SoftKeyboardShowing() {
+  return <output>{JSON.stringify(useSoftKeyboardShowing())}</output>;
 }
 
 // The library keeps keyboard state at module scope; every test starts and ends hidden.
@@ -66,4 +78,36 @@ it("reports the keyboard shown after Android repairs the IME inset without keybo
     height: KeyboardController.state().height,
     hook: JSON.parse(screen.container.textContent ?? ""),
   }).toEqual({ isVisible: true, height: 376, hook: { isVisible: true, height: 376 } });
+});
+
+it("clears useSoftKeyboardShowing when Android closes the IME with keyboardDidHide alone", () => {
+  using _keyboard = setup();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() => root.render(<SoftKeyboardShowing />));
+  try {
+    emit("keyboardWillShow", 376);
+    expect(JSON.parse(container.textContent ?? "")).toBe(true);
+
+    emit("keyboardDidHide", 0);
+    expect(JSON.parse(container.textContent ?? "")).toBe(false);
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it("tracks nonanimated keyboardDidShow and clears early on keyboardWillHide", () => {
+  using _keyboard = setup();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() => root.render(<SoftKeyboardShowing />));
+  try {
+    emit("keyboardDidShow", 376);
+    expect(JSON.parse(container.textContent ?? "")).toBe(true);
+
+    emit("keyboardWillHide", 0);
+    expect(JSON.parse(container.textContent ?? "")).toBe(false);
+  } finally {
+    act(() => root.unmount());
+  }
 });
