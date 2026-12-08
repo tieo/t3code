@@ -23417,5 +23417,10 @@
     ["host"],
     " hat die Entscheidung nicht innerhalb von 60 Sekunden bestätigt."
   ],
-  "411b20b3ebef8867": [["host"], " hat die Antwort nicht innerhalb von 60 Sekunden bestätigt."]
+  "411b20b3ebef8867": [["host"], " hat die Antwort nicht innerhalb von 60 Sekunden bestätigt."],
+  "fdbef417d4c9a964": "Abgebrochen",
+  "cc56385c4822c684": "Abgelaufen",
+  "20ca790e0c14ee4d": "Wartet nicht mehr",
+  "9696ea5ac782776a": "Was noch gesendet werden soll, ließ sich nicht ändern",
+  "29a12371719f5c37": "Dieses Gerät kann gerade keine Änderungen speichern. Versuch es gleich noch einmal."
 }

@@ -1,6 +1,7 @@
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import { create } from "zustand";
 
+import type { ZenAnswer } from "./zen.logic";
 import type { ZenUndoAction } from "./ZenControls";
 
 /** A note the user pinned on a spot of a page, sent with the next thing sent for its item. */
@@ -29,11 +30,8 @@ export interface ZenUndo {
 interface ZenState {
   /** The item in view; it stays in view while other items come and go. */
   readonly currentKey: string | null;
-  /**
-   * Requests answered here, by mark (zenRequestMark), with their thread's key: their sections leave
-   * at once, and a mark counts only while its thread still asks (liveZenHandled).
-   */
-  readonly handled: Readonly<Record<string, string>>;
+  /** Answers given here, by the mark of their request (zenRequestMark). */
+  readonly answers: Readonly<Record<string, ZenAnswer>>;
   /** Items the user closed here (Done, Keep, snooze, Remind), so their going is no answer elsewhere. */
   readonly leaving: Readonly<Record<string, true>>;
   /** Answers in progress, by request id, so leaving an item and coming back keeps them. */
@@ -42,7 +40,7 @@ interface ZenState {
   readonly parts: Readonly<Record<string, number>>;
   /** Text in the dock, by the request it answers (or the item, for a reply). */
   readonly dock: Readonly<Record<string, string>>;
-  /** The request the dock answers on each card, by thread key, once the user chose or typed. */
+  /** The section the user is in on each card, by thread key, once they clicked or typed into one. */
   readonly dockTarget: Readonly<Record<string, string>>;
   /** Notes pinned on pages, by the request they go with (or the item, for a reply). */
   readonly pins: Readonly<Record<string, ReadonlyArray<ZenPin>>>;
@@ -56,7 +54,7 @@ interface ZenState {
 /** Module state, so a trip to a thread and back finds Zen as it was left. */
 export const useZenStore = create<ZenState>(() => ({
   currentKey: null,
-  handled: {},
+  answers: {},
   leaving: {},
   drafts: {},
   parts: {},
@@ -81,14 +79,22 @@ export function setZenCurrent(key: string | null) {
   });
 }
 
-/** Marks a request answered here, with its thread, or takes the mark back when the answer failed. */
-export function markZenHandled(mark: string, threadKey: string, handled: boolean) {
+/** An answer given here, on its way or waiting on this device to go. */
+export function startZenAnswer(mark: string, answer: "waiting" | "sending") {
+  useZenStore.setState((state) => ({ answers: { ...state.answers, [mark]: answer } }));
+}
+
+/**
+ * An answer that did not land: refused, failed or taken back, it is forgotten; one whose outcome
+ * is unknown shows its request again, and still counts as the one that took it should it go.
+ */
+export function endZenAnswer(mark: string, outcome: "failed" | "unknown") {
   useZenStore.setState((state) => {
-    if (handled === (state.handled[mark] !== undefined)) return state;
-    const next = { ...state.handled };
-    if (handled) next[mark] = threadKey;
-    else delete next[mark];
-    return { handled: next };
+    if (state.answers[mark] === undefined) return state;
+    const answers = { ...state.answers };
+    if (outcome === "failed") delete answers[mark];
+    else answers[mark] = "unknown";
+    return { answers };
   });
 }
 
@@ -99,6 +105,16 @@ export function setZenLeaving(key: string, leaving: boolean) {
     if (leaving) next[key] = true;
     else delete next[key];
     return { leaving: next };
+  });
+}
+
+/** Drops the flags of closed items the server no longer lists, so one coming back is shown. */
+export function pruneZenLeaving(keys: ReadonlyArray<string>) {
+  if (keys.length === 0) return;
+  useZenStore.setState((state) => {
+    const leaving = { ...state.leaving };
+    for (const key of keys) delete leaving[key];
+    return { leaving };
   });
 }
 
