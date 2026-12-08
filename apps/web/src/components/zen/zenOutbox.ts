@@ -1,3 +1,4 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { PendingUserInputAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   CommandId,
@@ -11,11 +12,12 @@ import {
 import { msg } from "gt-react";
 import { create } from "zustand";
 
+import { readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { m } from "~/i18n/messages";
 import { randomUUID } from "~/lib/utils";
 import { toastManager } from "../ui/toast";
 import { zenRequestMark } from "./zen.logic";
-import { endZenAnswer, setZenPins, useZenStore, type ZenPin } from "./zenStore";
+import { setZenPins, stepZenAnswer, useZenStore, type ZenPin } from "./zenStore";
 
 interface ZenOutboxBase {
   readonly id: string;
@@ -267,18 +269,44 @@ export interface ZenOutboxPending {
 }
 export const NO_ZEN_OUTBOX_PENDING: ZenOutboxPending = { put: {}, removed: {} };
 
-/** The outbox as this window knows it: what is stored, with what it could not store yet. */
-export function mergeZenOutbox(
-  stored: ZenOutboxEntries,
-  pending: ZenOutboxPending,
-): ZenOutboxEntries {
-  const merged: Record<string, ZenOutboxEntry> = { ...stored };
+/**
+ * Whether this window's unsaved entry stays over the one another window stored under its id: a
+ * later answer replaces one no window tried to send yet, as answering again does.
+ */
+function keepsOver(stored: ZenOutboxEntry | undefined, mine: ZenOutboxEntry) {
+  return (
+    stored === undefined ||
+    stored.commandId === mine.commandId ||
+    (canTakeBackZenOutbox(stored) && stored.queuedAt < mine.queuedAt)
+  );
+}
+
+/**
+ * The outbox as this window knows it: what is stored, with what it could not store yet. `lost`
+ * holds this window's unsaved entries another window's stored one took the place of, with the
+ * notes waiting after them; they can no longer go out.
+ */
+export function joinZenOutbox(stored: ZenOutboxEntries, pending: ZenOutboxPending) {
+  const entries: Record<string, ZenOutboxEntry> = { ...stored };
   for (const [id, commandId] of Object.entries(pending.removed))
-    if (merged[id]?.commandId === commandId) delete merged[id];
-  // A newer entry another window stored under the same id replaces this window's copy.
-  for (const [id, entry] of Object.entries(pending.put))
-    if (merged[id] === undefined || merged[id].commandId === entry.commandId) merged[id] = entry;
-  return merged;
+    if (entries[id]?.commandId === commandId) delete entries[id];
+  const put: Record<string, ZenOutboxEntry> = { ...pending.put };
+  const lost: ZenOutboxEntry[] = [];
+  for (const [id, entry] of Object.entries(pending.put)) {
+    if (keepsOver(entries[id], entry)) entries[id] = entry;
+    else lost.push(entry);
+  }
+  for (const entry of Object.values(pending.put))
+    if (entry.kind === "message" && lost.some((gone) => gone.id === entry.after)) {
+      lost.push(entry);
+      delete entries[entry.id];
+    }
+  for (const entry of lost) delete put[entry.id];
+  return {
+    entries: entries as ZenOutboxEntries,
+    pending: { put, removed: pending.removed } as ZenOutboxPending,
+    lost: lost as ReadonlyArray<ZenOutboxEntry>,
+  };
 }
 
 const sameEntry = (left: ZenOutboxEntry | undefined, right: ZenOutboxEntry | undefined) =>
@@ -305,18 +333,23 @@ export function writeZenOutbox(
   apply: (entries: ZenOutboxEntries) => ZenOutboxEntries,
   pending: ZenOutboxPending,
   options: { readonly forget?: boolean } = {},
-): { entries: ZenOutboxEntries; pending: ZenOutboxPending; failed: boolean } {
+): {
+  entries: ZenOutboxEntries;
+  pending: ZenOutboxPending;
+  failed: boolean;
+  lost: ReadonlyArray<ZenOutboxEntry>;
+} {
   const stored =
     store === null
       ? {}
       : readZenOutbox(store.getItem(STORAGE_KEY), store.getItem(LEGACY_STORAGE_KEY));
-  const base = mergeZenOutbox(stored, pending);
+  const { entries: base, lost } = joinZenOutbox(stored, pending);
   const entries = apply(base);
-  if (store === null) return { entries, pending: NO_ZEN_OUTBOX_PENDING, failed: false };
+  if (store === null) return { entries, pending: NO_ZEN_OUTBOX_PENDING, failed: false, lost };
   try {
     store.setItem(STORAGE_KEY, JSON.stringify({ entries }));
     store.removeItem(LEGACY_STORAGE_KEY);
-    return { entries, pending: NO_ZEN_OUTBOX_PENDING, failed: false };
+    return { entries, pending: NO_ZEN_OUTBOX_PENDING, failed: false, lost };
   } catch {
     const kept: Record<string, ZenOutboxEntry> = { ...entries };
     if (options.forget !== true)
@@ -325,7 +358,7 @@ export function writeZenOutbox(
         if (base[id] === undefined) delete kept[id];
         else kept[id] = base[id];
       }
-    return { entries: kept, pending: pendingOf(stored, kept), failed: true };
+    return { entries: kept, pending: pendingOf(stored, kept), failed: true, lost };
   }
 }
 
@@ -370,6 +403,7 @@ function change(
     options,
   );
   pending = write.pending;
+  reportLost(write.lost);
   if (write.failed && !before.storeFailed) {
     console.error("Zen could not store its outbox on this device; it is kept in this window.");
     toastManager.add({
@@ -383,8 +417,40 @@ function change(
 
 if (typeof window !== "undefined") {
   window.addEventListener("storage", (event) => {
-    if (event.key === STORAGE_KEY || event.key === null)
-      useZenOutbox.setState({ entries: mergeZenOutbox(load(), pending) });
+    if (event.key !== STORAGE_KEY && event.key !== null) return;
+    const joined = joinZenOutbox(load(), pending);
+    pending = joined.pending;
+    reportLost(joined.lost);
+    useZenOutbox.setState({ entries: joined.entries });
+  });
+}
+
+/** Moves text given offline that can no longer go out to its thread's message box; true if any. */
+export function keepZenOutboxText(entries: ReadonlyArray<ZenOutboxEntry>): boolean {
+  let kept = false;
+  for (const entry of entries) {
+    if (entry.text === undefined) continue;
+    const threadRef = scopeThreadRef(entry.environmentId, entry.threadId);
+    const before = readComposerDraftPrompt(threadRef)?.trim() ?? "";
+    useComposerDraftStore
+      .getState()
+      .setPrompt(threadRef, before.length > 0 ? `${before}\n\n${entry.text}` : entry.text);
+    kept = true;
+  }
+  return kept;
+}
+
+/** Another window's answer took the place of what this window gave offline: say so, keep the text. */
+function reportLost(lost: ReadonlyArray<ZenOutboxEntry>) {
+  if (lost.length === 0) return;
+  for (const entry of lost)
+    if (entry.kind === "answer")
+      stepZenAnswer(zenRequestMark(entry.environmentId, entry.requestId), "unqueue");
+  keepZenOutboxText(lost);
+  toastManager.add({
+    type: "error",
+    title: m(msg("An answer given offline could not be sent")),
+    description: m(msg("Another window sent its own answer first.")),
   });
 }
 
@@ -428,7 +494,7 @@ export function takeBackZenOutbox(id: string, commandId: CommandId | null) {
   }
   for (const entry of taken) {
     if (entry?.kind === "answer")
-      endZenAnswer(zenRequestMark(entry.environmentId, entry.requestId), "failed");
+      stepZenAnswer(zenRequestMark(entry.environmentId, entry.requestId), "unqueue");
     if (entry?.kind !== "message" || entry.pins === undefined) continue;
     const kept = useZenStore.getState().pins[entry.pins.key] ?? [];
     setZenPins(entry.pins.key, [...entry.pins.pins, ...kept]);

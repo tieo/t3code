@@ -115,14 +115,42 @@ export const zenMarkOf = (item: ZenItem) =>
       : item.key;
 
 /**
- * An answer given here, kept by the mark of the request it answers: `waiting` on this device,
- * `sending` (or landed), or `unknown` once its outcome is. Only a sending one hides its section;
- * any of them means the request, should it go, went with this answer.
+ * What this client did to answer a request, kept by the request's mark. A request that goes while
+ * any of it holds went with an answer from here; only one on its way hides its section.
  */
-export type ZenAnswer = "waiting" | "sending" | "unknown";
+export interface ZenAnswer {
+  /** On its way, or landed: its section is hidden. */
+  readonly sending: boolean;
+  /** Waiting on this device to be sent. */
+  readonly waiting: boolean;
+  /** One may have landed, though its outcome is unknown. */
+  readonly landed: boolean;
+}
+
+/** What happened to an answer: sent, it landed, its outcome is unknown, it failed, queued, unqueued. */
+export type ZenAnswerEvent = "send" | "sent" | "unsure" | "failed" | "queue" | "unqueue";
+
+/** The answer after an event, or undefined once nothing of it holds. */
+export function zenAnswerStep(
+  answer: ZenAnswer | undefined,
+  event: ZenAnswerEvent,
+): ZenAnswer | undefined {
+  const current = answer ?? { sending: false, waiting: false, landed: false };
+  const next =
+    event === "send"
+      ? { ...current, sending: true }
+      : event === "sent"
+        ? { ...current, sending: true, landed: true }
+        : event === "unsure"
+          ? { ...current, sending: false, landed: true }
+          : event === "failed"
+            ? { ...current, sending: false }
+            : { ...current, waiting: event === "queue" };
+  return next.sending || next.waiting || next.landed ? next : undefined;
+}
 
 const answeredHere = (answers: Readonly<Record<string, ZenAnswer>>, item: ZenItem) =>
-  answers[zenMarkOf(item)] === "sending";
+  answers[zenMarkOf(item)]?.sending === true;
 
 /**
  * Cards still waiting here: every card the server lists, but one the user is closing (`leaving`)
