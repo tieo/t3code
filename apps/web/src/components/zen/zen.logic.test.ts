@@ -145,7 +145,9 @@ describe("resolveZenShown", () => {
         currentKey: asked.key,
         shown,
         // An answer given here counts even once its thread stops asking.
-        answers: marks.answered ? { [zenMarkOf(asked)]: "unknown" as const } : {},
+        answers: marks.answered
+          ? { [zenMarkOf(asked)]: { sending: false, waiting: false, landed: true } }
+          : {},
         leaving: marks.leaving ? { [asked.key]: true } : {},
       });
     expect(view({})).toMatchObject({ current: asked, keptShown: true });
