@@ -11,6 +11,7 @@
     "i18n:generate": "gt generate",
     "preview": "vp preview",
     "test": "vp test run --passWithNoTests --project unit --project browser",
+    "test:zen-mutations": "node scripts/zen-mutations.ts",
     "i18n:translate": "gt translate"
   },
   "dependencies": {
