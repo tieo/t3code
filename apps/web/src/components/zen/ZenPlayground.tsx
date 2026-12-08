@@ -23,7 +23,7 @@ import {
 import { ZenDock } from "./ZenDock";
 import {
   ZenAnswerMark,
-  ZenAnsweredElsewhere,
+  ZenEnded,
   ZenMeta,
   ZenProgress,
   ZenReadActions,
@@ -447,8 +447,13 @@ export function ZenPlayground() {
             <ZenWords text={WORDS} />
           </ZenAnswerMark>
         </Case>
-        <Case title="Answered elsewhere">
-          <ZenAnsweredElsewhere onNext={noop} />
+        <Case title="Ended while shown: elsewhere, cancelled, expired, gone">
+          <div className="flex flex-col gap-3">
+            <ZenEnded end="elsewhere" onNext={noop} />
+            <ZenEnded end="cancelled" />
+            <ZenEnded end="expired" />
+            <ZenEnded end="gone" />
+          </div>
         </Case>
         <Case title="Read actions: idle, marking read, nothing to keep">
           <div className="flex flex-col gap-4">

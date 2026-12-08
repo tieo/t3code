@@ -22,15 +22,14 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { zenRequestMark } from "./zen.logic";
 import {
-  attemptZenOutbox,
+  beginZenOutboxSend,
   forgetZenOutbox,
-  isZenOutboxSentElsewhere,
   useZenOutbox,
-  zenOutboxSendingStaleAt,
-  zenOutboxWaits,
+  zenOutboxDue,
+  zenOutboxNotesAfter,
   type ZenOutboxEntry,
 } from "./zenOutbox";
-import { markZenHandled } from "./zenStore";
+import { endZenAnswer, startZenAnswer } from "./zenStore";
 
 /** Sends what Zen queued while a machine was offline, as soon as that machine is connected. */
 export function ZenOutboxDelivery() {
@@ -49,11 +48,24 @@ export function ZenOutboxDelivery() {
   const deliver = async (entry: ZenOutboxEntry) => {
     const mark =
       entry.kind === "answer" ? zenRequestMark(entry.environmentId, entry.requestId) : null;
-    const threadKey = `${entry.environmentId}:${entry.threadId}`;
+    const later = () => {
+      const attempt = (attempts.current.get(entry.id) ?? 0) + 1;
+      attempts.current.set(entry.id, attempt);
+      retrying.current.add(entry.id);
+      window.setTimeout(() => {
+        retrying.current.delete(entry.id);
+        // A fresh copy of the outbox runs delivery again for what still waits.
+        useZenOutbox.setState((state) => ({ entries: { ...state.entries } }));
+      }, threadOutboxRetryDelayMs(attempt));
+    };
+    // From here it may land whatever happens next, so it can never be taken back. A stored entry
+    // starts only once the device stores that, so no other window takes it back meanwhile.
+    if (!beginZenOutboxSend(entry)) {
+      if (useZenOutbox.getState().storeFailed) later();
+      return;
+    }
     // Its request going is this answer landing, not an answer from elsewhere.
-    if (mark !== null) markZenHandled(mark, threadKey, true);
-    // From here it may land whatever happens next, so it can never be taken back.
-    attemptZenOutbox(entry.id, entry.commandId);
+    if (mark !== null) startZenAnswer(mark, "sending");
     const result =
       entry.kind === "answer"
         ? await respond({
@@ -98,29 +110,26 @@ export function ZenOutboxDelivery() {
       isAtomCommandOutcomeUnknown(result) ||
       shouldRetryThreadOutboxDelivery(error)
     ) {
-      const attempt = (attempts.current.get(entry.id) ?? 0) + 1;
-      attempts.current.set(entry.id, attempt);
-      retrying.current.add(entry.id);
-      window.setTimeout(() => {
-        retrying.current.delete(entry.id);
-        // A fresh copy of the outbox runs delivery again for what still waits.
-        useZenOutbox.setState((state) => ({ entries: { ...state.entries } }));
-      }, threadOutboxRetryDelayMs(attempt));
+      later();
       return;
     }
-    // The machine refused it, as when the question was answered elsewhere: it can never go out.
-    // Typed text moves to its thread's message box, so nothing the user wrote is lost.
+    // The machine refused it, as when the question was answered elsewhere: it can never go out,
+    // nor can the notes waiting after it. Typed text and notes move to the thread's message box,
+    // so nothing the user wrote is lost.
     attempts.current.delete(entry.id);
-    if (mark !== null) markZenHandled(mark, threadKey, false);
+    if (mark !== null) endZenAnswer(mark, "failed");
     const threadRef = scopeThreadRef(entry.environmentId, entry.threadId);
-    const kept = entry.text !== undefined;
-    if (entry.text !== undefined) {
+    const texts = [entry, ...zenOutboxNotesAfter(useZenOutbox.getState().entries, entry.id)]
+      .map((waiting) => waiting.text)
+      .filter((text) => text !== undefined);
+    const kept = texts.length > 0;
+    if (kept) {
       const before = readComposerDraftPrompt(threadRef)?.trim() ?? "";
       useComposerDraftStore
         .getState()
-        .setPrompt(threadRef, before.length > 0 ? `${before}\n\n${entry.text}` : entry.text);
+        .setPrompt(threadRef, [before, ...texts].filter((text) => text.length > 0).join("\n\n"));
     }
-    forgetZenOutbox(entry.id, entry.commandId);
+    forgetZenOutbox(entry.id, entry.commandId, true);
     toastManager.add(
       stackedThreadToast({
         type: "error",
@@ -151,18 +160,12 @@ export function ZenOutboxDelivery() {
     let timer: number | undefined;
     const run = (all: Readonly<Record<string, ZenOutboxEntry>>) => {
       const now = Date.now();
-      let recheckAt: number | null = null;
-      for (const entry of Object.values(all)) {
-        if (!connected.includes(entry.environmentId)) continue;
-        if (inFlight.current.has(entry.id) || retrying.current.has(entry.id)) continue;
-        // Notes go once their answer has; the answer's going changes the outbox and runs this again.
-        if (zenOutboxWaits(all, entry)) continue;
-        // Another window is sending it; it comes back here only once that send goes stale.
-        if (isZenOutboxSentElsewhere(entry, now)) {
-          const staleAt = zenOutboxSendingStaleAt(entry)!;
-          recheckAt = recheckAt === null ? staleAt : Math.min(recheckAt, staleAt);
-          continue;
-        }
+      const { send, recheckAt } = zenOutboxDue(all, {
+        now,
+        connected: (environmentId) => connected.includes(environmentId as never),
+        busy: (id) => inFlight.current.has(id) || retrying.current.has(id),
+      });
+      for (const entry of send) {
         inFlight.current.add(entry.id);
         void deliver(entry).finally(() => inFlight.current.delete(entry.id));
       }
