@@ -16,17 +16,15 @@ import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 
 import {
   addZenPin,
-  liveZenHandled,
   readLatestTurn,
   readOptionLabel,
   resolveZenSections,
   resolveZenShown,
   visibleZenItems,
-  zenDockTarget,
+  zenActiveSection,
   zenMarkOf,
   zenPinPlace,
   zenPinsMessage,
-  zenRequestMark,
   ZEN_MAX_PINS,
 } from "./zen.logic";
 import {
@@ -34,6 +32,7 @@ import {
   canTakeBackZenOutbox,
   dropZenOutboxEntry,
   isZenOutboxSentElsewhere,
+  NO_ZEN_OUTBOX_PENDING,
   putZenOutboxEntry,
   queueZenOutboxEntry,
   readZenOutbox,
@@ -139,19 +138,20 @@ describe("resolveZenShown", () => {
 
   it("keeps the item it showed when it leaves without the user's doing", () => {
     const shown = { item: asked, index: 0 };
-    const view = (marks: { leaving?: boolean; handled?: boolean }) =>
+    const view = (marks: { leaving?: boolean; answered?: boolean }) =>
       resolveZenShown({
         items: [later],
         liveKeys: new Set([later.key]),
         currentKey: asked.key,
         shown,
-        handled: new Set(marks.handled ? [zenMarkOf(asked)] : []),
+        // An answer given here counts even once its thread stops asking.
+        answers: marks.answered ? { [zenMarkOf(asked)]: "unknown" as const } : {},
         leaving: marks.leaving ? { [asked.key]: true } : {},
       });
-    expect(view({})).toMatchObject({ current: asked, answeredElsewhere: true });
-    // Done, Keep, snooze or Remind here, or the last request answered here: Zen moves on.
-    expect(view({ leaving: true })).toMatchObject({ current: later, answeredElsewhere: false });
-    expect(view({ handled: true })).toMatchObject({ current: later, answeredElsewhere: false });
+    expect(view({})).toMatchObject({ current: asked, keptShown: true });
+    // Done, Keep, snooze or Remind here, or its request answered here: Zen moves on.
+    expect(view({ leaving: true })).toMatchObject({ current: later, keptShown: false });
+    expect(view({ answered: true })).toMatchObject({ current: later, keptShown: false });
   });
 });
 
@@ -240,25 +240,31 @@ describe("zen card sections", () => {
     const sections = resolveZenSections({
       pending: { approvals: [a1], userInputs: [q2, q1] },
       previous: [],
-      handled: none,
+      hidden: none,
+      answeredHere: none,
+      outcome: () => undefined,
     });
     expect(sections.map((section) => section.requestId)).toEqual(["Q1", "Q2", "A1"]);
   });
 
-  it("takes only the answered request out, and marks one gone elsewhere on its own section", () => {
+  it("takes only the answered request out, and marks one gone otherwise with how it ended", () => {
     const previous = resolveZenSections({
       pending: { approvals: [a1], userInputs: [q1, q2] },
       previous: [],
-      handled: none,
+      hidden: none,
+      answeredHere: none,
+      outcome: () => undefined,
     });
     const sections = resolveZenSections({
       pending: { approvals: [], userInputs: [q2] },
       previous,
-      handled: (requestId) => requestId === "Q1",
+      hidden: (requestId) => requestId === "Q1",
+      answeredHere: (requestId) => requestId === "Q1",
+      outcome: (requestId) => (requestId === "A1" ? "cancelled" : "resolved"),
     });
-    expect(sections.map((section) => [section.requestId, section.answeredElsewhere])).toEqual([
-      ["Q2", false],
-      ["A1", true],
+    expect(sections.map((section) => [section.requestId, section.ended])).toEqual([
+      ["Q2", null],
+      ["A1", "cancelled"],
     ]);
   });
 
@@ -266,46 +272,40 @@ describe("zen card sections", () => {
     const before = resolveZenSections({
       pending: { approvals: [], userInputs: [q2] },
       previous: [],
-      handled: none,
+      hidden: none,
+      answeredHere: none,
+      outcome: () => undefined,
     });
-    expect(zenDockTarget(before, null)).toBe("Q2");
+    expect(zenActiveSection(before, null)?.requestId).toBe("Q2");
     const after = resolveZenSections({
       pending: { approvals: [a1], userInputs: [q2, q1] },
       previous: before,
-      handled: none,
+      hidden: none,
+      answeredHere: none,
+      outcome: () => undefined,
     });
-    expect(zenDockTarget(after, "Q2")).toBe("Q2");
+    expect(zenActiveSection(after, "Q2")?.requestId).toBe("Q2");
     // Once that request is answered the dock moves to the oldest one left.
     expect(
-      zenDockTarget(
+      zenActiveSection(
         after.filter((section) => section.requestId !== "Q2"),
         "Q2",
-      ),
+      )?.requestId,
     ).toBe("Q1");
   });
 
-  it("forgets a mark once its thread asks nothing any more", () => {
-    const marks = {
-      [zenRequestMark("env", "A1")]: "env:t",
-      [zenRequestMark("env", "B1")]: "env:u",
-    };
-    expect([...liveZenHandled(marks, new Set(["env:t"]))]).toEqual([zenRequestMark("env", "A1")]);
-  });
-
-  it("hides a card only while the request its thread shows was answered here", () => {
-    const card = (requestId: string) =>
-      ({
-        key: "request:env:t",
-        kind: "approval",
-        requestId,
-        thread: { environmentId: "env", threadId: "t" },
-        since: 0,
-        openItems: [],
-      }) as unknown as ZenItem;
-    const handled = new Set([zenRequestMark("env", "A1")]);
-    expect(visibleZenItems([card("A2")], handled, null)).toHaveLength(1);
-    expect(visibleZenItems([card("A1")], handled, null)).toHaveLength(0);
-    expect(visibleZenItems([card("A1")], handled, "request:env:t")).toHaveLength(1);
+  it("hides only a card the user is closing, and never the one in view", () => {
+    const card = {
+      key: "request:env:t",
+      kind: "approval",
+      requestId: "A1",
+      thread: { environmentId: "env", threadId: "t" },
+      since: 0,
+      openItems: [],
+    } as unknown as ZenItem;
+    expect(visibleZenItems([card], {}, null)).toHaveLength(1);
+    expect(visibleZenItems([card], { [card.key]: true }, null)).toHaveLength(0);
+    expect(visibleZenItems([card], { [card.key]: true }, card.key)).toHaveLength(1);
   });
 });
 
@@ -393,18 +393,22 @@ describe("zen outbox storage", () => {
     };
     const first = entry("answer:a", "cmd-a", "first");
     const second = entry("message:b", "cmd-b", "second");
-    let write = writeZenOutbox(store, (entries) => putZenOutboxEntry(entries, first), {});
+    let write = writeZenOutbox(
+      store,
+      (entries) => putZenOutboxEntry(entries, first),
+      NO_ZEN_OUTBOX_PENDING,
+    );
     expect(write.failed).toBe(true);
-    write = writeZenOutbox(store, (entries) => putZenOutboxEntry(entries, second), write.unsaved);
+    write = writeZenOutbox(store, (entries) => putZenOutboxEntry(entries, second), write.pending);
     expect(Object.keys(write.entries).toSorted()).toEqual(["answer:a", "message:b"]);
     full = false;
     write = writeZenOutbox(
       store,
       (entries) => dropZenOutboxEntry(entries, "message:b", "cmd-b"),
-      write.unsaved,
+      write.pending,
     );
     expect(write.failed).toBe(false);
-    expect(write.unsaved).toEqual({});
+    expect(write.pending).toEqual(NO_ZEN_OUTBOX_PENDING);
     expect(Object.keys(readZenOutbox(stored.get("t3code:zen-outbox:v2") ?? null, null))).toEqual([
       "answer:a",
     ]);
