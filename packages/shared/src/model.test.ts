@@ -10,6 +10,7 @@ import {
   readCustomModelEntries,
   modelSelectionsEqual,
   pickModelSelection,
+  reconcileComposerModelPick,
   withImplicitFastModeDefault,
 } from "./model.ts";
 
@@ -206,5 +207,35 @@ describe("withImplicitFastModeDefault", () => {
     expect(withImplicitFastModeDefault(caps, [{ id: "fastMode", value: true }])).toEqual([
       { id: "fastMode", value: true },
     ]);
+  });
+});
+
+describe("reconcileComposerModelPick", () => {
+  const selection = (instanceId: string, model = "claude-opus-5-5") => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    model,
+  });
+  const pick = selection("claudeAgent");
+  const picked = { pick, thread: selection("antigravity") };
+
+  it("records the thread's model under a new pick and keeps the pick while it stays", () => {
+    expect(reconcileComposerModelPick(pick, undefined, selection("antigravity"))).toEqual({
+      _tag: "record",
+      basis: picked,
+    });
+    expect(reconcileComposerModelPick(pick, picked, selection("antigravity"))._tag).toBe("keep");
+  });
+
+  it("releases the pick once the thread runs it or moves anywhere else", () => {
+    expect(reconcileComposerModelPick(pick, picked, pick)._tag).toBe("release");
+    expect(reconcileComposerModelPick(pick, picked, selection("seat-second"))._tag).toBe("release");
+  });
+
+  it("records anew for a pick made after the thread moved", () => {
+    const later = selection("claudeAgent", "claude-sonnet-5-5");
+    expect(reconcileComposerModelPick(later, picked, selection("seat-second"))).toEqual({
+      _tag: "record",
+      basis: { pick: later, thread: selection("seat-second") },
+    });
   });
 });

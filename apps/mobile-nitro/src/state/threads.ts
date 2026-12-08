@@ -28,7 +28,11 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  type ComposerModelPickBasis,
+  modelSelectionsEqual,
+  reconcileComposerModelPick,
+} from "@t3tools/shared/model";
 import { Atom } from "effect/reactivity";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
@@ -181,8 +185,25 @@ type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: Thr
 /** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
 export type ComposerSettings = {
   readonly modelSelection?: ModelSelection;
+  /** The thread's model when `modelSelection` was picked; the pick lapses once that changes. */
+  readonly modelPickBasis?: ComposerModelPickBasis;
   readonly runtimeMode?: RuntimeMode;
 };
+
+/**
+ * The composer's model pick while it still applies: once the thread runs it, or something else
+ * (a seat move, another client, an agent) changes the thread's model, the thread's model shows.
+ */
+export function composerModelPick(
+  settings: ComposerSettings,
+  threadModel: ModelSelection | null | undefined,
+): ModelSelection | undefined {
+  const pick = settings.modelSelection;
+  if (!pick || !threadModel) return pick;
+  return reconcileComposerModelPick(pick, settings.modelPickBasis, threadModel)._tag === "release"
+    ? undefined
+    : pick;
+}
 
 const composerSettingsFamily = Atom.family((_key: string) =>
   Atom.make<ComposerSettings>({}).pipe(Atom.keepAlive),
@@ -199,6 +220,15 @@ function updateComposerSettings(
   appAtomRegistry.set(atom, patch(appAtomRegistry.get(atom)));
 }
 
+/** Drops the composer's pick once the server took this exact one; a newer pick stays. */
+function releaseComposerModelPick(ref: ThreadRef, pick: ModelSelection) {
+  updateComposerSettings(ref, (current) => {
+    if (current.modelSelection !== pick) return current;
+    const { modelSelection: _pick, modelPickBasis: _basis, ...rest } = current;
+    return rest;
+  });
+}
+
 /**
  * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick on the thread's own
  * provider instance is saved on the thread at once; one on another instance replaces the live
@@ -206,8 +236,12 @@ function updateComposerSettings(
  */
 export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection) {
   const pick = { ...modelSelection };
-  updateComposerSettings(ref, (current) => ({ ...current, modelSelection: pick }));
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  updateComposerSettings(ref, ({ modelPickBasis: _basis, ...current }) => ({
+    ...current,
+    modelSelection: pick,
+    ...(thread ? { modelPickBasis: { pick, thread: thread.modelSelection } } : {}),
+  }));
   if (thread?.modelSelection.instanceId !== pick.instanceId) return;
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
@@ -215,9 +249,7 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
   }).then((result) => {
     // Released on the reply, so a later pick from another client shows.
     if (result._tag !== "Success") return;
-    updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
-      current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-    );
+    releaseComposerModelPick(ref, pick);
   });
 }
 
@@ -257,7 +289,7 @@ export function sendMessage(
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
-  const pick = settings.modelSelection;
+  const pick = composerModelPick(settings, thread.projection.thread.modelSelection);
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
@@ -321,9 +353,7 @@ export function sendMessage(
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   ).then((result) => {
     if (result._tag === "Success" && pick !== undefined) {
-      updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-        current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-      );
+      releaseComposerModelPick(input, pick);
     }
     return result;
   });

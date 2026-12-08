@@ -71,6 +71,7 @@ import {
   subscribeDraftThreadPromotion,
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerThreadDraftState,
   composerFileNeedsReattach,
   hydrateImagesFromPersisted,
   partializeComposerDraftStoreState,
@@ -187,6 +188,12 @@ function threadKeyFor(
 function draftFor(threadId: ThreadId, environmentId: EnvironmentId = LEGACY_TEST_ENVIRONMENT_ID) {
   const store = useComposerDraftStore.getState().draftsByThreadKey;
   return store[threadKeyFor(threadId, environmentId)] ?? store[threadId] ?? undefined;
+}
+
+function withoutPickBasis(draft: ComposerThreadDraftState | undefined) {
+  if (!draft) return draft;
+  const { modelPickBasis: _basis, ...rest } = draft;
+  return rest;
 }
 
 function draftByKey(key: string) {
@@ -1242,12 +1249,54 @@ describe("composerDraftStore modelSelection", () => {
       h.setStatus(status);
       expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
     }
+    // The first live model is the one the pick was made over, so the pick stays.
     h.update({ modelSelection: { ...pick, model: "remote-model" } }, "live");
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
+    expect(withoutPickBasis(draftFor(threadId, TEST_ENVIRONMENT_ID))).toEqual(before);
     h.update({ modelSelection: pick }, "synchronizing");
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
+    expect(withoutPickBasis(draftFor(threadId, TEST_ENVIRONMENT_ID))).toEqual(before);
     h.setStatus("live");
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
+  });
+
+  it("follows a model the server sets after the pick", () => {
+    const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "continue");
+    const fullSeat = modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5");
+    store.setModelSelection(threadRef, fullSeat, { explicit: true });
+    h.update({ status: "running" });
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({
+      [CLAUDE_AGENT_INSTANCE]: fullSeat,
+    });
+
+    h.update({
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("seat-second"),
+        model: "claude-opus-5-5",
+      },
+    });
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.modelSelectionExplicit).toBeUndefined();
+    expect(draft?.modelSelectionByProvider).toEqual({});
+    expect(draft?.prompt).toBe("continue");
+  });
+
+  it("keeps a pick made after the server changed the thread's model", () => {
+    const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
+    h.update({
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("seat-second"),
+        model: "claude-opus-5-5",
+      },
+    });
+    const pick = modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5");
+    useComposerDraftStore.getState().setModelSelection(threadRef, pick, { explicit: true });
+    h.flush();
+    h.update({ status: "running" });
+    h.update({ status: "idle" });
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.modelSelectionExplicit).toBe(true);
+    expect(draft?.modelSelectionByProvider).toEqual({ [CLAUDE_AGENT_INSTANCE]: pick });
   });
 
   it.each(["consecutive model", "consecutive options", "returning model"] as const)(
@@ -1306,7 +1355,7 @@ describe("composerDraftStore modelSelection", () => {
     const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
 
     h.update({ status: "queued" });
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
+    expect(withoutPickBasis(draftFor(threadId, TEST_ENVIRONMENT_ID))).toEqual(before);
     h.update({ status: "running", modelSelection: modelSelection(CODEX_DRIVER, "gpt-5.5") });
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual({
       ...before,
