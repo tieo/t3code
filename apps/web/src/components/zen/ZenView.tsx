@@ -2,13 +2,9 @@ import type { ZenItem as ZenQueueItem } from "@t3tools/client-runtime/state/zen-
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
-import {
-  onThreadUndo,
-  undoLatestThreadAction,
-  useThreadUndoNotice,
-} from "~/hooks/showThreadUndoNotice";
+import { undoLatestThreadAction, useThreadUndoNotice } from "~/hooks/showThreadUndoNotice";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { isEditableFocused } from "~/lib/editableFocus";
@@ -21,15 +17,9 @@ import { ZenItem } from "./ZenItem";
 import { ZenQueueSheet, type ZenQueueGroup } from "./ZenQueueSheet";
 import { ZenTopBar, type ZenSegment } from "./ZenTopBar";
 import { useZenNow, useZenQueue, type ZenQueueState } from "./useZenQueue";
-import {
-  resolveZenShown,
-  staleZenLeaving,
-  zenFollowingKey,
-  zenNumberKeyQuestion,
-  zenThreadKey,
-  type ZenShown,
-} from "./zen.logic";
-import { clearZenUndo, pruneZenLeaving, setZenCurrent, useZenStore } from "./zenStore";
+import { zenThreadKey } from "./zen.logic";
+import { zenKeyTarget, type ZenThreadInfo } from "./zenMachine";
+import { dispatchZen, useZenStore } from "./zenStore";
 
 const UNDO_SHOWN_MS = 6_000;
 
@@ -61,9 +51,8 @@ export function ZenView() {
   const navigate = useNavigate();
   const queue = useZenQueue();
   const phone = useMediaQuery("max-sm");
-  const currentKey = useZenStore((state) => state.currentKey);
-  const leaving = useZenStore((state) => state.leaving);
-  const lastUndo = useZenStore((state) => state.lastUndo);
+  const view = useZenStore((state) => state.machine.view);
+  const lastUndo = useZenStore((state) => state.machine.undo);
   const threadUndo = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [listOpen, setListOpen] = useState(false);
@@ -77,28 +66,27 @@ export function ZenView() {
   if (queue.connection === "offline" && offline === null) setOffline({ since: now });
   if (queue.connection !== "offline" && offline !== null) setOffline(null);
 
-  // The item in view stays in view; when it leaves, the one after it takes its place.
-  const [shown, setShown] = useState<ZenShown | null>(null);
-  const items = queue.items;
-  const answers = useZenStore((state) => state.answers);
-  const { current, index, keptShown } = resolveZenShown({
-    items,
-    liveKeys: queue.liveKeys,
-    currentKey,
-    shown,
-    answers,
-    leaving,
+  // Zen's machine keeps the item in view while others come and go; it hears the queue as it is.
+  const threads = new Map<string, ZenThreadInfo>();
+  for (const [key, shell] of queue.threads)
+    threads.set(key, {
+      runtimeMode: shell.runtimeMode,
+      interactionMode: shell.interactionMode,
+      waiting:
+        shell.hasPendingApprovals ||
+        shell.hasPendingUserInput ||
+        shell.source?.pendingRuntimeRequest != null,
+      snoozed: shell.snoozedUntil != null && shell.snoozedUntil > now,
+    });
+  const heard = JSON.stringify([queue.items, [...threads]]);
+  const lastHeard = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the queue comes from the thread shells' store; the machine hears each change once, before paint
+  useLayoutEffect(() => {
+    if (lastHeard.current === heard) return;
+    lastHeard.current = heard;
+    dispatchZen({ type: "queue", items: queue.items, threads });
   });
-  const stale = staleZenLeaving(leaving, queue.liveKeys, currentKey).join("\n");
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a closed item's flag ends once the server stops listing it, so the item shows when it comes back
-  useEffect(() => pruneZenLeaving(stale === "" ? [] : stale.split("\n")), [stale]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an undone snooze brings its item back, though the server's list may never have dropped it
-  useEffect(
-    () => onThreadUndo(() => pruneZenLeaving(Object.keys(useZenStore.getState().leaving))),
-    [],
-  );
-  if (current !== null && !keptShown && (shown?.item !== current || shown.index !== index))
-    setShown({ item: current, index });
+  const { items, current, index, keptShown } = view;
   const next = items.length > 1 && current ? items[(index + 1) % items.length] : null;
   const mockState =
     mock.key === current?.key ? mock : { key: current?.key ?? null, full: false, index: 0 };
@@ -106,36 +94,18 @@ export function ZenView() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an undo is offered for a few seconds, then the bar leaves
   useEffect(() => {
     if (lastUndo === null) return;
-    const timer = window.setTimeout(() => clearZenUndo(lastUndo.id), UNDO_SHOWN_MS);
+    const timer = window.setTimeout(
+      () => dispatchZen({ type: "undo-expired", id: lastUndo.id }),
+      UNDO_SHOWN_MS,
+    );
     return () => window.clearTimeout(timer);
   }, [lastUndo]);
 
   const go = (key: string) => {
     setListOpen(false);
-    setZenCurrent(key);
+    dispatchZen({ type: "go", key });
   };
-  const step = (direction: 1 | -1) => {
-    if (items.length === 0) return;
-    const from = keptShown ? index - (direction === 1 ? 1 : 0) : index;
-    go(items[(from + direction + items.length) % items.length]!.key);
-  };
-  // Leaves the item in view for the one after it as the user saw the list, unless the user moved
-  // on while the server took the action; the item itself goes once the server agrees.
-  const advance = () => {
-    if (current === null) return;
-    const now = useZenStore.getState();
-    setZenCurrent(
-      zenFollowingKey({
-        items,
-        index,
-        keptShown,
-        currentAtAction: currentKey,
-        currentKey: now.currentKey,
-        answers: now.answers,
-        leaving: now.leaving,
-      }),
-    );
-  };
+  const step = (direction: 1 | -1) => dispatchZen({ type: "step", direction });
   const leave = () => void navigate({ href: getMainAppHref() });
   const openThread = (item: ZenQueueItem) =>
     void navigate({
@@ -153,11 +123,9 @@ export function ZenView() {
       return;
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key.toLowerCase() === "z" && !event.shiftKey && !isEditableFocused(target)) {
-      if (lastUndo?.undo) {
+      if (lastUndo?.revert) {
         event.preventDefault();
-        const undo = lastUndo.undo;
-        clearZenUndo(lastUndo.id);
-        void undo();
+        dispatchZen({ type: "undo" });
       }
       return;
     }
@@ -189,26 +157,10 @@ export function ZenView() {
       event.preventDefault();
       step(-1);
     } else if (/^[1-9]$/.test(key)) {
-      const optionOf = (element: Element) =>
-        element.querySelector<HTMLButtonElement>(`[data-zen-option="${Number(key) - 1}"]`);
-      const questions = [...(root?.querySelectorAll<HTMLElement>("[data-zen-question]") ?? [])].map(
-        (element) => ({
-          element,
-          requestId: element.closest<HTMLElement>("[data-zen-section]")?.dataset.zenRequest ?? "",
-          questionId: element.dataset.zenQuestion ?? "",
-          picked: element.querySelector('[aria-pressed="true"]') !== null,
-          enabled: optionOf(element)?.disabled === false,
-        }),
-      );
-      const active =
-        root?.querySelector<HTMLElement>("[data-zen-active]")?.dataset.zenRequest ?? null;
-      const question = zenNumberKeyQuestion(questions, active);
-      const option =
-        question === null ? null : optionOf((question as (typeof questions)[number]).element);
-      if (option) {
-        event.preventDefault();
-        option.click();
-      }
+      // The machine picks the question the user is in; the page only shows the pick.
+      if (zenKeyTarget(useZenStore.getState().machine) === null) return;
+      event.preventDefault();
+      dispatchZen({ type: "key", digit: Number(key) });
     } else if (key === "Enter") {
       // A focused control answers its own Enter.
       if (target instanceof HTMLElement && target.closest("button, a[href], [role=button]")) return;
@@ -323,7 +275,6 @@ export function ZenView() {
             mockIndex={mockState.index}
             onMockFullChange={(full) => setMock({ ...mockState, full })}
             onMockIndexChange={(mockIndex) => setMock({ ...mockState, index: mockIndex })}
-            onNext={advance}
             onOpenThread={() => openThread(current)}
             onOpenProject={() => {
               setListFocus(itemLabel(queue, current).groupKey);
@@ -340,15 +291,7 @@ export function ZenView() {
               key={lastUndo.id}
               action={lastUndo.action}
               shortcutLabel={undoShortcut}
-              onUndo={
-                lastUndo.undo
-                  ? () => {
-                      const undo = lastUndo.undo!;
-                      clearZenUndo(lastUndo.id);
-                      void undo();
-                    }
-                  : null
-              }
+              onUndo={lastUndo.revert ? () => dispatchZen({ type: "undo" }) : null}
             />
           ) : (
             <ZenUndoBar
