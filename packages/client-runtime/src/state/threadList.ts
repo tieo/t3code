@@ -167,6 +167,7 @@ export type PartitionableThread = Pick<
   | "projectId"
   | "remoteWorking"
   | "runtime"
+  | "heldQueue"
   | "settledAt"
   | "settledOverride"
   | "snoozedAt"
@@ -248,9 +249,11 @@ export function partitionThreadList<T extends PartitionableThread>(
     const supportsSnooze = input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true;
     const supportsSettlement = input.settlementEnvironmentIds?.has(thread.environmentId) ?? true;
     const isSnoozed = supportsSnooze && effectiveSnoozed(thread, { now: input.now });
+    const hasHeldQueue = thread.heldQueue != null && thread.heldQueue.count > 0;
     const isSettled =
       supportsSettlement &&
       thread.settledOverride === "settled" &&
+      !hasHeldQueue &&
       queuedThreadKeys?.has(key) !== true;
     const isPinned = thread.pinnedAt != null;
     const section = resolveThreadListSection({
