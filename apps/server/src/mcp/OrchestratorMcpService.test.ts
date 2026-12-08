@@ -4158,6 +4158,18 @@ describe("OrchestratorMcpService thread list", () => {
         },
       ],
     },
+    // More families than remote asks run at once, each with a machine that never answers.
+    ...["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((n) => ({
+      ...shell(`thread:d-snoozed-remote-hung-${n}`, "project:d", true),
+      pendingBackgroundTasks: [
+        {
+          taskId: `task-hung-${n}`,
+          kind: "subagent" as const,
+          description: "Run it on a machine that never answers",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+      ],
+    })),
     ...["1", "2"].map((n) => ({
       ...shell(`thread:c-snoozed-remote-slow-${n}`, "project:c", true),
       pendingBackgroundTasks: [
@@ -4174,6 +4186,8 @@ describe("OrchestratorMcpService thread list", () => {
   let remoteDelay = Duration.zero;
   // How long each machine asked was given to answer.
   const remoteWaits: Array<number> = [];
+  // Machines of the hung tasks never answer, in the test that needs them so.
+  let hungAsks = false;
   // A live subagent of a snoozed thread waits on an approval, so its parent is awake.
   const askingChild = {
     ...shell("thread:c-asking-child", "project:c", false),
@@ -4220,23 +4234,27 @@ describe("OrchestratorMcpService thread list", () => {
           },
           getThreadRecords: (threadId) =>
             Effect.succeed({
-              subagents: threadId.startsWith("thread:c-snoozed-remote")
-                ? [
-                    {
-                      id: threadId.startsWith("thread:c-snoozed-remote-slow")
-                        ? `task-slow-${threadId.slice(-1)}`
-                        : "task-remote",
-                      threadId,
-                      status: "running",
-                      remoteChild: {
-                        environmentId: "environment:remote",
-                        threadId: "thread:remote-task",
-                        label: "Build box",
-                        runId: "run:remote-task",
+              subagents:
+                threadId.startsWith("thread:c-snoozed-remote") ||
+                threadId.startsWith("thread:d-snoozed-remote-hung")
+                  ? [
+                      {
+                        id: threadId.startsWith("thread:c-snoozed-remote-slow")
+                          ? `task-slow-${threadId.slice(-1)}`
+                          : threadId.startsWith("thread:d-snoozed-remote-hung")
+                            ? `task-hung-${threadId.slice(-1)}`
+                            : "task-remote",
+                        threadId,
+                        status: "running",
+                        remoteChild: {
+                          environmentId: "environment:remote",
+                          threadId: "thread:remote-task",
+                          label: "Build box",
+                          runId: "run:remote-task",
+                        },
                       },
-                    },
-                  ]
-                : [],
+                    ]
+                  : [],
             } as never),
           readShellSnapshot: (options) =>
             Effect.succeed(
@@ -4271,6 +4289,8 @@ describe("OrchestratorMcpService thread list", () => {
         Layer.mock(RemoteDelegation.RemoteDelegation)({
           asksUser: (_parent, task, withinMs) => {
             remoteWaits.push(withinMs);
+            if (task.id.startsWith("task-hung"))
+              return hungAsks ? Effect.never : Effect.succeed("approval" as const);
             return task.id.startsWith("task-slow")
               ? Effect.sleep(remoteDelay).pipe(Effect.as("approval" as const))
               : Effect.succeed(task.id === "task-remote" ? "approval" : null);
@@ -4376,7 +4396,31 @@ describe("OrchestratorMcpService thread list", () => {
         assert.isNotEmpty(asked);
         assert.deepStrictEqual(new Set(asked), new Set([3_000]));
         assert.deepStrictEqual(new Set(remoteWaits), new Set([1_500]));
+        // A caller's wait past the default gets the default, so a remote never waits longer.
+        remoteWaits.length = 0;
+        yield* mcp.listThreads(
+          {
+            ...client,
+            client: { ...client.client!, linked: true, answerWithinMs: Number.MAX_SAFE_INTEGER },
+          },
+          { projectId: ProjectId.make("project:c") },
+        );
+        assert.deepStrictEqual(new Set(remoteWaits), new Set([3_000]));
       }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("answers within its wait when more machines hang than are asked at once", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      hungAsks = true;
+      const listing = yield* mcp
+        .listThreads(client, { projectId: ProjectId.make("project:d") })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("3 seconds");
+      const done = listing.pollUnsafe();
+      hungAsks = false;
+      assert.isDefined(done);
+    }).pipe(Effect.provide(service)),
   );
 
   it.effect("counts a thread holding awaited background work as live in the status filter", () =>
