@@ -2,7 +2,7 @@ import type { ZenItem as ZenQueueItem } from "@t3tools/client-runtime/state/zen-
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { undoLatestThreadAction, useThreadUndoNotice } from "~/hooks/showThreadUndoNotice";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -18,7 +18,7 @@ import { ZenQueueSheet, type ZenQueueGroup } from "./ZenQueueSheet";
 import { ZenTopBar, type ZenSegment } from "./ZenTopBar";
 import { useZenNow, useZenQueue, type ZenQueueState } from "./useZenQueue";
 import { zenThreadKey } from "./zen.logic";
-import { zenKeyTarget, zenThreadInfo, type ZenThreadInfo } from "./zenMachine";
+import { zenKeyTarget } from "./zenMachine";
 import { dispatchZen, useZenStore } from "./zenStore";
 
 const UNDO_SHOWN_MS = 6_000;
@@ -66,17 +66,6 @@ export function ZenView() {
   if (queue.connection === "offline" && offline === null) setOffline({ since: now });
   if (queue.connection !== "offline" && offline !== null) setOffline(null);
 
-  // Zen's machine keeps the item in view while others come and go; it hears the queue as it is.
-  const threads = new Map<string, ZenThreadInfo>();
-  for (const [key, shell] of queue.threads) threads.set(key, zenThreadInfo(shell, now));
-  const heard = JSON.stringify([queue.items, [...threads]]);
-  const lastHeard = useRef<string | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the queue comes from the thread shells' store; the machine hears each change once, before paint
-  useLayoutEffect(() => {
-    if (lastHeard.current === heard) return;
-    lastHeard.current = heard;
-    dispatchZen({ type: "queue", items: queue.items, threads });
-  });
   const { items, current, index, keptShown, ended, refused } = view;
   const next = items.length > 1 && current ? items[(index + 1) % items.length] : null;
   const mockState =
