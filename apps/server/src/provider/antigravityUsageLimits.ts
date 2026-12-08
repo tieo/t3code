@@ -73,48 +73,63 @@ const WINDOWS: Record<
 
 type UsageModel = Pick<ServerProviderModel, "slug" | "name">;
 
-/**
- * Slugs of the models a group meters. Its description lists display names ("Models within this
- * group: Gemini 4 Neon, ..."); the model picker names variants of one with a suffix, such as
- * "Gemini 4 Neon (High)". Undefined when no known model matches, so the window binds them all.
- */
-function groupModelIds(
-  description: string | undefined,
-  models: ReadonlyArray<UsageModel>,
-): ReadonlyArray<string> | undefined {
+/** A usage read with the display names of the models each window meters, by window id. */
+export interface AntigravityUsageRead {
+  readonly limits: ServerProviderUsageLimits;
+  readonly modelNames: Readonly<Record<string, ReadonlyArray<string>>>;
+}
+
+/** A group description lists its models' display names: "Models within this group: A, B". */
+function groupModelNames(description: string | undefined): ReadonlyArray<string> {
   const separator = description?.indexOf(":") ?? -1;
-  if (description === undefined || separator < 0) return undefined;
-  const listed = description
+  if (description === undefined || separator < 0) return [];
+  return description
     .slice(separator + 1)
     .split(",")
     .map((name) => name.trim().toLowerCase())
     .filter((name) => name.length > 0);
-  const slugs = models.flatMap((model) => {
-    const name = model.name.trim().toLowerCase();
-    return listed.some((entry) => name === entry || name.startsWith(`${entry} (`))
-      ? [model.slug]
-      : [];
+}
+
+/**
+ * Names the models each window meters among `models`, which the picker lists with a variant
+ * suffix such as "Gemini 4 Neon (High)". A window none of whose names matches a known model
+ * keeps no modelIds, so it binds every model.
+ */
+export function withAntigravityModelIds(
+  read: AntigravityUsageRead,
+  models: ReadonlyArray<UsageModel>,
+): ServerProviderUsageLimits {
+  if (read.limits.windows.length === 0) return read.limits;
+  const windows = read.limits.windows.map((window) => {
+    const { modelIds: _previous, ...rest } = window;
+    const listed = read.modelNames[window.id] ?? [];
+    const slugs = models.flatMap((model) => {
+      const name = model.name.trim().toLowerCase();
+      return listed.some((entry) => name === entry || name.startsWith(`${entry} (`))
+        ? [model.slug]
+        : [];
+    });
+    return slugs.length > 0 ? { ...rest, modelIds: slugs } : rest;
   });
-  return slugs.length > 0 ? slugs : undefined;
+  return { ...read.limits, windows };
 }
 
 /** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
-function antigravityUsageOutputToLimits(
-  stdout: string,
-  checkedAt: string,
-  models: ReadonlyArray<UsageModel>,
-): ServerProviderUsageLimits {
+function antigravityUsageOutputToLimits(stdout: string, checkedAt: string): AntigravityUsageRead {
   const decoded = decodeUsageOutput(stdout.trim());
   if (Option.isNone(decoded) || decoded.value.status !== "SUCCESS") {
-    return makeUnavailableUsageLimits({
-      checkedAt,
-      reason: "probeFailed",
-      message: FAILED_MESSAGE,
-    });
+    return unread(
+      makeUnavailableUsageLimits({
+        checkedAt,
+        reason: "probeFailed",
+        message: FAILED_MESSAGE,
+      }),
+    );
   }
   const windows: ServerProviderUsageWindow[] = [];
+  const modelNames: Record<string, ReadonlyArray<string>> = {};
   for (const group of decoded.value.command.data.groups) {
-    const modelIds = groupModelIds(group.description, models);
+    const names = groupModelNames(group.description);
     for (const bucket of group.buckets ?? []) {
       const fraction = bucket.remaining_fraction;
       if (fraction === undefined || !Number.isFinite(fraction)) continue;
@@ -130,20 +145,31 @@ function antigravityUsageOutputToLimits(
         kind: window?.kind ?? "other",
         label: `${group.name?.trim() || "Antigravity"} · ${window?.label ?? (bucket.name?.trim() || "Quota")}`,
         usedPercent: clampPercent((1 - fraction) * 100),
-        ...(modelIds ? { modelIds } : {}),
         ...(resetsAt ? { resetsAt } : {}),
         ...(window ? { windowDurationMins: window.mins } : {}),
       });
+      if (names.length > 0) modelNames[bucket.id] = names;
     }
   }
   return windows.length > 0
-    ? { checkedAt, windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows) }
-    : makeUnavailableUsageLimits({
-        checkedAt,
-        reason: "probeFailed",
-        message: "Antigravity did not return usable quota information.",
-      });
+    ? { limits: {
+          checkedAt,
+          windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows),
+        },
+        modelNames }
+    : unread(
+        makeUnavailableUsageLimits({
+          checkedAt,
+          reason: "probeFailed",
+          message: "Antigravity did not return usable quota information.",
+        }),
+      );
 }
+
+const unread = (limits: ServerProviderUsageLimits): AntigravityUsageRead => ({
+  limits,
+  modelNames: {},
+});
 
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
@@ -172,7 +198,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     "antigravity-oauth-token",
   );
 
-  const read = Effect.fn("AntigravityUsage.read")(function* (models: ReadonlyArray<UsageModel>) {
+  const read = Effect.gen(function* () {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     // API-key and Agent Platform sign-ins have no account quota.
     if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
@@ -222,9 +248,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ],
       { concurrency: "unbounded" },
     );
-    if (Number(exitCode) === 0) {
-      return antigravityUsageOutputToLimits(stdout.text, checkedAt, models);
-    }
+    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
     if (/please sign in/i.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,
@@ -250,21 +274,20 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
   });
 
   return {
-    /** Reads the limits; `models` are the instance's models, which windows name. */
-    probe: (models: ReadonlyArray<UsageModel>) =>
-      read(models).pipe(
-        Effect.scoped,
-        Effect.timeout("30 seconds"),
-        Effect.catch(() =>
-          Effect.map(DateTime.now, (now) =>
-            makeUnavailableUsageLimits({
-              checkedAt: DateTime.formatIso(now),
-              reason: "probeFailed",
-              message: FAILED_MESSAGE,
-            }),
-          ),
+    probe: read.pipe(
+      Effect.scoped,
+      Effect.timeout("30 seconds"),
+      Effect.catch(() =>
+        Effect.map(DateTime.now, (now) =>
+          makeUnavailableUsageLimits({
+            checkedAt: DateTime.formatIso(now),
+            reason: "probeFailed",
+            message: FAILED_MESSAGE,
+          }),
         ),
       ),
+      Effect.map((result) => ("modelNames" in result ? result : unread(result))),
+    ),
     // Sign-out removes the copied credential with the instance's own.
     clear: fs.remove(usageTokenPath, { force: true }).pipe(Effect.ignore),
   };

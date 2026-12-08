@@ -285,6 +285,112 @@ it.effect.each(
 );
 
 it.effect(
+  "a provider.switch with an expected selection lands only on the idle thread it was planned for",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const create = (threadId: ThreadId) =>
+        orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:${threadId}`),
+          threadId,
+          projectId: ProjectId.make("project:expected-switch"),
+          title: "Expected switch",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      const target = { instanceId: ProviderInstanceId.make("codex-other"), model: "gpt-6" };
+      const switchTo = (threadId: ThreadId, id: string, expected: typeof modelSelection) =>
+        orchestrator
+          .dispatch({
+            type: "provider.switch",
+            commandId: CommandId.make(id),
+            threadId,
+            modelSelection: target,
+            expectedModelSelection: expected,
+          })
+          .pipe(Effect.result);
+
+      // The user picked another model after the switch was planned.
+      const picked = ThreadId.make("thread:expected-switch:picked");
+      yield* create(picked);
+      const stale = yield* switchTo(picked, "expected-switch:stale", {
+        instanceId,
+        model: "gpt-older",
+      });
+      assert.ok(Result.isFailure(stale));
+      assert.deepEqual(
+        (yield* projections.getThreadProjection(picked)).thread.modelSelection,
+        modelSelection,
+      );
+      const current = yield* switchTo(picked, "expected-switch:current", modelSelection);
+      assert.ok(Result.isSuccess(current));
+      assert.deepEqual(
+        (yield* projections.getThreadProjection(picked)).thread.modelSelection,
+        target,
+      );
+
+      // A run started since: the switch must not wait as a pending selection for later turns.
+      const busy = ThreadId.make("thread:expected-switch:busy");
+      yield* create(busy);
+      yield* projections.apply({
+        id: EventId.make("expected-switch:run"),
+        type: "run.created",
+        threadId: busy,
+        occurredAt: now,
+        payload: {
+          id: RunId.make("run:expected-switch"),
+          threadId: busy,
+          ordinal: 1,
+          providerInstanceId: instanceId,
+          modelSelection,
+          providerThreadId: ProviderThreadId.make("provider-thread:expected-switch"),
+          userMessageId: MessageId.make("message:expected-switch"),
+          rootNodeId: NodeId.make("node:expected-switch"),
+          activeAttemptId: RunAttemptId.make("attempt:expected-switch"),
+          status: "running",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      const deferred = yield* switchTo(busy, "expected-switch:busy", modelSelection);
+      assert.ok(Result.isFailure(deferred));
+      const after = (yield* projections.getThreadProjection(busy)).thread;
+      assert.deepEqual(after.modelSelection, modelSelection);
+      assert.isUndefined(after.pendingModelSelection);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerDatabase,
+          ProjectionStore.layer.pipe(
+            Layer.provide(NodeCrypto.layerDigest),
+            Layer.provide(layerDatabase),
+          ),
+          EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "expected-switch" },
+            ProviderAdapterRegistry.layerFromAdapters([
+              adapter,
+              { ...adapter, instanceId: ProviderInstanceId.make("codex-other") },
+            ]),
+            { databaseLayer: layerDatabase, runEffectWorker: false },
+          ),
+        ),
+      ),
+    ),
+);
+
+it.effect(
   "records approval feedback and targets only its runtime request without dispatching a parent turn",
   () =>
     Effect.gen(function* () {

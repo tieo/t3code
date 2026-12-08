@@ -241,6 +241,12 @@ describe("seatMoveCommands", () => {
       instanceId: ProviderInstanceId.make("claude-c"),
       model: "claude-opus",
     });
+    // Planned from the failed selection: a pick the user made since refuses it.
+    const move = commands?.[0];
+    assert.deepStrictEqual(
+      move?.type === "provider.switch" ? move.expectedModelSelection : undefined,
+      context().currentModelSelection,
+    );
     const resume = commands?.[1];
     assert.equal(resume?.type, "message.dispatch");
     if (resume?.type === "message.dispatch") {
@@ -253,6 +259,23 @@ describe("seatMoveCommands", () => {
     assert.deepStrictEqual(
       seatMoveCommands(thread, context(), providers, nowMs, groups, moveOn),
       commands,
+    );
+  });
+
+  it("reads a window of unnamed models as metering every model, and providerIds as scoping", () => {
+    // An aggregate of per-model spend at 100 % may be the one model the thread uses.
+    const aggregate = provider("claude-b", [window(10), window(100, { id: "agg", modelIds: [] })]);
+    assert.isNull(seatMoveCommands(thread, context(), [source, aggregate], nowMs, groups, moveOn));
+    // A full window for another upstream provider's models leaves this model room.
+    const otherProvider = provider("claude-b", [
+      window(10),
+      window(100, { id: "other", providerIds: ["openai"] }),
+    ]);
+    assert.equal(
+      switchTarget(
+        seatMoveCommands(thread, context(), [source, otherProvider], nowMs, groups, moveOn),
+      )?.instanceId,
+      "claude-b",
     );
   });
 
@@ -496,7 +519,7 @@ describe("seatMoveCommands", () => {
             onGemini,
             [agySeat("agy-a", [gemini(100), claude(100)]), codex],
             nowMs,
-            agyGroups,
+            new Map([...agyGroups, ["codex-work", "personal"]]),
             { ...fallbackOn, fallback: toCodex },
           ),
         ),
@@ -574,6 +597,28 @@ describe("seatMoveCommands", () => {
       );
     });
 
+    it("treats a limited model no window names as sharing every window of its seat", () => {
+      // gpt-oss hit the Claude and GPT quota, whose model list does not name it.
+      const onGptOss = context({
+        failedInstanceId: agy,
+        failedModel: "gpt-oss",
+        currentModelSelection: { instanceId: agy, model: "gpt-oss" },
+        limitedInstances: [
+          { instanceId: agy, resetAt: thread.usageLimitResetAt!, model: "gpt-oss" },
+        ],
+      });
+      const providers = [agySeat("agy-a", [gemini(30), claude(20)])];
+      assert.isNull(seatMoveCommands(thread, onGptOss, providers, nowMs, agyGroups, fallbackOn));
+      // Nor does a model picked on that seat since continue on such a reading.
+      const pickedClaude = context({ ...onGptOss, currentModelSelection: toClaude });
+      assert.isNull(
+        seatMoveCommands(thread, pickedClaude, providers, nowMs, agyGroups, {
+          move: false,
+          waitForResetMs: HOUR_MS,
+        }),
+      );
+    });
+
     it("waits when the fallback seat is disabled, not ready or lacks the model", () => {
       for (const seat of [
         agySeat("agy-a", [gemini(100), claude(20)], { enabled: false }),
@@ -634,6 +679,29 @@ describe("seatMoveCommands", () => {
         assert.deepStrictEqual(
           commands?.map((command) => command.type),
           ["provider.switch", "message.dispatch"],
+        );
+      });
+
+      it("never takes the fallback's own seat from another group", () => {
+        const workThread: ReadonlyMap<string, string> = new Map([
+          ["agy-a", "work"],
+          ["claude-auto", "personal"],
+          ["claude-work", "work"],
+        ]);
+        const auto = claudeSeat("claude-auto", [window(10)]);
+        assert.isNull(seatMoveCommands(thread, onGemini, [agyOut, auto], nowMs, workThread, rule));
+        assert.deepStrictEqual(
+          switchTarget(
+            seatMoveCommands(
+              thread,
+              onGemini,
+              [agyOut, auto, claudeSeat("claude-work", [window(50)])],
+              nowMs,
+              workThread,
+              rule,
+            ),
+          ),
+          { instanceId: ProviderInstanceId.make("claude-work"), model: "claude-opus" },
         );
       });
 
