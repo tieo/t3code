@@ -2,14 +2,17 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowUpRightIcon,
+  BanIcon,
   CheckCheckIcon,
   CheckIcon,
   ChevronRightIcon,
   CircleCheckIcon,
+  CircleDashedIcon,
   CornerDownRightIcon,
   FileTextIcon,
   LoaderCircleIcon,
   PinIcon,
+  TimerOffIcon,
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -20,7 +23,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { ZEN_FOLD_CHARACTERS } from "./zen.logic";
+import { ZEN_FOLD_CHARACTERS, type ZenSectionEnd } from "./zen.logic";
 import { useZenNow } from "./useZenQueue";
 
 /** The one line that says what an item is about: its project and its thread. */
@@ -224,21 +227,37 @@ export function ZenAnswerMark({ children }: { children: ReactNode }) {
   );
 }
 
-/** Shown when the thread got its answer somewhere else while the item was on screen. */
-/** A request (or the whole item, with a way on) settled somewhere else while it was shown. */
-export function ZenAnsweredElsewhere({ onNext }: { onNext?: () => void }) {
+const ENDED = {
+  elsewhere: { icon: CheckCheckIcon, tone: "bg-success/10", iconTone: "text-success" },
+  cancelled: { icon: BanIcon, tone: "bg-muted", iconTone: "text-muted-foreground" },
+  expired: { icon: TimerOffIcon, tone: "bg-muted", iconTone: "text-muted-foreground" },
+  gone: { icon: CircleDashedIcon, tone: "bg-muted", iconTone: "text-muted-foreground" },
+} satisfies Record<ZenSectionEnd, unknown>;
+
+/** How a request (or the whole item, with a way on) ended somewhere else while it was shown. */
+export function ZenEnded({ end, onNext }: { end: ZenSectionEnd; onNext?: () => void }) {
   const gt = useGT();
+  const { icon: Icon, tone, iconTone } = ENDED[end];
   return (
     <div
       role="status"
       className={cn(
-        "flex items-center gap-2.5 rounded-2xl bg-success/10 text-sm text-foreground",
+        "flex items-center gap-2.5 rounded-2xl text-sm text-foreground",
+        tone,
         onNext ? "py-2.5 ps-3.5 pe-2.5" : "px-3.5 py-2",
       )}
     >
-      <CheckCheckIcon className="size-4.5 text-success" aria-hidden />
+      <Icon className={cn("size-4.5", iconTone)} aria-hidden />
       <span className="flex-1">
-        <T>Answered elsewhere</T>
+        {end === "elsewhere" ? (
+          <T>Answered elsewhere</T>
+        ) : end === "cancelled" ? (
+          <T>Cancelled</T>
+        ) : end === "expired" ? (
+          <T>Expired</T>
+        ) : (
+          <T>No longer waiting</T>
+        )}
       </span>
       {onNext ? (
         <Button size="lg" title={gt`Go to the next item`} onClick={onNext}>

@@ -17,7 +17,7 @@ import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environment
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import type { ZenConnection } from "./ZenTopBar";
-import { liveZenHandled, visibleZenItems } from "./zen.logic";
+import { visibleZenItems } from "./zen.logic";
 import { useZenStore } from "./zenStore";
 
 const NO_OPEN_ITEMS: ReadonlyArray<ZenOpenItem> = [];
@@ -112,10 +112,8 @@ export function useZenNow(): string {
 
 export interface ZenQueueState {
   readonly items: ReadonlyArray<ZenItem>;
-  /** Every item the server lists, handled ones included, so a vanished item can be told apart. */
+  /** Every item the server lists, answered or closed ones included, so a vanished item can be told apart. */
   readonly liveKeys: ReadonlySet<string>;
-  /** Requests answered here whose thread still asks. */
-  readonly handled: ReadonlySet<string>;
   readonly threads: ReadonlyMap<string, EnvironmentThreadShell>;
   readonly projects: ReadonlyMap<string, EnvironmentProject>;
   readonly connection: ZenConnection;
@@ -139,18 +137,10 @@ export function useZenQueue(): ZenQueueState {
     ),
   );
   const now = useZenNow();
-  const marks = useZenStore((state) => state.handled);
+  const leaving = useZenStore((state) => state.leaving);
   const currentKey = useZenStore((state) => state.currentKey);
   const queue = deriveZenQueue({ threads: shells, openItems: open.items, now });
-  const handled = liveZenHandled(
-    marks,
-    new Set(
-      shells
-        .filter((shell) => shell.hasPendingApprovals || shell.hasPendingUserInput)
-        .map((shell) => `${shell.environmentId}:${shell.id}`),
-    ),
-  );
-  const items = visibleZenItems(queue, handled, currentKey);
+  const items = visibleZenItems(queue, leaving, currentKey);
   const liveKeys = new Set(queue.map((item) => item.key));
   const threads = new Map(shells.map((shell) => [`${shell.environmentId}:${shell.id}`, shell]));
   const projects = new Map(
@@ -167,7 +157,6 @@ export function useZenQueue(): ZenQueueState {
   return {
     items,
     liveKeys,
-    handled,
     threads,
     projects,
     connection,
