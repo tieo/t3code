@@ -23445,7 +23445,6 @@
   "7f30824ff8c8cd55": "Notes épinglées sur les pages",
   "1a17a3b7ceee4110": ["Note ", ["number"]],
   "71db5885825c7c72": ["Retirer l’épingle ", ["number"]],
-  "d6235c65f75e6536": "Le fil n'est pas encore chargé.",
   "de5dd95927ea9cdb": "Renvoyer",
   "17d816f9f12bebda": "Cet appareil n'a pas pu enregistrer ce qui attend d'être envoyé",
   "309df65050a67025": "Il reste dans cette fenêtre et part d'ici. Garde la fenêtre ouverte.",
@@ -23456,5 +23455,7 @@
   "20ca790e0c14ee4d": "N’attend plus",
   "9696ea5ac782776a": "Impossible de modifier ce qui attend d’être envoyé",
   "29a12371719f5c37": "Cet appareil ne peut pas enregistrer de modifications pour le moment. Réessaie dans un instant.",
-  "c8cb96b82fb1d2f3": "Une autre fenêtre a envoyé sa propre réponse en premier."
+  "c8cb96b82fb1d2f3": "Une autre fenêtre a envoyé sa propre réponse en premier.",
+  "1b1de9d83664643c": "Les notes épinglées n’ont pas été envoyées",
+  "e09b5c2a7aed376f": "Leur demande est terminée. Elles sont dans la zone de message du fil."
 }

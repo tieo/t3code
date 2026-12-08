@@ -9,7 +9,21 @@ import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 
-import type { ZenPin } from "./zenStore";
+/** A note the user pinned on a spot of a page, sent with the next thing sent for its request. */
+export interface ZenPin {
+  readonly id: string;
+  readonly page: string;
+  readonly pageTitle: string;
+  /** The page's state when pinned, when the page has states. */
+  readonly state: string | null;
+  readonly stateTitle: string | null;
+  readonly x: number;
+  readonly y: number;
+  /** The text of what was clicked, so the agent knows the spot without coordinates. */
+  readonly label: string;
+  /** Typed in Zen itself; the page only shows it. */
+  readonly note: string;
+}
 
 /**
  * Agents mark the option they would pick with "(Recommended)" at the end of its label, with the
@@ -103,54 +117,23 @@ export interface ZenShown {
 export const zenRequestMark = (environmentId: string, requestId: string) =>
   `request:${environmentId}:${requestId}`;
 
-/**
- * What a mark names for an item: the request its thread shows; a request the server does not name
- * (from an older server) by when it started; anything else by the item itself.
- */
-export const zenMarkOf = (item: ZenItem) =>
-  item.requestId !== null
-    ? zenRequestMark(item.thread.environmentId, item.requestId)
-    : item.kind === "question" || item.kind === "approval"
-      ? `${item.key}:${item.since}`
-      : item.key;
+/** Where one answer given here stands: waiting on this device, on its way, landed, or unknown. */
+export type ZenCommandState = "waiting" | "sending" | "landed" | "unsure";
 
-/**
- * What this client did to answer a request, kept by the request's mark. A request that goes while
- * any of it holds went with an answer from here; only one on its way hides its section.
- */
+/** The answers given here to one request, by command id, with the thread they were given on. */
 export interface ZenAnswer {
-  /** On its way, or landed: its section is hidden. */
-  readonly sending: boolean;
-  /** Waiting on this device to be sent. */
-  readonly waiting: boolean;
-  /** One may have landed, though its outcome is unknown. */
-  readonly landed: boolean;
+  readonly thread: string;
+  readonly commands: Readonly<Record<string, ZenCommandState>>;
 }
 
-/** What happened to an answer: sent, it landed, its outcome is unknown, it failed, queued, unqueued. */
-export type ZenAnswerEvent = "send" | "sent" | "unsure" | "failed" | "queue" | "unqueue";
+/** An answer from here is on its way or landed, so its section is hidden. */
+export const zenAnswerHides = (answer: ZenAnswer | undefined) =>
+  answer !== undefined &&
+  Object.values(answer.commands).some((state) => state === "sending" || state === "landed");
 
-/** The answer after an event, or undefined once nothing of it holds. */
-export function zenAnswerStep(
-  answer: ZenAnswer | undefined,
-  event: ZenAnswerEvent,
-): ZenAnswer | undefined {
-  const current = answer ?? { sending: false, waiting: false, landed: false };
-  const next =
-    event === "send"
-      ? { ...current, sending: true }
-      : event === "sent"
-        ? { ...current, sending: true, landed: true }
-        : event === "unsure"
-          ? { ...current, sending: false, landed: true }
-          : event === "failed"
-            ? { ...current, sending: false }
-            : { ...current, waiting: event === "queue" };
-  return next.sending || next.waiting || next.landed ? next : undefined;
-}
-
-const answeredHere = (answers: Readonly<Record<string, ZenAnswer>>, item: ZenItem) =>
-  answers[zenMarkOf(item)]?.sending === true;
+/** An answer from here may have taken the request, so its going is no answer from elsewhere. */
+export const zenAnsweredHere = (answer: ZenAnswer | undefined) =>
+  answer !== undefined && Object.values(answer.commands).some((state) => state !== "waiting");
 
 /**
  * Cards still waiting here: every card the server lists, but one the user is closing (`leaving`)
@@ -167,17 +150,16 @@ export function visibleZenItems(
 
 /**
  * The item in view: the current one while the server lists it. One that left the list stays in
- * view, with how it ended, unless the user's own action here took it: its request answered here,
- * or Done, Keep, snooze or Remind (`leaving`). Otherwise the item at its place takes over, past
- * any whose request was just answered here.
+ * view, with how it ended, unless the user's own action here took it (`takenHere`). Otherwise the
+ * item at its place takes over, past any whose request was just answered here (`answered`).
  */
 export function resolveZenShown(input: {
   readonly items: ReadonlyArray<ZenItem>;
   readonly liveKeys: ReadonlySet<string>;
   readonly currentKey: string | null;
   readonly shown: ZenShown | null;
-  readonly answers: Readonly<Record<string, ZenAnswer>>;
-  readonly leaving: Readonly<Record<string, unknown>>;
+  readonly takenHere: (item: ZenItem) => boolean;
+  readonly answered: (item: ZenItem) => boolean;
 }) {
   const { items, shown, currentKey } = input;
   const liveIndex = currentKey === null ? -1 : items.findIndex((item) => item.key === currentKey);
@@ -187,14 +169,11 @@ export function resolveZenShown(input: {
     shown !== null &&
     shown.item.key === currentKey &&
     !input.liveKeys.has(shown.item.key) &&
-    input.answers[zenMarkOf(shown.item)] === undefined &&
-    input.leaving[shown.item.key] === undefined
+    !input.takenHere(shown.item)
   )
     return { current: shown.item, index: start, keptShown: true };
   const next =
-    [...items.slice(start), ...items.slice(0, start)].find(
-      (item) => !answeredHere(input.answers, item),
-    ) ?? null;
+    [...items.slice(start), ...items.slice(0, start)].find((item) => !input.answered(item)) ?? null;
   return {
     current: next,
     index: next === null ? start : items.indexOf(next),
@@ -204,8 +183,8 @@ export function resolveZenShown(input: {
 
 /**
  * Where Zen goes once the user is done with the item in view: the next one in the list the user
- * saw then that they are not closing or just answered. Should the user have moved on meanwhile,
- * the view stays.
+ * saw then that they are not closing or just answered (`skip`). Should the user have moved on
+ * meanwhile, the view stays.
  */
 export function zenFollowingKey(input: {
   readonly items: ReadonlyArray<ZenItem>;
@@ -214,28 +193,14 @@ export function zenFollowingKey(input: {
   /** The current key when the user acted, and now. */
   readonly currentAtAction: string | null;
   readonly currentKey: string | null;
-  readonly answers: Readonly<Record<string, ZenAnswer>>;
-  readonly leaving: Readonly<Record<string, unknown>>;
+  readonly skip: (item: ZenItem) => boolean;
 }): string | null {
   if (input.currentKey !== input.currentAtAction) return input.currentKey;
   const { items, index } = input;
   const after = input.keptShown
     ? [...items.slice(index), ...items.slice(0, index)]
     : [...items.slice(index + 1), ...items.slice(0, index)];
-  return (
-    after.find(
-      (item) => input.leaving[item.key] === undefined && !answeredHere(input.answers, item),
-    )?.key ?? null
-  );
-}
-
-/** Keys of items being closed that the server no longer lists, so a flag never outlives its item. */
-export function staleZenLeaving(
-  leaving: Readonly<Record<string, unknown>>,
-  liveKeys: ReadonlySet<string>,
-  currentKey: string | null,
-): ReadonlyArray<string> {
-  return Object.keys(leaving).filter((key) => key !== currentKey && !liveKeys.has(key));
+  return after.find((item) => !input.skip(item))?.key ?? null;
 }
 
 /** One pending request of a card's thread, shown as its own section. */
@@ -263,17 +228,12 @@ const bySectionAge = (left: ZenSection, right: ZenSection) =>
   left.createdAt.localeCompare(right.createdAt) || left.requestId.localeCompare(right.requestId);
 
 /**
- * A card's sections: every request the thread waits on, oldest first, without those an answer from
- * here hides. A request that left the list without an answer from here keeps its section, marked
- * with how it ended, so the sections around it stay as they were.
+ * Every section a card knows: each request the thread waits on, and each it showed that left the
+ * list since, marked with how it ended, oldest first, so the sections around one never move.
  */
 export function resolveZenSections(input: {
   readonly pending: PendingThreadRequests | null;
   readonly previous: ReadonlyArray<ZenSection>;
-  /** An answer from here is on its way or landed. */
-  readonly hidden: (requestId: string) => boolean;
-  /** Some answer was given here, whatever became of it. */
-  readonly answeredHere: (requestId: string) => boolean;
   /** What became of a request no longer pending, when the thread says. */
   readonly outcome: (requestId: string) => ZenRequestOutcome | undefined;
 }): ReadonlyArray<ZenSection> {
@@ -293,15 +253,10 @@ export function resolveZenSections(input: {
       createdAt: userInput.createdAt,
       ended: null,
     })),
-  ].filter((section) => !input.hidden(section.requestId));
-  const pendingIds = new Set([
-    ...input.pending.approvals.map((approval) => approval.requestId as string),
-    ...input.pending.userInputs.map((userInput) => userInput.requestId as string),
-  ]);
+  ];
+  const pendingIds = new Set(live.map((section) => section.requestId));
   const gone = input.previous
-    .filter(
-      (section) => !pendingIds.has(section.requestId) && !input.answeredHere(section.requestId),
-    )
+    .filter((section) => !pendingIds.has(section.requestId))
     .map((section) => {
       if (section.ended !== null) return section;
       const outcome = input.outcome(section.requestId);
@@ -311,6 +266,27 @@ export function resolveZenSections(input: {
       };
     });
   return [...live, ...gone].toSorted(bySectionAge);
+}
+
+/**
+ * The sections a card shows: a waiting one unless an answer from here is on its way or landed, an
+ * ended one unless an answer from here may have taken it. A cancelled or expired request took no
+ * answer, so it always says so.
+ */
+export function shownZenSections(
+  sections: ReadonlyArray<ZenSection>,
+  answers: {
+    readonly hidden: (requestId: string) => boolean;
+    readonly answeredHere: (requestId: string) => boolean;
+  },
+): ReadonlyArray<ZenSection> {
+  return sections.filter((section) =>
+    section.ended === null
+      ? !answers.hidden(section.requestId)
+      : section.ended === "cancelled" ||
+        section.ended === "expired" ||
+        !answers.answeredHere(section.requestId),
+  );
 }
 
 /** How a card that left the list while shown ended: from its sections, else its own request. */
@@ -376,26 +352,6 @@ export function zenActiveSection(
 /** The section the dock answers: the active one when it takes typed text, else none, for a reply. */
 export const zenDockSection = (active: ZenSection | null) =>
   active !== null && zenDockAnswers(active) ? active : null;
-
-/** A question on screen, as the number keys see it. */
-export interface ZenKeyQuestion {
-  readonly requestId: string;
-  readonly questionId: string;
-  /** One of its options is picked already. */
-  readonly picked: boolean;
-  /** Its options take a pick. */
-  readonly enabled: boolean;
-}
-
-/** The question a number key picks an option of: in the active section, the first with nothing picked. */
-export function zenNumberKeyQuestion(
-  questions: ReadonlyArray<ZenKeyQuestion>,
-  active: string | null,
-): ZenKeyQuestion | null {
-  const own = questions.filter((question) => question.requestId === active);
-  const question = own.find((candidate) => !candidate.picked) ?? own.at(-1) ?? null;
-  return question?.enabled ? question : null;
-}
 
 export const ZEN_MAX_PINS = 20;
 export const ZEN_MAX_PIN_NOTE = 4_000;

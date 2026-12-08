@@ -4,6 +4,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { msg, plural, part, type Msg } from "gt-react";
 import { create } from "zustand";
 
@@ -21,6 +22,8 @@ type UndoOptions = {
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
   commit?: () => void;
+  /** The thread the action changed, told to undo listeners once the undo succeeded. */
+  target?: ScopedThreadRef;
 };
 
 type UndoNotice = {
@@ -181,7 +184,7 @@ function refreshNotice() {
       refreshNotice();
       let undone = 0;
       await Promise.all(
-        current.map(async ({ undo, failureTitle }) => {
+        current.map(async ({ undo, failureTitle, target }) => {
           const reportFailure = (error: unknown) => {
             toastManager.add(
               stackedThreadToast({
@@ -193,8 +196,10 @@ function refreshNotice() {
           };
           try {
             const result = await undo();
-            if (result._tag === "Success") undone++;
-            else if (!isAtomCommandInterrupted(result)) {
+            if (result._tag === "Success") {
+              undone++;
+              if (target !== undefined) for (const listener of undoListeners) listener(target);
+            } else if (!isAtomCommandInterrupted(result)) {
               reportFailure(squashAtomCommandFailure(result));
             }
           } catch (error) {
@@ -212,10 +217,10 @@ function refreshNotice() {
 
 ThreadUndo.subscribe(refreshNotice);
 
-const undoListeners = new Set<() => void>();
+const undoListeners = new Set<(target: ScopedThreadRef) => void>();
 
-/** Runs `listener` whenever the latest thread action is undone, until the returned stop runs. */
-export function onThreadUndo(listener: () => void): () => void {
+/** Runs `listener` for each thread whose action an undo restored, until the returned stop runs. */
+export function onThreadUndo(listener: (target: ScopedThreadRef) => void): () => void {
   undoListeners.add(listener);
   return () => {
     undoListeners.delete(listener);
@@ -225,7 +230,6 @@ export function onThreadUndo(listener: () => void): () => void {
 export function undoLatestThreadAction(): boolean {
   const notice = useThreadUndoNotice.getState().notice;
   if (!notice) return false;
-  for (const listener of undoListeners) listener();
   void notice.undo();
   return true;
 }
