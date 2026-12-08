@@ -1,3 +1,4 @@
+import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -443,7 +444,14 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
         { restore: true },
       );
       updateComposerDraftSettings(draftKey, {
-        ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
+        ...(kept.modelSelection !== undefined
+          ? {
+              modelSelection: kept.modelSelection,
+              ...(kept.modelPickBasis
+                ? { modelPickBasis: { pick: kept.modelSelection, thread: kept.modelPickBasis } }
+                : {}),
+            }
+          : {}),
         ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
         ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
       });
@@ -549,7 +557,19 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       );
       if (editing()) return yield* withdraw(getComposerDraftSnapshot(draftKey));
       updateComposerDraftSettings(draftKey, {
-        ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
+        ...(queuedMessage.modelSelection
+          ? {
+              modelSelection: queuedMessage.modelSelection,
+              ...(queuedMessage.modelPickBasis
+                ? {
+                    modelPickBasis: {
+                      pick: queuedMessage.modelSelection,
+                      thread: queuedMessage.modelPickBasis,
+                    },
+                  }
+                : {}),
+            }
+          : {}),
         ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
         ...(queuedMessage.interactionMode
           ? { interactionMode: queuedMessage.interactionMode }
@@ -985,6 +1005,12 @@ export function createThreadOutboxDelivery(): {
       queuedMessage,
       settings,
       currentConfig.providers,
+    );
+    // The thread reaching this model later, even from a queued turn, is this client's doing.
+    rememberOwnThreadModelSelection(
+      appAtomRegistry,
+      { environmentId: queuedMessage.environmentId, threadId: queuedMessage.threadId },
+      sendSettings.modelSelection,
     );
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;

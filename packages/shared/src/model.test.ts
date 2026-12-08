@@ -11,6 +11,7 @@ import {
   modelSelectionsEqual,
   pickModelSelection,
   reconcileComposerModelPick,
+  restoredComposerModelPickBasis,
   withImplicitFastModeDefault,
 } from "./model.ts";
 
@@ -229,6 +230,24 @@ describe("reconcileComposerModelPick", () => {
   it("releases the pick once the thread runs it or moves anywhere else", () => {
     expect(reconcileComposerModelPick(pick, picked, pick)._tag).toBe("release");
     expect(reconcileComposerModelPick(pick, picked, selection("seat-second"))._tag).toBe("release");
+  });
+
+  it("releases a restored pick unless the thread runs exactly that model", () => {
+    const restored = restoredComposerModelPickBasis(pick);
+    expect(reconcileComposerModelPick(pick, restored, selection("antigravity"))._tag).toBe(
+      "release",
+    );
+  });
+
+  it("anchors anew when the thread reaches a model this client sent", () => {
+    const sent = selection("claudeAgent", "claude-sonnet-5-5");
+    expect(reconcileComposerModelPick(pick, picked, sent, [sent])).toEqual({
+      _tag: "record",
+      basis: { pick, thread: sent },
+    });
+    expect(reconcileComposerModelPick(pick, picked, selection("seat-second"), [sent])._tag).toBe(
+      "release",
+    );
   });
 
   it("records anew for a pick made after the thread moved", () => {

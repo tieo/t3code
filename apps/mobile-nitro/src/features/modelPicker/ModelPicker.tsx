@@ -53,7 +53,6 @@ import {
 import { serverEnvironment } from "../../state/server.ts";
 import {
   type ComposerSettings,
-  composerModelPick,
   composerSettingsAtom,
   environmentProjects,
   environmentThreadShells,
@@ -136,7 +135,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
   );
   const projectId = shell?.projectId ?? draftProjectId;
   const selection: ModelSelection | null =
-    composerModelPick(settings, shell?.modelSelection) ??
+    settings.modelSelection ??
     shell?.modelSelection ??
     (draftProjectId ? defaultNewThreadModel(config, draftProject) : null);
   const options = buildModelOptions(config, selection, projectId);

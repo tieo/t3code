@@ -24,6 +24,44 @@ export interface ComposerModelPickChange<Draft> {
   readonly change: Exclude<ComposerModelPickReconciliation, { readonly _tag: "keep" }>;
 }
 
+const MAX_OWN_SELECTIONS_PER_THREAD = 4;
+
+/** Models this client sent to each thread, by scoped thread key, until the thread reaches them. */
+const ownThreadModelSelectionsAtom = Atom.make<ReadonlyMap<string, ReadonlyArray<ModelSelection>>>(
+  new Map(),
+).pipe(Atom.keepAlive);
+
+/**
+ * Notes a model this client sends to a thread (with a turn or as its selection), so the thread
+ * reaching it later, a queued turn included, reads as this client's change, not another's.
+ */
+export function rememberOwnThreadModelSelection(
+  registry: AtomRegistry.AtomRegistry,
+  ref: ScopedThreadRef,
+  selection: ModelSelection,
+): void {
+  const key = scopedThreadKey(ref);
+  const current = registry.get(ownThreadModelSelectionsAtom);
+  const next = new Map(current);
+  next.set(key, [...(current.get(key) ?? []), selection].slice(-MAX_OWN_SELECTIONS_PER_THREAD));
+  registry.set(ownThreadModelSelectionsAtom, next);
+}
+
+function forgetOwnThreadModelSelections(
+  registry: AtomRegistry.AtomRegistry,
+  reached: ReadonlyArray<{ readonly key: string; readonly thread: ModelSelection }>,
+): void {
+  const next = new Map(registry.get(ownThreadModelSelectionsAtom));
+  for (const { key, thread } of reached) {
+    const kept = (next.get(key) ?? []).filter(
+      (selection) => reconcileComposerModelPick(selection, undefined, thread)._tag !== "release",
+    );
+    if (kept.length > 0) next.set(key, kept);
+    else next.delete(key);
+  }
+  registry.set(ownThreadModelSelectionsAtom, next);
+}
+
 /**
  * Releases composer picks the thread already runs or that something else replaced since, and
  * records the thread's model for new picks. Decides only on the live snapshot with no pick of
@@ -46,12 +84,16 @@ export function subscribeComposerModelPickReconciliation<Draft>(input: {
   );
   const changesAtom = Atom.make((get) => {
     const threadKeys = get(threadKeysAtom);
+    const ownByThread = get(ownThreadModelSelectionsAtom);
     const changes: Array<ComposerModelPickChange<Draft>> = [];
+    const reached: Array<{ readonly key: string; readonly thread: ModelSelection }> = [];
     for (const entry of get(input.entriesAtom)) {
       if (!threadKeys.has(entry.key)) continue;
       const thread = get(input.threadShellAtom(entry.ref));
       if (!thread) continue;
-      const shown = reconcileComposerModelPick(entry.pick, entry.basis, thread.modelSelection);
+      const own = ownByThread.get(entry.key) ?? [];
+      const shown = reconcileComposerModelPick(entry.pick, entry.basis, thread.modelSelection, own);
+      if (shown._tag === "keep") continue;
       // The pick can match an old model while an earlier pick in flight still replaces it.
       if (get(input.pendingThreadIdsAtom(entry.ref.environmentId)).has(entry.ref.threadId)) {
         continue;
@@ -70,15 +112,22 @@ export function subscribeComposerModelPickReconciliation<Draft>(input: {
         entry.pick,
         entry.basis,
         authoritativeThread.modelSelection,
+        own,
       );
-      if (change._tag !== "keep" && change._tag === shown._tag) changes.push({ entry, change });
+      if (change._tag === "keep" || change._tag !== shown._tag) continue;
+      changes.push({ entry, change });
+      if (own.length > 0)
+        reached.push({ key: entry.key, thread: authoritativeThread.modelSelection });
     }
-    return changes;
+    return { changes, reached };
   });
   return input.registry.subscribe(
     changesAtom,
-    (changes) => {
-      if (changes.length > 0) input.apply(changes);
+    ({ changes, reached }) => {
+      if (changes.length === 0) return;
+      input.apply(changes);
+      // Forgotten only once the drafts hold the new basis, which no longer needs it.
+      if (reached.length > 0) forgetOwnThreadModelSelections(input.registry, reached);
     },
     { immediate: true },
   );
