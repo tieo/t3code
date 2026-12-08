@@ -55,6 +55,8 @@ export interface McpClientCaller {
   readonly narrowedTo?: ClientModes | undefined;
   /** A linked environment's thread this request is made for (`T3-Sender-Thread`). */
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
+  /** How long a linked environment waits for this answer (`T3-Answer-Within`), in milliseconds. */
+  readonly answerWithinMs?: number | undefined;
   /** An outside client's thread links go through this hosted app, as Copy thread's do. */
   readonly hostedAppUrl?: string | undefined;
 }
@@ -85,6 +87,13 @@ export const LINK_ACCESS_HEADER = "t3-link-access";
  * it. Read only from a linked client.
  */
 export const SENDER_THREAD_HEADER = "t3-sender-thread";
+
+/**
+ * `T3-Answer-Within: <milliseconds>`: how long a linked environment waits for the answer, so what
+ * this side asks further machines for while answering fits inside that wait. Read only from a
+ * linked client.
+ */
+export const ANSWER_WITHIN_HEADER = "t3-answer-within";
 
 /**
  * `T3-Link-Label: <URI-encoded name>`: a linked environment's current name. The

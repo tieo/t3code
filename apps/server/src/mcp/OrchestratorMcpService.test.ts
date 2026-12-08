@@ -4246,6 +4246,8 @@ describe("OrchestratorMcpService thread list", () => {
   ];
   // Each remote task's machine takes this long to answer, as an unreachable one runs into its timeout.
   let remoteDelay = Duration.zero;
+  // How long each machine asked was given to answer.
+  const remoteWaits: Array<number> = [];
   // A live subagent of a snoozed thread waits on an approval, so its parent is awake.
   const askingChild = {
     ...shell("thread:c-asking-child", "project:c", false),
@@ -4341,10 +4343,12 @@ describe("OrchestratorMcpService thread list", () => {
         }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({
-          asksUser: (_parent, task) =>
-            task.id.startsWith("task-slow")
+          asksUser: (_parent, task, withinMs) => {
+            remoteWaits.push(withinMs);
+            return task.id.startsWith("task-slow")
               ? Effect.sleep(remoteDelay).pipe(Effect.as("approval" as const))
-              : Effect.succeed(task.id === "task-remote" ? "approval" : null),
+              : Effect.succeed(task.id === "task-remote" ? "approval" : null);
+          },
         }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
       ),
@@ -4428,6 +4432,24 @@ describe("OrchestratorMcpService thread list", () => {
         const done = listing.pollUnsafe();
         remoteDelay = Duration.zero;
         assert.isDefined(done);
+      }).pipe(Effect.provide(service)),
+  );
+
+  it.effect(
+    "gives linked machines half the wait of a linked caller, so its answer comes in time",
+    () =>
+      Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        remoteWaits.length = 0;
+        yield* mcp.listThreads(client, { projectId: ProjectId.make("project:c") });
+        const asked = remoteWaits.splice(0);
+        yield* mcp.listThreads(
+          { ...client, client: { ...client.client!, linked: true, answerWithinMs: 3_000 } },
+          { projectId: ProjectId.make("project:c") },
+        );
+        assert.isNotEmpty(asked);
+        assert.deepStrictEqual(new Set(asked), new Set([3_000]));
+        assert.deepStrictEqual(new Set(remoteWaits), new Set([1_500]));
       }).pipe(Effect.provide(service)),
   );
 
