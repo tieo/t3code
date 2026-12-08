@@ -23051,5 +23051,6 @@
   "cc56385c4822c684": "Expired",
   "20ca790e0c14ee4d": "No longer waiting",
   "9696ea5ac782776a": "Could not change what waits to be sent",
-  "29a12371719f5c37": "This device cannot store changes right now. Try again in a moment."
+  "29a12371719f5c37": "This device cannot store changes right now. Try again in a moment.",
+  "c8cb96b82fb1d2f3": "Another window sent its own answer first."
 }

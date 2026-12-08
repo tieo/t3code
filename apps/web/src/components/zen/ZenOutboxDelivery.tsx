@@ -13,7 +13,6 @@ import { useNavigate } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import { useEffect, useRef } from "react";
 
-import { readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { m } from "~/i18n/messages";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import { threadEnvironment } from "~/state/threads";
@@ -24,12 +23,13 @@ import { zenRequestMark } from "./zen.logic";
 import {
   beginZenOutboxSend,
   forgetZenOutbox,
+  keepZenOutboxText,
   useZenOutbox,
   zenOutboxDue,
   zenOutboxNotesAfter,
   type ZenOutboxEntry,
 } from "./zenOutbox";
-import { endZenAnswer, startZenAnswer } from "./zenStore";
+import { stepZenAnswer } from "./zenStore";
 
 /** Sends what Zen queued while a machine was offline, as soon as that machine is connected. */
 export function ZenOutboxDelivery() {
@@ -65,7 +65,7 @@ export function ZenOutboxDelivery() {
       return;
     }
     // Its request going is this answer landing, not an answer from elsewhere.
-    if (mark !== null) startZenAnswer(mark, "sending");
+    if (mark !== null) stepZenAnswer(mark, "send");
     const result =
       entry.kind === "answer"
         ? await respond({
@@ -98,6 +98,10 @@ export function ZenOutboxDelivery() {
             },
           });
     if (result._tag !== "Failure") {
+      if (mark !== null) {
+        stepZenAnswer(mark, "sent");
+        stepZenAnswer(mark, "unqueue");
+      }
       attempts.current.delete(entry.id);
       forgetZenOutbox(entry.id, entry.commandId);
       return;
@@ -110,6 +114,8 @@ export function ZenOutboxDelivery() {
       isAtomCommandOutcomeUnknown(result) ||
       shouldRetryThreadOutboxDelivery(error)
     ) {
+      // It may have landed; its request shows again while it waits to go once more.
+      if (mark !== null) stepZenAnswer(mark, "unsure");
       later();
       return;
     }
@@ -117,18 +123,15 @@ export function ZenOutboxDelivery() {
     // nor can the notes waiting after it. Typed text and notes move to the thread's message box,
     // so nothing the user wrote is lost.
     attempts.current.delete(entry.id);
-    if (mark !== null) endZenAnswer(mark, "failed");
-    const threadRef = scopeThreadRef(entry.environmentId, entry.threadId);
-    const texts = [entry, ...zenOutboxNotesAfter(useZenOutbox.getState().entries, entry.id)]
-      .map((waiting) => waiting.text)
-      .filter((text) => text !== undefined);
-    const kept = texts.length > 0;
-    if (kept) {
-      const before = readComposerDraftPrompt(threadRef)?.trim() ?? "";
-      useComposerDraftStore
-        .getState()
-        .setPrompt(threadRef, [before, ...texts].filter((text) => text.length > 0).join("\n\n"));
+    if (mark !== null) {
+      stepZenAnswer(mark, "failed");
+      stepZenAnswer(mark, "unqueue");
     }
+    const threadRef = scopeThreadRef(entry.environmentId, entry.threadId);
+    const kept = keepZenOutboxText([
+      entry,
+      ...zenOutboxNotesAfter(useZenOutbox.getState().entries, entry.id),
+    ]);
     forgetZenOutbox(entry.id, entry.commandId, true);
     toastManager.add(
       stackedThreadToast({
