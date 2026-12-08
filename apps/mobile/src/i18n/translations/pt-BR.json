@@ -13927,5 +13927,7 @@
   "8bb424e9f3a01fd4": "Zen",
   "a804c7a7b6a0ddd5": "Só respostas finais",
   "20c621ed2ec3ba9a": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem.",
-  "e438445fb55e1387": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem."
+  "e438445fb55e1387": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem.",
+  "2c05ecfa22bfcc81": [["host"], " não confirmou a decisão em 60 segundos."],
+  "411b20b3ebef8867": [["host"], " não confirmou a resposta em 60 segundos."]
 }

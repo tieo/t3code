@@ -23349,5 +23349,7 @@
   "d6235c65f75e6536": "O thread ainda não foi carregado.",
   "de5dd95927ea9cdb": "Enviar novamente",
   "17d816f9f12bebda": "Este dispositivo não conseguiu guardar o que aguarda envio",
-  "309df65050a67025": "Fica nesta janela e é enviado daqui. Mantenha a janela aberta."
+  "309df65050a67025": "Fica nesta janela e é enviado daqui. Mantenha a janela aberta.",
+  "2c05ecfa22bfcc81": [["host"], " não confirmou a decisão em 60 segundos."],
+  "411b20b3ebef8867": [["host"], " não confirmou a resposta em 60 segundos."]
 }

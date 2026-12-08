@@ -23449,5 +23449,7 @@
   "d6235c65f75e6536": "Le fil n'est pas encore chargé.",
   "de5dd95927ea9cdb": "Renvoyer",
   "17d816f9f12bebda": "Cet appareil n'a pas pu enregistrer ce qui attend d'être envoyé",
-  "309df65050a67025": "Il reste dans cette fenêtre et part d'ici. Garde la fenêtre ouverte."
+  "309df65050a67025": "Il reste dans cette fenêtre et part d'ici. Garde la fenêtre ouverte.",
+  "2c05ecfa22bfcc81": [["host"], " n’a pas confirmé la décision dans les 60 secondes."],
+  "411b20b3ebef8867": [["host"], " n’a pas confirmé la réponse dans les 60 secondes."]
 }
