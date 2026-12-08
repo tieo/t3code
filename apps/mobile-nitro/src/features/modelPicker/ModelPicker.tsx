@@ -383,6 +383,14 @@ function ModelRowView(props: MainRowMap["model"]) {
             </Text>
           </View>
         ) : null}
+        {props.option.isLimited ? (
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+            <Icon name="exclamationmark.circle" size={12} color={theme.warningForeground} />
+            <Text fontSize={11} fontWeight="medium" color={theme.warningForeground}>
+              {m(msg({ context: "badge on a model whose account has no usage left" })`Limited`)}
+            </Text>
+          </View>
+        ) : null}
         <View layout={{ flexGrow: 1 }} />
         {props.selected ? <Icon name="checkmark" size={17} color={theme.icon} /> : null}
         <Pressable

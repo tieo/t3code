@@ -132,6 +132,15 @@ export interface ComposerModelPickBasis {
   readonly thread: ModelSelection;
 }
 
+/**
+ * The basis for a pick restored from storage without one: it predates recorded bases, so
+ * nothing tells whether the thread moved since. Anchored to itself, it lapses unless the
+ * thread runs exactly that model.
+ */
+export function restoredComposerModelPickBasis(pick: ModelSelection): ComposerModelPickBasis {
+  return { pick, thread: pick };
+}
+
 export type ComposerModelPickReconciliation =
   | { readonly _tag: "keep" }
   | { readonly _tag: "release" }
@@ -147,9 +156,16 @@ export function reconcileComposerModelPick(
   pick: ModelSelection,
   basis: ComposerModelPickBasis | null | undefined,
   thread: ModelSelection,
+  /** Models this client itself sent to the thread; reaching one is no change from elsewhere. */
+  ownSelections: ReadonlyArray<ModelSelection> = [],
 ): ComposerModelPickReconciliation {
   if (draftModelPickMatchesThread(pick, thread)) return { _tag: "release" };
-  if (!basis || !draftModelPickMatchesThread(basis.pick, pick)) {
+  if (
+    !basis ||
+    !draftModelPickMatchesThread(basis.pick, pick) ||
+    (!draftModelPickMatchesThread(basis.thread, thread) &&
+      ownSelections.some((selection) => draftModelPickMatchesThread(selection, thread)))
+  ) {
     return { _tag: "record", basis: { pick, thread } };
   }
   return draftModelPickMatchesThread(basis.thread, thread) ? { _tag: "keep" } : { _tag: "release" };
