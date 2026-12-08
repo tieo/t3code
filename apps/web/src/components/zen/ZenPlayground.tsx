@@ -455,7 +455,7 @@ export function ZenPlayground() {
             <ZenEnded end="gone" />
           </div>
         </Case>
-        <Case title="Read actions: idle, marking read, nothing to keep">
+        <Case title="Read actions: idle, marking read, waiting to send, nothing to keep">
           <div className="flex flex-col gap-4">
             <ZenReadActions
               pending={null}
@@ -472,7 +472,18 @@ export function ZenPlayground() {
                 />
               }
             />
-            <ZenReadActions pending="done" onDone={noop} onKeep={noop} remind={null} />
+            <ZenReadActions
+              pending={{ action: "done", sending: true }}
+              onDone={noop}
+              onKeep={noop}
+              remind={null}
+            />
+            <ZenReadActions
+              pending={{ action: "keep", sending: false }}
+              onDone={noop}
+              onKeep={noop}
+              remind={null}
+            />
             <ZenReadActions pending={null} onDone={noop} onKeep={null} remind={null} />
           </div>
         </Case>
