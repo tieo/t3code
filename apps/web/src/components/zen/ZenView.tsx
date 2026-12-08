@@ -77,7 +77,7 @@ export function ZenView() {
     lastHeard.current = heard;
     dispatchZen({ type: "queue", items: queue.items, threads });
   });
-  const { items, current, index, keptShown } = view;
+  const { items, current, index, keptShown, ended, refused } = view;
   const next = items.length > 1 && current ? items[(index + 1) % items.length] : null;
   const mockState =
     mock.key === current?.key ? mock : { key: current?.key ?? null, full: false, index: 0 };
@@ -197,11 +197,13 @@ export function ZenView() {
     const label = itemLabel(queue, item);
     return {
       key: item.key,
-      tone: item.repliedWithoutAnswer
-        ? "behind"
-        : item.kind === "reply" || item.kind === "openItem"
-          ? "read"
-          : "ask",
+      tone: refused.includes(item.key)
+        ? "refused"
+        : item.repliedWithoutAnswer
+          ? "behind"
+          : item.kind === "reply" || item.kind === "openItem"
+            ? "read"
+            : "ask",
       label: label.project ? `${label.project.title} / ${label.title}` : label.title,
     };
   });
@@ -260,7 +262,7 @@ export function ZenView() {
             thread={thread}
             project={project}
             online={queue.connectedEnvironmentIds.has(current.thread.environmentId)}
-            ended={keptShown}
+            ended={ended}
             phone={phone}
             mockFull={mockState.full}
             mockIndex={mockState.index}
