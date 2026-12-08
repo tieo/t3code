@@ -76,9 +76,11 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 
 import "~/index.css";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
+import * as DateTime from "effect/DateTime";
 
 import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { HeldQueueOutbox } from "./HeldQueueOutbox";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 
 function setup() {
@@ -220,4 +222,245 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
+});
+
+const outboxBaseProps = {
+  environmentId: "environment:test" as never,
+  threadId: "thread:outbox" as never,
+  editingRunId: null,
+  editBlockedReason: null,
+  timestampFormat: "24-hour" as const,
+  onEditQueuedRun: () => undefined,
+  onCancelEdit: () => undefined,
+  onSwitchModel: () => undefined,
+  onOpenThread: () => undefined,
+  onImageExpand: () => undefined,
+} satisfies ComponentProps<typeof HeldQueueOutbox>;
+
+it("clears sending state on unmount after Send all so a second hold cycle is not stuck", async () => {
+  setup();
+  state.commandResult = { _tag: "Success", value: undefined };
+  const heldAt = DateTime.makeUnsafe("2026-12-08T02:07:04.000Z");
+  state.workflow = {
+    activeRun: null,
+    canSendNow: true,
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: {
+          id: RunId.make("run:held-1"),
+          userMessageId: "message:held-1",
+          status: "queued",
+          queueHeld: true,
+          queueHoldReason: "restart",
+          queueHeldAt: heldAt,
+          requestedAt: heldAt,
+        },
+        text: "First held message",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+
+  await using first = await renderUi(<HeldQueueOutbox {...outboxBaseProps} />);
+  const sendButton = page.getByRole("button", { name: "Send" });
+  await expect.element(sendButton).toBeEnabled();
+  await sendButton.click();
+  await expect.element(page.getByRole("button", { name: "Sending…" })).toBeDisabled();
+  // Simulate ChatView unmounting the tray as heldRuns drains to 0 before the 1500ms timer fires.
+  await first.unmount();
+
+  state.workflow = {
+    activeRun: null,
+    canSendNow: true,
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: {
+          id: RunId.make("run:held-2"),
+          userMessageId: "message:held-2",
+          status: "queued",
+          queueHeld: true,
+          queueHoldReason: "restart",
+          queueHeldAt: heldAt,
+          requestedAt: heldAt,
+        },
+        text: "Second held message",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+
+  await using _second = await renderUi(<HeldQueueOutbox {...outboxBaseProps} />);
+  await expect.element(page.getByText("Second held message", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Send" })).toBeEnabled();
+  expect(page.getByText("Pending", { exact: true }).query()).toBeNull();
+});
+
+it("routes usageLimit Send all through onResumeAll and keeps singular Send visible at 390px", async () => {
+  setup();
+  const heldAt = DateTime.makeUnsafe("2026-12-08T02:07:04.000Z");
+  const resumeCalls: Array<string> = [];
+  state.workflow = {
+    activeRun: null,
+    canSendNow: true,
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: {
+          id: RunId.make("run:limit-1"),
+          userMessageId: "message:limit-1",
+          status: "queued",
+          queueHeld: true,
+          queueHoldReason: "usageLimit",
+          queueHeldAt: heldAt,
+          requestedAt: heldAt,
+        },
+        text: "Retry after limit",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+
+  await using _screen = await renderUi(
+    <div style={{ width: 390 }}>
+      <HeldQueueOutbox
+        {...outboxBaseProps}
+        threadId={"thread:limit-single" as never}
+        resumableRunId={RunId.make("run:limited-root")}
+        onResumeAll={async () => {
+          resumeCalls.push("resumed");
+          return true;
+        }}
+      />
+    </div>,
+  );
+
+  await expect.element(page.getByRole("button", { name: "Switch model" })).toBeVisible();
+  const sendButton = page.getByRole("button", { name: "Send" });
+  await expect.element(sendButton).toBeVisible();
+  await expect.element(sendButton).toBeEnabled();
+  await sendButton.click();
+  expect(resumeCalls).toEqual(["resumed"]);
+  expect(state.commandCalls).toBe(0);
+});
+
+it("disables per-row Send and blocks steerNext on held runs while an active run is running", async () => {
+  setup();
+  const heldAt = DateTime.makeUnsafe("2026-12-08T02:07:04.000Z");
+  state.workflow = {
+    activeRun: { id: RunId.make("run:active") },
+    canSendNow: false,
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: {
+          id: RunId.make("run:held-a"),
+          userMessageId: "message:held-a",
+          status: "queued",
+          queueHeld: true,
+          queueHoldReason: "restart",
+          queueHeldAt: heldAt,
+          requestedAt: heldAt,
+        },
+        text: "Held first",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+      {
+        run: {
+          id: RunId.make("run:held-b"),
+          userMessageId: "message:held-b",
+          status: "queued",
+          queueHeld: true,
+          queueHoldReason: "restart",
+          queueHeldAt: heldAt,
+          requestedAt: heldAt,
+        },
+        text: "Held second",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using _screen = await renderUi(
+    <>
+      <QueuedRunsControl {...baseProps} ref={ref} />
+      <HeldQueueOutbox {...outboxBaseProps} threadId={"thread:held-active" as never} />
+    </>,
+  );
+
+  await expect.element(page.getByText("Held first", { exact: true })).toBeVisible();
+  const rowSendButtons = page.getByRole("button", { name: "Send", exact: true }).elements();
+  expect(rowSendButtons.length).toBe(2);
+  for (const button of rowSendButtons) {
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  }
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(state.commandCalls).toBe(0);
+});
+
+it("disables all outbox actions when canOperateThread is false", async () => {
+  setup();
+  const heldAt = DateTime.makeUnsafe("2026-12-08T02:07:04.000Z");
+  state.workflow = {
+    activeRun: null,
+    canSendNow: true,
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: {
+          id: RunId.make("run:readonly-1"),
+          userMessageId: "message:readonly-1",
+          status: "queued",
+          queueHeld: true,
+          queueHoldReason: "usageLimit",
+          queueHeldAt: heldAt,
+          requestedAt: heldAt,
+        },
+        text: "Read only item 1",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+      {
+        run: {
+          id: RunId.make("run:readonly-2"),
+          userMessageId: "message:readonly-2",
+          status: "queued",
+          queueHeld: true,
+          queueHoldReason: "usageLimit",
+          queueHeldAt: heldAt,
+          requestedAt: heldAt,
+        },
+        text: "Read only item 2",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+
+  await using _screen = await renderUi(
+    <HeldQueueOutbox
+      {...outboxBaseProps}
+      threadId={"thread:readonly" as never}
+      canOperateThread={false}
+    />,
+  );
+
+  await expect.element(page.getByRole("button", { name: "Switch model" })).toBeDisabled();
+  await expect.element(page.getByRole("button", { name: "Send all" })).toBeDisabled();
+  for (const button of page.getByRole("button", { name: "Send", exact: true }).elements()) {
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  }
+  for (const button of page.getByRole("button", { name: "Edit held message" }).elements()) {
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  }
+  for (const button of page.getByRole("button", { name: "Remove held message" }).elements()) {
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+  }
 });

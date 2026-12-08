@@ -552,6 +552,10 @@
       "types": "./src/state/threadWorkflows.ts",
       "default": "./src/state/threadWorkflows.ts"
     },
+    "./state/held-queue": {
+      "types": "./src/state/heldQueue.ts",
+      "default": "./src/state/heldQueue.ts"
+    },
     "./state/composer-dispatch": {
       "types": "./src/state/composerDispatch.ts",
       "default": "./src/state/composerDispatch.ts"
