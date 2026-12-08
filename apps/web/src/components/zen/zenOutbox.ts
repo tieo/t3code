@@ -139,6 +139,8 @@ export type ZenOutboxOp =
   /** Queues an entry, replacing one under its id that no window tried yet or that was refused. */
   | {
       readonly op: "queue";
+      readonly opId?: string;
+      readonly claimReceipt?: string;
       readonly entry: ZenOutboxEntry;
       /** Notes another window queued after the entry it replaces go with that entry. */
       readonly dropOthersNotes?: boolean;
@@ -152,7 +154,13 @@ export type ZenOutboxOp =
       readonly notes: boolean;
     }
   /** Takes back an entry no window tried yet, with the notes after it. */
-  | { readonly op: "take-back"; readonly id: string; readonly commandId: string }
+  | {
+      readonly op: "take-back";
+      readonly opId?: string;
+      readonly claimReceipt?: string;
+      readonly id: string;
+      readonly commandId: string;
+    }
   /** Claims an entry for one step of its send, unless another window holds it or it backs off. */
   | {
       readonly op: "claim";
@@ -173,6 +181,8 @@ export type ZenOutboxOp =
   /** Ends an entry: removed, or kept with how it ended for the windows that show it. */
   | {
       readonly op: "settle";
+      readonly opId?: string;
+      readonly claimReceipt?: string;
       readonly id: string;
       readonly commandId: string;
       readonly by: string;
@@ -180,6 +190,8 @@ export type ZenOutboxOp =
       readonly message: string | null;
       readonly notesSent: boolean;
       readonly drop: boolean;
+      /** Carried only when a closing page hands a refusal settle on, so the next page moves its text. */
+      readonly entry?: ZenOutboxEntry;
     };
 
 export interface ZenOutboxOpResult {
@@ -197,6 +209,14 @@ export interface ZenOutboxOpResult {
  * queueing never stores it again.
  */
 export type ZenOutboxGone = Readonly<Record<string, string>>;
+
+/**
+ * Results of one-shot store ops that committed, keyed by their op id, so a retry after a late
+ * commit (or the page that adopts a closing page's op) replays the exact result once.
+ */
+export type ZenOutboxReceipts = Readonly<
+  Record<string, { readonly at: string; readonly result: ZenOutboxOpResult }>
+>;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -296,16 +316,26 @@ export function applyZenOutboxOps(
   ops: ReadonlyArray<ZenOutboxOp>,
   now: number,
   startGone: ZenOutboxGone = {},
+  startReceipts: ZenOutboxReceipts = {},
 ): {
   readonly entries: ZenOutboxEntries;
   readonly results: ReadonlyArray<ZenOutboxOpResult>;
   readonly gone: ZenOutboxGone;
+  readonly receipts: ZenOutboxReceipts;
 } {
   const entries: Record<string, ZenOutboxEntry> = { ...start };
   const gone: Record<string, string> = Object.fromEntries(
     Object.entries(startGone).filter(([, at]) => Date.parse(at) + GONE_MS > now),
   );
+  const receipts: Record<string, { readonly at: string; readonly result: ZenOutboxOpResult }> =
+    Object.fromEntries(
+      Object.entries(startReceipts).filter(([, saved]) => Date.parse(saved.at) + GONE_MS > now),
+    );
   const results: ZenOutboxOpResult[] = [];
+  const record = (op: ZenOutboxOp, result: ZenOutboxOpResult) => {
+    results.push(result);
+    if ("opId" in op && op.opId !== undefined) receipts[op.opId] = { at: iso(now), result };
+  };
   const remove = (ids: ReadonlyArray<string>) => {
     const removed = ids.flatMap((id) => (entries[id] === undefined ? [] : [entries[id]!]));
     for (const id of ids) delete entries[id];
@@ -318,6 +348,23 @@ export function applyZenOutboxOps(
   };
   const notesOf = (id: string) => zenOutboxNotesAfter(entries, id).map((note) => note.id);
   for (const op of ops) {
+    if ("opId" in op && op.opId !== undefined) {
+      if (
+        "claimReceipt" in op &&
+        op.claimReceipt !== undefined &&
+        receipts[op.claimReceipt] !== undefined
+      ) {
+        const kept = receipts[op.claimReceipt]!;
+        delete receipts[op.claimReceipt];
+        receipts[op.opId] = { at: iso(now), result: kept.result };
+        results.push(kept.result);
+        continue;
+      }
+      if (receipts[op.opId] !== undefined) {
+        results.push(receipts[op.opId]!.result);
+        continue;
+      }
+    }
     const current = entries[op.op === "queue" ? op.entry.id : op.id];
     const same =
       current !== undefined &&
@@ -325,18 +372,18 @@ export function applyZenOutboxOps(
     switch (op.op) {
       case "queue": {
         if (same) {
-          results.push({ took: true, removed: [] });
+          record(op, { took: true, removed: [] });
           break;
         }
         if (gone[op.entry.commandId] !== undefined) {
-          results.push({ took: false, removed: [], gone: true });
+          record(op, { took: false, removed: [], gone: true });
           break;
         }
         if (op.afterCommand !== undefined && op.entry.kind === "message" && op.entry.after) {
           const after = entries[op.entry.after];
           if (after?.commandId !== op.afterCommand || after.settled?.outcome === "refused") {
             gone[op.entry.commandId] = iso(now);
-            results.push({ took: false, removed: [], orphaned: true });
+            record(op, { took: false, removed: [], orphaned: true });
             break;
           }
         }
@@ -350,7 +397,7 @@ export function applyZenOutboxOps(
           !(older && (canTakeBackZenOutbox(current) || current.settled?.outcome === "refused"))
         ) {
           gone[op.entry.commandId] = iso(now);
-          results.push({ took: false, removed: [] });
+          record(op, { took: false, removed: [] });
           break;
         }
         const others =
@@ -363,7 +410,7 @@ export function applyZenOutboxOps(
             : [];
         const removed = [...remove(current === undefined ? [] : [current.id]), ...remove(others)];
         entries[op.entry.id] = op.entry;
-        results.push({ took: true, removed });
+        record(op, { took: true, removed });
         break;
       }
       case "drop":
@@ -374,7 +421,8 @@ export function applyZenOutboxOps(
         );
         break;
       case "take-back":
-        results.push(
+        record(
+          op,
           same && canTakeBackZenOutbox(current) && current.settled === undefined
             ? { took: true, removed: remove([op.id, ...notesOf(op.id)]) }
             : { took: false, removed: [] },
@@ -417,13 +465,13 @@ export function applyZenOutboxOps(
       }
       case "settle": {
         if (!same || current.settled !== undefined) {
-          results.push({ took: false, removed: [] });
+          record(op, { took: false, removed: [] });
           break;
         }
         if (op.drop) {
           // Notes after an entry that was refused can never go: they leave with it.
           const notes = op.outcome === "refused" ? notesOf(op.id) : [];
-          results.push({ took: true, removed: remove([op.id, ...notes]) });
+          record(op, { took: true, removed: remove([op.id, ...notes]) });
           break;
         }
         // The mark stays for the window that queued it; notes waiting on a refused entry go now.
@@ -439,12 +487,12 @@ export function applyZenOutboxOps(
             ...(op.notesSent ? { notesSent: true as const } : {}),
           },
         } as ZenOutboxEntry;
-        results.push({ took: true, removed: gone });
+        record(op, { took: true, removed: gone });
         break;
       }
     }
   }
-  return { entries, results, gone };
+  return { entries, results, gone, receipts };
 }
 
 function entriesOf(value: unknown): Record<string, ZenOutboxEntry> {
