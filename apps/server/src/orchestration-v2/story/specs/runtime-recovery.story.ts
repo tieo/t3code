@@ -110,6 +110,10 @@ describe("Spec: Provider Runtime Recovery", () => {
 
       Story.reconcile("startup"),
       Story.runs(t1, ["cancelled", "queued:held"]),
+      Story.projection(t1, ({ runs }) => {
+        assert.equal(runs[1]?.queueHoldReason, "restart");
+        assert.isDefined(runs[1]?.queueHeldAt);
+      }),
 
       Story.when(Thread.resumeQueue(t1)),
       Story.turnStarts(t1, "queued-after-crash"),

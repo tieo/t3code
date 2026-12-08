@@ -67,6 +67,10 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.when(Thread.stop(t1)),
         Story.turnInterrupts(t1),
         Story.runs(t1, ["interrupted", "queued:held"]),
+        Story.projection(t1, ({ runs }) => {
+          assert.equal(runs[1]?.queueHoldReason, "stop");
+          assert.isDefined(runs[1]?.queueHeldAt);
+        }),
 
         // An agent message runs on the idle thread without releasing the user's held queue.
         Story.when(
@@ -83,6 +87,10 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.when(Thread.send(t1, "user-resume")),
         Story.turnStarts(t1, "user-resume"),
         Story.runs(t1, ["interrupted", "queued", "completed", "running"]),
+        Story.projection(t1, ({ runs }) => {
+          assert.isUndefined(runs[1]?.queueHoldReason);
+          assert.isUndefined(runs[1]?.queueHeldAt);
+        }),
 
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "held-item"),

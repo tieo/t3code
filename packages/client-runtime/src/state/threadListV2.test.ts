@@ -63,4 +63,67 @@ describe("buildThreadListV2Items", () => {
       settledOpen!.id,
     ]);
   });
+
+  it("elevates threads with held outbox messages into a top Outbox shelf and clears it when empty", () => {
+    const heldThread = {
+      ...settledOther!,
+      settledOverride: "settled" as const,
+      heldQueue: {
+        count: 2,
+        earliestHeldAt: "2026-06-01T10:00:00.000Z",
+        reason: "restart" as const,
+        firstPreview: "Continue the migration after restart",
+        usageLimitResetAt: null,
+      },
+    };
+    const withOutbox = buildThreadListV2Items({
+      threads: [heldThread, active!, { ...pinned!, pinnedAt: "2026-06-01T00:00:00.000Z" }],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      settledShelfExpanded: true,
+    });
+    expect(withOutbox).toMatchObject({
+      outboxCount: 1,
+      outboxShelfHeaderIndex: 0,
+      outboxTone: "warning",
+      settledCount: 0,
+    });
+    expect(withOutbox.items.map((item) => [item.thread.id, item.variant])).toEqual([
+      [heldThread.id, "outbox"],
+      [pinned!.id, "card"],
+      [active!.id, "card"],
+    ]);
+    const rows = buildThreadListV2ListItems({
+      ...withOutbox,
+      pendingTasks: [],
+      outboxShelfExpanded: true,
+    });
+    expect(rows.map((row) => (row.type === "v2-thread" ? row.item.thread.id : row.type))).toEqual([
+      "v2-outbox-shelf",
+      heldThread.id,
+      pinned!.id,
+      active!.id,
+    ]);
+
+    const cleared = buildThreadListV2Items({
+      threads: [{ ...heldThread, heldQueue: null }, active!],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      settledShelfExpanded: true,
+    });
+    expect(cleared.outboxCount).toBe(0);
+    expect(cleared.outboxShelfHeaderIndex).toBeNull();
+
+    const search = buildThreadListV2Items({
+      threads: [heldThread, active!],
+      environmentId: null,
+      searchQuery: heldThread.title.slice(0, 6),
+      now: NOW,
+      settledShelfExpanded: true,
+    });
+    const matchedHeld = search.items.find((item) => item.thread.id === heldThread.id);
+    expect(matchedHeld?.variant).toBe("outbox");
+  });
 });
