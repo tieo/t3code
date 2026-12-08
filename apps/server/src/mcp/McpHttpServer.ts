@@ -295,6 +295,19 @@ const withSenderThread = (
     : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
 };
 
+/** Records how long a linked environment waits for this answer; a malformed header is ignored. */
+const withAnswerWithin = (
+  invocation: McpInvocationContext.McpInvocationScope,
+  request: HttpServerRequest.HttpServerRequest,
+): McpInvocationContext.McpInvocationScope => {
+  const header = request.headers[McpInvocationContext.ANSWER_WITHIN_HEADER];
+  if (header === undefined || invocation.client?.linked !== true) return invocation;
+  const ms = Number(header.trim());
+  return Number.isSafeInteger(ms) && ms > 0
+    ? { ...invocation, client: { ...invocation.client, answerWithinMs: ms } }
+    : invocation;
+};
+
 /** Same bound as a client name at registration (`McpOAuth`). */
 const LINK_LABEL_MAX_LENGTH = 100;
 
@@ -416,7 +429,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       });
     }
     const asked = withModeLimit(
-      withLinkLabel(withSenderThread(invocation, request), request),
+      withAnswerWithin(withLinkLabel(withSenderThread(invocation, request), request), request),
       request,
     );
     if (asked === undefined) return invalidModeLimit;
