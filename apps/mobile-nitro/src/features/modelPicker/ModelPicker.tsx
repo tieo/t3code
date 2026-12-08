@@ -53,6 +53,7 @@ import {
 import { serverEnvironment } from "../../state/server.ts";
 import {
   type ComposerSettings,
+  composerModelPick,
   composerSettingsAtom,
   environmentProjects,
   environmentThreadShells,
@@ -135,7 +136,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
   );
   const projectId = shell?.projectId ?? draftProjectId;
   const selection: ModelSelection | null =
-    settings.modelSelection ??
+    composerModelPick(settings, shell?.modelSelection) ??
     shell?.modelSelection ??
     (draftProjectId ? defaultNewThreadModel(config, draftProject) : null);
   const options = buildModelOptions(config, selection, projectId);
@@ -353,6 +354,14 @@ function ModelRowView(props: MainRowMap["model"]) {
           >
             <Text fontSize={11} fontWeight="medium" color={theme.secondary}>
               {m(msg({ context: "badge on an older model" })`Legacy`)}
+            </Text>
+          </View>
+        ) : null}
+        {props.option.isLimited ? (
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+            <Icon name="exclamationmark.circle" size={12} color={theme.warningForeground} />
+            <Text fontSize={11} fontWeight="medium" color={theme.warningForeground}>
+              {m(msg({ context: "badge on a model whose account has no usage left" })`Limited`)}
             </Text>
           </View>
         ) : null}

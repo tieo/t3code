@@ -1,7 +1,7 @@
 import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
-import { CheckIcon, StarIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
 import { Button } from "../ui/button";
@@ -32,6 +32,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   showInstanceBadge: boolean;
   showNewBadge?: boolean;
   unavailable?: boolean;
+  /** The instance's usage readings show no room for this model; picking it stays possible. */
+  limited?: boolean;
   jumpLabel?: string | null;
   disabledReason?: string | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
@@ -100,6 +102,11 @@ export const ModelListRow = memo(function ModelListRow(props: {
         {props.unavailable ? (
           <Badge variant="outline" size="sm">
             <T context="badge on a model that cannot be selected">Unavailable</T>
+          </Badge>
+        ) : props.limited ? (
+          <Badge variant="warning" size="sm">
+            <CircleAlertIcon aria-hidden />
+            <T context="badge on a model whose account has no usage left">Limited</T>
           </Badge>
         ) : null}
       </div>

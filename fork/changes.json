@@ -196,8 +196,14 @@
     },
     {
       "id": "composer-follows-seat-move",
-      "summary": "The server applies a sent composer model pick only while the thread is still on the model the sender saw",
-      "terms": ["stale composer model pick", "modelPickBasis", "pick switches thread back"],
+      "summary": "The server applies a sent composer model pick only while the thread is still on the model the sender saw, so a usage-limit seat move, another client or an agent wins; the model picker marks a model whose instance's usage readings show no room, on web, desktop and both mobile clients",
+      "terms": [
+        "stale composer model pick",
+        "modelPickBasis",
+        "pick switches thread back",
+        "model picker usage limit",
+        "limited seat"
+      ],
       "upstream": ["https://github.com/pingdotgg/t3code/issues/51617"]
     },
     {
