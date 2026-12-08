@@ -48,6 +48,7 @@ import {
   createModelSelection,
   normalizeCustomModelSlug,
   normalizeModelSlug,
+  restoredComposerModelPickBasis,
 } from "@t3tools/shared/model";
 import {
   type ComposerModelPickEntry,
@@ -2780,6 +2781,7 @@ function toHydratedThreadDraft(
   const modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>> =
     persistedDraft.modelSelectionByProvider ?? {};
   const activeProvider = normalizeProviderInstanceId(persistedDraft.activeProvider) ?? null;
+  const restoredPick = activeProvider ? modelSelectionByProvider[activeProvider] : undefined;
   const files: ComposerFileAttachment[] =
     persistedDraft.files?.map((file) => ({
       type: "file" as const,
@@ -2820,7 +2822,11 @@ function toHydratedThreadDraft(
     modelSelectionByProvider,
     activeProvider,
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
-    ...(persistedDraft.modelPickBasis ? { modelPickBasis: persistedDraft.modelPickBasis } : {}),
+    ...(persistedDraft.modelPickBasis
+      ? { modelPickBasis: persistedDraft.modelPickBasis }
+      : restoredPick
+        ? { modelPickBasis: restoredComposerModelPickBasis(restoredPick) }
+        : {}),
     runtimeMode: persistedDraft.runtimeMode ?? null,
     interactionMode: persistedDraft.interactionMode ?? null,
   };

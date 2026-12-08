@@ -9,7 +9,7 @@ import {
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
-import { usageReadingsShowFull } from "@t3tools/shared/usageLimits";
+import { seatModelSlug, usageReadingsShowFull } from "@t3tools/shared/usageLimits";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
@@ -566,7 +566,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   // A seat move carries the composer's model, so the rail marks seats full for that model.
   const limitedInstanceIds = new Set(
     instanceEntries
-      .filter((entry) => usageReadingsShowFull(entry.snapshot, activeModelSlug))
+      .filter((entry) =>
+        usageReadingsShowFull(
+          entry.snapshot,
+          seatModelSlug(entry.snapshot, activeModelSlug) ?? activeModelSlug,
+        ),
+      )
       .map((entry) => entry.instanceId),
   );
   const matchesLockedProvider = (

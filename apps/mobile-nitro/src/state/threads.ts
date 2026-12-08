@@ -24,17 +24,20 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import {
-  type ComposerModelPickBasis,
-  modelSelectionsEqual,
-  reconcileComposerModelPick,
-} from "@t3tools/shared/model";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
+import {
+  composerSettingsAtom,
+  releaseComposerModelPick,
+  subscribeComposerSettingsModelPicks,
+  updateComposerSettings,
+} from "./composerSettings.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
@@ -85,50 +88,15 @@ export function projectAtomOrNone(
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
-/** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
-export type ComposerSettings = {
-  readonly modelSelection?: ModelSelection;
-  /** The thread's model when `modelSelection` was picked; the pick lapses once that changes. */
-  readonly modelPickBasis?: ComposerModelPickBasis;
-  readonly runtimeMode?: RuntimeMode;
-};
+export { composerSettingsAtom, type ComposerSettings } from "./composerSettings.ts";
 
-/**
- * The composer's model pick while it still applies: once the thread runs it, or something else
- * (a seat move, another client, an agent) changes the thread's model, the thread's model shows.
- */
-export function composerModelPick(
-  settings: ComposerSettings,
-  threadModel: ModelSelection | null | undefined,
-): ModelSelection | undefined {
-  const pick = settings.modelSelection;
-  if (!pick || !threadModel) return pick;
-  return reconcileComposerModelPick(pick, settings.modelPickBasis, threadModel)._tag === "release"
-    ? undefined
-    : pick;
-}
-
-const composerSettingsFamily = Atom.family((_key: string) =>
-  Atom.make<ComposerSettings>({}).pipe(Atom.keepAlive),
-);
-
-export const composerSettingsAtom = (ref: ThreadRef) =>
-  composerSettingsFamily(`${ref.environmentId}:${ref.threadId}`);
-
-function updateComposerSettings(
-  ref: ThreadRef,
-  patch: (current: ComposerSettings) => ComposerSettings,
-) {
-  const atom = composerSettingsAtom(ref);
-  appAtomRegistry.set(atom, patch(appAtomRegistry.get(atom)));
-}
-
-/** Drops the composer's pick once the server took this exact one; a newer pick stays. */
-function releaseComposerModelPick(ref: ThreadRef, pick: ModelSelection) {
-  updateComposerSettings(ref, (current) => {
-    if (current.modelSelection !== pick) return current;
-    const { modelSelection: _pick, modelPickBasis: _basis, ...rest } = current;
-    return rest;
+/** Keeps every composer pick following its thread; see subscribeComposerSettingsModelPicks. */
+export function installComposerModelPickReconciliation() {
+  return subscribeComposerSettingsModelPicks({
+    threadRefsAtom: environmentThreadShells.threadRefsAtom,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    shellStateAtom: environmentShell.stateAtom,
+    pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   });
 }
 
@@ -139,13 +107,14 @@ function releaseComposerModelPick(ref: ThreadRef, pick: ModelSelection) {
  */
 export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection) {
   const pick = { ...modelSelection };
-  const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  // The reconciliation records the thread's model under the pick from the live snapshot.
   updateComposerSettings(ref, ({ modelPickBasis: _basis, ...current }) => ({
     ...current,
     modelSelection: pick,
-    ...(thread ? { modelPickBasis: { pick, thread: thread.modelSelection } } : {}),
   }));
+  const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
   if (thread?.modelSelection.instanceId !== pick.instanceId) return;
+  rememberOwnThreadModelSelection(appAtomRegistry, ref, pick);
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, modelSelection: pick },
@@ -192,9 +161,11 @@ export function sendMessage(
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
-  const pick = composerModelPick(settings, thread.projection.thread.modelSelection);
+  const pick = settings.modelSelection;
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
+  // The thread reaching this model later, even from a queued turn, is this composer's doing.
+  if (modelSelection) rememberOwnThreadModelSelection(appAtomRegistry, input, modelSelection);
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst

@@ -834,6 +834,21 @@ export function usageReadingsShowFull(
   );
 }
 
+/**
+ * The model a seat move to `provider` would run for `model`: the same model or one it names as
+ * an alias, else the instance's default (the server's seat rule).
+ */
+export function seatModelSlug(
+  provider: Pick<ServerProvider, "models">,
+  model: string,
+): string | undefined {
+  const same = provider.models.find(
+    (candidate) => candidate.slug === model || candidate.aliases?.includes(model),
+  );
+  return (same ?? provider.models.find((candidate) => candidate.isDefault) ?? provider.models[0])
+    ?.slug;
+}
+
 export function remainingPercent(window: ServerProviderUsageWindow): number {
   return Math.round(100 - Math.max(0, Math.min(100, window.usedPercent)));
 }

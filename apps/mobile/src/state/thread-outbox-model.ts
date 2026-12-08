@@ -38,6 +38,7 @@ export {
 
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import { withImplicitFastModeSelection } from "../lib/providerOptions";
+import { reconcileComposerModelPick } from "@t3tools/shared/model";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -69,6 +70,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(DraftComposerAttachmentSchema),
   modelSelection: Schema.optional(ModelSelection),
+  modelPickBasis: Schema.optional(ModelSelection),
   dispatchMode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   compactBeforeSend: Schema.optional(Schema.Boolean),
   freshContext: Schema.optional(Schema.Boolean),
@@ -106,6 +108,8 @@ export interface QueuedThreadMessage {
   readonly context?: OrchestrationMessageContext;
   readonly attachments: ReadonlyArray<DraftComposerAttachment>;
   readonly modelSelection?: ModelSelectionType;
+  /** The thread's model the composer showed `modelSelection` over; a later move elsewhere wins. */
+  readonly modelPickBasis?: ModelSelectionType;
   readonly runtimeMode?: RuntimeModeType;
   readonly interactionMode?: ProviderInteractionModeType;
   /** Captured at enqueue because draining may occur long after the tap. */
@@ -143,10 +147,18 @@ export function resolveQueuedThreadSettings(
     }
   > = [],
 ): ThreadSettingsSnapshot {
-  const modelSelection = withImplicitFastModeSelection(
-    message.modelSelection ?? thread.modelSelection,
-    providers,
-  );
+  // Something else moving the thread after the message was written wins over its captured pick.
+  const pick =
+    message.modelSelection !== undefined &&
+    message.modelPickBasis !== undefined &&
+    reconcileComposerModelPick(
+      message.modelSelection,
+      { pick: message.modelSelection, thread: message.modelPickBasis },
+      thread.modelSelection,
+    )._tag === "release"
+      ? undefined
+      : message.modelSelection;
+  const modelSelection = withImplicitFastModeSelection(pick ?? thread.modelSelection, providers);
   const provider = providers.find(
     (candidate) => candidate.instanceId === modelSelection.instanceId,
   );

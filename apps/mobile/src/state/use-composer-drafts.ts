@@ -31,7 +31,7 @@ import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type { ComposerModelPickBasis } from "@t3tools/shared/model";
+import { type ComposerModelPickBasis, restoredComposerModelPickBasis } from "@t3tools/shared/model";
 import {
   type ComposerModelPickEntry,
   subscribeComposerModelPickReconciliation,
@@ -500,6 +500,7 @@ export interface ComposerDraftWorkspaceSelection {
 export type ComposerDraftSettingsUpdate = Pick<
   ComposerDraft,
   | "modelSelection"
+  | "modelPickBasis"
   | "runtimeMode"
   | "interactionMode"
   | "freshContext"
@@ -800,7 +801,13 @@ export function decodePersistedComposerState(value: unknown): {
         // Retain contentless drafts with import receipts to prevent re-importing native shares after restart.
         .filter(([, draft]) => !isEmptyDraft(draft) || (draft.importedShareIds?.length ?? 0) > 0)
         // Queued-edit sessions are memory-only; persisted drafts would outlive their run association and become unreachable.
-        .filter(([key]) => !isQueuedEditDraftKey(key)),
+        .filter(([key]) => !isQueuedEditDraftKey(key))
+        .map(([key, draft]) => [
+          key,
+          draft.modelSelection && !draft.modelPickBasis
+            ? { ...draft, modelPickBasis: restoredComposerModelPickBasis(draft.modelSelection) }
+            : draft,
+        ]),
     ),
     stickyModelSelection: parsed.stickyModelSelection ?? null,
     modelOptionMemory: parsed.modelOptionMemory ?? {},
@@ -1670,7 +1677,9 @@ export function updateComposerDraftSettings(
       ...normalizeDraft(current[draftKey]),
       ...settings,
       // A new pick is anchored to the thread's model when the reconciliation next sees it.
-      ...("modelSelection" in settings ? { modelPickBasis: undefined } : {}),
+      ...("modelSelection" in settings && !("modelPickBasis" in settings)
+        ? { modelPickBasis: undefined }
+        : {}),
     };
     return withComposerDraft(current, draftKey, draft);
   });

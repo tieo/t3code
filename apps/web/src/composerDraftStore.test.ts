@@ -55,6 +55,7 @@ function toSelections(
   return result;
 }
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import { createMemoryStorage } from "./lib/storage";
 
 import {
@@ -1007,6 +1008,11 @@ function modelReconciliationHarness(
   flush();
   return {
     flush,
+    /** What sending a turn or a selection with `selection` notes for this thread. */
+    sendOwn(selection: ModelSelection) {
+      rememberOwnThreadModelSelection(registry, { environmentId, threadId }, selection);
+      flush();
+    },
     showInFlightPick(pick: ModelSelection | null) {
       registry.set(inFlightPickAtom, pick);
       flush();
@@ -1243,6 +1249,68 @@ describe("composerDraftStore modelSelection", () => {
     expect(draft?.modelSelectionExplicit).toBeUndefined();
     expect(draft?.modelSelectionByProvider).toEqual({});
     expect(draft?.prompt).toBe("continue");
+  });
+
+  it("releases a pick restored without a basis once the thread runs another model", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const restored = modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5");
+    const storage = useComposerDraftStore.persist.getOptions().storage;
+    storage?.setItem(COMPOSER_DRAFT_STORAGE_KEY, {
+      version: 9,
+      state: {
+        draftsByThreadKey: {
+          [scopedThreadKey(threadRef)]: {
+            prompt: "continue",
+            attachments: [],
+            modelSelectionByProvider: { [CLAUDE_AGENT_INSTANCE]: restored },
+            activeProvider: CLAUDE_AGENT_INSTANCE,
+            modelSelectionExplicit: true,
+          },
+        },
+        draftThreadsByThreadKey: {},
+        logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+        stickyModelSelectionByProvider: {},
+        stickyActiveProvider: null,
+      },
+    } as never);
+    await vi.advanceTimersByTimeAsync(300);
+    await useComposerDraftStore.persist.rehydrate();
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({
+      [CLAUDE_AGENT_INSTANCE]: restored,
+    });
+
+    modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.modelSelectionByProvider).toEqual({});
+    expect(draft?.modelSelectionExplicit).toBeUndefined();
+    expect(draft?.prompt).toBe("continue");
+    await useComposerDraftStore.persist.clearStorage();
+  });
+
+  it("keeps a newer pick when the thread reaches a model this client sent", () => {
+    const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "next");
+    const sent = modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5");
+    store.setModelSelection(threadRef, sent, { explicit: true });
+    h.flush();
+    h.sendOwn(sent);
+    const secondSeat = ProviderInstanceId.make("seat-second");
+    const newer = { instanceId: secondSeat, model: "claude-sonnet-5-5" };
+    store.setModelSelection(threadRef, newer, { explicit: true });
+    h.flush();
+
+    h.update({ modelSelection: sent });
+    let draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.activeProvider).toBe(secondSeat);
+    expect(draft?.modelSelectionByProvider[secondSeat]).toEqual(newer);
+
+    h.update({ modelSelection: { instanceId: CODEX_INSTANCE, model: "gpt-5.5" } });
+    draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.modelSelectionByProvider).toEqual({});
   });
 
   it("keeps a pick made after the server changed the thread's model", () => {
