@@ -11,7 +11,7 @@ interface Mutation {
   readonly name: string;
   /** Run only the model's random tests whose name matches, and every recorded sequence; all when empty. */
   readonly rule: string;
-  readonly file: "zenMachine.ts" | "zenOutbox.ts";
+  readonly file: "zenMachine.ts" | "zenOutbox.ts" | "zenDraftStore.ts";
   readonly edits: ReadonlyArray<readonly [old: string, neu: string]>;
 }
 
@@ -157,8 +157,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        "        onlyHere(outbox, then.id) &&\n        outbox.writes.some(",
-        "        onlyHere(outbox, then.id) ||\n        outbox.writes.some(",
+        '    if (then.kind === "taken-back") return onlyHere(outbox, then.id);',
+        '    if (then.kind === "taken-back") return true;',
       ],
     ],
   },
@@ -174,8 +174,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenOutbox.ts",
     edits: [
       [
-        "          gone[op.entry.commandId] = iso(now);\n          results.push({ took: false, removed: [] });",
-        "          results.push({ took: false, removed: [] });",
+        "          gone[op.entry.commandId] = iso(now);\n          record(op, { took: false, removed: [] });",
+        "          record(op, { took: false, removed: [] });",
       ],
     ],
   },
@@ -355,8 +355,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        "  return state.outbox.writes.flatMap((write) =>",
-        "  return state.outbox.writes.slice(0, 0).flatMap((write) =>",
+        "  const unstored = state.outbox.writes.flatMap((write) =>",
+        "  const unstored = state.outbox.writes.slice(0, 0).flatMap((write) =>",
       ],
     ],
   },
@@ -382,6 +382,142 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
       ],
     ],
   },
+  {
+    name: "R33 a direct reply cut off returns its text and pins to be sent anew",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        '    case "reply":\n      if (outcome === "unknown" && sendFromOutbox(ctx, command)) {',
+        '    case "reply":\n      if (outcome === "unknown" && !sendFromOutbox(ctx, command) && false) {',
+      ],
+    ],
+  },
+  {
+    name: "R34 a closing page does not hand on an in-flight reply or notes",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "  const out = Object.values(state.commands).flatMap((command): ReadonlyArray<ZenOutboxOp> => {",
+        "  const out = Object.values(state.commands).slice(0, 0).flatMap((command): ReadonlyArray<ZenOutboxOp> => {",
+      ],
+    ],
+  },
+  {
+    name: "R35 a client 60 s timeout reads as a refusal instead of unknown",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        '  if (tag === "EnvironmentRpcUnavailableError") return "unknown";',
+        '  if (tag === "EnvironmentRpcUnavailableError") return "refused";',
+      ],
+    ],
+  },
+  {
+    name: "R36 a broken store that never loaded stops every outbox send",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      ["  if (!outbox.loaded && !outbox.storeFailed) return;", "  if (!outbox.loaded) return;"],
+    ],
+  },
+  {
+    name: "R37 a failed initial store read gives no toast",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        '      if (!outbox.storeFailed) ctx.effects.push({ type: "toast", toast: { kind: "store-failed" } });\n      ctx.effects.push({ type: "wake", at: retryAt });\n      return;',
+        '      ctx.effects.push({ type: "wake", at: retryAt });\n      return;',
+      ],
+    ],
+  },
+  {
+    name: "R38 a retry after a late store commit does not replay its receipt",
+    rule: "",
+    file: "zenOutbox.ts",
+    edits: [
+      ["      if (receipts[op.opId] !== undefined) {", "      if (receipts[op.opId] === null) {"],
+    ],
+  },
+  {
+    name: "R39 a timed-out queueing sends locally while another window may also send it",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      ["(!write.failed || write.hadUncertain === true) &&", "!write.failed &&"],
+      ["      write.failed &&\n      write.hadUncertain !== true &&", "      write.failed &&"],
+    ],
+  },
+  {
+    name: "R40 a duplicated live tab restores the source tab's drafts",
+    rule: "pins reach the agent",
+    file: "zenDraftStore.ts",
+    edits: [
+      ["  if (tabId !== null && otherTabAlive)", "  if (tabId !== null && otherTabAlive && false)"],
+    ],
+  },
+  {
+    name: "R41 a timed-out approval decline with inline pins loses its pins",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "        else if (command.pins !== null) {",
+        "        else if (command.pins === null && false) {",
+      ],
+    ],
+  },
+  {
+    name: "R42 an adopted settle on a stale or unloaded broken store drops its follow-up",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "  return outbox.writes.some(\n    (write) =>\n      write.failed &&",
+        "  if (outbox.loaded || outbox.storeFailed) return true;\n  return outbox.writes.some(\n    (write) =>\n      write.failed &&",
+      ],
+    ],
+  },
+  {
+    name: "R43 an offline pick behind an unstored landing hides the request's elsewhere outcome",
+    rule: "answered elsewhere",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "  if (s.outbox.entries[id]?.settled !== undefined) return false;",
+        "  if (s.outbox.entries[id]?.settled === null) return false;",
+      ],
+    ],
+  },
+  {
+    name: "R44 a direct reply moved to the outbox never advances when it lands",
+    rule: "Zen moves on",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "          ...(command.advance === null\n            ? {}",
+        "          ...(command.advance === null || true\n            ? {}",
+      ],
+    ],
+  },
+  {
+    name: "R45 a failed queueing jumps behind an in-flight take-back on retryStore",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "  if (outbox.writes.some((write) => !write.failed)) return;",
+        "  if (outbox.writes.some((write) => !write.failed && false)) return;",
+      ],
+      [
+        "    writes: [merged, ...outbox.writes.filter((write) => !write.failed)],",
+        "    writes: [...outbox.writes.filter((write) => !write.failed), merged],",
+      ],
+    ],
+  },
 ];
 
 const web = NodePath.join(import.meta.dirname, "..");
@@ -398,7 +534,13 @@ function check(mutation: Mutation, index: number): Promise<Result> {
   const dir = NodePath.join(web, `src/components/zen-mutant-${index}`);
   NodeFS.rmSync(dir, { recursive: true, force: true });
   NodeFS.mkdirSync(dir);
-  for (const name of ["zenMachine.ts", "zenOutbox.ts", "zen.logic.ts", "zen.model.test.ts"])
+  for (const name of [
+    "zenMachine.ts",
+    "zenOutbox.ts",
+    "zenDraftStore.ts",
+    "zen.logic.ts",
+    "zen.model.test.ts",
+  ])
     NodeFS.cpSync(NodePath.join(zen, name), NodePath.join(dir, name));
   const path = NodePath.join(dir, mutation.file);
   let source = NodeFS.readFileSync(path, "utf8");
