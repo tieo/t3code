@@ -13,7 +13,7 @@ import {
 import type { ZenItem as ZenQueueItem } from "@t3tools/client-runtime/state/zen-queue";
 import type { ProviderApprovalDecision, ScopedThreadRef } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
-import { ClockIcon, LoaderCircleIcon, XIcon } from "lucide-react";
+import { CircleAlertIcon, ClockIcon, LoaderCircleIcon, XIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import {
@@ -54,11 +54,11 @@ import {
 import {
   zenCardView,
   zenDockPending,
-  zenReadPending,
+  zenLeavePending,
   zenRequestState,
   type ZenMachine,
 } from "./zenMachine";
-import { canTakeBackZenOutbox, isZenOutboxSending } from "./zenOutbox";
+import { canTakeBackZenOutbox, isZenOutboxSending, type ZenOutboxEntry } from "./zenOutbox";
 import { useZenNow } from "./useZenQueue";
 import { dispatchZen, setZenFocusPin, setZenPart, useZenStore } from "./zenStore";
 
@@ -122,6 +122,7 @@ export function ZenItem(props: ZenItemProps) {
   const now = useZenNow();
   const snoozeAllowed = thread !== null && canSnooze(thread, { now });
   const snooze = useZenSnooze(threadRef, now);
+  const leaving = zenLeavePending(machine, item.key, Date.parse(now));
 
   const words = turn.messageItemIds.map((itemId) => (
     <ZenAgentMessage key={itemId} threadRef={threadRef} itemId={itemId} />
@@ -142,7 +143,10 @@ export function ZenItem(props: ZenItemProps) {
         onOpenThread={props.onOpenThread}
         actions={
           snoozeAllowed ? (
-            <ZenSnoozeMenu {...snooze.menu} trigger={<ZenSnoozeButton data-zen-snooze="" />} />
+            <ZenSnoozeMenu
+              {...snooze.menu}
+              trigger={<ZenSnoozeButton data-zen-snooze="" disabled={leaving !== null} />}
+            />
           ) : null
         }
       />
@@ -213,12 +217,18 @@ export function ZenItem(props: ZenItemProps) {
         ) : null,
       )}
       <ZenWaitingToSend machine={machine} itemKey={item.key} />
+      <ZenLeaveState machine={machine} itemKey={item.key} now={now} />
       <ZenPinnedNotes machine={machine} pinKey={dockKey} />
       {item.kind === "reply" || item.kind === "openItem" ? (
         <ZenReadActions
-          pending={zenReadPending(machine, item.key)}
+          pending={leaving}
           remind={
-            snoozeAllowed ? <ZenSnoozeMenu {...snooze.menu} trigger={<ZenRemindButton />} /> : null
+            snoozeAllowed ? (
+              <ZenSnoozeMenu
+                {...snooze.menu}
+                trigger={<ZenRemindButton disabled={leaving !== null} />}
+              />
+            ) : null
           }
           onDone={() => dispatchZen({ type: "done" })}
           onKeep={
@@ -330,6 +340,64 @@ function ZenRequestSkeleton() {
 }
 
 /**
+ * A Done, Keep or Remind of this item still to settle, or the one the server refused, so a send
+ * that cannot go yet or did not go is never quietly lost.
+ */
+function ZenLeaveState({
+  machine,
+  itemKey,
+  now,
+}: {
+  machine: ZenMachine;
+  itemKey: string;
+  now: string;
+}) {
+  const gt = useGT();
+  const pending = zenLeavePending(machine, itemKey, Date.parse(now));
+  const failed = machine.failed[itemKey];
+  if (pending !== null) {
+    const label = pending.sending
+      ? { done: gt`Marking it done`, keep: gt`Keeping it`, snooze: gt`Snoozing it` }[pending.action]
+      : {
+          done: gt`Waiting to mark it done`,
+          keep: gt`Waiting to keep it`,
+          snooze: gt`Waiting to snooze it`,
+        }[pending.action];
+    return (
+      <p
+        className="m-0 flex items-center gap-2 rounded-xl border border-warning/40 bg-warning/8 px-4 py-2.5 text-sm text-foreground"
+        role="status"
+      >
+        {pending.sending ? (
+          <LoaderCircleIcon className="size-4 shrink-0 animate-spin text-warning" />
+        ) : (
+          <ClockIcon className="size-4 shrink-0 text-warning" />
+        )}
+        {label}
+      </p>
+    );
+  }
+  if (failed === undefined) return null;
+  const title = { done: gt`Not marked done`, keep: gt`Not kept`, snooze: gt`Not snoozed` }[
+    failed.action
+  ];
+  return (
+    <p
+      className="m-0 flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/8 px-4 py-2.5 text-sm text-foreground"
+      role="alert"
+    >
+      <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-destructive" />
+      <span className="min-w-0">
+        {title}
+        {failed.message === null ? null : (
+          <span className="text-muted-foreground"> {failed.message}</span>
+        )}
+      </span>
+    </p>
+  );
+}
+
+/**
  * Text given offline for this item, waiting on this device. What this window queued can be taken
  * back until a window first tries to send it; from then on it may land, so it stays.
  */
@@ -337,7 +405,11 @@ function ZenWaitingToSend({ machine, itemKey }: { machine: ZenMachine; itemKey: 
   const gt = useGT();
   const now = useZenNow();
   const waiting = Object.values(machine.outbox.entries).filter(
-    (entry) => entry.itemKey === itemKey && entry.text !== undefined && entry.settled === undefined,
+    (entry): entry is Extract<ZenOutboxEntry, { kind: "answer" | "message" }> =>
+      entry.itemKey === itemKey &&
+      (entry.kind === "answer" || entry.kind === "message") &&
+      entry.text !== undefined &&
+      entry.settled === undefined,
   );
   if (waiting.length === 0) return null;
   return (
