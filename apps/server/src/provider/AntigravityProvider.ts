@@ -8,7 +8,6 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
-  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
@@ -50,6 +49,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
+import { type AntigravityUsageRead, withAntigravityModelIds } from "./antigravityUsageLimits.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -235,10 +235,8 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
-  /** Reads the account's limits; windows name the given models they meter. */
-  readonly probeUsage?: (
-    models: ReadonlyArray<ServerProviderModel>,
-  ) => Effect.Effect<ServerProviderUsageLimits>;
+  /** Reads the account's limits with the display names of the models each window meters. */
+  readonly probeUsage?: Effect.Effect<AntigravityUsageRead>;
   /** Whether the user lets `probeUsage` read the sign-in. Absent means not allowed. */
   readonly usageAccess?: Effect.Effect<boolean>;
   readonly clearUsage?: Effect.Effect<void>;
@@ -374,6 +372,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     ? Effect.succeed(true)
     : (options.usageAccess ?? Effect.succeed(false));
   let lastUsageReadAt: number | undefined;
+  // The last read's model names per window, so a later model list names its windows again.
+  let usageModelNames: AntigravityUsageRead | undefined;
   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
     const probeUsage = options.probeUsage;
     if (!probeUsage || (yield* PublishingUsage)) return;
@@ -389,8 +389,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     lastUsageReadAt = now;
     yield* FiberHandle.run(
       usageRead,
-      SubscriptionRef.get(metadata).pipe(
-        Effect.flatMap((state) => withUsageAccess(usageAccess, probeUsage(state.draft.models))),
+      withUsageAccess(
+        usageAccess,
+        probeUsage.pipe(
+          Effect.map((read) => {
+            usageModelNames = read;
+            return read.limits;
+          }),
+        ),
+      ).pipe(
         Effect.flatMap((probed) =>
           SubscriptionRef.update(metadata, (state) => ({
             ...state,
@@ -398,7 +405,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               ...state.draft,
               usageLimits: resolveUsageLimitsAfterProbe({
                 published: state.draft.usageLimits,
-                probed,
+                probed:
+                  usageModelNames?.limits === probed
+                    ? withAntigravityModelIds(usageModelNames, state.draft.models)
+                    : probed,
               }),
             },
           })),
@@ -419,6 +429,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
   const resetUsage = Effect.gen(function* () {
     lastUsageReadAt = undefined;
+    usageModelNames = undefined;
     yield* FiberHandle.clear(usageRead);
     if (options.clearUsage) yield* options.clearUsage;
   });
@@ -551,6 +562,30 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   yield* Deferred.succeed(republish, managed.refresh);
   yield* Deferred.succeed(applyUsageLimits, managed.applyUsageLimits);
 
+  // A changed model list renames the windows of the last read without reading again.
+  const renameUsageModels = Effect.gen(function* () {
+    const names = usageModelNames;
+    if (names === undefined) return;
+    const renamed = yield* SubscriptionRef.modify(metadata, (state) => {
+      const limits = state.draft.usageLimits;
+      if (limits === undefined || limits.unavailable || limits.needsUsageAccess)
+        return [null, state] as const;
+      const next = withAntigravityModelIds(
+        { limits, modelNames: names.modelNames },
+        state.draft.models,
+      );
+      return Equal.equals(next.windows, limits.windows)
+        ? ([null, state] as const)
+        : ([next, { ...state, draft: { ...state.draft, usageLimits: next } }] as const);
+    });
+    if (renamed === null) return;
+    yield* (yield* Deferred.await(applyUsageLimits))({
+      checkedAt: renamed.checkedAt,
+      windows: renamed.windows,
+      complete: true,
+    });
+  });
+
   const onSessionStarted = Effect.fn("AntigravityProvider.onSessionStarted")(function* (
     started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
     cwd?: string,
@@ -619,6 +654,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return [draft.supportedRuntimeModes, next] as const;
     });
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
+    yield* renameUsageModels;
     if (!before.draft.usageLimits || before.draft.usageLimits.unavailable) yield* refreshUsage();
   });
 
@@ -639,6 +675,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       }
       return Option.some({ ...state, draft: { ...state.draft, models } });
     });
+    yield* renameUsageModels;
   });
 
   const onAvailableCommands = Effect.fn("AntigravityProvider.onAvailableCommands")(function* (

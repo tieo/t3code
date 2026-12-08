@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 import type { ServerProviderModel } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
-import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
+import { makeAntigravityUsageProbe, withAntigravityModelIds } from "./antigravityUsageLimits.ts";
 
 // Recorded from `agy usage --json` 1.5.22; group descriptions as 1.5.26 writes them, bucket ones trimmed.
 const USAGE_OUTPUT = {
@@ -62,7 +62,6 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
-  readonly models?: ReadonlyArray<ServerProviderModel>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -87,7 +86,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
-  return yield* usage.probe(input.models ?? []);
+  return yield* usage.probe;
 });
 
 const model = (slug: string, name: string): ServerProviderModel => ({
@@ -103,10 +102,12 @@ describe("Antigravity usage limits", () => {
     it.effect("reads `agy usage --json` with the instance's sign-in", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const limits = yield* probeWith({
+        const { limits } = yield* probeWith({
           script: [
             `[ "$1 $2" = "usage --json" ] || exit 9`,
-            `[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = instance-token ] || exit 8`,
+            // Builtins only: PATH is /usr/bin:/bin, which holds no coreutils on NixOS.
+            `IFS= read -r token < "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"`,
+            `[ "$token" = instance-token ] || exit 8`,
             `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
           ].join("\n"),
         });
@@ -187,9 +188,19 @@ describe("Antigravity usage limits", () => {
     it.effect("names the models each window meters, from its group's model list", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const limits = yield* probeWith({
+        const read = yield* probeWith({
           script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
-          models: [
+        });
+        const named = (models: ReadonlyArray<ServerProviderModel>) =>
+          Object.fromEntries(
+            withAntigravityModelIds(read, models).windows.map((window) => [
+              window.id,
+              window.modelIds,
+            ]),
+          );
+        const gemini = ["gemini-4-neon-high", "gemini-4-neon-low", "orchestrator-neon"];
+        expect(
+          named([
             model("gemini-4-neon-high", "Gemini 4 Neon (High)"),
             model("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
             model("orchestrator-neon", "Orchestrator (Neon)"),
@@ -197,16 +208,17 @@ describe("Antigravity usage limits", () => {
             model("claude-sonnet-5-5", "Claude Sonnet 5.5"),
             // Neither listed nor a variant of a listed name.
             model("gemini-4", "Gemini 4"),
-          ],
-        });
-        const modelIds = Object.fromEntries(
-          limits.windows.map((window) => [window.id, window.modelIds]),
-        );
-        const gemini = ["gemini-4-neon-high", "gemini-4-neon-low", "orchestrator-neon"];
-        expect(modelIds).toEqual({
+          ]),
+        ).toEqual({
           "3p-5h": ["claude-opus-5-5", "claude-sonnet-5-5"],
           "gemini-5h": gemini,
           "gemini-weekly": gemini,
+        });
+        // Without a known model a window binds them all.
+        expect(named([])).toEqual({
+          "3p-5h": undefined,
+          "gemini-5h": undefined,
+          "gemini-weekly": undefined,
         });
       }).pipe(Effect.scoped),
     );
@@ -242,7 +254,10 @@ describe("Antigravity usage limits", () => {
     ])("reports $name as unavailable", ({ script, version, expected }) =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const limits = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
+        const { limits } = yield* probeWith({
+          script,
+          ...(version === undefined ? {} : { version }),
+        });
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
       }).pipe(Effect.scoped),
