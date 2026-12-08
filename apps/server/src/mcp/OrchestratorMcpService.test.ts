@@ -4423,6 +4423,26 @@ describe("OrchestratorMcpService thread list", () => {
     }).pipe(Effect.provide(service)),
   );
 
+  it.effect("asks each machine once within one wait when the list filters by snooze", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      yield* mcp.listThreads(client, { projectId: ProjectId.make("project:d") });
+      remoteWaits.length = 0;
+      hungAsks = true;
+      const listing = yield* mcp
+        .listThreads(client, { projectId: ProjectId.make("project:d"), snoozed: true })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("3 seconds");
+      const done = listing.pollUnsafe();
+      const asked = remoteWaits.length;
+      hungAsks = false;
+      assert.isDefined(done);
+      remoteWaits.length = 0;
+      yield* mcp.listThreads(client, { projectId: ProjectId.make("project:d") });
+      assert.isAtMost(asked, remoteWaits.length);
+    }).pipe(Effect.provide(service)),
+  );
+
   it.effect("counts a thread holding awaited background work as live in the status filter", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
