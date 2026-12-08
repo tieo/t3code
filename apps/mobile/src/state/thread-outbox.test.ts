@@ -210,6 +210,33 @@ describe("thread outbox", () => {
     ).toEqual(fastOn);
   });
 
+  it("delivers without the captured pick once the thread moved off the model it was picked over", () => {
+    const fullSeat = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+    };
+    const pickedOver = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "claude-opus-5-5",
+    };
+    const movedTo = {
+      instanceId: ProviderInstanceId.make("seat-second"),
+      model: "claude-opus-5-5",
+    };
+    const message = {
+      ...queuedMessage({ messageId: "held", createdAt: "2026-12-08T22:44:00.000Z" }),
+      modelSelection: fullSeat,
+      modelPickBasis: pickedOver,
+    };
+    const thread = (modelSelection: typeof fullSeat) =>
+      ({ modelSelection, runtimeMode: "full-access", interactionMode: "default" }) as const;
+
+    expect(resolveQueuedThreadSettings(message, thread(movedTo)).modelSelection).toEqual(movedTo);
+    expect(resolveQueuedThreadSettings(message, thread(pickedOver)).modelSelection).toEqual(
+      fullSeat,
+    );
+  });
+
   it("keeps atom state aligned with durable writes and removals", async () => {
     const registry = AtomRegistry.make();
     const stored = new Map<MessageId, QueuedThreadMessage>();
