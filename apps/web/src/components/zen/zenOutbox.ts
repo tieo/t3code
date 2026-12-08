@@ -1,4 +1,3 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { PendingUserInputAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   CommandId,
@@ -9,15 +8,8 @@ import {
   type RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
-import { create } from "zustand";
 
-import { readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
-import { m } from "~/i18n/messages";
-import { randomUUID } from "~/lib/utils";
-import { toastManager } from "../ui/toast";
-import { zenRequestMark } from "./zen.logic";
-import { setZenPins, stepZenAnswer, useZenStore, type ZenPin } from "./zenStore";
+import type { ZenPin } from "./zen.logic";
 
 interface ZenOutboxBase {
   readonly id: string;
@@ -32,6 +24,10 @@ interface ZenOutboxBase {
   /** When a window last started sending it, and which window, so others wait that send out. */
   readonly sendingAt?: string;
   readonly sendingBy?: string;
+  /** The window that queued it, which alone may take it back; absent on entries from before. */
+  readonly queuedBy?: string;
+  /** How another window's send of it ended, kept for the window that queued it to read. */
+  readonly settled?: { readonly outcome: "ok" | "refused"; readonly at: string };
 }
 
 /** An answer or a message given in Zen while its machine was offline, sent once it is back. */
@@ -52,10 +48,14 @@ export type ZenOutboxEntry =
       /** The entry it goes out after, as pinned notes go after their answer. */
       readonly after?: string;
       /** The pins it carries, by where they were kept, so taking it back puts them back. */
-      readonly pins?: { readonly key: string; readonly pins: ReadonlyArray<ZenPin> };
+      readonly pins?: {
+        readonly key: string;
+        readonly requestId?: string | null;
+        readonly pins: ReadonlyArray<ZenPin>;
+      };
     });
 
-type ZenOutboxEntries = Readonly<Record<string, ZenOutboxEntry>>;
+export type ZenOutboxEntries = Readonly<Record<string, ZenOutboxEntry>>;
 
 // Kept on the device, so an answer given offline survives a reload before the machine is back.
 // Every window reads and writes it whole, so each write starts from what is stored now.
@@ -64,8 +64,8 @@ const LEGACY_STORAGE_KEY = "t3code:zen-outbox:v1";
 // Longer than a send can take (the dispatch gives up after 60 s), so a send whose window closed
 // mid-way counts as waiting again and goes out with its same command id.
 const SENDING_STALE_MS = 2 * 60_000;
-// Names this window's sends, so it keeps trying its own while other windows wait them out.
-const WINDOW_ID: string = randomUUID();
+// Long enough for the window that queued an entry to read how another window's send ended.
+const SETTLED_STALE_MS = 10 * 60_000;
 
 /** When a send some window started counts as given up, or null when none is on its way. */
 function zenOutboxSendingStaleAt(entry: ZenOutboxEntry): number | null {
@@ -79,7 +79,7 @@ export function isZenOutboxSending(entry: ZenOutboxEntry, now: number): boolean 
 }
 
 /** Another window is sending it, so this one waits until that send is given up. */
-export function isZenOutboxSentElsewhere(entry: ZenOutboxEntry, now: number, windowId = WINDOW_ID) {
+export function isZenOutboxSentElsewhere(entry: ZenOutboxEntry, now: number, windowId: string) {
   return entry.sendingBy !== windowId && isZenOutboxSending(entry, now);
 }
 
@@ -90,7 +90,17 @@ export function canTakeBackZenOutbox(entry: ZenOutboxEntry): boolean {
 
 /** Waits on an entry it goes out after, which is still to be sent. */
 export function zenOutboxWaits(entries: ZenOutboxEntries, entry: ZenOutboxEntry): boolean {
-  return entry.kind === "message" && entry.after !== undefined && entry.after in entries;
+  if (entry.kind !== "message" || entry.after === undefined) return false;
+  const after = entries[entry.after];
+  return after !== undefined && after.settled?.outcome !== "ok";
+}
+
+/** Settled entries no window read back in time, as when the window that queued them closed. */
+export function staleZenOutboxSettled(entries: ZenOutboxEntries, now: number) {
+  return Object.values(entries).filter(
+    (entry) =>
+      entry.settled !== undefined && Date.parse(entry.settled.at) + SETTLED_STALE_MS <= now,
+  );
 }
 
 function entriesOf(value: unknown): Record<string, ZenOutboxEntry> {
@@ -184,7 +194,7 @@ export function attemptZenOutboxEntry(
   id: string,
   commandId: CommandId | string,
   now: string,
-  windowId = WINDOW_ID,
+  windowId: string,
 ) {
   const current = entries[id];
   if (current === undefined || current.commandId !== commandId) return entries;
@@ -204,7 +214,7 @@ export function zenOutboxBeginSend(
   entries: ZenOutboxEntries,
   entry: ZenOutboxEntry,
   now: string,
-  windowId = WINDOW_ID,
+  windowId: string,
 ): ZenOutboxEntries {
   const current = entries[entry.id];
   if (
@@ -221,7 +231,7 @@ export function isZenOutboxBegun(
   entries: ZenOutboxEntries,
   entry: ZenOutboxEntry,
   now: string,
-  windowId = WINDOW_ID,
+  windowId: string,
 ) {
   const current = entries[entry.id];
   return (
@@ -239,12 +249,13 @@ export function zenOutboxDue(
     readonly connected: (environmentId: string) => boolean;
     /** Sending or waiting to send again in this window already. */
     readonly busy: (id: string) => boolean;
-    readonly windowId?: string;
+    readonly windowId: string;
   },
 ): { send: ReadonlyArray<ZenOutboxEntry>; recheckAt: number | null } {
   const send: ZenOutboxEntry[] = [];
   let recheckAt: number | null = null;
   for (const entry of Object.values(entries)) {
+    if (entry.settled !== undefined) continue;
     if (!input.connected(entry.environmentId) || input.busy(entry.id)) continue;
     // Notes go once their answer has; the answer's going changes the outbox and runs this again.
     if (zenOutboxWaits(entries, entry)) continue;
@@ -259,7 +270,7 @@ export function zenOutboxDue(
   return { send, recheckAt };
 }
 
-type OutboxStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export type ZenOutboxStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 /** What this window changed and could not store yet: entries it put, and ones it removed. */
 export interface ZenOutboxPending {
@@ -329,7 +340,7 @@ function pendingOf(stored: ZenOutboxEntries, entries: ZenOutboxEntries): ZenOutb
  * when it settled (`forget`): it is never taken back, replaced or sent from memory alone.
  */
 export function writeZenOutbox(
-  store: OutboxStorage | null,
+  store: ZenOutboxStorage | null,
   apply: (entries: ZenOutboxEntries) => ZenOutboxEntries,
   pending: ZenOutboxPending,
   options: { readonly forget?: boolean } = {},
@@ -362,159 +373,21 @@ export function writeZenOutbox(
   }
 }
 
-function storage(): Storage | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-function load(): ZenOutboxEntries {
-  const store = storage();
+/** The outbox as stored on the device now. */
+export function readStoredZenOutbox(store: ZenOutboxStorage | null): ZenOutboxEntries {
   if (store === null) return {};
   try {
     return readZenOutbox(store.getItem(STORAGE_KEY), store.getItem(LEGACY_STORAGE_KEY));
   } catch {
+    // A device that refuses reads holds nothing this window can send.
     return {};
   }
 }
 
-interface ZenOutboxState {
-  readonly entries: ZenOutboxEntries;
-  /** The device refused to store the outbox; what waits lives only in this window. */
-  readonly storeFailed: boolean;
-}
-
-export const useZenOutbox = create<ZenOutboxState>(() => ({ entries: load(), storeFailed: false }));
-
-let pending: ZenOutboxPending = NO_ZEN_OUTBOX_PENDING;
-
-function change(
-  apply: (entries: ZenOutboxEntries) => ZenOutboxEntries,
-  options?: { readonly forget?: boolean },
-) {
-  const before = useZenOutbox.getState();
-  const store = storage();
-  const write = writeZenOutbox(
-    store,
-    apply,
-    store === null ? { put: before.entries, removed: {} } : pending,
-    options,
-  );
-  pending = write.pending;
-  reportLost(write.lost);
-  if (write.failed && !before.storeFailed) {
-    console.error("Zen could not store its outbox on this device; it is kept in this window.");
-    toastManager.add({
-      type: "warning",
-      title: m(msg("This device could not store what waits to be sent")),
-      description: m(msg("It stays in this window and goes out from here. Keep the window open.")),
-    });
-  }
-  useZenOutbox.setState({ entries: write.entries, storeFailed: write.failed });
-}
-
-if (typeof window !== "undefined") {
-  window.addEventListener("storage", (event) => {
-    if (event.key !== STORAGE_KEY && event.key !== null) return;
-    const joined = joinZenOutbox(load(), pending);
-    pending = joined.pending;
-    reportLost(joined.lost);
-    useZenOutbox.setState({ entries: joined.entries });
-  });
-}
-
-/** Moves text given offline that can no longer go out to its thread's message box; true if any. */
-export function keepZenOutboxText(entries: ReadonlyArray<ZenOutboxEntry>): boolean {
-  let kept = false;
-  for (const entry of entries) {
-    if (entry.text === undefined) continue;
-    const threadRef = scopeThreadRef(entry.environmentId, entry.threadId);
-    const before = readComposerDraftPrompt(threadRef)?.trim() ?? "";
-    useComposerDraftStore
-      .getState()
-      .setPrompt(threadRef, before.length > 0 ? `${before}\n\n${entry.text}` : entry.text);
-    kept = true;
-  }
-  return kept;
-}
-
-/** Another window's answer took the place of what this window gave offline: say so, keep the text. */
-function reportLost(lost: ReadonlyArray<ZenOutboxEntry>) {
-  if (lost.length === 0) return;
-  for (const entry of lost)
-    if (entry.kind === "answer")
-      stepZenAnswer(zenRequestMark(entry.environmentId, entry.requestId), "unqueue");
-  keepZenOutboxText(lost);
-  toastManager.add({
-    type: "error",
-    title: m(msg("An answer given offline could not be sent")),
-    description: m(msg("Another window sent its own answer first.")),
-  });
-}
+/** A storage event that may change the outbox. */
+export const isZenOutboxStorageKey = (key: string | null) => key === null || key === STORAGE_KEY;
 
 /** One queued answer per request: answering again offline replaces it. */
-export function zenOutboxAnswerId(environmentId: EnvironmentId, requestId: RuntimeRequestId) {
+export function zenOutboxAnswerId(environmentId: string, requestId: string) {
   return `answer:${environmentId}:${requestId}`;
-}
-
-function reportUnchanged() {
-  toastManager.add({
-    type: "error",
-    title: m(msg("Could not change what waits to be sent")),
-    description: m(msg("This device cannot store changes right now. Try again in a moment.")),
-  });
-}
-
-/**
- * Queues an entry. False when it did not take: one under its id was already tried, which stays
- * since it may land, or the device could not store the replacement.
- */
-export function queueZenOutbox(entry: ZenOutboxEntry): boolean {
-  const replacing = useZenOutbox.getState().entries[entry.id] !== undefined;
-  change((entries) => queueZenOutboxEntry(entries, entry));
-  const queued = useZenOutbox.getState().entries[entry.id]?.commandId === entry.commandId;
-  if (!queued && replacing && useZenOutbox.getState().storeFailed) reportUnchanged();
-  return queued;
-}
-
-/**
- * Takes back an entry no window has tried to send yet, with the notes waiting after it; their
- * pins go back to where they were kept. `commandId` names the copy meant.
- */
-export function takeBackZenOutbox(id: string, commandId: CommandId | null) {
-  const before = useZenOutbox.getState().entries;
-  const taken = [before[id], ...zenOutboxNotesAfter(before, id)];
-  change((entries) => takeBackZenOutboxEntry(entries, id, commandId));
-  const after = useZenOutbox.getState().entries;
-  if (after[id] !== undefined && after[id].commandId === before[id]?.commandId) {
-    if (useZenOutbox.getState().storeFailed) reportUnchanged();
-    return;
-  }
-  for (const entry of taken) {
-    if (entry?.kind === "answer")
-      stepZenAnswer(zenRequestMark(entry.environmentId, entry.requestId), "unqueue");
-    if (entry?.kind !== "message" || entry.pins === undefined) continue;
-    const kept = useZenStore.getState().pins[entry.pins.key] ?? [];
-    setZenPins(entry.pins.key, [...entry.pins.pins, ...kept]);
-  }
-}
-
-/** Forgets an entry that was delivered, or one its machine refused with the notes after it. */
-export function forgetZenOutbox(id: string, commandId: CommandId, withNotes = false) {
-  change(
-    (entries) =>
-      withNotes
-        ? dropZenOutboxEntryWithNotes(entries, id, commandId)
-        : dropZenOutboxEntry(entries, id, commandId),
-    { forget: true },
-  );
-}
-
-/** Starts this window's send of an entry; false when it is not this window's to send now. */
-export function beginZenOutboxSend(entry: ZenOutboxEntry): boolean {
-  const now = new Date().toISOString();
-  change((entries) => zenOutboxBeginSend(entries, entry, now));
-  return isZenOutboxBegun(useZenOutbox.getState().entries, entry, now);
 }
