@@ -88,7 +88,6 @@ import {
 import { useZenNow } from "./useZenQueue";
 import {
   clearZenDraft,
-  endZenAnswer,
   setZenDock,
   setZenDraft,
   setZenDockTarget,
@@ -97,7 +96,7 @@ import {
   setZenPart,
   setZenPins,
   setZenUndo,
-  startZenAnswer,
+  stepZenAnswer,
   useZenStore,
   type ZenPin,
 } from "./zenStore";
@@ -129,7 +128,7 @@ function reportFailure(
 
 /** How an answer that did not land ends: one that may have landed still counts as given here. */
 const answerEnd = (result: AtomCommandResult<unknown, unknown>) =>
-  isAtomCommandOutcomeUnknown(result) ? "unknown" : "failed";
+  isAtomCommandOutcomeUnknown(result) ? "unsure" : "failed";
 
 /** One message of the agent's, its text read from the thread. */
 function ZenAgentMessage({ threadRef, itemId }: { threadRef: ScopedThreadRef; itemId: string }) {
@@ -175,7 +174,7 @@ export function ZenItem(props: ZenItemProps) {
   const nextSections = resolveZenSections({
     pending,
     previous: sections,
-    hidden: (requestId) => answerOf(requestId) === "sending",
+    hidden: (requestId) => answerOf(requestId)?.sending === true,
     answeredHere: (requestId) => answerOf(requestId) !== undefined,
     outcome: (requestId) => outcomes.get(requestId),
   });
@@ -414,12 +413,13 @@ function answerRequest(threadRef: ScopedThreadRef, requestId: string, onAnswered
   const mark = zenRequestMark(threadRef.environmentId, requestId);
   return {
     start: (othersWaiting: boolean) => {
-      startZenAnswer(mark, "sending");
+      stepZenAnswer(mark, "send");
       if (!othersWaiting) onAnswered();
     },
-    cancel: (result: AtomCommandResult<unknown, unknown>) => endZenAnswer(mark, answerEnd(result)),
+    sent: () => stepZenAnswer(mark, "sent"),
+    cancel: (result: AtomCommandResult<unknown, unknown>) => stepZenAnswer(mark, answerEnd(result)),
     /** Given offline: it waits on this device, and its request still shows. */
-    queued: () => startZenAnswer(mark, "waiting"),
+    queued: () => stepZenAnswer(mark, "queue"),
   };
 }
 
@@ -757,6 +757,7 @@ function ZenQuestionItem({
       setSending(false);
       return;
     }
+    answer.sent();
     clearZenDraft(userInput.requestId);
     setZenUndo("answered", null);
     // Notes go after the answer, as offline, so the agent reads them with it.
@@ -859,6 +860,7 @@ function ZenApprovalItem({
           setResponding(null);
           return;
         }
+        answer.sent();
         setZenUndo("answered", null);
         void sendPinnedNotes();
       }}
@@ -1084,7 +1086,7 @@ function ZenItemDock({
     if (!online) {
       const answerId = queueDockText(value, sendMode, null);
       if (answerId === false) return;
-      if (answerId !== null && mark !== null) startZenAnswer(mark, "waiting");
+      if (answerId !== null && mark !== null) stepZenAnswer(mark, "queue");
       if (notes !== null && inline === null)
         queueDockText(notes, "reply", answerId, useZenStore.getState().pins[dockKey]);
       if (notes !== null) setZenPins(dockKey, []);
@@ -1096,7 +1098,7 @@ function ZenItemDock({
       return;
     }
     setPending(true);
-    if (mark !== null) startZenAnswer(mark, "sending");
+    if (mark !== null) stepZenAnswer(mark, "send");
     else if (!staysOpen) setZenLeaving(item.key, true);
     let failed = false;
     let unknown = false;
@@ -1107,7 +1109,7 @@ function ZenItemDock({
       });
       if (answers === null) {
         setPending(false);
-        if (mark !== null) endZenAnswer(mark, "failed");
+        if (mark !== null) stepZenAnswer(mark, "failed");
         return;
       }
       const result = await respondToInput({
@@ -1115,7 +1117,7 @@ function ZenItemDock({
         input: { threadId: threadRef.threadId, requestId: userInput.requestId, answers },
       });
       failed = reportFailure(m(msg("Failed to submit user input.")), result, threadRef);
-      unknown = failed && answerEnd(result) === "unknown";
+      unknown = failed && answerEnd(result) === "unsure";
     } else if (sendMode === "feedback" && approval) {
       const sent = await sendApprovalFeedback(approval, value, (requestId, decision, feedback) =>
         respondToApproval({
@@ -1155,10 +1157,11 @@ function ZenItemDock({
     }
     setPending(false);
     if (failed) {
-      if (mark !== null) endZenAnswer(mark, unknown ? "unknown" : "failed");
+      if (mark !== null) stepZenAnswer(mark, unknown ? "unsure" : "failed");
       else setZenLeaving(item.key, false);
       return;
     }
+    if (mark !== null) stepZenAnswer(mark, "sent");
     if (inline !== null) setZenPins(dockKey, []);
     else if (sendMode === "answer") void sendPinnedNotes();
     setZenDock(dockKey, "");
