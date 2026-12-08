@@ -96,6 +96,14 @@ describe("GitHub remotes", () => {
     expect(recognize("https://github.example.com:8443/owner/repo.git")?.baseUrl).toBe(
       "https://github.example.com:8443",
     );
+    expect(recognize("https://corp-github.example.com/acme/tools.git")).toEqual({
+      kind: "github",
+      name: "GitHub Self-Hosted",
+      baseUrl: "https://corp-github.example.com",
+    });
+    expect(recognize("git@github-prod.acme.internal:team/repo.git")?.kind).toBe("github");
+    expect(recognize("https://not-github.com/owner/repo.git")).toBeNull();
+    expect(recognize("https://mygithub.acme.com/owner/repo.git")).toBeNull();
   });
 });
 

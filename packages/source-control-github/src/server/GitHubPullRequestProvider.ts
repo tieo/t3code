@@ -5,6 +5,7 @@ import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import type {
   PullRequestActor,
@@ -25,6 +26,7 @@ import {
   type PullRequestProviderApi,
   type ProviderRepositoryRef,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
+import * as GitHubCredentials from "./GitHubCredentials.ts";
 import type { GitHubCredentialSource } from "./GitHubCredentials.ts";
 import type {
   GitHubRepositoryAccess,
@@ -278,6 +280,7 @@ const rendersEmpty = (body: string): boolean =>
 
 export const make = Effect.gen(function* () {
   const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+  const credentials = yield* Effect.serviceOption(GitHubCredentials.GitHubCredentials);
 
   // GitHub does not index every repository for search: a renamed one answers for its old name
   // with silence rather than with an error. Where search has any pull request for a repository it
@@ -413,6 +416,15 @@ export const make = Effect.gen(function* () {
     capabilities: CAPABILITIES,
     unavailableRequirement: UNAVAILABLE_REQUIREMENT,
     readsPublicHostWithoutCheckout: true,
+    ...(Option.isSome(credentials)
+      ? {
+          hasConfiguredHost: (host: string) =>
+            credentials.value.get(host).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            ),
+        }
+      : {}),
     batchesReads: true,
     mergeMessageRewrite: removeAgentCredits,
     getRoutingIdentity: (input) =>
