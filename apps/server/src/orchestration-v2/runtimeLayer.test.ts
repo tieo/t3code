@@ -5908,5 +5908,104 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
         assert.equal(after.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
       }),
     );
+
+    it.effect(
+      "replaces a usageLimit hold with failure when a disabled instance blocks auto-resume",
+      () =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const events = yield* EventSink.EventSinkV2;
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const threadId = ThreadId.make("usage-limit-rehold-disabled-instance-thread");
+
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:create`),
+            threadId,
+            projectId: queueResumeDisabledInstanceProjectId,
+            title: "Usage limit re-hold to failure",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:message:active`),
+            threadId,
+            messageId: MessageId.make(`${threadId}:message:active`),
+            text: "Active",
+            attachments: [],
+            dispatchMode: { type: "defer_start" },
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:message:queued`),
+            threadId,
+            messageId: MessageId.make(`${threadId}:message:queued`),
+            text: "Queued on disabled alternate",
+            attachments: [],
+            modelSelection: { instanceId: alternateInstanceId, model: "gpt-5.5" },
+            dispatchMode: { type: "queue_after_active" },
+          });
+
+          const before = yield* orchestrator.getThreadProjection(threadId);
+          const activeRun = before.runs.find((run) => run.status !== "queued")!;
+          const queuedRun = before.runs.find((run) => run.status === "queued")!;
+          const earlier = DateTime.subtract(yield* DateTime.now, { minutes: 10 });
+          const now = yield* DateTime.now;
+          yield* events.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:active-completed`),
+                type: "run.updated",
+                threadId,
+                runId: activeRun.id,
+                occurredAt: now,
+                payload: { ...activeRun, status: "completed", completedAt: now },
+              },
+              {
+                id: EventId.make(`${threadId}:queued-usage-limit-held`),
+                type: "run.updated",
+                threadId,
+                runId: queuedRun.id,
+                occurredAt: earlier,
+                payload: {
+                  ...queuedRun,
+                  queueHeld: true,
+                  queueHoldReason: "usageLimit",
+                  queueHeldAt: earlier,
+                },
+              },
+            ],
+          });
+
+          assert.isTrue(yield* projectionStore.canStartQueuedRun(threadId));
+          yield* orchestrator.resumeQueuedRuns;
+
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          const reheld = after.runs.find((run) => run.id === queuedRun.id);
+          assert.equal(reheld?.status, "queued");
+          assert.isTrue(reheld?.queueHeld);
+          assert.equal(
+            reheld?.queueHoldReason,
+            "failure",
+            "re-holding a usageLimit run on failure must replace the stale usageLimit reason",
+          );
+          assert.deepEqual(reheld?.queueHeldAt, earlier);
+          assert.isFalse(
+            yield* projectionStore.canStartQueuedRun(threadId),
+            "re-held failure run must no longer be re-selected by canStartQueuedRun",
+          );
+          assert.equal(yield* orchestrator.resumeQueuedRuns, 0);
+        }),
+    );
   },
 );
