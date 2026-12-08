@@ -102,6 +102,19 @@ function shortestWindowFirst(a: ServerProviderUsageWindow, b: ServerProviderUsag
 }
 
 /**
+ * Whether `window` may meter `model`. Empty modelIds name no model the provider can tell
+ * apart, such as an aggregate of per-model spend, so they may meter any of them.
+ */
+function windowMeters(window: ServerProviderUsageWindow, model: string): boolean {
+  return (
+    (window.modelIds === undefined ||
+      window.modelIds.length === 0 ||
+      window.modelIds.includes(model)) &&
+    (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? ""))
+  );
+}
+
+/**
  * Percent left in the shortest window that applies to `model`, or null when the readings
  * show no room or cannot tell: missing, unavailable, without windows, or any window full.
  */
@@ -114,9 +127,7 @@ function seatRoom(provider: ServerProvider, model: string): number | null {
     limits.zeroSpendCap === true
   )
     return null;
-  const windows = limits.windows.filter(
-    (window) => window.modelIds === undefined || window.modelIds.includes(model),
-  );
+  const windows = limits.windows.filter((window) => windowMeters(window, model));
   if (windows.length === 0 || windows.some((window) => window.usedPercent >= 100)) return null;
   const shortest = windows.toSorted(shortestWindowFirst)[0]!;
   return 100 - shortest.usedPercent;
@@ -167,7 +178,8 @@ export interface LimitedThreadRule {
 
 /**
  * Percent left for `model` on `provider`, or null. A window that also meters a model the thread
- * is limited on there counts as full: its reading may predate the limit.
+ * is limited on there counts as full: its reading may predate the limit. A limited model no
+ * window names may be metered by any of them.
  */
 function roomBesideLimits(
   provider: ServerProvider,
@@ -183,16 +195,12 @@ function roomBesideLimits(
       : [],
   );
   if (provider.instanceId === context.failedInstanceId) limitedModels.push(context.failedModel);
-  const shared = (provider.usageLimits?.windows ?? []).some(
-    (window) =>
-      (window.modelIds === undefined || window.modelIds.includes(model)) &&
-      limitedModels.some(
-        (limitedModel) =>
-          limitedModel === undefined ||
-          window.modelIds === undefined ||
-          window.modelIds.includes(limitedModel),
-      ),
-  );
+  const windows = provider.usageLimits?.windows ?? [];
+  const shared = limitedModels.some((limitedModel) => {
+    if (limitedModel === undefined) return true;
+    const metering = windows.filter((window) => windowMeters(window, limitedModel));
+    return metering.length === 0 || metering.some((window) => windowMeters(window, model));
+  });
   return shared ? null : room;
 }
 
@@ -215,8 +223,8 @@ function fallbackOnSeat(
 }
 
 /**
- * The fallback model on its own seat while that seat reports room for it, else on the seat of
- * the same driver and of the thread's group with the most room.
+ * The fallback model on its own seat while that seat is in the thread's group and reports room
+ * for it, else on the seat of the same driver and of the thread's group with the most room.
  */
 function fallbackTarget(
   fallback: ModelSelection,
@@ -227,9 +235,12 @@ function fallbackTarget(
 ): ModelSelection | null {
   const own = providers.find((entry) => entry.instanceId === fallback.instanceId);
   if (own === undefined) return null;
-  const onOwn = fallbackOnSeat(own, fallback, context, nowMs);
-  if (onOwn !== null) return onOwn.selection;
   const group = seatGroups.get(context.failedInstanceId);
+  // Accounts of different groups (personal, work) never take each other's threads.
+  if (seatGroups.get(own.instanceId) === group) {
+    const onOwn = fallbackOnSeat(own, fallback, context, nowMs);
+    if (onOwn !== null) return onOwn.selection;
+  }
   if (group === undefined) return null;
   const pick = providers
     .flatMap((provider) => {
