@@ -3,11 +3,12 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type { ServerProviderModel } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
 
-// Recorded from `agy usage --json` 1.5.22 (descriptions trimmed).
+// Recorded from `agy usage --json` 1.5.22; group descriptions as 1.5.26 writes them, bucket ones trimmed.
 const USAGE_OUTPUT = {
   conversation_id: "",
   status: "SUCCESS",
@@ -18,6 +19,8 @@ const USAGE_OUTPUT = {
       groups: [
         {
           name: "Gemini Models",
+          description:
+            "Models within this group: Gemini 4 Neon, Gemini 4 Carbon, Orchestrator (Neon)",
           buckets: [
             {
               id: "gemini-weekly",
@@ -37,6 +40,7 @@ const USAGE_OUTPUT = {
         },
         {
           name: "Claude and GPT models",
+          description: "Models within this group: Claude Opus 5.5, Claude Sonnet 5.5",
           buckets: [
             {
               id: "3p-5h",
@@ -58,6 +62,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly models?: ReadonlyArray<ServerProviderModel>;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -82,7 +87,14 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
       version: input.version === undefined ? "1.5.22" : input.version,
     }),
   });
-  return yield* usage.probe;
+  return yield* usage.probe(input.models ?? []);
+});
+
+const model = (slug: string, name: string): ServerProviderModel => ({
+  slug,
+  name,
+  isCustom: false,
+  capabilities: null,
 });
 
 // The fake agy is a POSIX shell script.
@@ -124,6 +136,33 @@ describe("Antigravity usage limits", () => {
             windowDurationMins: 10080,
           },
         ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("names the models each window meters, from its group's model list", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const limits = yield* probeWith({
+          script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          models: [
+            model("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+            model("gemini-4-neon-low", "Gemini 4 Neon (Low)"),
+            model("orchestrator-neon", "Orchestrator (Neon)"),
+            model("claude-opus-5-5", "Claude Opus 5.5 (Thinking)"),
+            model("claude-sonnet-5-5", "Claude Sonnet 5.5"),
+            // Neither listed nor a variant of a listed name.
+            model("gemini-4", "Gemini 4"),
+          ],
+        });
+        const modelIds = Object.fromEntries(
+          limits.windows.map((window) => [window.id, window.modelIds]),
+        );
+        const gemini = ["gemini-4-neon-high", "gemini-4-neon-low", "orchestrator-neon"];
+        expect(modelIds).toEqual({
+          "3p-5h": ["claude-opus-5-5", "claude-sonnet-5-5"],
+          "gemini-5h": gemini,
+          "gemini-weekly": gemini,
+        });
       }).pipe(Effect.scoped),
     );
 

@@ -582,6 +582,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.limitWaitForResetMinutes !== DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes
       ? [gt`Wait for usage limit reset`]
       : []),
+    ...(settings.fallbackLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.fallbackLimitedThreads
+      ? [gt`Continue on the fallback model`]
+      : []),
     ...(settings.agentInstructionFiles.length > 0 ? [gt`Instruction files`] : []),
     ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
       ? [gt`Snooze options`]
@@ -774,6 +777,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       moveLimitedThreads: DEFAULT_UNIFIED_SETTINGS.moveLimitedThreads,
       limitWaitForResetMinutes: DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes,
+      fallbackLimitedThreads: DEFAULT_UNIFIED_SETTINGS.fallbackLimitedThreads,
       agentInstructionFiles: DEFAULT_UNIFIED_SETTINGS.agentInstructionFiles,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       snoozeWakeOnRequest: DEFAULT_UNIFIED_SETTINGS.snoozeWakeOnRequest,
