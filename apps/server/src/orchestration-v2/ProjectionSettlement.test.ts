@@ -78,6 +78,7 @@ const createRun = Effect.fn(function* (
   threadId: ThreadId,
   status: OrchestrationV2Run["status"] = "completed",
   ordinal = 1,
+  overrides: Partial<OrchestrationV2Run> = {},
 ) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const runId = RunId.make(`run:${threadId}:${ordinal}`);
@@ -102,6 +103,7 @@ const createRun = Effect.fn(function* (
       completedAt: ["completed", "rolled_back", "failed"].includes(status) ? old : null,
       checkpointId: null,
       contextHandoffId: null,
+      ...overrides,
     },
   });
   return runId;
@@ -519,5 +521,101 @@ it.effect("sql: a finished subagent waits for its active parent to hold the resu
       }
     }
     assert.deepEqual(new Set(yield* ids()), new Set([parent, child]));
+  }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("sql: excludes threads with held user queues from auto-settlement candidates", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const heldUserThread = yield* createThread("held-user-queue");
+    yield* createRun(heldUserThread, "completed", 1);
+    const heldUserRunId = yield* createRun(heldUserThread, "queued", 2, {
+      queueHeld: true,
+      queueHoldReason: "restart",
+      queueHeldAt: old,
+    });
+    yield* store.apply({
+      id: EventId.make(`event:msg:${heldUserRunId}`),
+      type: "message.updated",
+      threadId: heldUserThread,
+      occurredAt: old,
+      payload: {
+        id: MessageId.make(`message:${heldUserRunId}`),
+        threadId: heldUserThread,
+        runId: heldUserRunId,
+        nodeId: null,
+        role: "user",
+        text: "Waiting in outbox",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        streaming: false,
+        createdAt: old,
+        updatedAt: old,
+      },
+    });
+
+    const heldNotificationThread = yield* createThread("held-notification-queue");
+    yield* createRun(heldNotificationThread, "completed", 1);
+    const heldNotifRunId = yield* createRun(heldNotificationThread, "queued", 2, {
+      queueHeld: true,
+      queueHoldReason: "restart",
+      queueHeldAt: old,
+    });
+    yield* store.apply({
+      id: EventId.make(`event:msg:${heldNotifRunId}`),
+      type: "message.updated",
+      threadId: heldNotificationThread,
+      occurredAt: old,
+      payload: {
+        id: MessageId.make(`message:${heldNotifRunId}`),
+        threadId: heldNotificationThread,
+        runId: heldNotifRunId,
+        nodeId: null,
+        role: "user",
+        text: "Automatic notification",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        notification: {
+          source: { kind: "monitor" },
+          outcome: "updated",
+          summary: "Update",
+        },
+        streaming: false,
+        createdAt: old,
+        updatedAt: old,
+      },
+    });
+
+    const candidates = yield* store.getSettlementCandidates();
+    const candidateIds = candidates.map((row) => row.id);
+    assert.notInclude(
+      candidateIds,
+      heldUserThread,
+      "thread with held user queue must not auto-settle",
+    );
+    assert.include(
+      candidateIds,
+      heldNotificationThread,
+      "thread with only held automatic notification may still auto-settle",
+    );
+
+    const heldCandidate = candidates[0]!;
+    assert.isFalse(
+      isAutoSettlementCandidate(
+        {
+          ...heldCandidate,
+          heldQueue: {
+            count: 1,
+            earliestHeldAt: old,
+            reason: "restart",
+            firstPreview: "Waiting in outbox",
+            usageLimitResetAt: null,
+          },
+        },
+        DateTime.toEpochMillis(now),
+      ),
+    );
   }).pipe(Effect.provide(layerSql)),
 );
