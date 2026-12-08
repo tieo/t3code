@@ -20,9 +20,9 @@ import {
   readOptionLabel,
   resolveZenSections,
   resolveZenShown,
+  shownZenSections,
   visibleZenItems,
   zenActiveSection,
-  zenMarkOf,
   zenPinPlace,
   zenPinsMessage,
   ZEN_MAX_PINS,
@@ -145,10 +145,8 @@ describe("resolveZenShown", () => {
         currentKey: asked.key,
         shown,
         // An answer given here counts even once its thread stops asking.
-        answers: marks.answered
-          ? { [zenMarkOf(asked)]: { sending: false, waiting: false, landed: true } }
-          : {},
-        leaving: marks.leaving ? { [asked.key]: true } : {},
+        takenHere: () => marks.leaving === true || marks.answered === true,
+        answered: () => false,
       });
     expect(view({})).toMatchObject({ current: asked, keptShown: true });
     // Done, Keep, snooze or Remind here, or its request answered here: Zen moves on.
@@ -242,8 +240,6 @@ describe("zen card sections", () => {
     const sections = resolveZenSections({
       pending: { approvals: [a1], userInputs: [q2, q1] },
       previous: [],
-      hidden: none,
-      answeredHere: none,
       outcome: () => undefined,
     });
     expect(sections.map((section) => section.requestId)).toEqual(["Q1", "Q2", "A1"]);
@@ -253,18 +249,27 @@ describe("zen card sections", () => {
     const previous = resolveZenSections({
       pending: { approvals: [a1], userInputs: [q1, q2] },
       previous: [],
-      hidden: none,
-      answeredHere: none,
       outcome: () => undefined,
     });
-    const sections = resolveZenSections({
+    const known = resolveZenSections({
       pending: { approvals: [], userInputs: [q2] },
       previous,
-      hidden: (requestId) => requestId === "Q1",
-      answeredHere: (requestId) => requestId === "Q1",
       outcome: (requestId) => (requestId === "A1" ? "cancelled" : "resolved"),
     });
+    const answeredHere = (requestId: string) => requestId === "Q1";
+    const sections = shownZenSections(known, { hidden: answeredHere, answeredHere });
     expect(sections.map((section) => [section.requestId, section.ended])).toEqual([
+      ["Q2", null],
+      ["A1", "cancelled"],
+    ]);
+    // Should the answer from here turn out refused, Q1 shows how it ended.
+    expect(
+      shownZenSections(known, { hidden: none, answeredHere: none }).map((section) => [
+        section.requestId,
+        section.ended,
+      ]),
+    ).toEqual([
+      ["Q1", "elsewhere"],
       ["Q2", null],
       ["A1", "cancelled"],
     ]);
@@ -274,16 +279,12 @@ describe("zen card sections", () => {
     const before = resolveZenSections({
       pending: { approvals: [], userInputs: [q2] },
       previous: [],
-      hidden: none,
-      answeredHere: none,
       outcome: () => undefined,
     });
     expect(zenActiveSection(before, null)?.requestId).toBe("Q2");
     const after = resolveZenSections({
       pending: { approvals: [a1], userInputs: [q2, q1] },
       previous: before,
-      hidden: none,
-      answeredHere: none,
       outcome: () => undefined,
     });
     expect(zenActiveSection(after, "Q2")?.requestId).toBe("Q2");
@@ -424,6 +425,9 @@ describe("zen outbox storage", () => {
     } as never;
     expect(zenOutboxWaits({ "answer:x": answer, "message:n": notes }, notes)).toBe(true);
     expect(zenOutboxWaits({ "message:n": notes }, notes)).toBe(false);
+    // Another window sent the answer and left word for the window that queued it.
+    const sent = { ...(answer as object), settled: { outcome: "ok", at: "" } } as never;
+    expect(zenOutboxWaits({ "answer:x": sent, "message:n": notes }, notes)).toBe(false);
   });
 
   it("never loses another window's entry when an older copy writes", () => {
