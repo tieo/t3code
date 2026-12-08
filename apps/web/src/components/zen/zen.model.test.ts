@@ -9,6 +9,7 @@ import fc from "fast-check";
 import { describe, it } from "vite-plus/test";
 
 import { zenAnswerHides, zenCardEnd, zenRequestMark } from "./zen.logic";
+import { resolveTabDrafts } from "./zenDraftStore";
 import {
   zenCanTakeBack,
   zenHandOff,
@@ -31,7 +32,12 @@ import {
   type ZenOutboxGone,
   type ZenOutboxOp,
   type ZenOutboxOpResult,
+  type ZenOutboxReceipts,
   zenOutboxAnswerId,
+  zenOutboxBackoffUntil,
+  zenOutboxHeldUntil,
+  zenOutboxNextStep,
+  zenOutboxWaits,
 } from "./zenOutbox";
 
 const ENV = "env";
@@ -43,13 +49,41 @@ const MAX_REQUESTS = 7;
 const QUIET_MS = 3 * 60_000;
 const MOMENT_MS = 50_000;
 // Live windows run their timers in time: each looks at the clock at least this often.
-const TICK_MS = 10_000;
 
 /** Time moves on, every window looking at the clock as it goes. */
 function pass(world: World, ms: number) {
-  for (let left = ms; left > 0; left -= TICK_MS) {
-    world.clock += Math.min(TICK_MS, left);
-    for (const win of world.windows) dispatch(world, win, { type: "tick" });
+  const prevClock = world.clock;
+  const until = world.clock + ms;
+  for (let calls = 0; ; calls++) {
+    const due = world.windows.flatMap((win) => win.alarms.filter((at) => at <= until));
+    if (due.length === 0) break;
+    if (calls > 1000) {
+      violate(world, "reachable", "a window keeps asking to look again at once");
+      break;
+    }
+    world.clock = Math.max(world.clock, Math.min(...due));
+    for (const win of world.windows) {
+      if (!win.alarms.some((at) => at <= world.clock)) continue;
+      win.alarms = win.alarms.filter((at) => at > world.clock);
+      dispatch(world, win, { type: "tick" });
+    }
+  }
+  world.clock = until;
+  // A snooze whose wake time passed brings its thread back, so the user may act on it anew.
+  for (const [thread, th] of world.threads)
+    if (th.snoozedUntilMs !== null && prevClock < th.snoozedUntilMs && th.snoozedUntilMs <= until)
+      for (const leave of world.leaves.values())
+        if (leave.key.includes(`:${thread}`))
+          world.undoneAt.set(`${leave.window}:${leave.key}`, th.snoozedUntilMs);
+  // Wall-clock snooze expiries wake items on the client's queue tick (useZenNow) without a new shell.
+  for (const win of world.windows) {
+    win.heardNow = world.clock;
+    const next = heardQueue(world, win);
+    if (
+      next.length !== win.machine.queue.length ||
+      next.some((item, i) => item.key !== win.machine.queue[i]?.key)
+    )
+      dispatch(world, win, { type: "queue", items: next, threads: threadInfo(win, world) });
   }
 }
 const UNSEEN = START - 3_600_000;
@@ -76,9 +110,13 @@ interface Req {
 interface Th {
   pinned: boolean;
   snoozedAtMs: number | null;
+  snoozedUntilMs: number | null;
   wakes: boolean;
   subagent: boolean;
   guests: number;
+  archived: boolean;
+  deleted: boolean;
+  queuedRun: boolean;
   runMs: number | null;
   visitedMs: number;
   updatedMs: number;
@@ -136,6 +174,8 @@ interface Expect {
 interface Win {
   readonly index: 0 | 1;
   readonly author: Author;
+  /** The tab's own draft id in sessionStorage, kept across reloads and unique across live tabs. */
+  tabId: string;
   machine: ZenMachine;
   /** Its changes wait to run until a step runs them, as a busy store makes them. */
   slow: boolean;
@@ -145,12 +185,16 @@ interface Win {
   readonly shells: Map<string, string>;
   /** How many shell changes of each thread this window heard. */
   readonly heardAt: Map<string, number>;
+  /** Wall-clock time of this window's last queue update (mirrors useZenNow). */
+  heardNow: number;
   heardStorage: number;
   /** The card and the requests its last detail listed, once heard. */
   detail: { readonly card: string; readonly pending: ReadonlyArray<string> } | null;
   readonly toasts: string[];
   /** How often the user moved between items here. */
   nav: number;
+  /** When the machine asked to look again; the page's timers call it back then and only then. */
+  alarms: number[];
   /** The section the user last acted in, by thread. */
   readonly chose: Map<string, string>;
   /** Each closing send of the user's, by command id: its item and the change of its thread heard then. */
@@ -182,8 +226,12 @@ interface World {
   readonly composer: string[];
   online: boolean;
   storageFull: boolean;
+  /** IndexedDB exists on this device but fails to open or read. */
+  storeOpenFails: boolean;
   /** Commands that left the store, which a late copy of their queueing never brings back. */
   gone: ZenOutboxGone;
+  /** Committed one-shot op results kept by the store. */
+  receipts: ZenOutboxReceipts;
   /** What closed pages handed on and no window took yet, oldest first. */
   readonly handOffs: Array<ReadonlyArray<ZenOutboxOp>>;
   /** Hand-offs a window took, which a renderer reading a stale copy may take again. */
@@ -194,8 +242,9 @@ interface World {
   readonly leavesShownFailed: Set<string>;
   /** Pins whose page closed while the device refused to keep what the tab had not sent. */
   readonly pinsLostWithPage: Set<string>;
-  /** What each tab kept of its page's drafts as the page closed. */
-  readonly savedDrafts: Map<0 | 1, ZenDrafts>;
+  /** What each tab kept of its page's drafts and tab id as the page closed. */
+  readonly savedDrafts: Map<0 | 1, { readonly tabId: string; readonly drafts: ZenDrafts }>;
+  nextTabId: number;
   /**
    * Refusals a window heard, by command id: the item they belong on, and the windows that had it
    * in view since, knowing of the refusal, with how often the user had moved there by then.
@@ -260,6 +309,8 @@ interface World {
       readonly key: string;
       readonly action: "snooze" | "done" | "keep";
       readonly pressedAt: number;
+      /** Pressed while the window could not read IndexedDB, so it could not see prior stored entries. */
+      readonly blind?: boolean;
     }
   >;
   /** When the user last brought an item back in a window, by window and item key. */
@@ -274,19 +325,26 @@ const threadKey = (thread: string) => `${ENV}:${thread}`;
 const mark = (requestId: string) => zenRequestMark(ENV, requestId);
 const label = (pin: string) => `<${pin}>`;
 
-const newWin = (index: 0 | 1, windowId = index === 0 ? "w0" : "w1"): Win => ({
+const newWin = (
+  index: 0 | 1,
+  windowId = index === 0 ? "w0" : "w1",
+  tabId = `tab-${index}`,
+): Win => ({
   index,
   author: windowId,
+  tabId,
   machine: zenMachine(windowId),
   slow: false,
   committing: false,
   config: true,
   shells: new Map(),
   heardAt: new Map(),
+  heardNow: START,
   heardStorage: 0,
   detail: null,
   toasts: [],
   nav: 0,
+  alarms: [],
   chose: new Map(),
   closedBy: new Map(),
   accepted: new Set(),
@@ -312,9 +370,13 @@ function fresh(threadCount: number): World {
         {
           pinned: false,
           snoozedAtMs: null,
+          snoozedUntilMs: null,
           wakes: false,
           subagent: false,
           guests: 0,
+          archived: false,
+          deleted: false,
+          queuedRun: false,
           runMs: null,
           visitedMs: UNSEEN,
           updatedMs: START,
@@ -326,12 +388,15 @@ function fresh(threadCount: number): World {
     composer: [],
     online: true,
     storageFull: false,
+    storeOpenFails: false,
     gone: {},
+    receipts: {},
     handOffs: [],
     adopted: [],
     handOffFailed: new Set(),
     pinsLostWithPage: new Set(),
     savedDrafts: new Map(),
+    nextTabId: 2,
     refusals: new Map(),
     heardRefused: new Set(),
     actedOn: new Map(),
@@ -407,10 +472,15 @@ function shellOf(world: World, thread: string) {
     environmentId: ENV,
     id: thread,
     lineage: { rootThreadId: thread, parentThreadId: null, relationshipToParent: null },
-    archivedAt: null,
-    deletedAt: null,
+    archivedAt: th.archived ? iso(START) : null,
+    deletedAt: th.deleted ? iso(START) : null,
     settledOverride: null,
-    snoozedUntil: th.snoozedAtMs === null ? null : SNOOZED_UNTIL,
+    snoozedUntil:
+      th.snoozedAtMs === null
+        ? null
+        : th.snoozedUntilMs === null
+          ? SNOOZED_UNTIL
+          : iso(th.snoozedUntilMs),
     snoozeWakesOnRequest: th.wakes,
     snoozedAt: th.snoozedAtMs === null ? null : iso(th.snoozedAtMs),
     hasPendingApprovals: named?.kind === "approval",
@@ -424,7 +494,7 @@ function shellOf(world: World, thread: string) {
     lastVisitedAt: iso(th.visitedMs),
     latestRun:
       th.runMs === null ? null : { completedAt: iso(th.runMs), status: "completed" as const },
-    runtime: null,
+    runtime: th.queuedRun ? { status: "queued" as const } : null,
     runtimeMode: "full-access",
     interactionMode: "default",
     updatedAt: iso(th.updatedMs),
@@ -451,14 +521,14 @@ function heardQueue(world: World, win: Win): ZenItem[] {
       shell.source.pendingRuntimeRequest.createdAt = DateTime.makeUnsafe(
         request(world, shell.source.pendingRuntimeRequest.id).createdMs,
       );
-  return deriveZenQueue({ threads: shells as never, openItems: [], now: iso(world.clock) });
+  return deriveZenQueue({ threads: shells as never, openItems: [], now: iso(win.heardNow) });
 }
 
-function threadInfo(win: Win, world: World): ReadonlyMap<string, ZenThreadInfo> {
+function threadInfo(win: Win, _world: World): ReadonlyMap<string, ZenThreadInfo> {
   const info = new Map<string, ZenThreadInfo>();
   for (const raw of win.shells.values()) {
     const shell = JSON.parse(raw) as Shell;
-    info.set(threadKey(shell.id), zenThreadInfo(shell as never, iso(world.clock)));
+    info.set(threadKey(shell.id), zenThreadInfo(shell as never, iso(win.heardNow)));
   }
   return info;
 }
@@ -508,7 +578,7 @@ function changed(world: World, win: Win) {
 const snapshot = (world: World) => Object.fromEntries(world.store);
 
 /** Runs the oldest change a window made. */
-function commit(world: World, win: Win) {
+function commit(world: World, win: Win, late = false) {
   const index = world.txns.findIndex((txn) => txn.author === win.author);
   if (index < 0) return;
   const [txn] = world.txns.splice(index, 1);
@@ -551,7 +621,7 @@ function commit(world: World, win: Win) {
         if (op.op === "queue" && gone.kind === "answer") given.end = "replaced";
       }
     });
-  if (world.storageFull) {
+  if (world.storageFull || world.storeOpenFails) {
     // The runner refuses the changes waiting behind a refused one too, so none lands ahead of it.
     const refused = [txn!, ...world.txns.filter((other) => other.author === win.author)];
     world.txns.splice(
@@ -562,22 +632,42 @@ function commit(world: World, win: Win) {
     for (const each of refused) {
       const write = win.machine.outbox.writes.find((candidate) => candidate.id === each.write);
       judgeOps(each.ops, write?.optimistic ?? [], true);
-      dispatch(world, win, { type: "store-failed", write: each.write });
+      dispatch(world, win, { type: "store-failed", write: each.write, uncertain: false });
     }
     return;
   }
-  const { entries, results, gone } = applyZenOutboxOps(
+  const { entries, results, gone, receipts } = applyZenOutboxOps(
     snapshot(world),
     txn!.ops,
     world.clock,
     world.gone,
+    world.receipts,
   );
   judgeOps(txn!.ops, results, false);
   world.gone = gone;
+  world.receipts = receipts;
   world.store.clear();
   for (const entry of Object.values(entries)) world.store.set(entry.id, entry);
+  if (late) {
+    // ZenEffects bounds a change at 10 s: the transaction commits, the window hears it failed,
+    // and the changes queued behind it fail too without running.
+    world.storageVersion += 1;
+    const behind = world.txns.filter((other) => other.author === win.author);
+    world.txns.splice(
+      0,
+      world.txns.length,
+      ...world.txns.filter((other) => other.author !== win.author),
+    );
+    dispatch(world, win, { type: "store-failed", write: txn!.write, uncertain: true });
+    for (const each of behind) {
+      const write = win.machine.outbox.writes.find((candidate) => candidate.id === each.write);
+      judgeOps(each.ops, write?.optimistic ?? [], true);
+      dispatch(world, win, { type: "store-failed", write: each.write, uncertain: false });
+    }
+    return;
+  }
   changed(world, win);
-  dispatch(world, win, { type: "stored", write: txn!.write, entries, gone, results });
+  dispatch(world, win, { type: "stored", write: txn!.write, entries, gone, receipts, results });
 }
 
 /** A window with a store that keeps up runs its changes as it makes them. */
@@ -617,6 +707,14 @@ const refusedResult: ZenSendResult = {
   outcomeUnknown: false,
   message: "refused",
 };
+/** The client gave up waiting for the host to confirm; the host may still apply the command. */
+const unconfirmedResult: ZenSendResult = {
+  kind: "failure",
+  error: { _tag: "EnvironmentRpcUnavailableError" },
+  interrupted: false,
+  outcomeUnknown: false,
+  message: "host did not confirm the message within 60 seconds.",
+};
 const cutResult: ZenSendResult = {
   kind: "failure",
   error: { _tag: "ConnectionTransientError" },
@@ -644,6 +742,7 @@ function dispatch(world: World, win: Win, event: ZenEvent, wakes = false) {
   )
     violate(world, "once", `w${win.index} sent ${cut} again at once, with no backoff`);
   for (const effect of effects) {
+    if (effect.type === "wake") win.alarms.push(effect.at);
     if (effect.type === "send") {
       const step = effect.step;
       const commandId = "commandId" in step ? (step.commandId as string) : effect.id;
@@ -702,6 +801,20 @@ function dispatch(world: World, win: Win, event: ZenEvent, wakes = false) {
       world.txns.push({ author: win.author, write: effect.write, ops: effect.ops });
       continue;
     }
+    if (effect.type === "read-store") {
+      if (world.storeOpenFails) dispatch(world, win, { type: "store-read-failed" });
+      else {
+        win.heardStorage = world.storageVersion;
+        dispatch(world, win, {
+          type: "stored",
+          write: null,
+          entries: snapshot(world),
+          gone: world.gone,
+          receipts: world.receipts,
+        });
+      }
+      continue;
+    }
     if (effect.type === "composer") world.composer.push(effect.text);
     else if (effect.type === "toast") {
       win.toasts.push(effect.toast.kind);
@@ -722,7 +835,7 @@ function dispatch(world: World, win: Win, event: ZenEvent, wakes = false) {
         const answered = answerOf(rpc.step);
         if (answered !== null)
           win.unknown.set(answered, new Set([...(win.unknown.get(answered) ?? []), rpc.base]));
-        if (rpc.outbox) continue;
+        if (rpc.outbox || rpc.step.kind === "message") continue;
         win.closedBy.delete(rpc.base);
         // Nothing tells this window of its landing any more, so nothing moves on its account.
         win.expect.delete(rpc.base);
@@ -1049,12 +1162,14 @@ function take(world: World, rpc: Rpc, stays: boolean) {
   const later = [...world.given].find(([, other]) => other.passed?.includes(rpc.base) === true);
   if (later !== undefined && !world.applied.has(rpc.base) && !world.refused.has(rpc.base))
     violate(world, "once", `${rpc.base} went out after ${later[0]}, a later answer to its request`);
-  // A command id keeps the outcome the server gave it first.
-  if (world.refused.has(commandId)) {
+  // A command id keeps the outcome the server gave it first; close-item and reopen-item carry no
+  // command id on the wire and run idempotently on the server instead of replaying a receipt.
+  const hasReceipt = "commandId" in step;
+  if (hasReceipt && world.refused.has(commandId)) {
     rpc.taken = "refused";
     return;
   }
-  if (world.applied.has(commandId)) {
+  if (hasReceipt && world.applied.has(commandId)) {
     // Answered from its receipt: a request the server still lists took the answer and waits on.
     rpc.taken = "ok";
     if (requestId !== null && request(world, requestId).status === "pending") rpc.stays = true;
@@ -1082,9 +1197,17 @@ function take(world: World, rpc: Rpc, stays: boolean) {
   }
   const thread = threadOfStep(step);
   const th = world.threads.get(thread);
+  const refuse = () => {
+    rpc.taken = "refused";
+    if (hasReceipt) world.refused.add(commandId);
+  };
   const leave = world.leaves.get(rpc.base);
   switch (step.kind) {
     case "message": {
+      if (th!.deleted || th!.archived) {
+        refuse();
+        return;
+      }
       // Notes of a Done or Keep go with its reply; other notes with what they were pinned for.
       const target = commandId.endsWith(":notes")
         ? null
@@ -1094,19 +1217,47 @@ function take(world: World, rpc: Rpc, stays: boolean) {
       break;
     }
     case "snooze":
+      if (
+        th!.deleted ||
+        th!.archived ||
+        Date.parse(step.until) <= world.clock ||
+        pendingOf(world, thread).some((candidate) => candidate.kind === "approval") ||
+        th!.queuedRun
+      ) {
+        refuse();
+        return;
+      }
       th!.snoozedAtMs = world.clock;
+      th!.snoozedUntilMs = Date.parse(step.until);
       th!.wakes = rpc.wakes;
       break;
     case "unsnooze":
+      if (th!.deleted || th!.archived) {
+        refuse();
+        return;
+      }
       th!.snoozedAtMs = null;
+      th!.snoozedUntilMs = null;
       break;
     case "pin":
+      if (th!.deleted || th!.archived) {
+        refuse();
+        return;
+      }
       th!.pinned = true;
       break;
     case "unpin":
+      if (th!.deleted || th!.archived) {
+        refuse();
+        return;
+      }
       th!.pinned = false;
       break;
     case "visit":
+      if (th!.deleted) {
+        refuse();
+        return;
+      }
       // A reply is read as of when the user pressed Done or Keep.
       if (leave !== undefined && Date.parse(step.visitedAt) !== leave.pressedAt)
         violate(
@@ -1117,6 +1268,10 @@ function take(world: World, rpc: Rpc, stays: boolean) {
       th!.visitedMs = Math.max(th!.visitedMs, Date.parse(step.visitedAt) + 1);
       break;
     case "unread":
+      if (th!.deleted) {
+        refuse();
+        return;
+      }
       th!.visitedMs = UNSEEN;
       break;
     default:
@@ -1138,6 +1293,8 @@ function take(world: World, rpc: Rpc, stays: boolean) {
         earlier.pressedAt > since &&
         !world.handOffFailed.has(other) &&
         !world.handOffFailed.has(rpc.base) &&
+        earlier.blind !== true &&
+        leave.blind !== true &&
         leaveLanded(world, other),
     );
     if (twice !== undefined)
@@ -1147,7 +1304,7 @@ function take(world: World, rpc: Rpc, stays: boolean) {
         `${leave.key} was left twice from w${leave.window}: ${twice[0]} and ${rpc.base}`,
       );
   }
-  world.applied.add(commandId);
+  if (hasReceipt) world.applied.add(commandId);
   if (thread !== "") touch(world, thread);
   rpc.taken = "ok";
 }
@@ -1177,10 +1334,16 @@ const pinsTargetRequest = (world: World, key: string) => {
 function deliverText(world: World, thread: string, text: string, target: string | null) {
   const before = world.messages.map((message) => message.text);
   world.messages.push({ thread, text });
+  // What the user typed reaches the agent once, however often a send of it was cut or retried.
+  for (const typed of text.match(/typed-\d+\b/g) ?? [])
+    if (before.some((earlier) => new RegExp(`${typed}\\b`).test(earlier)))
+      violate(world, "once", `${typed} reached the agent twice`);
   for (const [id, pin] of world.pins) {
-    if (!text.includes(label(id)) || world.sentAlone.has(id)) continue;
+    if (!text.includes(label(id))) continue;
     if (before.some((earlier) => earlier.includes(label(id))))
       violate(world, "pins", `pin ${id} reached the agent twice`);
+    // Pins the user sent as a reply of their own go where they sent them.
+    if (world.sentAlone.has(id)) continue;
     const authors = [pin.author, ...(pin.before ?? [])];
     if (pin.meant !== target)
       violate(
@@ -1288,6 +1451,23 @@ function watchRefusals(world: World) {
  */
 function checkRefusals(world: World) {
   watchRefusals(world);
+  // Not counted is said only of what the server turned down; one it may have taken may have landed.
+  for (const entry of [
+    ...stored(world),
+    ...pendingEntries(world),
+    ...world.windows.flatMap(entriesOf),
+  ])
+    if (
+      entry.settled?.outcome === "refused" &&
+      ![...world.refused].some(
+        (id) => id === entry.commandId || id.startsWith(`${entry.commandId}:`),
+      )
+    )
+      violate(
+        world,
+        "once",
+        `${entry.commandId} shows as not counted, but the server did not refuse it`,
+      );
   for (const [commandId, refusal] of world.refusals) {
     const marked = refusedMark(commandId);
     const holders = world.windows.filter((win) => entriesOf(win).some(marked));
@@ -1332,7 +1512,8 @@ const awaited = (win: Win, rpc: Rpc) =>
   win.machine.commands[rpc.commandId] !== undefined ||
   Object.values(win.machine.outbox.sending).some((sending) => sending.sendId === rpc.id);
 
-function settleRpc(world: World, rpc: Rpc, outcome: "ok" | "refused" | "unknown") {
+function settleRpc(world: World, rpc: Rpc, heard: "ok" | "refused" | "unknown" | "unconfirmed") {
+  const outcome = heard === "unconfirmed" ? "unknown" : heard;
   const win = world.windows[rpc.window];
   const before = win.machine.currentKey;
   const waited = awaited(win, rpc);
@@ -1341,7 +1522,14 @@ function settleRpc(world: World, rpc: Rpc, outcome: "ok" | "refused" | "unknown"
   dispatch(world, win, {
     type: "sent",
     id: rpc.id,
-    result: outcome === "ok" ? okResult : outcome === "refused" ? refusedResult : cutResult,
+    result:
+      heard === "ok"
+        ? okResult
+        : heard === "refused"
+          ? refusedResult
+          : heard === "unconfirmed"
+            ? unconfirmedResult
+            : cutResult,
   });
   if (!waited) return;
   // A step that landed before the last one of its send leaves the item where it is.
@@ -1371,8 +1559,8 @@ function settleRpc(world: World, rpc: Rpc, outcome: "ok" | "refused" | "unknown"
     // A refusal of a command id proves no earlier send of that command landed.
     if (answered !== null && outcome === "refused") knower.unknown.get(answered)?.delete(commandId);
   }
-  // A queued reply whose send may not have landed still waits to go, so its item stays closed.
-  const waits = rpc.outbox && outcome === "unknown";
+  // A queued reply or direct reply moving to the outbox still waits to go, so its item stays closed.
+  const waits = (rpc.outbox || rpc.step.kind === "message") && outcome === "unknown";
   // It goes again later; whether its item is still closed then is decided then.
   const closed = win.closedBy.get(rpc.base);
   if (waits && closed !== undefined) closed.sentClosed = undefined;
@@ -1403,6 +1591,17 @@ function settleRpc(world: World, rpc: Rpc, outcome: "ok" | "refused" | "unknown"
       violate(world, "moves", `w${win.index} moved on a send that did not land`);
     return;
   }
+  const settling =
+    rpc.outbox &&
+    outcome === "ok" &&
+    win.machine.outbox.writes.some(
+      (write) =>
+        !write.failed && write.ops.some((op) => op.op === "settle" && op.commandId === rpc.base),
+    );
+  if (settling) {
+    if (expect !== undefined) win.expect.set(rpc.base, expect);
+    return;
+  }
   if (expect !== undefined) checkMove(world, win, expect, before);
   else if (
     win.machine.currentKey !== before &&
@@ -1419,6 +1618,7 @@ type Group = "server" | "hear" | "network" | "device" | "user0" | "user1";
 function hearShell(world: World, win: Win, thread: string) {
   win.shells.set(thread, JSON.stringify(shellOf(world, thread)));
   win.heardAt.set(thread, (win.heardAt.get(thread) ?? 0) + 1);
+  win.heardNow = world.clock;
   dispatch(world, win, {
     type: "queue",
     items: heardQueue(world, win),
@@ -1474,6 +1674,11 @@ function reload(world: World, index: 0 | 1, handOffFails: boolean) {
   // The tab keeps what its page had not sent, unless the device refuses that too.
   const kept = zenDrafts(old.machine);
   const handed = zenHandOff(old.machine);
+  // Pins inside an in-flight approval decline cannot be retried or restored without risking double
+  // delivery; if the page closes before it answers, those pins go with it if the decline misses.
+  for (const command of Object.values(old.machine.commands))
+    if (command.kind === "answer" && !command.notesAfter && command.pins !== null)
+      for (const pin of command.pins.pins) world.pinsLostWithPage.add(pin.id);
   if (world.storageFull && handOffFails) {
     world.savedDrafts.delete(index);
     for (const set of Object.values(kept.pins))
@@ -1489,7 +1694,7 @@ function reload(world: World, index: 0 | 1, handOffFails: boolean) {
               : undefined;
         for (const pin of pins ?? []) world.pinsLostWithPage.add(pin.id);
       }
-  } else world.savedDrafts.set(index, kept);
+  } else world.savedDrafts.set(index, { tabId: old.tabId, drafts: kept });
   if (handed.length > 0 && world.storageFull && handOffFails) {
     for (const op of handed) if (op.op === "queue") world.handOffFailed.add(op.entry.commandId);
   } else if (handed.length > 0) world.handOffs.push(handed);
@@ -1498,14 +1703,22 @@ function reload(world: World, index: 0 | 1, handOffFails: boolean) {
     if (world.txns[at]!.author === old.author) world.txns.splice(at, 1);
   world.reloads += 1;
   for (const refusal of world.refusals.values()) refusal.seenIn.delete(index);
-  const win = newWin(index, `w${index}.${world.reloads}`);
+  const otherTab = world.windows[1 - index]!.tabId;
+  const savedRecord = world.savedDrafts.get(index);
+  const claimed = resolveTabDrafts(
+    savedRecord?.drafts ?? null,
+    savedRecord?.tabId ?? null,
+    savedRecord !== undefined && otherTab === savedRecord.tabId,
+    () => `tab-${++world.nextTabId}`,
+  );
+  const win = newWin(index, `w${index}.${world.reloads}`, claimed.tabId);
   win.config = false;
   win.heardStorage = world.storageVersion;
   world.windows[index] = win;
   // The new page takes what closed pages handed on as it mounts, before its first read returns.
   adoptHandOffs(world, win);
-  const saved = world.savedDrafts.get(index);
-  if (saved !== undefined) {
+  const saved = claimed.drafts;
+  if (saved !== null) {
     dispatch(world, win, { type: "drafts", saved });
     // Pins the new page holds now are its own, for the answers it gives.
     for (const set of Object.values(win.machine.pins))
@@ -1534,7 +1747,84 @@ function reload(world: World, index: 0 | 1, handOffFails: boolean) {
           `w${index}'s picks in ${requestId} did not come back after a reload`,
         );
   }
-  dispatch(world, win, { type: "stored", write: null, entries: snapshot(world), gone: world.gone });
+  if (world.storeOpenFails) {
+    dispatch(world, win, { type: "store-read-failed" });
+    if (!win.toasts.includes("store-failed"))
+      violate(world, "once", `w${win.index} gave no word when the store failed to open`);
+  } else
+    dispatch(world, win, {
+      type: "stored",
+      write: null,
+      entries: snapshot(world),
+      gone: world.gone,
+      receipts: world.receipts,
+    });
+  connectWindow(world, win);
+}
+
+/**
+ * Duplicates a live tab into the other window slot: the browser copies sessionStorage (both drafts
+ * and tab id) while the source tab stays open. The new tab must see the source tab is alive and
+ * drop the copied drafts so two windows never hold the same pins or text.
+ */
+function duplicateTab(world: World, fromIndex: 0 | 1) {
+  const toIndex: 0 | 1 = fromIndex === 0 ? 1 : 0;
+  const from = world.windows[fromIndex];
+  const old = world.windows[toIndex];
+  // Closing the replaced slot hands off what it had not stored yet; its own unsent pins go with it.
+  for (const set of Object.values(zenDrafts(old.machine).pins))
+    for (const pin of set.pins) world.pinsLostWithPage.add(pin.id);
+  for (const command of Object.values(old.machine.commands))
+    if (command.kind === "answer" && !command.notesAfter && command.pins !== null)
+      for (const pin of command.pins.pins) world.pinsLostWithPage.add(pin.id);
+  const handed = zenHandOff(old.machine);
+  if (handed.length > 0 && world.storageFull) {
+    for (const op of handed)
+      if (op.op === "queue") {
+        world.handOffFailed.add(op.entry.commandId);
+        const pins =
+          op.entry.kind === "message"
+            ? op.entry.pins?.pins
+            : op.entry.kind === "read"
+              ? op.entry.notes?.pins.pins
+              : undefined;
+        for (const pin of pins ?? []) world.pinsLostWithPage.add(pin.id);
+      }
+  } else if (handed.length > 0) world.handOffs.push(handed);
+  for (const rpc of [...world.rpcs, ...world.dropped])
+    if (rpc.window === toIndex) rpc.orphan = true;
+  for (let at = world.txns.length - 1; at >= 0; at--)
+    if (world.txns[at]!.author === old.author) world.txns.splice(at, 1);
+  world.reloads += 1;
+  for (const refusal of world.refusals.values()) refusal.seenIn.delete(toIndex);
+  // The browser copies sessionStorage from the live source tab.
+  const copied = { tabId: from.tabId, drafts: zenDrafts(from.machine) };
+  const claimed = resolveTabDrafts(
+    copied.drafts,
+    copied.tabId,
+    world.windows[fromIndex].tabId === copied.tabId,
+    () => `tab-${++world.nextTabId}`,
+  );
+  const win = newWin(toIndex, `w${toIndex}.${world.reloads}`, claimed.tabId);
+  win.config = false;
+  win.heardStorage = world.storageVersion;
+  world.windows[toIndex] = win;
+  adoptHandOffs(world, win);
+  if (claimed.drafts !== null) {
+    dispatch(world, win, { type: "drafts", saved: claimed.drafts });
+  }
+  if (world.storeOpenFails) {
+    dispatch(world, win, { type: "store-read-failed" });
+    if (!win.toasts.includes("store-failed"))
+      violate(world, "once", `w${win.index} gave no word when the store failed to open`);
+  } else
+    dispatch(world, win, {
+      type: "stored",
+      write: null,
+      entries: snapshot(world),
+      gone: world.gone,
+      receipts: world.receipts,
+    });
   connectWindow(world, win);
 }
 
@@ -1699,7 +1989,9 @@ function userSteps(
       }
       const queued = entriesOf(win).filter(
         (entry) =>
-          entry.queuedBy === win.machine.windowId && !queuedBefore.has(entry.commandId as string),
+          entry.queuedBy === win.machine.windowId &&
+          entry.attemptedAt === undefined &&
+          !queuedBefore.has(entry.commandId as string),
       );
       if (rpc === undefined && queued.length > 0 && nothingWaits) {
         for (const entry of queued)
@@ -1736,6 +2028,7 @@ function userSteps(
   const closing = (name: string, event: Extract<ZenEvent, { type: "snooze" | "done" | "keep" }>) =>
     add(name, (world, n) => {
       const { from } = before();
+      const blind = !win.machine.outbox.loaded;
       const queuedBefore = new Set(entriesOf(win).map((entry) => entry.commandId as string));
       dispatch(world, win, event, n % 2 === 0);
       // The entry of this action, sent at once or waiting until the machine is back. A settled
@@ -1761,10 +2054,14 @@ function userSteps(
         key: card.key,
         action: event.type,
         pressedAt: world.clock,
+        ...(blind ? { blind: true } : {}),
       });
       if (event.type === "snooze") win.snoozedHere.add(thread);
     });
-  if (!win.machine.view.ended) closing(`${w} snoozes`, { type: "snooze", until: SNOOZED_UNTIL });
+  if (!win.machine.view.ended) {
+    closing(`${w} snoozes`, { type: "snooze", until: SNOOZED_UNTIL });
+    closing(`${w} snoozes briefly`, { type: "snooze", until: iso(world.clock + 60_000) });
+  }
   if (card.kind === "reply") {
     closing(`${w} done`, { type: "done" });
     closing(`${w} keeps`, { type: "keep" });
@@ -1886,6 +2183,31 @@ function steps(world: World): Record<Group, Step[]> {
       th.guests += 1;
       touch(w, thread);
     });
+    if (!th.archived && !th.deleted)
+      add(`${thread} archived`, (w) => {
+        th.archived = true;
+        touch(w, thread);
+      });
+    if (th.archived && !th.deleted)
+      add(`${thread} unarchived`, (w) => {
+        th.archived = false;
+        touch(w, thread);
+      });
+    if (!th.deleted)
+      add(`${thread} deleted`, (w) => {
+        th.deleted = true;
+        touch(w, thread);
+      });
+    if (!th.queuedRun && !th.archived && !th.deleted)
+      add(`a run queues on ${thread}`, (w) => {
+        th.queuedRun = true;
+        touch(w, thread);
+      });
+    if (th.queuedRun)
+      add(`run clears on ${thread}`, (w) => {
+        th.queuedRun = false;
+        touch(w, thread);
+      });
     for (const win of world.windows)
       if (th.snoozedAtMs !== null && win.snoozedHere.has(thread))
         add(`w${win.index} undoes the snooze of ${thread}`, (w) => {
@@ -1933,8 +2255,18 @@ function steps(world: World): Record<Group, Step[]> {
       add(`w${win.index} hears detail ${thread}`, (w) => hearDetail(w, win, thread));
     if (win.heardStorage !== world.storageVersion)
       add(`w${win.index} hears storage`, (w) => {
+        if (w.storeOpenFails) {
+          dispatch(w, win, { type: "store-read-failed" });
+          return;
+        }
         win.heardStorage = w.storageVersion;
-        dispatch(w, win, { type: "stored", write: null, entries: snapshot(w), gone: w.gone });
+        dispatch(w, win, {
+          type: "stored",
+          write: null,
+          entries: snapshot(w),
+          gone: w.gone,
+          receipts: w.receipts,
+        });
         for (const entry of stored(w))
           for (const [commandId, given] of w.given)
             if (
@@ -1977,6 +2309,15 @@ function steps(world: World): Record<Group, Step[]> {
         w.rpcs.splice(w.rpcs.indexOf(rpc), 1);
         settle(w, rpc, rpc.taken!);
       });
+    // dispatchConfirmed gives up after 60 s, whether or not the host took the command.
+    if (
+      rpc.orphan !== true &&
+      (rpc.step.kind === "respond" || rpc.step.kind === "decide" || rpc.step.kind === "message")
+    )
+      add(`${id} is not confirmed in time`, (w) => {
+        rpc.orphan = true;
+        settleRpc(w, rpc, "unconfirmed");
+      });
   }
   for (const win of world.windows)
     if (world.rpcs.some((rpc) => rpc.window === win.index && rpc.orphan !== true))
@@ -2017,8 +2358,12 @@ function steps(world: World): Record<Group, Step[]> {
   add(world.storageFull ? "storage recovers" : "storage full", (w) => {
     w.storageFull = !w.storageFull;
   });
+  add(world.storeOpenFails ? "store open recovers" : "store open fails", (w) => {
+    w.storeOpenFails = !w.storeOpenFails;
+  });
   for (const win of world.windows) {
     add(`w${win.index} reloads`, (w, n) => reload(w, win.index, n % 2 === 1));
+    add(`w${win.index} duplicated`, (w) => duplicateTab(w, win.index));
     if (world.handOffs.length > 0)
       add(`w${win.index} takes what closed pages handed on`, (w) => adoptHandOffs(w, win));
     if (world.adopted.length > 0)
@@ -2029,6 +2374,14 @@ function steps(world: World): Record<Group, Step[]> {
       win.slow = !win.slow;
       settleStore(w, win);
     });
+    if (
+      world.txns.some((txn) => txn.author === win.author) &&
+      !world.storageFull &&
+      !world.storeOpenFails
+    )
+      add(`w${win.index}'s store commits a change after its bound`, (w) => {
+        commit(w, win, true);
+      });
     if (world.txns.some((txn) => txn.author === win.author))
       add(`w${win.index}'s store runs a change`, (w) => {
         const before = win.machine.currentKey;
@@ -2225,6 +2578,31 @@ function endGiven(world: World) {
     )
       violate(world, "once", `${commandId}'s text was lost`);
   }
+  for (const entry of stored(world)) {
+    if (
+      entry.settled?.outcome !== "refused" ||
+      (entry.kind !== "answer" && entry.kind !== "message") ||
+      entry.text === undefined
+    )
+      continue;
+    const settling =
+      world.windows.some((win) =>
+        win.machine.outbox.writes.some((write) =>
+          write.ops.some((op) => op.op === "settle" && op.commandId === entry.commandId),
+        ),
+      ) ||
+      world.handOffs.some((ops) =>
+        ops.some((op) => op.op === "settle" && op.commandId === entry.commandId),
+      );
+    if (settling || lostWithClosedPage(world, entry.commandId)) continue;
+    if (
+      ![...world.composer, ...world.messages.map((message) => message.text)].some((held) =>
+        held.includes(entry.text!),
+      ) &&
+      !pinsBack(world, entry.text)
+    )
+      violate(world, "once", `${entry.commandId}'s text was not moved to the message box`);
+  }
 }
 
 /** The rules that hold after every step, for each window. */
@@ -2243,6 +2621,34 @@ function check(world: World) {
       win.seenOnCard.clear();
     }
     for (const section of liveSections(win)) win.seenOnCard.add(section.requestId);
+
+    // A broken store that never loaded must still send entries this window holds when ready.
+    if (
+      win.machine.outbox.storeFailed &&
+      !win.machine.outbox.loaded &&
+      world.online &&
+      win.config &&
+      !win.alarms.some((at) => at <= world.clock)
+    )
+      for (const entry of entriesOf(win)) {
+        if (
+          entry.settled !== undefined ||
+          entry.queuedBy !== win.machine.windowId ||
+          win.machine.outbox.stored[entry.id] !== undefined ||
+          win.machine.outbox.sending[entry.id] !== undefined ||
+          win.machine.outbox.writes.some(
+            (write) =>
+              (!write.failed || write.hadUncertain === true) &&
+              write.ops.some((op) => op.op === "queue" && op.entry.id === entry.id),
+          ) ||
+          zenOutboxWaits(win.machine.outbox.entries, entry) ||
+          zenOutboxHeldUntil(entry, world.clock, win.machine.windowId) !== null ||
+          zenOutboxBackoffUntil(entry, world.clock) !== null ||
+          zenOutboxNextStep(entry, entry.landed ?? []) === null
+        )
+          continue;
+        violate(world, "once", `${w} never sent ${entry.commandId} while its store could not open`);
+      }
 
     // A request still waiting is reachable in Zen, unless an answer from here is on its way, or
     // the user closed its card and the server has not been heard to change it since.
@@ -2416,6 +2822,7 @@ function traceOf(world: World) {
 /** Brings every window up to date: online, every send answered, everything heard. */
 function quiesce(world: World) {
   world.storageFull = false;
+  world.storeOpenFails = false;
   world.online = true;
   for (const win of world.windows) {
     win.config = true;
@@ -2469,6 +2876,10 @@ function quiesce(world: World) {
 function checkPins(world: World) {
   for (const [id, pin] of world.pins) {
     if (world.removedPins.has(id)) continue;
+    const holders = world.windows.filter((win) =>
+      Object.values(win.machine.pins).some((set) => set.pins.some((held) => held.id === id)),
+    );
+    if (holders.length > 1) violate(world, "pins", `pin ${id} is held in both windows at once`);
     if (world.messages.some((message) => message.text.includes(label(id)))) continue;
     if (world.composer.some((text) => text.includes(label(id)))) continue;
     // Notes of a Done or Keep still waiting to go out, which carry the pin or give it back; a
@@ -2507,14 +2918,14 @@ function checkPins(world: World) {
       viewKeys(win).some(
         (itemKey) => itemKey.endsWith(`:${thread}`) && itemKey.startsWith("request:"),
       ) || win.machine.view.current?.thread.threadId === thread;
+    const th = world.threads.get(thread)!;
+    const unlisted = th.snoozedAtMs !== null || th.archived || th.deleted;
     const reachable =
       set.requestId === null
-        ? viewKeys(win).includes(key) ||
-          win.machine.view.current?.key === key ||
-          world.threads.get(thread)!.snoozedAtMs !== null
+        ? viewKeys(win).includes(key) || win.machine.view.current?.key === key || unlisted
         : (request(world, set.requestId).status === "pending" && !hides(win, set.requestId)) ||
           (cardListed && win.machine.view.current?.thread.threadId !== thread) ||
-          world.threads.get(thread)!.snoozedAtMs !== null;
+          unlisted;
     if (!reachable)
       violate(
         world,
@@ -3828,7 +4239,6 @@ const REGRESSIONS: ReadonlyArray<{
       "server takes c4",
       "w0 hears t2#7343",
       "w1 hears t2#48454",
-      "w1 socket drops#14239",
       "c4 ends unheard#2489",
       "new request",
       "w1's store runs a change#10651",
@@ -5581,6 +5991,333 @@ const REGRESSIONS: ReadonlyArray<{
       "server takes c1#4313",
       "w0 sends the dock#13108",
       "reply c1#969",
+    ],
+  },
+  {
+    name: "a direct reply cut by a socket drop is not delivered twice",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1",
+      "w0 hears t1",
+      "w0 types",
+      "w0 pins",
+      "w0 sends the dock",
+      "server takes c3",
+      "w0 socket drops",
+      "offline",
+      "w0 types",
+      "w0 sends the dock",
+      "online",
+      "w0 loads its config",
+      "w0 hears t1",
+      "time passes",
+      "time passes",
+    ],
+  },
+  {
+    name: "pinned notes sent while connected are not delivered twice across a reload",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "new request#12",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "w0 pins",
+      "w0 sends the dock",
+      "server takes c2",
+      "w0 reloads",
+      "w0 loads its config",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "w0 types",
+      "w0 sends the dock",
+      "server takes c6",
+      "time passes",
+    ],
+  },
+  {
+    name: "a reply not confirmed in time does not show as refused",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1",
+      "w0 hears t1",
+      "w0 types",
+      "w0 sends the dock",
+      "c2 is not confirmed in time",
+      "time passes",
+    ],
+  },
+  {
+    name: "a Done goes out when IndexedDB fails to open",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1",
+      "store open fails",
+      "w0 reloads",
+      "w0 loads its config",
+      "w0 hears t1",
+      "w0 done",
+      "time passes",
+    ],
+  },
+  {
+    name: "a take-back that commits after its 10 s bound returns its pins",
+    rule: "pins",
+    threads: 2,
+    script: [
+      "a reply arrives on t1",
+      "a reply arrives on t2",
+      "w0 hears t1",
+      "w0 hears t2",
+      "offline",
+      "w0 pins",
+      "w0 sends the dock",
+      "w0's store falls behind",
+      "w0 takes back c3",
+      "w0's store commits a change after its bound",
+      "w0's store keeps up",
+      "time passes",
+      "time passes",
+    ],
+  },
+  {
+    name: "a refused settle that commits after its 10 s bound moves typed text to the message box",
+    rule: "once",
+    threads: 1,
+    script: [
+      "new request#12",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "offline",
+      "w0 types",
+      "w0 sends the dock",
+      "online",
+      "w0 loads its config",
+      "server refuses c2",
+      "w0's store falls behind",
+      "reply c2",
+      "w0's store commits a change after its bound",
+      "w0's store keeps up",
+      "time passes",
+    ],
+  },
+  {
+    name: "a duplicated tab does not copy drafts or pins from the live tab",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "a reply arrives on t1",
+      "w0 hears t1",
+      "w0 types",
+      "w0 pins",
+      "w0 duplicated",
+      "w1 loads its config",
+      "w1 hears t1",
+      "w0 sends the dock",
+    ],
+  },
+  {
+    name: "a brief snooze refused after its wake time passes stays shown refused",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1",
+      "w0 hears t1",
+      "offline",
+      "w0 snoozes briefly",
+      "time passes",
+      "online",
+      "w0 loads its config",
+      "server takes c1",
+      "reply c1",
+    ],
+  },
+  {
+    name: "a reply refused because its thread was archived keeps its text and shows refused",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1",
+      "w0 hears t1",
+      "offline",
+      "w0 types",
+      "w0 sends the dock",
+      "t1 archived",
+      "online",
+      "w0 loads its config",
+      "w0 hears t1",
+      "server takes c3",
+      "reply c3",
+    ],
+  },
+  {
+    name: "a reply refused because its thread was deleted keeps its text and shows refused",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1",
+      "w0 hears t1",
+      "offline",
+      "w0 types",
+      "w0 sends the dock",
+      "t1 deleted",
+      "online",
+      "w0 loads its config",
+      "w0 hears t1",
+      "server takes c3",
+      "reply c3",
+    ],
+  },
+  {
+    name: "a timed-out approval decline with inline pins moves its pins to the message box",
+    rule: "pins",
+    threads: 1,
+    script: [
+      "new request",
+      "w1 hears t1#28259",
+      "w1 hears detail t1#3692",
+      "w1 types#548",
+      "w1 pins#18919",
+      "w1 sends the dock#13238",
+      "time passes#352",
+      "r1 answered elsewhere#694",
+    ],
+  },
+  {
+    name: "an adopted settle while store open fails waits for the store before running its follow-up",
+    rule: "pins",
+    threads: 2,
+    script: [
+      "t1 archived#11362",
+      "offline#123756",
+      "a reply arrives on t2#3767",
+      "w1 hears t2#4553",
+      "w1 snoozes#7570",
+      "w0 hears t2#5057",
+      "w0 pins#12855",
+      "w0 keeps#7066",
+      "online#66846",
+      "w1 duplicated#530",
+      "w1 reloads#17361",
+      "w0 loads its config#45660",
+      "store open fails#10995",
+      "storage full#8225",
+      "w0 hears t2#8700",
+      "server refuses c4:notes#14960",
+      "server takes c1#15565",
+      "reply c4:notes#22110",
+      "storage recovers#7180",
+      "w0 reloads#3657",
+      "a moment passes#793",
+      "new request",
+    ],
+  },
+  {
+    name: "an offline pick behind an unstored landing does not hide the request's elsewhere outcome",
+    rule: "elsewhere",
+    threads: 3,
+    script: [
+      "new request#58521",
+      "new request",
+      "w0 hears t2#13703",
+      "w0 hears t1#42841",
+      "new request#61715",
+      "w0 hears detail t1#48140",
+      "offline#98870",
+      "new request",
+      "new request#107986",
+      "new request#25668",
+      "w0 picks B in r1#25836",
+      "new request#173201",
+      "w1 duplicated#22684",
+      "w0 hears t1",
+      "online#4027",
+      "w0 loads its config#79331",
+      "store open fails#20507",
+      "w0 hears t2",
+      "w0 hears t3#5026",
+      "w0 hears detail t1",
+      "server takes c1",
+      "offline#14908",
+      "reply c1#55647",
+      "w0 picks B in r1#22299",
+      "w0 hears t1#3080",
+      "w0 hears detail t1",
+    ],
+  },
+  {
+    name: "a direct reply moved to the outbox advances when it lands",
+    rule: "moves",
+    threads: 3,
+    script: [
+      "a reply arrives on t1#4223",
+      "w0 hears t3#5386",
+      "w0 hears t1#2027",
+      "w0 pins#3527",
+      "w0 sends the dock#7346",
+      "time passes#6455",
+    ],
+  },
+  {
+    name: "a failed queueing never jumps behind a take-back in retryStore",
+    rule: "once",
+    threads: 1,
+    script: [
+      "store open fails#21341",
+      "new request",
+      "new request#229333",
+      "w1 duplicated#2410",
+      "w0 hears t1#26808",
+      "offline#65982",
+      "new request",
+      "new request",
+      "w0 hears detail t1#51010",
+      "new request",
+      "w0's store falls behind#11766",
+      "new request#1686",
+      "w0 picks A in r2#12307",
+      "w0 number key#1448",
+      "new request",
+      "w0's store keeps up#12069",
+      "w0 hears t1",
+    ],
+  },
+  {
+    name: "a stale-snapshot window adopting a settle while the store fails waits for the store",
+    rule: "pins",
+    threads: 3,
+    script: [
+      "a reply arrives on t2#826",
+      "offline#242559",
+      "online#127440",
+      "w0 hears t3#13574",
+      "w1 loads its config#62038",
+      "w1 hears t2#32295",
+      "w1 pins#1459",
+      "w1 done#2082",
+      "store open fails#9811",
+      "server refuses c3:notes#19175",
+      "reply c3:notes#1323",
+      "w0 duplicated#17882",
+      "w0 hears t2#39651",
+      "w0 takes a stale copy of a hand-off#16386",
+      "new request",
+    ],
+  },
+  {
+    name: "a timed-out queueing does not send locally while another window sends it from the store",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1",
+      "w0 hears t1",
+      "w0's store falls behind",
+      "w0 done",
+      "w0's store commits a change after its bound",
+      "w1 hears storage",
     ],
   },
 ];

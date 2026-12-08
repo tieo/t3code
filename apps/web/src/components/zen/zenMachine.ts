@@ -70,6 +70,7 @@ import {
   type ZenOutboxOp,
   type ZenOutboxOpenItem,
   type ZenOutboxOpResult,
+  type ZenOutboxReceipts,
 } from "./zenOutbox";
 
 export type ZenUndoAction = "answered" | "replied" | "done" | "kept" | "snoozed" | "closed";
@@ -102,6 +103,9 @@ function zenSendOutcome(result: ZenSendResult, outbox: boolean): ZenOutcome {
       ? String(result.error._tag)
       : null;
   if (tag !== null && CONFIG_PENDING.has(tag)) return "unknown";
+  // The host did not confirm in time, or the socket was gone as it went: it may have landed, and
+  // a send whose outcome is unknown goes again under its own command id.
+  if (tag === "EnvironmentRpcUnavailableError") return "unknown";
   // An outbox entry keeps trying what its retry rule calls passing; a direct send says it failed.
   if (outbox && shouldRetryThreadOutboxDelivery(result.error)) return "unknown";
   return "refused";
@@ -200,6 +204,8 @@ type ZenCommand = (
   readonly thread: ScopedThreadRef;
   /** When it went out, so a send that never answers counts as one that may have landed. */
   readonly at: number;
+  /** What it sent, so one whose outcome nobody knows goes again under its own command id. */
+  readonly step?: Extract<ZenSendStep, { commandId: CommandId }>;
 };
 
 /** A Done, Keep or Remind this window gave, kept until its send settles. */
@@ -211,7 +217,13 @@ type ZenLeaving =
       readonly pins: ZenPinSet | null;
       readonly from: ZenFrom;
     }
-  | { readonly kind: "snooze"; readonly item: ZenItem; readonly from: ZenFrom };
+  | { readonly kind: "snooze"; readonly item: ZenItem; readonly from: ZenFrom }
+  | {
+      readonly kind: "reply";
+      readonly item: ZenItem;
+      readonly staysOpen: boolean;
+      readonly from: ZenFrom;
+    };
 
 /** Something the user gave on an item that the machine refused, shown on its card until they move on. */
 export interface ZenRefusal {
@@ -293,6 +305,8 @@ interface ZenWrite {
   readonly failed: boolean;
   /** Made while an earlier change waits to be retried, so it waits too, behind it. */
   readonly held?: true;
+  /** Timed out without knowing whether IndexedDB committed it, so another window may already see it. */
+  readonly hadUncertain?: true;
 }
 
 /** An entry this window sends: the step on its way, once its claim took, and since when. */
@@ -305,7 +319,7 @@ interface ZenSending {
 }
 
 export interface ZenOutboxState {
-  /** The first read of the store came back; nothing goes out before. */
+  /** The first read of the store came back; before it, only a broken store lets own entries go. */
   readonly loaded: boolean;
   /** The store as last read or written here. */
   readonly stored: ZenOutboxEntries;
@@ -313,10 +327,14 @@ export interface ZenOutboxState {
   readonly entries: ZenOutboxEntries;
   /** The commands that left the outbox, in the same view. */
   readonly gone: ZenOutboxGone;
+  /** Committed one-shot op results kept by the store, in the same view. */
+  readonly receipts: ZenOutboxReceipts;
   readonly writes: ReadonlyArray<ZenWrite>;
   readonly nextWrite: number;
   readonly storeFailed: boolean;
-  /** When a change the store refused is tried again. */
+  /** Failed initial reads in a row, to back off retrying a broken store. */
+  readonly readFailures: number;
+  /** When a change or read the store refused is tried again. */
   readonly retryStoreAt: number | null;
   readonly sending: Readonly<Record<string, ZenSending>>;
   /** When the store last refused this window's claim on an entry, which waits before claiming again. */
@@ -472,6 +490,8 @@ export type ZenEffect =
   | { readonly type: "send"; readonly id: string; readonly step: ZenSendStep }
   /** One change to the shared outbox; how it went comes back as `stored` or `store-failed`. */
   | { readonly type: "store"; readonly write: number; readonly ops: ReadonlyArray<ZenOutboxOp> }
+  /** Read the shared outbox again after an earlier open or read failed. */
+  | { readonly type: "read-store" }
   | { readonly type: "composer"; readonly thread: ScopedThreadRef; readonly text: string }
   | { readonly type: "toast"; readonly toast: ZenToast }
   /** Dispatch a tick at this time, for a send to try again. */
@@ -500,13 +520,15 @@ export type ZenEvent =
       readonly write: number | null;
       readonly entries: ZenOutboxEntries;
       readonly gone: ZenOutboxGone;
+      readonly receipts?: ZenOutboxReceipts;
       readonly results?: ReadonlyArray<ZenOutboxOpResult>;
     }
   /** Changes a closed page handed on, which this window stores as its own. */
   | { readonly type: "adopt"; readonly ops: ReadonlyArray<ZenOutboxOp> }
   /** What this tab's page had not sent before it reloaded. */
   | { readonly type: "drafts"; readonly saved: ZenDrafts }
-  | { readonly type: "store-failed"; readonly write: number }
+  | { readonly type: "store-failed"; readonly write: number; readonly uncertain?: boolean }
+  | { readonly type: "store-read-failed" }
   | { readonly type: "sent"; readonly id: string; readonly result: ZenSendResult }
   | { readonly type: "tick" }
   | { readonly type: "thread-undone"; readonly thread: ScopedThreadRef }
@@ -598,9 +620,11 @@ export function zenMachine(windowId: string): ZenMachine {
       stored: {},
       entries: {},
       gone: {},
+      receipts: {},
       writes: [],
       nextWrite: 1,
       storeFailed: false,
+      readFailures: 0,
       retryStoreAt: null,
       sending: {},
       claimRefused: {},
@@ -669,13 +693,26 @@ function setOutbox(ctx: Ctx, next: Partial<ZenOutboxState>) {
  * to the message box, pins back, a toast) waits for the store to say it took, so only the window
  * whose change took does it. Returns how it went in this window's copy.
  */
+function stampOps(
+  windowId: string,
+  writeId: number,
+  ops: ReadonlyArray<ZenOutboxOp>,
+): ReadonlyArray<ZenOutboxOp> {
+  return ops.map((op, index) => {
+    if (op.op !== "queue" && op.op !== "take-back" && op.op !== "settle") return op;
+    if (op.opId !== undefined) return op;
+    return { ...op, opId: `${windowId}:${writeId}:${index}` };
+  });
+}
+
 function writeOutbox(
   ctx: Ctx,
-  ops: ReadonlyArray<ZenOutboxOp>,
+  rawOps: ReadonlyArray<ZenOutboxOp>,
   follows: ReadonlyArray<{ readonly op: number; readonly follow: ZenThen }> = [],
 ): ReadonlyArray<ZenOutboxOpResult> {
   const outbox = ctx.s.outbox;
-  const applied = applyZenOutboxOps(outbox.entries, ops, ctx.io.now, outbox.gone);
+  const ops = stampOps(ctx.s.windowId, outbox.nextWrite, rawOps);
+  const applied = applyZenOutboxOps(outbox.entries, ops, ctx.io.now, outbox.gone, outbox.receipts);
   // The store takes changes in the order they were made, so none goes ahead of one it refused.
   const behind = outbox.writes.some((candidate) => candidate.failed);
   const write: ZenWrite = {
@@ -689,6 +726,7 @@ function writeOutbox(
   setOutbox(ctx, {
     entries: applied.entries,
     gone: applied.gone,
+    receipts: applied.receipts,
     writes: [...outbox.writes, write],
     nextWrite: outbox.nextWrite + 1,
   });
@@ -696,15 +734,26 @@ function writeOutbox(
   return applied.results;
 }
 
-/** An entry the store has not got and no change on its way to the store carries; before the first
- * read, nothing is known not to be in the store. */
+/**
+ * An entry the store has not got and no change on its way to the store carries; before the first
+ * read, only a store that already failed lets this window know its own entry is not stored.
+ * A queueing that timed out may still have committed, so this window does not send it alone.
+ */
 function onlyHere(outbox: ZenOutboxState, id: string) {
-  return (
-    outbox.loaded &&
-    outbox.stored[id] === undefined &&
-    !outbox.writes.some(
-      (write) => !write.failed && write.ops.some((op) => op.op === "queue" && op.entry.id === id),
+  if (outbox.stored[id] !== undefined) return false;
+  if (
+    outbox.writes.some(
+      (write) =>
+        (!write.failed || write.hadUncertain === true) &&
+        write.ops.some((op) => op.op === "queue" && op.entry.id === id),
     )
+  )
+    return false;
+  return outbox.writes.some(
+    (write) =>
+      write.failed &&
+      write.hadUncertain !== true &&
+      write.ops.some((op) => op.op === "queue" && op.entry.id === id),
   );
 }
 
@@ -720,51 +769,75 @@ function ownOnlyHere(s: ZenMachine, entry: ZenOutboxEntry) {
 function viewOf(
   stored: ZenOutboxEntries,
   gone: ZenOutboxGone,
+  receipts: ZenOutboxReceipts,
   writes: ReadonlyArray<ZenWrite>,
   now: number,
 ) {
-  return writes.reduce<{ entries: ZenOutboxEntries; gone: ZenOutboxGone }>(
-    (view, write) => applyZenOutboxOps(view.entries, write.ops, now, view.gone),
-    { entries: stored, gone },
-  );
+  return writes.reduce<{
+    entries: ZenOutboxEntries;
+    gone: ZenOutboxGone;
+    receipts: ZenOutboxReceipts;
+  }>((view, write) => applyZenOutboxOps(view.entries, write.ops, now, view.gone, view.receipts), {
+    entries: stored,
+    gone,
+    receipts,
+  });
 }
 
 /**
  * What this window has not stored yet that a user gave: a closing page hands it on. An entry goes
- * as this window last saw it, so one already tried stays tried and is never replaced.
+ * as this window last saw it, so one already tried stays tried and is never replaced. A reply or
+ * notes still out goes on too, under its own command id, so the next page neither loses nor
+ * repeats it.
  */
 export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
   const entries = state.outbox.entries;
-  return state.outbox.writes.flatMap((write) =>
-    write.ops.flatMap((op): ReadonlyArray<ZenOutboxOp> => {
+  const unstored = state.outbox.writes.flatMap((write) =>
+    write.ops.flatMap((op, index): ReadonlyArray<ZenOutboxOp> => {
       if (op.op === "take-back") return [op];
+      if (op.op === "settle" && op.outcome === "refused") {
+        const match = write.follows.find(
+          (item) => item.op === index && item.follow.kind === "settled",
+        );
+        if (match?.follow.kind !== "settled") return [];
+        return [{ ...op, entry: match.follow.entry }];
+      }
       if (op.op !== "queue") return [];
       const seen = entries[op.entry.id];
-      return [seen?.commandId === op.entry.commandId ? { ...op, entry: seen } : op];
+      if (seen?.commandId !== op.entry.commandId) return [op];
+      if (seen.settled !== op.entry.settled) {
+        const { opId: _drop, ...rest } = op;
+        return [{ ...rest, entry: seen }];
+      }
+      return [{ ...op, entry: seen }];
     }),
   );
+  const out = Object.values(state.commands).flatMap((command): ReadonlyArray<ZenOutboxOp> => {
+    const entry = sentMessageEntry(state, command);
+    return entry === null ? [] : [{ op: "queue", entry: { ...entry, attempts: 1 } }];
+  });
+  return [...unstored, ...out];
 }
 
 /**
- * What this window has not sent: kept by the tab across a reload. Pins on their way in a send made
- * while connected come back too, as typed text does, should the page close before it answers.
+ * What this window has not sent: kept by the tab across a reload. Pins waiting to go after an
+ * answer still out come back with it; pins already sent with a reply or as notes go on in the
+ * hand-off instead, so they are never offered to be sent twice.
  */
 export function zenDrafts(state: ZenMachine): ZenDrafts {
+  const dock: Record<string, string> = { ...state.dock };
   const pins: Record<string, ZenPinSet> = { ...state.pins };
   for (const command of Object.values(state.commands)) {
-    if (command.pins === null) continue;
-    const key =
-      command.kind === "notes"
-        ? command.key
-        : command.kind === "answer"
-          ? command.pinKey
-          : command.dockKey;
+    if (command.kind === "reply" && dock[command.dockKey] === command.text)
+      delete dock[command.dockKey];
+    if (command.kind !== "answer" || !command.notesAfter || command.pins === null) continue;
+    const key = command.pinKey;
     const kept = pins[key]?.pins.filter(
       (pin) => !command.pins!.pins.some((own) => own.id === pin.id),
     );
     pins[key] = { ...command.pins, pins: [...(kept ?? []), ...command.pins.pins] };
   }
-  return { dock: state.dock, pins, drafts: state.drafts };
+  return { dock, pins, drafts: state.drafts };
 }
 
 /** Moves text given offline that can no longer go out to its thread's message box. */
@@ -994,7 +1067,7 @@ function sendDirect(
   command: ZenCommand,
   step: Extract<ZenSendStep, { commandId: CommandId }>,
 ) {
-  patch(ctx, { commands: { ...ctx.s.commands, [step.commandId]: command } });
+  patch(ctx, { commands: { ...ctx.s.commands, [step.commandId]: { ...command, step } } });
   ctx.effects.push({ type: "send", id: step.commandId, step });
   ctx.effects.push({ type: "wake", at: ctx.io.now + ZEN_STEP_BOUND_MS });
 }
@@ -1010,6 +1083,60 @@ function movePinsToComposer(ctx: Ctx, key: string) {
 
 const itemOf = (ctx: Ctx, thread: ScopedThreadRef) =>
   ctx.s.queue.find((item) => zenThreadKey(item.thread) === zenThreadKey(thread)) ?? null;
+
+/**
+ * A reply or notes sent while connected, as an outbox entry under its own command id and already
+ * tried: any window sends it again, and the server answers a repeat from its receipt, so what the
+ * user gave reaches the agent once and never comes back to be sent anew.
+ */
+function sentMessageEntry(
+  s: ZenMachine,
+  command: ZenCommand,
+): Extract<ZenOutboxEntry, { kind: "message" }> | null {
+  const step = command.step;
+  if (step?.kind !== "message" || command.kind === "answer") return null;
+  const pins =
+    command.kind === "reply"
+      ? command.pins === null
+        ? null
+        : { key: command.dockKey, set: command.pins }
+      : { key: command.key, set: command.pins };
+  const item =
+    command.kind === "reply"
+      ? command.item
+      : (s.queue.find(
+          (candidate) => zenThreadKey(candidate.thread) === zenThreadKey(command.thread),
+        ) ?? null);
+  return {
+    id: `message:${step.messageId}`,
+    commandId: step.commandId,
+    kind: "message",
+    environmentId: command.thread.environmentId,
+    threadId: command.thread.threadId,
+    itemKey: item?.key ?? `request:${zenThreadKey(command.thread)}`,
+    ...(item === null ? {} : { item }),
+    queuedAt: iso(command.at),
+    queuedBy: s.windowId,
+    attemptedAt: iso(command.at),
+    messageId: step.messageId,
+    text: step.message.text,
+    runtimeMode: step.message.runtimeMode,
+    interactionMode: step.message.interactionMode,
+    ...(pins === null
+      ? {}
+      : { pins: { key: pins.key, requestId: pins.set.requestId, pins: pins.set.pins } }),
+  };
+}
+
+/** A reply or notes whose outcome nobody knows goes on from the outbox after a wait. */
+function sendFromOutbox(ctx: Ctx, command: ZenCommand): boolean {
+  const entry = sentMessageEntry(ctx.s, command);
+  if (entry === null) return false;
+  const at = ctx.io.now + threadOutboxRetryDelayMs(1);
+  queueEntry(ctx, { ...entry, attempts: 1, retryAt: iso(at) });
+  ctx.effects.push({ type: "wake", at });
+  return true;
+}
 
 // What the user sees.
 
@@ -1743,6 +1870,12 @@ function leftHere(
       returnPins(ctx, itemKey, leaving.pins);
     return;
   }
+  if (leaving.kind === "reply") {
+    settleClosing(ctx, commandId);
+    if (!leaving.staysOpen) setUndo(ctx, "replied", null, null);
+    advance(ctx, leaving.from);
+    return;
+  }
   const thread = zenThreadKey(leaving.item.thread);
   patch(ctx, { doneOn: { ...ctx.s.doneOn, [itemKey]: thread } });
   // Only while the user still holds it: after an undo or a move it is theirs to look at again.
@@ -1989,7 +2122,18 @@ function settleDirect(ctx: Ctx, commandId: string, result: ZenSendResult | null)
           commandId,
           outcome === "unknown" ? "unsure" : null,
         );
-        returnPins(ctx, command.pinKey, command.pins);
+        // Pins in a decision's feedback went with it: a refusal returns them, while an unknown
+        // outcome moves them to the message box so they are neither lost nor sent twice.
+        if (command.notesAfter || outcome === "refused")
+          returnPins(ctx, command.pinKey, command.pins);
+        else if (command.pins !== null) {
+          const text = zenPinsMessage(command.pins.pins);
+          if (text !== null) ctx.effects.push({ type: "composer", thread: command.thread, text });
+          ctx.effects.push({
+            type: "toast",
+            toast: { kind: "pins-moved", thread: command.thread },
+          });
+        }
         return;
       }
       setCommandState(ctx, command.mark, thread, commandId, "landed");
@@ -2006,18 +2150,33 @@ function settleDirect(ctx: Ctx, commandId: string, result: ZenSendResult | null)
     }
     case "notes":
       if (outcome === "ok") return;
-      // Notes after an answer would go out again on their own, and cut off they may have landed.
+      if (outcome === "unknown" && sendFromOutbox(ctx, command)) return;
+      // Refused notes after an answer would go out again on their own: the message box keeps them.
       if (command.pins.requestId !== null) {
         const text = zenPinsMessage(command.pins.pins);
         if (text !== null) ctx.effects.push({ type: "composer", thread: command.thread, text });
-        if (outcome === "unknown")
-          ctx.effects.push({
-            type: "toast",
-            toast: { kind: "pins-moved", thread: command.thread },
-          });
       } else returnPins(ctx, command.key, command.pins);
       return;
     case "reply":
+      if (outcome === "unknown" && sendFromOutbox(ctx, command)) {
+        patch(ctx, {
+          dock: without(ctx.s.dock, command.dockKey),
+          ...(command.advance === null
+            ? {}
+            : {
+                leaving: {
+                  ...ctx.s.leaving,
+                  [commandId]: {
+                    kind: "reply",
+                    item: command.item,
+                    staysOpen: command.staysOpen,
+                    from: command.advance,
+                  },
+                },
+              }),
+        });
+        return;
+      }
       if (outcome !== "ok") {
         returnPins(ctx, command.dockKey, command.pins);
         dropClosingOf(ctx, commandId);
@@ -2349,9 +2508,13 @@ function settledHere(
     }
     case "message":
       if (outcome === "ok") {
-        settleClosing(ctx, entry.commandId);
+        if (ctx.s.leaving[entry.commandId]?.kind === "reply")
+          leftHere(ctx, entry.commandId, "ok", true, false);
+        else settleClosing(ctx, entry.commandId);
         return;
       }
+      if (ctx.s.leaving[entry.commandId] !== undefined)
+        patch(ctx, { leaving: without(ctx.s.leaving, entry.commandId) });
       dropClosingOf(ctx, entry.commandId);
       ctx.effects.push({
         type: "toast",
@@ -2447,25 +2610,19 @@ function follow(ctx: Ctx, write: ZenWrite, results: ReadonlyArray<ZenOutboxOpRes
 }
 
 /** The store refused a change: it is tried again; one about an entry only this window holds goes on. */
-function storeFailed(ctx: Ctx, writeId: number) {
+function storeFailed(ctx: Ctx, writeId: number, uncertain = false) {
   const outbox = ctx.s.outbox;
   const write = outbox.writes.find((candidate) => candidate.id === writeId);
   if (write === undefined) return;
+  const isUncertain = write.hadUncertain === true || uncertain;
   // A claim goes on without the store only for an entry this window queued and alone holds.
   // A queueing waits for the store's word, which can still refuse it, as notes whose answer went.
+  // A write that timed out may still have committed, so its follow-ups wait for its retry receipt.
   const goesNow = ({ follow: then }: { readonly follow: ZenThen }) => {
-    if (then.kind === "queued") return false;
+    if (isUncertain || then.kind === "queued") return false;
     // Only a take-back of a queueing the store refused too ends here; one handed on from a closed
     // page may meet its entry in the store, so it waits for the store's word.
-    if (then.kind === "taken-back")
-      return (
-        onlyHere(outbox, then.id) &&
-        outbox.writes.some(
-          (candidate) =>
-            (candidate.failed || candidate.id === writeId) &&
-            candidate.ops.some((op) => op.op === "queue" && op.entry.id === then.id),
-        )
-      );
+    if (then.kind === "taken-back") return onlyHere(outbox, then.id);
     if (then.kind !== "claim") return onlyHere(outbox, then.entry.id);
     const entry = outbox.entries[then.id];
     return entry !== undefined && ownOnlyHere(ctx.s, entry);
@@ -2477,7 +2634,12 @@ function storeFailed(ctx: Ctx, writeId: number) {
     writes: outbox.writes.map((candidate) => {
       if (candidate.id !== writeId) return candidate;
       const { held: _held, ...rest } = candidate;
-      return { ...rest, follows: later, failed: true };
+      return {
+        ...rest,
+        follows: later,
+        failed: true,
+        ...(isUncertain ? { hadUncertain: true as const } : {}),
+      };
     }),
     storeFailed: true,
     retryStoreAt: retryAt,
@@ -2496,9 +2658,12 @@ function holdBehind(ctx: Ctx) {
 function retryStore(ctx: Ctx) {
   const outbox = ctx.s.outbox;
   if (outbox.retryStoreAt === null || outbox.retryStoreAt > ctx.io.now) return;
+  // Wait for any in-flight writes to settle first so failed writes never jump behind newer ones.
+  if (outbox.writes.some((write) => !write.failed)) return;
   const failed = outbox.writes.filter((write) => write.failed);
   if (failed.length === 0) {
     setOutbox(ctx, { retryStoreAt: null });
+    if (!outbox.loaded && outbox.storeFailed) ctx.effects.push({ type: "read-store" });
     return;
   }
   const ops: ZenOutboxOp[] = [];
@@ -2522,9 +2687,17 @@ function retryStore(ctx: Ctx) {
       });
       optimistic.push({ took: true, removed: [] });
     }
-  const merged: ZenWrite = { id: outbox.nextWrite, ops, follows, optimistic, failed: false };
+  const hadUncertain = failed.some((write) => write.hadUncertain === true);
+  const merged: ZenWrite = {
+    id: outbox.nextWrite,
+    ops,
+    follows,
+    optimistic,
+    failed: false,
+    ...(hadUncertain ? { hadUncertain: true as const } : {}),
+  };
   setOutbox(ctx, {
-    writes: [...outbox.writes.filter((write) => !write.failed), merged],
+    writes: [merged, ...outbox.writes.filter((write) => !write.failed)],
     nextWrite: outbox.nextWrite + 1,
     retryStoreAt: null,
   });
@@ -2655,7 +2828,7 @@ function dropMark(ctx: Ctx, entry: ZenOutboxEntry) {
 /** Sends what waits in the outbox for each machine that is ready, one step at a time. */
 function deliver(ctx: Ctx) {
   const outbox = ctx.s.outbox;
-  if (!outbox.loaded) return;
+  if (!outbox.loaded && !outbox.storeFailed) return;
   const now = ctx.io.now;
   // Landings every window had time to read; a refusal stays until the user moves past its item.
   const stale = Object.values(outbox.entries).filter((entry) =>
@@ -2848,6 +3021,7 @@ function resolveCard(ctx: Ctx) {
 function storeMaySend(s: ZenMachine, id: string) {
   const stored = s.outbox.stored[id];
   if (stored === undefined || stored.settled !== undefined) return false;
+  if (s.outbox.entries[id]?.settled !== undefined) return false;
   return s.outbox.writes.some((write) =>
     write.ops.some((op) =>
       op.op === "queue"
@@ -2948,16 +3122,32 @@ function apply(ctx: Ctx, event: ZenEvent) {
       setOutbox(ctx, {
         loaded: true,
         stored: event.entries,
-        ...viewOf(event.entries, event.gone, writes, ctx.io.now),
+        ...viewOf(event.entries, event.gone, event.receipts ?? {}, writes, ctx.io.now),
         writes,
         storeFailed: writes.some((candidate) => candidate.failed),
+        readFailures: 0,
       });
       if (write !== undefined && event.results !== undefined) follow(ctx, write, event.results);
       return;
     }
     case "store-failed":
-      storeFailed(ctx, event.write);
+      storeFailed(ctx, event.write, event.uncertain === true);
       return;
+    case "store-read-failed": {
+      const outbox = ctx.s.outbox;
+      if (outbox.loaded) return;
+      const attempts = outbox.readFailures + 1;
+      const delay = Math.min(STORE_RETRY_MS * 2 ** Math.min(attempts - 1, 4), 60_000);
+      const retryAt = outbox.retryStoreAt ?? ctx.io.now + delay;
+      setOutbox(ctx, {
+        storeFailed: true,
+        readFailures: attempts,
+        retryStoreAt: retryAt,
+      });
+      if (!outbox.storeFailed) ctx.effects.push({ type: "toast", toast: { kind: "store-failed" } });
+      ctx.effects.push({ type: "wake", at: retryAt });
+      return;
+    }
     case "drafts": {
       // What this page did since it opened stays on top of what it kept from before.
       const pins: Record<string, ZenPinSet> = { ...event.saved.pins };
@@ -2973,7 +3163,18 @@ function apply(ctx: Ctx, event: ZenEvent) {
       return;
     }
     case "adopt": {
-      const ops = event.ops.filter((op) => op.op === "queue" || op.op === "take-back");
+      const ops = event.ops
+        .filter(
+          (op): op is Extract<ZenOutboxOp, { op: "queue" | "take-back" | "settle" }> =>
+            op.op === "queue" ||
+            op.op === "take-back" ||
+            (op.op === "settle" && op.entry !== undefined),
+        )
+        .map((op) => {
+          if (op.opId === undefined) return op;
+          const { opId, ...rest } = op;
+          return { ...rest, claimReceipt: op.claimReceipt ?? opId };
+        });
       if (ops.length === 0) return;
       writeOutbox(
         ctx,
@@ -2983,7 +3184,15 @@ function apply(ctx: Ctx, event: ZenEvent) {
           follow:
             op.op === "queue"
               ? { kind: "queued" as const, entry: op.entry }
-              : { kind: "taken-back" as const, id: op.id, adopted: true as const },
+              : op.op === "take-back"
+                ? { kind: "taken-back" as const, id: op.id, adopted: true as const }
+                : {
+                    kind: "settled" as const,
+                    entry: op.entry!,
+                    outcome: op.outcome,
+                    message: op.message,
+                    notesSent: op.notesSent,
+                  },
         })),
       );
       return;
