@@ -1,6 +1,4 @@
-import type { LinkedView } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { T, Var } from "gt-react";
 import { useRef, useState } from "react";
 
@@ -10,13 +8,14 @@ import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "~/components/Works
 import { WorkspacePageHeader } from "~/components/WorkspacePageHeader";
 import { isElectron } from "~/env";
 import { workspaceAreaProps } from "~/lib/workspaceFocus";
-import { usePrimaryEnvironment } from "~/state/environments";
-import { primaryServerSettingsAtom } from "~/state/server";
+import { useServerConfigs } from "~/state/entities";
+import { usePrimaryEnvironmentId } from "~/state/environments";
 import { Button } from "../ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { SidebarInset } from "../ui/sidebar";
 import { Spinner } from "../ui/spinner";
 import { LinkedViewIcon } from "./LinkedViewIcon";
+import { findLinkedView } from "./linkedViews.logic";
 
 // The theme a view reads to look like T3; it gets these again whenever its frame loads.
 const THEME_TOKENS = [
@@ -46,25 +45,33 @@ function themeTokens(): Record<string, string> {
 
 export function LinkedViewPage() {
   const { viewId } = useParams({ from: "/_chat/views/$viewId" });
-  const view = useAtomValue(primaryServerSettingsAtom).linkedViews.find(
-    (candidate: LinkedView) => candidate.id === viewId,
+  const { environmentId: requestedEnvironmentId } = useSearch({ from: "/_chat/views/$viewId" });
+  const serverConfigs = useServerConfigs();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const resolved = findLinkedView(
+    serverConfigs,
+    primaryEnvironmentId,
+    viewId,
+    requestedEnvironmentId,
   );
-  const environmentId = usePrimaryEnvironment()?.environmentId ?? null;
+  const view = resolved?.view;
+  const environmentId = resolved?.environmentId ?? null;
+  const viewKey = `${environmentId ?? ""}:${viewId}`;
   // The frame keeps the first URL it loads for this view, so later mints do not reload the page.
-  const [loaded, setLoaded] = useState<{ viewId: string; src: string } | null>(null);
-  const adopted = loaded?.viewId === viewId ? loaded.src : null;
+  const [loaded, setLoaded] = useState<{ viewKey: string; src: string } | null>(null);
+  const adopted = loaded?.viewKey === viewKey ? loaded.src : null;
   const url = useLongLivedAssetUrl(view === undefined || adopted !== null ? null : environmentId, {
     _tag: "linked-view",
     viewId,
   });
-  if (adopted === null && url._tag === "Success") setLoaded({ viewId, src: url.url });
+  if (adopted === null && url._tag === "Success") setLoaded({ viewKey, src: url.url });
   const resource = { _tag: "linked-view" as const, viewId };
   const refresh = useAssetUrlRefresh(environmentId, resource);
   const [retrying, setRetrying] = useState(false);
   const retry = () => {
     setRetrying(true);
     void refresh()
-      .then((src) => src !== null && setLoaded({ viewId, src }))
+      .then((src) => src !== null && setLoaded({ viewKey, src }))
       .catch(() => undefined)
       .finally(() => setRetrying(false));
   };
@@ -120,7 +127,7 @@ export function LinkedViewPage() {
           sandbox="allow-scripts allow-forms allow-popups"
           referrerPolicy="no-referrer"
         />
-      ) : view !== undefined && url._tag !== "Failure" ? (
+      ) : (view !== undefined && url._tag !== "Failure") || serverConfigs.size === 0 ? (
         <div className="flex min-h-0 flex-1 items-center justify-center">
           <Spinner />
         </div>
