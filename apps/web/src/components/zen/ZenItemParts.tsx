@@ -8,6 +8,7 @@ import {
   ChevronRightIcon,
   CircleCheckIcon,
   CircleDashedIcon,
+  ClockIcon,
   CornerDownRightIcon,
   FileTextIcon,
   LoaderCircleIcon,
@@ -276,7 +277,8 @@ export function ZenReadActions({
   onKeep,
   remind,
 }: {
-  pending: "done" | "keep" | null;
+  /** A Done or Keep given here, on its way or waiting to be sent. */
+  pending: { readonly action: "done" | "keep" | "snooze"; readonly sending: boolean } | null;
   onDone: () => void;
   /** Null when there is nothing to keep, such as a thread already pinned. */
   onKeep: (() => void) | null;
@@ -293,7 +295,13 @@ export function ZenReadActions({
         className="max-sm:col-span-2"
         onClick={onDone}
       >
-        {pending === "done" ? <LoaderCircleIcon className="animate-spin" /> : <CheckIcon />}
+        {pending?.action !== "done" ? (
+          <CheckIcon />
+        ) : pending.sending ? (
+          <LoaderCircleIcon className="animate-spin" />
+        ) : (
+          <ClockIcon />
+        )}
         <T>Done</T>
       </Button>
       {onKeep ? (
@@ -305,7 +313,13 @@ export function ZenReadActions({
           className="max-sm:col-span-1"
           onClick={onKeep}
         >
-          {pending === "keep" ? <LoaderCircleIcon className="animate-spin" /> : <PinIcon />}
+          {pending?.action !== "keep" ? (
+            <PinIcon />
+          ) : pending.sending ? (
+            <LoaderCircleIcon className="animate-spin" />
+          ) : (
+            <ClockIcon />
+          )}
           <T>Keep</T>
         </Button>
       ) : null}
