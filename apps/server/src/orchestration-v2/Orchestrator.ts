@@ -8014,12 +8014,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
 
-    // After the stale continuation checks above, which accept so their senders stop retrying.
-    if (projection.thread.deletedAt !== null) {
+    if (projection.thread.archivedAt !== null || projection.thread.deletedAt !== null) {
+      // Agent deliveries from the server settle quietly so their workers do not retry; anything a
+      // user or an MCP caller sent is refused, so the caller rolls back what it staged.
+      if (
+        command.createdBy === "agent" &&
+        (command.creationSource === "server" || command.creationSource === "provider")
+      ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: yield* DateTime.now,
+          payload: projection.thread,
+        });
+        return;
+      }
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: `Thread ${command.threadId} is deleted.`,
+        cause: `Thread ${command.threadId} is ${projection.thread.deletedAt !== null ? "deleted" : "archived"}.`,
       });
     }
 
