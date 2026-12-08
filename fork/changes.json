@@ -118,6 +118,25 @@
         "https://github.com/pingdotgg/t3code/issues/41220",
         "https://github.com/pingdotgg/t3code/pull/41240"
       ]
+    },
+    {
+      "id": "antigravity-steer-read-at-next-step",
+      "summary": "An Antigravity steer counts as read once agy's next model step starts, also after a tool-only step with no reply text, so a stop or restart no longer re-queues and holds a steer the agent already read; adopts upstream PR 49642",
+      "terms": [
+        "antigravity steer pending",
+        "deferred prompt steer",
+        "steer stuck pending",
+        "completedPreSteerReply",
+        "steer usage_update tool_call",
+        "promptSteerBoundary"
+      ],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/pull/49642",
+        "https://github.com/pingdotgg/t3code/pull/50998",
+        "https://github.com/pingdotgg/t3code/pull/51003",
+        "https://github.com/pingdotgg/t3code/issues/48620",
+        "https://github.com/pingdotgg/t3code/issues/49383"
+      ]
     }
   ]
 }
