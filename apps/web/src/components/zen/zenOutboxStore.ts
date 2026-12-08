@@ -191,24 +191,26 @@ export function openZenOutboxStore(): ZenOutboxStore {
   let ready: Promise<IDBDatabase> | null = null;
   const getDb = () => {
     if (ready !== null) return ready;
-    const attempt = open().then(async (db) => {
-      db.onclose = () => {
-        if (ready === attempt) ready = null;
-      };
-      db.onversionchange = () => {
-        db.close();
-        if (ready === attempt) ready = null;
-      };
-      await migrate(db).catch((error: unknown) => {
-        console.error("Zen could not move its earlier outbox into IndexedDB.", error);
+    const pending: Promise<IDBDatabase> = open()
+      .then(async (db) => {
+        db.onclose = () => {
+          if (ready === pending) ready = null;
+        };
+        db.onversionchange = () => {
+          db.close();
+          if (ready === pending) ready = null;
+        };
+        await migrate(db).catch((error: unknown) => {
+          console.error("Zen could not move its earlier outbox into IndexedDB.", error);
+        });
+        return db;
+      })
+      .catch((error: unknown) => {
+        if (ready === pending) ready = null;
+        throw error;
       });
-      return db;
-    });
-    ready = attempt.catch((error: unknown) => {
-      if (ready === attempt) ready = null;
-      throw error;
-    });
-    return ready;
+    ready = pending;
+    return pending;
   };
   return {
     transact: async (ops) => {
