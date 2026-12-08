@@ -10,7 +10,7 @@ import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg } from "gt-react";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 
 import { readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { onThreadUndo } from "~/hooks/showThreadUndoNotice";
@@ -27,11 +27,14 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   zenDrafts,
   zenHandOff,
+  zenThreadInfo,
   type ZenEffect,
   type ZenSendResult,
   type ZenSendStep,
+  type ZenThreadInfo,
   type ZenToast,
 } from "./zenMachine";
+import { useZenNow, useZenQueue } from "./useZenQueue";
 import { openZenDraftStore } from "./zenDraftStore";
 import { openZenOutboxStore } from "./zenOutboxStore";
 import { dispatchZen, setZenRunner, useZenStore } from "./zenStore";
@@ -51,19 +54,30 @@ function resultOf(result: Result): ZenSendResult {
   };
 }
 
-// One timer for the earliest time the machine asked to look again; later asks wait for it.
-let wakeAt: number | null = null;
+// Every time the machine asked to look again is kept; one timer waits for the earliest of them.
+const wakeTimes: number[] = [];
 let wakeTimer: number | undefined;
+let wakeTimerAt: number | null = null;
 function wake(at: number) {
-  if (wakeAt !== null && wakeAt <= at) return;
+  if (!wakeTimes.includes(at)) wakeTimes.push(at);
+  armWake();
+}
+function armWake() {
+  const next = wakeTimes.length === 0 ? null : Math.min(...wakeTimes);
+  if (next === wakeTimerAt) return;
   window.clearTimeout(wakeTimer);
-  wakeAt = at;
+  wakeTimerAt = next;
+  if (next === null) return;
   wakeTimer = window.setTimeout(
     () => {
-      wakeAt = null;
+      wakeTimerAt = null;
+      const now = Math.max(Date.now(), next);
+      for (let index = wakeTimes.length - 1; index >= 0; index--)
+        if (wakeTimes[index]! <= now) wakeTimes.splice(index, 1);
       dispatchZen({ type: "tick" });
+      armWake();
     },
-    Math.max(0, at - Date.now()),
+    Math.max(0, next - Date.now()),
   );
 }
 
@@ -82,29 +96,55 @@ function runStore(effect: Extract<ZenEffect, { type: "store" }>) {
   const outbox = store;
   storeWaiting += 1;
   storeQueue = storeQueue.then(async () => {
+    let timedOut = false;
     try {
       if (storeBroken) {
-        dispatchZen({ type: "store-failed", write: effect.write });
+        dispatchZen({ type: "store-failed", write: effect.write, uncertain: false });
         return;
       }
       // A change that never ends counts as refused; its ops hold where they find what they
       // expect, so the retry of one that ran late after all changes nothing twice.
-      const { entries, results, gone } = await Promise.race([
+      let bound: number | undefined;
+      const { entries, results, gone, receipts } = await Promise.race([
         outbox.transact(effect.ops),
-        new Promise<never>((_, reject) =>
-          window.setTimeout(() => reject(new Error("timed out")), STORE_BOUND_MS),
-        ),
-      ]);
-      dispatchZen({ type: "stored", write: effect.write, entries, gone, results });
+        new Promise<never>((_, reject) => {
+          bound = window.setTimeout(() => {
+            timedOut = true;
+            reject(new Error("timed out"));
+          }, STORE_BOUND_MS);
+        }),
+      ]).finally(() => window.clearTimeout(bound));
+      dispatchZen({ type: "stored", write: effect.write, entries, gone, receipts, results });
     } catch (error) {
       console.error("Zen could not store a change to its outbox.", error);
       storeBroken = true;
-      dispatchZen({ type: "store-failed", write: effect.write });
+      dispatchZen({
+        type: "store-failed",
+        write: effect.write,
+        uncertain: timedOut,
+      });
     } finally {
       storeWaiting -= 1;
       if (storeWaiting === 0) storeBroken = false;
     }
   });
+}
+
+async function readStore() {
+  if (store === null) return;
+  let bound: number | undefined;
+  try {
+    const result = await Promise.race([
+      store.read(),
+      new Promise<never>((_, reject) => {
+        bound = window.setTimeout(() => reject(new Error("timed out")), STORE_BOUND_MS);
+      }),
+    ]).finally(() => window.clearTimeout(bound));
+    dispatchZen({ type: "stored", write: null, ...result });
+  } catch (error) {
+    console.error("Zen could not read its outbox.", error);
+    dispatchZen({ type: "store-read-failed" });
+  }
 }
 
 /** Runs what Zen's machine returns: commands, the shared outbox, toasts and the message box. */
@@ -235,7 +275,8 @@ export function ZenEffects() {
             threadId: step.thread.threadId,
             requestId: step.requestId,
             answers: step.answers,
-            // The machine repeats it under the same command id; a lost socket fails this try fast.
+            // A lost socket fails this try fast: the machine counts it as maybe landed, and from
+            // the outbox it goes again under the same command id.
             resendAfterSocketLoss: false,
           },
         });
@@ -266,6 +307,7 @@ export function ZenEffects() {
             interactionMode: step.message.interactionMode,
             dispatchMode: "auto",
             createdAt: new Date().toISOString(),
+            // The machine sends it again under the same command id once a lost socket fails it.
             resendAfterSocketLoss: false,
           },
         });
@@ -282,7 +324,11 @@ export function ZenEffects() {
         ThreadUndo.invalidate("snooze", scopedThreadKey(step.thread));
         return unsnooze({
           environmentId: step.thread.environmentId,
-          input: { threadId: step.thread.threadId, reason: "user" },
+          input: {
+            commandId: step.commandId,
+            threadId: step.thread.threadId,
+            reason: "user",
+          },
         });
       case "pin": {
         // Pinning clears a snooze and a settle, so their older undos would fight it.
@@ -302,7 +348,7 @@ export function ZenEffects() {
       case "unpin":
         return unpin({
           environmentId: step.thread.environmentId,
-          input: { threadId: step.thread.threadId },
+          input: { commandId: step.commandId, threadId: step.thread.threadId },
         });
       case "visit":
         return visit({
@@ -316,7 +362,7 @@ export function ZenEffects() {
       case "unread":
         return markUnread({
           environmentId: step.thread.environmentId,
-          input: { threadId: step.thread.threadId },
+          input: { commandId: step.commandId, threadId: step.thread.threadId },
         });
       case "close-item":
         return closeOpenItem({
@@ -339,6 +385,9 @@ export function ZenEffects() {
       case "store":
         runStore(effect);
         return;
+      case "read-store":
+        void readStore();
+        return;
       case "composer": {
         const threadRef = scopeThreadRef(effect.thread.environmentId, effect.thread.threadId);
         const before = readComposerDraftPrompt(threadRef)?.trim() ?? "";
@@ -356,15 +405,6 @@ export function ZenEffects() {
     }
   });
 
-  const read = useEffectEvent(async () => {
-    if (store === null) return;
-    try {
-      dispatchZen({ type: "stored", write: null, ...(await store.read()) });
-    } catch (error) {
-      console.error("Zen could not read its outbox.", error);
-    }
-  });
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Zen's machine hands its sends and toasts to this runner, whatever screen is open
   useEffect(() => setZenRunner((effect) => void run(effect)), []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- what waits goes out once its machine is connected and this window knows its config
@@ -379,8 +419,8 @@ export function ZenEffects() {
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- every window of this browser shares the outbox; another's change is read as it lands
   useEffect(() => {
-    void read();
-    return store?.onChange(() => void read());
+    void readStore();
+    return store?.onChange(() => void readStore());
   }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page closing with changes it has not stored hands them on, and the next page to open stores them
   useEffect(() => {
@@ -402,11 +442,15 @@ export function ZenEffects() {
       stop();
     };
   }, []);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- what this tab typed and pinned outlives a reload in the tab's own storage
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- what this tab typed and pinned outlives a reload in the tab's own storage, but a duplicated tab drops the copied drafts
   useEffect(() => {
     if (drafts === null) return;
-    const saved = drafts.read();
-    if (saved !== null) dispatchZen({ type: "drafts", saved });
+    let cancelled = false;
+    void drafts.claim().then((saved) => {
+      if (cancelled) return;
+      if (saved !== null) dispatchZen({ type: "drafts", saved });
+      drafts.save(zenDrafts(useZenStore.getState().machine));
+    });
     let last = useZenStore.getState().machine;
     const stop = useZenStore.subscribe(({ machine }) => {
       const same = (key: "dock" | "pins" | "drafts" | "commands") => machine[key] === last[key];
@@ -414,14 +458,82 @@ export function ZenEffects() {
       last = machine;
       drafts.save(zenDrafts(machine));
     });
-    window.addEventListener("pagehide", drafts.flush);
+    const onHide = () => drafts.release();
+    const onShow = (event: PageTransitionEvent) => {
+      if (event.persisted) drafts.reacquire();
+    };
+    window.addEventListener("pagehide", onHide);
+    window.addEventListener("pageshow", onShow);
     return () => {
+      cancelled = true;
       stop();
-      window.removeEventListener("pagehide", drafts.flush);
+      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("pageshow", onShow);
+      drafts.release();
     };
   }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an undone snooze brings its item back, though the server's list may never have dropped it
   useEffect(() => onThreadUndo((thread) => dispatchZen({ type: "thread-undone", thread })), []);
 
+  return <ZenQueueSync />;
+}
+
+interface ZenQueueSnapshot {
+  readonly items: ReturnType<typeof useZenQueue>["items"];
+  readonly threads: ReadonlyMap<string, ZenThreadInfo>;
+}
+
+function sameZenQueueInput(a: ZenQueueSnapshot | null, b: ZenQueueSnapshot): boolean {
+  if (a === null) return false;
+  if (a.items.length !== b.items.length || a.threads.size !== b.threads.size) return false;
+  for (let i = 0; i < a.items.length; i++) {
+    const left = a.items[i]!;
+    const right = b.items[i]!;
+    if (
+      left.key !== right.key ||
+      left.kind !== right.kind ||
+      left.revision !== right.revision ||
+      left.requestId !== right.requestId ||
+      left.since !== right.since ||
+      left.repliedWithoutAnswer !== right.repliedWithoutAnswer ||
+      left.openItems.length !== right.openItems.length
+    )
+      return false;
+    for (let j = 0; j < left.openItems.length; j++) {
+      const l = left.openItems[j]!;
+      const r = right.openItems[j]!;
+      if (l.itemId !== r.itemId || l.lastProgressAt !== r.lastProgressAt) return false;
+    }
+  }
+  for (const [key, left] of a.threads) {
+    const right = b.threads.get(key);
+    if (
+      right === undefined ||
+      left.runtimeMode !== right.runtimeMode ||
+      left.interactionMode !== right.interactionMode ||
+      left.waiting !== right.waiting ||
+      left.snoozed !== right.snoozed ||
+      left.pinned !== right.pinned ||
+      left.canSnooze !== right.canSnooze
+    )
+      return false;
+  }
+  return true;
+}
+
+/** Keeps Zen's machine up to date with the live queue from the root, even after leaving Zen. */
+function ZenQueueSync() {
+  const queue = useZenQueue();
+  const now = useZenNow();
+  const threads = new Map<string, ZenThreadInfo>();
+  for (const [key, shell] of queue.threads) threads.set(key, zenThreadInfo(shell, now));
+  const next: ZenQueueSnapshot = { items: queue.items, threads };
+  const last = useRef<ZenQueueSnapshot | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the queue comes from the thread shells' store; the machine hears each change once, before paint
+  useLayoutEffect(() => {
+    if (sameZenQueueInput(last.current, next)) return;
+    last.current = next;
+    dispatchZen({ type: "queue", items: next.items, threads: next.threads });
+  });
   return null;
 }
