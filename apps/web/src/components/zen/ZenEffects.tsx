@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import { sendApprovalFeedback } from "@t3tools/client-runtime/state/thread-requests";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import { CommandId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import { useEffect, useEffectEvent } from "react";
@@ -17,7 +17,6 @@ import { readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftS
 import { onThreadUndo } from "~/hooks/showThreadUndoNotice";
 import { useThreadActions } from "~/hooks/useThreadActions";
 import { m } from "~/i18n/messages";
-import { newMessageId } from "~/lib/utils";
 import { useConnectedEnvironmentIds } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
 import { threadEnvironment } from "~/state/threads";
@@ -269,21 +268,26 @@ export function ZenEffects() {
         return;
       }
       case "snooze": {
-        const result = await snoozeThread(effect.thread, effect.until);
-        reportFailure(m(msg("Failed to snooze thread")), result, effect.thread);
-        settle(effect.commandId, result, false);
+        const result = await snoozeThread(effect.thread, effect.until, {
+          commandId: effect.commandId,
+        });
+        settle(effect.commandId, result, true);
         return;
       }
       case "read": {
-        const threadRef = effect.item.thread;
-        // Pinned notes go out first, so a note that fails keeps the item open with its pins.
+        const threadRef = effect.thread;
+        // Each step goes under a command id made from the entry's, so a send that goes again is
+        // recognized by the machine for every step that already landed.
+        const stepId = (step: string) => CommandId.make(`${effect.commandId}:${step}`);
+        // Pinned notes go out first, so notes that fail keep the item open with its pins.
         if (effect.notes !== null) {
           const result = await startTurn({
             environmentId: threadRef.environmentId,
             input: {
+              commandId: stepId("notes"),
               threadId: threadRef.threadId,
               message: {
-                messageId: newMessageId(),
+                messageId: effect.notes.messageId,
                 role: "user",
                 text: effect.notes.text,
                 attachments: [],
@@ -292,39 +296,39 @@ export function ZenEffects() {
               interactionMode: effect.notes.interactionMode,
               dispatchMode: "auto",
               createdAt: new Date().toISOString(),
+              resendAfterSocketLoss: false,
             },
           });
           if (result._tag === "Failure") {
-            reportFailure(m(msg("Failed to send the pinned notes")), result, threadRef);
-            settle(effect.commandId, result, false, false);
+            settle(effect.commandId, result, true, false);
             return;
           }
         }
-        const steps: Array<[string, () => Promise<Result>]> = [];
-        if (effect.keep) steps.push([m(msg("Failed to pin thread")), () => pinThread(threadRef)]);
-        if (effect.item.kind === "reply")
-          steps.push([
-            m(msg("Failed to mark the thread read")),
-            () =>
-              visit({
-                environmentId: threadRef.environmentId,
-                input: { threadId: threadRef.threadId, visitedAt: new Date().toISOString() },
-              }),
-          ]);
-        for (const openItem of effect.item.openItems)
-          steps.push([
-            m(msg("Failed to close the request")),
-            () =>
-              closeOpenItem({
-                environmentId: openItem.environmentId,
-                input: { itemId: openItem.itemId, resolution: "done" },
-              }),
-          ]);
-        for (const [title, step] of steps) {
+        const steps: Array<() => Promise<Result>> = [];
+        if (effect.keep) steps.push(() => pinThread(threadRef, { commandId: effect.commandId }));
+        const readAt = effect.readAt;
+        if (readAt !== null)
+          steps.push(() =>
+            visit({
+              environmentId: threadRef.environmentId,
+              input: {
+                commandId: stepId("visit"),
+                threadId: threadRef.threadId,
+                visitedAt: readAt,
+              },
+            }),
+          );
+        for (const openItem of effect.openItems)
+          steps.push(() =>
+            closeOpenItem({
+              environmentId: openItem.environmentId,
+              input: { itemId: openItem.itemId, resolution: "done" },
+            }),
+          );
+        for (const step of steps) {
           const result = await step();
           if (result._tag === "Failure") {
-            reportFailure(title, result, threadRef);
-            settle(effect.commandId, result, false, effect.notes !== null);
+            settle(effect.commandId, result, true, effect.notes !== null);
             return;
           }
         }
