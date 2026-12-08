@@ -89,6 +89,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -175,6 +176,11 @@ const MAX_LISTED_TASKS = 10;
 const DEFAULT_THREAD_LIST_LIMIT = 10;
 const DEFAULT_THREAD_READ_LIMIT = 10;
 const DEFAULT_THREAD_RUN_LIMIT = 10;
+// How long a roll-up waits for a linked machine's tasks; a linked caller gives half its own wait,
+// so each machine down a chain of delegations answers before the one above stops waiting.
+const REMOTE_ASKS_USER_WITHIN_MS = 3_000;
+const MIN_REMOTE_ASKS_USER_WITHIN_MS = 250;
+const REMOTE_ASKS_USER_CONCURRENCY = 8;
 const DEFAULT_THREAD_ITEM_MAX_CHARS = 500;
 const THREAD_READ_TRUNCATED_NOTE =
   "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`.";
@@ -1490,8 +1496,16 @@ const make = Effect.gen(function* () {
 
   // What each thread of the given families waits on the user for through its children: a subagent
   // or side chat asking, or a task delegated to a linked environment, which that machine reports.
-  // Families are read at once, so a machine that never answers costs its timeout once.
-  const familyRollUps = Effect.fnUntraced(function* (roots: ReadonlySet<ThreadId>) {
+  // Families are read at once, so a machine that never answers costs its wait once. A linked
+  // caller's own wait bounds the machines asked here, so the answer reaches it in time.
+  const familyRollUps = Effect.fnUntraced(function* (
+    scope: McpInvocationScope,
+    roots: ReadonlySet<ThreadId>,
+  ) {
+    const callerWithinMs = scope.client?.answerWithinMs;
+    const remoteWithinMs =
+      callerWithinMs === undefined ? REMOTE_ASKS_USER_WITHIN_MS : callerWithinMs / 2;
+    const remoteAsks = yield* Semaphore.make(REMOTE_ASKS_USER_CONCURRENCY);
     const families = yield* Effect.forEach(
       roots,
       (root) =>
@@ -1515,15 +1529,20 @@ const make = Effect.gen(function* () {
                 .pipe(
                   Effect.flatMap(({ subagents }) =>
                     Effect.forEach(
-                      subagents.filter((task) => task.remoteChild !== undefined),
+                      remoteWithinMs < MIN_REMOTE_ASKS_USER_WITHIN_MS
+                        ? []
+                        : subagents.filter((task) => task.remoteChild !== undefined),
                       (task) =>
-                        remoteDelegation
-                          .asksUser(
-                            {
-                              threadId: thread.id,
-                              providerInstanceId: thread.modelSelection.instanceId,
-                            },
-                            task,
+                        remoteAsks
+                          .withPermits(1)(
+                            remoteDelegation.asksUser(
+                              {
+                                threadId: thread.id,
+                                providerInstanceId: thread.modelSelection.instanceId,
+                              },
+                              task,
+                              remoteWithinMs,
+                            ),
                           )
                           .pipe(
                             Effect.map((request) =>
@@ -1560,10 +1579,11 @@ const make = Effect.gen(function* () {
   // A subagent or side chat asking wakes its parent's snooze, as in the client's lists, so only
   // the families of snoozed threads are read.
   const childrenAsking = Effect.fnUntraced(function* (
+    scope: McpInvocationScope,
     shells: ReadonlyArray<OrchestrationV2ThreadShell>,
     nowMs: number,
   ) {
-    return new Set((yield* familyRollUps(snoozedRoots(shells, nowMs))).keys());
+    return new Set((yield* familyRollUps(scope, snoozedRoots(shells, nowMs))).keys());
   });
 
   const requireProject = (projectId: ProjectId) =>
@@ -3900,7 +3920,9 @@ const make = Effect.gen(function* () {
       } else {
         // Status and snooze state are derived from the shell.
         const shells = yield* shellsOf(candidates);
-        const asking = yield* childrenAsking(shells, nowMs).pipe(Effect.mapError(listFailure));
+        const asking = yield* childrenAsking(scope, shells, nowMs).pipe(
+          Effect.mapError(listFailure),
+        );
         const filtered = shells
           .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
           .filter(
@@ -3911,7 +3933,7 @@ const make = Effect.gen(function* () {
         total = filtered.length;
         page = filtered.slice(cursor, cursor + limit);
       }
-      const asking = yield* childrenAsking(page, nowMs).pipe(Effect.mapError(listFailure));
+      const asking = yield* childrenAsking(scope, page, nowMs).pipe(Effect.mapError(listFailure));
       const nextCursor = cursor + limit < total ? cursor + limit : null;
       return {
         projectId,
@@ -3965,7 +3987,9 @@ const make = Effect.gen(function* () {
       // that environment counts as the clients do.
       const roots = snoozedRoots([shell], nowMs);
       if (shell.delegatedFrom !== undefined) roots.add(shell.lineage.rootThreadId);
-      const rollUps = yield* familyRollUps(roots).pipe(Effect.mapError(threadManagementFailure));
+      const rollUps = yield* familyRollUps(scope, roots).pipe(
+        Effect.mapError(threadManagementFailure),
+      );
       const thread = threadDetail(
         scope,
         target,

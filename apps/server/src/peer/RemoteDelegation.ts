@@ -141,11 +141,13 @@ export class RemoteDelegation extends Context.Service<
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     /**
      * What the task's thread there, with its own children, waits on the user for, as that machine
-     * rolls it up. An unreachable machine, or one that predates the roll-up, reads as nothing.
+     * rolls it up within `withinMs`. An unreachable machine, one that predates the roll-up, or one
+     * that does not answer in time reads as nothing.
      */
     readonly asksUser: (
       parent: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
       task: OrchestrationV2Subagent,
+      withinMs: number,
     ) => Effect.Effect<RolledUpRequest | null>;
   }
 >()("t3/peer/RemoteDelegation") {}
@@ -1168,20 +1170,25 @@ const make = Effect.gen(function* () {
     function* (
       parent: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
       task: OrchestrationV2Subagent,
+      withinMs: number,
     ) {
       const remote = task.remoteChild;
       if (remote === undefined || remote.stoppedThere === true) return null;
       const there = followScope(parent, remote);
-      const read = yield* forwarding.readThread(there, remote.environmentId, {
-        threadId: remote.threadId,
-        limit: 1,
-        runLimit: 1,
-      });
+      const read = yield* forwarding.readThread(
+        there,
+        remote.environmentId,
+        { threadId: remote.threadId, limit: 1, runLimit: 1 },
+        { answerWithinMs: withinMs },
+      );
       // That machine rolls up its own thread and children; one that predates it reports nothing.
       return read.thread.asksUser ?? null;
     },
-    Effect.timeout("3 seconds"),
-    Effect.orElseSucceed(() => null),
+    (effect, _parent, _task, withinMs) =>
+      effect.pipe(
+        Effect.timeout(Duration.millis(withinMs)),
+        Effect.orElseSucceed(() => null),
+      ),
   );
 
   return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start, asksUser });

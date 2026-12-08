@@ -54,11 +54,12 @@ export class PeerForwarding extends Context.Service<
       environmentId: EnvironmentId,
       params: Tool.Parameters<T>,
     ) => Effect.Effect<Tool.Success<T>, OrchestratorMcpFailure>;
-    /** `t3_thread_read` there. */
+    /** `t3_thread_read` there; `answerWithinMs` tells that machine how long this side waits. */
     readonly readThread: (
       scope: Scope,
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadReadInput,
+      options?: { readonly answerWithinMs?: number },
     ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
     /** `t3_thread_interrupt` there. */
     readonly interruptThread: (
@@ -170,6 +171,7 @@ const make = Effect.gen(function* () {
     success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
+    answerWithinMs?: number,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -202,11 +204,17 @@ const make = Effect.gen(function* () {
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
+      ...(answerWithinMs === undefined ? {} : { answerWithinMs }),
       success: success as Schema.Decoder<A>,
     });
   });
 
-  const readThread: PeerForwarding["Service"]["readThread"] = (scope, environmentId, input) =>
+  const readThread: PeerForwarding["Service"]["readThread"] = (
+    scope,
+    environmentId,
+    input,
+    options,
+  ) =>
     forward<OrchestratorMcpThreadReadResult>(
       scope,
       "t3_thread_read",
@@ -214,6 +222,7 @@ const make = Effect.gen(function* () {
       OrchestratorMcpThreadReadResult,
       environmentId,
       input,
+      options?.answerWithinMs,
     );
 
   const interruptThread: PeerForwarding["Service"]["interruptThread"] = (
