@@ -11,7 +11,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 
-import type { ZenPin } from "./zen.logic";
+import { zenPinsMessage, type ZenPin } from "./zen.logic";
 
 interface ZenOutboxBase {
   readonly id: string;
@@ -43,6 +43,8 @@ interface ZenOutboxBase {
     readonly message?: string;
     /** A Done's or Keep's pinned notes went out before the rest was refused. */
     readonly notesSent?: true;
+    /** The window whose send ended it already moved its text/pins and showed its toast. */
+    readonly handled?: true;
   };
 }
 
@@ -140,7 +142,7 @@ export type ZenOutboxOp =
   | {
       readonly op: "queue";
       readonly opId?: string;
-      readonly claimReceipt?: string;
+      readonly claimReceipts?: ReadonlyArray<string>;
       readonly entry: ZenOutboxEntry;
       /** Notes another window queued after the entry it replaces go with that entry. */
       readonly dropOthersNotes?: boolean;
@@ -157,7 +159,7 @@ export type ZenOutboxOp =
   | {
       readonly op: "take-back";
       readonly opId?: string;
-      readonly claimReceipt?: string;
+      readonly claimReceipts?: ReadonlyArray<string>;
       readonly id: string;
       readonly commandId: string;
     }
@@ -182,7 +184,7 @@ export type ZenOutboxOp =
   | {
       readonly op: "settle";
       readonly opId?: string;
-      readonly claimReceipt?: string;
+      readonly claimReceipts?: ReadonlyArray<string>;
       readonly id: string;
       readonly commandId: string;
       readonly by: string;
@@ -288,13 +290,25 @@ export function zenOutboxBackoffUntil(entry: ZenOutboxEntry, now: number) {
   return at > now ? at : null;
 }
 
+/** Whether a refused entry stays visible on its item's card rather than only moving to the composer or toasting. */
+export const zenOutboxShowsRefusal = (entry: ZenOutboxEntry) => {
+  if (entry.kind === "reopen") return false;
+  if (
+    entry.kind === "message" &&
+    entry.pins !== undefined &&
+    entry.text === zenPinsMessage(entry.pins.pins)
+  )
+    return false;
+  return true;
+};
+
 /**
  * A settled entry every window had time to read, which the outbox no longer keeps. A refusal stays
- * until the user moves past its item, but for an undo's, which only a toast tells.
+ * until the user moves past its item, except for ones with no card refusal (undos and pins-only notes).
  */
 export const isZenOutboxSettledStale = (entry: ZenOutboxEntry, now: number) =>
   entry.settled !== undefined &&
-  (entry.settled.outcome === "ok" || entry.kind === "reopen") &&
+  (entry.settled.outcome === "ok" || !zenOutboxShowsRefusal(entry)) &&
   Date.parse(entry.settled.at) + SETTLED_STALE_MS <= now;
 
 /** One queued answer per request: answering again offline replaces it. */
@@ -349,13 +363,13 @@ export function applyZenOutboxOps(
   const notesOf = (id: string) => zenOutboxNotesAfter(entries, id).map((note) => note.id);
   for (const op of ops) {
     if ("opId" in op && op.opId !== undefined) {
-      if (
-        "claimReceipt" in op &&
-        op.claimReceipt !== undefined &&
-        receipts[op.claimReceipt] !== undefined
-      ) {
-        const kept = receipts[op.claimReceipt]!;
-        delete receipts[op.claimReceipt];
+      const prior =
+        "claimReceipts" in op
+          ? op.claimReceipts?.find((id) => receipts[id] !== undefined)
+          : undefined;
+      if (prior !== undefined) {
+        const kept = receipts[prior]!;
+        for (const id of op.claimReceipts!) delete receipts[id];
         receipts[op.opId] = { at: iso(now), result: kept.result };
         results.push(kept.result);
         continue;
@@ -471,11 +485,13 @@ export function applyZenOutboxOps(
         if (op.drop) {
           // Notes after an entry that was refused can never go: they leave with it.
           const notes = op.outcome === "refused" ? notesOf(op.id) : [];
-          record(op, { took: true, removed: remove([op.id, ...notes]) });
+          const removed = remove([op.id, ...notes]);
+          if (op.outcome === "refused") gone[`refused:${op.commandId}`] = iso(now);
+          record(op, { took: true, removed });
           break;
         }
         // The mark stays for the window that queued it; notes waiting on a refused entry go now.
-        const gone = op.outcome === "refused" ? remove(notesOf(op.id)) : [];
+        const droppedNotes = op.outcome === "refused" ? remove(notesOf(op.id)) : [];
         const { claim: _claim, ...rest } = current;
         entries[op.id] = {
           ...rest,
@@ -487,7 +503,7 @@ export function applyZenOutboxOps(
             ...(op.notesSent ? { notesSent: true as const } : {}),
           },
         } as ZenOutboxEntry;
-        record(op, { took: true, removed: gone });
+        record(op, { took: true, removed: droppedNotes });
         break;
       }
     }
