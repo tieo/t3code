@@ -27,7 +27,13 @@ import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
   workingDurationShownMs,
+  type HeldQueueSummary,
 } from "@t3tools/client-runtime/state/models";
+import {
+  resolveHeldQueuePresentation,
+  resolveHeldQueueTone,
+  type HeldQueueTone,
+} from "@t3tools/client-runtime/state/held-queue";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import {
@@ -93,7 +99,11 @@ import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
 } from "../../state/session";
-import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+import {
+  formatRelativeTime,
+  formatShortTimestamp,
+  parseTimestampDate,
+} from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -135,6 +145,7 @@ import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { preloadThreadPullRequestsPanel } from "../chat/rightPanelSurfacePreload";
+import { HeldQueueStatusIcon, useIsHeldQueueSending } from "../chat/HeldQueueOutbox";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
@@ -196,6 +207,60 @@ function PendingSyncLabel() {
     >
       <T>Pending</T>
     </SharedTooltipTrigger>
+  );
+}
+
+const HELD_SURFACE_CLASS: Record<HeldQueueTone, string> = {
+  warning:
+    "bg-warning/[0.075] ring-1 ring-inset ring-warning/30 text-sidebar-foreground hover:bg-warning/[0.11]",
+  error:
+    "bg-error/[0.085] ring-1 ring-inset ring-error/35 text-sidebar-foreground hover:bg-error/[0.12]",
+  info: "bg-info/[0.08] ring-1 ring-inset ring-info/30 text-sidebar-foreground hover:bg-info/[0.11]",
+};
+
+const HELD_ACTIVE_SURFACE_CLASS: Record<HeldQueueTone, string> = {
+  warning: "bg-warning/[0.16] ring-1 ring-inset ring-warning/60 text-sidebar-foreground",
+  error: "bg-error/[0.17] ring-1 ring-inset ring-error/65 text-sidebar-foreground",
+  info: "bg-info/[0.16] ring-1 ring-inset ring-info/60 text-sidebar-foreground",
+};
+
+const HELD_SELECTED_SURFACE_CLASS: Record<HeldQueueTone, string> = {
+  warning: "bg-warning/[0.13] ring-1 ring-inset ring-warning/50 text-sidebar-foreground",
+  error: "bg-error/[0.14] ring-1 ring-inset ring-error/55 text-sidebar-foreground",
+  info: "bg-info/[0.13] ring-1 ring-inset ring-info/50 text-sidebar-foreground",
+};
+
+const HELD_TEXT_CLASS: Record<HeldQueueTone, string> = {
+  warning: "text-warning-foreground",
+  error: "text-error-foreground",
+  info: "text-info-foreground",
+};
+
+function HeldQueueSidebarMeta(props: {
+  readonly summary: HeldQueueSummary;
+  readonly isSending: boolean;
+  readonly timestampFormat: TimestampFormat;
+  readonly leadingDot?: boolean;
+}) {
+  const nowMinute = useNowMinute();
+  const messages = useMessages();
+  const presentation = resolveHeldQueuePresentation({
+    summary: props.summary,
+    isSending: props.isSending,
+    nowMs: Date.parse(`${nowMinute}:00.000Z`),
+    formatClock: (iso) => formatShortTimestamp(iso, props.timestampFormat),
+    resolve: messages,
+  });
+  return (
+    <span
+      data-sidebar-held-meta="true"
+      className={cn(
+        "min-w-0 truncate text-xs font-medium tabular-nums",
+        HELD_TEXT_CLASS[presentation.tone],
+      )}
+    >
+      {props.leadingDot === false ? presentation.sidebarMeta : `· ${presentation.sidebarMeta}`}
+    </span>
   );
 }
 
@@ -898,6 +963,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const heldSummary =
+    thread.heldQueue != null && thread.heldQueue.count > 0 ? thread.heldQueue : null;
+  const isHeldSending = useIsHeldQueueSending(threadKey);
+  const hasHeldQueue = heldSummary !== null;
+  const heldTone = heldSummary ? resolveHeldQueueTone(heldSummary.reason, isHeldSending) : null;
+  const heldPresentation = heldSummary
+    ? resolveHeldQueuePresentation({
+        summary: heldSummary,
+        isSending: isHeldSending,
+        formatClock: (iso) => formatShortTimestamp(iso, props.timestampFormat),
+        resolve: messages,
+      })
+    : null;
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
@@ -910,7 +988,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isWoke,
     isActive: props.isActive,
     isSelected,
+    hasHeldQueue,
   });
+  const showHeldTopStatus =
+    heldPresentation !== null &&
+    status !== "connecting" &&
+    status !== "reconnecting" &&
+    status !== "offline" &&
+    status !== "approval" &&
+    status !== "input" &&
+    status !== "request" &&
+    status !== "preparing" &&
+    status !== "working";
   const runStatus =
     status === "preparing" || status === "working"
       ? {
@@ -1157,16 +1246,23 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
       !props.isActive &&
+      !hasHeldQueue &&
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
-    props.isActive
-      ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
-      : isSelected || props.sweepAction !== null
-        ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
-        : hasUnsentDraft
-          ? cn(draftSurfaceClassName, "text-sidebar-foreground")
-          : shouldRecede
-            ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-            : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+    heldTone !== null
+      ? props.isActive
+        ? HELD_ACTIVE_SURFACE_CLASS[heldTone]
+        : isSelected || props.sweepAction !== null
+          ? HELD_SELECTED_SURFACE_CLASS[heldTone]
+          : HELD_SURFACE_CLASS[heldTone]
+      : props.isActive
+        ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+        : isSelected || props.sweepAction !== null
+          ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
+          : hasUnsentDraft
+            ? cn(draftSurfaceClassName, "text-sidebar-foreground")
+            : shouldRecede
+              ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+              : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
     shouldRecede &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
@@ -1209,7 +1305,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
+    statusLabel: pendingSync
+      ? gt`Pending`
+      : showHeldTopStatus && heldPresentation
+        ? heldPresentation.sidebarBadge
+        : (topStatus?.label ?? null),
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1509,6 +1609,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // The status takes the time's place, wherever the layout puts the time.
   const statusNode = pendingSync ? (
     <PendingSyncLabel />
+  ) : showHeldTopStatus && heldPresentation ? (
+    <span
+      data-sidebar-held-status="true"
+      className={cn(
+        "inline-flex items-center gap-1 font-semibold tabular-nums",
+        HELD_TEXT_CLASS[heldPresentation.tone],
+      )}
+    >
+      <HeldQueueStatusIcon icon={heldPresentation.icon} className="size-3.5" />
+      <span>{heldPresentation.sidebarBadge}</span>
+    </span>
   ) : topStatus ? (
     isWokeStatus ? (
       <SharedTooltipTrigger
@@ -1580,12 +1691,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         ) : (
           <span
             className={cn(
-              "flex items-center gap-1.5 text-secondary-label text-xs",
+              "flex min-w-0 items-center gap-1.5 text-secondary-label text-xs",
               sidebarRowItemFlexClassName(token, titleStretches),
             )}
           >
             {environmentIcon}
             <span className="min-w-0 truncate">{props.environmentLabel}</span>
+            {heldSummary ? (
+              <HeldQueueSidebarMeta
+                summary={heldSummary}
+                isSending={isHeldSending}
+                timestampFormat={props.timestampFormat}
+              />
+            ) : null}
           </span>
         );
       case "branch":
@@ -1709,21 +1827,36 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const topTokens = tokensFor("top").filter((token) => token !== slotTime);
   // The pin sits after a leading project icon, where it sat before the line could be arranged.
   const leadingTopTokens = topTokens[0]?.id === "projectIcon" ? 1 : 0;
-  const metaLine = bottomFolds ? null : (
-    <div
-      className={cn(
-        // A kept line holds its height with nothing on it.
-        "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-secondary-label text-xs",
-        // Clipped across only: the line can be shorter than the badge's reach below the icon.
-        LINE_BADGE_ROOM_CLASS_NAME,
-        titleLine === "bottom" &&
-          !inFolderVariant &&
-          (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
-      )}
-    >
-      {renderLine("bottom", tokensFor("bottom"))}
-    </div>
-  );
+  const heldMetaInlineInEnvironment =
+    props.environmentLabel !== null &&
+    (["top", "middle", "bottom"] as const).some((line) =>
+      tokensFor(line).some((token) => token.id === "environment" && token.form !== "compact"),
+    );
+  const rendersHeldMetaInBottom = heldSummary !== null && !heldMetaInlineInEnvironment;
+  const metaLine =
+    bottomFolds && !rendersHeldMetaInBottom ? null : (
+      <div
+        className={cn(
+          // A kept line holds its height with nothing on it.
+          "mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 overflow-x-clip text-secondary-label text-xs",
+          // Clipped across only: the line can be shorter than the badge's reach below the icon.
+          LINE_BADGE_ROOM_CLASS_NAME,
+          titleLine === "bottom" &&
+            !inFolderVariant &&
+            (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
+        )}
+      >
+        {renderLine("bottom", tokensFor("bottom"))}
+        {rendersHeldMetaInBottom ? (
+          <HeldQueueSidebarMeta
+            summary={heldSummary}
+            isSending={isHeldSending}
+            timestampFormat={props.timestampFormat}
+            leadingDot={!bottomFolds}
+          />
+        ) : null}
+      </div>
+    );
   const titleLineItems = renderLine("middle", tokensFor("middle"));
   // Matches the rendered height so content-visibility reserves the right space before a row paints.
   // A growing title is hinted at one line: a card that has not painted yet can be one line short.
@@ -1731,7 +1864,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // size like its contents do.
   const cardHeight = `${sidebarCardHeightRem({
     middleFolds,
-    bottomFolds,
+    bottomFolds: bottomFolds && !rendersHeldMetaInBottom,
     titleLine,
     reservesWrappedTitle: titleWraps && !titleGrows,
   })}rem`;
@@ -1871,6 +2004,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         </>
                       }
                     />
+                  ) : inFolder && showHeldTopStatus && heldPresentation ? (
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1 text-xs font-semibold tabular-nums",
+                        HELD_TEXT_CLASS[heldPresentation.tone],
+                      )}
+                    >
+                      <HeldQueueStatusIcon icon={heldPresentation.icon} className="size-3" />
+                      <span>{heldPresentation.sidebarBadge}</span>
+                    </span>
                   ) : inFolder && topStatus ? (
                     // Folder rows have no status line, so the status takes the time slot.
                     <span

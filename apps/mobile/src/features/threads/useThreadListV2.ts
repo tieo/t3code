@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import { heldQueueSendingThreadKeysAtom } from "@t3tools/client-runtime/state/held-queue";
 import {
   buildBoringProjectFolderScopes,
   resolveProjectFolderNewThreadProject,
@@ -185,6 +187,7 @@ export function useThreadListV2(input: {
   readonly shelfPreferencesLoaded: boolean;
   readonly workingShelfEnabled: boolean;
   readonly workingShelfExpanded: boolean;
+  readonly outboxShelfExpanded?: boolean;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
@@ -192,6 +195,7 @@ export function useThreadListV2(input: {
 }) {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
+  const sendingThreadKeys = useAtomValue(heldQueueSendingThreadKeysAtom);
   const { threads, workingShelfEnabled, projectFolders = null } = input;
   const activeReorderDisabled = workingShelfEnabled || projectFolders !== null;
   const layoutTime = useMemo(
@@ -321,6 +325,8 @@ export function useThreadListV2(input: {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded: input.workingShelfExpanded,
+        outboxShelfExpanded: input.outboxShelfExpanded !== false,
+        sendingThreadKeys,
         projectFolders,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
@@ -356,6 +362,8 @@ export function useThreadListV2(input: {
       layoutTime,
       workingShelfEnabled,
       input.workingShelfExpanded,
+      input.outboxShelfExpanded,
+      sendingThreadKeys,
       projectFolders,
       inbox.returnedAt,
       inbox.isWorking,
@@ -402,6 +410,10 @@ export function useThreadListV2(input: {
       items: layout.items,
       pendingTasks,
       projectFolders: layout.projectFolders,
+      outboxCount: layout.outboxCount,
+      outboxShelfExpanded: input.outboxShelfExpanded !== false,
+      outboxShelfHeaderIndex: layout.outboxShelfHeaderIndex,
+      outboxTone: layout.outboxTone,
       workingCount: layout.workingCount,
       workingShelfExpanded: input.workingShelfExpanded,
       workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
@@ -424,6 +436,7 @@ export function useThreadListV2(input: {
   }, [
     layout,
     pendingTasks,
+    input.outboxShelfExpanded,
     input.workingShelfExpanded,
     input.snoozedShelfExpanded,
     input.settledShelfExpanded,

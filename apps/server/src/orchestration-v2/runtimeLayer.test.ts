@@ -8169,18 +8169,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         if (failureClass === "provider_error") {
           assert.equal(yield* Queue.take(heldRunIds), queuedRun.id);
           const held = yield* orchestrator.getThreadProjection(threadId);
-          assert.equal(held.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
+          const heldRun = held.runs.find((run) => run.id === queuedRun.id);
+          assert.equal(heldRun?.status, "queued");
+          assert.equal(heldRun?.queueHoldReason, "failure");
+          assert.isDefined(heldRun?.queueHeldAt);
+          const failureShell = (yield* orchestrator.getShellSnapshot()).threads.find(
+            (thread) => thread.id === threadId,
+          );
+          assert.equal(failureShell?.heldQueue?.reason, "failure");
+          assert.equal(failureShell?.heldQueue?.count, 1);
+          assert.isNull(failureShell?.heldQueue?.usageLimitResetAt ?? null);
           yield* orchestrator.dispatch({
             type: "queue.resume",
             commandId: CommandId.make(`${threadId}:resume`),
             threadId,
           });
           assert.equal(yield* Queue.take(promotedRunIds), queuedRun.id);
+          const resumed = yield* orchestrator.getThreadProjection(threadId);
+          const resumedRun = resumed.runs.find((run) => run.id === queuedRun.id);
+          assert.isUndefined(resumedRun?.queueHoldReason);
+          assert.isUndefined(resumedRun?.queueHeldAt);
           return;
         }
         yield* orchestrator.resumeQueuedRuns;
         const after = yield* orchestrator.getThreadProjection(threadId);
-        assert.equal(after.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
+        const limitedHeldRun = after.runs.find((run) => run.id === queuedRun.id);
+        assert.equal(limitedHeldRun?.status, "queued");
+        assert.equal(limitedHeldRun?.queueHoldReason, "usageLimit");
+        assert.isDefined(limitedHeldRun?.queueHeldAt);
         assert.isFalse(after.turnItems.some((item) => item.runId === queuedRun.id));
         const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
           (thread) => thread.id === threadId,
@@ -8188,6 +8204,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.equal(shell?.latestRunId, activeRun.id);
         assert.equal(shell?.status, "failed");
         assert.equal(shell?.lastErrorClass, "usage_limit");
+        assert.equal(shell?.heldQueue?.reason, "usageLimit");
+        assert.equal(shell?.heldQueue?.count, 1);
+        assert.isNotNull(shell?.heldQueue?.usageLimitResetAt);
       }),
   );
 
@@ -8756,6 +8775,146 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.equal(resumed?.status, "starting");
         assert.deepEqual(resumed?.modelSelection, modelSelection);
       }),
+  );
+
+  it.effect("thread.stop overwrites a usageLimit hold to stop so reset cannot auto-start it", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("runtime-layer-stop-overwrites-usage-limit-hold");
+      const switchedSelection = { instanceId: alternateInstanceId, model: "gpt-5.5" };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        createdBy: "user",
+        creationSource: "web",
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Stop overwrites usage limit hold",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const send = (
+        name: string,
+        selection: typeof modelSelection | typeof switchedSelection,
+        type: "start_immediately" | "queue_after_active",
+      ) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${name}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:${name}`),
+          text: name,
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          modelSelection: selection,
+          dispatchMode: { type },
+        });
+      yield* send("limited", modelSelection, "start_immediately");
+      yield* send("queued", modelSelection, "queue_after_active");
+      const [limited, queued] = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      assert.isDefined(limited);
+      assert.isDefined(queued);
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:error`),
+            type: "turn-item.updated",
+            threadId,
+            runId: limited.id,
+            nodeId: limited.rootNodeId!,
+            providerInstanceId: limited.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${threadId}:error`),
+              type: "error",
+              threadId,
+              runId: limited.id,
+              nodeId: limited.rootNodeId!,
+              providerThreadId: limited.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Usage limit",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "usage_limit",
+                message: "Usage limit reached",
+                code: "usage_limit",
+                retryable: null,
+                resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+              },
+            },
+          },
+          {
+            id: EventId.make(`${threadId}:failed`),
+            type: "run.updated",
+            threadId,
+            runId: limited.id,
+            providerInstanceId: limited.providerInstanceId,
+            occurredAt: now,
+            payload: { ...limited, status: "failed", completedAt: now },
+          },
+        ],
+      });
+
+      // Complete a turn on another provider so queued is held by usageLimit ahead of its reset.
+      yield* send("switch", switchedSelection, "start_immediately");
+      const switched = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.userMessageId === MessageId.make(`${threadId}:switch`),
+      );
+      assert.equal(switched?.status, "starting");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:switch:completed`),
+            type: "run.updated",
+            threadId,
+            runId: switched!.id,
+            providerInstanceId: switched!.providerInstanceId,
+            occurredAt: now,
+            payload: { ...switched!, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.resumeQueuedRuns;
+      const beforeStop = yield* orchestrator.getThreadProjection(threadId);
+      const heldBeforeStop = beforeStop.runs.find((run) => run.id === queued.id);
+      assert.equal(heldBeforeStop?.queueHoldReason, "usageLimit");
+      const originalHeldAt = heldBeforeStop?.queueHeldAt;
+      assert.isDefined(originalHeldAt);
+
+      // User explicitly stops the thread: usageLimit hold must become stop.
+      yield* TestClock.adjust("5 minutes");
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`${threadId}:stop`),
+        threadId,
+      });
+      const afterStop = yield* orchestrator.getThreadProjection(threadId);
+      const stoppedQueued = afterStop.runs.find((run) => run.id === queued.id);
+      assert.equal(stoppedQueued?.status, "queued");
+      assert.isTrue(stoppedQueued?.queueHeld);
+      assert.equal(stoppedQueued?.queueHoldReason, "stop");
+      assert.deepEqual(stoppedQueued?.queueHeldAt, originalHeldAt);
+      assert.isFalse(yield* projectionStore.canStartQueuedRun(threadId));
+
+      // Even after the usage-limit reset passes, an explicitly stopped queue stays held.
+      yield* TestClock.adjust("61 minutes");
+      yield* orchestrator.resumeQueuedRuns;
+      const afterReset = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(afterReset.runs.find((run) => run.id === queued.id)?.status, "queued");
+    }),
   );
 
   it.effect.each([
@@ -9771,10 +9930,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           });
         }
         for (const [index, run] of queued.entries()) {
-          assert.deepEqual(
-            held.runs.find((row) => row.id === run.id),
-            { ...run, queueHeld: true, ...(started ? {} : { queuePosition: index + 2 }) },
-          );
+          const heldRun = held.runs.find((row) => row.id === run.id);
+          assert.isDefined(heldRun?.queueHeldAt);
+          assert.deepEqual(heldRun, {
+            ...run,
+            queueHeld: true,
+            queueHoldReason: "restart",
+            queueHeldAt: heldRun.queueHeldAt,
+            ...(started ? {} : { queuePosition: index + 2 }),
+          });
           assert.deepEqual(
             held.messages.find((row) => row.id === run.userMessageId),
             before.messages.find((row) => row.id === run.userMessageId),
@@ -13123,6 +13287,105 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
         const after = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(after.runs.find((run) => run.id === queuedRun.id)?.status, "queued");
       }),
+    );
+
+    it.effect(
+      "replaces a usageLimit hold with failure when a disabled instance blocks auto-resume",
+      () =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const events = yield* EventSink.EventSinkV2;
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const threadId = ThreadId.make("usage-limit-rehold-disabled-instance-thread");
+
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:create`),
+            threadId,
+            projectId: queueResumeDisabledInstanceProjectId,
+            title: "Usage limit re-hold to failure",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:message:active`),
+            threadId,
+            messageId: MessageId.make(`${threadId}:message:active`),
+            text: "Active",
+            attachments: [],
+            dispatchMode: { type: "defer_start" },
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:message:queued`),
+            threadId,
+            messageId: MessageId.make(`${threadId}:message:queued`),
+            text: "Queued on disabled alternate",
+            attachments: [],
+            modelSelection: { instanceId: alternateInstanceId, model: "gpt-5.5" },
+            dispatchMode: { type: "queue_after_active" },
+          });
+
+          const before = yield* orchestrator.getThreadProjection(threadId);
+          const activeRun = before.runs.find((run) => run.status !== "queued")!;
+          const queuedRun = before.runs.find((run) => run.status === "queued")!;
+          const earlier = DateTime.subtract(yield* DateTime.now, { minutes: 10 });
+          const now = yield* DateTime.now;
+          yield* events.write({
+            events: [
+              {
+                id: EventId.make(`${threadId}:active-completed`),
+                type: "run.updated",
+                threadId,
+                runId: activeRun.id,
+                occurredAt: now,
+                payload: { ...activeRun, status: "completed", completedAt: now },
+              },
+              {
+                id: EventId.make(`${threadId}:queued-usage-limit-held`),
+                type: "run.updated",
+                threadId,
+                runId: queuedRun.id,
+                occurredAt: earlier,
+                payload: {
+                  ...queuedRun,
+                  queueHeld: true,
+                  queueHoldReason: "usageLimit",
+                  queueHeldAt: earlier,
+                },
+              },
+            ],
+          });
+
+          assert.isTrue(yield* projectionStore.canStartQueuedRun(threadId));
+          yield* orchestrator.resumeQueuedRuns;
+
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          const reheld = after.runs.find((run) => run.id === queuedRun.id);
+          assert.equal(reheld?.status, "queued");
+          assert.isTrue(reheld?.queueHeld);
+          assert.equal(
+            reheld?.queueHoldReason,
+            "failure",
+            "re-holding a usageLimit run on failure must replace the stale usageLimit reason",
+          );
+          assert.deepEqual(reheld?.queueHeldAt, earlier);
+          assert.isFalse(
+            yield* projectionStore.canStartQueuedRun(threadId),
+            "re-held failure run must no longer be re-selected by canStartQueuedRun",
+          );
+          assert.equal(yield* orchestrator.resumeQueuedRuns, 0);
+        }),
     );
   },
 );

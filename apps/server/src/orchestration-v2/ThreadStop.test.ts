@@ -814,6 +814,9 @@ it.effect("a message the user sends after Stop releases the held queue; an agent
       threadId,
     });
     assert.deepEqual((yield* threadState(threadId)).runs, ["interrupted", "queued:held"]);
+    const heldAfterStop = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+    assert.equal(heldAfterStop.queueHoldReason, "stop");
+    assert.isDefined(heldAfterStop.queueHeldAt);
 
     // An agent's message starts on the idle thread, but the hold is the user's.
     yield* agentSend("agent nudge");
@@ -874,6 +877,9 @@ it.effect("a message the user sends after Stop releases the held queue; an agent
       "starting",
       "queued",
     ]);
+    const releasedRun = (yield* orchestrator.getThreadProjection(threadId)).runs[1]!;
+    assert.isUndefined(releasedRun.queueHoldReason);
+    assert.isUndefined(releasedRun.queueHeldAt);
   }).pipe(Effect.provide(layerTest)),
 );
 

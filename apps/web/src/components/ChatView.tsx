@@ -383,6 +383,7 @@ import {
   isThreadErrorBannerDismissedForSession,
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
+import { HeldQueueOutbox } from "./chat/HeldQueueOutbox";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
@@ -1017,6 +1018,14 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread &&
     serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
       true;
+  const heldUserQueuedRuns =
+    isServerThread && serverProjection !== null
+      ? getUserQueuedThreadRuns(serverProjection).filter((run) => run.queueHeld === true)
+      : [];
+  const hasHeldUserQueuedRuns = heldUserQueuedRuns.length > 0;
+  const heldUserQueueUsageLimited = heldUserQueuedRuns.some(
+    (run) => run.queueHoldReason === "usageLimit",
+  );
   const resumableRunId =
     !isServerThread || serverProjection === null
       ? null
@@ -3537,24 +3546,62 @@ export default function ChatView(props: ChatViewProps) {
       : undefined) ??
     steerShortcuts[0] ??
     null;
+  const editQueuedShortcutLabel = shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
+    context: { composerFocus: true },
+  });
+  const editQueuedBlockedReason = queuedRunEditBlockedReason(
+    { openQuestionCount: pendingUserInputs.length },
+    messages,
+  );
+  const openModelPickerFromOutboxStable = useStableCallback(() => {
+    composerRef.current?.openModelPicker();
+  });
+  const heldQueueOutbox =
+    isServerThread && activeThread && hasHeldUserQueuedRuns ? (
+      <HeldQueueOutbox
+        key={routeThreadKey}
+        environmentId={activeThread.environmentId}
+        threadId={activeThread.id}
+        steerShortcut={steerShortcut}
+        editShortcutLabel={editQueuedShortcutLabel}
+        editingRunId={queuedRunEdit.editingRunId}
+        canOperateThread={canOperateThread}
+        workspaceMissing={missingWorkspace !== null}
+        canSendAll={
+          canOperateThread &&
+          canResume &&
+          missingWorkspace === null &&
+          !isSendBusy &&
+          !isResuming &&
+          !isRevertingCheckpoint &&
+          !threadDetailLoading &&
+          !activeEnvironmentUnavailable
+        }
+        resumableRunId={resumableRunId}
+        onResumeAll={onResume}
+        editBlockedReason={editQueuedBlockedReason}
+        timestampFormat={timestampFormat}
+        onEditQueuedRun={queuedRunEdit.beginEdit}
+        onCancelEdit={queuedRunEdit.cancelEdit}
+        onSwitchModel={openModelPickerFromOutboxStable}
+        onOpenThread={onOpenRelatedThreadStable}
+        onImageExpand={onExpandDraftImage}
+      />
+    ) : null;
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
         <QueuedRunsControl
           ref={queuedRunsControlRef}
           steerShortcut={steerShortcut}
-          editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
-            context: { composerFocus: true },
-          })}
+          editShortcutLabel={editQueuedShortcutLabel}
           environmentId={activeThread.environmentId}
           threadId={activeThread.id}
+          resumableRunId={resumableRunId}
           optimisticMessages={optimisticUserMessages}
           editingRunId={queuedRunEdit.editingRunId}
           workspaceMissing={missingWorkspace !== null}
-          editBlockedReason={queuedRunEditBlockedReason(
-            { openQuestionCount: pendingUserInputs.length },
-            messages,
-          )}
+          editBlockedReason={editQueuedBlockedReason}
           onEditQueuedRun={queuedRunEdit.beginEdit}
           onCancelEdit={queuedRunEdit.cancelEdit}
           timestampFormat={timestampFormat}
@@ -4199,7 +4246,11 @@ export default function ChatView(props: ChatViewProps) {
                                   queuedRunEdit.isSaving ||
                                   isResuming
                                 }
-                                canResume={canResume && missingWorkspace === null}
+                                canResume={
+                                  !hasHeldUserQueuedRuns && canResume && missingWorkspace === null
+                                }
+                                outboxTray={heldQueueOutbox}
+                                highlightModelPicker={heldUserQueueUsageLimited}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread

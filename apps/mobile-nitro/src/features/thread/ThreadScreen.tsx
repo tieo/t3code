@@ -120,6 +120,7 @@ import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { Composer, insertComposerCitation } from "./Composer.tsx";
+import { HeldOutboxTray } from "./HeldOutboxTray.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
@@ -409,12 +410,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     void stopThread(threadRef, runId);
   };
   const missingWorkspace = useMissingWorkspace(shell);
-  const resume = async () => {
-    if (missingWorkspace !== null) return;
-    await resumeThreadRun(
+  const resumeWithResult = () => {
+    if (missingWorkspace !== null) return Promise.resolve(null);
+    return resumeThreadRun(
       threadRef,
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
     );
+  };
+  const resume = async () => {
+    await resumeWithResult();
   };
 
   const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
@@ -1552,6 +1556,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       onStop={runControls.interruptibleRunId === null ? null : stop}
                     />
                   ) : null}
+                  <HeldOutboxTray
+                    key={`${environmentId}:${threadId}`}
+                    environmentId={environmentId}
+                    threadId={threadId}
+                    usageLimitResetAt={
+                      shell?.runtime?.usageLimitResetAt ??
+                      shell?.limitRecovery?.resetAt ??
+                      thread?.projection.thread.limitRecovery?.resetAt ??
+                      null
+                    }
+                    canOperate={canOperate}
+                    workspaceMissing={missingWorkspace !== null}
+                    onResumeAll={resumeWithResult}
+                  />
                 </>
               }
             />
