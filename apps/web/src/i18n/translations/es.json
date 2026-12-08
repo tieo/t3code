@@ -23088,6 +23088,8 @@
   "fc333b8a60e5fb1e": "No se conservó",
   "dbbe834606bfabba": "No se pospuso",
   "ed3e38074ae85052": "No se pudo deshacer",
+  "88df08fb65007acc": "Respuesta no tenida en cuenta",
+  "afeb5b2ccdb36f24": "Decisión no tenida en cuenta",
   "60b223a4ed49fb07": "La clave de este equipo cambió. Actualiza y vuelve a comparar el código.",
   "93cd1976850fed52": ["El relay rechazó la solicitud del equipo (", ["reason"], ")."],
   "2bd26446508bc312": "Esta solicitud de equipo ya no existe.",

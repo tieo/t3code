@@ -23,6 +23,10 @@ Answers go to the agent at once. **Done**, **Keep**, and snoozing can be undone 
 
 **Offline**: when the item's machine is not connected, an answer or a message waits on this device, marked with a clock, and goes out as soon as the machine is back, from any window of this browser, also after you reload or close the page. Pick the waiting option again, or press the cross next to waiting text, to take back what this window queued; notes pinned for it come back to the item. Once sending has started it may arrive, so it can no longer be taken back. When the machine refuses it, for example because the question was answered elsewhere, text you typed and notes pinned for it move to the thread's message box. Approvals wait for the connection.
 
+**Not counted**: when a machine refuses an answer, a message, **Done**, **Keep** or **Remind me**, the item stays in Zen with what was not counted, also after it left the list and in every window of this browser, until you move past it. Its mark on the line at the top turns red.
+
+**Drafts**: text you typed and notes you pinned but have not sent stay with their item when you reload the page.
+
 ## Move around
 
 The line at the top holds one mark per waiting item; click a mark to go there, or use `←` and `→` (`j` and `k`). The number next to it opens the whole list, grouped by project. Click the project name above an item to open the list at that project, or the arrow to open the thread.
