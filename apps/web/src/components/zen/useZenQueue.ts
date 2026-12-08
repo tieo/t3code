@@ -17,8 +17,6 @@ import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environment
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import type { ZenConnection } from "./ZenTopBar";
-import { visibleZenItems } from "./zen.logic";
-import { useZenStore } from "./zenStore";
 
 const NO_OPEN_ITEMS: ReadonlyArray<ZenOpenItem> = [];
 const NO_ENVIRONMENTS: ReadonlyArray<EnvironmentId> = [];
@@ -111,9 +109,8 @@ export function useZenNow(): string {
 }
 
 export interface ZenQueueState {
+  /** Every item the server lists; Zen's machine leaves out those being closed here. */
   readonly items: ReadonlyArray<ZenItem>;
-  /** Every item the server lists, answered or closed ones included, so a vanished item can be told apart. */
-  readonly liveKeys: ReadonlySet<string>;
   readonly threads: ReadonlyMap<string, EnvironmentThreadShell>;
   readonly projects: ReadonlyMap<string, EnvironmentProject>;
   readonly connection: ZenConnection;
@@ -137,11 +134,7 @@ export function useZenQueue(): ZenQueueState {
     ),
   );
   const now = useZenNow();
-  const leaving = useZenStore((state) => state.leaving);
-  const currentKey = useZenStore((state) => state.currentKey);
-  const queue = deriveZenQueue({ threads: shells, openItems: open.items, now });
-  const items = visibleZenItems(queue, leaving, currentKey);
-  const liveKeys = new Set(queue.map((item) => item.key));
+  const items = deriveZenQueue({ threads: shells, openItems: open.items, now });
   const threads = new Map(shells.map((shell) => [`${shell.environmentId}:${shell.id}`, shell]));
   const projects = new Map(
     projectList.map((project) => [`${project.environmentId}:${project.id}`, project]),
@@ -156,7 +149,6 @@ export function useZenQueue(): ZenQueueState {
         : "offline";
   return {
     items,
-    liveKeys,
     threads,
     projects,
     connection,
