@@ -28,7 +28,11 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  type ComposerModelPickBasis,
+  modelSelectionsEqual,
+  reconcileComposerModelPick,
+} from "@t3tools/shared/model";
 import { Atom } from "effect/reactivity";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
@@ -184,8 +188,25 @@ type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: Thr
 /** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
 export type ComposerSettings = {
   readonly modelSelection?: ModelSelection;
+  /** The thread's model when `modelSelection` was picked; the pick lapses once that changes. */
+  readonly modelPickBasis?: ComposerModelPickBasis;
   readonly runtimeMode?: RuntimeMode;
 };
+
+/**
+ * The composer's model pick while it still applies: once the thread runs it, or something else
+ * (a seat move, another client, an agent) changes the thread's model, the thread's model shows.
+ */
+export function composerModelPick(
+  settings: ComposerSettings,
+  threadModel: ModelSelection | null | undefined,
+): ModelSelection | undefined {
+  const pick = settings.modelSelection;
+  if (!pick || !threadModel) return pick;
+  return reconcileComposerModelPick(pick, settings.modelPickBasis, threadModel)._tag === "release"
+    ? undefined
+    : pick;
+}
 
 const composerSettingsFamily = Atom.family((_key: string) =>
   Atom.make<ComposerSettings>({}).pipe(Atom.keepAlive),
@@ -202,6 +223,15 @@ function updateComposerSettings(
   appAtomRegistry.set(atom, patch(appAtomRegistry.get(atom)));
 }
 
+/** Drops the composer's pick once the server took this exact one; a newer pick stays. */
+function releaseComposerModelPick(ref: ThreadRef, pick: ModelSelection) {
+  updateComposerSettings(ref, (current) => {
+    if (current.modelSelection !== pick) return current;
+    const { modelSelection: _pick, modelPickBasis: _basis, ...rest } = current;
+    return rest;
+  });
+}
+
 /**
  * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick on the thread's own
  * provider instance is saved on the thread at once; one on another instance replaces the live
@@ -209,8 +239,12 @@ function updateComposerSettings(
  */
 export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection) {
   const pick = { ...modelSelection };
-  updateComposerSettings(ref, (current) => ({ ...current, modelSelection: pick }));
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  updateComposerSettings(ref, ({ modelPickBasis: _basis, ...current }) => ({
+    ...current,
+    modelSelection: pick,
+    ...(thread ? { modelPickBasis: { pick, thread: thread.modelSelection } } : {}),
+  }));
   if (thread?.modelSelection.instanceId !== pick.instanceId) return;
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
@@ -218,9 +252,7 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
   }).then((result) => {
     // Released on the reply, so a later pick from another client shows.
     if (result._tag !== "Success") return;
-    updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
-      current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-    );
+    releaseComposerModelPick(ref, pick);
   });
 }
 
@@ -262,101 +294,4 @@ export function sendMessage(
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
-  const pick = input.modelSelection ?? settings.modelSelection;
-  const modelSelection =
-    pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
-  const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
-  // Queued, since steering a running turn with a compaction is rejected.
-  const dispatchMode = input.compactFirst
-    ? ("queue" as const)
-    : running && input.followUp !== undefined
-      ? input.followUp
-      : resolveComposerDispatchMode({
-          running,
-          alternateModifier: false,
-          activeTurnDefault: readPreferences().followUpBehavior,
-          ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
-        });
-  const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
-  const interactionMode = thread.projection.thread.interactionMode;
-  const compaction = input.compactFirst
-    ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-        environmentId: input.environmentId,
-        input: {
-          threadId: input.threadId,
-          message: {
-            messageId: MessageId.make(randomUUID()),
-            role: "user",
-            text: "/compact",
-            attachments: [],
-            idleCompaction: "onReturn",
-          },
-          ...(modelSelection ? { modelSelection } : {}),
-          runtimeMode,
-          interactionMode,
-          dispatchMode: "queue",
-        },
-      })
-    : null;
-  const send = () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-      environmentId: input.environmentId,
-      input: {
-        threadId: input.threadId,
-        message: {
-          messageId: MessageId.make(randomUUID()),
-          role: "user",
-          text: restoreAttachmentOnlyBootstrapPrompt(
-            input.text,
-            (input.attachments ?? []).length > 0,
-          ),
-          attachments: input.attachments ?? [],
-          ...(input.context === undefined ? {} : { context: input.context }),
-        },
-        ...(modelSelection ? { modelSelection } : {}),
-        runtimeMode,
-        interactionMode,
-        dispatchMode,
-        ...(input.freshContext ? { freshContext: true } : {}),
-      },
-    });
-  return (
-    compaction === null
-      ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
-  ).then((result) => {
-    if (result._tag === "Success" && pick !== undefined) {
-      updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-        current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-      );
-    }
-    return result;
-  });
-}
-
-/** Marks the thread seen so its row stops showing an unseen completion. */
-export function visitThread(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}) {
-  return runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.visit,
-    {
-      environmentId: input.environmentId,
-      input: { threadId: input.threadId, visitedAt: new Date().toISOString(), opened: true },
-    },
-    { reportFailure: false },
-  );
-}
-
-/**
- * Starts a thread's subscription before its screen mounts, so the first page is on its way while
- * the push animates. Returns the release; the screen's own readers keep it alive once mounted.
- */
-export function warmThread(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}): () => void {
-  return appAtomRegistry.mount(environmentThreads.stateAtom(input.environmentId, input.threadId));
-}
+  const pick = input.modelSelection ?? composerModelPick(settings, thread.projection.thread.modelSelection);

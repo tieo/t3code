@@ -220,6 +220,10 @@
       "types": "./src/state/resumeThread.ts",
       "default": "./src/state/resumeThread.ts"
     },
+    "./state/composer-model-pick": {
+      "types": "./src/state/composerModelPick.ts",
+      "default": "./src/state/composerModelPick.ts"
+    },
     "./operations": {
       "types": "./src/operations/index.ts",
       "default": "./src/operations/index.ts"
