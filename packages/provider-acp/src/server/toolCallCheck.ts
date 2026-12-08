@@ -13,6 +13,35 @@ const text = (value: unknown): string | undefined =>
       ? value.join(" ")
       : undefined;
 
+/** A tool call a guard refused: the call as the agent named it, and the guard's reason. */
+export interface AcpGuardRefusal {
+  readonly tool: string;
+  readonly reason: string;
+}
+
+const TOOL_LABEL_LIMIT = 160;
+
+/** The refused call on one line, as its permission request names it. */
+export function acpGuardRefusalTool(request: EffectAcpSchema.RequestPermissionRequest): string {
+  const call = request.toolCall;
+  const label = (call.title ?? call.kind ?? "tool call").replace(/\s+/g, " ").trim();
+  return label.length > TOOL_LABEL_LIMIT ? `${label.slice(0, TOOL_LABEL_LIMIT - 1)}…` : label;
+}
+
+/**
+ * What the model reads about refused calls. ACP carries no reason with a declined permission, and
+ * agents tell their model the user declined, so this names the guard and gives its reasons.
+ */
+export function acpGuardRefusalPrompt(refusals: ReadonlyArray<AcpGuardRefusal>): string {
+  const calls = refusals.map(({ tool, reason }) => `\`${tool}\`\n${reason}`);
+  return [
+    "[T3 Code tool call guard, not the user]",
+    `T3 Code's tool call guard refused ${refusals.length === 1 ? "this call" : "these calls"}. The user denied nothing, whatever the tool result says. The guard's reason:`,
+    ...calls,
+    "A call changed to meet the reason may run. Carry on with your task.",
+  ].join("\n\n");
+}
+
 /**
  * An ACP permission request as T3 Code's tool call guards read it: the tool kind mapped to Claude
  * Code's tool name and input, so the same guards check every agent. A kind without a Claude
