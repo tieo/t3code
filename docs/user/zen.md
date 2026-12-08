@@ -21,7 +21,7 @@ An answered question or approval leaves the item at once; the item stays while a
 
 Answers go to the agent at once. **Done**, **Keep**, and snoozing can be undone with `mod+z` while the undo bar shows.
 
-**Offline**: when the item's machine is not connected, an answer or a message waits on this device, marked with a clock, and goes out as soon as the machine is back. Pick the waiting option again, or press the cross next to waiting text, to take back what this window queued; notes pinned for it come back to the item. Once sending has started it may arrive, so it can no longer be taken back. When the machine refuses it, for example because the question was answered elsewhere, text you typed and notes pinned for it move to the thread's message box. Approvals wait for the connection.
+**Offline**: when the item's machine is not connected, an answer or a message waits on this device, marked with a clock, and goes out as soon as the machine is back, from any window of this browser, also after you reload or close the page. Pick the waiting option again, or press the cross next to waiting text, to take back what this window queued; notes pinned for it come back to the item. Once sending has started it may arrive, so it can no longer be taken back. When the machine refuses it, for example because the question was answered elsewhere, text you typed and notes pinned for it move to the thread's message box. Approvals wait for the connection.
 
 ## Move around
 

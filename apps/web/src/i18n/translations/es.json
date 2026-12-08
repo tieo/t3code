@@ -23189,8 +23189,6 @@
   "2bb388522d3b08f2": "Salir de Zen",
   "f510356291976f4f": "Deshacer",
   "e3ab2e2511c53475": "Enviando",
-  "4e40117c879ff563": "No se pudo reabrir la solicitud",
-  "35781cde0409b9bd": "No se pudo marcar el hilo como no leído",
   "69985f3257490105": "No se pudo enviar el mensaje",
   "dfcd6af6b6f8c027": "Dile al agente qué hacer en su lugar",
   "4b5b8ae60d132fd4": "Responder al hilo",
@@ -23353,5 +23351,6 @@
   "56779e46aae59b5c": "Esperando para posponerlo",
   "adddca23fd349e17": "No se marcó como terminado",
   "fc333b8a60e5fb1e": "No se conservó",
-  "dbbe834606bfabba": "No se pospuso"
+  "dbbe834606bfabba": "No se pospuso",
+  "ed3e38074ae85052": "No se pudo deshacer"
 }
