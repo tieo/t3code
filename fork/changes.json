@@ -104,13 +104,15 @@
       "upstream": []
     },
     {
-      "id": "refuse-deleted-thread-message",
-      "summary": "A message to a deleted thread is refused like a visit instead of starting or queueing a turn on the hidden thread",
+      "id": "refuse-hidden-thread-message",
+      "summary": "A message or answer to an archived or deleted thread is refused instead of starting or queueing a turn on the hidden thread; server and provider deliveries to it settle without work",
       "terms": [
+        "message.dispatch archived thread",
         "message.dispatch deleted thread",
-        "deleted thread message",
+        "send to archived thread",
         "send to deleted thread",
-        "turn on deleted thread"
+        "answer on archived thread",
+        "turn on hidden thread"
       ],
       "upstream": [
         "https://github.com/pingdotgg/t3code/issues/41220",
