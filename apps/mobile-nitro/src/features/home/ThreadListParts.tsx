@@ -1,10 +1,23 @@
+import { useAtomValue } from "@effect/atom-react";
+import { minuteTick } from "@t3tools/client-runtime/clock";
+import {
+  heldQueueSendingThreadKeysAtom,
+  heldQueueThreadKey,
+  resolveHeldQueuePresentation,
+  type HeldQueueTone,
+} from "@t3tools/client-runtime/state/held-queue";
 import type { HomeProjectScope } from "@t3tools/client-runtime/state/home-project-scopes";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
   type ProjectFolderDot,
 } from "@t3tools/client-runtime/state/thread-list";
 import { msg, plural, part } from "gt-i18n";
+import { useSyncExternalStore } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -14,6 +27,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme, type Theme } from "../../ui/theme.ts";
+import { heldQueueIconName, heldQueueToneColors } from "../thread/HeldOutboxTray.tsx";
 
 const SHELF_LABELS = {
   working: msg({ context: "thread list section" })`Working`,
@@ -63,6 +77,182 @@ export function ShelfHeader(props: {
       </Text>
       <Icon name={props.expanded ? "chevron.down" : "chevron.right"} size={12} color={color} />
     </Pressable>
+  );
+}
+
+export function OutboxShelfHeader(props: {
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly tone: HeldQueueTone;
+  readonly onToggle: () => void;
+  readonly sidebarPane?: boolean;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const colors = heldQueueToneColors(theme, props.tone);
+  return (
+    <Pressable
+      onPress={props.onToggle}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: 32,
+        marginTop: 4,
+        paddingLeft: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+        paddingRight: props.sidebarPane === true ? SIDEBAR_EDGE_INSET : 20,
+      }}
+    >
+      <Icon name="tray.and.arrow.up" size={13} color={colors.accent} />
+      <Text
+        fontSize={12}
+        fontWeight="bold"
+        color={colors.accent}
+        numberOfLines={1}
+        layout={{ flex: 1 }}
+      >
+        {m(msg({ context: "thread list section for held unsent messages" })`Outbox`)}
+      </Text>
+      <Text fontSize={12} fontWeight="bold" color={colors.accent}>
+        {String(props.count)}
+      </Text>
+      <Icon
+        name={props.expanded ? "chevron.down" : "chevron.right"}
+        size={12}
+        color={colors.accent}
+      />
+    </Pressable>
+  );
+}
+
+export function OutboxThreadRow(props: {
+  readonly thread: EnvironmentThreadShell;
+  readonly project: EnvironmentProject | null;
+  readonly projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
+  readonly environmentLabel: string | null;
+  readonly selected: boolean;
+  readonly sidebarPane?: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const nowMinute = useSyncExternalStore(minuteTick.subscribe, minuteTick.getSnapshot);
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
+  const sendingThreadKeys = useAtomValue(heldQueueSendingThreadKeysAtom);
+  const summary = props.thread.heldQueue;
+  if (!summary || summary.count <= 0) return null;
+  const sendingKey = heldQueueThreadKey(props.thread.environmentId, props.thread.id);
+  const isSending = sendingThreadKeys.has(sendingKey);
+  const presentation = resolveHeldQueuePresentation({
+    summary,
+    isSending,
+    nowMs,
+    resolve: m,
+  });
+  const colors = heldQueueToneColors(theme, presentation.tone);
+  const sourceLabel = [props.project?.title?.trim() ?? null, props.environmentLabel]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <View
+      layout={{
+        paddingLeft: props.sidebarPane === true ? 8 : 16,
+        paddingRight: props.sidebarPane === true ? 8 : 16,
+        paddingTop: 4,
+        paddingBottom: 4,
+      }}
+    >
+      <Pressable
+        onPress={props.onPress}
+        layout={{
+          paddingLeft: 12,
+          paddingRight: 12,
+          paddingTop: 10,
+          paddingBottom: 10,
+          gap: 5,
+        }}
+        style={{
+          background: props.selected ? theme.threadSelected : colors.background,
+          borderColor: props.selected ? colors.accent : colors.border,
+          cornerRadius: 12,
+        }}
+      >
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6, flex: 1 }}>
+            {props.project ? (
+              <ProjectFavicon
+                environmentId={props.project.environmentId}
+                projectTitle={props.project.title}
+                workspaceRoot={props.project.workspaceRoot}
+                faviconPath={props.project.faviconPath}
+                projectIcon={props.project.projectIcon}
+                size={14}
+                fallbackProjects={props.projectIconFallbacks}
+              />
+            ) : null}
+            {sourceLabel.length > 0 ? (
+              <Text fontSize={11} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+                {sourceLabel}
+              </Text>
+            ) : null}
+          </View>
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+            <Icon name={heldQueueIconName(presentation.icon)} size={11} color={colors.accent} />
+            <Text fontSize={11} fontWeight="semibold" color={colors.accent}>
+              {presentation.phoneBadge}
+            </Text>
+          </View>
+        </View>
+
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+          }}
+        >
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            layout={{ flex: 1 }}
+          >
+            {props.thread.title || m(msg("Untitled thread"))}
+          </Text>
+          <Text fontSize={12} fontWeight="bold" color={colors.accent}>
+            {presentation.unsentCountLabel}
+          </Text>
+        </View>
+
+        {summary.firstPreview ? (
+          <View layout={{ marginTop: 2, gap: 6 }}>
+            <View layout={{ height: 1 }} style={{ background: theme.separator }} />
+            <View
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+              }}
+            >
+              <Icon name="arrow.up" size={11} color={colors.accent} />
+              <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+                {summary.firstPreview}
+              </Text>
+            </View>
+          </View>
+        ) : null}
+      </Pressable>
+    </View>
   );
 }
 

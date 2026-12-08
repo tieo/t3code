@@ -1,6 +1,7 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import { splitQueuedRuns } from "@t3tools/client-runtime/state/held-queue";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
@@ -27,12 +28,10 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import {
   beginQueuedRunEdit,
   removeQueuedRun,
-  resumeQueue,
   sendQueuedRunNow,
   useQueuedRunEdit,
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
-import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -72,9 +71,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
-  const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
-  const queuedRuns = workflow?.queuedRuns ?? [];
+  // Held runs dock onto the composer in HeldOutboxTray; the queue sheet shows only unheld runs.
+  const queuedRuns = splitQueuedRuns(workflow?.queuedRuns ?? []).unheldQueuedRuns;
   const editBlockedReason = queuedRunEditBlockedReason(
     { openQuestionCount: pendingRequests?.userInputs.length ?? 0 },
     m,
@@ -134,26 +133,6 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
 
   return (
     <ScrollPage paddingHorizontal={20} paddingTop={8} paddingBottom={24} background={theme.sheet}>
-      {workflow?.isHeld && queuedRuns.length > 0 ? (
-        <View key="held" layout={{ gap: 8, paddingTop: 12, paddingBottom: 12 }}>
-          <Text fontSize={14} color={theme.muted}>
-            {m(msg("Queue paused"))}
-          </Text>
-          <Button
-            label={m(msg("Resume queue"))}
-            disabled={workspaceMissing || resuming || busyRunId !== null}
-            onPress={() => {
-              if (workspaceMissing) return;
-              setResuming(true);
-              void resumeQueue(target).then((result) => {
-                setResuming(false);
-                if (result._tag === "Failure")
-                  setFailure(Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again.")));
-              });
-            }}
-          />
-        </View>
-      ) : null}
       {failure === null ? null : (
         <Text key="failure" fontSize={14} color={theme.danger} layout={{ paddingTop: 12 }}>
           {m(msg`Could not send queued message. ${{ reason: failure }}`)}
