@@ -80,7 +80,7 @@ import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareK
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
-import { openRequests } from "../requests/requests-navigation";
+import { openZenOverview } from "../zen-overview/zen-overview-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
@@ -102,7 +102,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   appearance: "paintbrush",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
-  requests: "tray",
+  zenOverview: "square.grid.2x2",
   archive: "archivebox",
   files: "doc.text",
   terminal: "terminal",
@@ -383,11 +383,11 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsUsage"),
       },
       {
-        key: "requests",
+        key: "zenOverview",
         kind: "action",
-        title: gt({ context: "command, opens the user's open requests" })`Requests`,
-        searchTerms: ["results", "open items", "needs you", "status"],
-        run: openRequests,
+        title: gt({ context: "command, opens the overview of every session" })`Zen overview`,
+        searchTerms: ["results", "requests", "needs you", "owed", "status", "eta"],
+        run: openZenOverview,
       },
       {
         key: "archive",
