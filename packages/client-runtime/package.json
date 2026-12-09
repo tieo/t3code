@@ -216,6 +216,10 @@
       "types": "./src/rpc/index.ts",
       "default": "./src/rpc/index.ts"
     },
+    "./state/host-filter": {
+      "types": "./src/state/hostFilter.ts",
+      "default": "./src/state/hostFilter.ts"
+    },
     "./state/resume-thread": {
       "types": "./src/state/resumeThread.ts",
       "default": "./src/state/resumeThread.ts"

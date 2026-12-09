@@ -1,3 +1,4 @@
+import { hostFilterAdmits } from "@t3tools/client-runtime/state/host-filter";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
@@ -31,6 +32,7 @@ import {
   usePrimaryEnvironmentId,
 } from "../state/environments";
 import { useThreadSearch } from "../state/queries";
+import { useHostScope } from "../hooks/useHostScope";
 import { primaryServerProvidersAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -88,8 +90,13 @@ function PaletteThreadPullRequestNumber({ thread }: { thread: SidebarThreadSumma
 function useConnectedThreadSearch(query: string) {
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
+  const { chosen: hostScope } = useHostScope();
   const environmentIds: ReadonlyArray<EnvironmentId> = environments
-    .filter((environment) => environment.connection.phase === "connected")
+    .filter(
+      (environment) =>
+        environment.connection.phase === "connected" &&
+        hostFilterAdmits(hostScope, environment.environmentId),
+    )
     .map((environment) => environment.environmentId);
   // The palette matches environment names when there are several; older rows must match the same.
   const environmentLabels =
@@ -124,7 +131,12 @@ function useThreadActionItems(input: {
   const { activeThread, runThread } = input;
   const messages = useMessages();
   const gt = useGT();
-  const threads = useVisibleThreadShells();
+  const { chosen: hostScope } = useHostScope();
+  const allThreads = useVisibleThreadShells();
+  const threads =
+    hostScope.length === 0
+      ? allThreads
+      : allThreads.filter((thread) => hostFilterAdmits(hostScope, thread.environmentId));
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useProviderEntryByEnvironmentAndInstanceId();
