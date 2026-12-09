@@ -27,7 +27,6 @@ export const NAVIGATION_TAB_ICONS: Readonly<Record<NavigationTab, string>> = {
   pullRequests: "arrow.triangle.branch",
   usage: "chart.bar.xaxis",
   issues: "smallcircle.filled.circle",
-  requests: "tray.full",
 };
 
 function IconActionButton(props: {

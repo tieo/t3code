@@ -32,6 +32,7 @@ import sym_calendar_clock from "./android/calendar-clock.svg";
 import sym_camera from "./android/camera.svg";
 import sym_car from "./android/car.svg";
 import sym_chart_bar from "./android/chart-bar.svg";
+import sym_list_check from "./android/list-check.svg";
 import sym_check from "./android/check.svg";
 import sym_circle_check from "./android/circle-check.svg";
 import sym_shield_check from "./android/shield-check.svg";
@@ -50,6 +51,7 @@ import sym_clock_exclamation from "./android/clock-exclamation.svg";
 import sym_cloud from "./android/cloud.svg";
 import sym_cpu from "./android/cpu.svg";
 import sym_box from "./android/box.svg";
+import sym_click from "./android/click.svg";
 import sym_device_desktop from "./android/device-desktop.svg";
 import sym_file_text from "./android/file-text.svg";
 import sym_copy from "./android/copy.svg";
@@ -76,6 +78,8 @@ import sym_gauge from "./android/gauge.svg";
 import sym_settings from "./android/settings.svg";
 import sym_world from "./android/world.svg";
 import sym_hammer from "./android/hammer.svg";
+import sym_hand_stop from "./android/hand-stop.svg";
+import sym_hand_finger from "./android/hand-finger.svg";
 import sym_thumb_down from "./android/thumb-down.svg";
 import sym_headphones from "./android/headphones.svg";
 import sym_home from "./android/home.svg";
@@ -123,6 +127,7 @@ import sym_network from "./android/network.svg";
 import sym_git_merge from "./android/git-merge.svg";
 import sym_qrcode from "./android/qrcode.svg";
 import sym_message_circle_question from "./android/message-circle-question.svg";
+import sym_quote from "./android/quote.svg";
 import sym_logout from "./android/logout.svg";
 import sym_external_link from "./android/external-link.svg";
 import sym_arrows_shuffle from "./android/arrows-shuffle.svg";
@@ -205,6 +210,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   camera: sym_camera,
   car: sym_car,
   "chart.bar.xaxis": sym_chart_bar,
+  checklist: sym_list_check,
   checkmark: sym_check,
   "checkmark.circle": sym_circle_check,
   "checkmark.circle.fill": sym_circle_check,
@@ -225,6 +231,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   cloud: sym_cloud,
   cpu: sym_cpu,
   cube: sym_box,
+  "cursorarrow.click": sym_click,
   desktopcomputer: sym_device_desktop,
   doc: sym_file_text,
   "doc.on.doc": sym_copy,
@@ -253,6 +260,8 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   gearshape: sym_settings,
   globe: sym_world,
   hammer: sym_hammer,
+  "hand.raised": sym_hand_stop,
+  "hand.tap": sym_hand_finger,
   "hand.thumbsdown": sym_thumb_down,
   headphones: sym_headphones,
   house: sym_home,
@@ -303,6 +312,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   "point.topleft.down.curvedto.point.bottomright.up": sym_git_merge,
   "qrcode.viewfinder": sym_qrcode,
   "questionmark.bubble": sym_message_circle_question,
+  "quote.opening": sym_quote,
   "rectangle.portrait.and.arrow.right": sym_logout,
   safari: sym_external_link,
   "server.rack": sym_server,

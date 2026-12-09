@@ -112,6 +112,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   environments: "desktopcomputer",
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
+  zenOverview: "square.grid.2x2",
   archive: "archivebox",
   triage: "stethoscope",
   files: "doc.text",
@@ -435,6 +436,15 @@ function CommandPaletteContent() {
         title: m(msg({ context: "command, opens usage settings" })`Usage`),
         searchTerms: ["limits", "accounts", "quota"],
         run: () => openAppLink({ kind: "usage" }),
+      },
+      {
+        key: "zenOverview",
+        kind: "action",
+        title: m(
+          msg({ context: "command, opens the Zen overview of every session" })`Zen overview`,
+        ),
+        searchTerms: ["zen", "sessions", "needs you", "results"],
+        run: () => openAppLink({ kind: "zen" }),
       },
       {
         key: "archive",
