@@ -181,7 +181,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (state.enrichmentGeneration !== generation) {
         return [null, state] as const;
       }
-      // Enrichment must not revert usage updates newer than its input snapshot.
+      // Enrichment must not revert usage updates newer than its input snapshot, but readings
+      // it took itself (an ACP agent reports them while being probed) are newer still.
+      const published = state.snapshot.usageLimits;
+      const enriched = nextSnapshot.usageLimits;
+      const usageLimits =
+        enriched !== undefined &&
+        (published === undefined || Date.parse(enriched.checkedAt) > Date.parse(published.checkedAt))
+          ? enriched
+          : published;
       const merged = withUsageLimits(
         state.usageAuthLabel === undefined
           ? nextSnapshot
@@ -189,7 +197,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               ...nextSnapshot,
               auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
             },
-        state.snapshot.usageLimits,
+        usageLimits,
       );
       if (state.published && Equal.equals(state.snapshot, merged)) {
         return [null, state] as const;
