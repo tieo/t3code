@@ -13550,15 +13550,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
       },
       (effect, input) =>
         effect.pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderAdapter.ProviderAdapterOpenSessionError({
-                driver,
-                providerSessionId: input.providerSessionId,
-                ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
-                cause,
-              }),
-          ),
+          Effect.mapError((cause) => {
+            const failure = flavor.promptFailure?.(cause);
+            return new ProviderAdapter.ProviderAdapterOpenSessionError({
+              driver,
+              providerSessionId: input.providerSessionId,
+              ...(flavor.requiresSignIn?.(cause) === true ? { requiresSignIn: true } : {}),
+              ...(failure?.class === "usage_limit"
+                ? { usageLimit: { message: failure.message, resetAt: failure.resetAt ?? null } }
+                : {}),
+              cause,
+            });
+          }),
         ),
     ),
   });
