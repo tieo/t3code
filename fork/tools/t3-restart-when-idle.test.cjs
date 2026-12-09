@@ -56,7 +56,7 @@ test("never restarts while a run is active, however long the new build waits", (
   assert.equal(fs.existsSync(mark), true);
   assert.match(first.stdout, /waiting for idle with 1 active run/);
 
-  const past = new Date(Date.now() - 24 * 3600_000);
+  const past = new Date(fs.statSync(mark).mtimeMs - 24 * 3600_000);
   fs.utimesSync(mark, past, past);
   const later = run();
   assert.equal(later.status, 0, later.stderr);
@@ -68,11 +68,12 @@ test("with --restart-after, a busy server restarts once the build has waited tha
   const { run, mark, calls } = makeEnv(["running"]);
   assert.equal(run(undefined, ["--restart-after", "30"]).status, 0);
   assert.equal(calls(), "");
-  const early = new Date(Date.now() - 20 * 60_000);
+  const marked = fs.statSync(mark).mtimeMs;
+  const early = new Date(marked - 20 * 60_000);
   fs.utimesSync(mark, early, early);
   assert.equal(run(undefined, ["--restart-after", "30"]).stdout, "");
   assert.equal(calls(), "");
-  const late = new Date(Date.now() - 31 * 60_000);
+  const late = new Date(marked - 31 * 60_000);
   fs.utimesSync(mark, late, late);
   const restarted = run(undefined, ["--restart-after", "30"]);
   assert.equal(restarted.status, 0, restarted.stderr);
