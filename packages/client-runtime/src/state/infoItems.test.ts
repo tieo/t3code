@@ -3,14 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type ClientInfoItem,
-  deriveStatusChips,
   formatEta,
-  loneItems,
   readInfoItems,
   requestInfo,
-  requestsView,
   seenDwellMs,
-  statusChipTitle,
 } from "./infoItems.ts";
 
 const env = "env-1" as EnvironmentId;
@@ -38,31 +34,6 @@ describe("seenDwellMs", () => {
     [Array.from({ length: 1_000 }, () => "w").join(" "), 5_000],
   ])("dwells %#", (text, ms) => {
     expect(seenDwellMs(text)).toBe(ms);
-  });
-});
-
-describe("deriveStatusChips", () => {
-  const now = Date.parse("2026-12-09T14:00:00.000Z");
-  it("puts overdue first, then failures, then the soonest end, and leaves out decisions", () => {
-    const chips = deriveStatusChips(
-      [
-        item({ key: "crawl", eta: "2026-12-09T20:00:00.000Z", etaKind: "estimate" }),
-        item({ key: "deploy", eta: "2026-12-09T13:00:00.000Z", etaKind: "estimate" }),
-        item({ key: "limit:codex", kind: "failure", eta: "2026-12-12T08:00:00.000Z" }),
-        item({ key: "seat", eta: "2026-12-09T17:00:00.000Z", etaKind: "known" }),
-        item({ key: "monitor" }),
-        item({ key: "ask", kind: "decide", options: ["a", "b"] }),
-        item({}),
-      ],
-      now,
-    );
-    expect(chips.map((chip) => [chip.key, chip.overdue])).toEqual([
-      ["deploy", true],
-      ["limit:codex", false],
-      ["seat", false],
-      ["crawl", false],
-      ["monitor", false],
-    ]);
   });
 });
 
@@ -107,16 +78,6 @@ describe("requestInfo", () => {
   });
 });
 
-describe("loneItems", () => {
-  it("splits items about nothing into needs and results", () => {
-    const result = item({});
-    const act = item({ kind: "act", url: "https://x.test" });
-    const keyed = item({ key: "deploy" });
-    const about = item({ about: request });
-    expect(loneItems([result, act, keyed, about])).toEqual({ needs: [act], results: [result] });
-  });
-});
-
 describe("readInfoItems", () => {
   it("keeps a reconnecting machine's items and counts it unknown", () => {
     const known = { items: [item({})], turnEnds: [] };
@@ -140,53 +101,5 @@ describe("formatEta", () => {
     expect(formatEta({ ...zone, eta: "2026-12-12T08:00:00.000Z", etaKind: "known" })).toBe(
       "12 Dec 08:00",
     );
-  });
-});
-
-describe("statusChipTitle", () => {
-  it("titles a T3 limit by its provider and any other key as words", () => {
-    expect(
-      statusChipTitle({ key: "limit:codex", item: item({ source: "t3", text: "Codex" }) }),
-    ).toEqual({ kind: "limit", provider: "Codex" });
-    expect(statusChipTitle({ key: "deploy:staging", item: item({}) })).toEqual({
-      kind: "key",
-      text: "deploy staging",
-    });
-  });
-});
-
-describe("requestsView", () => {
-  const openItem = (itemId: string, createdAt: string) => ({
-    environmentId: env,
-    itemId: itemId as OpenItemId,
-    askerThreadId: owner,
-    blockedOnThreadId: null,
-    createdAt,
-    lastProgressAt: null,
-  });
-
-  it("puts requests needing the user first and keeps items about a closed request", () => {
-    const older = openItem("open-item:old", "2026-12-09T08:00:00.000Z");
-    const newer = openItem("open-item:new", "2026-12-09T09:00:00.000Z");
-    const asking = openItem("open-item:ask", "2026-12-09T07:00:00.000Z");
-    const view = requestsView({
-      openItems: [newer, older, asking],
-      items: [
-        item({ about: older.itemId, createdAt: "2026-12-09T10:00:00.000Z" }),
-        item({ about: asking.itemId, kind: "decide", options: ["a", "b"] }),
-        item({ about: "open-item:closed" as OpenItemId, text: "Closed one.", state: "seen" }),
-        item({ key: "deploy" }),
-      ],
-      turnEnds: [],
-    });
-    expect(view.needs.map((entry) => entry.key)).toEqual([`request:${env}:open-item:ask`]);
-    expect(view.open.map((entry) => entry.key)).toEqual([
-      `request:${env}:open-item:old`,
-      `request:${env}:open-item:new`,
-    ]);
-    expect(view.results.map((entry) => (entry.kind === "item" ? entry.item.text : null))).toEqual([
-      "Closed one.",
-    ]);
-    expect(view.newResults).toBe(1);
   });
 });

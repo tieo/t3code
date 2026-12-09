@@ -36,38 +36,6 @@ export function canSee(input: { readonly visible: boolean; readonly focused: boo
   return input.visible && input.focused;
 }
 
-/** One slot of the status strip: a keyed state, newest item of its key. */
-export interface StatusChip {
-  readonly environmentId: EnvironmentId;
-  readonly key: string;
-  readonly item: ClientInfoItem;
-  /** Past its eta and not ended: the state took longer than it said. */
-  readonly overdue: boolean;
-}
-
-/** The strip's slots, the ones needing attention first: failures and overdue, then by eta. */
-export function deriveStatusChips(
-  items: ReadonlyArray<ClientInfoItem>,
-  now: number,
-): Array<StatusChip> {
-  const chips = items
-    .filter((item) => item.key !== undefined && item.kind !== "decide" && item.kind !== "act")
-    .map((item): StatusChip => ({
-      environmentId: item.environmentId,
-      key: item.key!,
-      item,
-      overdue: item.eta !== undefined && Date.parse(item.eta) < now,
-    }));
-  const weight = (chip: StatusChip) => (chip.overdue ? 0 : chip.item.kind === "failure" ? 1 : 2);
-  return chips.sort(
-    (left, right) =>
-      weight(left) - weight(right) ||
-      (left.item.eta === undefined ? 1 : 0) - (right.item.eta === undefined ? 1 : 0) ||
-      (left.item.eta ?? "").localeCompare(right.item.eta ?? "") ||
-      left.key.localeCompare(right.key),
-  );
-}
-
 /** What a request card shows of what agents told the user about it. */
 export interface RequestInfo {
   /** The newest result or failure, an agent's own before an inferred one. */
@@ -107,18 +75,6 @@ export function requestInfo(input: {
       end.endedAt > latestShown,
   );
   return { result, needs, turnEnded: ended ?? null };
-}
-
-/** Items about no request and no key: results to read and decisions or actions to do. */
-export function loneItems(items: ReadonlyArray<ClientInfoItem>): {
-  readonly needs: ReadonlyArray<ClientInfoItem>;
-  readonly results: ReadonlyArray<ClientInfoItem>;
-} {
-  const lone = items.filter((item) => item.about === undefined && item.key === undefined);
-  return {
-    needs: lone.filter((item) => item.kind === "decide" || item.kind === "act"),
-    results: lone.filter((item) => item.kind === "result" || item.kind === "failure"),
-  };
 }
 
 /** Items a client has received but not yet told the server it has: each goes once. */
@@ -188,121 +144,4 @@ export function formatEta(input: {
       ? time
       : `${new Intl.DateTimeFormat(input.locale, { ...zone, day: "numeric", month: "short" }).format(at)} ${time}`;
   return input.etaKind === "estimate" ? `~${text}` : text;
-}
-
-/**
- * What a status slot is titled. A T3 `limit:<provider>` slot carries the provider name as its
- * text; any other key reads as words (`deploy:staging` is "deploy staging").
- */
-export function statusChipTitle(
-  chip: Pick<StatusChip, "key" | "item">,
-):
-  | { readonly kind: "limit"; readonly provider: string }
-  | { readonly kind: "key"; readonly text: string } {
-  if (chip.item.source === "t3" && chip.key.startsWith("limit:")) {
-    return { kind: "limit", provider: chip.item.text };
-  }
-  return { kind: "key", text: chip.key.replace(/[:._/@-]+/g, " ").trim() };
-}
-
-/** The open request a Requests card shows, as much of it as the card needs. */
-export interface RequestsViewOpenItem {
-  readonly environmentId: EnvironmentId;
-  readonly itemId: OpenItemId;
-  readonly askerThreadId: ThreadId;
-  readonly blockedOnThreadId: ThreadId | null;
-  readonly createdAt: string;
-  readonly lastProgressAt: string | null;
-}
-
-export type RequestsEntry<Request extends RequestsViewOpenItem = RequestsViewOpenItem> =
-  | {
-      readonly kind: "request";
-      readonly key: string;
-      readonly request: Request;
-      readonly ownerThreadId: ThreadId;
-      readonly info: RequestInfo;
-    }
-  | { readonly kind: "item"; readonly key: string; readonly item: ClientInfoItem };
-
-/** Whether the user has yet to read what an entry reports. */
-export function entryHasNewResult(entry: RequestsEntry): boolean {
-  const result = entry.kind === "request" ? entry.info.result : entry.item;
-  return (
-    result !== null &&
-    (result.kind === "result" || result.kind === "failure") &&
-    (result.state === "stored" || result.state === "delivered")
-  );
-}
-
-/**
- * The Requests view: requests and items needing the user first, then the open requests, newest
- * activity first, then results about no open request. An item about a request that is no longer
- * open stays visible on its own instead of leaving with the request.
- */
-export function requestsView<Request extends RequestsViewOpenItem>(input: {
-  readonly openItems: ReadonlyArray<Request>;
-  readonly items: ReadonlyArray<ClientInfoItem>;
-  readonly turnEnds: ReadonlyArray<ClientTurnEnd>;
-}) {
-  const open = new Set(input.openItems.map((item) => `${item.environmentId}\n${item.itemId}`));
-  const requests = input.openItems.map((request): RequestsEntry<Request> & { kind: "request" } => {
-    const ownerThreadId = request.blockedOnThreadId ?? request.askerThreadId;
-    const info = requestInfo({
-      environmentId: request.environmentId,
-      itemId: request.itemId,
-      ownerThreadId,
-      lastActivityAt: request.lastProgressAt ?? request.createdAt,
-      items: input.items,
-      turnEnds: input.turnEnds,
-    });
-    return {
-      kind: "request",
-      key: `request:${request.environmentId}:${request.itemId}`,
-      request,
-      ownerThreadId,
-      info,
-    };
-  });
-  const activity = (entry: RequestsEntry<Request> & { kind: "request" }) =>
-    [
-      entry.request.lastProgressAt ?? entry.request.createdAt,
-      entry.info.result?.createdAt ?? "",
-      entry.info.turnEnded?.endedAt ?? "",
-    ]
-      .sort()
-      .at(-1)!;
-  const lone = loneItems(
-    input.items.map((item) =>
-      item.about !== undefined &&
-      item.key === undefined &&
-      !open.has(`${item.environmentId}\n${item.about}`)
-        ? { ...item, about: undefined }
-        : item,
-    ),
-  );
-  const itemEntry = (item: ClientInfoItem): RequestsEntry<Request> => ({
-    kind: "item",
-    key: `item:${item.environmentId}:${item.itemId}`,
-    item,
-  });
-  const needs: RequestsEntry<Request>[] = [
-    ...requests.filter((entry) => entry.info.needs.length > 0),
-    ...lone.needs
-      .filter((item) => item.state !== "done")
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
-      .map(itemEntry),
-  ];
-  const openEntries = requests
-    .filter((entry) => entry.info.needs.length === 0)
-    .sort((left, right) => activity(right).localeCompare(activity(left)));
-  const results = [...lone.results]
-    .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-    .map(itemEntry);
-  return {
-    needs,
-    open: openEntries,
-    results,
-    newResults: [...openEntries, ...needs, ...results].filter(entryHasNewResult).length,
-  };
 }
