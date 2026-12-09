@@ -464,7 +464,8 @@ export function deriveResumableRunId(
   // usage limit refused.
   if (
     runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&
-    unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) === undefined &&
+    unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) ===
+      undefined &&
     usageLimitRefusedContinuationSource({ manualContinuationOfRunId: run.id }, projection) ===
       undefined
   ) {

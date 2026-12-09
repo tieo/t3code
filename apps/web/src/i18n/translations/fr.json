@@ -9984,79 +9984,6 @@
   "d78c97e23a46c529": "Boîte d'envoi",
   "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
   "44a9964ceb0148c6": "Stop retrying",
-  "fa13dc15ab16de43": "Enregistré",
-  "b466cad4f0d84f5f": "Remis",
-  "5bfc02477761f093": "Vu",
-  "376e673fd3250155": "Fait",
-  "8bcb2174415df170": "Résultat",
-  "43bff0db7b8188ad": "Lu dans le dernier message du tour",
-  "1df72cca4b06e547": "Le retirer et le compter comme une erreur de déduction",
-  "2ee78d381231aabe": "Décider",
-  "e28620d739dabd57": "À faire",
-  "08453bb6c95c8932": "Marquer comme fait",
-  "938df2905471023a": "Ouvrir le lien",
-  "8bcddaea4218af28": "Le tour s’est terminé sans résultat",
-  "fa8fbe85a49a6291": "Déduit",
-  "4642f3ad4bdd462e": "Pas un résultat",
-  "ca8ee344191f0540": "Ouvrir",
-  "9126a9a42269252a": "Ignorer",
-  "6054c81543820e09": "Fait",
-  "856f2d451f5f1dd6": [
-    "Inconnu pour l’instant : ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8a875ee7655c5b72": "Les sessions de ces machines sont inconnues pour l’instant",
-  "cd31776ba029da94": "Aucune session",
-  "99d1652dc32c0403": "Question",
-  "076f205ed8ed452f": "Approbation",
-  "0130af441187f104": "Connexion",
-  "88d629aca421d578": "Décider",
-  "9f359dc72cc8616d": "Agir",
-  "bb404c7e246dc823": "Résultat",
-  "ebbab98a8c13c822": "Échec",
-  "acb93f0d8d6d7516": "Dû",
-  "cd6129da09d37d21": "Statut",
-  "4ef72bb00af44e73": "Le processus du fournisseur n’existe plus. Interrompez ou relancez l’exécution pour répondre.",
-  "5a6956410556ef90": "Redemander cette connexion à la session",
-  "c2b1437c053b9d83": "Retirer cette connexion de la liste",
-  "ad5781cf4a94d9da": "Ouvrez la session pour vous connecter",
-  "025c0ebb66369e5b": "Ouvrir sa carte Zen",
-  "e59977032c03910b": ["Ouvrir la carte Zen de ", ["title"]],
-  "ab5a75e63c6f407b": ["Ouvrir le fil ", ["title"]],
-  "643893098e74e726": ["Aussi : ", ["type"]],
-  "6361001563eb5637": "En cours",
-  "4d35979b6dd2a3e0": [
-    "En cours depuis ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "468e6f767f2e88cc": [
-    "En attente depuis ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "34279c082e7c3c95": "Connexion expirée",
-  "7fd1425c8c7d3613": [
-    "Dû depuis ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "e6d6f6e4427b3919": "Réessayer",
-  "19fcf30526ccdcc8": "Ignorer",
-  "143c9a405da8dfe6": "Ouvrir",
-  "fd0d345eb535ebd3": "Archivée",
-  "a62292fbe99b745f": "Supprimée",
-  "452126fb87d7384d": "Ouvrez la page pour terminer sur votre téléphone",
-  "3d7bbc303ccd2dd1": "Plus d’actions",
   "1990c65e90d13e8c": "Annuler la modification du message en attente",
   "7236ab9e385220dc": ["Envoyer ce message maintenant (", ["shortcut"], ")"],
   "a0ae4d9241a014f7": "Envoyer ce message maintenant",
@@ -12956,6 +12883,26 @@
   "c82c2e3732669c2f": "Les fichiers joints peuvent totaliser jusqu’à 10 Mo par message.",
   "b8fa79bd3694a4d5": "Ce fichier ne peut pas être joint. Les images doivent être au format PNG, JPEG, GIF ou WebP.",
   "4ac4425e9c5460e8": "Impossible de charger cet élément.",
+  "fa13dc15ab16de43": "Enregistré",
+  "b466cad4f0d84f5f": "Remis",
+  "5bfc02477761f093": "Vu",
+  "376e673fd3250155": "Fait",
+  "8bcb2174415df170": "Résultat",
+  "43bff0db7b8188ad": "Lu dans le dernier message du tour",
+  "1df72cca4b06e547": "Le retirer et le compter comme une erreur de déduction",
+  "2ee78d381231aabe": "Décider",
+  "e28620d739dabd57": "À faire",
+  "452126fb87d7384d": "Ouvrez la page pour terminer sur votre téléphone",
+  "3d7bbc303ccd2dd1": "Plus d’actions",
+  "08453bb6c95c8932": "Marquer comme fait",
+  "938df2905471023a": "Ouvrir le lien",
+  "8bcddaea4218af28": "Le tour s’est terminé sans résultat",
+  "6bc7d41e095831d3": "Tout afficher",
+  "fa8fbe85a49a6291": "Déduit",
+  "4642f3ad4bdd462e": "Pas un résultat",
+  "ca8ee344191f0540": "Ouvrir",
+  "9126a9a42269252a": "Ignorer",
+  "6054c81543820e09": "Fait",
   "bbb158c9f8808458": "Le commentaire n’a pas pu être publié",
   "c0a2d58ea50122a3": "Le gestionnaire de tickets l’a refusé.",
   "687d9e0b04e5d23e": "Ajouter un commentaire",
@@ -18096,6 +18043,7 @@
   "111dbc8f88feacff": "Aucune langue ne correspond.",
   "003aa9115365f752": "Trier par",
   "736406a96ddadcd8": "Téléchargés uniquement",
+  "5e298163efa2b042": [["item"], " déposé."],
   "fb12178a63351b29": "Models, in order",
   "e67fe0f46b00a2a3": "Add model",
   "532be2b293453f94": "Drag to reorder",
@@ -19556,6 +19504,7 @@
   "0b9bf3c26e587da8": "Reprendre après les limites d’utilisation",
   "f969738f6417c716": "Reporter jusqu’à la réinitialisation des limites",
   "00c20f2da77fb89d": "Move to an account with room",
+  "35cc9279ff5a7ffd": "Continue on the next model in the list",
   "cc6f39703431565f": "Wait for usage limit reset",
   "dafeeedb44ded75d": "Fichiers d’instructions",
   "d5110e041bd41b25": "Options de report",
@@ -19690,6 +19639,7 @@
   "537b13fd9a0e132a": "Reprend automatiquement les fils quand leurs limites d’utilisation sont réinitialisées. Vous pouvez annuler la reprise automatique dans chaque fil.",
   "a2311e0445c5d648": "Reporte les fils jusqu’à la réinitialisation de leurs limites d’utilisation. Activez la reprise automatique pour que l’agent continue après la réinitialisation.",
   "2d663c444a719aa0": "Move a thread that hit its usage limit to another account of the same group with room, and continue it there.",
+  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
   "7619830c967a5ff0": "A thread whose usage limit resets within this many minutes waits for the reset instead of moving to another account. 0 always moves.",
   "23e26312c16a23a1": "Reset usage limit wait to default",
   "9147c1c42f796e0d": "Minutes to wait for a usage limit reset",
@@ -19968,7 +19918,6 @@
   "30a8d66b59ba19f7": "Bas",
   "52b80da5057a0ac8": "Masqué",
   "0802d64f4f238b65": "Utilisez les flèches pour déplacer cet élément : gauche et droite dans sa ligne, haut et bas vers une autre ligne.",
-  "5e298163efa2b042": [["item"], " déposé."],
   "cb332e8a6e430232": ["Déplacer ", ["item"]],
   "195f45e34fcbb18e": "Icône seule",
   "410063bc7b926619": "Icône et nom",
@@ -21613,6 +21562,7 @@
   "79cc709a153be9b7": "utilisation quota limite de débit réinitialisation réveil récupérer continuer",
   "97159b8f9c3349a4": "utilisation quota limite de débit réinitialisation récupérer continuer",
   "b23a66a116d450a0": "usage quota rate limit move seat account switch continue",
+  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue",
   "28bc55d489ac5548": "agent règles AGENTS.md CLAUDE.md prompt système contexte fichier chemin",
   "d58a346825ae90a5": "usage quota rate limit reset wait minutes move seat account",
   "cac7d70a0cd22347": "masquer regrouper en cours surveillance fils boîte de réception barre latérale étagère",
@@ -22988,7 +22938,6 @@
   "1513a15edb785f58": "Retour à l'exécution",
   "a9daa49a2cea608e": "Retour à la question",
   "b46c8cabe10d10dc": "Ce qu'a fait l'exécution",
-  "6bc7d41e095831d3": "Tout afficher",
   "fab2b840662befd1": "retour à la décision",
   "10adc9b6e0f77f91": "retour à l'exécution",
   "63b70a451c08e1aa": "retour à la liste",
@@ -23374,12 +23323,81 @@
     " ont besoin de vous ou sont nouvelles"
   ],
   "c2869005535a86fc": "Ouvrir la vue d’ensemble de Zen",
+  "4793864ee3d4fb8e": "Filtrer les hôtes",
   "5f4e6e86d7f659a2": "Ont besoin de vous",
   "1158620590ecc010": "Nouveaux résultats",
   "725969e56df2f477": "Vous sont dus",
   "4f5ccc08dfda4778": "En cours",
   "b2c11d23bb58a396": "Calme",
   "5d80ea274106a67f": "Retour à Zen",
+  "b22f1f463fc275b0": "Quitter Zen",
+  "5d288770212fa750": "Retour à Zen (Esc)",
+  "dd875531932531d4": "Quitter Zen (Esc)",
+  "9c1ac0d02cba33f9": "Parcourez ce qui a besoin de vous et les nouveaux résultats, carte par carte",
+  "b72df9d5d3b24446": ["Démarrer Zen, ", ["count"], " en attente"],
+  "7f564ea5db9d43ef": "Limité",
+  "c30ddbfb0a21359b": [
+    "Limité · réinitialisation ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "92c0f72bf16f8a3d": "Zen",
+  "856f2d451f5f1dd6": [
+    "Inconnu pour l’instant : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8a875ee7655c5b72": "Les sessions de ces machines sont inconnues pour l’instant",
+  "cd31776ba029da94": "Aucune session",
+  "99d1652dc32c0403": "Question",
+  "076f205ed8ed452f": "Approbation",
+  "0130af441187f104": "Connexion",
+  "88d629aca421d578": "Décider",
+  "9f359dc72cc8616d": "Agir",
+  "bb404c7e246dc823": "Résultat",
+  "ebbab98a8c13c822": "Échec",
+  "acb93f0d8d6d7516": "Dû",
+  "cd6129da09d37d21": "Statut",
+  "4ef72bb00af44e73": "Le processus du fournisseur n’existe plus. Interrompez ou relancez l’exécution pour répondre.",
+  "5a6956410556ef90": "Redemander cette connexion à la session",
+  "c2b1437c053b9d83": "Retirer cette connexion de la liste",
+  "ad5781cf4a94d9da": "Ouvrez la session pour vous connecter",
+  "025c0ebb66369e5b": "Ouvrir sa carte Zen",
+  "e59977032c03910b": ["Ouvrir la carte Zen de ", ["title"]],
+  "ab5a75e63c6f407b": ["Ouvrir le fil ", ["title"]],
+  "643893098e74e726": ["Aussi : ", ["type"]],
+  "6361001563eb5637": "En cours",
+  "4d35979b6dd2a3e0": [
+    "En cours depuis ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "468e6f767f2e88cc": [
+    "En attente depuis ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "34279c082e7c3c95": "Connexion expirée",
+  "7fd1425c8c7d3613": [
+    "Dû depuis ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e6d6f6e4427b3919": "Réessayer",
+  "19fcf30526ccdcc8": "Ignorer",
+  "143c9a405da8dfe6": "Ouvrir",
+  "fd0d345eb535ebd3": "Archivée",
+  "a62292fbe99b745f": "Supprimée",
   "54533b78caa7c068": ["Réponse à la question ", ["number"]],
   "7eb32a000c9db3a6": "Envoyer toutes les réponses",
   "745122de72bd2b7f": "Envoyer les réponses au fil",
@@ -23413,20 +23431,6 @@
   ],
   "f8de8a4d83ba3292": "Éléments en attente",
   "5ad17e619ed4e704": ["Aller à ", ["item"]],
-  "b22f1f463fc275b0": "Quitter Zen",
-  "5d288770212fa750": "Retour à Zen (Esc)",
-  "dd875531932531d4": "Quitter Zen (Esc)",
-  "9c1ac0d02cba33f9": "Parcourez ce qui a besoin de vous et les nouveaux résultats, carte par carte",
-  "b72df9d5d3b24446": ["Démarrer Zen, ", ["count"], " en attente"],
-  "7f564ea5db9d43ef": "Limité",
-  "c30ddbfb0a21359b": [
-    "Limité · réinitialisation ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "Élément précédent",
   "1bc21c4e81de4496": "Élément précédent (←)",
   "49c03292943f1a4c": "Élément suivant",
@@ -23598,12 +23602,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "4793864ee3d4fb8e": "Filtrer les hôtes",
-  "2a75a0477e58f02c": ["Projets : ", ["projects"]],
-  "a39800db88f2d5c6": ["Paramètres du projet ", ["project"]],
-  "f08aa67ab199dc6a": ["Afficher les ", ["count"], " en attente"],
-  "35cc9279ff5a7ffd": "Continue on the next model in the list",
-  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
-  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }
