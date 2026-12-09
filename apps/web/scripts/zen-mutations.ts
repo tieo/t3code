@@ -599,8 +599,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenOutbox.ts",
     edits: [
       [
-        '          if (op.outcome === "refused") gone[`refused:${op.commandId}`] = iso(now);',
-        '          if (op.outcome === "refused" && false) gone[`refused:${op.commandId}`] = iso(now);',
+        '          const removed = remove([op.id, ...notes]);\n          if (op.outcome === "refused") gone',
+        '          const removed = remove([op.id, ...notes]);\n          if (op.outcome === "refused" && false) gone',
       ],
     ],
   },
