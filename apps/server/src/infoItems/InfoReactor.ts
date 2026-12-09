@@ -43,12 +43,15 @@ import {
   initialCheckState,
   isCheckedDriver,
   isStatusPull,
+  isTrivialTurn,
   parseShadowVerdict,
   shadowCheckPrompt,
   turnTold,
 } from "./shadowCheck.ts";
 
 const OVERDUE_MESSAGE_PREFIX = "message:info-overdue:";
+/** Tries an overdue alert gets before its waits are marked undeliverable on the session. */
+const ALERT_TRIES = 5;
 const SWEEP_EVERY = "1 minute";
 const PRUNE_EVERY = "1 hour";
 
@@ -198,7 +201,13 @@ const make = Effect.gen(function* () {
         told,
         lastMessage: reply,
       });
-      if (!told && reply.trim() !== "" && isCheckedDriver(thread.providerInstanceId)) {
+      if (
+        !told &&
+        reply.trim() !== "" &&
+        !isTrivialTurn(records.turnItems, reply) &&
+        isCheckedDriver(thread.providerInstanceId) &&
+        (yield* infos.claimCheck(run.id))
+      ) {
         yield* guardedCheck(run.id, reply);
       }
     },
@@ -212,11 +221,14 @@ const make = Effect.gen(function* () {
 
   /**
    * One alert per session per sweep for everything it owns past its time. A wait is claimed only
-   * once its alert went out, so a failed dispatch is retried next sweep; an archived, deleted or
-   * missing session is not woken and its waits are claimed quietly.
+   * once its alert went out; a failed alert waits longer before each retry and is reported once,
+   * and after ALERT_TRIES its waits are claimed and the session's row says the alert failed. An
+   * archived, deleted or missing session is not woken and its waits are claimed quietly.
    */
+  const alertStates = new Map<ThreadId, CheckState>();
   const alertOverdue = Effect.fnUntraced(function* () {
     const { slots, owed } = yield* infos.overdue();
+    const at = DateTime.formatIso(yield* DateTime.now);
     const byThread = new Map<ThreadId, OverdueOfThread>();
     const entry = (threadId: ThreadId) => {
       const existing = byThread.get(threadId) ?? { slots: [], owed: [] };
@@ -228,6 +240,8 @@ const make = Effect.gen(function* () {
     }
     for (const item of owed) entry(item.ownerThreadId).owed.push(item);
     for (const [threadId, due] of byThread) {
+      const state = alertStates.get(threadId) ?? initialCheckState;
+      if (!checkMayRun(state, at)) continue;
       const claim = infos.claimOverdue({
         slots: due.slots.map((slot) => slot.itemId),
         owed: due.owed.map(({ itemId, waitUntil }) => ({ itemId, waitUntil })),
@@ -236,6 +250,7 @@ const make = Effect.gen(function* () {
         .getThreadShell(threadId)
         .pipe(Effect.orElseSucceed(() => null));
       if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) {
+        alertStates.delete(threadId);
         yield* claim;
         continue;
       }
@@ -246,7 +261,7 @@ const make = Effect.gen(function* () {
           ...due.owed.map((item) => `${item.itemId}@${item.waitUntil}`),
         ].join(","),
       );
-      const sent = yield* engine
+      const failure = yield* engine
         .dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`server:info-overdue:${threadId}:${stamp}`),
@@ -259,15 +274,40 @@ const make = Effect.gen(function* () {
           creationSource: "server",
         })
         .pipe(
-          Effect.as(true),
-          Effect.catch((error) =>
-            Effect.logWarning("info overdue alert not sent, retried next sweep", {
-              threadId,
-              error,
-            }).pipe(Effect.as(false)),
-          ),
+          Effect.as(null),
+          Effect.catch((error) => Effect.succeed(error)),
         );
-      if (!sent) continue;
+      const next = afterCheck(state, { ok: failure === null, at });
+      const alertKey = `alert:${threadId}`;
+      if (failure !== null) {
+        if (next.state.failures < ALERT_TRIES) {
+          alertStates.set(threadId, next.state);
+          if (next.report === "failing") {
+            yield* Effect.logWarning("info overdue alert not sent, retrying with backoff", {
+              threadId,
+              error: failure,
+            });
+          }
+          continue;
+        }
+        alertStates.delete(threadId);
+        yield* Effect.logWarning("info overdue alert given up", { threadId, error: failure });
+        yield* claim;
+        yield* infos
+          .tell({
+            threadId,
+            source: "t3",
+            input: {
+              kind: "failure",
+              key: alertKey,
+              text: `Could not tell this session that ${lines.length} of its waits passed their time.`,
+            },
+          })
+          .pipe(Effect.ignore);
+        continue;
+      }
+      alertStates.delete(threadId);
+      if (next.report === "recovered") yield* infos.endKey(alertKey).pipe(Effect.ignore);
       yield* claim;
       // The user felt each owed wait that passed, so it counts against the owner's model.
       for (const _ of due.owed) {
