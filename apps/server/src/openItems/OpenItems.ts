@@ -164,6 +164,14 @@ export class OpenItems extends Context.Service<
     readonly reopen: (input: {
       readonly itemId: OpenItemId;
     }) => Effect.Effect<OrchestratorMcpOpenItem, OpenItemNotFoundError | OpenItemsStorageError>;
+    /**
+     * Points the open items that asked from or wait on one thread at another and returns how
+     * many; closed items stay with the thread they were closed on.
+     */
+    readonly moveThread: (input: {
+      readonly from: ThreadId;
+      readonly to: ThreadId;
+    }) => Effect.Effect<number, OpenItemsStorageError>;
     /** The open items now, then again whenever they change, bounded for clients. */
     readonly subscribeOpen: () => Stream.Stream<OpenItemsListResult, OpenItemsStorageError>;
     /**
@@ -568,6 +576,32 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const moveThread = Effect.fn("OpenItems.moveThread")(
+    function* ({ from, to }: Parameters<OpenItems["Service"]["moveThread"]>[0]) {
+      const moved = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql<{ readonly count: number }>`
+            SELECT COUNT(*) AS count FROM open_items
+            WHERE closed_at IS NULL
+              AND (asker_thread_id = ${from} OR blocked_on_thread_id = ${from})
+          `;
+          yield* sql`
+            UPDATE open_items SET asker_thread_id = ${to}
+            WHERE closed_at IS NULL AND asker_thread_id = ${from}
+          `;
+          yield* sql`
+            UPDATE open_items SET blocked_on_thread_id = ${to}
+            WHERE closed_at IS NULL AND blocked_on_thread_id = ${from}
+          `;
+          return rows[0]?.count ?? 0;
+        }),
+      );
+      if (moved > 0) yield* changed;
+      return moved;
+    },
+    Effect.mapError(storageError("move a thread's items in")),
+  );
+
   // Subscribed before the first list, so a change made while it runs is never missed.
   const subscribeOpen = () =>
     Stream.unwrap(
@@ -584,7 +618,16 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  return OpenItems.of({ create, progress, close, reopen, list, subscribeOpen, recordSend });
+  return OpenItems.of({
+    create,
+    progress,
+    close,
+    reopen,
+    list,
+    moveThread,
+    subscribeOpen,
+    recordSend,
+  });
 });
 
 export const layer = Layer.effect(OpenItems, make);
