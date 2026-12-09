@@ -186,11 +186,11 @@ function memoryStore(): ZenOutboxStore {
     },
     read: async () => ({ entries, gone, receipts }),
     onChange: () => () => {},
-    // What this window holds dies with it: there is no store to hand it on to.
-    handOff: () => null,
-    takeBack: () => false,
-    takeHandOffs: () => [],
-    onHandOff: () => () => {},
+    // The next page opened takes on what this one held, into its own memory.
+    handOff,
+    takeBack,
+    takeHandOffs,
+    onHandOff,
   };
 }
 

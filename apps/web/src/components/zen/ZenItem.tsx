@@ -433,7 +433,9 @@ function ZenRefused({
           <span className="flex min-w-0 flex-col gap-1">
             <span>
               {titles[refusal.action]}
-              {refusal.message === null || explained ? null : (
+              {refusal.expired ? (
+                <span className="text-muted-foreground"> {gt`It waited more than a day.`}</span>
+              ) : refusal.message === null || explained ? null : (
                 <span className="line-clamp-2 text-muted-foreground"> {refusal.message}</span>
               )}
             </span>

@@ -210,7 +210,9 @@ export function ZenEffects() {
               toast.entry === "answer"
                 ? m(msg("An answer given offline could not be sent"))
                 : m(msg("A message written offline could not be sent")),
-            description: toast.message ?? m(msg("An error occurred.")),
+            description: toast.expired
+              ? m(msg("It waited more than a day."))
+              : (toast.message ?? m(msg("An error occurred."))),
             ...(toast.kept ? { actionProps: openThreadAction(toast.thread) } : {}),
             data: { threadRef: toast.thread },
           }),
