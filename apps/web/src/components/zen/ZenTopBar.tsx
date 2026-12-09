@@ -1,5 +1,12 @@
 import { useGT } from "gt-react";
-import { ChevronLeftIcon, ChevronRightIcon, CloudOffIcon, ServerIcon, XIcon } from "lucide-react";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CloudOffIcon,
+  LayoutGridIcon,
+  ServerIcon,
+  XIcon,
+} from "lucide-react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -79,7 +86,8 @@ export function ZenTopBar({
   onSelect,
   onPrevious,
   onNext,
-  onOpenList,
+  sessionCount,
+  onOpenOverview,
   onOpenConnections,
   onLeave,
   hostScope = [],
@@ -93,7 +101,9 @@ export function ZenTopBar({
   onSelect: (key: string) => void;
   onPrevious: () => void;
   onNext: () => void;
-  onOpenList: () => void;
+  /** Sessions the overview shows. */
+  sessionCount: number;
+  onOpenOverview: () => void;
   onOpenConnections: () => void;
   onLeave: () => void;
   /** Hosts the queue is narrowed to by the sidebar's filter. */
@@ -145,17 +155,19 @@ export function ZenTopBar({
             >
               <ChevronRightIcon />
             </Button>
-            <Button
-              size="sm"
-              variant="ghost-muted"
-              className="min-w-9"
-              title={gt`Show all ${{ count }} waiting`}
-              onClick={onOpenList}
-            >
-              <span className="tabular-nums">{count}</span>
-            </Button>
           </>
         ) : null}
+        <Button
+          size="sm"
+          variant="outline"
+          className="min-w-9"
+          aria-label={gt`Open the Zen overview of ${{ count: sessionCount }} sessions`}
+          title={gt`Open the Zen overview of ${{ count: sessionCount }} sessions`}
+          onClick={onOpenOverview}
+        >
+          <LayoutGridIcon />
+          <span className="tabular-nums">{sessionCount}</span>
+        </Button>
       </div>
       {hostScope.length > 0 && onClearHostScope ? (
         <SharedTooltipTrigger
