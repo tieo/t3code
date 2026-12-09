@@ -34,9 +34,12 @@ export interface ZenOutboxStore {
   readonly onChange: (listener: () => void) => () => void;
   /**
    * Keeps changes a closing page could not finish storing, at once and synchronously: a page
-   * that unloads aborts its unfinished IndexedDB transactions.
+   * that unloads aborts its unfinished IndexedDB transactions. Returns the hand-off's key, or
+   * null when nothing was kept.
    */
-  readonly handOff: (ops: ReadonlyArray<ZenOutboxOp>) => void;
+  readonly handOff: (ops: ReadonlyArray<ZenOutboxOp>) => string | null;
+  /** Takes this page's own hand-off back; false only when another page took it already. */
+  readonly takeBack: (key: string) => boolean;
   /** Takes the changes closed pages handed on, oldest first, for this window to store. */
   readonly takeHandOffs: () => ReadonlyArray<ReadonlyArray<ZenOutboxOp>>;
   /** Called when another page handed changes on as it closed. */
@@ -115,14 +118,26 @@ async function migrate(db: IDBDatabase) {
 // reads late may hand the same changes on twice; queueing a command that left the outbox does
 // nothing, so a second copy changes nothing.
 function handOff(ops: ReadonlyArray<ZenOutboxOp>) {
-  if (ops.length === 0) return;
+  if (ops.length === 0) return null;
+  const key = `${HAND_OFF}${Date.now().toString(36).padStart(10, "0")}:${randomUUID()}`;
   try {
-    window.localStorage.setItem(
-      `${HAND_OFF}${Date.now().toString(36).padStart(10, "0")}:${randomUUID()}`,
-      JSON.stringify(ops),
-    );
+    window.localStorage.setItem(key, JSON.stringify(ops));
+    return key;
   } catch (error) {
     console.error("Zen could not keep what this page had not stored yet.", error);
+    return null;
+  }
+}
+
+function takeBack(key: string) {
+  try {
+    if (window.localStorage.getItem(key) === null) return false;
+    window.localStorage.removeItem(key);
+    return true;
+  } catch (error) {
+    // A storage this page cannot read gives no other page the hand-off either: the page keeps it.
+    console.error("Zen could not read back what this page handed on.", error);
+    return true;
   }
 }
 
@@ -172,7 +187,8 @@ function memoryStore(): ZenOutboxStore {
     read: async () => ({ entries, gone, receipts }),
     onChange: () => () => {},
     // What this window holds dies with it: there is no store to hand it on to.
-    handOff: () => {},
+    handOff: () => null,
+    takeBack: () => false,
     takeHandOffs: () => [],
     onHandOff: () => () => {},
   };
@@ -256,6 +272,7 @@ export function openZenOutboxStore(): ZenOutboxStore {
       };
     },
     handOff,
+    takeBack,
     takeHandOffs,
     onHandOff,
     onChange: (listener) => {
