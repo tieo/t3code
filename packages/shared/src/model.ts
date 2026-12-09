@@ -115,7 +115,7 @@ export function modelSelectionsEqual(left: ModelSelection, right: ModelSelection
  * Whether a composer's draft model pick is what the thread already runs. Web sends
  * `fastMode: false` for models with a fast toggle while mobile omits it, so off counts as unset.
  */
-function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelSelection): boolean {
+export function draftModelPickMatchesThread(pick: ModelSelection, thread: ModelSelection): boolean {
   const withoutFastModeOff = (selection: ModelSelection) => {
     const fastMode = selection.options?.find((option) => option.id === "fastMode");
     return createModelSelection(selection.instanceId, selection.model, [

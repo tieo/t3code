@@ -201,13 +201,13 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
   }));
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
   if (thread?.modelSelection.instanceId !== pick.instanceId) return;
-  rememberOwnThreadModelSelection(appAtomRegistry, ref, pick);
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, modelSelection: pick },
   }).then((result) => {
     // Released on the reply, so a later pick from another client shows.
     if (result._tag !== "Success") return;
+    rememberOwnThreadModelSelection(appAtomRegistry, ref, pick);
     releaseComposerModelPick(ref, pick);
   });
 }
