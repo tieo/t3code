@@ -579,6 +579,41 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
+  it.effect("publishes usage readings that only enrichment reads, never older ones", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const enrichments =
+          yield* Queue.unbounded<(snapshot: ServerProvider) => Effect.Effect<void>>();
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.succeed(refreshedSnapshot),
+          enrichSnapshot: ({ publishSnapshot }) => Queue.offer(enrichments, publishSnapshot),
+          refreshInterval: "1 hour",
+        });
+        const usage = (checkedAt: string, usedPercent: number) => ({
+          checkedAt,
+          windows: [{ id: "session", kind: "session" as const, label: "Session", usedPercent }],
+        });
+        const publish = yield* Queue.take(enrichments);
+        yield* publish({ ...refreshedSnapshot, usageLimits: usage("2026-01-01T00:10:00.000Z", 40) });
+        assert.deepStrictEqual(
+          (yield* provider.getSnapshot).usageLimits,
+          usage("2026-01-01T00:10:00.000Z", 40),
+        );
+        // An enrichment that started before a newer reading cannot revert it.
+        yield* publish({ ...refreshedSnapshot, usageLimits: usage("2026-01-01T00:05:00.000Z", 90) });
+        assert.deepStrictEqual(
+          (yield* provider.getSnapshot).usageLimits,
+          usage("2026-01-01T00:10:00.000Z", 40),
+        );
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
   it.effect("ignores stale enrichment callbacks after a newer refresh advances generation", () =>
     Effect.scoped(
       Effect.gen(function* () {
