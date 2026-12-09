@@ -246,6 +246,24 @@
         "import windows sessions"
       ],
       "upstream": ["https://github.com/pingdotgg/t3code/pull/50574"]
+    },
+    {
+      "id": "thread-read-run-filter",
+      "summary": "t3_thread_read takes runId and returns that run's newest items, so the t3 CLI reads a run's reply or error without paging the thread's whole history",
+      "terms": [
+        "thread read run filter",
+        "t3_thread_read runId",
+        "cli thread show slow",
+        "read run result"
+      ],
+      "upstream": [],
+      "eval": "pending: mcp-tool-use, waiting for subscription-backed API access through the CLIProxyAPI bridge on build-host"
+    },
+    {
+      "id": "trace-retention",
+      "summary": "Rotated server trace files are gzipped and kept for a day or more within a fixed disk budget",
+      "terms": ["trace file rotation gzip", "trace retention", "compress rotated logs"],
+      "upstream": []
     }
   ]
 }
