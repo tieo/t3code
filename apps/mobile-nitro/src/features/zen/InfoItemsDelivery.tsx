@@ -1,9 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect } from "react";
 
-import { infoItemsAtom, markReceived } from "./requestsState.ts";
+import { infoItemsAtom, markReceived } from "./zenState.ts";
 
-/** Tells each machine this device has its info items as they arrive, Requests open or not. */
+/** Tells each machine this device has its info items as they arrive, the overview open or not. */
 export function InfoItemsDelivery() {
   const items = useAtomValue(infoItemsAtom, (read) => read.items);
   // Delivery is reported to the server, outside React.

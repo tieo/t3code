@@ -1,3 +1,4 @@
+import { minuteTick } from "@t3tools/client-runtime/clock";
 import {
   type ClientInfoItem,
   type ClientTurnEnd,
@@ -5,6 +6,7 @@ import {
   undelivered,
 } from "@t3tools/client-runtime/state/info-items";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { deriveZenOverview } from "@t3tools/client-runtime/state/zen-overview";
 import { readZenOpenItems, type ZenOpenItem } from "@t3tools/client-runtime/state/zen-queue";
 import {
   AuthOrchestrationOperateScope,
@@ -14,11 +16,13 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
+import { environmentThreadShells } from "../../state/threads.ts";
 
-const enabledMachinesAtom = Atom.make((get) =>
+const allMachinesAtom = Atom.make((get) =>
   get(workspaceConnections.environmentsAtom)
     .filter((environment) => environment.isEnabled)
     .map((environment) => ({
@@ -27,6 +31,30 @@ const enabledMachinesAtom = Atom.make((get) =>
       connected: environment.connectionState === "connected",
     })),
 );
+
+/**
+ * The host the thread list is filtered to, or null for every host. The overview reads the same
+ * saved filter, so the hosts it shows are the ones the list shows; a filter naming a host that
+ * is no longer enabled reads as no filter, as the list treats it.
+ */
+export const hostFilterAtom = Atom.make((get) => {
+  const saved = get(preferencesAtom).threadListFilters.environmentId;
+  if (saved === null) return null;
+  const machine = get(allMachinesAtom).find((entry) => entry.environmentId === saved);
+  return machine === undefined
+    ? null
+    : { environmentId: machine.environmentId, label: machine.label };
+});
+
+/** The hosts the overview shows: the filtered one, or every enabled host. */
+const shownHostsAtom = Atom.make((get) => {
+  const filter = get(hostFilterAtom);
+  return new Set(
+    get(allMachinesAtom)
+      .map((machine) => machine.environmentId)
+      .filter((id) => filter === null || id === filter.environmentId),
+  );
+});
 
 // Last lists each machine sent, kept across reconnects so nothing reads as gone meanwhile.
 let lastKnownInfo: ReadonlyMap<EnvironmentId, InfoItemsListResult> = new Map();
@@ -41,7 +69,7 @@ export interface InfoItemsRead {
 
 /** What agents told the user, across every enabled machine. */
 export const infoItemsAtom = Atom.make((get): InfoItemsRead => {
-  const machines = get(enabledMachinesAtom).map(({ environmentId, connected }) => {
+  const machines = get(allMachinesAtom).map(({ environmentId, connected }) => {
     if (!connected) return { environmentId, result: { _tag: "waiting" as const } };
     const result = get(serverEnvironment.infoItemsLive({ environmentId, input: {} }));
     return {
@@ -59,8 +87,8 @@ export const infoItemsAtom = Atom.make((get): InfoItemsRead => {
 });
 
 /** The user's open requests, across every enabled machine. */
-export const openItemsAtom = Atom.make((get) => {
-  const machines = get(enabledMachinesAtom).map(({ environmentId, connected }) => {
+const openItemsAtom = Atom.make((get) => {
+  const machines = get(allMachinesAtom).map(({ environmentId, connected }) => {
     if (!connected) return { environmentId, connected, result: { _tag: "waiting" as const } };
     const result = get(serverEnvironment.openItemsLive({ environmentId, input: {} }));
     return {
@@ -93,11 +121,43 @@ export const openItemsAtom = Atom.make((get) => {
   return { items: read.items, unknown: read.unknown };
 });
 
+/** Shown hosts whose items have not loaded: unknown, never read as having none. */
+export const unknownHostsAtom = Atom.make((get) => {
+  const hosts = get(shownHostsAtom);
+  return [...new Set([...get(infoItemsAtom).unknown, ...get(openItemsAtom).unknown])].filter((id) =>
+    hosts.has(id),
+  );
+});
+
 /** Each enabled machine's label, for the notice naming machines not loaded yet. */
 export const machineLabelsAtom = Atom.make(
-  (get) =>
-    new Map(get(enabledMachinesAtom).map((machine) => [machine.environmentId, machine.label])),
+  (get) => new Map(get(allMachinesAtom).map((machine) => [machine.environmentId, machine.label])),
 );
+
+/** The wall clock to the minute, as an ISO instant: snoozes and overdue etas move with it. */
+const minuteNowAtom = Atom.make((get) => {
+  const read = () => `${minuteTick.getSnapshot()}:00.000Z`;
+  get.addFinalizer(minuteTick.subscribe(() => get.setSelf(read())));
+  return read();
+});
+
+/** Every session of the filtered hosts in the section its strongest item puts it in. */
+export const zenOverviewAtom = Atom.make((get) => {
+  const hosts = get(shownHostsAtom);
+  const shown = <A extends { readonly environmentId: EnvironmentId }>(list: ReadonlyArray<A>) =>
+    list.filter((entry) => hosts.has(entry.environmentId));
+  const info = get(infoItemsAtom);
+  return deriveZenOverview({
+    threads: shown(get(environmentThreadShells.threadShellsAtom)),
+    openItems: shown(get(openItemsAtom).items),
+    infoItems: shown(info.items),
+    turnEnds: shown(info.turnEnds),
+    now: get(minuteNowAtom),
+  });
+});
+
+/** Sessions Zen walks through first: what needs the user and results not read yet. */
+export const zenStartCountAtom = Atom.map(zenOverviewAtom, (overview) => overview.start);
 
 /** Answers sent and not yet reflected by the server, by item: the card shows them pending. */
 export const pendingAnswersAtom = Atom.make<ReadonlyMap<InfoItemId, string>>(new Map()).pipe(
