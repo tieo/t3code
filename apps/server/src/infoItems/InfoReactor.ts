@@ -162,8 +162,12 @@ const make = Effect.gen(function* () {
   const handle: InfoReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type === "thread.archived" || event.type === "thread.deleted") {
-        return yield* infos.endThread(event.threadId);
+        return yield* infos.endThread(
+          event.threadId,
+          event.type === "thread.archived" ? "archived" : "deleted",
+        );
       }
+      if (event.type === "thread.unarchived") return yield* infos.restoreThread(event.threadId);
       if (event.type !== "run.updated" || event.payload.status !== "completed") return;
       const run = event.payload;
       if (!firstCompletion(run.id)) return;
@@ -309,6 +313,7 @@ const make = Effect.gen(function* () {
       Stream.runForEach(engine.streamDomainEvents, (event) =>
         (event.type === "run.updated" && event.payload.status === "completed") ||
         event.type === "thread.archived" ||
+        event.type === "thread.unarchived" ||
         event.type === "thread.deleted"
           ? threadReactions.run(event.threadId, handle(event))
           : Effect.void,
