@@ -5768,6 +5768,159 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("reads one run's items even where a long turn's ordinals pass the next run's", () =>
+    Effect.gen(function* () {
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const threadId = ThreadId.make("thread:run-items");
+      yield* projectionStore.apply({
+        id: EventId.make("event:run-items:thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project:run-items"),
+          title: "Run items",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      const insertRun = (runId: RunId, ordinal: number) =>
+        sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, provider_thread_id, status,
+            requested_at, completed_at, payload_json
+          ) VALUES (
+            ${runId}, ${threadId}, ${ordinal}, 'codex', NULL, 'completed', ${nowIso}, ${nowIso},
+            ${encodeUnknownJsonString({
+              id: runId,
+              threadId,
+              ordinal,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: `message:${runId}`,
+              rootNodeId: `node:${runId}`,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: nowIso,
+              startedAt: nowIso,
+              completedAt: nowIso,
+              checkpointId: null,
+              contextHandoffId: null,
+            })}
+          )
+        `;
+      const insertItem = (runId: RunId, ordinal: number, type: "tool" | "user" | "assistant") => {
+        const id = `turn-item:${runId}:${ordinal}`;
+        const message =
+          type === "tool"
+            ? { type: "command_execution", input: "echo", output: "ok", exitCode: 0 }
+            : type === "user"
+              ? {
+                  type: "user_message",
+                  createdBy: "user",
+                  creationSource: "web",
+                  messageId: `message:${id}`,
+                  inputIntent: "turn_start",
+                  text: "prompt",
+                  attachments: [],
+                }
+              : {
+                  type: "assistant_message",
+                  messageId: `message:${id}`,
+                  text: "reply",
+                  streaming: false,
+                };
+        return sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+            parent_item_id, ordinal, type, status, updated_at, payload_json
+          ) VALUES (
+            ${id}, ${threadId}, ${runId}, NULL, NULL, NULL, NULL, ${ordinal},
+            ${message.type}, 'completed', ${nowIso},
+            ${encodeUnknownJsonString({
+              id,
+              threadId,
+              runId,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal,
+              status: "completed",
+              title: null,
+              startedAt: nowIso,
+              completedAt: nowIso,
+              updatedAt: nowIso,
+              ...message,
+            })}
+          )
+        `;
+      };
+      // Item ordinals are the provider turn's ordinal * 100 plus the item's index, so the first
+      // run's 120 items reach 219, past the second run's 200 and 201.
+      const first = RunId.make("run:run-items:1");
+      const second = RunId.make("run:run-items:2");
+      yield* insertRun(first, 1);
+      yield* insertRun(second, 2);
+      yield* insertItem(first, 100, "user");
+      for (let index = 1; index < 119; index++) yield* insertItem(first, 100 + index, "tool");
+      yield* insertItem(first, 219, "assistant");
+      yield* insertItem(second, 200, "user");
+      yield* insertItem(second, 201, "assistant");
+
+      const read = (runId: RunId, view: "messages" | "activity", limit = 100) =>
+        projectionStore
+          .getTimelinePage(threadId, { runId, view, limit })
+          .pipe(Effect.map((page) => page.items.map((row) => String(row.sourceItemId))));
+
+      assert.deepStrictEqual(yield* read(second, "messages"), [
+        `turn-item:${second}:200`,
+        `turn-item:${second}:201`,
+      ]);
+      assert.deepStrictEqual(yield* read(first, "messages"), [
+        `turn-item:${first}:100`,
+        `turn-item:${first}:219`,
+      ]);
+      const newestOfFirst = yield* projectionStore.getTimelinePage(threadId, {
+        runId: first,
+        view: "activity",
+        limit: 2,
+      });
+      assert.deepStrictEqual(
+        newestOfFirst.items.map((row) => String(row.sourceItemId)),
+        [`turn-item:${first}:218`, `turn-item:${first}:219`],
+      );
+      assert.isTrue(newestOfFirst.hasEarlier);
+      // Positions still count every item of the thread, so an item read here reads by itemId.
+      assert.deepStrictEqual(
+        newestOfFirst.items.map((row) => row.position),
+        [120, 121],
+      );
+    }),
+  );
+
   it.effect("pages a whole thread without re-reading its full timeline for every page", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;

@@ -601,6 +601,12 @@ export interface ProjectionTimelinePageOptions {
   readonly afterPosition?: number;
   readonly beforePosition?: number;
   readonly itemId?: TurnItemId;
+  /**
+   * Only this run's own items, the newest `limit` of them; the position bounds do not apply.
+   * Positions follow item ordinals, which a long turn can carry past the next run's, so a read
+   * back from the end cannot tell where a run starts.
+   */
+  readonly runId?: RunId;
   readonly attachmentId?: string;
   readonly view?: "messages" | "activity";
   readonly limit: number;
@@ -10426,6 +10432,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       }
     });
 
+    const readRunTimelinePage = Effect.fn("ProjectionStore.readRunTimelinePage")(function* (
+      local: LocalTimeline,
+      options: ProjectionTimelinePageOptions & { readonly runId: RunId },
+    ) {
+      const totals = yield* sql<{ count: number }>`
+        SELECT COUNT(*) AS count FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ${local.records.thread.id}`;
+      const totalItems = (totals[0]?.count ?? 0) - local.hidden.length;
+      const found = (yield* local.read(
+        options.view === "activity"
+          ? sql`AND item.run_id = ${options.runId}`
+          : sql`AND item.run_id = ${options.runId}
+              AND item.type IN ('user_message', 'assistant_message', 'proposed_plan')`,
+        sql`LIMIT ${options.limit + 1 + local.hidden.length}`,
+        "DESC",
+      )).filter(local.isVisible);
+      const newest = found.slice(Math.max(0, found.length - options.limit));
+      const page = yield* Effect.forEach(newest, (item) =>
+        local
+          .visibleBefore(item.ordinal, item.id)
+          .pipe(Effect.map((position) => ({ ...localTimelineRow(item), position }))),
+      );
+      return { page, totalItems, hasMore: false, hasEarlier: found.length > newest.length };
+    });
+
     const getTimelinePage: ProjectionStoreV2Shape["getTimelinePage"] = (threadId, options) =>
       sql
         .withTransaction(
@@ -10466,18 +10497,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
                 .filter(
                   (row) =>
+                    options.runId === undefined ||
+                    (row.sourceThreadId === threadId && row.item.runId === options.runId),
+                )
+                .filter(
+                  (row) =>
                     attachmentOwners?.has(`${row.sourceThreadId}:${row.sourceItemId}`) ?? true,
                 );
               const before = options.beforePosition ?? Number.POSITIVE_INFINITY;
               const matching =
-                options.itemId === undefined
+                options.itemId === undefined && options.runId === undefined
                   ? inView.filter(
                       (row) =>
                         row.position > (options.afterPosition ?? -1) && row.position < before,
                     )
                   : inView;
               const page =
-                options.beforePosition === undefined
+                options.beforePosition === undefined && options.runId === undefined
                   ? matching.slice(0, options.limit)
                   : matching.slice(Math.max(0, matching.length - options.limit));
               const pageStart = page[0]?.position ?? (options.afterPosition ?? -1) + 1;
@@ -10485,14 +10521,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 page,
                 totalItems: index.visible.length,
                 hasMore:
-                  options.beforePosition === undefined
-                    ? matching.length > page.length
-                    : (inView.at(-1)?.position ?? -1) >= before,
+                  options.runId !== undefined
+                    ? false
+                    : options.beforePosition === undefined
+                      ? matching.length > page.length
+                      : (inView.at(-1)?.position ?? -1) >= before,
                 hasEarlier: (inView[0]?.position ?? Number.POSITIVE_INFINITY) < pageStart,
               };
             });
             const { page, totalItems, hasMore, hasEarlier } =
-              local === null ? yield* whole : yield* readLocalTimelinePage(local, options);
+              local === null
+                ? yield* whole
+                : options.runId !== undefined && options.itemId === undefined
+                  ? yield* readRunTimelinePage(local, { ...options, runId: options.runId })
+                  : yield* readLocalTimelinePage(local, options);
             const sources = yield* encodeTimelineSources(
               page
                 .filter((row) => row.synthetic === undefined)

@@ -87,6 +87,16 @@ export class ThreadServerUnreachableError extends Schema.TaggedError<ThreadServe
   }
 }
 
+class ThreadSignInRefusedError extends Schema.TaggedError<ThreadSignInRefusedError>()(
+  "ThreadSignInRefusedError",
+  { origin: Schema.String },
+) {
+  override readonly [Runtime.errorReported] = false;
+  override get message(): string {
+    return `The T3 Code server at ${this.origin} refused the session this command just signed in with. Check that this t3 uses the same T3 Code home as the server.`;
+  }
+}
+
 export class ThreadToolFailedError extends Schema.TaggedError<ThreadToolFailedError>()(
   "ThreadToolFailedError",
   { tool: Schema.String, detail: Schema.String },
@@ -154,6 +164,7 @@ export class ThreadRunEndedError extends Schema.TaggedError<ThreadRunEndedError>
 const ThreadCliError = Schema.Union([
   ThreadServerNotRunningError,
   ThreadServerUnreachableError,
+  ThreadSignInRefusedError,
   ThreadToolFailedError,
   ThreadToolMissingError,
   ThreadUsageError,
@@ -324,7 +335,9 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
             }),
       });
     const unreachable = (cause: AcpMcpBridgeError) =>
-      new ThreadServerUnreachableError({ origin, cause });
+      cause.status === 401
+        ? new ThreadSignInRefusedError({ origin })
+        : new ThreadServerUnreachableError({ origin, cause });
     const signIn = Effect.gen(function* () {
       const { issueThreadCliToken } = yield* Effect.promise(() => import("./threadSession.ts"));
       const token = yield* issueThreadCliToken({ config, key, label, minimumLogLevel });
@@ -576,44 +589,46 @@ const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
   return items;
 });
 
+/** The server's words for an argument it does not know, from servers that predate it. */
+const refusesArgument = (error: ThreadToolFailedError, argument: string) =>
+  error.tool === "t3_thread_read" &&
+  /Unknown arguments?/.test(error.detail) &&
+  error.detail.includes(`"${argument}"`);
+
 /**
- * The newest item on a timeline view that `match` accepts, reading back from
- * the end. Items updated before `since` were created before it too, and so
- * was everything at a lower position, so the read stops there instead of
- * paging a whole history that can hold tens of thousands of items.
+ * A run's own items on a timeline view, oldest first: its newest page of them. Positions follow
+ * item ordinals, which a long turn carries past the next run's, so only the server's run filter
+ * can tell which items are the run's. A server that predates the filter is read whole.
  */
-const findLatestItem = Effect.fn("cli.thread.findLatestItem")(function* (
+const readRunItems = Effect.fn("cli.thread.readRunItems")(function* (
   tools: ThreadTools,
   threadId: ThreadId,
+  runId: RunId,
   view: "messages" | "activity",
-  since: string | undefined,
-  match: (item: OrchestratorMcpThreadTimelineItem) => boolean,
 ) {
-  let beforePosition: number | undefined;
-  while (true) {
-    const page: OrchestratorMcpThreadReadResult = yield* tools.call(
+  return yield* tools
+    .call(
       "t3_thread_read",
       {
         threadId,
+        runId,
         view,
         limit: READ_PAGE_LIMIT,
         maxCharsPerItem: READ_ITEM_MAX_CHARS,
         runLimit: 1,
-        ...(beforePosition === undefined ? {} : { beforePosition }),
       },
       OrchestratorMcpThreadReadResult,
+    )
+    .pipe(
+      Effect.map((page) => page.items.filter((item) => item.runId === runId)),
+      Effect.catchIf(
+        (error) => error._tag === "ThreadToolFailedError" && refusesArgument(error, "runId"),
+        () =>
+          readTimeline(tools, threadId, view).pipe(
+            Effect.map((items) => items.filter((item) => item.runId === runId)),
+          ),
+      ),
     );
-    for (const item of page.items.toSorted((left, right) => right.position - left.position)) {
-      if (since !== undefined && item.updatedAt < since) return undefined;
-      if (match(item)) return item;
-    }
-    // Peers that only read forward leave out `earlierPosition`.
-    if (page.earlierPosition === undefined) {
-      return (yield* readTimeline(tools, threadId, view)).findLast(match);
-    }
-    if (page.earlierPosition === null) return undefined;
-    beforePosition = page.earlierPosition;
-  }
 });
 
 /**
@@ -710,18 +725,13 @@ const runResultText = Effect.fn("cli.thread.runResultText")(function* (
   runId: RunId,
   type: "assistant_message" | "error",
 ) {
-  const { recentRuns } = yield* tools.call(
-    "t3_thread_read",
-    { threadId, limit: 1, runLimit: RUN_LOOKUP_LIMIT },
-    OrchestratorMcpThreadReadResult,
-  );
-  const item = yield* findLatestItem(
+  const items = yield* readRunItems(
     tools,
     threadId,
+    runId,
     type === "assistant_message" ? "messages" : "activity",
-    recentRuns.find((run) => run.runId === runId)?.requestedAt,
-    (candidate) => candidate.runId === runId && candidate.type === type,
   );
+  const item = items.findLast((candidate) => candidate.type === type);
   return item === undefined ? null : yield* readFullText(tools, threadId, item);
 });
 
@@ -781,15 +791,12 @@ const runsAfter = Effect.fn("cli.thread.runsAfter")(function* (
   if (own === undefined) return { later: [], sent: true };
   const later = recentRuns.filter((run) => run.ordinal > own.ordinal);
   if (later.length === 0) return { later, sent: false };
-  // A later run's message was written after this run was requested.
-  const message = yield* findLatestItem(
-    tools,
-    threadId,
-    "messages",
-    own.requestedAt,
-    (item) => item.type === "user_message" && later.some((run) => run.runId === item.runId),
+  const sent = yield* Effect.forEach(later, (run) =>
+    readRunItems(tools, threadId, run.runId, "messages"),
+  ).pipe(
+    Effect.map((runs) => runs.some((items) => items.some((item) => item.type === "user_message"))),
   );
-  return { later, sent: message !== undefined };
+  return { later, sent };
 });
 
 /**
