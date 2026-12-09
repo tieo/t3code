@@ -56,31 +56,31 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const firstCompletion = firstSighting(1000);
 
-  const shadowCheck = Effect.fn("InfoReactor.shadowCheck")(
-    function* (runId: string, lastMessage: string) {
-      const { textGenerationModelSelection } = yield* settings.getSettings;
-      // Providers run in a working directory; the check must not read a checkout.
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-info-check-" });
-      const generated = yield* textGeneration.generateTranscriptionPostProcessing({
-        cwd,
-        prompt: shadowCheckPrompt(lastMessage),
-        modelSelection: textGenerationModelSelection,
-      });
-      const verdict = parseShadowVerdict(generated.transcription);
-      if (verdict === null) {
-        return yield* Effect.logWarning("info shadow check answered in no known form", {
-          runId,
-          answer: generated.transcription.slice(0, 200),
-        });
-      }
-      yield* infos.recordLabel({
+  const shadowCheck = Effect.fn("InfoReactor.shadowCheck")(function* (
+    runId: string,
+    lastMessage: string,
+  ) {
+    const { textGenerationModelSelection } = yield* settings.getSettings;
+    // Providers run in a working directory; the check must not read a checkout.
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-info-check-" });
+    const generated = yield* textGeneration.generateTranscriptionPostProcessing({
+      cwd,
+      prompt: shadowCheckPrompt(lastMessage),
+      modelSelection: textGenerationModelSelection,
+    });
+    const verdict = parseShadowVerdict(generated.transcription);
+    if (verdict === null) {
+      return yield* Effect.logWarning("info shadow check answered in no known form", {
         runId,
-        label: verdict.label,
-        ...(verdict.label === "miss" ? { inferred: verdict.inferred } : {}),
+        answer: generated.transcription.slice(0, 200),
       });
-    },
-    Effect.scoped,
-  );
+    }
+    yield* infos.recordLabel({
+      runId,
+      label: verdict.label,
+      ...(verdict.label === "miss" ? { inferred: verdict.inferred } : {}),
+    });
+  }, Effect.scoped);
 
   const handle: InfoReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
