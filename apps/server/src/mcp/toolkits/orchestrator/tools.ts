@@ -48,12 +48,15 @@ import {
   OrchestratorMcpThreadWaitResult,
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
+  TellUserInput,
+  TellUserResult,
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
+import * as InfoItems from "../../../infoItems/InfoItems.ts";
 import * as OpenItems from "../../../openItems/OpenItems.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -84,6 +87,11 @@ const openItemDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   OpenItems.OpenItems,
+];
+const infoItemDependencies = [
+  McpInvocationContext.McpInvocationContext,
+  ThreadManagementService.ThreadManagementService,
+  InfoItems.InfoItems,
 ];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -267,17 +275,29 @@ const OpenItemCloseTool = Tool.make("open_item_close", {
 
 const OpenItemListTool = Tool.make("open_item_list", {
   description:
-    "List the user's open requests and questions, oldest first. `threadId`: only items that thread asked or blocks. `state:'closed'` lists closed ones, newest closed first, up to `limit`.",
+    "List the user's open requests and questions, oldest first. `threadId`: only items that thread asked or blocks. `state:'closed'` lists closed ones, newest closed first, up to `limit`. `told`: your `tell_user` answers and whether the user saw them.",
   parameters: OrchestratorMcpOpenItemListInput,
   success: OrchestratorMcpOpenItemListResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: openItemDependencies,
+  dependencies: [...openItemDependencies, InfoItems.InfoItems],
 })
   .annotate(Tool.Title, "List open items")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
+
+const TellUserTool = Tool.make("tell_user", {
+  description:
+    "Tell the user what they need from this turn, once, where they look. `result`: work finished. `failure`: it did not work. `decide`: a choice only they make, with `options` (recommended first). `act`: something only they can do, with `url`. `about`: the open item it answers. `key`: a state that changes (a deploy, a limit), one slot per key; a newer call replaces it, `ended:true` clears it, `eta` says when it ends. No call for progress, acks or waiting.",
+  parameters: TellUserInput,
+  success: TellUserResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: infoItemDependencies,
+})
+  .annotate(Tool.Title, "Tell the user")
+  .annotate(Tool.Destructive, false);
 
 const RequestSecretTool = Tool.make("request_secret", {
   description:
@@ -476,6 +496,7 @@ export const OrchestratorToolkit = Toolkit.make(
   OpenItemProgressTool,
   OpenItemCloseTool,
   OpenItemListTool,
+  TellUserTool,
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,
