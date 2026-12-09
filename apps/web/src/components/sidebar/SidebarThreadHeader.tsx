@@ -9,7 +9,6 @@ import {
 } from "react";
 
 import { cn } from "~/lib/utils";
-import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuItemLabel, MenuSeparator } from "../ui/menu";
@@ -85,12 +84,8 @@ export function SidebarThreadHeader({
         />
         {history.queries.length > 0 ? (
           <Menu>
-            <MenuTrigger
-              render={
-                <Button size="icon-micro" variant="ghost-muted" aria-label={gt`Recent searches`} />
-              }
-            >
-              <HistoryIcon className="size-3" />
+            <MenuTrigger render={<SidebarHeaderIconButton label={gt`Recent searches`} />}>
+              <HistoryIcon className="size-4" />
             </MenuTrigger>
             <MenuPopup align="end" finalFocus={searchInputRef}>
               {history.queries.map((query) => (
@@ -111,19 +106,15 @@ export function SidebarThreadHeader({
           </Menu>
         ) : null}
         {isSearching ? (
-          <Button
-            type="button"
-            size="icon-micro"
-            variant="ghost-muted"
-            className="shrink-0"
-            aria-label={gt`Clear thread search`}
+          <SidebarHeaderIconButton
+            label={gt`Clear thread search`}
             onClick={() => {
               onClearSearch();
               searchInputRef.current?.focus();
             }}
           >
-            <XIcon className="size-3" />
-          </Button>
+            <XIcon className="size-4" />
+          </SidebarHeaderIconButton>
         ) : null}
       </div>
       <div className="flex shrink-0 items-center">

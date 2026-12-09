@@ -170,4 +170,26 @@ describe("environment grouping", () => {
       id: fallbackPrimary.id,
     });
   });
+
+  it("targets a member on a host the sidebar filter shows", () => {
+    const primary = makeProject({ repositoryIdentity });
+    const remote = makeProject({
+      id: ProjectId.make("remote"),
+      environmentId: remoteEnvironmentId,
+      repositoryIdentity,
+    });
+    const groups = buildSidebarProjectSnapshots({
+      projects: [primary, remote],
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    });
+
+    const [entry] = buildSidebarProjectPickerEntries({
+      groups,
+      preferredProjectRef: { environmentId: primaryEnvironmentId, projectId: primary.id },
+      hostScope: [remoteEnvironmentId],
+    });
+    expect(entry?.targetProject).toMatchObject({ environmentId: remoteEnvironmentId });
+  });
 });

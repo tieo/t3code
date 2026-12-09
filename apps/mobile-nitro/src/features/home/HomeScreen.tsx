@@ -1,3 +1,4 @@
+import { hostFilterOptions } from "@t3tools/client-runtime/state/host-filter";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -357,7 +358,6 @@ function sameListItem<Key extends keyof Rows & string>(
 
 const NO_MATCHES: ReadonlyMap<string, EnvironmentThreadSearchMatch> = new Map();
 const NO_PROJECT_TITLES: ReadonlyMap<string, string> = new Map();
-const labelCollator = new Intl.Collator();
 
 /**
  * apps/mobile's useThreadListSearchMatches: the server's message matches by thread key, ranked as
@@ -524,15 +524,7 @@ function ChatsContent() {
   const connectedEnvironments = environments.filter(
     (environment) => environment.connectionState === "connected",
   );
-  const filterEnvironments = useMemo(
-    () =>
-      environments
-        .filter((environment) => environment.isEnabled)
-        .toSorted((left, right) =>
-          labelCollator.compare(left.environmentLabel, right.environmentLabel),
-        ),
-    [environments],
-  );
+  const filterEnvironments = useMemo(() => hostFilterOptions(environments), [environments]);
   const savedFilters = preferences.threadListFilters;
   const environmentFilter: EnvironmentId | "all" =
     savedFilters.environmentId !== null &&
@@ -620,7 +612,7 @@ function ChatsContent() {
           { value: "all" as const, label: m(msg("All environments")) },
           ...filterEnvironments.map((environment) => ({
             value: environment.environmentId,
-            label: environment.environmentLabel,
+            label: environment.label,
           })),
         ],
         environmentFilter,
