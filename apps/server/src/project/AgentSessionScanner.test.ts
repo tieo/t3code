@@ -1276,6 +1276,45 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("in WSL reads the sessions Windows agents keep in the Windows profile", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const drivesRoot = yield* makeTempDir("t3code-wsl-drives-");
+        const claudeWorkspace = yield* makeTempDir("t3code-workspace-claude-exe-");
+        const codexWorkspace = yield* makeTempDir("t3code-workspace-codex-exe-");
+        const profile = path.join(drivesRoot, "c", "Users", "me");
+        const unc = (folder: string) => `\\\\wsl.localhost\\Distro${folder.replaceAll("/", "\\")}`;
+        yield* writeTranscript({
+          filePath: path.join(profile, ".claude", "projects", "--wsl-claude", "a.jsonl"),
+          contents: claudeSessionLine(unc(claudeWorkspace)),
+          mtimeMs: Date.parse("2026-03-01T00:00:00.000Z"),
+        });
+        yield* writeTranscript({
+          filePath: path.join(profile, ".codex", "sessions", "2026", "03", "01", "rollout-w.jsonl"),
+          contents: codexRolloutLine(unc(codexWorkspace)),
+          mtimeMs: Date.parse("2026-03-01T00:00:00.000Z"),
+        });
+        const scanned = (environment: NodeJS.ProcessEnv) =>
+          runScan({ claudeHomePath, codexHomePath }).pipe(
+            Effect.provideService(HostProcess.Environment, environment),
+            Effect.provideService(AgentSessionScanner.WslDrivesRoot, drivesRoot),
+            Effect.map((result) => result.candidates.map((candidate) => candidate.path).toSorted()),
+          );
+
+        expect(yield* scanned({ ...process.env, WSL_DISTRO_NAME: "Distro" })).toEqual(
+          [claudeWorkspace, codexWorkspace].toSorted(),
+        );
+        const { WSL_DISTRO_NAME: _distro, ...withoutDistro } = process.env;
+        expect(
+          yield* scanned(withoutDistro).pipe(
+            Effect.provideService(HostProcess.KernelRelease, "6.18.0"),
+          ),
+        ).toEqual([]);
+      }),
+    );
+
     it.effect("keeps the provider instance that owns a custom session home", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
