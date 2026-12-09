@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off
 /**
  * A free ACP agent for dev servers. It plays recorded ACP transcripts with simulated
  * streaming, so the real adapter, orchestration, and UI run without a paid model.
@@ -72,7 +72,42 @@ export const SCENARIOS = [
   // scripts/metrics/web/client-metrics.ts: a heavy timeline that seeds fast, and a turn that streams for minutes.
   { id: "bench-heavy", name: "Heavy turn", file: "./dev-replay/bench_heavy_transcript.ndjson" },
   { id: "bench-stream", name: "Long stream", file: "./dev-replay/bench_stream_transcript.ndjson" },
+  // Every prompt fails with a usage limit, for the model chain.
+  { id: "usage-limit", name: "Usage limit", file: null },
+  { id: "usage-limit-2", name: "Usage limit 2", file: null },
 ] as const;
+
+// Past the default wait for a reset, so a limited thread moves instead of waiting.
+const LIMIT_RESET_MS = 5 * 60 * 60_000;
+// Long enough to queue a message behind the prompt that hits the limit.
+const LIMIT_FAILURE_DELAY_MS = 3_000;
+const limitedScenario = (scenarioId: string) =>
+  SCENARIOS.some((scenario) => scenario.id === scenarioId && scenario.file === null);
+
+/**
+ * Readings in T3's usage-limit shape: the usage-limit scenarios full until their reset, the rest
+ * with room, so the model chain can walk from one to the other.
+ */
+function usageLimits(nowMs: number) {
+  const window = (id: string, label: string, usedPercent: number, limited: boolean) => ({
+    id,
+    kind: "session",
+    label,
+    usedPercent,
+    windowDurationMins: 300,
+    resetsAt: new Date(nowMs + LIMIT_RESET_MS).toISOString(),
+    modelIds: SCENARIOS.filter((scenario) => (scenario.file === null) === limited).map(
+      (scenario) => scenario.id,
+    ),
+  });
+  return {
+    checkedAt: new Date(nowMs).toISOString(),
+    windows: [
+      window("usage-limit", "Usage limit", 100, true),
+      window("replay", "Replay", 10, false),
+    ],
+  };
+}
 
 // Session setup and vendor state stay out: they would replace the replay agent's own models.
 const REPLAYED_UPDATES = new Set([
@@ -185,9 +220,10 @@ function runAgent(): void {
     const cached = turnsByScenario.get(scenarioId);
     if (cached !== undefined) return cached;
     const scenario = SCENARIOS.find((candidate) => candidate.id === scenarioId) ?? SCENARIOS[0];
-    const turns = parseReplayTurns(
-      NodeFS.readFileSync(new URL(scenario.file, import.meta.url), "utf8"),
-    );
+    const turns =
+      scenario.file === null
+        ? []
+        : parseReplayTurns(NodeFS.readFileSync(new URL(scenario.file, import.meta.url), "utf8"));
     turnsByScenario.set(scenarioId, turns);
     return turns;
   };
@@ -291,6 +327,7 @@ function runAgent(): void {
           },
           authMethods: [],
           agentInfo: { name: "t3-dev-replay", version: "1" },
+          _meta: { "t3code/usageLimits": usageLimits(Date.now()) },
         };
       case "session/new":
       case "session/load": {
@@ -328,6 +365,15 @@ function runAgent(): void {
         const sessionId = String(params.sessionId);
         const session = sessions.get(sessionId);
         if (session === undefined) throw new Error(`Unknown session ${sessionId}`);
+        if (limitedScenario(session.model)) {
+          await new Promise((resolve) => setTimeout(resolve, LIMIT_FAILURE_DELAY_MS));
+          throw Object.assign(new Error("You have reached your usage limit for this model."), {
+            code: -32000,
+            data: {
+              "t3code/usageLimit": { resetAt: new Date(Date.now() + LIMIT_RESET_MS).toISOString() },
+            },
+          });
+        }
         const turns = loadTurns(session.model);
         const turn = turns[session.promptCount % Math.max(turns.length, 1)];
         session.promptCount += 1;
@@ -383,8 +429,15 @@ function runAgent(): void {
     const id = message.id;
     handleRequest(message).then(
       (result) => send({ id, result }),
-      (error: Error & { code?: number }) =>
-        send({ id, error: { code: error.code ?? -32603, message: error.message } }),
+      (error: Error & { code?: number; data?: unknown }) =>
+        send({
+          id,
+          error: {
+            code: error.code ?? -32603,
+            message: error.message,
+            ...(error.data === undefined ? {} : { data: error.data }),
+          },
+        }),
     );
   });
 }

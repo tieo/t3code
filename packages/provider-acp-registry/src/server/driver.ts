@@ -315,6 +315,9 @@ function baseSnapshot(
     },
     ...(input.message ? { message: input.message } : {}),
     models: modelsFromDiscovery(input.probe?.probe, input.settings.customModels),
+    ...(input.probe?.probe.usageLimits === undefined
+      ? {}
+      : { usageLimits: input.probe.probe.usageLimits }),
     ...(input.probe === undefined
       ? {}
       : {
