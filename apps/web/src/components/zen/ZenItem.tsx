@@ -36,6 +36,7 @@ import {
   ZenEnded,
   ZenMeta,
   ZenProgress,
+  ZenWaiting,
   ZenReadActions,
   ZenWords,
   ZenYouAsked,
@@ -181,6 +182,9 @@ export function ZenItem(props: ZenItemProps) {
           <div key={openItem.itemId} className="flex flex-col gap-3">
             <ZenYouAsked text={openItem.text} at={openItem.createdAt} />
             <ZenProgress note={openItem.lastNote} at={openItem.lastProgressAt} />
+            {openItem.waitUntil !== null || openItem.waitingFor !== null ? (
+              <ZenWaiting until={openItem.waitUntil} waitingFor={openItem.waitingFor} />
+            ) : null}
           </div>
         ) : section !== null ? (
           <section

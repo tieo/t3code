@@ -55,6 +55,8 @@ const openItemsAtom = Atom.family((key: string) => {
                   createdAt: item.createdAt,
                   lastProgressAt: item.lastProgressAt,
                   lastNote: item.lastNote,
+                  waitUntil: item.waitUntil,
+                  waitingFor: item.waitingFor,
                 })),
                 complete: result.value.items.length >= result.value.total,
               }
@@ -69,7 +71,12 @@ const openItemsAtom = Atom.family((key: string) => {
       next.items.length === previous.items.length &&
       next.items.every((item, index) => {
         const old = previous.items[index]!;
-        return old.itemId === item.itemId && old.lastProgressAt === item.lastProgressAt;
+        return (
+          old.itemId === item.itemId &&
+          old.lastProgressAt === item.lastProgressAt &&
+          old.waitUntil === item.waitUntil &&
+          old.waitingFor === item.waitingFor
+        );
       });
     const sameUnknown =
       next.unknown.length === previous.unknown.length &&

@@ -11,6 +11,7 @@ import {
   ClockIcon,
   CornerDownRightIcon,
   FileTextIcon,
+  HourglassIcon,
   LoaderCircleIcon,
   PinIcon,
   TimerOffIcon,
@@ -19,7 +20,7 @@ import { useRef, useState, type ReactNode } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
-import { formatDayAwareTimestamp } from "~/timestampFormat";
+import { formatDayAwareTimestamp, formatUpcomingTimestamp } from "~/timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { Button } from "../ui/button";
@@ -212,6 +213,39 @@ export function ZenProgress({ note, at }: { note: string | null; at: string | nu
       {at ? (
         <time className="pt-0.5 text-xs text-muted-foreground tabular-nums" dateTime={at}>
           {formatDayAwareTimestamp(at, timestampFormat, Date.parse(now), undefined, m)}
+        </time>
+      ) : null}
+    </p>
+  );
+}
+
+// A bare day parses as UTC midnight, so it is shown in UTC to stay that day.
+const WAIT_DAY_FORMAT = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeZone: "UTC",
+});
+
+/** What a request waits on now, as the thread working on it last said. */
+export function ZenWaiting({
+  until,
+  waitingFor,
+}: {
+  until: string | null;
+  waitingFor: string | null;
+}) {
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const m = useMessages();
+  const gt = useGT();
+  const now = useZenNow();
+  return (
+    <p className="m-0 grid grid-cols-[1.375rem_minmax(0,1fr)_auto] items-start gap-2.5 text-sm text-muted-foreground">
+      <HourglassIcon className="mt-0.5 size-4" role="img" aria-label={gt`Waiting`} />
+      <span className="wrap-anywhere">{waitingFor}</span>
+      {until ? (
+        <time className="pt-0.5 text-xs tabular-nums" dateTime={until}>
+          {/^\d{4}-\d{2}-\d{2}$/.test(until)
+            ? WAIT_DAY_FORMAT.format(new Date(until))
+            : formatUpcomingTimestamp(until, timestampFormat, Date.parse(now), undefined, m)}
         </time>
       ) : null}
     </p>

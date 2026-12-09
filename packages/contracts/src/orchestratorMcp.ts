@@ -579,6 +579,13 @@ export type OpenItemState = typeof OpenItemState.Type;
 // Kept verbatim: the stored text is the user's own words, whitespace included.
 const OpenItemText = NonBlankString.check(Schema.isMaxLength(20_000));
 const OpenItemNote = NonBlankString.check(Schema.isMaxLength(2_000));
+const OpenItemWaitingFor = NonBlankString.check(Schema.isMaxLength(500));
+// A day or a moment; either sorts and compares as text against an ISO timestamp.
+const OpenItemWaitUntil = Schema.String.check(
+  Schema.isPattern(
+    /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/,
+  ),
+);
 
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
@@ -599,12 +606,15 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
   openItem: Schema.optional(
-    Schema.Struct({
-      text: OpenItemText,
-      kind: Schema.optional(OpenItemKind),
-    }).annotate({
+    Schema.Union([
+      Schema.Struct({
+        text: OpenItemText,
+        kind: Schema.optional(OpenItemKind),
+      }),
+      Schema.Struct({ itemId: OpenItemId }),
+    ]).annotate({
       description:
-        "Track the user's request this message carries as an open item, blocked on the target thread. `text`: the user's words, verbatim.",
+        "`text`: track the user's request this message carries as a new open item, blocked on the target thread, in the user's words, verbatim. `itemId`: record this message as progress on that existing item. Without `openItem` a send records progress on no item.",
     }),
   ),
 });
@@ -1151,6 +1161,14 @@ export const OrchestratorMcpOpenItem = Schema.Struct({
   createdAt: IsoDateTime,
   lastProgressAt: Schema.NullOr(IsoDateTime),
   lastNote: Schema.NullOr(Schema.String),
+  waitUntil: Schema.NullOr(Schema.String),
+  waitingFor: Schema.NullOr(Schema.String),
+  /** Notes before `lastNote`, newest first; only agents read them. */
+  earlierNotes: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ at: IsoDateTime, byThreadId: Schema.NullOr(ThreadId), note: Schema.String }),
+    ),
+  ),
   state: OpenItemState,
   resolution: Schema.optional(OpenItemResolution),
   closedAt: Schema.optional(IsoDateTime),
@@ -1180,6 +1198,15 @@ export const OrchestratorMcpOpenItemProgressInput = Schema.Struct({
   itemId: OpenItemId,
   note: OpenItemNote,
   byThreadId: Schema.optional(ThreadId.annotate({ description: "Default: yours." })),
+  blockedOnThreadId: Schema.optional(
+    ThreadId.annotate({ description: "Hand the item to this thread, its new owner." }),
+  ),
+  waitUntil: Schema.optional(
+    OpenItemWaitUntil.annotate({ description: "Date or ISO time the item waits until." }),
+  ),
+  waitingFor: Schema.optional(
+    OpenItemWaitingFor.annotate({ description: "What or whom the item waits for." }),
+  ),
 });
 export type OrchestratorMcpOpenItemProgressInput = typeof OrchestratorMcpOpenItemProgressInput.Type;
 
