@@ -1,0 +1,825 @@
+// What agents tell the user through `tell_user`, and what became of it: delivered to a client,
+// seen on screen, done. Plain rows like open items, not orchestration events. A read is recorded
+// here and never wakes an agent; agents see it in the results of their next calls.
+import {
+  type InfoItem,
+  InfoItemEtaChange,
+  InfoItemEtaKind,
+  InfoItemId,
+  InfoItemKind,
+  InfoItemSource,
+  type InfoItemsListResult,
+  type InfoItemState,
+  type InfoMissRate,
+  OpenItemId,
+  ThreadId,
+  type TellUserInput,
+  tellUserRefusal,
+  openItemWaitUntilInstant,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as OpenItems from "../openItems/OpenItems.ts";
+
+/** Clients get the whole live list again on each change, so it is bounded. */
+export const LIVE_INFO_LIMIT = 200;
+/** A seen result without a request stays listed this long, so it does not vanish mid-glance. */
+const SEEN_KEPT_HOURS = 24;
+/** Earlier items of a key a slot shows on click. */
+const EARLIER_LIMIT = 3;
+const ETA_HISTORY_LIMIT = 6;
+/** The quote of a turn's last message a request card shows. */
+export const TURN_END_QUOTE_LENGTH = 400;
+/** Result turns a model's miss rate is read over. */
+const RATE_WINDOW = 100;
+/** Below this many result turns a rate says nothing. */
+const RATE_MIN_TURNS = 10;
+const SHOW_ABOVE = 0.1;
+const FELT_MISSES_PER_DAY = 3;
+const HIDE_BELOW = 0.05;
+const HIDE_AFTER_DAYS = 7;
+/** Earlier runs of a key needed before T3 estimates how long the next one takes. */
+const DURATION_HISTORY_MIN = 2;
+
+export class InfoItemRefusedError extends Schema.TaggedError<InfoItemRefusedError>()(
+  "InfoItemRefusedError",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+export class InfoItemsStorageError extends Schema.TaggedError<InfoItemsStorageError>()(
+  "InfoItemsStorageError",
+  { operation: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return `Could not ${this.operation} info items.`;
+  }
+}
+
+const Row = Schema.Struct({
+  itemId: InfoItemId,
+  kind: InfoItemKind,
+  text: Schema.String,
+  source: InfoItemSource,
+  threadId: Schema.NullOr(ThreadId),
+  about: Schema.NullOr(OpenItemId),
+  key: Schema.NullOr(Schema.String),
+  optionsJson: Schema.NullOr(Schema.String),
+  url: Schema.NullOr(Schema.String),
+  eta: Schema.NullOr(Schema.String),
+  etaKind: Schema.NullOr(InfoItemEtaKind),
+  etaHistoryJson: Schema.NullOr(Schema.String),
+  createdAt: Schema.String,
+  deliveredAt: Schema.NullOr(Schema.String),
+  seenAt: Schema.NullOr(Schema.String),
+  doneAt: Schema.NullOr(Schema.String),
+  answer: Schema.NullOr(Schema.String),
+  endedAt: Schema.NullOr(Schema.String),
+});
+type Row = typeof Row.Type;
+const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
+const decodeOptions = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
+const decodeEtaHistory = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(InfoItemEtaChange)),
+);
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const stateOf = (row: Pick<Row, "doneAt" | "seenAt" | "deliveredAt">): InfoItemState =>
+  row.doneAt !== null
+    ? "done"
+    : row.seenAt !== null
+      ? "seen"
+      : row.deliveredAt !== null
+        ? "delivered"
+        : "stored";
+
+const toItem = (row: Row): InfoItem => {
+  const options = row.optionsJson === null ? undefined : decodeOptions(row.optionsJson);
+  const history = row.etaHistoryJson === null ? undefined : decodeEtaHistory(row.etaHistoryJson);
+  return {
+    itemId: row.itemId,
+    kind: row.kind,
+    text: row.text,
+    source: row.source,
+    threadId: row.threadId,
+    ...(row.about === null ? {} : { about: row.about }),
+    ...(row.key === null ? {} : { key: row.key }),
+    ...(options?._tag === "Some" ? { options: options.value } : {}),
+    ...(row.url === null ? {} : { url: row.url }),
+    ...(row.eta === null || row.etaKind === null ? {} : { eta: row.eta, etaKind: row.etaKind }),
+    ...(history?._tag === "Some" && history.value.length > 0
+      ? { etaHistory: history.value }
+      : {}),
+    state: stateOf(row),
+    createdAt: row.createdAt,
+    ...(row.deliveredAt === null ? {} : { deliveredAt: row.deliveredAt }),
+    ...(row.seenAt === null ? {} : { seenAt: row.seenAt }),
+    ...(row.doneAt === null ? {} : { doneAt: row.doneAt }),
+    ...(row.answer === null ? {} : { answer: row.answer }),
+  };
+};
+
+const median = (values: ReadonlyArray<number>) => {
+  const sorted = [...values].sort((left, right) => left - right);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[middle]! : (sorted[middle - 1]! + sorted[middle]!) / 2;
+};
+
+/** How long each finished run of a key took, from its first item to the one that ended it. */
+export function keyRunDurations(
+  rows: ReadonlyArray<{ readonly createdAt: string; readonly endedAt: string | null }>,
+): Array<number> {
+  const durations: Array<number> = [];
+  let startedAt: number | null = null;
+  for (const row of rows) {
+    const at = Date.parse(row.createdAt);
+    startedAt ??= at;
+    if (row.endedAt !== null) {
+      durations.push(at - startedAt);
+      startedAt = null;
+    }
+  }
+  return durations;
+}
+
+/** Whether inferred items of a model show, given its rate now and since when it stayed low. */
+export function nextShowing(input: {
+  readonly showing: boolean;
+  readonly resultTurns: number;
+  readonly misses: number;
+  readonly feltMissesToday: number;
+  readonly lowSince: string | null;
+  readonly now: string;
+}): { readonly showing: boolean; readonly lowSince: string | null } {
+  const rate = input.resultTurns === 0 ? 0 : input.misses / input.resultTurns;
+  if (!input.showing) {
+    const on =
+      (input.resultTurns >= RATE_MIN_TURNS && rate > SHOW_ABOVE) ||
+      input.feltMissesToday >= FELT_MISSES_PER_DAY;
+    return { showing: on, lowSince: null };
+  }
+  if (rate >= HIDE_BELOW) return { showing: true, lowSince: null };
+  const lowSince = input.lowSince ?? input.now;
+  const lowFor = Date.parse(input.now) - Date.parse(lowSince);
+  return lowFor >= HIDE_AFTER_DAYS * 24 * 60 * 60 * 1000
+    ? { showing: false, lowSince: null }
+    : { showing: true, lowSince };
+}
+
+export interface TellInput {
+  readonly threadId: ThreadId | null;
+  readonly input: TellUserInput;
+  /** An end T3 knows from its own data, used when the agent names none. */
+  readonly knownEta?: string | undefined;
+  /** The model of the calling thread, so its overdue slots count against it. */
+  readonly model?: string | undefined;
+  readonly source?: "agent" | "t3" | undefined;
+}
+
+export class InfoItems extends Context.Service<
+  InfoItems,
+  {
+    readonly tell: (input: TellInput) => Effect.Effect<
+      {
+        readonly itemId: InfoItemId;
+        readonly state: InfoItemState;
+        readonly answers?: OpenItemId;
+        readonly replaced?: { readonly itemId: InfoItemId; readonly state: InfoItemState };
+        readonly eta?: string;
+        readonly etaKind?: InfoItemEtaKind;
+      },
+      InfoItemRefusedError | InfoItemsStorageError
+    >;
+    /** Ends a keyed state, as the user dismissing its slot or T3 seeing it over. */
+    readonly endKey: (key: string) => Effect.Effect<void, InfoItemsStorageError>;
+    readonly markDelivered: (
+      itemIds: ReadonlyArray<InfoItemId>,
+    ) => Effect.Effect<number, InfoItemsStorageError>;
+    readonly markSeen: (
+      itemIds: ReadonlyArray<InfoItemId>,
+    ) => Effect.Effect<number, InfoItemsStorageError>;
+    readonly markDone: (
+      itemIds: ReadonlyArray<InfoItemId>,
+    ) => Effect.Effect<number, InfoItemsStorageError>;
+    /** Records the option the user picked; the caller hands it to the thread. */
+    readonly answer: (
+      itemId: InfoItemId,
+      option: string,
+    ) => Effect.Effect<
+      { readonly threadId: ThreadId | null },
+      InfoItemRefusedError | InfoItemsStorageError
+    >;
+    /** The user says an inferred item was no result: hidden, and counted against the check. */
+    readonly notAResult: (itemId: InfoItemId) => Effect.Effect<void, InfoItemsStorageError>;
+    readonly listLive: () => Effect.Effect<InfoItemsListResult, InfoItemsStorageError>;
+    readonly subscribeLive: () => Stream.Stream<InfoItemsListResult, InfoItemsStorageError>;
+    /** What became of each item answering these open items, newest first. */
+    readonly statesAbout: (
+      itemIds: ReadonlyArray<OpenItemId>,
+    ) => Effect.Effect<
+      ReadonlyMap<
+        OpenItemId,
+        ReadonlyArray<{ itemId: InfoItemId; kind: InfoItem["kind"]; state: InfoItemState }>
+      >,
+      InfoItemsStorageError
+    >;
+    /** Records a finished turn: whether it called `tell_user`, and the start of its last message. */
+    readonly recordTurnEnd: (input: {
+      readonly runId: string;
+      readonly threadId: ThreadId;
+      readonly model: string;
+      readonly told: boolean;
+      readonly lastMessage: string;
+    }) => Effect.Effect<void, InfoItemsStorageError>;
+    /** The shadow check's verdict on a turn that did not tell; a miss may carry what it inferred. */
+    readonly recordLabel: (input: {
+      readonly runId: string;
+      readonly label: "miss" | "no_miss";
+      readonly inferred?: { readonly kind: "result" | "failure"; readonly text: string };
+    }) => Effect.Effect<{ readonly itemId: InfoItemId } | null, InfoItemsStorageError>;
+    /** A miss the user felt: a status question, or a slot past its eta. */
+    readonly recordFeltMiss: (
+      model: string,
+      reason: string,
+    ) => Effect.Effect<void, InfoItemsStorageError>;
+    /** The previous finished turn of a thread before this run, if it told nothing. */
+    readonly previousTurnUntold: (
+      threadId: ThreadId,
+      runId: string,
+    ) => Effect.Effect<{ readonly model: string } | null, InfoItemsStorageError>;
+    /** Slots past their eta not alerted yet; each is returned once. */
+    readonly takeOverdue: () => Effect.Effect<ReadonlyArray<InfoItem>, InfoItemsStorageError>;
+    readonly missRates: () => Effect.Effect<ReadonlyArray<InfoMissRate>, InfoItemsStorageError>;
+  }
+>()("t3/infoItems/InfoItems") {}
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const random = yield* SecureRandom.SecureRandom;
+  const openItems = yield* OpenItems.OpenItems;
+  const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+  const storageError = (operation: string) => (cause: unknown) =>
+    new InfoItemsStorageError({ operation, cause });
+  const changes = yield* PubSub.sliding<void>(1);
+  const changed = PubSub.publish(changes, undefined);
+
+  // Fork-only tables, kept out of the numbered migrations like open items.
+  yield* Effect.all([
+    sql`CREATE TABLE IF NOT EXISTS info_items (
+      item_id TEXT PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL,
+      thread_id TEXT, about_item_id TEXT, key TEXT, options_json TEXT, url TEXT,
+      eta TEXT, eta_kind TEXT, eta_history_json TEXT, model TEXT, run_id TEXT,
+      created_at TEXT NOT NULL, delivered_at TEXT, seen_at TEXT, done_at TEXT, answer TEXT,
+      ended_at TEXT, replaced_by TEXT, overdue_at TEXT
+    )`,
+    sql`CREATE INDEX IF NOT EXISTS info_items_key_idx ON info_items(key, replaced_by)`,
+    sql`CREATE INDEX IF NOT EXISTS info_items_about_idx ON info_items(about_item_id)`,
+    sql`CREATE INDEX IF NOT EXISTS info_items_created_idx ON info_items(created_at)`,
+    sql`CREATE TABLE IF NOT EXISTS info_turns (
+      run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, model TEXT NOT NULL,
+      ended_at TEXT NOT NULL, told INTEGER NOT NULL, last_message TEXT NOT NULL,
+      label TEXT, false_positive INTEGER NOT NULL DEFAULT 0
+    )`,
+    sql`CREATE INDEX IF NOT EXISTS info_turns_thread_idx ON info_turns(thread_id, ended_at)`,
+    sql`CREATE INDEX IF NOT EXISTS info_turns_model_idx ON info_turns(model, ended_at)`,
+    sql`CREATE TABLE IF NOT EXISTS info_felt_misses (
+      model TEXT NOT NULL, at TEXT NOT NULL, reason TEXT NOT NULL
+    )`,
+    sql`CREATE INDEX IF NOT EXISTS info_felt_misses_idx ON info_felt_misses(model, at)`,
+    sql`CREATE TABLE IF NOT EXISTS info_models (
+      model TEXT PRIMARY KEY, showing INTEGER NOT NULL, since TEXT, low_since TEXT
+    )`,
+  ]).pipe(Effect.mapError(storageError("create the tables for")));
+
+  const columns = sql`
+    item_id AS "itemId", kind, text, source, thread_id AS "threadId",
+    about_item_id AS "about", key, options_json AS "optionsJson", url, eta,
+    eta_kind AS "etaKind", eta_history_json AS "etaHistoryJson", created_at AS "createdAt",
+    delivered_at AS "deliveredAt", seen_at AS "seenAt", done_at AS "doneAt", answer,
+    ended_at AS "endedAt"
+  `;
+  const selectRows = (where: ReturnType<typeof sql.and>, tail = sql``) =>
+    sql`SELECT ${columns} FROM info_items WHERE ${where} ${tail}`.pipe(
+      Effect.flatMap(decodeRows),
+    );
+
+  const liveKeyRow = (key: string) =>
+    selectRows(sql.and([sql`key = ${key}`, sql`replaced_by IS NULL`, sql`ended_at IS NULL`])).pipe(
+      Effect.map((rows) => rows.at(0)),
+    );
+
+  /** Now plus the median length of the key's earlier runs, once it has a few. */
+  const estimateFromHistory = Effect.fnUntraced(function* (key: string, at: string) {
+    const rows = yield* sql<{ readonly createdAt: string; readonly endedAt: string | null }>`
+      SELECT created_at AS "createdAt", ended_at AS "endedAt" FROM info_items
+      WHERE key = ${key} ORDER BY created_at, rowid
+    `;
+    const durations = keyRunDurations(rows).filter((duration) => duration > 0);
+    if (durations.length < DURATION_HISTORY_MIN) return undefined;
+    return DateTime.formatIso(
+      DateTime.add(DateTime.makeUnsafe(at), { milliseconds: median(durations) }),
+    );
+  });
+
+  const tell = Effect.fn("InfoItems.tell")(function* ({
+    threadId,
+    input,
+    knownEta,
+    model,
+    source,
+  }: TellInput) {
+    const at = yield* now;
+    const refusal = tellUserRefusal(input, at);
+    if (refusal !== null) return yield* new InfoItemRefusedError({ reason: refusal });
+    if (input.about !== undefined) {
+      const [item] = yield* openItems
+        .list({ state: "open", earlierNotes: false })
+        .pipe(
+          Effect.map((items) => items.filter((candidate) => candidate.itemId === input.about)),
+          Effect.mapError(storageError("read the open item for")),
+        );
+      if (item === undefined) {
+        return yield* new InfoItemRefusedError({
+          reason: `about ${input.about} is no open item. Check \`open_item_list\`, or leave about out.`,
+        });
+      }
+    }
+    const itemId = InfoItemId.make(`info:${yield* random.uuidV4()}`);
+    const previous = input.key === undefined ? undefined : yield* liveKeyRow(input.key);
+    const given =
+      input.eta === undefined ? undefined : (openItemWaitUntilInstant(input.eta) ?? undefined);
+    // An agent's eta is a guess unless it says a system reported it; T3's own data is known.
+    const eta: { eta: string; etaKind: InfoItemEtaKind } | undefined =
+      given !== undefined
+        ? { eta: given, etaKind: input.etaKind ?? "estimate" }
+        : knownEta !== undefined
+          ? { eta: knownEta, etaKind: "known" }
+          : previous?.eta != null && previous.etaKind !== null
+            ? { eta: previous.eta, etaKind: previous.etaKind }
+            : undefined;
+    const estimated =
+      eta === undefined && input.key !== undefined && previous === undefined && !input.ended
+        ? yield* estimateFromHistory(input.key, at)
+        : undefined;
+    const finalEta = eta ?? (estimated === undefined ? undefined : { eta: estimated, etaKind: "estimate" as const });
+    const earlierHistory =
+      previous?.etaHistoryJson == null
+        ? []
+        : Option.getOrElse(decodeEtaHistory(previous.etaHistoryJson), () => []);
+    const slipped =
+      previous?.eta != null &&
+      previous.etaKind !== null &&
+      finalEta !== undefined &&
+      finalEta.eta !== previous.eta;
+    const etaHistory = slipped
+      ? [...earlierHistory, { eta: previous.eta!, etaKind: previous.etaKind!, at }].slice(
+          -ETA_HISTORY_LIMIT,
+        )
+      : earlierHistory;
+
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        if (previous !== undefined) {
+          yield* sql`UPDATE info_items SET replaced_by = ${itemId} WHERE item_id = ${previous.itemId}`;
+        }
+        yield* sql`INSERT INTO info_items ${sql.insert({
+          item_id: itemId,
+          kind: input.kind,
+          text: input.text,
+          source: source ?? "agent",
+          thread_id: threadId,
+          about_item_id: input.about ?? null,
+          key: input.key ?? null,
+          options_json: input.options === undefined ? null : encodeJson(input.options),
+          url: input.url ?? null,
+          eta: finalEta?.eta ?? null,
+          eta_kind: finalEta?.etaKind ?? null,
+          eta_history_json: etaHistory.length === 0 ? null : encodeJson(etaHistory),
+          model: model ?? null,
+          created_at: at,
+          ended_at: input.ended === true ? at : null,
+        })}`;
+      }),
+    );
+    yield* changed;
+    return {
+      itemId,
+      state: "stored" as const,
+      ...(input.about === undefined ? {} : { answers: input.about }),
+      ...(previous === undefined
+        ? {}
+        : { replaced: { itemId: previous.itemId, state: stateOf(previous) } }),
+      ...(finalEta === undefined ? {} : finalEta),
+    };
+  }, Effect.catchTags({
+    SqlError: (cause) => Effect.fail(storageError("store")(cause)),
+    SchemaError: (cause) => Effect.fail(storageError("store")(cause)),
+  }));
+
+  const endKey = Effect.fn("InfoItems.endKey")(
+    function* (key: string) {
+      const at = yield* now;
+      const rows = yield* sql`
+        UPDATE info_items SET ended_at = ${at}
+        WHERE key = ${key} AND replaced_by IS NULL AND ended_at IS NULL RETURNING item_id
+      `;
+      if (rows.length > 0) yield* changed;
+    },
+    Effect.mapError(storageError("end")),
+  );
+
+  const mark = (operation: string, column: "delivered_at" | "seen_at" | "done_at") =>
+    Effect.fn(`InfoItems.${operation}`)(
+      function* (itemIds: ReadonlyArray<InfoItemId>) {
+        if (itemIds.length === 0) return 0;
+        const at = yield* now;
+        // Seen and done imply the steps before, so the state never reads lower than it was.
+        const also =
+          column === "seen_at"
+            ? sql`, delivered_at = COALESCE(delivered_at, ${at})`
+            : column === "done_at"
+              ? sql`, delivered_at = COALESCE(delivered_at, ${at}), seen_at = COALESCE(seen_at, ${at})`
+              : sql``;
+        const rows = yield* sql`
+          UPDATE info_items SET ${sql(column)} = ${at}${also}
+          WHERE item_id IN ${sql.in(itemIds)} AND ${sql(column)} IS NULL RETURNING item_id
+        `;
+        if (rows.length > 0) yield* changed;
+        return rows.length;
+      },
+      Effect.mapError(storageError(operation)),
+    );
+  const markDelivered = mark("markDelivered", "delivered_at");
+  const markSeen = mark("markSeen", "seen_at");
+  const markDone = mark("markDone", "done_at");
+
+  const answer = Effect.fn("InfoItems.answer")(function* (itemId: InfoItemId, option: string) {
+    const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`]));
+    if (row === undefined || row.kind !== "decide") {
+      return yield* new InfoItemRefusedError({ reason: `${itemId} is no decision.` });
+    }
+    if (row.doneAt !== null) {
+      return yield* new InfoItemRefusedError({ reason: "This decision was already made." });
+    }
+    const options = row.optionsJson === null ? undefined : decodeOptions(row.optionsJson);
+    if (options?._tag !== "Some" || !options.value.includes(option)) {
+      return yield* new InfoItemRefusedError({ reason: `"${option}" is not one of its options.` });
+    }
+    const at = yield* now;
+    yield* sql`
+      UPDATE info_items SET answer = ${option}, done_at = ${at},
+        delivered_at = COALESCE(delivered_at, ${at}), seen_at = COALESCE(seen_at, ${at})
+      WHERE item_id = ${itemId}
+    `;
+    yield* changed;
+    return { threadId: row.threadId };
+  }, Effect.catchTags({
+    SqlError: (cause) => Effect.fail(storageError("answer")(cause)),
+    SchemaError: (cause) => Effect.fail(storageError("answer")(cause)),
+  }));
+
+  const rateRows = Effect.fnUntraced(function* (model?: string) {
+    const at = yield* now;
+    const dayAgo = DateTime.formatIso(DateTime.subtract(DateTime.makeUnsafe(at), { hours: 24 }));
+    const models = yield* sql<{ readonly model: string }>`
+      SELECT DISTINCT model FROM info_turns ${model === undefined ? sql`` : sql`WHERE model = ${model}`}
+      UNION SELECT model FROM info_felt_misses WHERE at >= ${dayAgo}
+        ${model === undefined ? sql`` : sql`AND model = ${model}`}
+    `;
+    const rows: Array<InfoMissRate & { lowSince: string | null }> = [];
+    for (const { model: name } of models) {
+      // Result turns: told, or labelled a miss that the user did not call no result.
+      const [counts] = yield* sql<{
+        readonly resultTurns: number;
+        readonly misses: number;
+        readonly falsePositives: number;
+      }>`
+        SELECT COUNT(*) AS "resultTurns",
+          COALESCE(SUM(CASE WHEN told = 0 THEN 1 ELSE 0 END), 0) AS "misses",
+          (SELECT COUNT(*) FROM info_turns WHERE model = ${name} AND false_positive = 1)
+            AS "falsePositives"
+        FROM (
+          SELECT told FROM info_turns
+          WHERE model = ${name} AND (told = 1 OR (label = 'miss' AND false_positive = 0))
+          ORDER BY ended_at DESC, rowid DESC LIMIT ${RATE_WINDOW}
+        )
+      `;
+      const [felt] = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM info_felt_misses WHERE model = ${name} AND at >= ${dayAgo}
+      `;
+      const [state] = yield* sql<{
+        readonly showing: number;
+        readonly since: string | null;
+        readonly lowSince: string | null;
+      }>`SELECT showing, since, low_since AS "lowSince" FROM info_models WHERE model = ${name}`;
+      rows.push({
+        model: name,
+        resultTurns: counts?.resultTurns ?? 0,
+        misses: counts?.misses ?? 0,
+        falsePositives: counts?.falsePositives ?? 0,
+        feltMissesToday: felt?.count ?? 0,
+        showing: state?.showing === 1,
+        ...(state?.since == null ? {} : { showingSince: state.since }),
+        lowSince: state?.lowSince ?? null,
+      });
+    }
+    return rows;
+  });
+
+  /** Moves a model's showing state on after a change to its counts. */
+  const reconsider = Effect.fnUntraced(function* (model: string) {
+    const [row] = yield* rateRows(model);
+    if (row === undefined) return;
+    const at = yield* now;
+    const next = nextShowing({ ...row, now: at });
+    if (next.showing === row.showing && next.lowSince === row.lowSince) return;
+    yield* sql`
+      INSERT INTO info_models (model, showing, since, low_since)
+      VALUES (${model}, ${next.showing ? 1 : 0}, ${next.showing ? (row.showingSince ?? at) : null},
+        ${next.lowSince})
+      ON CONFLICT(model) DO UPDATE SET showing = excluded.showing, since = excluded.since,
+        low_since = excluded.low_since
+    `;
+    if (next.showing !== row.showing) yield* changed;
+  });
+
+  const missRates = Effect.fn("InfoItems.missRates")(
+    function* () {
+      const rows = yield* rateRows();
+      return rows.map(({ lowSince: _lowSince, ...row }) => row);
+    },
+    Effect.mapError(storageError("rate")),
+  );
+
+  const notAResult = Effect.fn("InfoItems.notAResult")(
+    function* (itemId: InfoItemId) {
+      const at = yield* now;
+      const [row] = yield* sql<{ readonly runId: string | null; readonly model: string | null }>`
+        UPDATE info_items SET done_at = COALESCE(done_at, ${at})
+        WHERE item_id = ${itemId} AND source = 'inferred'
+        RETURNING run_id AS "runId", model
+      `;
+      if (row === undefined) return;
+      if (row.runId !== null) {
+        yield* sql`UPDATE info_turns SET false_positive = 1 WHERE run_id = ${row.runId}`;
+      }
+      if (row.model !== null) yield* reconsider(row.model);
+      yield* changed;
+    },
+    Effect.mapError(storageError("mark no result in")),
+  );
+
+  const recordTurnEnd = Effect.fn("InfoItems.recordTurnEnd")(
+    function* (input: Parameters<InfoItems["Service"]["recordTurnEnd"]>[0]) {
+      const at = yield* now;
+      yield* sql`
+        INSERT INTO info_turns ${sql.insert({
+          run_id: input.runId,
+          thread_id: input.threadId,
+          model: input.model,
+          ended_at: at,
+          told: input.told ? 1 : 0,
+          last_message: Array.from(input.lastMessage).slice(0, TURN_END_QUOTE_LENGTH).join(""),
+        })}
+        ON CONFLICT(run_id) DO NOTHING
+      `;
+      if (input.told) yield* reconsider(input.model);
+      yield* changed;
+    },
+    Effect.mapError(storageError("record a turn in")),
+  );
+
+  const recordLabel = Effect.fn("InfoItems.recordLabel")(
+    function* (input: Parameters<InfoItems["Service"]["recordLabel"]>[0]) {
+      const [turn] = yield* sql<{ readonly threadId: ThreadId; readonly model: string }>`
+        UPDATE info_turns SET label = ${input.label} WHERE run_id = ${input.runId} AND told = 0
+        RETURNING thread_id AS "threadId", model
+      `;
+      if (turn === undefined) return null;
+      let created: { readonly itemId: InfoItemId } | null = null;
+      if (input.label === "miss" && input.inferred !== undefined) {
+        const itemId = InfoItemId.make(`info:${yield* random.uuidV4()}`);
+        // Lands on the request when the thread owns exactly one, as the agent would have named it.
+        const owned = yield* openItems
+          .list({ state: "open", threadId: turn.threadId, earlierNotes: false })
+          .pipe(Effect.mapError(storageError("read open items for")));
+        const mine = owned.filter(
+          (item) => (item.blockedOnThreadId ?? item.askerThreadId) === turn.threadId,
+        );
+        yield* sql`INSERT INTO info_items ${sql.insert({
+          item_id: itemId,
+          kind: input.inferred.kind,
+          text: Array.from(input.inferred.text).slice(0, 500).join(""),
+          source: "inferred",
+          thread_id: turn.threadId,
+          about_item_id: mine.length === 1 ? mine[0]!.itemId : null,
+          model: turn.model,
+          run_id: input.runId,
+          created_at: yield* now,
+        })}`;
+        created = { itemId };
+      }
+      yield* reconsider(turn.model);
+      yield* changed;
+      return created;
+    },
+    Effect.mapError((error) =>
+      error._tag === "InfoItemsStorageError" ? error : storageError("label a turn in")(error),
+    ),
+  );
+
+  const recordFeltMiss = Effect.fn("InfoItems.recordFeltMiss")(
+    function* (model: string, reason: string) {
+      yield* sql`INSERT INTO info_felt_misses ${sql.insert({ model, at: yield* now, reason })}`;
+      yield* reconsider(model);
+    },
+    Effect.mapError(storageError("record a felt miss in")),
+  );
+
+  const previousTurnUntold = Effect.fn("InfoItems.previousTurnUntold")(
+    function* (threadId: ThreadId, runId: string) {
+      const [row] = yield* sql<{ readonly model: string; readonly told: number }>`
+        SELECT model, told FROM info_turns WHERE thread_id = ${threadId} AND run_id != ${runId}
+        ORDER BY ended_at DESC, rowid DESC LIMIT 1
+      `;
+      return row === undefined || row.told === 1 ? null : { model: row.model };
+    },
+    Effect.mapError(storageError("read turns in")),
+  );
+
+  const takeOverdue = Effect.fn("InfoItems.takeOverdue")(
+    function* () {
+      const at = yield* now;
+      const rows = yield* sql<{ readonly itemId: InfoItemId; readonly model: string | null }>`
+        UPDATE info_items SET overdue_at = ${at}
+        WHERE key IS NOT NULL AND replaced_by IS NULL AND ended_at IS NULL AND overdue_at IS NULL
+          AND eta IS NOT NULL AND eta < ${at} AND source != 't3'
+        RETURNING item_id AS "itemId", model
+      `;
+      if (rows.length === 0) return [];
+      for (const row of rows) {
+        if (row.model !== null) {
+          yield* sql`INSERT INTO info_felt_misses ${sql.insert({
+            model: row.model,
+            at,
+            reason: "overdue",
+          })}`;
+          yield* reconsider(row.model);
+        }
+      }
+      const items = yield* selectRows(
+        sql.and([sql`item_id IN ${sql.in(rows.map((row) => row.itemId))}`]),
+      );
+      return items.map(toItem);
+    },
+    Effect.mapError(storageError("read overdue")),
+  );
+
+  const statesAbout = Effect.fn("InfoItems.statesAbout")(
+    function* (itemIds: ReadonlyArray<OpenItemId>) {
+      const byItem = new Map<
+        OpenItemId,
+        Array<{ itemId: InfoItemId; kind: InfoItem["kind"]; state: InfoItemState }>
+      >();
+      if (itemIds.length === 0) return byItem;
+      const rows = yield* selectRows(
+        sql.and([sql`about_item_id IN ${sql.in(itemIds)}`, sql`source != 'inferred'`]),
+        sql`ORDER BY created_at DESC, rowid DESC`,
+      );
+      for (const row of rows) {
+        if (row.about === null) continue;
+        const list = byItem.get(row.about) ?? [];
+        list.push({ itemId: row.itemId, kind: row.kind, state: stateOf(row) });
+        byItem.set(row.about, list);
+      }
+      return byItem;
+    },
+    Effect.mapError(storageError("read states in")),
+  );
+
+  const listLive = Effect.fn("InfoItems.listLive")(
+    function* () {
+      const at = yield* now;
+      const seenKept = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(at), { hours: SEEN_KEPT_HOURS }),
+      );
+      const rows = yield* selectRows(
+        sql.and([
+          sql`replaced_by IS NULL`,
+          sql`(source != 'inferred' OR model IN (SELECT model FROM info_models WHERE showing = 1))`,
+          sql`(
+            (key IS NOT NULL AND ended_at IS NULL)
+            OR (about_item_id IS NOT NULL AND about_item_id IN
+              (SELECT item_id FROM open_items WHERE closed_at IS NULL))
+            OR (key IS NULL AND about_item_id IS NULL AND kind IN ('decide', 'act')
+              AND done_at IS NULL)
+            OR (key IS NULL AND about_item_id IS NULL AND kind IN ('result', 'failure')
+              AND done_at IS NULL AND (seen_at IS NULL OR seen_at >= ${seenKept}))
+          )`,
+          // An inferred item the user called no result is gone.
+          sql`NOT (source = 'inferred' AND done_at IS NOT NULL)`,
+        ]),
+        sql`ORDER BY created_at DESC, rowid DESC LIMIT ${LIVE_INFO_LIMIT}`,
+      );
+      const keys = [...new Set(rows.flatMap((row) => (row.key === null ? [] : [row.key])))];
+      const earlier =
+        keys.length === 0
+          ? []
+          : yield* sql<{
+              readonly key: string;
+              readonly kind: InfoItem["kind"];
+              readonly text: string;
+              readonly at: string;
+            }>`
+              SELECT key, kind, text, at FROM (
+                SELECT key, kind, text, created_at AS at, replaced_by,
+                  ROW_NUMBER() OVER (PARTITION BY key ORDER BY created_at DESC, rowid DESC) AS n
+                FROM info_items WHERE key IN ${sql.in(keys)} AND replaced_by IS NOT NULL
+              ) WHERE n <= ${EARLIER_LIMIT} ORDER BY at DESC
+            `;
+      const earlierByKey = new Map<string, Array<{ kind: InfoItem["kind"]; text: string; at: string }>>();
+      for (const row of earlier) {
+        const list = earlierByKey.get(row.key) ?? [];
+        list.push({ kind: row.kind, text: row.text, at: row.at });
+        earlierByKey.set(row.key, list);
+      }
+      const items = rows.map((row) => {
+        const item = toItem(row);
+        const before = row.key === null ? undefined : earlierByKey.get(row.key);
+        return before === undefined ? item : { ...item, earlier: before };
+      });
+      const turnEnds = yield* sql<{
+        readonly threadId: ThreadId;
+        readonly endedAt: string;
+        readonly lastMessage: string;
+      }>`
+        SELECT t.thread_id AS "threadId", t.ended_at AS "endedAt", t.last_message AS "lastMessage"
+        FROM info_turns t
+        WHERE t.rowid IN (SELECT MAX(rowid) FROM info_turns GROUP BY thread_id)
+          AND t.told = 0
+          AND EXISTS (
+            SELECT 1 FROM open_items o WHERE o.closed_at IS NULL
+              AND COALESCE(o.blocked_on_thread_id, o.asker_thread_id) = t.thread_id
+          )
+        ORDER BY t.ended_at DESC LIMIT ${LIVE_INFO_LIMIT}
+      `;
+      return { items, turnEnds };
+    },
+    Effect.mapError(storageError("list")),
+  );
+
+  // Subscribed before the first list, so a change made while it runs is never missed. Open items
+  // closing changes which results are live, so their changes count too.
+  const subscribeLive = () =>
+    Stream.unwrap(
+      Effect.map(PubSub.subscribe(changes), (subscription) =>
+        Stream.merge(
+          Stream.fromSubscription(subscription),
+          openItems.subscribeOpen().pipe(Stream.map(() => undefined)),
+        ).pipe(
+          Stream.prepend([undefined]),
+          Stream.mapEffect(() => listLive()),
+          Stream.changesWith(
+            (left, right) => encodeJson(left) === encodeJson(right),
+          ),
+        ),
+      ),
+    ).pipe(
+      Stream.mapError((error) =>
+        error._tag === "InfoItemsStorageError" ? error : storageError("follow")(error),
+      ),
+    );
+
+  return InfoItems.of({
+    tell,
+    endKey,
+    markDelivered,
+    markSeen,
+    markDone,
+    answer,
+    notAResult,
+    listLive,
+    subscribeLive,
+    statesAbout,
+    recordTurnEnd,
+    recordLabel,
+    recordFeltMiss,
+    previousTurnUntold,
+    takeOverdue,
+    missRates,
+  });
+});
+
+export const layer = Layer.effect(InfoItems, make);
