@@ -365,6 +365,11 @@ export interface ZenViewState {
 
 export interface ZenMachine {
   readonly windowId: string;
+  /**
+   * What the user gives while its machine is unreachable waits in the outbox until it is back.
+   * Without it, nothing is offered while the machine is unreachable.
+   */
+  readonly offline: boolean;
   /** Every item the server lists, those being closed here included. */
   readonly queue: ReadonlyArray<ZenItem>;
   readonly heardQueue: boolean;
@@ -587,9 +592,13 @@ const STORE_RETRY_MS = 5_000;
 // How long a window waits to claim an entry again after the store refused its claim.
 const CLAIM_PAUSE_MS = 1_000;
 
-export function zenMachine(windowId: string): ZenMachine {
+export function zenMachine(
+  windowId: string,
+  options: { readonly offline?: boolean } = {},
+): ZenMachine {
   return {
     windowId,
+    offline: options.offline ?? true,
     queue: [],
     heardQueue: false,
     threads: new Map(),
@@ -1185,6 +1194,7 @@ function sendNotes(ctx: Ctx, key: string) {
   const text = zenPinsMessage(set.pins);
   if (text === null) return;
   if (!ctx.s.connected.has(set.thread.environmentId)) {
+    if (!ctx.s.offline) return;
     const item = itemOf(ctx, set.thread);
     queueNotes(ctx, key, null, item?.key ?? `request:${zenThreadKey(set.thread)}`, item);
     return;
@@ -1392,6 +1402,9 @@ const cardThreadKey = (s: ZenMachine) =>
   s.card.thread === null ? null : zenThreadKey(s.card.thread);
 const online = (s: ZenMachine) =>
   s.card.thread !== null && s.connected.has(s.card.thread.environmentId);
+/** Whether the user may act on a thread of this machine now. */
+const canAct = (s: ZenMachine, environmentId: string) =>
+  s.offline || s.connected.has(environmentId);
 
 function liveSection(s: ZenMachine, requestId: string) {
   return liveSections(s).find((section) => section.requestId === requestId) ?? null;
@@ -1697,7 +1710,7 @@ function sendAnswer(
   const from = fromView(ctx);
   // An answer waiting in the outbox is replaced there, never raced by a send from here.
   if (!online(ctx.s) || state.queued) {
-    if (state.fixed) return;
+    if (state.fixed || !canAct(ctx.s, thread.environmentId)) return;
     if (answers === null) {
       takeBack(ctx, zenOutboxAnswerId(thread.environmentId, userInput.requestId));
       return;
@@ -1916,15 +1929,25 @@ function dropRefusals(ctx: Ctx, itemKey: string, shown?: ReadonlyArray<string>) 
 }
 
 /** What the user can do with an item: one rule for the buttons and for what the machine takes. */
+/** The last Done, Keep or Remind can be taken back now. */
+export function zenCanUndo(s: ZenMachine) {
+  const revert = s.undo?.revert;
+  return (
+    revert !== null && revert !== undefined && canAct(s, revert.item.thread.environmentId)
+  );
+}
+
 export function zenItemActions(s: ZenMachine, item: ZenItem) {
   const info = s.threads.get(zenThreadKey(item.thread));
   // An item the server no longer lists shows only how it ended.
   const open =
     s.doneOn[item.key] === undefined && s.queue.some((listed) => listed.key === item.key);
+  // Each goes through the outbox, so only once the machine answers when nothing may wait there.
+  const can = open && canAct(s, item.thread.environmentId);
   return {
-    done: open && (item.kind === "reply" || item.kind === "openItem"),
-    keep: open && item.kind === "reply" && info !== undefined && !info.pinned,
-    remind: open && info?.canSnooze === true,
+    done: can && (item.kind === "reply" || item.kind === "openItem"),
+    keep: can && item.kind === "reply" && info !== undefined && !info.pinned,
+    remind: can && info?.canSnooze === true,
   };
 }
 
@@ -2084,7 +2107,7 @@ function dockSend(ctx: Ctx) {
           ? "reply"
           : null;
   if (mode === null || (typed.length === 0 && notes === null)) return;
-  if (!isOnline && mode === "feedback") return;
+  if (!isOnline && (mode === "feedback" || !s.offline)) return;
   if (userInput !== null && zenRequestState(s, thread, userInput.requestId).fixed) return;
   if (
     Object.values(s.commands).some(
@@ -3664,7 +3687,7 @@ function apply(ctx: Ctx, event: ZenEvent) {
     }
     case "undo": {
       const undo = s.undo;
-      if (undo === null || undo.revert === null) return;
+      if (undo === null || undo.revert === null || !zenCanUndo(s)) return;
       if (undo.itemKey !== null)
         patch(ctx, {
           closing: without(s.closing, undo.itemKey),
