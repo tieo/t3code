@@ -114,7 +114,7 @@ it.live(
 
 // Live clock: the old guard's slow answer arrives after the swap.
 it.live(
-  "a guard path whose link moves to a new build is respawned; the old one finishes its checks",
+  "a guard path whose link moves to a new build is respawned, the old one finishes its checks, and a dangling link keeps the running guard",
   () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-guard-"));
     const v1 = writeGuard(dir, "v1.cjs", " v1");
@@ -132,6 +132,12 @@ it.live(
         reason: "no rm of / (thread-1) v2",
       });
       assert.deepStrictEqual(yield* Fiber.join(slow), { allow: false, reason: "slow v1" });
+      NodeFS.symlinkSync(NodePath.join(dir, "missing.cjs"), `${link}.next`);
+      NodeFS.renameSync(`${link}.next`, link);
+      assert.deepStrictEqual(yield* policy.check(call("rm -rf /")), {
+        allow: false,
+        reason: "no rm of / (thread-1) v2",
+      });
     }).pipe(Effect.provide(withGuards(link)));
   },
 );
