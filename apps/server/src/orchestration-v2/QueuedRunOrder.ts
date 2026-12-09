@@ -1,6 +1,8 @@
 import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
+
 export function isAutomaticCompletionRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   run: OrchestrationV2Run,
@@ -18,13 +20,19 @@ export function queuedRunsInDeliveryOrder(
       .filter((message) => message.delegatedCompletion !== undefined)
       .map((message) => message.id),
   );
-  const queued = projection.runs
+  const providerWakeMessageIds = new Set(
+    projection.messages.filter(isBufferedProviderNotification).map((message) => message.id),
+  );
+  const sorted = projection.runs
     .filter((run) => run.status === "queued")
     .toSorted(
       (left, right) =>
         (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
         left.ordinal - right.ordinal,
     );
+  // The provider already runs a turn it started by itself; anything T3 prompts waits behind it there.
+  const providerWakes = sorted.filter((run) => providerWakeMessageIds.has(run.userMessageId));
+  const queued = sorted.filter((run) => !providerWakeMessageIds.has(run.userMessageId));
   const completions = queued.filter((run) => automaticCompletionMessageIds.has(run.userMessageId));
   const messages = queued.filter((run) => !automaticCompletionMessageIds.has(run.userMessageId));
   // Completions and messages each keep their queue order and interleave by request time,
@@ -36,7 +44,12 @@ export function queuedRunsInDeliveryOrder(
     const completion = completions[completionIndex];
     const message = messages[messageIndex];
     if (completion === undefined || message === undefined) {
-      return [...ordered, ...completions.slice(completionIndex), ...messages.slice(messageIndex)];
+      return [
+        ...providerWakes,
+        ...ordered,
+        ...completions.slice(completionIndex),
+        ...messages.slice(messageIndex),
+      ];
     }
     if (
       DateTime.toEpochMillis(completion.requestedAt) <= DateTime.toEpochMillis(message.requestedAt)
