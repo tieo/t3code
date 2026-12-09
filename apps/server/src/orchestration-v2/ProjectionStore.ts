@@ -1499,8 +1499,11 @@ function buildHeldQueueSummary(
   let reason: OrchestrationV2QueueHoldReason | null = null;
   let firstPreview: string | null = null;
   let retryAt: DateTime.Utc | null = null;
+  let retries = true;
   for (const entry of entries) {
-    if (retryAt === null && entry.queueRetryAt !== null) retryAt = entry.queueRetryAt;
+    // The retry fires only while every held message waits on the failure.
+    if (entry.queueHoldReason !== "failure" || entry.queueRetryAt === null) retries = false;
+    else if (retryAt === null) retryAt = entry.queueRetryAt;
     const heldAt = entry.queueHeldAt ?? entry.requestedAt;
     const ms = DateTime.toEpochMillis(heldAt);
     if (ms < earliestMs) {
@@ -1520,7 +1523,7 @@ function buildHeldQueueSummary(
     reason,
     firstPreview,
     usageLimitResetAt: reason === "usageLimit" ? usageLimitResetAt : null,
-    retryAt: reason === "failure" ? retryAt : null,
+    retryAt: retries ? retryAt : null,
   };
 }
 

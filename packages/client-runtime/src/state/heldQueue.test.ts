@@ -85,6 +85,24 @@ describe("heldQueue selectors", () => {
       ],
     });
     expect(summary?.retryAt).toBe("2026-12-08T02:01:00.000Z");
+    // A message that waits on something else keeps the whole queue from going out on its own.
+    const mixed = deriveHeldQueueSummaryFromRuns({
+      heldRuns: [
+        {
+          run: makeRun("r1", 1, {
+            queueHeld: true,
+            queueHoldReason: "failure",
+            queueRetryAt: DateTime.makeUnsafe("2026-12-08T02:01:00.000Z"),
+          }),
+          text: "waiting",
+        },
+        {
+          run: makeRun("r2", 2, { queueHeld: true, queueHoldReason: "usageLimit" }),
+          text: "limited",
+        },
+      ],
+    });
+    expect(mixed?.retryAt).toBeNull();
   });
 
   it("derives summary with earliest queueHeldAt, first preview, and legacy unknown reason", () => {
