@@ -31,6 +31,10 @@
       "types": "./src/server/auth.ts",
       "import": "./src/server/auth.ts"
     },
+    "./server/historyTail": {
+      "types": "./src/server/historyTail.ts",
+      "import": "./src/server/historyTail.ts"
+    },
     "./server/collectStreamText": {
       "types": "./src/server/collectStreamText.ts",
       "import": "./src/server/collectStreamText.ts"
