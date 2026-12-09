@@ -1,8 +1,7 @@
 import { formatEta } from "@t3tools/client-runtime/state/info-items";
 import {
-  zenEtaHistory,
+  zenRowEtaHistory,
   type ZenEtaHistoryEntry,
-  type ZenRowItem,
 } from "@t3tools/client-runtime/state/zen-overview";
 import { useNavigation, StackActions, type StaticScreenProps } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
@@ -23,19 +22,6 @@ export type ZenEtaHistoryParams = {
   readonly environmentId: string;
   readonly threadId: string;
 };
-
-function historyOf(item: ZenRowItem, now: number): ReadonlyArray<ZenEtaHistoryEntry> {
-  if (item.infoItem !== undefined) return zenEtaHistory(item.infoItem, now);
-  return zenEtaHistory(
-    {
-      text: item.progress ?? item.text,
-      createdAt: item.at,
-      ...(item.eta === undefined ? {} : { eta: item.eta }),
-      etaKind: "estimate",
-    },
-    now,
-  );
-}
 
 /** Where each eta sat on a line from the first statement to now: met, missed or still open. */
 function EtaAxis(props: {
@@ -115,7 +101,7 @@ export function ZenEtaHistorySheet({ route }: StaticScreenProps<ZenEtaHistoryPar
         candidate.thread.threadId === route.params.threadId,
     );
   const item = row?.items.find((candidate) => candidate.eta !== undefined);
-  const entries = item === undefined ? [] : historyOf(item, now);
+  const entries = item === undefined ? [] : zenRowEtaHistory(item, now);
   const close = () => navigation.goBack();
   const time = (at: string) => formatEta({ eta: at, etaKind: "known", now, locale });
   return (
