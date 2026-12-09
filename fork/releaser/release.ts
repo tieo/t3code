@@ -368,6 +368,9 @@ async function release(values: Map<string, string | true>): Promise<void> {
     ? rev
     : read("git", ["ls-remote", REPO_URL, `refs/heads/${rev}`]).split(/\s/)[0];
   if (!sha) throw new Error(`${rev} not found on ${REPO}`);
+  // heavy-queue asks the job's owner about a job holding the queue, so it takes the session id.
+  const agent = process.env.T3CODE_THREAD_ID || process.env.PASEO_AGENT_ID;
+  if (!agent) throw new Error("Run this from an agent session: heavy-queue needs its id.");
   log(`Releasing ${sha} on ${host}${dryRun ? " (dry run)" : ""}`);
 
   const toolDir = "scratch/fork-release/tool";
@@ -383,7 +386,7 @@ async function release(values: Map<string, string | true>): Promise<void> {
         "heavy-queue",
         "run",
         "--agent",
-        "fork-release",
+        agent,
         "--mem",
         mem,
         "--cpu",
