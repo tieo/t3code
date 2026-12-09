@@ -235,6 +235,13 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         allowed ? ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath) : Effect.undefined,
       ),
     );
+    const readRateLimitTier = usageAccess.pipe(
+      Effect.flatMap((allowed) =>
+        allowed
+          ? ClaudeResetCredits.readClaudeRateLimitTier(configDir, accountConfigPath)
+          : Effect.undefined,
+      ),
+    );
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -242,11 +249,17 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const capabilitiesProbeCache = yield* Cache.makeWith(
       () =>
         probeClaudeCapabilities(effectiveConfig, processEnv, stateDir).pipe(
-          Effect.zipWith(readOrganizationId, (capabilities, workspaceId) => ({
-            _tag: "fresh" as const,
-            capabilities:
-              workspaceId === undefined ? capabilities : { ...capabilities, workspaceId },
-          })),
+          Effect.zipWith(
+            Effect.all([readOrganizationId, readRateLimitTier]),
+            (capabilities, [workspaceId, rateLimitTier]) => ({
+              _tag: "fresh" as const,
+              capabilities: {
+                ...capabilities,
+                ...(workspaceId === undefined ? {} : { workspaceId }),
+                ...(rateLimitTier === undefined ? {} : { rateLimitTier }),
+              },
+            }),
+          ),
           Effect.tap(({ capabilities }) =>
             Ref.set(lastGoodCapabilities, capabilities).pipe(
               Effect.andThen(modelRoutes.record(capabilities.models ?? [])),
