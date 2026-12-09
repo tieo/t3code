@@ -7,7 +7,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { chainEntryNamesModel } from "@t3tools/shared/modelChain";
+import { chainEntryNamesModel, chainEntryServedBy } from "@t3tools/shared/modelChain";
 import {
   pickBySeatRoom,
   type SeatModelRoom,
@@ -144,16 +144,24 @@ interface SeatCandidate {
   readonly room: SeatModelRoom;
 }
 
-/** Seats of the thread's group that run `entry`'s driver and list its model, with their room. */
+/**
+ * Seats of the thread's group that serve `entry` (its pinned seat, or any seat of its driver in its
+ * group, a seat added later included) and list its model, with their room.
+ */
 function entryCandidates(
-  entry: Pick<ModelChainEntry, "driver" | "model" | "options">,
+  entry: ModelChainEntry,
   context: ProjectionStore.ProjectionSeatMoveContext,
   providers: ReadonlyArray<ServerProvider>,
   nowMs: number,
+  seatGroups: ReadonlyMap<string, string>,
   inGroup: (instanceId: string) => boolean,
 ): ReadonlyArray<SeatCandidate> {
   return providers.flatMap((provider) => {
-    if (provider.driver !== entry.driver || !inGroup(provider.instanceId) || !seatReady(provider))
+    if (
+      !inGroup(provider.instanceId) ||
+      !chainEntryServedBy(entry, provider, seatGroups.get(provider.instanceId)) ||
+      !seatReady(provider)
+    )
       return [];
     const model = provider.models.find(
       (candidate) => candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
@@ -207,14 +215,21 @@ function limitedThreadTarget(
     chainEntryNamesModel(entry, seat.driver, current.model);
   const own =
     rule.move && group !== undefined
-      ? [{ driver: seat.driver, model: current.model, options: current.options, sameModel: true }]
+      ? [
+          {
+            driver: seat.driver,
+            model: current.model,
+            ...(current.options === undefined ? {} : { options: current.options }),
+            sameModel: true,
+          },
+        ]
       : [];
   const later = chain
     .slice(chain.findIndex(isCurrent) + 1)
     .filter((entry) => !isCurrent(entry))
     .map((entry) => ({ ...entry, sameModel: false }));
   const pick = pickBySeatRoom([...own, ...later], (entry) =>
-    entryCandidates(entry, context, providers, nowMs, inGroup).filter(
+    entryCandidates(entry, context, providers, nowMs, seatGroups, inGroup).filter(
       // The model it hit its limit on, on that seat, is no move.
       (candidate) =>
         !(

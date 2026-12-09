@@ -24,7 +24,11 @@ import {
   type ProviderInstanceId,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
-import { dedupeModelChain, sameModelChainEntry } from "@t3tools/shared/modelChain";
+import {
+  chainEntryServedBy,
+  dedupeModelChain,
+  sameModelChainEntry,
+} from "@t3tools/shared/modelChain";
 import { GripVerticalIcon, XIcon } from "lucide-react";
 import { useGT } from "gt-react";
 
@@ -37,7 +41,8 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "./settingsLayout";
 
-const entryKey = (entry: ModelChainEntry) => `${entry.instanceId}\u0000${entry.model}`;
+const entryKey = (entry: ModelChainEntry) =>
+  [entry.driver, entry.model, entry.seatGroup ?? "", entry.instanceId ?? ""].join("\u0000");
 
 /** The entry's model as its seats list it, falling back to the stored slug. */
 function chainEntryModel(entry: ModelChainEntry, seats: ReadonlyArray<ProviderInstanceEntry>) {
@@ -126,11 +131,12 @@ export function ModelChainList(props: {
                 key={entryKey(entry)}
                 entry={entry}
                 rank={index + 1}
-                seat={props.entries.find((seat) => seat.instanceId === entry.instanceId)}
-                seats={props.entries.filter(
-                  (seat) =>
-                    seat.driverKind === entry.driver &&
-                    props.groupOf(seat.instanceId) === props.groupOf(entry.instanceId),
+                seats={props.entries.filter((seat) =>
+                  chainEntryServedBy(
+                    entry,
+                    { instanceId: seat.instanceId, driver: seat.driverKind },
+                    props.groupOf(seat.instanceId),
+                  ),
                 )}
                 onRemove={() =>
                   props.onChange(props.chain.filter((other) => !sameModelChainEntry(other, entry)))
@@ -147,10 +153,17 @@ export function ModelChainList(props: {
             environmentId={props.environmentId}
             activeInstanceId={addable.instanceId}
             model={addable.models[0]!.slug}
-            selectedModels={props.chain.map((entry) => ({
-              instanceId: entry.instanceId,
-              model: entry.model,
-            }))}
+            selectedModels={props.chain.flatMap((entry) =>
+              props.entries
+                .filter((seat) =>
+                  chainEntryServedBy(
+                    entry,
+                    { instanceId: seat.instanceId, driver: seat.driverKind },
+                    props.groupOf(seat.instanceId),
+                  ),
+                )
+                .map((seat) => ({ instanceId: seat.instanceId, model: entry.model })),
+            )}
             lockedProvider={null}
             instanceEntries={props.entries}
             modelOptionsByInstance={props.modelOptionsByInstance}
@@ -160,10 +173,16 @@ export function ModelChainList(props: {
             onInstanceModelChange={(instanceId, model) => {
               const seat = props.entries.find((entry) => entry.instanceId === instanceId);
               if (seat === undefined) return;
+              // The entry names the group, so a seat added to it later serves it too.
+              const group = props.groupOf(instanceId);
               props.onChange(
                 dedupeModelChain([
                   ...props.chain,
-                  { instanceId, driver: seat.driverKind, model },
+                  {
+                    driver: seat.driverKind,
+                    model,
+                    ...(group === undefined ? {} : { seatGroup: group }),
+                  },
                 ]),
               );
             }}
@@ -177,9 +196,7 @@ export function ModelChainList(props: {
 function ModelChainRow(props: {
   readonly entry: ModelChainEntry;
   readonly rank: number;
-  /** The seat the entry was picked from; new threads start there. */
-  readonly seat: ProviderInstanceEntry | undefined;
-  /** Seats of the entry's driver in its seat's group, any of which a limited thread may take. */
+  /** Seats that serve the entry: its pinned seat, or its driver's seats in its group. */
   readonly seats: ReadonlyArray<ProviderInstanceEntry>;
   readonly onRemove: () => void;
   readonly onOpenSeat: (instanceId: ProviderInstanceId) => void;
@@ -197,7 +214,12 @@ function ModelChainRow(props: {
   const model = chainEntryModel(props.entry, props.seats);
   const modelName = model?.name ?? props.entry.model;
   const providerName = PROVIDER_DISPLAY_NAMES[props.entry.driver] ?? props.entry.driver;
-  const seatName = props.seat?.displayName ?? providerName;
+  const pinned = props.entry.instanceId === undefined ? undefined : props.seats[0];
+  const seatName =
+    pinned?.displayName ??
+    (props.entry.seatGroup === undefined
+      ? providerName
+      : `${providerName} · ${props.entry.seatGroup}`);
   const usage = props.seats.map((seat) => ({
     seat,
     used: seatUsedPercent(seat, model?.slug ?? props.entry.model),

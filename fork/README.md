@@ -93,6 +93,10 @@ sync searches again and reports new matches, so work upstream is already doing i
 noticed before ours grows beside it. The search covers pull requests, issues and
 discussions; a discussion hit is first recorded without a report, so only new ones surface.
 
+A change with a step still to take upstream has `upstream: {plan, issue}`: `plan` says what
+is to be posted and when, and `issue` (null until there is one) is the issue or discussion
+watched like a listed URL.
+
 Every upstream URL in `upstream` is also watched for replies: each run reports comments,
 discussion replies and reviews by anyone but `FORK_SELF_LOGIN` (default `tieo`) that it
 has not reported before, and label changes, one line each with the link and the first line
