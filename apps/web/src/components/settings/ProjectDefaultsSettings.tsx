@@ -282,6 +282,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
         environmentId={representative?.environmentId ?? null}
         modelOptionsByInstance={chainModelOptions}
         getModelDisabledReason={modelDisabledReason}
+        groupOf={(instanceId) => settings.providerInstances[instanceId]?.seatGroup}
         onChange={(modelChain) => updateSettings({ modelChain })}
         onOpenSeat={(instanceId) => {
           if (representative)

@@ -198,6 +198,36 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("saves the model chain built from the default and fallback models on load", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      yield* fs.writeFileString(
+        config.settingsPath,
+        `{
+          "defaultModelSelection": { "instanceId": "codex", "model": "gpt-6" },
+          "fallbackModelSelection": { "instanceId": "claudeAgent", "model": "claude-opus" }
+        }`,
+      );
+
+      const settings = yield* service.getSettings;
+      assert.deepEqual(
+        settings.modelChain.map((entry) => [entry.instanceId, entry.model]),
+        [
+          ["codex", "gpt-6"],
+          ["claudeAgent", "claude-opus"],
+        ],
+      );
+      const persisted = yield* decodeServerSettingsJson(
+        yield* fs.readFileString(config.settingsPath),
+      );
+      assert.isTrue(persisted.modelChainMigrated);
+      assert.deepEqual(persisted.modelChain, settings.modelChain);
+      assert.isFalse(persisted.continueLimitedThreadsDownModelChain);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("stores no secret provider of an unloaded kind or with a config its kind rejects", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

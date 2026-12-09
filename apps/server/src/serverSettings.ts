@@ -1154,15 +1154,14 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    const loaded = migrateModelChain(
-      migrateProviderDisplayNames(
-        normalizeProviderInstances(
-          legacyProviders === undefined
-            ? settings
-            : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
-        ),
+    const beforeModelChain = migrateProviderDisplayNames(
+      normalizeProviderInstances(
+        legacyProviders === undefined
+          ? settings
+          : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
       ),
     );
+    const loaded = migrateModelChain(beforeModelChain);
     const folded = settingsFileTrusted
       ? foldLegacyProjectSettings(loaded, legacyProjectRows)
       : loaded;
@@ -1196,6 +1195,10 @@ const make = Effect.gen(function* () {
       : folded;
     if (
       migrated !== loaded ||
+      // A chain built from the default and fallback models is saved, so a later empty chain stays.
+      (settingsFileTrusted &&
+        !beforeModelChain.modelChainMigrated &&
+        loaded.modelChain.length > 0) ||
       (settingsFileTrusted && legacyProviders !== undefined) ||
       hasLegacySourceControl
     ) {
