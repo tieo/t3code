@@ -3443,6 +3443,7 @@ export default function ChatView(props: ChatViewProps) {
     runtimeMode,
     localCheckoutBranchMismatch,
     composerRef,
+    composerDraftTarget,
     persistThreadSettingsForNextTurn,
     clearUsageLimitsFor,
     scrollToEnd,

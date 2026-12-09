@@ -588,7 +588,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
             input: {
               threadId,
               message: { messageId, role: "user", text, attachments: [] },
-              modelSelection: context.selectedModelSelection,
+              // No model, so a held command runs on whatever the thread is on when it starts.
               runtimeMode,
               interactionMode: DEFAULT_INTERACTION_MODE,
               createdAt,
