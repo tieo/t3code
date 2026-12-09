@@ -31,6 +31,7 @@ import {
   CalendarClockIcon,
   ChevronDownIcon,
   Clock3Icon,
+  HourglassIcon,
   MessagesSquareIcon,
   PencilIcon,
   XIcon,
@@ -50,6 +51,7 @@ import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
+import { formatDayAwareTimestamp } from "../../timestampFormat";
 import { Button, InlineButton } from "../ui/button";
 import { Kbd, KbdGroup } from "../ui/kbd";
 import { toastManager } from "../ui/toast";
@@ -164,6 +166,15 @@ export function QueuedRunsControl({
       runId: run.id,
       messageId: run.userMessageId,
       freshContext: run.freshContext === true,
+      waitsForTurn:
+        run.waitsForTurn === true
+          ? {
+              until:
+                run.waitsForTurnUntil === undefined
+                  ? null
+                  : DateTime.formatIso(run.waitsForTurnUntil),
+            }
+          : null,
       stopBlocksPromotion: timelineQueued[serverIndex]!.stopBlocksPromotion,
       serverIndex,
       text,
@@ -186,6 +197,7 @@ export function QueuedRunsControl({
       runId: null,
       messageId: null,
       freshContext: false,
+      waitsForTurn: null,
       stopBlocksPromotion: false,
       serverIndex: null,
       text: message.text,
@@ -349,6 +361,12 @@ export function QueuedRunsControl({
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
+                {item.waitsForTurn === null ? null : (
+                  <WaitsForTurnMarker
+                    until={item.waitsForTurn.until}
+                    timestampFormat={props.timestampFormat}
+                  />
+                )}
                 {canSendRun(item.freshContext, item.stopBlocksPromotion) && !isEditing ? (
                   <>
                     <SharedTooltipTrigger
@@ -513,6 +531,32 @@ export function QueuedRunsControl({
         </div>
       ) : null}
     </section>
+  );
+}
+
+/** A message sent to wait for the thread's next turn instead of starting one. */
+function WaitsForTurnMarker(props: {
+  readonly until: string | null;
+  readonly timestampFormat: TimestampFormat;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const time =
+    props.until === null
+      ? null
+      : formatDayAwareTimestamp(props.until, props.timestampFormat, undefined, undefined, m);
+  return (
+    <SharedTooltipTrigger
+      render={<span className="flex shrink-0 items-center gap-1 px-1 tabular-nums" />}
+      label={
+        time === null
+          ? gt`Starts with the thread's next turn`
+          : gt`Starts with the thread's next turn, or on its own at ${{ time }}`
+      }
+    >
+      <HourglassIcon aria-hidden className="size-3" />
+      {time === null ? <T>Next turn</T> : gt`Next turn, latest ${{ time }}`}
+    </SharedTooltipTrigger>
   );
 }
 

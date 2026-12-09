@@ -3690,6 +3690,8 @@
   "43d4ed1d0f0b2b36": "Ouvrir le parent",
   "5ac735f4140f3a07": ["Impossible d’envoyer le message en file d’attente. ", ["reason"]],
   "6d49600afc9dede2": "Aucun message en attente dans cette file.",
+  "97997b64983b4f64": "Next turn",
+  "c36f32e3a650f0cc": ["Next turn, latest ", ["time"]],
   "a4a5a4c55a65e00d": ["Actions pour le message en file d’attente ", ["number"]],
   "30acc752519ca54c": "Envoyer maintenant",
   "9ebb6f7648b9bd30": "En file d’attente",

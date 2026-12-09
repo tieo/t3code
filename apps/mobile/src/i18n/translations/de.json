@@ -3648,6 +3648,8 @@
   "43d4ed1d0f0b2b36": "Übergeordnetes Element öffnen",
   "5ac735f4140f3a07": ["Eingereihte Nachricht konnte nicht gesendet werden. ", ["reason"]],
   "6d49600afc9dede2": "Keine wartenden Nachrichten in dieser Warteschlange.",
+  "97997b64983b4f64": "Next turn",
+  "c36f32e3a650f0cc": ["Next turn, latest ", ["time"]],
   "a4a5a4c55a65e00d": ["Aktionen für eingereihte Nachricht ", ["number"]],
   "30acc752519ca54c": "Jetzt senden",
   "9ebb6f7648b9bd30": "Eingereiht",

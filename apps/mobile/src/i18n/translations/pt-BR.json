@@ -3667,6 +3667,8 @@
   "43d4ed1d0f0b2b36": "Abrir thread pai",
   "5ac735f4140f3a07": ["Não foi possível enviar a mensagem na fila. ", ["reason"]],
   "6d49600afc9dede2": "Nenhuma mensagem aguardando nesta fila.",
+  "97997b64983b4f64": "Next turn",
+  "c36f32e3a650f0cc": ["Next turn, latest ", ["time"]],
   "a4a5a4c55a65e00d": ["Ações da mensagem da fila ", ["number"]],
   "30acc752519ca54c": "Enviar agora",
   "9ebb6f7648b9bd30": "Na fila",

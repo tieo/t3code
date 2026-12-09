@@ -6,6 +6,7 @@ import {
   MessageId,
   EventId,
   NodeId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   PlanId,
@@ -3449,7 +3450,7 @@ it.effect("pending model selection deferred for background work applies once wor
   );
 });
 
-const seedIdleThread = (name: string) =>
+const seedIdleThread = (name: string, lineage?: OrchestrationV2AppThread["lineage"]) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -3470,6 +3471,16 @@ const seedIdleThread = (name: string) =>
       createdBy: "user",
       creationSource: "web",
     });
+    if (lineage !== undefined) {
+      const thread = yield* projections.getThread(threadId);
+      yield* projections.apply({
+        id: EventId.make(`${name}:lineage`),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: { ...thread, lineage },
+      });
+    }
     yield* projections.apply({
       id: EventId.make(`${name}:provider-thread`),
       type: "provider-thread.updated",
@@ -3563,6 +3574,21 @@ it.effect(
       const threadId = yield* seedIdleThread("next-idle");
       const waiting = yield* sendIdle(threadId, "next-idle:waiting", {});
       assert.equal(yield* runStatus(threadId, waiting), "queued");
+      // The thread still presents its last turn: a waiting run is no queued turn start.
+      const shell = yield* ProjectionStore.ProjectionStoreV2.use((projections) =>
+        projections.getThreadShell(threadId),
+      );
+      assert.equal(shell?.status, "completed");
+      assert.equal(shell?.latestRunId, RunId.make("run:next-idle:1"));
+      assert.isNull(shell?.latestUserMessageAt);
+      // A model change is no turn either.
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make("next-idle:model"),
+        threadId,
+        modelSelection: { ...modelSelection, model: "gpt-6" },
+      });
+      assert.equal(yield* runStatus(threadId, waiting), "queued");
       yield* orchestrator.resumeQueuedRuns;
       yield* orchestrator.startDueWaitingRuns([threadId]);
       assert.equal(yield* runStatus(threadId, waiting), "queued");
@@ -3598,5 +3624,33 @@ it.effect("a send that waits for the next turn starts one itself at its wake tim
     yield* orchestrator.startDueWaitingRuns([threadId]);
     assert.equal(yield* runStatus(threadId, waiting), "starting");
     assert.deepEqual(yield* projections.getWaitingRunWakes(), []);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a turn a due waiting run starts takes the runs waiting ahead of it first", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = yield* seedIdleThread("next-order");
+    const first = yield* sendIdle(threadId, "next-order:first", {});
+    const due = yield* sendIdle(threadId, "next-order:due", {
+      until: DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 5 })),
+    });
+    yield* TestClock.adjust("5 minutes");
+    yield* orchestrator.startDueWaitingRuns([threadId]);
+    assert.equal(yield* runStatus(threadId, first), "starting");
+    assert.equal(yield* runStatus(threadId, due), "queued");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a send that waits for the next turn starts a finished subagent child at once", () =>
+  Effect.gen(function* () {
+    const parent = yield* seedIdleThread("next-parent");
+    const child = yield* seedIdleThread("next-child", {
+      parentThreadId: parent,
+      relationshipToParent: "subagent",
+      rootThreadId: parent,
+    });
+    const sent = yield* sendIdle(child, "next-child:send", {});
+    assert.equal(yield* runStatus(child, sent), "starting");
   }).pipe(Effect.provide(layerTest)),
 );

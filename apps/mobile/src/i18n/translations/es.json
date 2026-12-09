@@ -3673,6 +3673,8 @@
   "43d4ed1d0f0b2b36": "Abrir el principal",
   "5ac735f4140f3a07": ["No se pudo enviar el mensaje en cola. ", ["reason"]],
   "6d49600afc9dede2": "No hay mensajes esperando en esta cola.",
+  "97997b64983b4f64": "Next turn",
+  "c36f32e3a650f0cc": ["Next turn, latest ", ["time"]],
   "a4a5a4c55a65e00d": ["Acciones del mensaje en cola ", ["number"]],
   "30acc752519ca54c": "Enviar ahora",
   "9ebb6f7648b9bd30": "En cola",

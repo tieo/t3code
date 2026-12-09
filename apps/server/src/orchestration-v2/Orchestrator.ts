@@ -1144,11 +1144,13 @@ function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   waitingDueBy?: DateTime.Utc,
 ): OrchestrationV2Run | undefined {
-  return queuedRunsInDeliveryOrder(projection).find(
-    (run) =>
-      (run.queueHeld !== true || run.queueHoldReason === "usageLimit") &&
-      (waitingDueBy === undefined || waitingRunIsDue(run, waitingDueBy)),
+  const startable = queuedRunsInDeliveryOrder(projection).filter(
+    (run) => run.queueHeld !== true || run.queueHoldReason === "usageLimit",
   );
+  if (waitingDueBy !== undefined && !startable.some((run) => waitingRunIsDue(run, waitingDueBy)))
+    return undefined;
+  // A turn that starts anyway takes the runs waiting ahead of it first.
+  return startable[0];
 }
 
 /** A run waiting for the thread's next turn starts one itself only at its wake time. */
@@ -8916,10 +8918,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     // On an idle thread a send that waits for the next turn queues behind the last one instead
-    // of starting a turn; a thread that never ran has no context to keep warm and starts.
+    // of starting a turn; a thread that never ran has no context to keep warm and starts. A
+    // subagent child starts too: its send reopens the owner's delegated task, which the owner
+    // would otherwise wait on until the child happens to run again.
     const lastRunToWaitBehind =
       busyRun === undefined &&
       command.waitForTurn !== undefined &&
+      projection.thread.lineage.relationshipToParent !== "subagent" &&
       dispatchMode.type === "queue_after_active"
         ? latestExecutedRun(projection.runs)
         : null;
@@ -18402,12 +18407,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
     // A new selection can release runs a usage limit held. An automatic switch is followed by
-    // its own continue, which starts the queue once it ends.
+    // its own continue, which starts the queue once it ends. Neither is a turn waiting runs join.
     if (
       command.type === "thread.model-selection.set" ||
       (command.type === "provider.switch" && command.expectedModelSelection === undefined)
     ) {
-      yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
+      const waitingDueBy = yield* DateTime.now;
+      yield* mapDispatchError(command)(startNextQueuedRun(command.threadId, { waitingDueBy }));
     }
     if (
       command.type === "notification.delivery.accept" ||
@@ -18437,8 +18443,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (command.handoff === null || command.handoff.state === "failed"))
     ) {
       yield* applyPendingModelSelection(command.threadId);
+      // A failed handoff releases its blocked runs; it is no turn for waiting ones to join.
+      const waitingDueBy =
+        command.type === "thread.handoff.update" ? yield* DateTime.now : undefined;
       yield* mapDispatchError(command)(
-        startNextQueuedRun(command.threadId, { latestRunEnded: true }),
+        startNextQueuedRun(command.threadId, {
+          latestRunEnded: true,
+          ...(waitingDueBy === undefined ? {} : { waitingDueBy }),
+        }),
       );
     }
 

@@ -13,6 +13,7 @@ import {
 import { splitQueuedRuns } from "@t3tools/client-runtime/state/held-queue";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import type { ChatAttachment, EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
@@ -36,6 +37,7 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
 import { useMissingWorkspace } from "./useThreadWorkspace";
+import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -339,6 +341,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         )}
                         {title}
                       </Text>
+                      {run.waitsForTurn === true ? (
+                        <WaitsForTurnMarker
+                          until={
+                            run.waitsForTurnUntil === undefined
+                              ? null
+                              : DateTime.formatIso(run.waitsForTurnUntil)
+                          }
+                        />
+                      ) : null}
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
@@ -389,6 +400,21 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       </View>
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
     </GestureHandlerRootView>
+  );
+}
+
+/** A message sent to wait for the thread's next turn instead of starting one. */
+function WaitsForTurnMarker(props: { readonly until: string | null }) {
+  const gt = useGT();
+  const formatTime = useMessageTimeFormatter();
+  const time = props.until === null ? null : formatTime(props.until);
+  return (
+    <View className="flex-row items-center gap-1">
+      <SymbolView name="clock" size={11} tintColorClassName="accent-foreground-muted" />
+      <Text className="text-2xs tabular-nums text-foreground-muted" numberOfLines={1}>
+        {time === null ? gt`Next turn` : gt`Next turn, latest ${{ time }}`}
+      </Text>
+    </View>
   );
 }
 

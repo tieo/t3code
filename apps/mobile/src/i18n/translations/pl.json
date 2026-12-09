@@ -3784,6 +3784,8 @@
   "43d4ed1d0f0b2b36": "Otwórz nadrzędny",
   "5ac735f4140f3a07": ["Could not send queued message. ", ["reason"]],
   "6d49600afc9dede2": "Brak wiadomości czekających w tej kolejce.",
+  "97997b64983b4f64": "Next turn",
+  "c36f32e3a650f0cc": ["Next turn, latest ", ["time"]],
   "a4a5a4c55a65e00d": ["Działania dla wiadomości w kolejce ", ["number"]],
   "30acc752519ca54c": "Wyślij teraz",
   "9ebb6f7648b9bd30": "W kolejce",

@@ -16,8 +16,10 @@ import {
   restoreTrailingTokenSpace,
 } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import { Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
@@ -203,6 +205,22 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   >
                     {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}
                   </Text>
+                  {run.waitsForTurn === true ? (
+                    <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                      <Icon name="clock" size={11} color={theme.muted} />
+                      <Text fontSize={11} color={theme.muted} numberOfLines={1}>
+                        {run.waitsForTurnUntil === undefined
+                          ? m(msg("Next turn"))
+                          : m(
+                              msg`Next turn, latest ${{
+                                time: formatMessageTimestamp(
+                                  DateTime.formatIso(run.waitsForTurnUntil),
+                                ),
+                              }}`,
+                            )}
+                      </Text>
+                    </View>
+                  ) : null}
                 </View>
                 {isEditing ? (
                   <Text fontSize={11} color={theme.primary}>

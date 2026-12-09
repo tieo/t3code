@@ -3967,6 +3967,12 @@ const make = Effect.gen(function* () {
       if (input.wakeAfterMinutes !== undefined && mode !== "next") {
         return yield* failure("invalid_request", "`wakeAfterMinutes` applies only to mode `next`.");
       }
+      if (mode === "next" && input.outputSchema !== undefined) {
+        return yield* failure(
+          "invalid_request",
+          "`outputSchema` needs a turn of its own; mode `next` waits for another one.",
+        );
+      }
       const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
         scope,

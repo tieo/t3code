@@ -2175,8 +2175,19 @@ export function threadShellFromProjection(
       )[0] ?? null,
   );
 
+  // A message waiting for the thread's next turn starts nothing, so it is no pending turn start.
+  const waitingRunMessageIds = new Set(
+    projection.runs.flatMap((run) =>
+      run.status === "queued" && run.waitsForTurn === true ? [run.userMessageId] : [],
+    ),
+  );
   const userMessages = projection.messages
-    .filter((message) => message.role === "user" && idleCompactionOf(message) === undefined)
+    .filter(
+      (message) =>
+        message.role === "user" &&
+        idleCompactionOf(message) === undefined &&
+        !waitingRunMessageIds.has(message.id),
+    )
     .toSorted(
       (left, right) =>
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
@@ -8232,12 +8243,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getWaitingRunWakes: ProjectionStoreV2Shape["getWaitingRunWakes"] = () =>
       sql<{ readonly thread_id: string; readonly wake_ms: number }>`
-        SELECT thread_id,
-          (julianday(json_extract(payload_json, '$.waitsForTurnUntil')) - 2440587.5) * 86400000 AS wake_ms
-        FROM orchestration_v2_projection_runs
-        WHERE status = 'queued'
-          AND json_extract(payload_json, '$.waitsForTurn') IS 1
-          AND json_extract(payload_json, '$.waitsForTurnUntil') IS NOT NULL
+        SELECT run.thread_id,
+          (julianday(json_extract(run.payload_json, '$.waitsForTurnUntil')) - 2440587.5) * 86400000 AS wake_ms
+        FROM orchestration_v2_projection_runs run
+        JOIN orchestration_v2_projection_threads thread ON thread.thread_id = run.thread_id
+        WHERE run.status = 'queued'
+          AND json_extract(run.payload_json, '$.waitsForTurn') IS 1
+          AND json_extract(run.payload_json, '$.waitsForTurnUntil') IS NOT NULL
+          AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
       `.pipe(
         Effect.map((rows) =>
           rows.map((row) => ({
@@ -10594,6 +10607,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         );
 
     // Mirror idleCompactionOf, including JavaScript trim whitespace.
+    // A message waiting for the thread's next turn starts nothing, so it is no pending turn start.
+    const isWaitingRunMessage = (alias: string) => sql`EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_runs waiting
+      WHERE waiting.run_id = ${sql.literal(`${alias}.run_id`)}
+        AND waiting.status = 'queued'
+        AND json_extract(waiting.payload_json, '$.waitsForTurn') IS 1
+    )`;
     const isIdleCompactionMessage = (alias: string) => {
       const payload = sql.literal(`${alias}.payload_json`);
       return sql`(
@@ -10629,14 +10649,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
       )`;
     };
-    // The newest run not held or outlived before it started, matching latestUnheldRun.
+    // The newest run not held, waiting for a turn, or outlived before it started, matching latestUnheldRun.
     const presentedShellRunId = (threadId: Statement.Fragment) => sql`(
       SELECT candidate.run_id
       FROM orchestration_v2_projection_runs candidate
       WHERE candidate.thread_id = ${threadId}
         AND NOT (
           candidate.status = 'queued'
-          AND json_extract(candidate.payload_json, '$.queueHeld') IS 1
+          AND (
+            json_extract(candidate.payload_json, '$.queueHeld') IS 1
+            OR json_extract(candidate.payload_json, '$.waitsForTurn') IS 1
+          )
         )
         AND NOT (
           candidate.status = 'cancelled'
@@ -10838,6 +10861,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE message.thread_id = t.thread_id
                   AND message.role = 'user'
                   AND NOT ${isIdleCompactionMessage("message")}
+                  AND NOT ${isWaitingRunMessage("message")}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_message_at,
@@ -11219,6 +11243,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id AND message.role = 'user'
                   AND NOT ${isIdleCompactionMessage("message")}
+                  AND NOT ${isWaitingRunMessage("message")}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_message_at,
@@ -11242,6 +11267,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT latest.run_id FROM orchestration_v2_projection_runs latest
               WHERE latest.thread_id = t.thread_id
                 AND NOT ${isSilentShellRun("latest")}
+                AND NOT (
+                  latest.status = 'queued'
+                  AND json_extract(latest.payload_json, '$.waitsForTurn') IS 1
+                )
               ORDER BY latest.ordinal DESC, latest.run_id DESC
               LIMIT 1
             )

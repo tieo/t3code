@@ -1156,6 +1156,15 @@ const threadSendCommand = Command.make("send", {
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      if (Option.isSome(flags.wakeAfter) && flags.mode !== "next") {
+        return yield* new ThreadUsageError({ detail: "--wake-after needs --mode next." });
+      }
+      // A message that waits for a turn has no run to wait on or read a result from yet.
+      if (flags.mode === "next" && (flags.wait || Option.isSome(flags.outputSchema))) {
+        return yield* new ThreadUsageError({
+          detail: "--mode next takes neither --wait nor --output-schema.",
+        });
+      }
       const threadId = yield* decodeThreadId(flags.thread);
       const message = yield* readMessageArgument(flags.message);
       const output = yield* readOutputSchema(flags.outputSchema);
