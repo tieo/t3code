@@ -79,6 +79,9 @@ export const SCENARIOS = [
 
 // Past the default wait for a reset, so a limited thread moves instead of waiting.
 const LIMIT_RESET_MS = 5 * 60 * 60_000;
+// `--replay-used <percent>` gives one instance its own reading, so a seat can show less room than another.
+const usedFlag = process.argv.indexOf("--replay-used");
+const REPLAY_USED_PERCENT = usedFlag === -1 ? 10 : Number(process.argv[usedFlag + 1] ?? 10);
 // Long enough to queue a message behind the prompt that hits the limit.
 const LIMIT_FAILURE_DELAY_MS = 3_000;
 const limitedScenario = (scenarioId: string) =>
@@ -104,7 +107,7 @@ function usageLimits(nowMs: number) {
     checkedAt: new Date(nowMs).toISOString(),
     windows: [
       window("usage-limit", "Usage limit", 100, true),
-      window("replay", "Replay", 10, false),
+      window("replay", "Replay", REPLAY_USED_PERCENT, false),
     ],
   };
 }
