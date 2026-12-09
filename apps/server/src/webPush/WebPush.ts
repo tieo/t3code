@@ -31,7 +31,9 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as ByteSize from "effect/ByteSize";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import {
@@ -41,6 +43,7 @@ import {
   HttpServerRequest,
   HttpServerResponse,
 } from "effect/http";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -375,7 +378,9 @@ const make = Effect.gen(function* () {
       if (current === undefined) return false;
       const confirmedAt = yield* now;
       if (current.endpoint !== input.endpoint) {
+        // The target's own row and deliveries go: they would collide with the moved ones.
         yield* sql`DELETE FROM web_push_subscriptions WHERE endpoint = ${input.endpoint}`;
+        yield* sql`DELETE FROM web_push_deliveries WHERE endpoint = ${input.endpoint}`;
         yield* sql`
           UPDATE web_push_deliveries SET endpoint = ${input.endpoint}
           WHERE endpoint = ${current.endpoint}
@@ -841,11 +846,16 @@ export const layerRenewRoute = HttpRouter.add(
   Effect.gen(function* () {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const webPush = yield* WebPush;
-    const text = yield* request.text.pipe(Effect.option);
-    if (Option.isNone(text) || text.value.length > RENEW_MAX_BODY_BYTES) {
-      return HttpServerResponse.empty({ status: 400 });
+    // A declared length over the cap is refused unread; a chunked body stops at the reader cap.
+    if (Number(request.headers["content-length"] ?? "0") > RENEW_MAX_BODY_BYTES) {
+      return HttpServerResponse.empty({ status: 413 });
     }
-    const input = yield* decodeRenewInput(text.value).pipe(Effect.option);
+    const text = yield* request.text.pipe(
+      Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(RENEW_MAX_BODY_BYTES)),
+      Effect.result,
+    );
+    if (Result.isFailure(text)) return HttpServerResponse.empty({ status: 413 });
+    const input = yield* decodeRenewInput(text.success).pipe(Effect.option);
     if (Option.isNone(input)) return HttpServerResponse.empty({ status: 400 });
     const renewed = yield* webPush.renew(input.value).pipe(Effect.option);
     if (Option.isNone(renewed)) return HttpServerResponse.empty({ status: 500 });
