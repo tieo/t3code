@@ -46,8 +46,9 @@ const listCommand = Command.make("list", {
         );
         if (flags.json) return yield* printJson(items);
         for (const item of items) {
+          const wait = [item.waitUntil, item.waitingFor].filter((part) => part !== null);
           yield* Console.log(
-            `${item.itemId}  ${item.lastProgressAt ?? item.createdAt}  ${item.askerThreadId}  ${item.text.slice(0, 80)}`,
+            `${item.itemId}  ${item.lastProgressAt ?? item.createdAt}  ${item.askerThreadId} -> ${item.blockedOnThreadId ?? "no owner"}  ${item.text.slice(0, 80)}${wait.length === 0 ? "" : `  [waits: ${wait.join(", ")}]`}`,
           );
         }
       }),
@@ -62,6 +63,18 @@ const progressCommand = Command.make("progress", {
   item: itemArgument,
   note: Flag.String("note").pipe(Flag.withDescription("What was done or is next.")),
   by: Flag.String("by").pipe(Flag.withDescription("Thread the progress is from.")),
+  owner: Flag.String("owner").pipe(
+    Flag.withDescription("Hand the item to this thread, its new owner."),
+    Flag.optional,
+  ),
+  waitUntil: Flag.String("wait-until").pipe(
+    Flag.withDescription("Date or ISO time the item waits until."),
+    Flag.optional,
+  ),
+  waitingFor: Flag.String("waiting-for").pipe(
+    Flag.withDescription("What or whom the item waits for."),
+    Flag.optional,
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription("Record progress on an open item."),
@@ -71,7 +84,23 @@ const progressCommand = Command.make("progress", {
       Effect.fn("cli.openItems.progress")(function* (tools) {
         const result = yield* tools.call(
           "open_item_progress",
-          { itemId: flags.item, note: flags.note, byThreadId: flags.by },
+          {
+            itemId: flags.item,
+            note: flags.note,
+            byThreadId: flags.by,
+            ...Option.match(flags.owner, {
+              onNone: () => ({}),
+              onSome: (blockedOnThreadId) => ({ blockedOnThreadId }),
+            }),
+            ...Option.match(flags.waitUntil, {
+              onNone: () => ({}),
+              onSome: (waitUntil) => ({ waitUntil }),
+            }),
+            ...Option.match(flags.waitingFor, {
+              onNone: () => ({}),
+              onSome: (waitingFor) => ({ waitingFor }),
+            }),
+          },
           OrchestratorMcpOpenItemProgressResult,
         );
         yield* flags.json ? printJson(result) : Console.log(`Updated ${result.updatedAt}.`);

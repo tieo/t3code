@@ -25,6 +25,8 @@ export interface ZenOpenItem {
   readonly createdAt: string;
   readonly lastProgressAt: string | null;
   readonly lastNote: string | null;
+  readonly waitUntil: string | null;
+  readonly waitingFor: string | null;
 }
 
 export interface ZenItem {

@@ -70,6 +70,8 @@ const openItem = (itemId: string, owner: string, createdAt: string): ZenOpenItem
   createdAt,
   lastProgressAt: null,
   lastNote: null,
+  waitUntil: null,
+  waitingFor: null,
 });
 
 describe("deriveZenQueue", () => {
@@ -184,6 +186,8 @@ describe("readZenOpenItems", () => {
     createdAt: "2026-12-07T10:00:00.000Z",
     lastProgressAt: null,
     lastNote: null,
+    waitUntil: null,
+    waitingFor: null,
   });
 
   it("keeps a machine's last known requests while it reconnects and never reads a failure as none", () => {
