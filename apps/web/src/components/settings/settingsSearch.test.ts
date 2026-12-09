@@ -75,7 +75,7 @@ describe("searchSettings", () => {
     }
     for (const query of ["fallback", "fallback agent", "fallback model"]) {
       expect(searchSettings(query)[0]).toMatchObject({
-        id: "fallback-model",
+        id: "model-chain",
         to: "/settings/threads",
         scope: "environment-defaults",
       });
