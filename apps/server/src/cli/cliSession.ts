@@ -61,13 +61,15 @@ export const reuseCliSession = Effect.fn("cli.reuseCliSession")(function* <E, R,
   if (Option.isSome(reused)) return reused.value;
 
   const issued = yield* input.issue;
+  // Once kept, the issued token may already be another command's: only an unkept one is revoked.
+  let keptOurs = false;
   // Another command may have kept a token while this one was issuing.
   const takeTheirs = Effect.fn("cli.reuseCliSession.takeTheirs")(function* (
     stored: Option.Option<string>,
   ) {
     if (Option.isNone(stored) || stored.value === issued.token) return Option.none<string>();
     const theirs = yield* usable(stored);
-    if (Option.isSome(theirs)) {
+    if (Option.isSome(theirs) && !keptOurs) {
       yield* input
         .revoke(issued.sessionId)
         .pipe(
@@ -87,6 +89,11 @@ export const reuseCliSession = Effect.fn("cli.reuseCliSession")(function* <E, R,
   const keepWarning = (cause: unknown) =>
     Effect.logWarning("Could not keep the CLI session for the next command", { cause });
   yield* (Option.isNone(before) ? secrets.create(name, encoded) : secrets.set(name, encoded)).pipe(
+    Effect.tap(() =>
+      Effect.sync(() => {
+        keptOurs = true;
+      }),
+    ),
     Effect.catch((cause) =>
       ServerSecretStore.isSecretAlreadyExistsError(cause) ? Effect.void : keepWarning(cause),
     ),
