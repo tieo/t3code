@@ -23496,5 +23496,16 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "b29e8a539f3e812e": [["seconds"], " s"],
+  "856411d67be57bfd": "Waiting for host",
+  "ac6304414cd463b7": "Host not answering",
+  "5f6eb55fb8561ce9": "Loading messages",
+  "b26e42117423d690": "Retrying in",
+  "dfc9f9d3c7783a05": "Route check",
+  "005ae91c67986431": "Socket open",
+  "d9f51aa633114ebb": "Host config",
+  "84173d68900b5a55": "Messages",
+  "368eb73a01ecd1b4": "Sync",
+  "5faf0c9cfdacd037": "Previous attempt"
 }
