@@ -1,4 +1,3 @@
-import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -76,7 +75,7 @@ import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   isQueuedThreadCreationSendable,
   queuedMessageDraftPick,
-  queuedTurnModelSelection,
+  queuedTurnModelPick,
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
   resolveThreadOutboxFailureAction,
@@ -991,13 +990,9 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
-    // Without a pick that still applies the turn carries no model, so it runs on whatever the
-    // thread is on when it starts, also after a seat move.
-    const turnModelSelection = queuedTurnModelSelection(
-      queuedMessage,
-      thread,
-      currentConfig.providers,
-    );
+    // Without a pick the turn carries no model, so it runs on whatever the thread is on when it
+    // starts, also after a seat move; the server decides whether a pick still applies.
+    const turnModelPick = queuedTurnModelPick(queuedMessage, currentConfig.providers);
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1014,7 +1009,7 @@ export function createThreadOutboxDelivery(): {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          ...(turnModelSelection ? { modelSelection: turnModelSelection } : {}),
+          ...turnModelPick,
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
@@ -1050,7 +1045,7 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        ...(turnModelSelection ? { modelSelection: turnModelSelection } : {}),
+        ...turnModelPick,
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,
@@ -1070,14 +1065,6 @@ export function createThreadOutboxDelivery(): {
     }
     if (failure?.action === "restore") {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
-    }
-    // The thread reaching this model later, even from a queued turn, is this client's doing.
-    if (turnModelSelection) {
-      rememberOwnThreadModelSelection(
-        appAtomRegistry,
-        { environmentId: queuedMessage.environmentId, threadId: queuedMessage.threadId },
-        turnModelSelection,
-      );
     }
     acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
     const outcome = yield* completeQueuedMessageDelivery(

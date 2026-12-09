@@ -14813,3 +14813,202 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
     }),
   );
 });
+
+it.layer(layerTest)("composer pick basis", (it) => {
+  const pickA = { instanceId: modelSelection.instanceId, model: "gpt-pick-a" } as const;
+  const pickB = { instanceId: modelSelection.instanceId, model: "gpt-pick-b" } as const;
+  const seat = { instanceId: alternateInstanceId, model: modelSelection.model } as const;
+
+  const createThread = (name: string) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make(`pick-basis:${name}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        createdBy: "user",
+        creationSource: "web",
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Pick basis",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      return threadId;
+    });
+
+  const send = (
+    threadId: ThreadId,
+    name: string,
+    input: {
+      readonly pick?: ModelSelection;
+      readonly basis?: ModelSelection;
+      readonly queue?: boolean;
+      readonly creationSource?: "web" | "mobile";
+    } = {},
+  ) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:${name}`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:${name}`),
+        text: name,
+        attachments: [],
+        createdBy: "user",
+        creationSource: input.creationSource ?? "web",
+        ...(input.pick === undefined ? {} : { modelSelection: input.pick }),
+        ...(input.basis === undefined ? {} : { modelPickBasis: input.basis }),
+        dispatchMode: { type: input.queue === true ? "queue_after_active" : "start_immediately" },
+      });
+    });
+
+  const runFor = (threadId: ThreadId, name: string) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const run = projection.runs.find(
+        (candidate) => candidate.userMessageId === MessageId.make(`${threadId}:${name}`),
+      );
+      assert.isDefined(run);
+      return { run: run!, thread: projection.thread };
+    });
+
+  const complete = (threadId: ThreadId, name: string) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const { run } = yield* runFor(threadId, name);
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:${name}:completed`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.resumeQueuedRuns;
+    });
+
+  const moveSeat = (threadId: ThreadId) =>
+    Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
+      orchestrator.dispatch({
+        type: "provider.switch",
+        commandId: CommandId.make(`${threadId}:seat-move`),
+        threadId,
+        modelSelection: seat,
+      }),
+    );
+
+  it.effect("runs a pick made before a seat move on the seat the thread moved to", () =>
+    Effect.gen(function* () {
+      const threadId = yield* createThread("seat-move-stale");
+      yield* moveSeat(threadId);
+      yield* send(threadId, "stale", { pick: pickA, basis: modelSelection });
+      const { run, thread } = yield* runFor(threadId, "stale");
+      assert.deepEqual(run.modelSelection, seat);
+      assert.deepEqual(run.ignoredModelPick, pickA);
+      assert.deepEqual(thread.modelSelection, seat);
+    }),
+  );
+
+  it.effect("applies a pick made after the seat move", () =>
+    Effect.gen(function* () {
+      const threadId = yield* createThread("seat-move-fresh");
+      yield* moveSeat(threadId);
+      yield* send(threadId, "fresh", { pick: pickA, basis: seat });
+      const { run, thread } = yield* runFor(threadId, "fresh");
+      assert.deepEqual(run.modelSelection, pickA);
+      assert.isUndefined(run.ignoredModelPick);
+      assert.deepEqual(thread.modelSelection, pickA);
+    }),
+  );
+
+  it.effect.each([
+    ["the model the composer showed", modelSelection],
+    ["the earlier queued pick", pickA],
+  ] as const)("applies queued picks in order when the later one is based on %s", ([, basis]) =>
+    Effect.gen(function* () {
+      const threadId = yield* createThread(`chain:${basis.model}`);
+      yield* send(threadId, "active");
+      yield* send(threadId, "a", { pick: pickA, basis: modelSelection, queue: true });
+      yield* send(threadId, "b", { pick: pickB, basis, queue: true });
+      yield* complete(threadId, "active");
+      assert.deepEqual((yield* runFor(threadId, "a")).run.modelSelection, pickA);
+      yield* complete(threadId, "a");
+      const { run } = yield* runFor(threadId, "b");
+      assert.equal(run.status, "starting");
+      assert.deepEqual(run.modelSelection, pickB);
+      assert.isUndefined(run.ignoredModelPick);
+    }),
+  );
+
+  it.effect("applies a held pick based on the earlier held pick that already started", () =>
+    Effect.gen(function* () {
+      const threadId = yield* createThread("held-chain");
+      yield* send(threadId, "a", { pick: pickA, basis: modelSelection, creationSource: "mobile" });
+      yield* send(threadId, "b", { pick: pickB, basis: pickA, creationSource: "mobile" });
+      yield* complete(threadId, "a");
+      assert.deepEqual((yield* runFor(threadId, "b")).run.modelSelection, pickB);
+    }),
+  );
+
+  it.effect("runs an Outbox message delivered after a seat move on the new seat", () =>
+    Effect.gen(function* () {
+      const threadId = yield* createThread("outbox-after-move");
+      yield* send(threadId, "active");
+      yield* moveSeat(threadId);
+      yield* send(threadId, "offline", {
+        pick: pickA,
+        basis: modelSelection,
+        queue: true,
+        creationSource: "mobile",
+      });
+      yield* complete(threadId, "active");
+      const { run } = yield* runFor(threadId, "offline");
+      assert.equal(run.status, "starting");
+      assert.deepEqual(run.modelSelection, seat);
+      assert.deepEqual(run.ignoredModelPick, pickA);
+    }),
+  );
+
+  it.effect("runs a queued pick on the seat the thread moved to before the run started", () =>
+    Effect.gen(function* () {
+      const threadId = yield* createThread("queued-then-move");
+      yield* send(threadId, "active");
+      yield* send(threadId, "queued", { pick: pickA, basis: modelSelection, queue: true });
+      yield* moveSeat(threadId);
+      yield* complete(threadId, "active");
+      const { run } = yield* runFor(threadId, "queued");
+      assert.equal(run.status, "starting");
+      assert.deepEqual(run.modelSelection, seat);
+      assert.deepEqual(run.ignoredModelPick, pickA);
+    }),
+  );
+
+  it.effect("runs a pick made before an agent configured the thread on the configured model", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* createThread("configured");
+      yield* orchestrator.dispatch({
+        type: "thread.model-selection.set",
+        commandId: CommandId.make(`${threadId}:configure`),
+        threadId,
+        modelSelection: pickB,
+      });
+      yield* send(threadId, "stale", { pick: pickA, basis: modelSelection });
+      const { run } = yield* runFor(threadId, "stale");
+      assert.deepEqual(run.modelSelection, pickB);
+      assert.deepEqual(run.ignoredModelPick, pickA);
+    }),
+  );
+});
