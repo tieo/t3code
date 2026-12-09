@@ -4,6 +4,7 @@ import {
   SEEN_VISIBLE_RATIO,
   type ClientInfoItem,
 } from "@t3tools/client-runtime/state/info-items";
+import type { EnvironmentId, InfoItemId } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 
 import { serverEnvironment } from "~/state/server";
@@ -26,6 +27,48 @@ function readable() {
 
 // Items this window already marked seen, so each goes once per window.
 const seenSent = new Set<string>();
+
+/** One observer for every card: a long list would otherwise hold one per card. */
+const inViewListeners = new WeakMap<Element, (inView: boolean) => void>();
+let sharedObserver: IntersectionObserver | undefined;
+function observe(element: Element, listener: (inView: boolean) => void) {
+  sharedObserver ??= new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        inViewListeners.get(entry.target)?.(
+          entry.isIntersecting && entry.intersectionRatio >= SEEN_VISIBLE_RATIO,
+        );
+      }
+    },
+    { threshold: SEEN_VISIBLE_RATIO },
+  );
+  inViewListeners.set(element, listener);
+  sharedObserver.observe(element);
+  return () => {
+    inViewListeners.delete(element);
+    sharedObserver?.unobserve(element);
+  };
+}
+
+/** Seen items wait a moment and go to their machine together, one call per machine. */
+const SEEN_BATCH_MS = 250;
+const pendingSeen = new Map<EnvironmentId, Set<InfoItemId>>();
+let seenFlush: ReturnType<typeof setTimeout> | undefined;
+function queueSeen(
+  environmentId: EnvironmentId,
+  itemId: InfoItemId,
+  flush: (environmentId: EnvironmentId, itemIds: ReadonlyArray<InfoItemId>) => void,
+) {
+  const ids = pendingSeen.get(environmentId) ?? new Set<InfoItemId>();
+  ids.add(itemId);
+  pendingSeen.set(environmentId, ids);
+  seenFlush ??= setTimeout(() => {
+    seenFlush = undefined;
+    const batches = [...pendingSeen];
+    pendingSeen.clear();
+    for (const [machine, itemIds] of batches) flush(machine, [...itemIds]);
+  }, SEEN_BATCH_MS);
+}
 
 export interface SeenTracker {
   /** Attach to the element that shows the item. */
@@ -51,18 +94,13 @@ export function useSeen(item: ClientInfoItem | null): SeenTracker {
   const dwelling = unseen && inView && pageReadable;
   const itemKey = item === null ? null : `${item.environmentId}\n${item.itemId}`;
 
+  // The React Compiler keeps this ref's identity while `unseen` holds, so a re-render never
+  // re-observes the card.
   const attach = (element: HTMLElement | null) => {
     if (element === null || !unseen) return undefined;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries.at(-1);
-        if (entry) setInView(entry.isIntersecting && entry.intersectionRatio >= SEEN_VISIBLE_RATIO);
-      },
-      { threshold: SEEN_VISIBLE_RATIO },
-    );
-    observer.observe(element);
+    const stop = observe(element, setInView);
     return () => {
-      observer.disconnect();
+      stop();
       setInView(false);
     };
   };
@@ -70,14 +108,13 @@ export function useSeen(item: ClientInfoItem | null): SeenTracker {
   const send = useEffectEvent(() => {
     if (item === null || itemKey === null || seenSent.has(itemKey)) return;
     seenSent.add(itemKey);
-    void markSeen({
-      environmentId: item.environmentId,
-      input: { itemIds: [item.itemId] },
-    }).then((result) => {
-      if (result._tag !== "Failure") return;
-      // The next dwell tries again.
-      seenSent.delete(itemKey);
-      console.warn("Could not mark an info item seen", { itemId: item.itemId });
+    queueSeen(item.environmentId, item.itemId, (environmentId, itemIds) => {
+      void markSeen({ environmentId, input: { itemIds } }).then((result) => {
+        if (result._tag !== "Failure") return;
+        // The next dwell tries these again.
+        for (const itemId of itemIds) seenSent.delete(`${environmentId}\n${itemId}`);
+        console.warn("Could not mark info items seen", { environmentId, itemIds });
+      });
     });
   });
 

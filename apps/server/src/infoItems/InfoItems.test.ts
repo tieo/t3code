@@ -2,8 +2,11 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as OpenItems from "../openItems/OpenItems.ts";
@@ -106,14 +109,14 @@ it.layer(layer)("InfoItems", (it) => {
         ["Release building"],
       );
 
-      // A step without an eta keeps the one the state already had.
+      // A step without an eta has none: an old eta is never carried into a state it may not fit.
       yield* TestClock.adjust("1 minute");
       yield* infos.tell({
         threadId: worker,
         input: { kind: "result", key: "deploy:host-a", text: "Uploading" },
       });
       const kept = (yield* infos.listLive()).items.find((item) => item.key === "deploy:host-a");
-      assert.strictEqual(kept?.eta, slipped);
+      assert.isUndefined(kept?.eta);
 
       yield* infos.tell({
         threadId: worker,
@@ -289,6 +292,163 @@ it.layer(layer)("InfoItems", (it) => {
       assert.isUndefined(live);
       const refused = yield* infos.answer(told.itemId, "Maybe").pipe(Effect.flip);
       assert.strictEqual(refused._tag, "InfoItemRefusedError");
+    }),
+  );
+
+  it.effect(
+    "an overdue slot alerts once: a later step without an eta never carries the past one",
+    () =>
+      Effect.gen(function* () {
+        const infos = yield* InfoItems.InfoItems;
+        yield* infos.tell({
+          threadId: worker,
+          input: { kind: "result", key: "crawl:once", text: "Crawling", eta: yield* inMinutes(5) },
+          model: "model-d",
+        });
+        yield* TestClock.adjust("6 minutes");
+        assert.strictEqual((yield* infos.takeOverdue()).length, 1);
+        yield* infos.tell({
+          threadId: worker,
+          input: { kind: "result", key: "crawl:once", text: "Still crawling" },
+          model: "model-d",
+        });
+        yield* TestClock.adjust("2 minutes");
+        assert.deepStrictEqual(yield* infos.takeOverdue(), []);
+        const rate = (yield* infos.missRates()).find((row) => row.model === "model-d");
+        assert.strictEqual(rate?.feltMissesToday, 1);
+      }),
+  );
+
+  it.effect("an end T3 estimated itself never alerts or counts against the model", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      for (const minutes of [10, 20]) {
+        yield* infos.tell({
+          threadId: worker,
+          input: { kind: "result", key: "build:est", text: "Go" },
+          model: "model-e",
+        });
+        yield* TestClock.adjust(`${minutes} minutes`);
+        yield* infos.tell({
+          threadId: worker,
+          input: { kind: "result", key: "build:est", text: "Built", ended: true },
+          model: "model-e",
+        });
+      }
+      const told = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", key: "build:est", text: "Go" },
+        model: "model-e",
+      });
+      assert.strictEqual(told.etaKind, "estimate");
+      yield* TestClock.adjust("30 minutes");
+      assert.deepStrictEqual(yield* infos.takeOverdue(), []);
+      const rate = (yield* infos.missRates()).find((row) => row.model === "model-e");
+      assert.strictEqual(rate?.feltMissesToday ?? 0, 0);
+    }),
+  );
+
+  it.effect("a decision answered from two devices at once is answered once", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const told = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "decide", text: "Ship?", options: ["Now", "Later"] },
+      });
+      const results = yield* Effect.all(
+        [
+          Effect.result(infos.answer(told.itemId, "Now")),
+          Effect.result(infos.answer(told.itemId, "Later")),
+        ],
+        { concurrency: "unbounded" },
+      );
+      assert.strictEqual(results.filter((result) => result._tag === "Success").length, 1);
+      const loser = results.find((result) => result._tag === "Failure");
+      assert.strictEqual(
+        loser?._tag === "Failure" ? loser.failure.message : undefined,
+        "This decision was already answered.",
+      );
+    }),
+  );
+
+  it.effect("a dismissed limit slot stays dismissed until its reset changes", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const resetAt = yield* inMinutes(120);
+      assert.isTrue(yield* infos.limitSlotNeeded("limit:seat-x", resetAt));
+      yield* infos.tell({
+        threadId: null,
+        source: "t3",
+        input: { kind: "failure", key: "limit:seat-x", text: "Seat X" },
+        knownEta: resetAt,
+      });
+      assert.isFalse(yield* infos.limitSlotNeeded("limit:seat-x", resetAt));
+      yield* infos.endKey("limit:seat-x");
+      assert.isFalse(yield* infos.limitSlotNeeded("limit:seat-x", resetAt));
+      assert.isTrue(yield* infos.limitSlotNeeded("limit:seat-x", yield* inMinutes(300)));
+    }),
+  );
+
+  it.effect("old ended items and turns are pruned, the latest per key and thread kept", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const thread = ThreadId.make("thread-prune");
+      for (let index = 1; index <= 12; index += 1) {
+        yield* infos.tell({
+          threadId: thread,
+          input: { kind: "result", key: "prune:key", text: `Step ${index}` },
+        });
+      }
+      for (const index of [1, 2, 3]) {
+        yield* infos.recordTurnEnd({
+          runId: `run-prune-${index}`,
+          threadId: thread,
+          model: "model-p",
+          told: true,
+          lastMessage: "Done.",
+        });
+      }
+      yield* infos.tell({ threadId: thread, input: { kind: "result", text: "Lone, old" } });
+      yield* TestClock.adjust("40 days");
+      const pruned = yield* infos.prune();
+      // At least two steps beyond the ten a key keeps, the old lone result and two old turns.
+      assert.isAtLeast(pruned.items, 3);
+      assert.isAtLeast(pruned.turns, 2);
+      const live = (yield* infos.listLive()).items.filter((item) => item.key === "prune:key");
+      assert.deepStrictEqual(
+        live.map((item) => item.text),
+        ["Step 12"],
+      );
+    }),
+  );
+
+  it.effect("a subscriber gets the list once, then only what changed", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const subscribed = yield* Deferred.make<void>();
+      const events = yield* Effect.forkChild(
+        infos.subscribeLive().pipe(
+          Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+          Stream.take(2),
+          Stream.runCollect,
+        ),
+      );
+      yield* Deferred.await(subscribed);
+      const told = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", text: "A delta of one" },
+      });
+      const [first, second] = yield* Fiber.join(events);
+      assert.strictEqual(first?.kind, "snapshot");
+      assert.strictEqual(second?.kind, "delta");
+      if (second?.kind === "delta") {
+        assert.deepStrictEqual(
+          second.upserted.map((item) => item.itemId),
+          [told.itemId],
+        );
+        assert.deepStrictEqual(second.removed, []);
+        assert.isUndefined(second.turnEnds);
+      }
     }),
   );
 });

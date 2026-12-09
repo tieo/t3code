@@ -91,6 +91,7 @@ const infoItemDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   InfoItems.InfoItems,
+  OpenItems.OpenItems,
 ];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
