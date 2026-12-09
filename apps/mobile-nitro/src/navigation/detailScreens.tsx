@@ -13,7 +13,6 @@ import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
 import { IssueFilterSearchScreen } from "../features/issues/IssueFilterSearchScreen.tsx";
 import { IssueAssigneesScreen, IssueLabelsScreen } from "../features/issues/IssuePickerScreens.tsx";
 import { IssueScreen } from "../features/issues/IssueScreen.tsx";
-import { InfoChipSheet } from "../features/requests/InfoChipSheet.tsx";
 import { NewChatBranchScreen } from "../features/newChat/NewChatBranchScreen.tsx";
 import { NewChatEnvironmentScreen } from "../features/newChat/NewChatEnvironmentScreen.tsx";
 import { NewChatProjectScreen } from "../features/newChat/NewChatProjectScreen.tsx";
@@ -54,6 +53,8 @@ import { ThreadWorkspaceSheet } from "../features/thread/ThreadWorkspaceSheet.ts
 import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
+import { ZenEtaHistorySheet } from "../features/zen/ZenEtaHistorySheet.tsx";
+import { ZenOverviewScreen } from "../features/zen/ZenOverviewScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
 import { sideSafe } from "../ui/sideSafe.tsx";
@@ -281,9 +282,17 @@ export function detailScreens(m: MessageResolver) {
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
-        name="InfoChip"
-        component={InfoChipSheet}
-        options={{ title: m(msg({ context: "sheet title, one status slot" })`Status`) }}
+        name="ZenOverview"
+        component={ZenOverviewScreen}
+        getId={() => "ZenOverview"}
+        options={{ title: m(msg({ context: "screen title, the Zen overview" })`Zen`) }}
+      />
+      <DetailStack.Screen
+        name="ZenEtaHistory"
+        component={ZenEtaHistorySheet}
+        options={{
+          title: m(msg({ context: "sheet title, how a session's eta moved" })`Eta history`),
+        }}
       />
       <DetailStack.Screen
         name="WorkflowStep"

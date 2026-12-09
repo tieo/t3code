@@ -131,8 +131,6 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
       return "overflow-issues";
     case "OverflowUsage":
       return "overflow-usage";
-    case "OverflowRequests":
-      return "overflow-requests";
     default:
       return null;
   }
@@ -141,18 +139,13 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
 const OVERFLOW_ROUTE: Readonly<
   Record<
     NavigationTab,
-    | "OverflowChats"
-    | "OverflowPullRequests"
-    | "OverflowIssues"
-    | "OverflowUsage"
-    | "OverflowRequests"
+    "OverflowChats" | "OverflowPullRequests" | "OverflowIssues" | "OverflowUsage"
   >
 > = {
   threads: "OverflowChats",
   pullRequests: "OverflowPullRequests",
   issues: "OverflowIssues",
   usage: "OverflowUsage",
-  requests: "OverflowRequests",
 };
 
 /** apps/mobile's settings list, in its groups. Terms mirror its settings search keywords. */
