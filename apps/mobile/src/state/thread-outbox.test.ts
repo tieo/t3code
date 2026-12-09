@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentNotRegisteredError } from "@t3tools/client-runtime/connection";
 import { isTransportConnectionErrorMessage } from "@t3tools/client-runtime/errors";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
+import { attachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
 import {
   CommandId,
   EnvironmentAuthorizationError,
@@ -652,6 +653,13 @@ describe("thread outbox", () => {
         }),
       ),
     ).toBe(false);
+  });
+
+  it("retries an upload that a reconnect interrupted instead of handing it back", () => {
+    // What Effect's runPromise and Cause.squash make of a cause that only interrupted.
+    const interrupted = new Error("All fibers interrupted without error");
+    expect(shouldRetryThreadOutboxDelivery(interrupted)).toBe(true);
+    expect(shouldRetryThreadOutboxDelivery(attachmentUploadError(interrupted))).toBe(true);
   });
 
   it("retries every in-flight transport failure by tag, not by message text", () => {

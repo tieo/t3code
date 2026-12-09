@@ -7143,6 +7143,7 @@
   "0c2ec130fcde3ee4": [["host"], " から互換性のないサーバー設定が送信されました。"],
   "e64a058cde21bcdc": "クライアントとサーバーを互換性のあるバージョンに更新してください。",
   "2682ac8c9cb59733": "アップロードに失敗しました。タップして再試行してください。",
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "e8e07f50232cd188": "0 バイト",
   "355422b3b11276a5": [["size"], " KB"],
   "afdd4f7405c2b82b": [["size"], " MB"],

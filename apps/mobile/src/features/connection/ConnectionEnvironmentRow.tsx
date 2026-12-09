@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashCause } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ConnectionTraceId } from "./ConnectionTraceId";
@@ -7,7 +7,6 @@ import { hasSavedBearerRoute, hostFreezeNotice } from "@t3tools/client-runtime/c
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { type EnvironmentId, resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { Platform, Pressable, View } from "react-native";
@@ -106,7 +105,7 @@ export function ConnectionEnvironmentRow(props: {
       props.onToggle();
       return;
     }
-    const error = Cause.squash(result.cause);
+    const error = squashCause(result.cause);
     Dialog.alert(
       gt`Could not update environment`,
       error instanceof Error

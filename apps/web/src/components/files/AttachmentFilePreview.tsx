@@ -1,13 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage, squashCause } from "@t3tools/client-runtime/errors";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Cause from "effect/Cause";
 import {
   filePreviewKind,
   officePreviewKind,
@@ -344,7 +343,7 @@ export function AttachmentFilePreview(props: {
       anchor.click();
     }).then((result) => {
       if (!AsyncResult.isSuccess(result)) {
-        const cause = Cause.squash(result.cause);
+        const cause = squashCause(result.cause);
         toastManager.add({
           type: "error",
           title: gt`Could not save file`,

@@ -6863,6 +6863,7 @@
   "0c2ec130fcde3ee4": [["host"], " 发送了不兼容的服务器配置。"],
   "e64a058cde21bcdc": "请将客户端和服务器更新到兼容的版本。",
   "2682ac8c9cb59733": "上传失败。点按以重试。",
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "e8e07f50232cd188": "0 字节",
   "355422b3b11276a5": [["size"], " KB"],
   "afdd4f7405c2b82b": [["size"], " MB"],

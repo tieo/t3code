@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { EnvironmentRpcUnavailableError } from "@t3tools/client-runtime/rpc";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import * as Cause from "effect/Cause";
+import { squashCause } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import type { RefObject } from "react";
 import type { ChatComposerProps } from "./ChatComposer";
@@ -204,7 +204,7 @@ export function useComposerContextImport(input: {
           ? resolveAssetUrl(sourceConnection.httpBaseUrl, result.value.relativeUrl)
           : null;
       if (!url) {
-        const cause = result._tag === "Failure" ? Cause.squash(result.cause) : null;
+        const cause = result._tag === "Failure" ? squashCause(result.cause) : null;
         fail(
           isUnreachable(cause)
             ? m(msg("The environment it came from is not reachable right now."))

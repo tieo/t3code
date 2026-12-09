@@ -15,7 +15,7 @@ import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Cause from "effect/Cause";
+import { squashCause } from "@t3tools/client-runtime/errors";
 import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
@@ -290,7 +290,7 @@ export function UsagePage() {
       ),
     ).then((result) => {
       setLimitsNow(Date.now());
-      if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
+      if (!AsyncResult.isSuccess(result)) throw squashCause(result.cause);
     });
   const onUsageKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (

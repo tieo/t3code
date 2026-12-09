@@ -15,6 +15,7 @@ import {
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Cause from "effect/Cause";
+import { squashCause } from "../errors/interrupts.ts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -108,7 +109,7 @@ export function threadErrorText(error: string, resolve: M = mFallback): string {
 }
 
 function formatThreadError(cause: Cause.Cause<unknown>): string {
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : THREAD_SYNC_ERROR;

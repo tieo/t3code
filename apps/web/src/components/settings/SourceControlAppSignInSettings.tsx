@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import type { EnvironmentId, SourceControlSignInPrompt } from "@t3tools/contracts";
 import {
@@ -30,10 +30,7 @@ type SignInState =
   | { readonly status: "waiting"; readonly prompt: SourceControlSignInPrompt }
   | { readonly status: "failed"; readonly message: string };
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
-  return error instanceof Error ? (thrownErrorMessage(error, m) ?? error.message) : String(error);
-};
+const failureMessage = (cause: Cause.Cause<unknown>) => causeDisplayText(cause, m);
 
 function ExternalLink(props: { readonly href: string; readonly children: ReactNode }) {
   return (

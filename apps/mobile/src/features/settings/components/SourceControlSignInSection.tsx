@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import { useGT } from "gt-react-native";
 import type { SourceControlSignInPrompt } from "@t3tools/contracts";
 import {
@@ -19,10 +19,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { SettingsRow } from "./SettingsRow";
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
-  return error instanceof Error ? (errorDisplayMessage(error, m) ?? error.message) : String(error);
-};
+const failureMessage = (cause: Cause.Cause<unknown>) => causeDisplayText(cause, m);
 
 const openUrl = (url: string) => void tryOpenExternalUrl(url, "provider-auth");
 

@@ -7081,6 +7081,7 @@
   "0c2ec130fcde3ee4": [["host"], "에서 호환되지 않는 서버 구성을 보냈습니다."],
   "e64a058cde21bcdc": "클라이언트와 서버를 호환되는 버전으로 업데이트하세요.",
   "2682ac8c9cb59733": "업로드에 실패했습니다. 탭하여 다시 시도하세요.",
+  "99e1c9c3a26ca065": "The connection dropped before the upload finished.",
   "e8e07f50232cd188": "0바이트",
   "355422b3b11276a5": [["size"], " KB"],
   "afdd4f7405c2b82b": [["size"], "MB"],

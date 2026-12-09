@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashCause } from "@t3tools/client-runtime/errors";
 import {
   ClientSettingsSchema,
   type ClientSettingsPatch,
@@ -718,7 +718,7 @@ async function persistScopedSettingsPlan(
       result?.status === "rejected"
         ? result.reason
         : result?.status === "fulfilled" && result.value.result.cause
-          ? Cause.squash(result.value.result.cause)
+          ? squashCause(result.value.result.cause)
           : undefined;
     return [
       {

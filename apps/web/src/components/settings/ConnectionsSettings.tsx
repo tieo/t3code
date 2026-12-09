@@ -1,4 +1,8 @@
-import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  errorDisplayMessage,
+  thrownErrorMessage,
+  squashCause,
+} from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
@@ -30,7 +34,6 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import * as Cause from "effect/Cause";
 
 import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
@@ -578,7 +581,7 @@ function ConnectionsSettingsContent({
       setPendingTailscaleServeEndpoint(null);
     });
     if (settled._tag === "Failure") {
-      const error = Cause.squash(settled.cause);
+      const error = squashCause(settled.cause);
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
@@ -620,7 +623,7 @@ function ConnectionsSettingsContent({
       setDisableTailscaleServeDialogOpen(false);
     });
     if (settled._tag === "Failure") {
-      const error = Cause.squash(settled.cause);
+      const error = squashCause(settled.cause);
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
@@ -917,7 +920,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       refreshDesktopWslState();
     });
     if (settled._tag === "Failure") {
-      const error = Cause.squash(settled.cause);
+      const error = squashCause(settled.cause);
       const message =
         error instanceof Error
           ? (thrownErrorMessage(error, resolveMessage) ?? error.message)

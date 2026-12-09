@@ -1,4 +1,4 @@
-import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, type MarkedText, squashCause } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import * as Dialog from "../../components/ui/Dialog";
@@ -80,7 +80,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Arr from "effect/Array";
-import * as Cause from "effect/Cause";
 import * as Order from "effect/Order";
 import { AsyncResult } from "effect/reactivity";
 import { cn } from "../../lib/cn";
@@ -1057,7 +1056,7 @@ export function AddProjectRepositoryScreen(props: {
     setIsSubmitting(false);
     if (!isActiveRoute(navigation, originRoute)) return;
     if (AsyncResult.isFailure(result)) {
-      setError(errorMessage(Cause.squash(result.cause)));
+      setError(errorMessage(squashCause(result.cause)));
     } else {
       const repository = result.value;
       navigation.dispatch(
@@ -1323,7 +1322,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     if (AsyncResult.isFailure(result)) {
       submittingRef.current = false;
       setIsSubmitting(false);
-      setError(errorMessage(Cause.squash(result.cause)));
+      setError(errorMessage(squashCause(result.cause)));
       return;
     }
     const { projectId, workspaceRoot, commitError } = result.value;
@@ -1343,7 +1342,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
         if (AsyncResult.isFailure(publishResult)) {
           Dialog.alert(
             m(msg`Could not create the ${{ provider: publishTarget.definition.label }} repository`),
-            errorMessage(Cause.squash(publishResult.cause)),
+            errorMessage(squashCause(publishResult.cause)),
           );
         } else {
           void suggestAppAccessForRemote(
@@ -1558,7 +1557,7 @@ export function AddProjectLocalFolderScreen(props: {
       });
       setIsSubmitting(false);
       if (AsyncResult.isFailure(result)) {
-        setError(errorMessage(Cause.squash(result.cause)));
+        setError(errorMessage(squashCause(result.cause)));
       } else if (navigation.isFocused()) {
         navigation.goBack();
       }
@@ -1570,7 +1569,7 @@ export function AddProjectLocalFolderScreen(props: {
       : resolved.path;
     const result = await createProject(resolved.path, originRoute, lookupPath);
     if (result && AsyncResult.isFailure(result)) {
-      setError(errorMessage(Cause.squash(result.cause)));
+      setError(errorMessage(squashCause(result.cause)));
     }
     setIsSubmitting(false);
   };
@@ -1703,7 +1702,7 @@ export function AddProjectDestinationScreen(props: {
           ...(handoff.turnItemId === undefined ? {} : { turnItemId: handoff.turnItemId }),
         },
       });
-      if (AsyncResult.isFailure(result)) setError(errorMessage(Cause.squash(result.cause)));
+      if (AsyncResult.isFailure(result)) setError(errorMessage(squashCause(result.cause)));
       else if (navigation.isFocused()) {
         navigation.dispatch(StackActions.pop(handoff.turnItemId === undefined ? 2 : 1));
       }
@@ -1751,7 +1750,7 @@ export function AddProjectDestinationScreen(props: {
       },
     });
     if (AsyncResult.isFailure(startResult)) {
-      setError(errorMessage(Cause.squash(startResult.cause)));
+      setError(errorMessage(squashCause(startResult.cause)));
     } else {
       void suggestAppAccessForRemote(checkAppAccess, environment.environmentId, remoteUrl);
       const { projectId } = startResult.value;

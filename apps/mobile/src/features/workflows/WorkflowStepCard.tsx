@@ -1,3 +1,5 @@
+import { m as resolveMessage } from "../../i18n/messages";
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import {
   buildWorkflowFeed,
   buildWorkflowTimeline,
@@ -19,7 +21,6 @@ import {
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, Var, useGT } from "gt-react-native";
@@ -37,7 +38,7 @@ import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  Dialog.alert(title, String(squashAtomCommandFailure(result)));
+  Dialog.alert(title, causeDisplayText(result.cause, resolveMessage));
 }
 
 /** Markdown's emphasis marks, which plain text would show as asterisks and backticks. */

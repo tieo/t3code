@@ -1,5 +1,5 @@
 import { T, useGT, useMessages, Var } from "gt-react-native";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashCause } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
 import { NativeScrollEdgeEffectsContext } from "../../native/NativeScrollViewMarker";
 import { DraftThreadHeader } from "./DraftThreadHeader";
@@ -17,7 +17,6 @@ import { ThreadId } from "@t3tools/contracts";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
-import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -235,7 +234,7 @@ export function NewTaskDraftScreen(props: {
   ) => {
     const result = await action();
     if (AsyncResult.isFailure(result)) {
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       Dialog.alert(title, errorDisplayMessage(error, m) ?? gt`An error occurred.`);
     }
   };
@@ -248,7 +247,7 @@ export function NewTaskDraftScreen(props: {
       input: { projectId: removed.id },
     });
     if (AsyncResult.isFailure(result)) {
-      const error = Cause.squash(result.cause);
+      const error = squashCause(result.cause);
       Dialog.alert(
         gt`Failed to remove project`,
         errorDisplayMessage(error, m) ?? gt`An error occurred.`,

@@ -1,4 +1,4 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, squashCause } from "@t3tools/client-runtime/errors";
 import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
@@ -15,7 +15,6 @@ import { useAuth } from "@clerk/expo";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as Notifications from "expo-notifications";
 import { useNavigation } from "@react-navigation/native";
-import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -96,7 +95,7 @@ const updateEnvironmentPreference = Effect.fn("updateEnvironmentPreference")(fun
   );
   if (Exit.isSuccess(exit)) return exit.value;
   return yield* toCloudEnvironmentLinkError(
-    Cause.squash(exit.cause),
+    squashCause(exit.cause),
     resolveMessage(msg("Could not update the environment's Live Activity preference.")),
   );
 });
@@ -113,7 +112,7 @@ const linkEnvironmentWithPreference = Effect.fn("linkEnvironmentWithPreference")
   );
   if (Exit.isSuccess(exit)) return;
   return yield* toCloudEnvironmentLinkError(
-    Cause.squash(exit.cause),
+    squashCause(exit.cause),
     resolveMessage(msg("Could not configure environment relay access.")),
   );
 });

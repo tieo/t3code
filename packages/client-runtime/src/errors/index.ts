@@ -1,4 +1,5 @@
 export * from "./errorTrace.ts";
+export * from "./interrupts.ts";
 export * from "./orchestration.ts";
 export * from "./safeLog.ts";
 export * from "./transport.ts";

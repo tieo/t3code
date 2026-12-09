@@ -1,3 +1,4 @@
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import * as Dialog from "../../components/ui/Dialog";
@@ -27,7 +28,6 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { DateTimePicker } from "@expo/ui/community/datetime-picker";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { resolvePastedPath } from "@t3tools/shared/path";
@@ -795,7 +795,7 @@ function TaskForm({
 
   const failure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Dialog.alert(title, String(squashAtomCommandFailure(result)));
+      Dialog.alert(title, causeDisplayText(result.cause, m));
     }
   };
 
@@ -1541,10 +1541,7 @@ function WebhookScheduleDetails({
                     void rotate({ environmentId, input: { id: task.id } }).then((result) => {
                       setRotating(false);
                       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-                        Dialog.alert(
-                          gt`Could not rotate URL`,
-                          String(squashAtomCommandFailure(result)),
-                        );
+                        Dialog.alert(gt`Could not rotate URL`, causeDisplayText(result.cause, m));
                       }
                     });
                   },
@@ -1603,7 +1600,7 @@ function EnvironmentTasks({
   const selectDetail = useSelectWorkspaceDetail();
   const failure = (title: string, result: AtomCommandResult<unknown, unknown>) => {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      Dialog.alert(title, String(squashAtomCommandFailure(result)));
+      Dialog.alert(title, causeDisplayText(result.cause, m));
     }
   };
 

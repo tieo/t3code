@@ -1,3 +1,4 @@
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import {
   addableTaskFolderRepositories,
   pinnableThreadRepositories,
@@ -9,10 +10,7 @@ import {
   type ThreadRepositorySections as RepositorySections,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
   ProjectId,
@@ -268,12 +266,11 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
     setAddingName(null);
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
-      const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({
           type: "error",
           title: m(msg`Could not add ${{ name: repository.name }}`),
-          description: error instanceof Error ? error.message : String(error),
+          description: causeDisplayText(result.cause, m),
         }),
       );
       return;

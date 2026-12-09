@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage, causeDisplayText } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -61,12 +61,7 @@ const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (envi
   deviceEnvironment.state({ environmentId, input: {} }),
 );
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
-  return error instanceof Error
-    ? (thrownErrorMessage(error, resolveNow) ?? error.message)
-    : String(error);
-};
+const failureMessage = (cause: Cause.Cause<unknown>) => causeDisplayText(cause, resolveNow);
 
 /** Something on one environment that is in progress or needs a fix; a working source has none. */
 interface SourceStatus {

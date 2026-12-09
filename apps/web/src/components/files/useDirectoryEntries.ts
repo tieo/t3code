@@ -1,8 +1,7 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage, squashCause } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId, ProjectEntry } from "@t3tools/contracts";
 import { useAtomMount, useAtomSubscribe } from "@effect/atom-react";
 import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
-import * as Cause from "effect/Cause";
 import { msg } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -114,7 +113,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
           });
         } else {
           loaded.current.delete(directoryPath);
-          const cause = Cause.squash(result.cause);
+          const cause = squashCause(result.cause);
           setErrors((previous) =>
             new Map(previous).set(
               directoryPath,

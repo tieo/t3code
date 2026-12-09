@@ -37,6 +37,7 @@ import {
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
+import { squashCause } from "../errors/interrupts.ts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -1659,7 +1660,7 @@ export function createServerEnvironmentAtoms<R, E>(
               stage: currentStage,
               fromVersion,
               targetVersion,
-              ...serverUpdateFailure(Cause.squash(exit.cause)),
+              ...serverUpdateFailure(squashCause(exit.cause)),
             });
           }),
         ),

@@ -14,6 +14,7 @@ import {
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { squashCause } from "../errors/interrupts.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -639,7 +640,7 @@ export function createVcsActionManager<R, E>(
         if (registry.get(stateAtom).actionId === next.actionId) {
           registry.set(
             stateAtom,
-            failVcsActionState(input.operation, next.actionId, Cause.squash(result.cause)),
+            failVcsActionState(input.operation, next.actionId, squashCause(result.cause)),
           );
         }
       }

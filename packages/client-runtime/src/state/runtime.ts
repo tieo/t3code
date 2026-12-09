@@ -1,4 +1,5 @@
 import { msg } from "gt-i18n";
+import { isEffectInterruptError, isInterruptedCause, squashCause } from "../errors/interrupts.ts";
 import { translatableMessage } from "../errors/translatable.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
@@ -399,7 +400,7 @@ export function mapAtomCommandResult<A, E, B>(
 }
 
 export function isAtomCommandInterrupted(result: AtomCommandResult<unknown, unknown>): boolean {
-  return result._tag === "Failure" && Cause.hasInterruptsOnly(result.cause);
+  return result._tag === "Failure" && isInterruptedCause(result.cause);
 }
 
 /** The command may have been applied even though its reply was lost with the socket. */
@@ -407,21 +408,24 @@ export function isAtomCommandOutcomeUnknown(result: AtomCommandResult<unknown, u
   return result._tag === "Failure" && isLostTransportCause(result.cause);
 }
 
+/** See `squashCause`: an interrupted command has no text to show. */
 export function squashAtomCommandFailure(result: {
   readonly cause: Cause.Cause<unknown>;
 }): unknown {
-  const squashed = Cause.squash(result.cause);
-  // A server `Effect.die("text")` decodes over RPC as a bare string; callers read `Error`s.
-  return typeof squashed === "string" ? new Error(squashed) : squashed;
+  return squashCause(result.cause);
 }
+
+/** A rejection from an interrupted `runPromise` stays an interrupt instead of becoming a defect. */
+const rejectionCause = (rejection: unknown): Cause.Cause<never> =>
+  isEffectInterruptError(rejection) ? Cause.interrupt() : Cause.die(rejection);
 
 export async function settleAsyncResult<A, E>(
   execute: () => Promise<Exit.Exit<A, E>>,
 ): Promise<SettledAsyncResult<A, E>> {
   try {
     return AsyncResult.fromExit(await execute());
-  } catch (defect) {
-    return AsyncResult.failure(Cause.die(defect));
+  } catch (rejection) {
+    return AsyncResult.failure(rejectionCause(rejection));
   }
 }
 
@@ -530,8 +534,8 @@ export async function settlePromise<A>(
 ): Promise<AtomCommandResult<A, never>> {
   try {
     return AsyncResult.success(await execute());
-  } catch (defect) {
-    return AsyncResult.failure(Cause.die(defect));
+  } catch (rejection) {
+    return AsyncResult.failure(rejectionCause(rejection));
   }
 }
 

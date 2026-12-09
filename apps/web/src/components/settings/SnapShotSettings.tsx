@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { thrownErrorMessage, squashCause } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
@@ -10,7 +10,6 @@ import {
 } from "@t3tools/contracts";
 import { PlayIcon } from "lucide-react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import * as Cause from "effect/Cause";
 import { useContext, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
@@ -180,7 +179,7 @@ export function SnapShotSettings() {
         action === "retry-shortcut"
           ? gt`Couldn't open shortcut permissions`
           : gt`Couldn't complete capture setup`,
-        Cause.squash(result.cause),
+        squashCause(result.cause),
       );
     }
     setSetupBusy(false);
@@ -329,7 +328,7 @@ export function SnapShotSettings() {
     });
     setSetupBusy(false);
     if (verified._tag === "Success") return verified.value;
-    reportSetupError(gt`Couldn't verify capture access`, Cause.squash(verified.cause));
+    reportSetupError(gt`Couldn't verify capture access`, squashCause(verified.cause));
     return false;
   };
 
@@ -349,7 +348,7 @@ export function SnapShotSettings() {
       setWizard(null);
     });
     if (closed._tag === "Failure") {
-      reportSetupError(gt`Couldn't close capture setup`, Cause.squash(closed.cause));
+      reportSetupError(gt`Couldn't close capture setup`, squashCause(closed.cause));
     }
     setSetupBusy(false);
   };

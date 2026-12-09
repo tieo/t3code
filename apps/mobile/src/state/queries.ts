@@ -34,7 +34,7 @@ import {
 import { THREAD_SEARCH_QUERY_MAX_LENGTH, trimAsciiWhitespace } from "@t3tools/contracts";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
 import { useAtomValue } from "@effect/atom-react";
-import * as Cause from "effect/Cause";
+import { squashCause } from "@t3tools/client-runtime/errors";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -435,7 +435,7 @@ export function usePaginatedBranches(
   const error =
     failed?._tag === "Failure"
       ? (() => {
-          const cause = Cause.squash(failed.cause);
+          const cause = squashCause(failed.cause);
           return cause instanceof Error && cause.message.trim().length > 0
             ? cause.message
             : resolve(msg("Failed to load refs."));

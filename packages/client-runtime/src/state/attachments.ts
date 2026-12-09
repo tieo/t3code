@@ -7,13 +7,16 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { squashCause } from "../errors/interrupts.ts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { ConnectionTransientError } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { translatableDetail } from "../errors/translatable.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
 import {
   createEnvironmentRpcCommand,
@@ -52,6 +55,18 @@ export function isAssetAttachmentNotFoundFailure(error: unknown): boolean {
   );
 }
 
+/**
+ * Closing a session interrupts its in-flight requests, so an interrupted request here means the
+ * connection dropped, which a retry recovers from once it is back.
+ */
+const failureFromCause = (cause: Cause.Cause<unknown>): unknown =>
+  Cause.hasInterruptsOnly(cause)
+    ? new ConnectionTransientError({
+        reason: "transport",
+        ...translatableDetail(msg("The connection dropped before the upload finished.")),
+      })
+    : squashCause(cause);
+
 export type PersistedAttachmentVerification =
   | { readonly status: "verified" }
   | { readonly status: "missing" }
@@ -82,7 +97,7 @@ export function verifyPersistedAttachmentUpload<A, E>(input: {
     Effect.matchCause({
       onSuccess: (): PersistedAttachmentVerification => ({ status: "verified" }),
       onFailure: (cause): PersistedAttachmentVerification => {
-        const error = Cause.squash(cause);
+        const error = failureFromCause(cause);
         return isAssetAttachmentNotFoundFailure(error)
           ? { status: "missing" }
           : { status: "failed", error };
@@ -155,7 +170,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
           status: "failed",
           step: "mint",
           attachmentId: null,
-          error: Cause.squash(minted.cause),
+          error: failureFromCause(minted.cause),
         } as const;
       }
       const attachmentId = minted.value.attachmentId;

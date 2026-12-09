@@ -1,5 +1,6 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import * as Cause from "effect/Cause";
+import { squashCause } from "@t3tools/client-runtime/errors";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, useMessages } from "gt-react-native";
 
@@ -27,7 +28,7 @@ export function formatEnvironmentQueryError(
   resolve: MessageResolver = m,
 ): string {
   if (Cause.hasInterruptsOnly(cause)) return resolve(ENVIRONMENT_REQUEST_INTERRUPTED);
-  const error = Cause.squash(cause);
+  const error = squashCause(cause);
   return error instanceof Error && error.message.trim().length > 0
     ? error.message
     : resolve(msg("The environment request failed."));
@@ -44,7 +45,7 @@ export function useEnvironmentQuery<A, E>(
     data: AsyncResult.getOrElse(result, () => null),
     // Data may be structurally shared; only a settled success proves a new response.
     successResult: result._tag === "Success" && !result.waiting ? result : null,
-    failure: result._tag === "Failure" ? Cause.squash(result.cause) : null,
+    failure: result._tag === "Failure" ? squashCause(result.cause) : null,
     error: result._tag === "Failure" ? formatEnvironmentQueryError(result.cause, resolve) : null,
     isPending: atom !== null && result.waiting,
     isSuccess: result._tag === "Success",

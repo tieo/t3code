@@ -48,8 +48,12 @@ import {
   selectEnvironmentQueryData,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
   type QueryAnswerHandler,
 } from "./runtime.ts";
+import { causeDisplayMessage, errorDisplayMessage } from "../errors/translatable.ts";
 
 const QUERY_ENVIRONMENT = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("query-environment"),
@@ -2316,6 +2320,20 @@ describe("environment query lifecycle", () => {
 describe("runtime command runner", () => {
   const start = <A, E>(effect: Effect.Effect<A, E>) =>
     Effect.forkChild(Effect.exit(effect), { startImmediately: true });
+
+  it("keeps an interrupted send an interrupt, with no text to show for it", async () => {
+    // What Effect.runPromise rejects with when its fiber was interrupted.
+    const settled = await settlePromise(() =>
+      Promise.reject(new Error("All fibers interrupted without error")),
+    );
+
+    expect(isAtomCommandInterrupted(settled)).toBe(true);
+    if (settled._tag !== "Failure") throw new Error("expected a failure");
+    expect(errorDisplayMessage(squashAtomCommandFailure(settled))).toBeNull();
+    expect(causeDisplayMessage(Cause.die(new Error("All fibers interrupted without error")))).toBe(
+      null,
+    );
+  });
 
   it.effect("serializes a lane, and skips a queued command its caller stopped waiting for", () =>
     Effect.gen(function* () {

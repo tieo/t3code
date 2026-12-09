@@ -1,10 +1,11 @@
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
+import { m as resolveMessage } from "../../i18n/messages";
 import type { EnvironmentId, WebPushNotificationKind } from "@t3tools/contracts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   settlePromise,
-  squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
 import { SmartphoneIcon, Trash2Icon } from "lucide-react";
@@ -36,8 +37,7 @@ const ALL_KINDS: ReadonlyArray<WebPushNotificationKind> = ["input", "completion"
 /** A failed command's message for the row, or null when it succeeded or was cancelled. */
 function commandError(result: AtomCommandResult<unknown, unknown>): string | null {
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
-  const error = squashAtomCommandFailure(result);
-  return error instanceof Error ? error.message : String(error);
+  return causeDisplayText(result.cause, resolveMessage);
 }
 
 /** One row per environment that pushes, since each subscribes this browser on its own. */

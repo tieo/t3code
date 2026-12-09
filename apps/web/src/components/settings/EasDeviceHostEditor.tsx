@@ -1,4 +1,4 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
@@ -46,12 +46,7 @@ const SIGNED_IN_MESSAGES: Record<
     msg`Signed in as ${{ account }} with the server's eas login.`,
 };
 
-const failureMessage = (cause: Cause.Cause<unknown>) => {
-  const error = Cause.squash(cause);
-  return error instanceof Error
-    ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-    : String(error);
-};
+const failureMessage = (cause: Cause.Cause<unknown>) => causeDisplayText(cause, resolveMessage);
 
 type AccountCheck =
   | { status: "idle" }

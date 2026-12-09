@@ -11,7 +11,7 @@ import {
   type ThreadId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import { squashCause } from "../errors/interrupts.ts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1201,11 +1201,11 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       {
         // A defect parks the stream, so resubscribe after a backoff rather than wait for a wakeup.
         onDefect: (cause) =>
-          setStreamError(Cause.squash(cause)).pipe(
+          setStreamError(squashCause(cause)).pipe(
             Effect.andThen(Effect.sleep(subscriptionRetryDelay("250 millis", defectRetries++))),
             Effect.andThen(Queue.offer(reloadRequests, undefined)),
           ),
-        onExpectedFailure: (cause) => setStreamError(Cause.squash(cause)),
+        onExpectedFailure: (cause) => setStreamError(squashCause(cause)),
         // A clean EOF before `synchronized` (without `snapshot-required` replacing it) would park
         // the shell in `synchronizing` while the socket stays connected.
         onComplete: Effect.fn("EnvironmentShellState.onComplete")(function* (completedSession) {

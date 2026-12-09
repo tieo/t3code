@@ -1,3 +1,4 @@
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   linkBackBlockLabel,
@@ -718,7 +719,7 @@ export function useForgetPeerLink(environmentId: EnvironmentId, link: PeerLinkSu
         });
       }
     } else if (!isAtomCommandInterrupted(result)) {
-      failureToast(gt`Could not forget the link`, String(squashAtomCommandFailure(result)));
+      failureToast(gt`Could not forget the link`, causeDisplayText(result.cause, resolveMessage));
     }
   };
   return { busy, forget };

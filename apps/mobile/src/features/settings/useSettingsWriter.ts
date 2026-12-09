@@ -1,9 +1,8 @@
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import { useGT } from "gt-react-native";
+import { m as resolveMessage } from "../../i18n/messages";
 import type { EnvironmentId, ServerSettingsPatch } from "@t3tools/contracts";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
@@ -34,8 +33,7 @@ export function useSettingsWriter() {
         const label =
           targets.find((target) => target.environment.environmentId === entry.environmentId)
             ?.environment.label ?? entry.environmentId;
-        const error = squashAtomCommandFailure(result);
-        return gt`${{ environment: label }}: ${{ error: error instanceof Error ? error.message : String(error) }}`;
+        return gt`${{ environment: label }}: ${{ error: causeDisplayText(result.cause, resolveMessage) }}`;
       }),
     );
     const failures = outcomes.filter((outcome) => outcome !== null);
