@@ -7,7 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
-import { makeAsyncRotatingFileSink } from "./logging.ts";
+import { decodeRotatedFile, makeAsyncRotatingFileSink } from "./logging.ts";
 
 const tempDirectories: string[] = [];
 
@@ -49,6 +49,33 @@ effectIt.layer(NodeServices.layer)("rotating file sinks", (it) => {
       );
       expect(contents.every((chunk) => Buffer.byteLength(chunk) <= 32)).toBe(true);
       expect(contents.join("")).toBe(lines.join("") + "100\n");
+    }),
+  );
+
+  it.effect("gzips each backup as it rotates out and keeps every line readable", () =>
+    Effect.gen(function* () {
+      const directory = makeTempDirectory();
+      const filePath = NodePath.join(directory, "trace.ndjson");
+      const lines = Array.from({ length: 40 }, (_, index) => `{"span":${index}}\n`);
+      const sink = yield* makeAsyncRotatingFileSink({
+        filePath,
+        maxBytes: 64,
+        maxFiles: 50,
+        compressBackups: true,
+      });
+      for (const line of lines) yield* sink.write(line);
+
+      const backups = NodeFS.readdirSync(directory)
+        .filter((name) => /^trace\.ndjson\.\d+$/.test(name))
+        .sort((a, b) => Number(b.slice(13)) - Number(a.slice(13)));
+      expect(backups.length).toBeGreaterThan(1);
+      const raw = backups.map((name) => NodeFS.readFileSync(NodePath.join(directory, name)));
+      expect(raw.every((bytes) => bytes[0] === 0x1f && bytes[1] === 0x8b)).toBe(true);
+      const texts = yield* Effect.forEach(
+        [...raw, NodeFS.readFileSync(filePath)],
+        decodeRotatedFile,
+      );
+      expect(texts.join("")).toBe(lines.join(""));
     }),
   );
 });
