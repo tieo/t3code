@@ -94,7 +94,11 @@ import {
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
-import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
+import {
+  draftModelPickMatchesThread,
+  modelSelectionCommandType,
+  modelSelectionsEqual,
+} from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
@@ -1398,13 +1402,16 @@ function queuedRunModelSelection(
     : run.modelSelection;
 }
 
-/** A pick holds while the thread is still on the model it was picked over, or already on the pick. */
+/**
+ * A pick holds while the thread is still on the model it was picked over, or already on the pick.
+ * Fast off and Fast unset name the same model, as the composer compares them.
+ */
 function modelPickHolds(
   pick: ModelSelection,
   basis: ModelSelection,
   current: ModelSelection,
 ): boolean {
-  return modelSelectionsEqual(current, basis) || modelSelectionsEqual(current, pick);
+  return draftModelPickMatchesThread(basis, current) || draftModelPickMatchesThread(pick, current);
 }
 
 /**
@@ -1422,17 +1429,47 @@ function staleModelPick(
   const { modelSelection: pick, modelPickBasis: basis } = command;
   if (pick === undefined || basis === undefined) return undefined;
   return modelPickHolds(pick, basis, effectiveThreadModelSelection(projection.thread)) ||
-    modelSelectionsEqual(basis, queueTailModelSelection(projection))
+    draftModelPickMatchesThread(basis, queueTailModelSelection(projection))
     ? undefined
     : pick;
 }
 
-/** The selection the thread will be on once every queued run has started. */
+/**
+ * A queued run after an edit names `pick`. The same pick keeps the run's basis; a new one holds
+ * over the model the runs ahead leave the thread on while its sender saw the thread there,
+ * otherwise over the basis it was made over, so it lapses unless the thread returns to it.
+ */
+function editedModelPick(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
+  run: OrchestrationV2Run,
+  pick: ModelSelection,
+  basis: ModelSelection | undefined,
+): OrchestrationV2Run {
+  if (run.ignoredModelPick === undefined && modelSelectionsEqual(run.modelSelection, pick)) {
+    return run;
+  }
+  const { modelPickBasis: _basis, ignoredModelPick: _ignored, ...unpinned } = run;
+  if (basis === undefined) return unpinned;
+  const ahead = queueTailModelSelection(projection, run.id);
+  return {
+    ...unpinned,
+    modelPickBasis:
+      modelPickHolds(pick, basis, effectiveThreadModelSelection(projection.thread)) ||
+      draftModelPickMatchesThread(basis, ahead)
+        ? ahead
+        : basis,
+  };
+}
+
+/** The selection the thread will be on once every queued run (ahead of `before`) has started. */
 function queueTailModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
+  before?: RunId,
 ): ModelSelection {
+  const queued = queuedRunsInDeliveryOrder(projection);
+  const ahead = before === undefined ? -1 : queued.findIndex((run) => run.id === before);
   return (
-    queuedRunsInDeliveryOrder(projection).findLast(
+    (ahead < 0 ? queued : queued.slice(0, ahead)).findLast(
       (run) =>
         !followsCurrentConversation(
           projection.messages.find((message) => message.id === run.userMessageId),
@@ -1520,9 +1557,20 @@ function runsFollowingOffLimitedInstance(
     : [];
 }
 
-/** A queued run following its thread to `target`. */
+/**
+ * A queued run following its thread to `target`. A composer pick it carried no longer applies:
+ * the thread left the model it was picked over, so the run records the pick as ignored.
+ */
 function runOnSelection(run: OrchestrationV2Run, target: ModelSelection): OrchestrationV2Run {
-  return { ...run, providerInstanceId: target.instanceId, modelSelection: target };
+  const { modelPickBasis, ...followed } = run;
+  return {
+    ...followed,
+    providerInstanceId: target.instanceId,
+    modelSelection: target,
+    ...(modelPickBasis !== undefined && !draftModelPickMatchesThread(run.modelSelection, target)
+      ? { ignoredModelPick: run.modelSelection }
+      : {}),
+  };
 }
 
 function pullRequestSnapshotEndsWatch(
@@ -14794,7 +14842,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let updatedRun =
       command.modelSelection === undefined
         ? queuedRun
-        : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
+        : {
+            ...editedModelPick(
+              projection,
+              queuedRun,
+              command.modelSelection,
+              command.modelPickBasis,
+            ),
+            modelSelection,
+            providerInstanceId: modelSelection.instanceId,
+          };
     if (
       updatedRun.steerWhenReadyRunId !== undefined &&
       (isSlashCommand({

@@ -310,6 +310,8 @@ export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
 
 export interface EditQueuedRunInput extends ThreadCommandInput {
   readonly modelSelection?: ModelSelection;
+  /** The thread model the editor saw when it picked `modelSelection`; see `queued-run.edit`. */
+  readonly modelPickBasis?: ModelSelection;
   readonly runId: RunId;
   readonly text: string;
   /**
@@ -1343,7 +1345,12 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
     threadId: input.threadId,
     runId: input.runId,
     text: input.text,
-    ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+    ...(input.modelSelection
+      ? {
+          modelSelection: input.modelSelection,
+          ...(input.modelPickBasis ? { modelPickBasis: input.modelPickBasis } : {}),
+        }
+      : {}),
     ...(attachments === undefined ? {} : { attachments }),
     ...(input.edit?.context && attachments
       ? {
