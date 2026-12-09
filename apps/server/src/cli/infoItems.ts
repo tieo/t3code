@@ -1,0 +1,89 @@
+import { InfoMissRatesResult, TellUserResult } from "@t3tools/contracts";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { Command, Flag } from "effect/cli";
+
+import { projectLocationFlags } from "./config.ts";
+import { jsonFlag, printJson, reportThreadErrors, withThreadTools } from "./thread.ts";
+
+const optional = <Key extends string, Value>(key: Key, value: Option.Option<Value>) =>
+  Option.match(value, {
+    onNone: () => ({}),
+    onSome: (present) => ({ [key]: present }) as Record<Key, Value>,
+  });
+
+const tellCommand = Command.make("tell", {
+  ...projectLocationFlags,
+  kind: Flag.String("kind").pipe(Flag.withDescription("result, failure, decide or act.")),
+  text: Flag.String("text").pipe(Flag.withDescription("What the user needs to know.")),
+  about: Flag.String("about").pipe(
+    Flag.withDescription("The open item it answers."),
+    Flag.optional,
+  ),
+  key: Flag.String("key").pipe(
+    Flag.withDescription("A state that changes over time; one slot per key."),
+    Flag.optional,
+  ),
+  ended: Flag.Boolean("ended").pipe(Flag.withDescription("The keyed state is over.")),
+  eta: Flag.String("eta").pipe(Flag.withDescription("ISO time it ends."), Flag.optional),
+  etaKind: Flag.String("eta-kind").pipe(
+    Flag.withDescription("known or estimate (default)."),
+    Flag.optional,
+  ),
+  option: Flag.String("option").pipe(
+    Flag.withDescription("decide: a choice, the recommended one first. Repeat it."),
+    Flag.atLeast(0),
+  ),
+  url: Flag.String("url").pipe(Flag.withDescription("act: where the user acts."), Flag.optional),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Tell the user a result, failure, decision or action."),
+  Command.withHandler((flags) =>
+    withThreadTools(
+      { ...flags, clientLabel: "t3 info-items cli" },
+      Effect.fn("cli.infoItems.tell")(function* (tools) {
+        const result = yield* tools.call(
+          "tell_user",
+          {
+            kind: flags.kind,
+            text: flags.text,
+            ...optional("about", flags.about),
+            ...optional("key", flags.key),
+            ...(flags.ended ? { ended: true } : {}),
+            ...optional("eta", flags.eta),
+            ...optional("etaKind", flags.etaKind),
+            ...(flags.option.length === 0 ? {} : { options: flags.option }),
+            ...optional("url", flags.url),
+          },
+          TellUserResult,
+        );
+        yield* flags.json ? printJson(result) : Console.log(`${result.itemId} ${result.state}`);
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
+const ratesCommand = Command.make("rates", { ...projectLocationFlags, json: jsonFlag }).pipe(
+  Command.withDescription("How often each model ends a result turn without telling the user."),
+  Command.withHandler((flags) =>
+    withThreadTools(
+      { ...flags, clientLabel: "t3 info-items cli" },
+      Effect.fn("cli.infoItems.rates")(function* (tools) {
+        const { models } = yield* tools.call("info_miss_rates", {}, InfoMissRatesResult);
+        if (flags.json) return yield* printJson(models);
+        for (const row of models) {
+          const rate = row.resultTurns === 0 ? 0 : Math.round((100 * row.misses) / row.resultTurns);
+          yield* Console.log(
+            `${row.model}  ${rate} % of ${row.resultTurns}  false ${row.falsePositives}  felt today ${row.feltMissesToday}  ${row.showing ? "showing" : "shadow"}`,
+          );
+        }
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
+export const infoItemsCommand = Command.make("info-items").pipe(
+  Command.withDescription("What agents tell the user, and how often they forget to."),
+  Command.withSubcommands([tellCommand, ratesCommand]),
+);

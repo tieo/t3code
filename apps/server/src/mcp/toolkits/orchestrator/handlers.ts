@@ -11,7 +11,7 @@ import {
   openItemFailureCode,
   progressItem,
 } from "./openItemCalls.ts";
-import { tellUser } from "./infoItemCalls.ts";
+import { infoMissRates, tellUser } from "./infoItemCalls.ts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -229,6 +229,7 @@ const handlers = {
     }),
   ),
   tell_user: McpToolAccess.writes(tellUser, { linkedCallers: "allowed" }),
+  info_miss_rates: McpToolAccess.reads(infoMissRates),
   request_secret: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
