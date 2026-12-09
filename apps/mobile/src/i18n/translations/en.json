@@ -13856,5 +13856,16 @@
   "b9bc4afd10a7f04c": "Zen",
   "4d76c55c33a91e34": [["count"], " more"],
   "70130c3d39a795b0": "Mark as read",
-  "da21e8a6df0a5531": "Opens the Zen overview"
+  "da21e8a6df0a5531": "Opens the Zen overview",
+  "909f5ae40e4985ce": "Could not ask for the sign-in again",
+  "3ea36ed6687f3e45": "Dismiss",
+  "7050385c5a4c10a7": "Retry",
+  "9af6295297277a8c": "Dismiss",
+  "bff552dc5d1c0aaa": "Could not dismiss it",
+  "6fd025020d70ae6d": "Phone step",
+  "05a0aa5c23674dce": "Sign-in lapsed",
+  "fa0b75a41cf02ba4": "Archived",
+  "d54e84c825232c67": "Deleted",
+  "878f426e9cad8be8": "Sign-in lapsed",
+  "0308bab3285da649": "Snoozed"
 }

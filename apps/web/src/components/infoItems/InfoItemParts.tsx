@@ -9,11 +9,13 @@ import {
   CircleCheckBigIcon,
   CircleCheckIcon,
   CircleDashedIcon,
+  EllipsisIcon,
   ScanSearchIcon,
   SignpostIcon,
   SmartphoneIcon,
   ThumbsDownIcon,
   TriangleAlertIcon,
+  XIcon,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -25,6 +27,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { useZenNow } from "../zen/useZenQueue";
@@ -291,8 +294,9 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
       ))}
     </div>
   ) : item.step === "phone" && item.url ? (
-    // The session ends a phone step once the user has acted, so it has no Done.
-    <div className={cn("flex flex-wrap gap-1.5", className)}>
+    // The session ends a phone step once the user has acted, so it has no Done; a step the
+    // session never ends can still be dismissed from its menu.
+    <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
       <Button
         size="sm"
         title={gt`Open the page to finish this on your phone`}
@@ -301,6 +305,26 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
         <SmartphoneIcon />
         <T context="verb, opens the page where the user acts">Open</T>
       </Button>
+      <Menu>
+        <MenuTrigger
+          render={
+            <Button
+              aria-label={gt`More actions`}
+              size="icon-sm"
+              variant="ghost"
+              disabled={picked !== null}
+            />
+          }
+        >
+          {picked === "" ? <Spinner /> : <EllipsisIcon aria-hidden className="size-4" />}
+        </MenuTrigger>
+        <MenuPopup align="start">
+          <MenuItem onClick={() => void done()}>
+            <XIcon aria-hidden className="size-4" />
+            <T context="verb, removes a phone step from the list">Dismiss</T>
+          </MenuItem>
+        </MenuPopup>
+      </Menu>
     </div>
   ) : (
     <div className={cn("flex flex-wrap gap-1.5", className)}>

@@ -1587,7 +1587,7 @@ type ShellThreadRow = {
   readonly blocking_run_background_wake: number;
   readonly blocking_failure_payload_json: string | null;
   readonly pending_request_payload_json: string | null;
-  readonly pending_request_prompt: string | null;
+  readonly pending_request_item_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
   readonly latest_user_message_at: string | null;
@@ -2148,18 +2148,50 @@ function turnItemRequestPrompt(item: OrchestrationV2TurnItem): string | undefine
   return undefined;
 }
 
+function inlineAnswerOf(
+  request: OrchestrationV2ThreadProjection["runtimeRequests"][number],
+  item: OrchestrationV2TurnItem | null,
+): OrchestrationV2PendingRuntimeRequestSummary["inlineAnswer"] {
+  const live = request.responseCapability.type === "live";
+  if (item?.type === "approval_request") {
+    return {
+      kind: "approval",
+      live,
+      ...(item.options === undefined ? {} : { options: item.options }),
+    };
+  }
+  if (item?.type !== "user_input_request" || item.responseMode === "message") return undefined;
+  const question = item.questions.length === 1 ? item.questions[0]! : undefined;
+  if (question === undefined || question.multiSelect === true || question.options.length === 0) {
+    return undefined;
+  }
+  return {
+    kind: "pick",
+    live,
+    questionId: question.id,
+    options: question.options.map((option) => ({
+      label: option.label,
+      description: option.description,
+      ...(option.value === undefined ? {} : { value: option.value }),
+    })),
+  };
+}
+
+/** The request a thread waits on, with the card that names it when there is one. */
 function pendingRuntimeRequestSummary(
   request: OrchestrationV2ThreadProjection["runtimeRequests"][number] | null,
-  prompt?: string | null,
+  item: OrchestrationV2TurnItem | null,
 ): OrchestrationV2PendingRuntimeRequestSummary | null {
   if (request === null) return null;
-  const line = pendingRequestPrompt(prompt);
+  const line = item === null ? undefined : turnItemRequestPrompt(item);
+  const inlineAnswer = inlineAnswerOf(request, item);
   return {
     id: request.id,
     kind: request.kind,
     createdAt: request.createdAt,
     blocking: request.responseCapability.type !== "message",
     ...(line === undefined ? {} : { prompt: line }),
+    ...(inlineAnswer === undefined ? {} : { inlineAnswer }),
   };
 }
 
@@ -2244,7 +2276,7 @@ export function threadShellFromProjection(
         );
   let pendingRuntimeRequest = pendingRuntimeRequestSummary(
     pendingRequest,
-    pendingRequestItem === undefined ? null : turnItemRequestPrompt(pendingRequestItem),
+    pendingRequestItem ?? null,
   );
 
   const userMessages = projection.messages
@@ -10896,14 +10928,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ) AS pending_request_payload_json,
               -- The card of the request pending_request_payload_json names, never another one.
               (
-                SELECT CASE item.type
-                  WHEN 'user_input_request'
-                    THEN json_extract(item.payload_json, '$.questions[0].question')
-                  ELSE COALESCE(
-                    json_extract(item.payload_json, '$.prompt'),
-                    json_extract(item.payload_json, '$.reason')
-                  )
-                END
+                SELECT item.payload_json
                 FROM orchestration_v2_projection_turn_items item
                 WHERE item.thread_id = t.thread_id
                   AND item.type IN ('user_input_request', 'approval_request')
@@ -10917,7 +10942,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     LIMIT 1
                   )
                 LIMIT 1
-              ) AS pending_request_prompt,
+              ) AS pending_request_item_payload_json,
               (
                 SELECT secret.payload_json
                 -- Keep runs outermost and read only live items, so a running run's settled
@@ -11700,7 +11725,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           row.pending_request_payload_json !== null
             ? pendingRuntimeRequestSummary(
                 yield* decodeRuntimeRequestPayload(row.pending_request_payload_json),
-                row.pending_request_prompt,
+                row.pending_request_item_payload_json === null
+                  ? null
+                  : yield* decodeTurnItemPayload(row.pending_request_item_payload_json),
               )
             : null;
         if (

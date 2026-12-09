@@ -23238,6 +23238,7 @@
   "fa8fbe85a49a6291": "Abgeleitet",
   "4642f3ad4bdd462e": "Kein Ergebnis",
   "ca8ee344191f0540": "Öffnen",
+  "9126a9a42269252a": "Verwerfen",
   "6054c81543820e09": "Erledigt",
   "856f2d451f5f1dd6": [
     "Derzeit unbekannt: ",
@@ -23258,6 +23259,8 @@
   "acb93f0d8d6d7516": "Ausstehend",
   "cd6129da09d37d21": "Status",
   "4ef72bb00af44e73": "Der Anbieterprozess ist beendet. Unterbrich den Run oder starte ihn neu, um zu antworten.",
+  "5a6956410556ef90": "Die Session erneut nach dieser Anmeldung fragen",
+  "c2b1437c053b9d83": "Diese Anmeldung aus der Liste entfernen",
   "ad5781cf4a94d9da": "Session öffnen, um dich anzumelden",
   "025c0ebb66369e5b": "Zen-Karte öffnen",
   "e59977032c03910b": ["Zen-Karte öffnen: ", ["title"]],
@@ -23278,6 +23281,7 @@
       "v": "v"
     }
   ],
+  "34279c082e7c3c95": "Anmeldung abgelaufen",
   "7fd1425c8c7d3613": [
     "Ausstehend seit ",
     {
@@ -23285,8 +23289,13 @@
       "v": "v"
     }
   ],
+  "e6d6f6e4427b3919": "Erneut versuchen",
+  "19fcf30526ccdcc8": "Verwerfen",
   "143c9a405da8dfe6": "Öffnen",
+  "fd0d345eb535ebd3": "Archiviert",
+  "a62292fbe99b745f": "Gelöscht",
   "452126fb87d7384d": "Seite öffnen, um das am Handy abzuschließen",
+  "3d7bbc303ccd2dd1": "Weitere Aktionen",
   "60b223a4ed49fb07": "Der Schlüssel dieses Rechners hat sich geändert. Aktualisiere und vergleiche den Code erneut.",
   "93cd1976850fed52": ["Relay hat die Rechneranfrage abgelehnt (", ["reason"], ")."],
   "2bd26446508bc312": "Diese Rechneranfrage existiert nicht mehr.",

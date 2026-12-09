@@ -23161,6 +23161,7 @@
   "fa8fbe85a49a6291": "Inferido",
   "4642f3ad4bdd462e": "No es un resultado",
   "ca8ee344191f0540": "Abrir",
+  "9126a9a42269252a": "Descartar",
   "6054c81543820e09": "Hecho",
   "856f2d451f5f1dd6": [
     "Desconocido ahora: ",
@@ -23181,6 +23182,8 @@
   "acb93f0d8d6d7516": "Pendiente",
   "cd6129da09d37d21": "Estado",
   "4ef72bb00af44e73": "El proceso del proveedor ya no existe. Interrumpe o reinicia la ejecución para responder.",
+  "5a6956410556ef90": "Pedir de nuevo este inicio de sesión a la sesión",
+  "c2b1437c053b9d83": "Quitar este inicio de sesión de la lista",
   "ad5781cf4a94d9da": "Abre la sesión para iniciar sesión",
   "025c0ebb66369e5b": "Abrir su tarjeta de Zen",
   "e59977032c03910b": ["Abrir la tarjeta de Zen de ", ["title"]],
@@ -23201,6 +23204,7 @@
       "v": "v"
     }
   ],
+  "34279c082e7c3c95": "Inicio de sesión caducado",
   "7fd1425c8c7d3613": [
     "Pendiente desde hace ",
     {
@@ -23208,8 +23212,13 @@
       "v": "v"
     }
   ],
+  "e6d6f6e4427b3919": "Reintentar",
+  "19fcf30526ccdcc8": "Descartar",
   "143c9a405da8dfe6": "Abrir",
+  "fd0d345eb535ebd3": "Archivada",
+  "a62292fbe99b745f": "Eliminada",
   "452126fb87d7384d": "Abre la página para terminarlo en tu móvil",
+  "3d7bbc303ccd2dd1": "Más acciones",
   "60b223a4ed49fb07": "La clave de este equipo cambió. Actualiza y vuelve a comparar el código.",
   "93cd1976850fed52": ["El relay rechazó la solicitud del equipo (", ["reason"], ")."],
   "2bd26446508bc312": "Esta solicitud de equipo ya no existe.",

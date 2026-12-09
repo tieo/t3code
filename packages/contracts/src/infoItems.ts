@@ -16,11 +16,11 @@ export type InfoItemId = typeof InfoItemId.Type;
 export const TellUserKind = Schema.Literals(["result", "failure", "decide", "act", "status"]);
 export type TellUserKind = typeof TellUserKind.Type;
 
-/** `secret`: a sign-in card that lapsed unanswered, kept until it is answered or dismissed. */
+/** `secret`: a sign-in card that lapsed unanswered, kept until it is answered, retried, dismissed or its session ends. */
 export const InfoItemKind = Schema.Literals([...TellUserKind.literals, "secret"]);
 export type InfoItemKind = typeof InfoItemKind.Type;
 
-/** `phone`: the user does the act on their phone; the calling session ends it, not the user. */
+/** `phone`: the user does the act on their phone; the calling session ends it, the user may only dismiss it. */
 export const InfoItemStep = Schema.Literals(["phone"]);
 export type InfoItemStep = typeof InfoItemStep.Type;
 
@@ -83,7 +83,7 @@ export const TellUserInput = Schema.Struct({
   step: Schema.optional(
     InfoItemStep.annotate({
       description:
-        "act: phone when the user does it on their phone (a form_ask_page link). No Done: you end it, by `key` with ended:true or your next act or status.",
+        "act: phone when the user does it on their phone (a form_ask_page link). No Done: `key` with ended:true, your next tell_user other than decide, or its eta ends it.",
     }),
   ),
 });

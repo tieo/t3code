@@ -2127,6 +2127,23 @@ export const layerWsRpc = (
         }
         return { updated: 1 };
       });
+      // The session is asked once: the message's command id is the item's, so a second tap or
+      // device replays the same command instead of sending another.
+      const retryInfoSecret = Effect.fn("InfoItems.retrySecret")(function* (itemId: InfoItemId) {
+        const { threadId, label } = yield* infoItems.secretToRetry(itemId);
+        yield* orchestrationEngine.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:info-secret-retry:${itemId}`),
+          threadId,
+          messageId: MessageId.make(`message:info-secret-retry:${itemId}`),
+          text: `Your sign-in request "${label}" lapsed before I answered it. Ask for it again with request_secret.`,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "server",
+        });
+        return { updated: yield* infoItems.markDone([itemId]) };
+      });
       const resolvePullRequestSyncKey = (reference: PullRequestRef) =>
         reference.host !== undefined && reference.repository.includes("/")
           ? Effect.succeed(pullRequestSyncKey(reference))
@@ -3247,6 +3264,8 @@ export const layerWsRpc = (
           infoItems
             .notAResult(input.itemId)
             .pipe(Effect.as({ updated: 1 }), Effect.mapError(toInfoItemsError)),
+        [WS_METHODS.infoItemsRetrySecret]: (input) =>
+          retryInfoSecret(input.itemId).pipe(Effect.mapError(toInfoItemsError)),
         [WS_METHODS.infoItemsDismissKey]: (input) =>
           infoItems
             .endKey(input.key)

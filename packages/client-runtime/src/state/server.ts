@@ -2618,6 +2618,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:info-items:not-a-result",
       tag: WS_METHODS.infoItemsNotAResult,
     }),
+    retryInfoSecret: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:info-items:retry-secret",
+      tag: WS_METHODS.infoItemsRetrySecret,
+    }),
     dismissInfoKey: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:info-items:dismiss-key",
       tag: WS_METHODS.infoItemsDismissKey,
