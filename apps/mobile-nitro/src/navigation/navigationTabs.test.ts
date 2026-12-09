@@ -12,7 +12,7 @@ import {
 } from "./navigationTabs.ts";
 
 describe("navigationTabs", () => {
-  it("defaults to Chats, PRs, Usage in the bar and Issues in Settings overflow", () => {
+  it("defaults to Chats, PRs, Usage in the bar and Issues, Requests in Settings overflow", () => {
     expect(resolveNavigationTabOrder(undefined)).toEqual(NAVIGATION_TAB_ORDER);
     expect(visibleNavigationTabs(undefined, undefined, DEFAULT_NAVIGATION_TAB_CAPACITY)).toEqual([
       "threads",
@@ -21,6 +21,7 @@ describe("navigationTabs", () => {
     ]);
     expect(overflowNavigationTabs(undefined, undefined, DEFAULT_NAVIGATION_TAB_CAPACITY)).toEqual([
       "issues",
+      "requests",
     ]);
   });
 
@@ -30,6 +31,7 @@ describe("navigationTabs", () => {
       "threads",
       "pullRequests",
       "usage",
+      "requests",
     ]);
   });
 
@@ -40,13 +42,14 @@ describe("navigationTabs", () => {
       "threads",
       "pullRequests",
       "issues",
+      "requests",
     ]);
     expect(visibleNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual([
       "threads",
       "pullRequests",
       "issues",
     ]);
-    expect(overflowNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual([]);
+    expect(overflowNavigationTabs(NAVIGATION_TAB_ORDER, hidden)).toEqual(["requests"]);
     expect(toggleNavigationTabVisibility(hidden, "usage")).toEqual([]);
   });
 });

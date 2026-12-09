@@ -4,6 +4,7 @@ import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 import glyph_tabler_git_branch from "./tabler-git-branch.svg";
 import glyph_tabler_git_merge from "./tabler-git-merge.svg";
 import glyph_tabler_git_pull_request from "./tabler-git-pull-request.svg";
+import glyph_tabler_checks from "./tabler-checks.svg";
 import glyph_tabler_file_diff from "./tabler-file-diff.svg";
 import glyph_tabler_git_commit from "./tabler-git-commit.svg";
 import glyph_tabler_circle_dot from "./tabler-circle-dot.svg";
@@ -82,6 +83,7 @@ export const glyphIcons: Record<string, ImageLoader> = {
   "arrow.triangle.branch": glyph_tabler_git_branch,
   "arrow.triangle.merge": glyph_tabler_git_merge,
   "arrow.triangle.pull": glyph_tabler_git_pull_request,
+  "checkmark.double": glyph_tabler_checks,
   "file.diff": glyph_tabler_file_diff,
   "git.commit": glyph_tabler_git_commit,
   "git.issue": glyph_tabler_circle_dot,
