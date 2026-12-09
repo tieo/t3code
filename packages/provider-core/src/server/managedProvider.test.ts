@@ -599,13 +599,19 @@ describe("makeManagedServerProvider", () => {
           windows: [{ id: "session", kind: "session" as const, label: "Session", usedPercent }],
         });
         const publish = yield* Queue.take(enrichments);
-        yield* publish({ ...refreshedSnapshot, usageLimits: usage("2026-01-01T00:10:00.000Z", 40) });
+        yield* publish({
+          ...refreshedSnapshot,
+          usageLimits: usage("2026-01-01T00:10:00.000Z", 40),
+        });
         assert.deepStrictEqual(
           (yield* provider.getSnapshot).usageLimits,
           usage("2026-01-01T00:10:00.000Z", 40),
         );
         // An enrichment that started before a newer reading cannot revert it.
-        yield* publish({ ...refreshedSnapshot, usageLimits: usage("2026-01-01T00:05:00.000Z", 90) });
+        yield* publish({
+          ...refreshedSnapshot,
+          usageLimits: usage("2026-01-01T00:05:00.000Z", 90),
+        });
         assert.deepStrictEqual(
           (yield* provider.getSnapshot).usageLimits,
           usage("2026-01-01T00:10:00.000Z", 40),

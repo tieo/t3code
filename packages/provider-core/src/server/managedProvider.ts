@@ -187,7 +187,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const enriched = nextSnapshot.usageLimits;
       const usageLimits =
         enriched !== undefined &&
-        (published === undefined || Date.parse(enriched.checkedAt) > Date.parse(published.checkedAt))
+        (published === undefined ||
+          Date.parse(enriched.checkedAt) > Date.parse(published.checkedAt))
           ? enriched
           : published;
       const merged = withUsageLimits(
