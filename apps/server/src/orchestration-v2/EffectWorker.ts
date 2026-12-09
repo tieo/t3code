@@ -814,6 +814,17 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+          case "queue.failure-retry":
+            return threads.retryFailureHold(effect.threadId, effect.request.failedRunId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
           case "delegated-tasks.stop":
             return threads
               .stopDelegatedTasks({
