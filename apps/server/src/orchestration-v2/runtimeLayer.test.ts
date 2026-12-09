@@ -14271,6 +14271,31 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
     }),
   );
 
+  // Review, 9 Dec: the pending pick's clear replaced the whole thread after the arm and wiped
+  // it. A pick stays pending at a held send while the last started run awaits its checkpoint.
+  it.effect("a held send's pick clear and recovery arm commit one merged thread", () =>
+    Effect.gen(function* () {
+      const { orchestrator, threadId } = yield* limitedWithQueue("merged-thread");
+      const { thread, runs } = yield* orchestrator.getThreadProjection(threadId);
+      const now = yield* DateTime.now;
+      const updates = Orchestrator.queuedThreadUpdates({
+        thread: { ...thread, pendingModelSelection: switchedSelection },
+        clearsPendingPick: true,
+        heldBehindLimit: { run: runs[0]!, resetAt: DateTime.formatIso(now) },
+        commandId: CommandId.make(`${threadId}:agent`),
+        now,
+      });
+      assert.deepEqual(
+        updates.map((update) => update.type),
+        ["thread.model-selection-updated", "thread.metadata-updated"],
+      );
+      const committed = updates.at(-1)!.thread;
+      assert.isNull(committed.pendingModelSelection ?? null);
+      assert.equal(committed.limitRecovery?.autoResume, true);
+      assert.equal(committed.limitRecovery?.runId, runs[0]!.id);
+    }),
+  );
+
   it.effect("an agent's message for another model on the limited seat starts", () =>
     Effect.gen(function* () {
       const { threadId } = yield* limitedWithQueue("agent-other-model");

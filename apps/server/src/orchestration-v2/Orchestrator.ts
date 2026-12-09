@@ -1184,6 +1184,56 @@ function withoutQueueHoldMetadata(
   return queueHeld === false ? { ...rest, queueHeld: false } : rest;
 }
 
+/**
+ * The thread events a queued message commits. Each replaces the whole thread, so each builds on
+ * the one before it: the recovery a held message arms survives the pending pick's clear.
+ */
+export function queuedThreadUpdates(input: {
+  readonly thread: OrchestrationV2AppThread;
+  readonly clearsPendingPick: boolean;
+  readonly heldBehindLimit:
+    | {
+        readonly run: Pick<OrchestrationV2Run, "id">;
+        readonly resetAt: NonNullable<OrchestrationV2AppThread["limitRecovery"]>["resetAt"];
+      }
+    | undefined;
+  readonly commandId: CommandId;
+  readonly now: DateTime.Utc;
+}): ReadonlyArray<{
+  readonly type: "thread.model-selection-updated" | "thread.metadata-updated";
+  readonly thread: OrchestrationV2AppThread;
+}> {
+  const updates: Array<{
+    type: "thread.model-selection-updated" | "thread.metadata-updated";
+    thread: OrchestrationV2AppThread;
+  }> = [];
+  let thread = input.thread;
+  if (input.clearsPendingPick && thread.pendingModelSelection != null) {
+    thread = { ...withoutPendingModelSelection(thread), updatedAt: input.now };
+    updates.push({ type: "thread.model-selection-updated", thread });
+  }
+  const held = input.heldBehindLimit;
+  // Before this hold the message failed where the user saw it; waiting instead must end at the
+  // reset whatever the auto-resume setting, unless a recovery choice already stands.
+  if (
+    held !== undefined &&
+    (thread.limitRecovery?.runId !== held.run.id || thread.limitRecovery.resetAt !== held.resetAt)
+  ) {
+    thread = {
+      ...thread,
+      limitRecovery: {
+        runId: held.run.id,
+        resetAt: held.resetAt,
+        autoResume: true,
+        requestId: input.commandId,
+      },
+      updatedAt: input.now,
+    };
+    updates.push({ type: "thread.metadata-updated", thread });
+  }
+  return updates;
+}
+
 function withoutPendingModelSelection(thread: OrchestrationV2AppThread): OrchestrationV2AppThread {
   if (thread.pendingModelSelection === undefined) return thread;
   const { pendingModelSelection: _cleared, ...rest } = thread;
@@ -9438,40 +9488,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       yield* completeSourcePlan(now);
-      // Each thread event replaces the whole thread, so later ones build on earlier ones.
-      let queuedThread = projection.thread;
-      if (command.modelSelection !== undefined && projection.thread.pendingModelSelection != null) {
-        queuedThread = { ...withoutPendingModelSelection(projection.thread), updatedAt: now };
-        yield* emitEvent({
-          type: "thread.model-selection-updated",
-          threadId: command.threadId,
-          providerInstanceId: projection.thread.providerInstanceId,
-          occurredAt: now,
-          payload: queuedThread,
-        });
-      }
-      // Before this hold the message failed where the user saw it; waiting instead must end
-      // at the reset whatever the auto-resume setting, unless a recovery choice already stands.
-      if (
-        limitedRunToQueueBehind !== undefined &&
-        (projection.thread.limitRecovery?.runId !== limitedRunToQueueBehind.run.id ||
-          projection.thread.limitRecovery.resetAt !== limitedRunToQueueBehind.resetAt)
-      ) {
-        yield* emitEvent({
-          type: "thread.metadata-updated",
-          threadId: command.threadId,
-          occurredAt: now,
-          payload: {
-            ...queuedThread,
-            limitRecovery: {
-              runId: limitedRunToQueueBehind.run.id,
-              resetAt: limitedRunToQueueBehind.resetAt,
-              autoResume: true,
-              requestId: command.commandId,
-            },
-            updatedAt: now,
-          },
-        });
+      for (const update of queuedThreadUpdates({
+        thread: projection.thread,
+        clearsPendingPick: command.modelSelection !== undefined,
+        heldBehindLimit: limitedRunToQueueBehind,
+        commandId: command.commandId,
+        now,
+      })) {
+        yield* emitEvent(
+          update.type === "thread.model-selection-updated"
+            ? {
+                type: update.type,
+                threadId: command.threadId,
+                providerInstanceId: projection.thread.providerInstanceId,
+                occurredAt: now,
+                payload: update.thread,
+              }
+            : {
+                type: update.type,
+                threadId: command.threadId,
+                occurredAt: now,
+                payload: update.thread,
+              },
+        );
       }
       yield* emitEvent({
         type: "run-attempt.created",
