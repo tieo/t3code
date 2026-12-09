@@ -42,6 +42,19 @@ describe("findMessageInHistoryTail", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("finds a message on a line spanning several chunks", () =>
+    Effect.gen(function* () {
+      // Attachments inline base64, so one line can outgrow many chunks.
+      const path = yield* historyFile([
+        line("2026-12-09T09:00:00.000Z", "old"),
+        line("2026-12-09T10:00:01.000Z", "steer", "x".repeat(3_500 * 1024)),
+        line("2026-12-09T10:00:02.000Z", "reply"),
+      ]);
+      assert.equal(yield* find(path, "steer"), "delivered");
+      assert.equal(yield* find(path, "lost"), "notDelivered");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("stops at a line older than the send and answers notDelivered", () =>
     Effect.gen(function* () {
       const path = yield* historyFile([

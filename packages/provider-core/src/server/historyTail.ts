@@ -37,9 +37,31 @@ export const findMessageInHistoryTail = Effect.fn("findMessageInHistoryTail")(fu
     Effect.gen(function* () {
       const handle = yield* fileSystem.open(input.path, { flag: "r" });
       let position = Number((yield* handle.stat).size);
-      let carry = new Uint8Array(0);
+      // The end of a line whose start lies in an earlier chunk, newest piece last. Joined once
+      // the start is found, so a long line is never copied once per chunk.
+      let partial: Array<Uint8Array> = [];
       let read = 0;
       const decoder = new TextDecoder();
+      const lineOf = (head: Uint8Array) => {
+        if (partial.length === 0) return decoder.decode(head);
+        const pieces = [head, ...partial.toReversed()];
+        const bytes = new Uint8Array(pieces.reduce((total, piece) => total + piece.length, 0));
+        let offset = 0;
+        for (const piece of pieces) {
+          bytes.set(piece, offset);
+          offset += piece.length;
+        }
+        partial = [];
+        return decoder.decode(bytes);
+      };
+      // Undefined until a line decides the answer.
+      const judge = (line: string): ProviderAdapterV2MessageDelivery | undefined => {
+        if (line.length === 0) return undefined;
+        if (input.matches(line)) return "delivered";
+        return historyLineBefore(line, input.sentAtMs) && (input.stampedWhenWritten?.(line) ?? true)
+          ? "notDelivered"
+          : undefined;
+      };
       while (position > 0) {
         if (read >= maxBytes) return "unknown" satisfies ProviderAdapterV2MessageDelivery;
         const start = Math.max(0, position - CHUNK_BYTES);
@@ -54,30 +76,18 @@ export const findMessageInHistoryTail = Effect.fn("findMessageInHistoryTail")(fu
         }
         read += chunk.length;
         position = start;
-        const bytes = new Uint8Array(chunk.length + carry.length);
-        bytes.set(chunk, 0);
-        bytes.set(carry, chunk.length);
-        let end = bytes.length;
-        // The first piece may continue in the chunk before; it waits for that chunk.
-        for (let index = bytes.length - 1; index >= 0; index -= 1) {
-          if (bytes[index] !== 0x0a) continue;
-          const line = decoder.decode(bytes.subarray(index + 1, end));
+        let end = chunk.length;
+        for (let index = chunk.length - 1; index >= 0; index -= 1) {
+          if (chunk[index] !== 0x0a) continue;
+          const answer = judge(lineOf(chunk.subarray(index + 1, end)));
+          if (answer !== undefined) return answer;
           end = index;
-          if (line.length === 0) continue;
-          if (input.matches(line)) return "delivered" satisfies ProviderAdapterV2MessageDelivery;
-          if (
-            historyLineBefore(line, input.sentAtMs) &&
-            (input.stampedWhenWritten?.(line) ?? true)
-          ) {
-            return "notDelivered" satisfies ProviderAdapterV2MessageDelivery;
-          }
         }
-        carry = bytes.slice(0, end);
+        // The first piece may continue in the chunk before; it waits for that chunk.
+        if (end > 0) partial.push(chunk.subarray(0, end));
       }
-      const first = decoder.decode(carry);
-      if (first.length > 0 && input.matches(first)) {
-        return "delivered" satisfies ProviderAdapterV2MessageDelivery;
-      }
+      const answer = judge(lineOf(new Uint8Array(0)));
+      if (answer === "delivered") return answer;
       return "notDelivered" satisfies ProviderAdapterV2MessageDelivery;
     }),
   );
