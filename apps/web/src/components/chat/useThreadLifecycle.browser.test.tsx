@@ -108,6 +108,7 @@ function RestoreBranchHarness(props: {
   readonly onShortcuts?: (shortcuts: Shortcuts) => void;
   readonly resetLocalDispatch?: () => void;
   readonly setThreadError?: (threadId: ThreadId | null, error: string | null) => void;
+  readonly selectedModelSelection?: unknown;
 }) {
   const lifecycle = useThreadLifecycle({
     ...props.thread,
@@ -133,7 +134,10 @@ function RestoreBranchHarness(props: {
     composerRef: {
       current: {
         focusAtEnd: props.focusComposer,
-        getSendContext: () => ({ providerAvailable: true, selectedModelSelection: null }),
+        getSendContext: () => ({
+          providerAvailable: true,
+          selectedModelSelection: props.selectedModelSelection ?? null,
+        }),
       },
     } as never,
     composerDraftTarget: { kind: "thread", ref: props.thread.activeThreadRef } as never,
@@ -323,3 +327,26 @@ it.each([{ switchThread: false, resets: 1 }])(
     expect(resetLocalDispatch).toHaveBeenCalledTimes(resets);
   },
 );
+
+it("sends a standalone command without the composer's model, so it runs on the thread's", async () => {
+  setup();
+  const starts: Array<unknown> = [];
+  state.switchRef = async (input) => {
+    starts.push(input);
+    return { _tag: "Success", value: undefined };
+  };
+  const thread = threadInput("thread:goal", "main");
+  await using _screen = await render(
+    <RestoreBranchHarness
+      thread={thread}
+      currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+      refreshGitStatus={() => undefined}
+      focusComposer={() => undefined}
+      selectedModelSelection={{ instanceId: "claudeAgent", model: "claude-opus-5-5" }}
+    />,
+  );
+  await page.getByRole("button", { name: "Clear goal" }).click();
+  await vi.waitFor(() => expect(starts).toHaveLength(1));
+  expect(starts[0]).toMatchObject({ input: { message: { text: "/goal clear" } } });
+  expect((starts[0] as { input: object }).input).not.toHaveProperty("modelSelection");
+});
