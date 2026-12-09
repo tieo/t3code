@@ -30,7 +30,9 @@ model.
   server can hold the database's write lock longer than a command should wait. So `t3` keeps one
   session per kind (scope set, or MCP label) in the secret store, owner-only like the signing key
   beside it, and checks it with a read. It is listed in Sharing & access; once revoked, or with
-  less than half its day left, the next command issues another.
+  less than half its day left, the next command issues another and revokes the one it replaced.
+  Per-request names (an agent's thread answering a workflow question) travel in
+  `T3-Client-Label`, not in a session each.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
   over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
