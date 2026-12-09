@@ -27,6 +27,7 @@ export function preferences(settings: ServerSettings) {
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
     modelChain,
+    continueLimitedThreadsDownModelChain,
     backgroundActivity,
     sourceControlWritingStyle,
   } = settings;
@@ -36,6 +37,7 @@ export function preferences(settings: ServerSettings) {
     newWorktreesStartFromOrigin,
     enableProviderUpdateChecks,
     modelChain,
+    continueLimitedThreadsDownModelChain,
     backgroundActivity: { profile: backgroundActivity.profile },
     sourceControlWritingStyle: {
       ...sourceControlWritingStyle,
