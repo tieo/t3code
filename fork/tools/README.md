@@ -1,0 +1,66 @@
+# Fork tools
+
+Commands the Nix modules in `../nix` run beside a T3 Code server, and `t3-send`, which other
+programs use to reach sessions. Each is one file with its tests beside it (`node --test *.test.cjs`,
+also the flake's `checks.x86_64-linux.tools`). The flake packages them as `t3-tools` and `t3-send`.
+
+## Settings sync
+
+Each reads the server's `userdata/settings.json`, changes only its own keys, and writes the file
+atomically with mode 0600. A missing file is created by the sync tools and left absent by
+`t3-settings` (a server that never ran starts from its own defaults). A file that is no JSON object is
+reported and left for the server.
+
+| Command                | Keys                                       | Usage                                                                                                                    |
+| ---------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `t3-settings`          | the given top-level keys, `linkedViews`    | `t3-settings <settings.json> [--set <values.json>] [--linked-views <views.json>]`                                        |
+| `t3-provider-binaries` | `providerInstances.<id>.config.binaryPath` | `t3-provider-binaries <settings.json> <instance>=<absolute binary> ...`                                                  |
+| `t3-instruction-files` | `agentInstructionFiles`                    | `t3-instruction-files <settings.json> <path> [path ...]`                                                                 |
+| `t3-mcp-servers`       | `mcpServers`                               | `t3-mcp-servers <settings.json> --servers <servers.json> [--auth-file <path>] [--auth-base <url-prefix>] [--home <dir>]` |
+
+- `--linked-views` replaces views of the same id; views added in the app stay.
+- `t3-provider-binaries` points T3's default instances (instance id = driver id, e.g. `claudeAgent`,
+  `codex`) at the declared programs, for hosts whose PATH finds another program first.
+- Instruction files and MCP servers reach every provider T3 runs from this one place.
+  `t3-mcp-servers` replaces the declared servers and keeps the ones added in the app; `%h` in a
+  server spec is the home directory, and HTTP servers under `--auth-base` get the content of
+  `--auth-file` as Basic authorization.
+
+## Service helpers
+
+- `t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> [--user]] [--env KEY=VALUE ...]`:
+  restarts the unit when the program it runs, or one of the given environment values, differs from
+  the declared one and no run is active, or once the new build has waited `T3_RESTART_MAX_WAIT_S`
+  (25 minutes). T3 resumes interrupted turns on start.
+- `t3-install-preview-browser <browser> <state dir> <version>`: copies the preview browser from the
+  store into the server's state, where T3 would otherwise download it.
+
+## t3-send
+
+Delivers automatic messages to sessions and lists them.
+
+- T3 runs on one host, `T3_HOST` (`local`: this host's own server); elsewhere its `t3` command runs
+  over ssh. `T3CODE_HOME` is the server's state directory on that host. Both defaults are set when the
+  package is built (`t3-send.override { defaultHost; defaultHome; }`).
+- A session is a thread, known by its title and its project's folder: a project sits at a worktree of
+  a repository's folder named `<folder>-t3-pilot`, or at the folder itself. Inside a session
+  `T3CODE_THREAD_ID` names its thread.
+- `t3 thread send` starts a turn on an idle thread and gives a busy one the message as its next turn.
+- `AGENT_TRANSPORT` is `t3` (default) or `paseo`; anything else is an error, so a host never falls
+  back from one to the other.
+
+```
+t3-send find <thread id or title>      # the roster entry as JSON; exit 3 where none
+t3-send send <thread id or title> [--file F] [--start-in DIR] [--if-idle]
+                                       # delivers F (else stdin), prints the thread id;
+                                       # --start-in starts a thread of that title in DIR's project,
+                                       # else exit 3; --if-idle: exit 4 on a working thread
+t3-roster                              # every thread as JSON (installed on the T3 host)
+```
+
+A roster entry has `id`, `name`, `parentThreadId`, `cwd` (worktree, else project folder), `status`
+(`running` while a run is queued or under way, else `idle`), `updatedAt`, `sessionId` (latest Claude
+session, or null), `host`, `origin` (owner/name of a top-level thread's repository) and, while
+running, `activeRun`. Archived and deleted threads are left out.
+
+Scripts load it as a module from `${t3-send}/lib/t3/t3-send.cjs`.
