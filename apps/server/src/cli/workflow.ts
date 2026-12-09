@@ -287,7 +287,12 @@ const signalCommand = Command.make("signal", {
             );
       yield* withThreadTools(
         // Named on the answer to a question it sends.
-        { ...flags, json: false, clientLabel: threadTitle || "t3 workflow signal" },
+        {
+          ...flags,
+          json: false,
+          clientLabel: "t3 workflow signal",
+          ...(threadTitle === undefined ? {} : { answerName: threadTitle }),
+        },
         Effect.fn("cli.workflow.signal")(function* (tools) {
           const { delivery, alreadyDelivered } = yield* tools.call(
             "t3_workflow",
