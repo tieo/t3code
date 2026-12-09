@@ -30,6 +30,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as BootService from "../cloud/bootService.ts";
 import * as CliState from "../cloud/CliState.ts";
 import * as CliTokenManager from "../cloud/CliTokenManager.ts";
@@ -318,9 +319,9 @@ const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
 
   const result = yield* Effect.exit(
     RunningServer.serverClient(runtimeState.value.origin, [AuthRelayWriteScope]).pipe(
-      Effect.flatMap((client) => client.connect.unlink({ headers: {} })),
-      Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
-      Effect.scoped,
+      Effect.flatMap((client) =>
+        client.connect.unlink({ headers: {} }).pipe(Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT)),
+      ),
     ),
   );
   return Exit.isSuccess(result)
@@ -339,9 +340,11 @@ const checkLiveReachability = Effect.fn("cloud.cli.check_live_reachability")(fun
   const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
   if (Option.isNone(runtimeState)) return null;
   return yield* RunningServer.serverClient(runtimeState.value.origin, [AuthRelayReadScope]).pipe(
-    Effect.flatMap((client) => client.connect.checkReachability({ headers: {} })),
-    Effect.timeout(CLOUD_CLI_REACHABILITY_TIMEOUT),
-    Effect.scoped,
+    Effect.flatMap((client) =>
+      client.connect
+        .checkReachability({ headers: {} })
+        .pipe(Effect.timeout(CLOUD_CLI_REACHABILITY_TIMEOUT)),
+    ),
     Effect.orElseSucceed(() => null),
   );
 });
@@ -534,6 +537,7 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     | CliTokenManager.CloudCliTokenManager
     | RelayClient.RelayClient
     | EnvironmentAuth.EnvironmentAuth
+    | SessionStore.SessionStore
     | BootService.BootService
     | SecureRandom.SecureRandom
     | FileSystem.FileSystem
