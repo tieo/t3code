@@ -123,24 +123,44 @@ describe("threadSyncView", () => {
     expect(view({ connection: connected, attempt, now: 1, status: "live" })).toBeNull();
     expect(view({ connection: connected, attempt, now: 1, status: "deleted" })).toBeNull();
     for (const phase of ["offline", "blocked", "available"] as const) {
-      expect(view({ connection: { phase, stage: null, retryAt: null }, attempt, now: 1 })).toBeNull();
+      expect(
+        view({ connection: { phase, stage: null, retryAt: null }, attempt, now: 1 }),
+      ).toBeNull();
     }
   });
 });
 
 describe("recordThreadSyncMark", () => {
   it("starts a new attempt on a route check, a retry, or a request after items arrived", () => {
-    expect(record([["route", 0], ["socket", 1], ["route", 2]])).toEqual([{ step: "route", at: 2 }]);
-    expect(record([["route", 0], ["retry", 5]])).toEqual([{ step: "retry", at: 5 }]);
-    expect(record([["request", 0], ["apply", 1], ["request", 9]])).toEqual([
-      { step: "request", at: 9 },
-    ]);
+    expect(
+      record([
+        ["route", 0],
+        ["socket", 1],
+        ["route", 2],
+      ]),
+    ).toEqual([{ step: "route", at: 2 }]);
+    expect(
+      record([
+        ["route", 0],
+        ["retry", 5],
+      ]),
+    ).toEqual([{ step: "retry", at: 5 }]);
+    expect(
+      record([
+        ["request", 0],
+        ["apply", 1],
+        ["request", 9],
+      ]),
+    ).toEqual([{ step: "request", at: 9 }]);
   });
 
   it("keeps the attempt it was given when the step repeats or items come without a request", () => {
     const attempt = record([["request", 0]]);
     expect(recordThreadSyncMark(attempt, "request", 5)).toBe(attempt);
-    const live = record([["request", 0], ["apply", 1]]);
+    const live = record([
+      ["request", 0],
+      ["apply", 1],
+    ]);
     expect(recordThreadSyncMark(live, "apply", 50)).toBe(live);
   });
 });

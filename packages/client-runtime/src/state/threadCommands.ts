@@ -556,7 +556,8 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency: {
         mode: "serial",
-        key: ({ environmentId, input }) => `sync:${JSON.stringify([environmentId, input.threadId])}`,
+        key: ({ environmentId, input }) =>
+          `sync:${JSON.stringify([environmentId, input.threadId])}`,
       },
     }),
     loadEarlierHistory: createEnvironmentCommand(runtime, {

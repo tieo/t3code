@@ -11,7 +11,14 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
-import { CheckIcon, MessagesSquareIcon, PlugIcon, RefreshCwIcon, ServerIcon, WifiIcon } from "lucide-react";
+import {
+  CheckIcon,
+  MessagesSquareIcon,
+  PlugIcon,
+  RefreshCwIcon,
+  ServerIcon,
+  WifiIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 import { environmentCatalog } from "~/connection/catalog";
@@ -173,7 +180,12 @@ export function ThreadSyncSteps({
         <Button
           size="xs"
           variant="outline"
-          onClick={() => void retrySync({ environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId } })}
+          onClick={() =>
+            void retrySync({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId },
+            })
+          }
         >
           <RefreshCwIcon />
           {labels.retry}
@@ -188,7 +200,14 @@ function RetryRing({ fraction }: { readonly fraction: number }) {
   const length = 2 * Math.PI * radius;
   return (
     <svg aria-hidden viewBox="0 0 14 14" className="size-3.5 shrink-0">
-      <circle cx="7" cy="7" r={radius} fill="none" strokeWidth="2.5" className="stroke-foreground/14" />
+      <circle
+        cx="7"
+        cy="7"
+        r={radius}
+        fill="none"
+        strokeWidth="2.5"
+        className="stroke-foreground/14"
+      />
       <circle
         cx="7"
         cy="7"

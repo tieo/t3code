@@ -115,7 +115,10 @@ import {
   useThreadSyncPresentation,
   useThreadSyncText,
 } from "./ThreadSyncSteps";
-import { threadErrorText, type EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
+import {
+  threadErrorText,
+  type EnvironmentThreadState,
+} from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";

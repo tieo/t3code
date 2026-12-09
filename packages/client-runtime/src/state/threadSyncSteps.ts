@@ -19,7 +19,11 @@ export type ThreadSyncAttempt = ReadonlyArray<ThreadSyncMark>;
 export type ThreadSyncStepState = "pending" | "active" | "done" | "slow" | "failed";
 
 /** Connect, host, messages. */
-export type ThreadSyncSteps = readonly [ThreadSyncStepState, ThreadSyncStepState, ThreadSyncStepState];
+export type ThreadSyncSteps = readonly [
+  ThreadSyncStepState,
+  ThreadSyncStepState,
+  ThreadSyncStepState,
+];
 
 export type ThreadSyncView =
   | {
@@ -111,7 +115,11 @@ export function threadSyncView(input: {
     case "connecting":
       return connection.stage === "synchronizing"
         ? waiting(since(["config"]))
-        : { kind: "connecting", steps: ["active", "pending", "pending"], elapsedMs: since(["route", "socket"]) };
+        : {
+            kind: "connecting",
+            steps: ["active", "pending", "pending"],
+            elapsedMs: since(["route", "socket"]),
+          };
     case "connected":
       return attempt?.at(-1)?.step === "apply"
         ? { kind: "loading", steps: ["done", "done", "active"], elapsedMs: since(["apply"]) }

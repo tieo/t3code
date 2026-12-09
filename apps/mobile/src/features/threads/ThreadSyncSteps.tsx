@@ -174,7 +174,14 @@ function RetryRing({ fraction }: { readonly fraction: number }) {
   const length = 2 * Math.PI * radius;
   return (
     <Svg width={14} height={14} viewBox="0 0 14 14">
-      <Circle cx={7} cy={7} r={radius} fill="none" strokeWidth={2.5} stroke={colors["--color-border"]} />
+      <Circle
+        cx={7}
+        cy={7}
+        r={radius}
+        fill="none"
+        strokeWidth={2.5}
+        stroke={colors["--color-border"]}
+      />
       <Circle
         cx={7}
         cy={7}
@@ -260,9 +267,7 @@ export function ThreadSyncSheet(props: {
             ))}
           </View>
         ) : null}
-        {view.kind === "failed" ? (
-          <Button label={labels.retry} onPress={props.onRetry} />
-        ) : null}
+        {view.kind === "failed" ? <Button label={labels.retry} onPress={props.onRetry} /> : null}
       </ScrollView>
     </Sheet>
   );
