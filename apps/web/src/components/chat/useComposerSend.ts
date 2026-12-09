@@ -134,6 +134,7 @@ import {
 } from "../../lib/attachmentUploadQueue";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
+import { hasExplicitComposerModelSelection, threadHasStarted } from "../../lib/chatThreadActions";
 import {
   countPreparingComposerImages,
   holdComposerSend,
@@ -836,6 +837,16 @@ export function useComposerSend(input: ComposerSendInput) {
       selectedPromptEffort: ctxSelectedPromptEffort,
       selectedModelSelection: ctxSelectedModelSelection,
     } = sendCtx;
+    // A started thread's turn without a composer pick carries no model, so it runs on whatever
+    // the thread is on when it starts, also after a seat move.
+    const turnModelSelection =
+      isLocalDraftThread ||
+      !threadHasStarted(activeThread) ||
+      hasExplicitComposerModelSelection(
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
+      )
+        ? ctxSelectedModelSelection
+        : undefined;
     const { images: composerImages, previewAnnotations: composerPreviewAnnotations } =
       mergeDirectPreviewAnnotation({
         images: sendContextImages,
@@ -1587,12 +1598,6 @@ export function useComposerSend(input: ComposerSendInput) {
         ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
           handleNewThreadInActiveProject)
         : null;
-    // The thread reaching this model later, even from a queued turn, is this composer's doing.
-    rememberOwnThreadModelSelection(
-      appAtomRegistry,
-      scopeThreadRef(environmentId, threadIdForSend),
-      ctxSelectedModelSelection,
-    );
     if (failure === null && compactBeforeSend) {
       const compactResult = await startThreadTurn({
         environmentId,
@@ -1605,7 +1610,7 @@ export function useComposerSend(input: ComposerSendInput) {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...(turnModelSelection ? { modelSelection: turnModelSelection } : {}),
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
         },
@@ -1688,7 +1693,7 @@ export function useComposerSend(input: ComposerSendInput) {
               ),
             }),
           },
-          modelSelection: ctxSelectedModelSelection,
+          ...(turnModelSelection ? { modelSelection: turnModelSelection } : {}),
           titleSeed: title,
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
@@ -1727,6 +1732,14 @@ export function useComposerSend(input: ComposerSendInput) {
         failure = startResult;
       } else {
         turnStartSucceeded = true;
+        // The thread reaching this model later, even from a queued turn, is this composer's doing.
+        if (turnModelSelection) {
+          rememberOwnThreadModelSelection(
+            appAtomRegistry,
+            scopeThreadRef(environmentId, threadIdForSend),
+            turnModelSelection,
+          );
+        }
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({
             environmentId,
