@@ -47,7 +47,6 @@
       "id": "providers-readout",
       "summary": "t3 providers [--json] [--watch] and GET /api/providers print each provider instance's auth status, account email (or why it is unknown, via emailUnavailable) and usage limits; --watch long-polls one JSON line per change",
       "terms": [
-        "t3 providers",
         "providers cli json",
         "provider account email",
         "usage limits cli",
@@ -94,7 +93,7 @@
         "permission rejected reason ACP",
         "request_permission reject feedback",
         "PreToolUse ACP",
-        "tool call guard"
+        "acp tool call guard"
       ],
       "upstream": []
     },
