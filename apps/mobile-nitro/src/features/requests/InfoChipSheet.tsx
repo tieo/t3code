@@ -27,6 +27,8 @@ const KIND_ICON: Record<InfoItemKind, string> = {
   failure: "exclamationmark.triangle",
   decide: "signpost.right",
   act: "arrow.up.right.circle",
+  status: "clock",
+  secret: "key",
 };
 
 function HistoryRow(props: {
