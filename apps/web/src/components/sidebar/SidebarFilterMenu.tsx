@@ -16,6 +16,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { create } from "zustand";
 
 import { cn } from "~/lib/utils";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -74,8 +75,6 @@ export interface SidebarFilterProps {
     event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLInputElement>,
     project: SidebarProjectSnapshot,
   ) => void;
-  readonly open: boolean;
-  readonly onOpenChange: (open: boolean) => void;
 }
 
 const hostValue = (environmentId: EnvironmentId) => `host:${environmentId}`;
@@ -89,9 +88,20 @@ export function HostConnectionIcon(props: { host: HostFilterOption; className?: 
   );
 }
 
+/**
+ * Whether the filter menu is open. Kept out of the Sidebar's own state: opening the menu would
+ * otherwise re-render every thread row.
+ */
+const useSidebarFilterMenuStore = create<{ readonly open: boolean }>(() => ({ open: false }));
+
+export function setSidebarFilterMenuOpen(open: boolean) {
+  useSidebarFilterMenuStore.setState({ open });
+}
+
 /** One filter for the thread list: hosts and projects, each any number or all. */
 export function SidebarFilterMenu(props: SidebarFilterProps) {
   const gt = useGT();
+  const open = useSidebarFilterMenuStore((store) => store.open);
   const highlightedRef = useRef<FilterItem | null>(null);
   const showHosts = props.hosts.length > 1 || props.chosenHostIds.length > 0;
   const groups: FilterGroup[] = [
@@ -182,10 +192,10 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
       isItemEqualToValue={(a, b) => a.value === b.value}
       value={selected}
       onValueChange={(items) => apply(items)}
-      open={props.open}
+      open={open}
       onOpenChange={(open, eventDetails) => {
         if (eventDetails.isCanceled) return;
-        props.onOpenChange(open);
+        setSidebarFilterMenuOpen(open);
       }}
       onItemHighlighted={(item) => {
         highlightedRef.current = item ?? null;
