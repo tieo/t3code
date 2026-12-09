@@ -9772,6 +9772,7 @@
   "fa8fbe85a49a6291": "Inferred",
   "4642f3ad4bdd462e": "Not a result",
   "ca8ee344191f0540": "Open",
+  "9126a9a42269252a": "Dismiss",
   "6054c81543820e09": "Done",
   "856f2d451f5f1dd6": [
     "Not known now: ",
@@ -9792,6 +9793,8 @@
   "acb93f0d8d6d7516": "Owed",
   "cd6129da09d37d21": "Status",
   "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
+  "5a6956410556ef90": "Ask the session for this sign-in again",
+  "c2b1437c053b9d83": "Remove this sign-in from the list",
   "ad5781cf4a94d9da": "Open the session to sign in",
   "025c0ebb66369e5b": "Open its Zen card",
   "e59977032c03910b": ["Open the Zen card of ", ["title"]],
@@ -9812,6 +9815,7 @@
       "v": "v"
     }
   ],
+  "34279c082e7c3c95": "Sign-in lapsed",
   "7fd1425c8c7d3613": [
     "Owed ",
     {
@@ -9819,8 +9823,13 @@
       "v": "v"
     }
   ],
+  "e6d6f6e4427b3919": "Retry",
+  "19fcf30526ccdcc8": "Dismiss",
   "143c9a405da8dfe6": "Open",
+  "fd0d345eb535ebd3": "Archived",
+  "a62292fbe99b745f": "Deleted",
   "452126fb87d7384d": "Open the page to finish this on your phone",
+  "3d7bbc303ccd2dd1": "More actions",
   "1990c65e90d13e8c": "Cancel editing held message",
   "7236ab9e385220dc": ["Send this message now (", ["shortcut"], ")"],
   "a0ae4d9241a014f7": "Send this message now",

@@ -9997,6 +9997,7 @@
   "fa8fbe85a49a6291": "Déduit",
   "4642f3ad4bdd462e": "Pas un résultat",
   "ca8ee344191f0540": "Ouvrir",
+  "9126a9a42269252a": "Ignorer",
   "6054c81543820e09": "Fait",
   "856f2d451f5f1dd6": [
     "Inconnu pour l’instant : ",
@@ -10017,6 +10018,8 @@
   "acb93f0d8d6d7516": "Dû",
   "cd6129da09d37d21": "Statut",
   "4ef72bb00af44e73": "Le processus du fournisseur n’existe plus. Interrompez ou relancez l’exécution pour répondre.",
+  "5a6956410556ef90": "Redemander cette connexion à la session",
+  "c2b1437c053b9d83": "Retirer cette connexion de la liste",
   "ad5781cf4a94d9da": "Ouvrez la session pour vous connecter",
   "025c0ebb66369e5b": "Ouvrir sa carte Zen",
   "e59977032c03910b": ["Ouvrir la carte Zen de ", ["title"]],
@@ -10037,6 +10040,7 @@
       "v": "v"
     }
   ],
+  "34279c082e7c3c95": "Connexion expirée",
   "7fd1425c8c7d3613": [
     "Dû depuis ",
     {
@@ -10044,8 +10048,13 @@
       "v": "v"
     }
   ],
+  "e6d6f6e4427b3919": "Réessayer",
+  "19fcf30526ccdcc8": "Ignorer",
   "143c9a405da8dfe6": "Ouvrir",
+  "fd0d345eb535ebd3": "Archivée",
+  "a62292fbe99b745f": "Supprimée",
   "452126fb87d7384d": "Ouvrez la page pour terminer sur votre téléphone",
+  "3d7bbc303ccd2dd1": "Plus d’actions",
   "1990c65e90d13e8c": "Annuler la modification du message en attente",
   "7236ab9e385220dc": ["Envoyer ce message maintenant (", ["shortcut"], ")"],
   "a0ae4d9241a014f7": "Envoyer ce message maintenant",

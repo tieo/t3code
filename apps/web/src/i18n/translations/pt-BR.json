@@ -9967,6 +9967,7 @@
   "fa8fbe85a49a6291": "Inferido",
   "4642f3ad4bdd462e": "Não é um resultado",
   "ca8ee344191f0540": "Abrir",
+  "9126a9a42269252a": "Dispensar",
   "6054c81543820e09": "Concluído",
   "856f2d451f5f1dd6": [
     "Sem informação agora: ",
@@ -9987,6 +9988,8 @@
   "acb93f0d8d6d7516": "Devido",
   "cd6129da09d37d21": "Status",
   "4ef72bb00af44e73": "O processo do provedor sumiu. Interrompa ou reinicie a execução para responder.",
+  "5a6956410556ef90": "Pedir este login de novo à sessão",
+  "c2b1437c053b9d83": "Remover este login da lista",
   "ad5781cf4a94d9da": "Abra a sessão para entrar",
   "025c0ebb66369e5b": "Abrir o cartão Zen dela",
   "e59977032c03910b": ["Abrir o cartão Zen de ", ["title"]],
@@ -10007,6 +10010,7 @@
       "v": "v"
     }
   ],
+  "34279c082e7c3c95": "Login expirado",
   "7fd1425c8c7d3613": [
     "Devido ",
     {
@@ -10014,8 +10018,13 @@
       "v": "v"
     }
   ],
+  "e6d6f6e4427b3919": "Tentar de novo",
+  "19fcf30526ccdcc8": "Dispensar",
   "143c9a405da8dfe6": "Abrir",
+  "fd0d345eb535ebd3": "Arquivada",
+  "a62292fbe99b745f": "Excluída",
   "452126fb87d7384d": "Abra a página para concluir isto no celular",
+  "3d7bbc303ccd2dd1": "Mais ações",
   "1990c65e90d13e8c": "Cancelar edição da mensagem retida",
   "7236ab9e385220dc": ["Enviar esta mensagem agora (", ["shortcut"], ")"],
   "a0ae4d9241a014f7": "Enviar esta mensagem agora",

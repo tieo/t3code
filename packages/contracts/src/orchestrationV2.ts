@@ -2584,6 +2584,33 @@ export const OrchestrationV2PendingRuntimeRequestSummary = Schema.Struct({
   userOnly: Schema.optional(Schema.Boolean),
   /** The first line of what the request asks, for lists of waiting threads. Absent from older servers. */
   prompt: Schema.optional(Schema.String),
+  /**
+   * What a list of waiting threads may answer in place, so it needs no thread's detail: an
+   * approval's choices, or a single question with one pick. Absent when only the card answers it.
+   */
+  inlineAnswer: Schema.optional(
+    Schema.Union([
+      Schema.Struct({
+        kind: Schema.Literal("approval"),
+        /** False once the provider process is gone. */
+        live: Schema.Boolean,
+        /** The provider's own choices; absent for the default ones. */
+        options: Schema.optional(Schema.Array(ProviderApprovalOption)),
+      }),
+      Schema.Struct({
+        kind: Schema.Literal("pick"),
+        live: Schema.Boolean,
+        questionId: TrimmedNonEmptyString,
+        options: Schema.Array(
+          Schema.Struct({
+            label: TrimmedNonEmptyString,
+            description: TrimmedNonEmptyString,
+            value: Schema.optional(Schema.String),
+          }),
+        ),
+      }),
+    ]),
+  ),
 });
 export type OrchestrationV2PendingRuntimeRequestSummary =
   typeof OrchestrationV2PendingRuntimeRequestSummary.Type;

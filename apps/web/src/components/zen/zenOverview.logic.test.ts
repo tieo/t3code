@@ -8,7 +8,6 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   keepSeenResults,
-  stabilizeOverview,
   zenOverviewCloseTarget,
   zenOverviewSearchFromUrl,
 } from "./zenOverview.logic";
@@ -43,6 +42,7 @@ const row = (section: ZenOverviewRow["section"], items: ZenRowItem[]): ZenOvervi
   items,
   activity: { kind: "idle", since: null },
   snoozed: false,
+  sessionEnded: null,
   turnEnd: null,
 });
 const overview = (sectionRow: ZenOverviewRow): ZenOverview => ({
@@ -73,19 +73,6 @@ describe("keepSeenResults", () => {
     expect(sectionOf(kept)).toBe(expected);
     expect(kept.start).toBe(expected === "res" ? 1 : 0);
     if (expected === "res") expect(kept.sections[1]!.rows[0]!.top?.type).toBe("result");
-  });
-});
-
-describe("stabilizeOverview", () => {
-  it("keeps an unchanged row as the same object and replaces a changed one", () => {
-    const first = overview(row("run", [status]));
-    const same = stabilizeOverview(first, overview(row("run", [{ ...status }])));
-    expect(same).toBe(first);
-    const moved = stabilizeOverview(
-      first,
-      overview(row("run", [{ ...status, eta: "2026-12-09T16:00:00.000Z" }])),
-    );
-    expect(moved.sections[3]!.rows[0]!.top?.eta).toBe("2026-12-09T16:00:00.000Z");
   });
 });
 
