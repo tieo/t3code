@@ -80,7 +80,11 @@ function EtaAxisView({ entries }: { entries: ReadonlyArray<ZenEtaHistoryEntry> }
       {axis.ticks.map((tick) => (
         <span
           key={tick.time}
-          className="absolute top-5.5 -translate-x-1/2 font-mono text-2xs text-muted-foreground/70"
+          // Labels at the ends hang inward, so none runs past the sheet's edge.
+          className={cn(
+            "absolute top-5.5 font-mono text-2xs whitespace-nowrap text-muted-foreground/70",
+            tick.at > 0.85 ? "-translate-x-full" : tick.at < 0.15 ? "" : "-translate-x-1/2",
+          )}
           style={{ left: pct(tick.at) }}
         >
           {time(tick.time)}
@@ -110,7 +114,7 @@ function EtaAxisView({ entries }: { entries: ReadonlyArray<ZenEtaHistoryEntry> }
         style={{ left: pct(axis.now) }}
       />
       <span
-        className="absolute -top-4 -translate-x-1/2 font-mono text-2xs font-semibold tabular-nums"
+        className="absolute -top-4 -translate-x-1/2 font-mono text-2xs font-semibold whitespace-nowrap tabular-nums"
         style={{ left: pct(axis.now) }}
       >
         {time(nowMs)}
