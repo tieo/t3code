@@ -15,6 +15,7 @@ import {
   type ZenOverview,
   type ZenOverviewThread,
   zenEtaHistory,
+  zenThreadPins,
 } from "./zenOverview.ts";
 import type { ZenOpenItem } from "./zenQueue.ts";
 
@@ -281,13 +282,18 @@ describe("deriveZenOverview", () => {
         kind: "act",
         text: "Google asks you to confirm the sign-in on your phone.",
         url: "https://accounts.google.com/",
+        step: "phone",
         createdAt: at("14:22"),
       }),
     );
     const refund = derive(world)
       .sections.find((section) => section.id === "need")!
       .rows.find((row) => row.thread.threadId === "refund")!;
-    expect(refund.top).toMatchObject({ type: "act", url: "https://accounts.google.com/" });
+    expect(refund.top).toMatchObject({
+      type: "act",
+      url: "https://accounts.google.com/",
+      step: "phone",
+    });
     expect(refund.marks).toEqual(["status"]);
   });
 
@@ -509,5 +515,62 @@ describe("zenEtaHistory", () => {
     expect(zenEtaHistory(status, Date.parse(NOW))).toMatchObject([
       { outcome: "open", eta: at("14:31"), etaKind: "known", endedAt: null },
     ]);
+  });
+});
+
+describe("zenThreadPins", () => {
+  const pinned = (items: ReadonlyArray<ClientInfoItem>, keep: ReadonlySet<string> = new Set()) =>
+    zenThreadPins({
+      items,
+      thread: { environmentId: env, threadId: ThreadId.make("refund") },
+      keep,
+      now: NOW,
+    }).map((item) => [item.type, item.text]);
+
+  it("pins what waits on the user first, then results not read yet, newest first", () => {
+    expect(
+      pinned([
+        info("refund", { kind: "result", text: "Older result.", createdAt: at("12:00") }),
+        info("refund", { kind: "result", text: "Newer result.", createdAt: at("13:00") }),
+        info("refund", {
+          kind: "decide",
+          text: "Refund or credit?",
+          options: ["Refund", "Credit"],
+          createdAt: at("13:30"),
+        }),
+        info("refund", {
+          kind: "act",
+          text: "Confirm on your phone.",
+          url: "https://accounts.example.com/",
+          step: "phone",
+          createdAt: at("11:00"),
+        }),
+        info("refund", { kind: "failure", text: "Upload failed.", createdAt: at("12:30") }),
+      ]),
+    ).toEqual([
+      ["act", "Confirm on your phone."],
+      ["decide", "Refund or credit?"],
+      ["result", "Newer result."],
+      ["failure", "Upload failed."],
+      ["result", "Older result."],
+    ]);
+  });
+
+  it("leaves out what is done or read, other sessions and statuses", () => {
+    expect(
+      pinned([
+        info("refund", { kind: "act", url: "https://a.example/", state: "done" }),
+        info("refund", { kind: "decide", options: ["a", "b"], answer: "a", state: "done" }),
+        info("refund", { kind: "result", text: "Read.", state: "seen" }),
+        info("refund", { kind: "status", text: "Running." }),
+        info("other", { kind: "result", text: "Elsewhere." }),
+        info(null, { kind: "result", text: "No session." }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("keeps a result read while the thread is open, so it does not vanish under the reader", () => {
+    const read = info("refund", { kind: "result", text: "Read here.", state: "seen" });
+    expect(pinned([read], new Set([read.itemId]))).toEqual([["result", "Read here."]]);
   });
 });

@@ -15124,5 +15124,8 @@
   "65b613142c0934a6": "Unknown session",
   "85289c322861ed71": "Opens the session",
   "fa96c3e416ff50f7": ["Zen overview, ", ["count"], " waiting"],
-  "b9bc4afd10a7f04c": "Zen"
+  "b9bc4afd10a7f04c": "Zen",
+  "4d76c55c33a91e34": [["count"], " more"],
+  "70130c3d39a795b0": "Mark as read",
+  "da21e8a6df0a5531": "Opens the Zen overview"
 }

@@ -8,6 +8,7 @@ import {
   InfoItemId,
   InfoItemKind,
   InfoItemSource,
+  InfoItemStep,
   type InfoItemsListResult,
   type InfoItemsLiveEvent,
   type InfoItemState,
@@ -90,6 +91,7 @@ const Row = Schema.Struct({
   key: Schema.NullOr(Schema.String),
   optionsJson: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
+  step: Schema.NullOr(InfoItemStep),
   eta: Schema.NullOr(Schema.String),
   etaKind: Schema.NullOr(InfoItemEtaKind),
   etaHistoryJson: Schema.NullOr(Schema.String),
@@ -132,6 +134,7 @@ const toItem = (row: Row): InfoItem => {
     ...(row.key === null ? {} : { key: row.key }),
     ...(options?._tag === "Some" ? { options: options.value } : {}),
     ...(row.url === null ? {} : { url: row.url }),
+    ...(row.step === null ? {} : { step: row.step }),
     ...(row.eta === null || row.etaKind === null ? {} : { eta: row.eta, etaKind: row.etaKind }),
     ...(history?._tag === "Some" && history.value.length > 0 ? { etaHistory: history.value } : {}),
     state: stateOf(row),
@@ -366,6 +369,9 @@ const make = Effect.gen(function* () {
     itemColumns.some(({ name }) => name === "eta_source")
       ? Effect.void
       : sql`ALTER TABLE info_items ADD COLUMN eta_source TEXT`,
+    itemColumns.some(({ name }) => name === "step")
+      ? Effect.void
+      : sql`ALTER TABLE info_items ADD COLUMN step TEXT`,
     turnColumns.some(({ name }) => name === "latest")
       ? Effect.void
       : sql`ALTER TABLE info_turns ADD COLUMN latest INTEGER NOT NULL DEFAULT 0`,
@@ -389,7 +395,7 @@ const make = Effect.gen(function* () {
 
   const columns = sql`
     item_id AS "itemId", kind, text, source, thread_id AS "threadId",
-    about_item_id AS "about", key, options_json AS "optionsJson", url, eta,
+    about_item_id AS "about", key, options_json AS "optionsJson", url, step, eta,
     eta_kind AS "etaKind", eta_history_json AS "etaHistoryJson", created_at AS "createdAt",
     delivered_at AS "deliveredAt", seen_at AS "seenAt", done_at AS "doneAt", answer,
     ended_at AS "endedAt"
@@ -495,6 +501,7 @@ const make = Effect.gen(function* () {
             key: key ?? null,
             options_json: input.options === undefined ? null : encodeJson(input.options),
             url: input.url ?? null,
+            step: input.step ?? null,
             eta: eta?.eta ?? null,
             eta_kind: eta?.etaKind ?? null,
             eta_source: eta?.source ?? null,
@@ -503,6 +510,13 @@ const make = Effect.gen(function* () {
             created_at: at,
             ended_at: input.ended === true ? at : null,
           })}`;
+          // A phone step has no Done: the session moving on to its next act or status ends it.
+          if (threadId !== null && (input.kind === "act" || isStatus)) {
+            yield* sql`UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}),
+              done_at = COALESCE(done_at, ${at})
+              WHERE thread_id = ${threadId} AND step = 'phone' AND item_id != ${itemId}
+                AND replaced_by IS NULL AND ended_at IS NULL AND done_at IS NULL`;
+          }
           return { previous, eta };
         }),
       );

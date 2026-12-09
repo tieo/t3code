@@ -50,6 +50,16 @@ describe("tellUserRefusal", () => {
       "only decide takes options.",
     ],
     [
+      "an action the user does on their phone",
+      { kind: "act", text: "Confirm the code.", url: "https://example.com/p/1", step: "phone" },
+      null,
+    ],
+    [
+      "a phone step on a status",
+      { kind: "status", text: "Waiting for the phone.", step: "phone" },
+      "only act takes step.",
+    ],
+    [
       "an action without its page",
       { kind: "act", text: "Sign in." },
       "act needs url: the page where the user does it.",
