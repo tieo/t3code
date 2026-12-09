@@ -14017,5 +14017,8 @@
   "20c621ed2ec3ba9a": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours.",
   "e438445fb55e1387": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours.",
   "2c05ecfa22bfcc81": [["host"], " n’a pas confirmé la décision dans les 60 secondes."],
-  "411b20b3ebef8867": [["host"], " n’a pas confirmé la réponse dans les 60 secondes."]
+  "411b20b3ebef8867": [["host"], " n’a pas confirmé la réponse dans les 60 secondes."],
+  "3b79e1d7cbbf94c4": "Could not stop retrying",
+  "44a9964ceb0148c6": "Stop retrying",
+  "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]]
 }

@@ -13822,5 +13822,8 @@
   "20c621ed2ec3ba9a": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid.",
   "e438445fb55e1387": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid.",
   "2c05ecfa22bfcc81": [["host"], " bekräftade inte beslutet inom 60 sekunder."],
-  "411b20b3ebef8867": [["host"], " bekräftade inte svaret inom 60 sekunder."]
+  "411b20b3ebef8867": [["host"], " bekräftade inte svaret inom 60 sekunder."],
+  "3b79e1d7cbbf94c4": "Could not stop retrying",
+  "44a9964ceb0148c6": "Stop retrying",
+  "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]]
 }

@@ -48,6 +48,7 @@ import {
   endQueuedRunEdit,
   removeQueuedRun,
   resumeQueue,
+  stopQueueRetry,
   useQueuedRunEdit,
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
@@ -250,6 +251,26 @@ export function HeldOutboxTray(props: {
     }
   };
 
+  const handleStopRetrying = async () => {
+    if (!props.canOperate || busyRef.current) return;
+    busyRef.current = true;
+    try {
+      const result = await stopQueueRetry(target);
+      if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        showAlert(
+          mNow(msg("Could not stop retrying")),
+          errorDisplayMessage(error, mNow) ?? mNow(msg("Try again.")),
+        );
+      }
+    } finally {
+      if (mountedRef.current) busyRef.current = false;
+    }
+  };
+
+  const retryClock =
+    summary.retryAt == null ? null : formatRunClock(DateTime.makeUnsafe(summary.retryAt));
+
   const handleEdit = (entry: (typeof heldRuns)[number]) => {
     if (!props.canOperate || isSending || editBlockedReason !== null) return;
     if (entry.context?.guest !== undefined) return;
@@ -358,6 +379,40 @@ export function HeldOutboxTray(props: {
             </Text>
           </Pressable>
         </View>
+        {retryClock !== null ? (
+          <View
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 6,
+              paddingLeft: 12,
+              paddingRight: 10,
+              paddingBottom: 8,
+            }}
+          >
+            <Icon name="arrow.clockwise" size={11} color={theme.muted} />
+            <Text fontSize={11} color={theme.muted} numberOfLines={1} layout={{ flex: 1 }}>
+              {retryClock}
+            </Text>
+            {props.canOperate ? (
+              <Pressable
+                onPress={() => {
+                  if (!isSending && busyRunId === null) void handleStopRetrying();
+                }}
+                layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 4, paddingBottom: 4 }}
+                style={{ opacity: isSending || busyRunId !== null ? 0.45 : 1 }}
+              >
+                <Text fontSize={11} fontWeight="medium" color={theme.muted}>
+                  {m(
+                    msg({
+                      context: "verb, turn off the automatic retry of held outbox messages",
+                    })`Stop retrying`,
+                  )}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
 
         <ScrollView
           contentInsetAdjustmentBehavior="never"

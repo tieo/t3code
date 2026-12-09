@@ -13757,5 +13757,8 @@
   "20c621ed2ec3ba9a": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.",
   "e438445fb55e1387": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.",
   "2c05ecfa22bfcc81": [["host"], " did not confirm the decision within 60 seconds."],
-  "411b20b3ebef8867": [["host"], " did not confirm the answer within 60 seconds."]
+  "411b20b3ebef8867": [["host"], " did not confirm the answer within 60 seconds."],
+  "3b79e1d7cbbf94c4": "Could not stop retrying",
+  "44a9964ceb0148c6": "Stop retrying",
+  "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]]
 }

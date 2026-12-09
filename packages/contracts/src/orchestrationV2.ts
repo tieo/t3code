@@ -940,6 +940,8 @@ export const OrchestrationV2Run = Schema.Struct({
   queueHeld: Schema.optional(Schema.Boolean),
   queueHoldReason: Schema.optional(OrchestrationV2QueueHoldReason),
   queueHeldAt: Schema.optional(Schema.DateTimeUtc),
+  /** When a queue a provider failure held is sent again on its own; absent once that is off. */
+  queueRetryAt: Schema.optional(Schema.DateTimeUtc),
   /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
   steerWhenReadyRunId: Schema.optional(RunId),
@@ -2622,6 +2624,8 @@ export const OrchestrationV2HeldQueueSummary = Schema.Struct({
   reason: Schema.optional(Schema.NullOr(OrchestrationV2QueueHoldReason)),
   firstPreview: Schema.optional(Schema.NullOr(Schema.String)),
   usageLimitResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** When the queue is sent again on its own after a provider failure. */
+  retryAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
 });
 export type OrchestrationV2HeldQueueSummary = typeof OrchestrationV2HeldQueueSummary.Type;
 
@@ -3059,6 +3063,7 @@ export const OrchestrationV2RunJson = OrchestrationV2Run.mapFields((fields) => (
   completedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   workStartedAt: Schema.optional(Schema.DateTimeUtcFromString),
   queueHeldAt: Schema.optional(Schema.DateTimeUtcFromString),
+  queueRetryAt: Schema.optional(Schema.DateTimeUtcFromString),
 }));
 export type OrchestrationV2RunJson = typeof OrchestrationV2RunJson.Type;
 
@@ -3478,6 +3483,7 @@ export const OrchestrationV2HeldQueueSummaryJson = OrchestrationV2HeldQueueSumma
   (fields) => ({
     ...fields,
     earliestHeldAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
+    retryAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   }),
 );
 export type OrchestrationV2HeldQueueSummaryJson = typeof OrchestrationV2HeldQueueSummaryJson.Type;
@@ -4127,6 +4133,12 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("queue.resume"),
+    commandId: CommandId,
+    threadId: ThreadId,
+  }),
+  /** Turns off the automatic retry of a queue a provider failure held; the queue stays held. */
+  Schema.Struct({
+    type: Schema.Literal("queue.retry.cancel"),
     commandId: CommandId,
     threadId: ThreadId,
   }),

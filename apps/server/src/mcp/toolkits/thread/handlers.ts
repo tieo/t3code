@@ -404,6 +404,13 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     ),
     writesThread((input) =>
       Effect.gen(function* () {
+        if (input.action === "stop_retrying") {
+          const { threads, projection } = yield* readThread(input.threadId);
+          const result = yield* threads
+            .stopQueueRetry({ threadId: projection.thread.id, commandId: yield* newCommandId() })
+            .pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        }
         const runId = yield* required(input.queuedRunId, "queuedRunId");
         switch (input.action) {
           case "edit": {

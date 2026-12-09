@@ -185,6 +185,7 @@ export function ThreadHeldOutboxTray(props: {
     reportFailure: false,
   });
   const cancelRun = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
+  const stopRetry = useAtomCommand(threadEnvironment.stopThreadQueueRetry, "stop retrying");
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
@@ -296,6 +297,18 @@ export function ThreadHeldOutboxTray(props: {
     });
   };
 
+  const handleStopRetrying = async () => {
+    if (!props.canOperateThread || busyRef.current) return;
+    busyRef.current = true;
+    void Haptics.selectionAsync();
+    await stopRetry({ ...target, input: { threadId: props.threadId } }).finally(() => {
+      if (mountedRef.current) busyRef.current = false;
+    });
+  };
+
+  const retryClock =
+    summary.retryAt == null ? null : formatRunClock(DateTime.makeUnsafe(summary.retryAt));
+
   const handleEdit = (entry: (typeof heldRuns)[number]) => {
     if (!props.canOperateThread || isSending || editBlockedReason !== null) return;
     if (entry.context?.guest !== undefined) return;
@@ -399,6 +412,40 @@ export function ThreadHeldOutboxTray(props: {
             </Text>
           </Pressable>
         </View>
+        {retryClock !== null ? (
+          <View className="flex-row items-center gap-1.5 px-3 pb-2">
+            <SymbolView
+              name="arrow.clockwise"
+              size={11}
+              tintColorClassName="text-foreground-muted"
+              type="monochrome"
+            />
+            <Text
+              className="min-w-0 flex-1 text-2xs tabular-nums text-foreground-muted"
+              accessibilityLabel={gt`Sends again automatically at ${{ time: retryClock }}`}
+              numberOfLines={1}
+            >
+              {retryClock}
+            </Text>
+            {props.canOperateThread ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt({
+                  context: "verb, turn off the automatic retry of held outbox messages",
+                })`Stop retrying`}
+                disabled={isSending || busyRunId !== null}
+                onPress={() => void handleStopRetrying()}
+                className="rounded-full px-2 py-1 active:opacity-60 disabled:opacity-40"
+              >
+                <Text className="text-2xs font-t3-medium text-foreground-muted">
+                  {gt({
+                    context: "verb, turn off the automatic retry of held outbox messages",
+                  })`Stop retrying`}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
 
         <ScrollView
           nestedScrollEnabled
