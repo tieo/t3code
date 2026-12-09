@@ -13,19 +13,26 @@ import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
-import { readCaller } from "../../threadAccess.ts";
+import { assertThreadExists, readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 
+const openItemFailureCode = {
+  OpenItemNotFoundError: "open_item_not_found",
+  OpenItemClosedError: "invalid_request",
+  OpenItemWaitInPastError: "invalid_request",
+  OpenItemsStorageError: "orchestration_error",
+} as const;
+
 const openItemFailure = (
-  error: OpenItems.OpenItemNotFoundError | OpenItems.OpenItemsStorageError,
-) =>
-  new OrchestratorMcpFailure({
-    code: error._tag === "OpenItemNotFoundError" ? "open_item_not_found" : "orchestration_error",
-    message: error.message,
-  });
+  error:
+    | OpenItems.OpenItemNotFoundError
+    | OpenItems.OpenItemClosedError
+    | OpenItems.OpenItemWaitInPastError
+    | OpenItems.OpenItemsStorageError,
+) => new OrchestratorMcpFailure({ code: openItemFailureCode[error._tag], message: error.message });
 
 /** The thread a call names, or the calling thread when it names none. */
 const threadOrCaller = Effect.fnUntraced(function* (threadId: ThreadId | undefined, field: string) {
@@ -63,8 +70,9 @@ const recordSend = Effect.fnUntraced(function* (
       Effect.mapError(
         (error) =>
           new OrchestratorMcpFailure({
-            code: "orchestration_error",
-            message: `The message was sent as ${sent.messageId}, but its open items were not recorded: ${error.message} Do not send it again.${openItem !== undefined && "text" in openItem ? " Track it with `open_item_create`." : ""}`,
+            code: openItemFailureCode[error._tag],
+            message: `The message was sent as ${sent.messageId}, but its open item was not recorded: ${error.message} Do not send it again.${openItem !== undefined && "text" in openItem ? " Track it with `open_item_create`." : ""}`,
+            messageId: sent.messageId,
           }),
       ),
     );
@@ -214,6 +222,10 @@ const handlers = {
     (input) =>
       Effect.gen(function* () {
         const byThreadId = yield* threadOrCaller(input.byThreadId, "byThreadId");
+        // An owner that is no thread here would leave the item with nobody to wait on.
+        if (input.blockedOnThreadId !== undefined) {
+          yield* assertThreadExists(input.blockedOnThreadId);
+        }
         const openItems = yield* OpenItems.OpenItems;
         return yield* openItems
           .progress({ ...input, byThreadId })

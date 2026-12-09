@@ -1,4 +1,6 @@
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
@@ -577,10 +579,20 @@ export type OpenItemState = typeof OpenItemState.Type;
 const OpenItemText = NonBlankString.check(Schema.isMaxLength(20_000));
 const OpenItemNote = NonBlankString.check(Schema.isMaxLength(2_000));
 const OpenItemWaitingFor = NonBlankString.check(Schema.isMaxLength(500));
-// A day or a moment; either sorts and compares as text against an ISO timestamp.
+const isoDay = /^\d{4}-\d{2}-\d{2}$/;
+const isoMoment = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const isoInstant = (value: string): string | null =>
+  Option.match(DateTime.make(value), { onNone: () => null, onSome: DateTime.formatIso });
+// Parsing rolls 2026-02-30 over to March, so the written day must survive a round trip.
+const isRealDay = (day: string) => isoInstant(`${day}T00:00:00Z`)?.slice(0, 10) === day;
+/** A bare day waits until that day ends in UTC; a moment is kept as that instant, in UTC. */
+export const openItemWaitUntilInstant = (value: string): string | null => {
+  if (isoDay.test(value)) return isRealDay(value) ? isoInstant(`${value}T23:59:59.999Z`) : null;
+  return isoMoment.test(value) && isRealDay(value.slice(0, 10)) ? isoInstant(value) : null;
+};
 const OpenItemWaitUntil = Schema.String.check(
-  Schema.isPattern(
-    /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/,
+  Schema.makeFilter((value: string) =>
+    openItemWaitUntilInstant(value) === null ? "Expected a real date or ISO time." : true,
   ),
 );
 
@@ -1137,8 +1149,9 @@ export const OrchestratorMcpOpenItem = Schema.Struct({
   createdAt: IsoDateTime,
   lastProgressAt: Schema.NullOr(IsoDateTime),
   lastNote: Schema.NullOr(Schema.String),
-  waitUntil: Schema.NullOr(Schema.String),
-  waitingFor: Schema.NullOr(Schema.String),
+  /** Absent when the item waits on nothing; older servers never send it. */
+  waitUntil: Schema.optional(IsoDateTime),
+  waitingFor: Schema.optional(Schema.String),
   /** Notes before `lastNote`, newest first; only agents read them. */
   earlierNotes: Schema.optional(
     Schema.Array(
@@ -1178,7 +1191,9 @@ export const OrchestratorMcpOpenItemProgressInput = Schema.Struct({
     ThreadId.annotate({ description: "Hand the item to this thread, its new owner." }),
   ),
   waitUntil: Schema.optional(
-    OpenItemWaitUntil.annotate({ description: "Date or ISO time the item waits until." }),
+    OpenItemWaitUntil.annotate({
+      description: "ISO time, or a date meaning the end of that day in UTC. Not in the past.",
+    }),
   ),
   waitingFor: Schema.optional(
     OpenItemWaitingFor.annotate({ description: "What or whom the item waits for." }),
@@ -1240,5 +1255,7 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
       "open_item_not_found",
     ]),
     message: Schema.String,
+    /** A message that was sent although the call failed after it; never send it again. */
+    messageId: Schema.optional(MessageId),
   },
 ) {}
