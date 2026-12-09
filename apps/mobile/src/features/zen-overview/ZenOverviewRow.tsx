@@ -451,7 +451,7 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
       </View>
       <RowBody row={row} />
       <SubagentLine item={top} />
-      {top === null ? null : <ZenRowControls item={top} thread={row.thread} />}
+      {top === null ? null : <ZenRowControls key={top.key} item={top} thread={row.thread} />}
       {active ? <SeenMeter fill={fill} /> : null}
     </Pressable>
   );
