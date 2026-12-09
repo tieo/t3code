@@ -116,4 +116,48 @@ describe("SeatUsageReadings.spentUntil", () => {
       ),
     );
   });
+
+  // Review, 9 Dec: concurrent starts each read the seat again, and a failed read cost every
+  // automatic start its 20 s timeout.
+  it.effect(
+    "shares one read between concurrent starts and backs off after a read that failed",
+    () => {
+      const refreshed: Array<string> = [];
+      const stale = seat(readings({ checkedAt: "2026-12-09T05:00:00.000Z" }));
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(nowMs);
+        const readingsService = yield* SeatUsageReadings.SeatUsageReadings;
+        const instanceId = ProviderInstanceId.make("antigravity");
+        const results = yield* Effect.all(
+          [
+            readingsService.spentUntil(instanceId, "gemini"),
+            readingsService.spentUntil(instanceId, "gemini"),
+          ],
+          { concurrency: "unbounded" },
+        );
+        assert.deepEqual(results, [undefined, undefined]);
+        assert.deepEqual(refreshed, ["antigravity"]);
+        yield* readingsService.spentUntil(instanceId, "gemini");
+        assert.deepEqual(refreshed, ["antigravity"]);
+        yield* TestClock.adjust("6 minutes");
+        yield* readingsService.spentUntil(instanceId, "gemini");
+        assert.deepEqual(refreshed, ["antigravity", "antigravity"]);
+      }).pipe(
+        Effect.provide(
+          SeatUsageReadings.layer.pipe(
+            Layer.provide(
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.succeed([stale]),
+                // A read that fails leaves the old readings in place.
+                refreshUsageLimits: (instanceId) =>
+                  Effect.sync(() => void refreshed.push(instanceId ?? "all")).pipe(
+                    Effect.andThen(Effect.yieldNow),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 });
