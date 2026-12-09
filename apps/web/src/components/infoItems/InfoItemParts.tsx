@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ClientInfoItem, ClientTurnEnd } from "@t3tools/client-runtime/state/info-items";
 import type { EnvironmentId, InfoItemState, ThreadId } from "@t3tools/contracts";
+import { isWebUrl } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import {
@@ -132,10 +133,13 @@ export function InfoThreadLink({
 /** Opens an item's link in the system browser. */
 function useOpenItemUrl(environmentId: EnvironmentId) {
   const open = useOpenInSystemBrowser(environmentId);
+  // Only web pages: an agent's link never starts a call, an intent or an app.
   return (url: string) =>
-    void open(url).catch((cause: unknown) => {
-      console.warn("Could not open an info item's link", { url, cause });
-    });
+    !isWebUrl(url)
+      ? console.warn("Refused an info item's link that is no web page", { url })
+      : void open(url).catch((cause: unknown) => {
+          console.warn("Could not open an info item's link", { url, cause });
+        });
 }
 
 /** What an agent reported as the result of a request, or that it failed. */

@@ -13,6 +13,7 @@ import {
   type EnvironmentId,
   type InfoItemState,
   type ThreadId,
+  isWebUrl,
 } from "@t3tools/contracts";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { Atom } from "effect/reactivity";
@@ -323,7 +324,7 @@ function NeedActions(props: { readonly item: ClientInfoItem }) {
   }
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {item.url === undefined ? null : (
+      {item.url === undefined || !isWebUrl(item.url) ? null : (
         <Button
           compact
           tone="primary"

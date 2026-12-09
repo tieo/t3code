@@ -9,6 +9,7 @@ import {
   type OrchestrationV2DomainEvent,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -33,10 +34,21 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as InfoItems from "./InfoItems.ts";
 import { limitKey, spentLimits } from "./limitEta.ts";
-import { isStatusPull, parseShadowVerdict, shadowCheckPrompt, turnTold } from "./shadowCheck.ts";
+import {
+  afterCheck,
+  type CheckState,
+  checkMayRun,
+  initialCheckState,
+  isCheckedDriver,
+  isStatusPull,
+  parseShadowVerdict,
+  shadowCheckPrompt,
+  turnTold,
+} from "./shadowCheck.ts";
 
 const OVERDUE_MESSAGE_PREFIX = "message:info-overdue:";
 const SWEEP_EVERY = "1 minute";
+const PRUNE_EVERY = "1 hour";
 
 export class InfoReactor extends Context.Service<
   InfoReactor,
@@ -82,6 +94,44 @@ const make = Effect.gen(function* () {
     });
   }, Effect.scoped);
 
+  // A signed-out or spent text generation provider fails every check; it is left alone with a
+  // growing wait, and the user sees one slot for it until it works again.
+  const checkStates = new Map<string, CheckState>();
+  const guardedCheck = Effect.fnUntraced(function* (runId: string, reply: string) {
+    const { textGenerationModelSelection } = yield* settings.getSettings;
+    const instance = textGenerationModelSelection.instanceId;
+    const at = DateTime.formatIso(yield* DateTime.now);
+    const state = checkStates.get(instance) ?? initialCheckState;
+    if (!checkMayRun(state, at)) return;
+    const outcome = yield* shadowCheck(runId, reply).pipe(
+      Effect.as({ ok: true as const, cause: "" }),
+      Effect.catchCause((cause) =>
+        Effect.succeed({ ok: false as const, cause: Cause.pretty(cause).split("\n")[0] ?? "" }),
+      ),
+    );
+    const next = afterCheck(state, { ok: outcome.ok, at });
+    checkStates.set(instance, next.state);
+    const key = `check:${instance}`;
+    if (next.report === "failing") {
+      yield* Effect.logWarning("info shadow check paused", { instance, cause: outcome.cause });
+      yield* infos
+        .tell({
+          threadId: null,
+          source: "t3",
+          input: {
+            kind: "failure",
+            key,
+            text: `Result check paused: ${instance} failed. ${outcome.cause}`.slice(0, 480),
+          },
+          knownEta: next.state.retryAt ?? undefined,
+        })
+        .pipe(Effect.ignore);
+    } else if (next.report === "recovered") {
+      yield* Effect.logInfo("info shadow check resumed", { instance });
+      yield* infos.endKey(key).pipe(Effect.ignore);
+    }
+  });
+
   const handle: InfoReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type !== "run.updated" || event.payload.status !== "completed") return;
@@ -114,12 +164,8 @@ const make = Effect.gen(function* () {
         told,
         lastMessage: reply,
       });
-      if (!told && reply.trim() !== "") {
-        yield* shadowCheck(run.id, reply).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("info shadow check failed", { runId: run.id, cause }),
-          ),
-        );
+      if (!told && reply.trim() !== "" && isCheckedDriver(thread.providerInstanceId)) {
+        yield* guardedCheck(run.id, reply);
       }
     },
     (effect, event) =>
@@ -159,7 +205,7 @@ const make = Effect.gen(function* () {
     );
     for (const limit of spent) {
       const key = limitKey(limit.instanceId);
-      if (live.some((item) => item.key === key && item.eta === limit.resetAt)) continue;
+      if (!(yield* infos.limitSlotNeeded(key, limit.resetAt))) continue;
       yield* infos.tell({
         threadId: null,
         source: "t3",
@@ -199,6 +245,13 @@ const make = Effect.gen(function* () {
       }).pipe(
         Effect.catchCause((cause) => Effect.logWarning("info sweep failed", { cause })),
         Effect.repeat(Schedule.spaced(SWEEP_EVERY)),
+        Effect.asVoid,
+      ),
+    );
+    yield* forkParked(
+      infos.prune().pipe(
+        Effect.catchCause((cause) => Effect.logWarning("info prune failed", { cause })),
+        Effect.repeat(Schedule.spaced(PRUNE_EVERY)),
         Effect.asVoid,
       ),
     );

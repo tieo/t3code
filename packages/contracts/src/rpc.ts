@@ -508,7 +508,7 @@ import {
   InfoItemsAnswerInput,
   InfoItemsError,
   InfoItemsItemInput,
-  InfoItemsListResult,
+  InfoItemsLiveEvent,
   InfoItemsMarkInput,
   InfoItemsSubscribeInput,
 } from "./infoItems.ts";
@@ -2688,7 +2688,7 @@ const infoItemsError = Schema.Union([InfoItemsError, EnvironmentAuthorizationErr
 
 const WsInfoItemsSubscribeRpc = Rpc.make(WS_METHODS.infoItemsSubscribe, {
   payload: InfoItemsSubscribeInput,
-  success: InfoItemsListResult,
+  success: InfoItemsLiveEvent,
   error: infoItemsError,
   stream: true,
 });
