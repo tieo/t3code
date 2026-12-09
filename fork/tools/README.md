@@ -30,8 +30,11 @@ reported and left for the server.
 
 - `t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> [--user]] [--env KEY=VALUE ...]`:
   restarts the unit when the program it runs, or one of the given environment values, differs from
-  the declared one and no run is active, or once the new build has waited `T3_RESTART_MAX_WAIT_S`
-  (25 minutes). T3 resumes interrupted turns on start.
+  the declared one and no run is active. A restart holds every busy thread's queue for a person to
+  release, so a busy server keeps its build and only a pending mark records the wait.
+- `t3-restart-monitor --db <statev2.sqlite> --unit <unit> --state <file> [--mark <pending mark>]
+  [--send <t3-send>] [--thread <owner>]`: prints restarts and runs held for a restart per day, and
+  tells the owner thread once per restart that held queues or per build waiting over 30 minutes.
 - `t3-install-preview-browser <browser> <state dir> <version>`: copies the preview browser from the
   store into the server's state, where T3 would otherwise download it.
 
