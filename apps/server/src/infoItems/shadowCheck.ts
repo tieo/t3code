@@ -1,0 +1,67 @@
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+
+import { toolCallsOf } from "../orchestration-v2/TurnEndCheckReactor.ts";
+
+/**
+ * The fixed head of the shadow check's prompt. It comes first and never changes, so a provider's
+ * prompt cache serves it for every turn; only the message after it differs.
+ */
+export const SHADOW_CHECK_INSTRUCTIONS = `You check one finished turn of a coding agent.
+
+The agent has a tool, tell_user, for what the user needs from a turn: a result (the work is finished, with what changed or was found) or a failure (it could not be done). This turn ended without calling it. Decide from the agent's last message whether it should have.
+
+Not a result: progress, plans, what the agent will do next, acknowledgements, questions back to the user, waiting on something, or a message that only restates the request.
+
+Answer "none" when the last message carries no result or failure. Otherwise answer "result: " or "failure: " followed by what the user needs to know, in at most two sentences, using the message's own words, under 300 characters.`;
+
+const OUTPUT_FORMAT =
+  'Return only a JSON object with a single "transcription" string holding your answer. Do not include Markdown fences or commentary.';
+
+const MESSAGE_LIMIT = 6_000;
+
+export function shadowCheckPrompt(lastMessage: string): string {
+  const message = Array.from(lastMessage).slice(-MESSAGE_LIMIT).join("");
+  return `${SHADOW_CHECK_INSTRUCTIONS}\n\n<last_message>\n${message}\n</last_message>\n\n${OUTPUT_FORMAT}`;
+}
+
+export type ShadowVerdict =
+  | { readonly label: "no_miss" }
+  | {
+      readonly label: "miss";
+      readonly inferred: { readonly kind: "result" | "failure"; readonly text: string };
+    };
+
+/** The check's answer, or null when it is neither form; an unreadable answer labels nothing. */
+export function parseShadowVerdict(answer: string): ShadowVerdict | null {
+  const trimmed = answer.trim().replace(/^["'`]+|["'`]+$/g, "");
+  if (/^none\.?$/i.test(trimmed)) return { label: "no_miss" };
+  const match = /^(result|failure)\s*:\s*([\s\S]+)$/i.exec(trimmed);
+  if (match === null) return null;
+  const text = match[2]!.trim();
+  if (text === "") return null;
+  return {
+    label: "miss",
+    inferred: { kind: match[1]!.toLowerCase() as "result" | "failure", text },
+  };
+}
+
+/** Whether the turn told the user anything, through the MCP tool or T3's CLI. */
+export function turnTold(items: ReadonlyArray<OrchestrationV2TurnItem>): boolean {
+  return toolCallsOf(items).some((call) =>
+    call.type === "mcp_tool_call"
+      ? call.tool === "tell_user"
+      : call.type === "command_execution" && /\bt3\b[^\n]*\btell-user\b/.test(call.command),
+  );
+}
+
+/**
+ * A reply that only asks for the state of things ("eta?", "status", "done?"): the user had to ask
+ * for something that should have been on screen.
+ */
+export function isStatusPull(text: string): boolean {
+  const trimmed = text.trim().toLowerCase();
+  if (trimmed.length > 24) return false;
+  return /^(and\s+)?(eta|status|state|update|news|progress|done|finished|ready|now|so|well)\s*[?!.]*$/.test(
+    trimmed,
+  );
+}
