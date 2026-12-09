@@ -1,5 +1,4 @@
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   AuthOrchestrationOperateScope,
@@ -58,7 +57,6 @@ export function selectThreadModel(
   ).then((result) => {
     // Released on the reply, so a later change from another client shows.
     if (result._tag === "Success") {
-      rememberOwnThreadModelSelection(appAtomRegistry, ref, modelSelection);
       releaseComposerDraftModelSelection(threadKey, modelSelection);
     } else {
       const error = squashAtomCommandFailure(result);

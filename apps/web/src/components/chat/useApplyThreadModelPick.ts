@@ -8,7 +8,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useContext } from "react";
-import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
@@ -37,7 +36,6 @@ export function useApplyThreadModelPick() {
       input: { threadId: target.threadId, modelSelection: pick },
     });
     if (result._tag === "Success") {
-      rememberOwnThreadModelSelection(registry, target, pick);
       useComposerDraftStore.getState().releaseModelSelection(target, pick);
     } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
