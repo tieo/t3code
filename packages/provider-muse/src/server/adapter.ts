@@ -771,21 +771,18 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
           }
         }
       });
-      const syncBackground = Effect.fnUntraced(function* () {
-        yield* updateThread({
-          pendingBackgroundTasks: [...observedChildren].flatMap(([itemId, owner]) => {
-            const item = owner.items.get(itemId);
-            const description = item?.objective ?? item?.entryId ?? item?.fallbackText;
-            return [
-              {
-                taskId: item ? backgroundTaskId(item) : itemId,
-                kind:
-                  item?.kind === "subagent" ? ("subagent" as const) : ("background_task" as const),
-                ...(description ? { description } : {}),
-              },
-            ];
-          }),
+      const backgroundTasks = () =>
+        [...observedChildren].map(([itemId, owner]) => {
+          const item = owner.items.get(itemId);
+          const description = item?.objective ?? item?.entryId ?? item?.fallbackText;
+          return {
+            taskId: item ? backgroundTaskId(item) : itemId,
+            kind: item?.kind === "subagent" ? ("subagent" as const) : ("background_task" as const),
+            ...(description ? { description } : {}),
+          };
         });
+      const syncBackground = Effect.fnUntraced(function* () {
+        yield* updateThread({ pendingBackgroundTasks: backgroundTasks() });
       });
       const publishItem = Effect.fnUntraced(function* (
         turn: ActiveTurn,
@@ -2176,10 +2173,13 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
             threadId: turnInput.threadId,
             providerTurn,
           });
+          // The stored roster can predate a child's end: the ended run lost the write once this
+          // turn took the provider thread, so the observed children replace it.
           yield* updateThread({
             status: "active",
             firstRunOrdinal: thread.firstRunOrdinal ?? turnInput.runOrdinal,
             lastRunOrdinal: turnInput.runOrdinal,
+            pendingBackgroundTasks: backgroundTasks(),
           });
           yield* updateSession("running");
           // Compaction cannot join a running wake, so the wake stays held for its continuation.
