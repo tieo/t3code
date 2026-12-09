@@ -1,6 +1,7 @@
 import {
   CommandId,
   MessageId,
+  type ModelChainEntry,
   type ModelSelection,
   type OrchestrationV2Command,
   type ServerProvider,
@@ -172,8 +173,8 @@ export interface LimitedThreadRule {
   readonly move: boolean;
   /** A reset this close stays on its own seat; 0 never waits. */
   readonly waitForResetMs: number;
-  /** The fallback model a limited thread may continue on (`fallbackLimitedThreads`), else none. */
-  readonly fallback?: ModelSelection | null;
+  /** `modelChain`: models a limited thread walks when no seat of its own model has room. */
+  readonly chain?: ReadonlyArray<ModelChainEntry>;
 }
 
 /**
@@ -204,66 +205,74 @@ function roomBesideLimits(
   return shared ? null : room;
 }
 
-/** The fallback model on `provider` with the room it reports there, or null. */
-function fallbackOnSeat(
+/** The entry's model on `provider` with the room it reports there, or null. */
+function chainEntryOnSeat(
   provider: ServerProvider,
-  fallback: ModelSelection,
+  entry: ModelChainEntry,
   context: ProjectionStore.ProjectionSeatMoveContext,
   nowMs: number,
 ): { readonly selection: ModelSelection; readonly room: number } | null {
-  if (!seatReady(provider)) return null;
+  if (provider.driver !== entry.driver || !seatReady(provider)) return null;
   const model = provider.models.find(
-    (entry) => entry.slug === fallback.model || entry.aliases?.includes(fallback.model),
+    (candidate) => candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
   );
   if (model === undefined) return null;
   const room = roomBesideLimits(provider, model.slug, context, nowMs);
   return room === null
     ? null
-    : { selection: { ...fallback, instanceId: provider.instanceId, model: model.slug }, room };
+    : {
+        selection: {
+          instanceId: provider.instanceId,
+          model: model.slug,
+          ...(entry.options === undefined ? {} : { options: entry.options }),
+        },
+        room,
+      };
 }
 
 /**
- * The fallback model on its own seat while that seat is in the thread's group and reports room
- * for it, else on the seat of the same driver and of the thread's group with the most room.
+ * The first entry after the thread's own model (from the top when the chain lacks it) with a seat
+ * of the thread's group that reports room for its model, on the seat with the most room.
  */
-function fallbackTarget(
-  fallback: ModelSelection,
+function chainTarget(
+  chain: ReadonlyArray<ModelChainEntry>,
   context: ProjectionStore.ProjectionSeatMoveContext,
   providers: ReadonlyArray<ServerProvider>,
   nowMs: number,
   seatGroups: ReadonlyMap<string, string>,
 ): ModelSelection | null {
-  const own = providers.find((entry) => entry.instanceId === fallback.instanceId);
-  if (own === undefined) return null;
-  const group = seatGroups.get(context.failedInstanceId);
+  const current = context.currentModelSelection;
+  const seat = providers.find((provider) => provider.instanceId === current.instanceId);
+  const currentModel =
+    seat?.models.find(
+      (model) => model.slug === current.model || model.aliases?.includes(current.model),
+    )?.slug ?? current.model;
+  const isCurrent = (entry: ModelChainEntry) =>
+    entry.driver === seat?.driver &&
+    (entry.model === currentModel || entry.model === current.model);
   // Accounts of different groups (personal, work) never take each other's threads.
-  if (seatGroups.get(own.instanceId) === group) {
-    const onOwn = fallbackOnSeat(own, fallback, context, nowMs);
-    if (onOwn !== null) return onOwn.selection;
+  const group = seatGroups.get(context.failedInstanceId);
+  for (const entry of chain.slice(chain.findIndex(isCurrent) + 1)) {
+    if (isCurrent(entry)) continue;
+    const pick = providers
+      .flatMap((provider) => {
+        if (seatGroups.get(provider.instanceId) !== group) return [];
+        const target = chainEntryOnSeat(provider, entry, context, nowMs);
+        return target === null ? [] : [target];
+      })
+      .toSorted(
+        (a, b) => b.room - a.room || a.selection.instanceId.localeCompare(b.selection.instanceId),
+      )[0];
+    if (pick !== undefined) return pick.selection;
   }
-  if (group === undefined) return null;
-  const pick = providers
-    .flatMap((provider) => {
-      if (
-        provider.instanceId === own.instanceId ||
-        provider.driver !== own.driver ||
-        seatGroups.get(provider.instanceId) !== group
-      )
-        return [];
-      const target = fallbackOnSeat(provider, fallback, context, nowMs);
-      return target === null ? [] : [target];
-    })
-    .toSorted(
-      (a, b) => b.room - a.room || a.selection.instanceId.localeCompare(b.selection.instanceId),
-    )[0];
-  return pick?.selection ?? null;
+  return null;
 }
 
 /**
  * Commands for a usage-limited thread, or null while it waits for its reset. A seat the user
  * picked takes it at once; otherwise a reset within the wait window keeps it on its seat and
  * a later one moves it, with seat moves on, to a seat of its driver and group with room, or
- * failing that, with a fallback in the rule, to the fallback model on a seat with room for it.
+ * failing that to the next model of the chain with a seat of its group with room.
  */
 export function seatMoveCommands(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -319,19 +328,17 @@ export function seatMoveCommands(
       return [continueCommand(thread.id, thread.latestRunId)];
   }
   if (resetMs - nowMs <= rule.waitForResetMs) return null;
-  // A model the user picked is never swapped for the fallback.
-  const fallback = modelChanged ? null : (rule.fallback ?? null);
+  // A model the user picked is never swapped for another model of the chain.
+  const chain = modelChanged ? [] : (rule.chain ?? []);
   const moved = rule.move ? seatMoveTarget(context, providers, seatGroups, limited) : null;
-  const target =
-    moved ??
-    (fallback === null ? null : fallbackTarget(fallback, context, providers, nowMs, seatGroups));
+  const target = moved ?? chainTarget(chain, context, providers, nowMs, seatGroups);
   if (target === null) return null;
   return [
     {
       type: "provider.switch",
       commandId: CommandId.make(
         moved === null
-          ? `limit-fallback:${thread.id}:${thread.latestRunId}:${target.instanceId}:${target.model}`
+          ? `limit-chain:${thread.id}:${thread.latestRunId}:${target.instanceId}:${target.model}`
           : `seat-move:${thread.id}:${thread.latestRunId}:${target.instanceId}`,
       ),
       threadId: thread.id,
@@ -372,6 +379,25 @@ function seatMoveTarget(
     (a, b) => b.room - a.room || a.selection.instanceId.localeCompare(b.selection.instanceId),
   )[0];
   return pick?.selection ?? null;
+}
+
+/** Epoch ms of the next reset of a spent window on a seat of a chain model's driver. */
+function earliestChainSeatReset(
+  chain: ReadonlyArray<ModelChainEntry>,
+  providers: ReadonlyArray<ServerProvider>,
+  nowMs: number,
+): number | null {
+  const drivers = new Set(chain.map((entry) => entry.driver));
+  let earliest: number | null = null;
+  for (const provider of providers) {
+    if (!drivers.has(provider.driver)) continue;
+    for (const window of provider.usageLimits?.windows ?? []) {
+      const resetMs = window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt);
+      if (window.usedPercent < 100 || !(resetMs > nowMs)) continue;
+      earliest = earliest === null ? resetMs : Math.min(earliest, resetMs);
+    }
+  }
+  return earliest;
 }
 
 function continueCommand(
@@ -463,25 +489,27 @@ const makeSweep = Effect.gen(function* () {
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
-    const fallback = preferences.fallbackLimitedThreads ? preferences.fallbackModelSelection : null;
+    const chain = preferences.modelChain;
+    // A chain of one model has nowhere else to go.
+    const walksChain = chain.length > 1;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
-      move: preferences.moveLimitedThreads || fallback !== null,
+      move: preferences.moveLimitedThreads || walksChain,
     });
     let acted = false;
     const rule = {
       move: preferences.moveLimitedThreads,
       waitForResetMs: preferences.limitWaitForResetMinutes * 60_000,
-      fallback,
+      chain,
     } satisfies LimitedThreadRule;
-    // With seat moves and the fallback off only a seat the user picked can take a thread.
+    // With seat moves off and no chain to walk only a seat the user picked can take a thread.
     const readsSeats = (thread: ProjectionStore.ProjectionLimitRecoveryCandidate) =>
-      rule.move || fallback !== null || thread.seatChanged === true;
+      rule.move || walksChain || thread.seatChanged === true;
     const providers = candidates.some(readsSeats) ? yield* providerRegistry.getProviders : [];
     const seatGroups = new Map(
-      rule.move || fallback !== null
+      rule.move || walksChain
         ? Object.entries(preferences.providerInstances).flatMap(([instanceId, instance]) =>
             instance.seatGroup === undefined ? [] : [[instanceId, instance.seatGroup] as const],
           )
@@ -522,7 +550,10 @@ const makeSweep = Effect.gen(function* () {
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
-    yield* due.record(readVersion, wakeAt ?? Infinity, nowMs);
+    // A thread waiting on a chain wakes when the first seat of the chain resets.
+    const seatResetAt =
+      providers.length > 0 ? earliestChainSeatReset(chain, providers, nowMs) : null;
+    yield* due.record(readVersion, Math.min(wakeAt ?? Infinity, seatResetAt ?? Infinity), nowMs);
   });
 });
 
