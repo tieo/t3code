@@ -1012,15 +1012,10 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     edits: [["onlyHere(outbox, then.id) && !takesHanded(op);", "onlyHere(outbox, then.id);"]],
   },
   {
-    name: "R99 a closing page leaves out another window's answer it replaced",
+    name: "R99 a closing page leaves out another window's notes its replacement dropped",
     rule: "pins reach the agent",
     file: "zenMachine.ts",
-    edits: [
-      [
-        "          (op.entry.queuedBy === undefined || op.entry.queuedBy === state.windowId))",
-        "          true)",
-      ],
-    ],
+    edits: [['          (op.entry.kind !== "message" ||\n', "          (true ||\n"]],
   },
   {
     name: "R100 an answer replaced untried reads as maybe landed",
