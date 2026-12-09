@@ -784,6 +784,8 @@ const unreadSteerOutcomes = [
   "a restart cuts it off before Claude recorded it",
   "a restart cuts it off and Claude has no transcript",
   "a restart follows a Stop that held the queue",
+  "a restart cuts off a queued prompt the provider got",
+  "Claude cancels the turn itself",
 ] as const;
 
 it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome) =>
@@ -1022,33 +1024,109 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
         return;
       }
 
-      // Claude records a steer it took mid-turn as a queued_command attachment.
+      if (outcome === "Claude cancels the turn itself") {
+        // A turn the provider ended as cancelled, with no restart, leaves the steer unread.
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const beforeStarting = yield* watch(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.userMessageId === MessageId.make("before") &&
+            event.payload.status === "starting",
+        );
+        yield* (yield* EventSink.EventSinkV2).write({
+          commandId: CommandId.make("claude-cancelled-turn"),
+          events: [
+            {
+              id: EventId.make("claude-cancelled-turn"),
+              type: "run.updated",
+              threadId,
+              runId: parent.id,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                ...projection.runs.find((run) => run.id === parent.id)!,
+                status: "cancelled",
+                completedAt: yield* DateTime.now,
+              },
+            },
+          ],
+        });
+        yield* Fiber.join(beforeStarting);
+        assert.deepEqual(yield* queuedOrder, [
+          [steerId, false],
+          [MessageId.make("after"), false],
+        ]);
+        assert.isFalse(
+          (yield* orchestrator.getThreadProjection(threadId)).turnItems.some(
+            (item) => item.type === "system_notice" && item.runId === parent.id,
+          ),
+        );
+        return;
+      }
+      // Claude records a steer it took mid-turn as a queued_command attachment. Attachments,
+      // late tool results and compact boundaries can carry stamps older than the steer.
       const fileSystem = yield* FileSystem.FileSystem;
       const recordedAt = DateTime.formatIso(yield* DateTime.now);
+      const olderStamp = "1969-12-31T00:00:00.000Z";
       const transcriptDir = `${claudeHome}/projects/-unread-steer`;
-      const recorded = (attachment: object) =>
+      const recorded = (attachment: object, timestamp = recordedAt) =>
         JSON.stringify({
-          type: "attachment",
-          uuid: `attachment-${JSON.stringify(attachment).length}`,
-          timestamp: recordedAt,
+          parentUuid: null,
+          isSidechain: false,
           attachment,
+          type: "attachment",
+          uuid: `attachment-${JSON.stringify(attachment).length}-${timestamp}`,
+          timestamp,
         });
-      if (outcome !== "a restart cuts it off and Claude has no transcript") {
+      const reply = (timestamp: string) =>
+        JSON.stringify({
+          type: "assistant",
+          uuid: `assistant-${timestamp}`,
+          timestamp,
+          message: { role: "assistant", content: [{ type: "text", text: "Working" }] },
+        });
+      const lateToolResult = JSON.stringify({
+        type: "user",
+        uuid: "late-tool-result",
+        timestamp: olderStamp,
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "toolu_late", content: "done" }],
+        },
+      });
+      const compactBoundary = JSON.stringify({
+        type: "system",
+        subtype: "compact_boundary",
+        uuid: "compact-boundary",
+        timestamp: olderStamp,
+        content: "Conversation compacted",
+      });
+      const transcripts: Partial<Record<(typeof unreadSteerOutcomes)[number], Array<string>>> = {
+        "a restart cuts it off after Claude recorded it": [
+          reply(olderStamp),
+          recorded({ type: "queued_command", prompt: "Message steer", source_uuid: "other" }),
+          recorded({
+            type: "queued_command",
+            prompt: "Message steer",
+            source_uuid: offers[1]!.uuid,
+          }),
+          recorded({ type: "queued_command", prompt: "Earlier", source_uuid: "x" }, olderStamp),
+          lateToolResult,
+          compactBoundary,
+        ],
+        "a restart cuts it off before Claude recorded it": [
+          reply(olderStamp),
+          recorded({ type: "queued_command", prompt: "Message steer", source_uuid: "other" }),
+          recorded({ type: "queued_command", prompt: "Earlier", source_uuid: "x" }, olderStamp),
+          lateToolResult,
+        ],
+        "a restart follows a Stop that held the queue": [reply(olderStamp)],
+      };
+      const transcript = transcripts[outcome];
+      if (transcript !== undefined) {
         yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
         yield* fileSystem.writeFileString(
           `${transcriptDir}/${sessionId}.jsonl`,
-          [
-            recorded({ type: "queued_command", prompt: "Message steer", source_uuid: "other" }),
-            ...(outcome === "a restart cuts it off after Claude recorded it"
-              ? [
-                  recorded({
-                    type: "queued_command",
-                    prompt: "Message steer",
-                    source_uuid: offers[1]!.uuid,
-                  }),
-                ]
-              : []),
-          ].join("\n") + "\n",
+          transcript.join("\n") + "\n",
         );
       }
       // Recovery cancels the run, holds what was queued and leaves the unread steer pending.
@@ -1078,15 +1156,35 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
       const after = yield* orchestrator.getThreadProjection(threadId);
       const runOf = (messageId: MessageId) =>
         after.runs.find((run) => run.userMessageId === messageId);
-      const notices = after.turnItems.flatMap((item) =>
-        item.type === "system_notice" && item.runId === parent.id ? [item] : [],
-      );
+      const noticesOf = (runId: RunId | undefined) =>
+        after.turnItems.flatMap((item) =>
+          item.type === "system_notice" && item.runId === runId ? [item] : [],
+        );
+      const notices = noticesOf(parent.id);
       if (stoppedFirst) {
         assert.deepEqual(yield* queuedOrder, [
           [MessageId.make("before"), true],
           [steerId, true],
           [MessageId.make("after"), true],
         ]);
+        return;
+      }
+      if (outcome === "a restart cuts off a queued prompt the provider got") {
+        // The provider took the earlier prompt before the restart, so it is not sent again.
+        const before = runOf(MessageId.make("before"));
+        assert.equal(before?.status, "cancelled");
+        assert.equal(
+          after.turnItems.find(
+            (item) => item.type === "user_message" && item.messageId === MessageId.make("before"),
+          )?.status,
+          "completed",
+        );
+        assert.deepEqual(
+          noticesOf(before?.id).map((notice) => notice.title),
+          ["Message reached the agent before the restart"],
+        );
+        assert.notEqual(runOf(steerId)?.status, "queued");
+        assert.deepEqual(yield* queuedOrder, [[MessageId.make("after"), false]]);
         return;
       }
       // Released in order: the earlier message starts, the rest wait their turn unheld.
@@ -1124,7 +1222,18 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry(
           { name: "claude-unread-steer" },
-          ProviderAdapterRegistry.layerSingle(adapter),
+          ProviderAdapterRegistry.layerSingle(
+            outcome === "a restart cuts off a queued prompt the provider got"
+              ? {
+                  ...adapter,
+                  // As Codex answers from the client id it records on a prompt.
+                  messageDelivery: (input) =>
+                    input.providerTurnId === null && input.messageId === MessageId.make("before")
+                      ? Effect.succeed("delivered" as const)
+                      : (adapter.messageDelivery?.(input) ?? Effect.succeed("unknown" as const)),
+                }
+              : adapter,
+          ),
           { runEffectWorker: false },
         ),
       ),
