@@ -262,6 +262,7 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
       ProviderSessionRuntime.layer,
       ThreadCommandExecutor.layer,
       layerProjectionMaintenanceProvided,
+      ProjectionStore.layer,
     ),
   ),
 );
@@ -446,6 +447,11 @@ export const layerProduction = Layer.mergeAll(
   ),
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
+  AgentSessionImporter.layerSessionThreadRepair.pipe(
+    Layer.provide(
+      Layer.mergeAll(ProjectionStore.layer, layerOrchestratorProvided, OpenItems.layer),
+    ),
+  ),
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
