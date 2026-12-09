@@ -50,7 +50,7 @@ export function turnTold(items: ReadonlyArray<OrchestrationV2TurnItem>): boolean
   return toolCallsOf(items).some((call) =>
     call.type === "mcp_tool_call"
       ? call.tool === "tell_user"
-      : call.type === "command_execution" && /\bt3\b[^\n]*\btell-user\b/.test(call.command),
+      : call.type === "command_execution" && /\bt3\b[^\n]*\binfo-items\s+tell\b/.test(call.command),
   );
 }
 
