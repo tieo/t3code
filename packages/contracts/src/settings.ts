@@ -117,15 +117,18 @@ const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
 
 export const MAX_LIMIT_WAIT_FOR_RESET_MINUTES = 24 * 60;
 /**
- * One step of the model chain: a model on the seat it was picked from. New threads start on that
- * seat; a limited thread walking the chain takes the entry's driver and model on a seat of its own
- * group, so personal and work seats never take each other's threads.
+ * One step of the model chain: a driver's model in a seat group, never one account, so a seat
+ * added to the group later serves it too. Where it is used, a seat of that group with room takes
+ * it; groups never take each other's threads.
  */
 export const ModelChainEntry = Schema.Struct({
-  instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,
   model: TrimmedNonEmptyString,
   options: Schema.optionalKey(ProviderOptionSelections),
+  /** The group whose seats serve the entry; absent where seats have no group. */
+  seatGroup: Schema.optionalKey(TrimmedNonEmptyString),
+  /** A seat the entry is pinned to; only it serves the entry. */
+  instanceId: Schema.optionalKey(ProviderInstanceId),
 });
 export type ModelChainEntry = typeof ModelChainEntry.Type;
 

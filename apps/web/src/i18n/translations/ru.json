@@ -24960,5 +24960,11 @@
   "6d7f7e9d1c304fbf": "Не удалось создать гид по ревью",
   "3c0251c48f1b09b1": "Открыть гид",
   "f105ebba00bd4f07": "Не удалось запустить гид по ревью",
-  "4793864ee3d4fb8e": "Фильтр хостов"
+  "4793864ee3d4fb8e": "Фильтр хостов",
+  "2a75a0477e58f02c": ["Проекты: ", ["projects"]],
+  "a39800db88f2d5c6": ["Настройки проекта ", ["project"]],
+  "f08aa67ab199dc6a": ["Показать все ожидающие (", ["count"], ")"],
+  "35cc9279ff5a7ffd": "Continue on the next model in the list",
+  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
+  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue"
 }
