@@ -8,6 +8,7 @@ import {
   threadOutboxRevision,
   type QueuedThreadMessage,
 } from "./thread-outbox";
+import { queuedMessageDraftPick } from "./thread-outbox-model";
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   flushComposerDrafts,
@@ -55,7 +56,7 @@ export async function editPendingThreadMessage(message: QueuedThreadMessage): Pr
       rollback = { snapshot, merged: getComposerDraftSnapshot(draftKey) };
     }
     updateComposerDraftSettings(draftKey, {
-      ...(message.modelSelection ? { modelSelection: message.modelSelection } : {}),
+      ...queuedMessageDraftPick(message),
       ...(message.runtimeMode ? { runtimeMode: message.runtimeMode } : {}),
       ...(message.interactionMode ? { interactionMode: message.interactionMode } : {}),
       ...(message.freshContext ? { freshContext: true } : {}),
