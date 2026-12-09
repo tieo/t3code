@@ -12,13 +12,16 @@ import {
   WebPushError,
   WebPushNotificationKind,
   type WebPushPublicKey,
+  WEB_PUSH_RENEW_PATH,
+  WebPushRenewInput,
   type WebPushSubscribeInput,
+  type WebPushSubscribeResult,
   type WebPushSubscriptionList,
   type WebPushUnsubscribeInput,
 } from "@t3tools/contracts";
 import type { SubagentRequestAwareness } from "@t3tools/shared/agentAwareness";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
-import { threadNotificationTag } from "@t3tools/shared/threadNotificationTag";
+import { threadAlertGroup, threadNotificationTag } from "@t3tools/shared/threadNotificationTag";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest names the push topic.
 import * as NodeCrypto from "node:crypto";
 import * as Cause from "effect/Cause";
@@ -31,11 +34,18 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpBody, HttpClient } from "effect/http";
+import {
+  HttpBody,
+  HttpClient,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpWebhookTransport from "../mcp/McpWebhookTransport.ts";
 import type { AgentAwarenessThread } from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -69,7 +79,8 @@ const RETRY_WINDOW_MS = 60 * 60_000;
 /** Matches the relay: a run can end moments before its continuation starts. */
 const COMPLETION_CONFIRM_DELAY = "5 seconds";
 const TITLE_MAX_LENGTH = 120;
-const ERROR_TEXT_MAX_LENGTH = 200;
+/** A renewable (UnifiedPush) subscription its device has not confirmed this long is dropped. */
+const RENEWABLE_CONFIRM_WINDOW_DAYS = 30;
 
 interface ThreadPush {
   readonly kind: WebPushNotificationKind;
@@ -127,7 +138,11 @@ export class WebPush extends Context.Service<
   {
     readonly getPublicKey: Effect.Effect<WebPushPublicKey, WebPushError>;
     /** Subscribing an endpoint again replaces its keys, label and kinds. */
-    readonly subscribe: (input: WebPushSubscribeInput) => Effect.Effect<{}, WebPushError>;
+    readonly subscribe: (
+      input: WebPushSubscribeInput,
+    ) => Effect.Effect<WebPushSubscribeResult, WebPushError>;
+    /** Moves the subscription a renew token names to a new endpoint; false if none has it. */
+    readonly renew: (input: WebPushRenewInput) => Effect.Effect<boolean, WebPushError>;
     readonly unsubscribe: (input: WebPushUnsubscribeInput) => Effect.Effect<{}, WebPushError>;
     readonly list: Effect.Effect<WebPushSubscriptionList, WebPushError>;
     /** Waits until queued thread evaluations and deliveries are done. */
@@ -240,6 +255,20 @@ const make = Effect.gen(function* () {
       retry_at INTEGER, done INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (outbox_id, endpoint)
     )`,
   ]).pipe(Effect.mapError(fail("create the tables for")));
+  // Columns added after the table first shipped.
+  yield* Effect.gen(function* () {
+    const columns = new Set(
+      (yield* sql<{ readonly name: string }>`PRAGMA table_info(web_push_subscriptions)`).map(
+        (column) => column.name,
+      ),
+    );
+    if (!columns.has("confirmed_at")) {
+      yield* sql`ALTER TABLE web_push_subscriptions ADD COLUMN confirmed_at TEXT`;
+    }
+    if (!columns.has("renew_token_hash")) {
+      yield* sql`ALTER TABLE web_push_subscriptions ADD COLUMN renew_token_hash TEXT`;
+    }
+  }).pipe(Effect.mapError(fail("update the tables for")));
 
   const keys = yield* Effect.suspend(() =>
     secrets.getOrCreateRandom(WEB_PUSH_VAPID_PRIVATE_KEY_SECRET, 32),
@@ -278,6 +307,23 @@ const make = Effect.gen(function* () {
     )).map((row) => [row.threadId as ThreadId, row.identity]),
   );
 
+  const hashRenewToken = (token: string) =>
+    NodeCrypto.createHash("sha256").update(token).digest("base64url");
+
+  // A UnifiedPush server keeps accepting pushes for an uninstalled app, so only the device's
+  // own confirmations show it still exists.
+  const dropUnconfirmed = Effect.gen(function* () {
+    const cutoff = DateTime.formatIso(
+      DateTime.subtract(yield* DateTime.now, { days: RENEWABLE_CONFIRM_WINDOW_DAYS }),
+    );
+    yield* sql`
+      DELETE FROM web_push_subscriptions
+      WHERE renew_token_hash IS NOT NULL AND confirmed_at < ${cutoff}
+    `;
+    yield* refreshSubscriptionCount;
+  });
+  yield* dropUnconfirmed.pipe(Effect.mapError(fail("expire the subscriptions of")));
+
   const getPublicKey = keys.pipe(
     Effect.map((pair) => ({ publicKey: pair.publicKey.toString("base64url") })),
     Effect.withSpan("WebPush.getPublicKey"),
@@ -295,6 +341,9 @@ const make = Effect.gen(function* () {
           cause: null,
         });
       }
+      // Each confirmation hands out a fresh token, so a leaked older one stops working.
+      const renewToken =
+        input.renewable === true ? NodeCrypto.randomBytes(32).toString("base64url") : undefined;
       yield* sql`
         INSERT INTO web_push_subscriptions ${sql.insert({
           endpoint: input.endpoint,
@@ -303,15 +352,46 @@ const make = Effect.gen(function* () {
           label: input.label,
           kinds: input.kinds.join(","),
           created_at: createdAt,
+          confirmed_at: createdAt,
+          renew_token_hash: renewToken === undefined ? null : hashRenewToken(renewToken),
         })}
         ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
-          label = excluded.label, kinds = excluded.kinds, last_error_at = NULL, last_error = NULL
+          label = excluded.label, kinds = excluded.kinds, last_error_at = NULL, last_error = NULL,
+          confirmed_at = excluded.confirmed_at, renew_token_hash = excluded.renew_token_hash
       `;
       yield* refreshSubscriptionCount;
-      return {};
+      return renewToken === undefined ? {} : { renewToken };
     },
     (effect) => sql.withTransaction(effect),
     Effect.mapError((error) => (isWebPushError(error) ? error : fail("subscribe to")(error))),
+  );
+
+  const renew = Effect.fn("WebPush.renew")(
+    function* (input: WebPushRenewInput) {
+      const hash = hashRenewToken(input.renewToken);
+      const [current] = yield* sql<{ readonly endpoint: string }>`
+        SELECT endpoint FROM web_push_subscriptions WHERE renew_token_hash = ${hash}
+      `;
+      if (current === undefined) return false;
+      const confirmedAt = yield* now;
+      if (current.endpoint !== input.endpoint) {
+        yield* sql`DELETE FROM web_push_subscriptions WHERE endpoint = ${input.endpoint}`;
+        yield* sql`
+          UPDATE web_push_deliveries SET endpoint = ${input.endpoint}
+          WHERE endpoint = ${current.endpoint}
+        `;
+      }
+      yield* sql`
+        UPDATE web_push_subscriptions SET endpoint = ${input.endpoint},
+          p256dh = ${input.keys.p256dh}, auth = ${input.keys.auth}, confirmed_at = ${confirmedAt},
+          last_error_at = NULL, last_error = NULL
+        WHERE renew_token_hash = ${hash}
+      `;
+      yield* refreshSubscriptionCount;
+      return true;
+    },
+    (effect) => sql.withTransaction(effect),
+    Effect.mapError(fail("renew a subscription to")),
   );
 
   const unsubscribe = Effect.fn("WebPush.unsubscribe")(
@@ -345,7 +425,7 @@ const make = Effect.gen(function* () {
     now.pipe(
       Effect.flatMap(
         (at) => sql`
-          UPDATE web_push_subscriptions SET last_error_at = ${at}, last_error = ${truncate(error, ERROR_TEXT_MAX_LENGTH)}
+          UPDATE web_push_subscriptions SET last_error_at = ${at}, last_error = ${error}
           WHERE endpoint = ${endpoint}
         `,
       ),
@@ -408,20 +488,9 @@ const make = Effect.gen(function* () {
         },
       })
       .pipe(
-        Effect.flatMap((res) =>
-          res.status >= 200 && res.status < 300
-            ? Effect.succeed({ status: res.status, text: "", retryAfter: undefined })
-            : res.text.pipe(
-                Effect.orElseSucceed(() => ""),
-                Effect.map((text) => ({
-                  status: res.status,
-                  text,
-                  retryAfter: res.headers["retry-after"],
-                })),
-              ),
-        ),
+        // The body is never read: a push service's text is not ours to keep or show.
+        Effect.map((res) => ({ status: res.status, retryAfter: res.headers["retry-after"] })),
         Effect.scoped,
-        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
         // Endpoints are capability URLs; keep them out of spans.
         Effect.withTracerEnabled(false),
         Effect.timeoutOption(DELIVERY_TIMEOUT),
@@ -432,7 +501,10 @@ const make = Effect.gen(function* () {
         host,
         cause: String(response.failure),
       });
-      const error = `Unreachable: ${String(response.failure)}`;
+      // The client refuses a name that resolves into a private network as it connects.
+      const error = String(response.failure).includes("is not a public address")
+        ? "Not a public address."
+        : "Unreachable.";
       yield* recordFailure(subscription.endpoint, error);
       return { _tag: "Retry", error, retryAfterMs: null } satisfies SendOutcome;
     }
@@ -442,7 +514,7 @@ const make = Effect.gen(function* () {
       yield* recordFailure(subscription.endpoint, error);
       return { _tag: "Retry", error, retryAfterMs: null } satisfies SendOutcome;
     }
-    const { status, text, retryAfter } = response.success.value;
+    const { status, retryAfter } = response.success.value;
     if (status >= 200 && status < 300) {
       yield* recordSuccess(subscription.endpoint);
       return done;
@@ -454,12 +526,8 @@ const make = Effect.gen(function* () {
       yield* refreshSubscriptionCount;
       return done;
     }
-    yield* Effect.logWarning("web push service rejected a delivery", {
-      host,
-      status,
-      reason: truncate(text, ERROR_TEXT_MAX_LENGTH),
-    });
-    const error = `HTTP ${status}: ${text}`.trim();
+    yield* Effect.logWarning("web push service rejected a delivery", { host, status });
+    const error = `HTTP ${status}`;
     yield* recordFailure(subscription.endpoint, error);
     // Too many requests and server errors pass; any other refusal repeats on every try.
     return status === 429 || status >= 500
@@ -537,7 +605,7 @@ const make = Effect.gen(function* () {
               host: endpointHost(row.endpoint),
               attempts,
             });
-            yield* recordFailure(row.endpoint, `Gave up after ${attempts} tries. ${outcome.error}`);
+            yield* recordFailure(row.endpoint, `Gave up after ${attempts} tries: ${outcome.error}`);
             return yield* markDone(row.endpoint);
           }
           yield* sql`
@@ -593,6 +661,7 @@ const make = Effect.gen(function* () {
     readonly push: ThreadPush;
   }) {
     const { environmentId, thread, push } = input;
+    yield* dropUnconfirmed;
     const message: WebPushMessage = {
       version: 1,
       kind: push.kind,
@@ -602,6 +671,8 @@ const make = Effect.gen(function* () {
       body: truncate(thread.title, TITLE_MAX_LENGTH),
       path: `/${encodeURIComponent(environmentId)}/${encodeURIComponent(thread.id)}`,
       tag: threadNotificationTag(environmentId, thread.id),
+      group: threadAlertGroup(environmentId, thread.id),
+      at: (yield* DateTime.now).epochMilliseconds,
     };
     const encoded = encodeMessage(message);
     if (Buffer.byteLength(encoded) > WEB_PUSH_MAX_PLAINTEXT_BYTES) {
@@ -741,10 +812,43 @@ const make = Effect.gen(function* () {
   return WebPush.of({
     getPublicKey,
     subscribe,
+    renew,
     unsubscribe,
     list,
     drain: evaluations.drain.pipe(Effect.andThen(deliveries.drain)),
   });
 });
 
-export const layer = Layer.effect(WebPush, make).pipe(Layer.provide(FetchHttpClient.layer));
+// Every connection goes to an address checked as public, so a push service name that resolves
+// into a private network (or changes to one later) is refused.
+/** The service on whatever HttpClient the caller provides, for tests. */
+export const layerWithoutClient = Layer.effect(WebPush, make);
+
+export const layer = layerWithoutClient.pipe(
+  Layer.provide(McpWebhookTransport.make([]).layerClient),
+);
+
+const decodeRenewInput = Schema.decodeUnknownEffect(Schema.fromJsonString(WebPushRenewInput));
+const RENEW_MAX_BODY_BYTES = 8 * 1024;
+
+/**
+ * A phone's UnifiedPush endpoint can change while T3 Code is closed; its push receiver posts the
+ * new one here. The renew token is the only credential, so the route sits outside session auth.
+ */
+export const layerRenewRoute = HttpRouter.add(
+  "POST",
+  WEB_PUSH_RENEW_PATH,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const webPush = yield* WebPush;
+    const text = yield* request.text.pipe(Effect.option);
+    if (Option.isNone(text) || text.value.length > RENEW_MAX_BODY_BYTES) {
+      return HttpServerResponse.empty({ status: 400 });
+    }
+    const input = yield* decodeRenewInput(text.value).pipe(Effect.option);
+    if (Option.isNone(input)) return HttpServerResponse.empty({ status: 400 });
+    const renewed = yield* webPush.renew(input.value).pipe(Effect.option);
+    if (Option.isNone(renewed)) return HttpServerResponse.empty({ status: 500 });
+    return HttpServerResponse.empty({ status: renewed.value ? 204 : 404 });
+  }),
+);

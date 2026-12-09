@@ -988,6 +988,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
+    WebPush.layerRenewRoute,
     LinkedViews.layerLinkedViewRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,

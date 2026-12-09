@@ -51,6 +51,8 @@ object AgentNotifications {
   private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
   private const val ACTIVITY_ID = 73001
   private const val MAX_MESSAGE_AGE_MS = 10 * 60 * 1000L
+  // The relay and the server's own push can both announce one event, seconds apart.
+  private const val SAME_EVENT_WINDOW_MS = 30 * 1000L
   private const val RUNNING_LIFETIME_MS = 2 * 60 * 60 * 1000L
   private const val MAX_LIFETIME_MS = 24 * 60 * 60 * 1000L
 
@@ -184,7 +186,10 @@ object AgentNotifications {
     path == threadOnScreen &&
       ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
 
-  /** Posts one thread's alert, replacing that thread's previous one. */
+  /**
+   * Posts one thread's alert, replacing that thread's previous one, unless the thread already
+   * showed a newer one: [at] orders it against the relay's pushes for the same group too.
+   */
   @Synchronized
   internal fun postThreadAlert(
     context: Context,
@@ -192,20 +197,20 @@ object AgentNotifications {
     title: String,
     body: String,
     group: String,
-    path: String
+    path: String,
+    at: Long
   ) {
-    channels(context)
-    postAlert(
-      context,
-      scheme,
-      mapOf(
-        "alert_title" to title,
-        "alert_body" to body,
-        "alert_group" to group,
-        "alert_path" to path
-      ),
-      group
+    val data = mapOf(
+      "alert_title" to title,
+      "alert_body" to body,
+      "alert_group" to group,
+      "alert_path" to path,
+      "updated_at" to at.toString()
     )
+    val prefs = context.getSharedPreferences(STORE, Context.MODE_PRIVATE)
+    if (!advanceThreadAlert(prefs, data)) return
+    channels(context)
+    postAlert(context, scheme, data, group)
   }
 
   private fun postAlert(
@@ -223,7 +228,13 @@ object AgentNotifications {
     val tag = threadGroup?.let { "$ALERT_THREAD_TAG$it" } ?: ALERT_TAG
     val id = if (threadGroup != null) 0 else alertId.hashCode()
     val group = threadGroup ?: ALERT_TAG
+    val now = System.currentTimeMillis()
+    val repeat = threadGroup != null && manager(context).activeNotifications.any {
+      it.tag == tag && it.id == id && now - it.postTime in 0..SAME_EVENT_WINDOW_MS
+    }
     val notification = base(context, ALERT_CHANNEL)
+      // A second announcement of the thread's alert updates it without sounding again.
+      .setOnlyAlertOnce(repeat)
       .setContentTitle(title).setContentText(body)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setAutoCancel(true)
