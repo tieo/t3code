@@ -109,6 +109,9 @@ export const LINK_LABEL_HEADER = "t3-link-label";
  */
 export const CLIENT_LABEL_HEADER = "t3-client-label";
 
+/** How much of either label header is kept; the same bound as a client name at registration. */
+export const LABEL_HEADER_MAX_LENGTH = 100;
+
 export interface ClientModes {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
