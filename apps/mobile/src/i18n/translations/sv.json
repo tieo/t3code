@@ -14164,6 +14164,8 @@
   "878f426e9cad8be8": "Inloggningen gick ut",
   "0308bab3285da649": "Snoozad",
   "4793864ee3d4fb8e": "Filtrera värdar",
+  "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
+  "4e2cda7e59c8b279": "Limited",
   "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
   "1ea17acfdb86b419": "Använd en parkopplingskod i stället",
   "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],
