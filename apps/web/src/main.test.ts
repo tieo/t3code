@@ -18,7 +18,8 @@ async function bootThenFailLazyChunk(sessionStorage: Map<string, string>) {
     location: { reload },
   });
   vi.stubGlobal("window", page);
-  vi.stubGlobal("document", { getElementById: () => ({}) });
+  // The reload guard keys by the entry script, which this page has none of.
+  vi.stubGlobal("document", { getElementById: () => ({}), querySelector: () => null });
   try {
     const { boot } = await import("./bootstrap");
     await boot;
