@@ -95,6 +95,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.infoItemsMarkDone]: AuthOrchestrationOperateScope,
   [WS_METHODS.infoItemsAnswer]: AuthOrchestrationOperateScope,
   [WS_METHODS.infoItemsNotAResult]: AuthOrchestrationOperateScope,
+  [WS_METHODS.infoItemsRetrySecret]: AuthOrchestrationOperateScope,
   [WS_METHODS.infoItemsDismissKey]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,

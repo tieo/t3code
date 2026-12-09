@@ -11,7 +11,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import type { ClientInfoItem } from "./infoItems.ts";
 import {
+  createZenOverviewDeriver,
   deriveZenOverview,
+  stabilizeZenOverview,
   type ZenOverview,
   type ZenOverviewThread,
   zenEtaHistory,
@@ -422,25 +424,72 @@ describe("deriveZenOverview", () => {
     expect(need.find((row) => row.thread.threadId === "live-secret")?.top?.type).toBe("secret");
   });
 
-  it("a snoozed session stays quiet and out of the start count", () => {
+  it("a snoozed session stays quiet, unless its agent is blocked on the user", () => {
     const world = mockWorld();
-    world.threads[2] = { ...world.threads[2]!, snoozedUntil: at("18:00"), snoozedAt: at("14:05") };
+    const snooze = { snoozedUntil: at("18:00"), snoozedAt: at("14:05") };
+    // zen11 asks a question and cpu holds a new result; both are snoozed.
+    world.threads[2] = { ...world.threads[2]!, ...snooze };
+    world.threads[4] = { ...world.threads[4]!, ...snooze };
     const overview = derive(world);
-    expect(table(overview)).toContainEqual(["quiet", "zen11", "question"]);
+    expect(table(overview)).toContainEqual(["need", "zen11", "question"]);
+    expect(table(overview)).toContainEqual(["quiet", "cpu", "result"]);
+    const zen11 = overview.sections[0]!.rows.find((row) => row.thread.threadId === "zen11");
+    expect(zen11?.snoozed).toBe(true);
     expect(overview.start).toBe(4);
   });
 
-  it("keeps an owed request whose session it does not know, and leaves out archived ones", () => {
+  it("keeps owed requests of a session it does not know, archived or deleted, marked", () => {
     const world = mockWorld();
-    world.openItems.push(owed("elsewhere"));
+    world.openItems.push(owed("elsewhere"), owed("gone"));
     world.threads[6] = { ...world.threads[6]!, archivedAt: at("13:00") };
+    world.threads.push(thread("gone", { deletedAt: at("13:30") }));
+    world.infoItems.push(info("cron", { kind: "result", text: "Old result" }));
     const rows = derive(world).sections.flatMap((section) => section.rows);
     expect(rows.find((row) => row.thread.threadId === "elsewhere")).toMatchObject({
       section: "owed",
       title: null,
       projectId: null,
+      sessionEnded: null,
     });
-    expect(rows.find((row) => row.thread.threadId === "cron")).toBeUndefined();
+    const cron = rows.find((row) => row.thread.threadId === "cron");
+    expect(cron).toMatchObject({ section: "owed", title: "cron", sessionEnded: "archived" });
+    // Only what is still owed stays; the archived session's own items left with it.
+    expect(cron?.items.map((item) => item.type)).toEqual(["owed"]);
+    expect(rows.find((row) => row.thread.threadId === "gone")).toMatchObject({
+      section: "owed",
+      sessionEnded: "deleted",
+    });
+  });
+
+  it("a subagent's items show on its top-level session's row, naming the subagent", () => {
+    const world = mockWorld();
+    const subagentOf = (parent: string) => ({
+      lineage: {
+        relationshipToParent: "subagent",
+        parentThreadId: ThreadId.make(parent),
+      } as ZenOverviewThread["lineage"],
+    });
+    world.threads.push(thread("sub", subagentOf("rule")), thread("subsub", subagentOf("sub")));
+    world.infoItems.push(
+      info("subsub", {
+        kind: "decide",
+        text: "Which cache?",
+        options: ["Redis", "None"],
+        createdAt: at("14:10"),
+      }),
+    );
+    world.openItems.push(owed("sub"));
+    const overview = derive(world);
+    const rows = overview.sections.flatMap((section) => section.rows);
+    expect(rows.map((row) => row.thread.threadId)).not.toContain("sub");
+    expect(rows.map((row) => row.thread.threadId)).not.toContain("subsub");
+    const rule = rows.find((row) => row.thread.threadId === "rule")!;
+    expect(rule.section).toBe("need");
+    expect(rule.top).toMatchObject({
+      type: "decide",
+      subagent: { thread: { environmentId: env, threadId: "subsub" }, title: "subsub" },
+    });
+    expect(rule.items.find((item) => item.type === "owed")?.subagent?.title).toBe("sub");
   });
 
   it("Z2: forty sessions each get exactly one row", () => {
@@ -606,5 +655,49 @@ describe("zenThreadPins", () => {
   it("keeps a result read while the thread is open, so it does not vanish under the reader", () => {
     const read = info("refund", { kind: "result", text: "Read here.", state: "seen" });
     expect(pinned([read], new Set([read.itemId]))).toEqual([["result", "Read here."]]);
+  });
+});
+
+describe("createZenOverviewDeriver", () => {
+  // 200 sessions, each with a result, as one overview holds them.
+  const bigWorld = () => {
+    const threads = Array.from({ length: 200 }, (_, index) =>
+      thread(`s${index}`, { updatedAt: at("10:00") }),
+    );
+    const infoItems = threads.map((entry) =>
+      info(entry.id, { kind: "result", text: `Result of ${entry.id}`, state: "seen" }),
+    );
+    return { threads, infoItems, openItems: [] as Array<ZenOpenItem>, turnEnds: [], now: NOW };
+  };
+  const rowsOf = (overview: ZenOverview) => overview.sections.flatMap((section) => section.rows);
+
+  it("derives once per change of its inputs and keeps every unchanged row the same object", () => {
+    const derive = createZenOverviewDeriver();
+    const world = bigWorld();
+    const first = derive(world);
+    expect(rowsOf(first)).toHaveLength(200);
+    expect(derive({ ...world })).toBe(first);
+    // One session's event: only its row is a new object, so only it re-renders.
+    const threads = world.threads.map((entry, index) =>
+      index === 7 ? { ...entry, updatedAt: at("14:00") } : entry,
+    );
+    const next = derive({ ...world, threads });
+    const before = new Set(rowsOf(first));
+    const rerendered = rowsOf(next).filter((row) => !before.has(row));
+    expect(rerendered.map((row) => row.thread.threadId)).toEqual(["s7"]);
+  });
+});
+
+describe("stabilizeZenOverview", () => {
+  it("keeps an unchanged overview as the same object and replaces a changed row", () => {
+    const world = mockWorld();
+    const first = derive(world);
+    expect(stabilizeZenOverview(first, derive(world))).toBe(first);
+    world.infoItems[0] = { ...world.infoItems[0]!, eta: at("15:00") };
+    const moved = stabilizeZenOverview(first, derive(world));
+    const refund = moved.sections
+      .flatMap((section) => section.rows)
+      .find((row) => row.thread.threadId === "refund");
+    expect(refund?.top?.eta).toBe(at("15:00"));
   });
 });

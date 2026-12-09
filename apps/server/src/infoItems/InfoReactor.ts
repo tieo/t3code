@@ -4,6 +4,7 @@
 // run.updated, and the check runs on the text generation model the user chose.
 import {
   CommandId,
+  type InfoItem,
   isListedThreadLineage,
   MessageId,
   type OrchestrationV2DomainEvent,
@@ -14,6 +15,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
@@ -47,15 +49,39 @@ import {
 } from "./shadowCheck.ts";
 
 const OVERDUE_MESSAGE_PREFIX = "message:info-overdue:";
-const OWED_OVERDUE_MESSAGE_PREFIX = "message:info-owed-overdue:";
 const SWEEP_EVERY = "1 minute";
 const PRUNE_EVERY = "1 hour";
+
+interface OverdueOfThread {
+  readonly slots: Array<InfoItem>;
+  readonly owed: Array<InfoItems.OwedOverdue>;
+}
+
+/** One line per wait that passed, each saying how the session answers it. */
+function overdueLines(due: OverdueOfThread): Array<string> {
+  return [
+    ...due.slots.map((slot) =>
+      slot.kind === "status"
+        ? `- Your status ("${slot.text}") passed its eta ${slot.eta}. Call tell_user with kind status: a new eta, or ended:true when it is over.`
+        : `- Your status \`${slot.key}\` ("${slot.text}") passed its eta ${slot.eta}. Call tell_user with that key: a new eta, or ended:true when it is over.`,
+    ),
+    ...due.owed.map(
+      (item) =>
+        `- The user's request ${item.itemId} ("${item.text.slice(0, 200)}") passed its waitUntil ${item.waitUntil}. Call open_item_progress with a new waitUntil, or open_item_close when it is done.`,
+    ),
+  ];
+}
 
 export class InfoReactor extends Context.Service<
   InfoReactor,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
+    /** What passes without an event: phone steps past their eta, overdue alerts, spent limits. */
+    readonly sweep: () => Effect.Effect<
+      void,
+      InfoItems.InfoItemsStorageError | InfoItems.InfoItemRefusedError
+    >;
   }
 >()("t3/infoItems/InfoReactor") {}
 
@@ -135,6 +161,9 @@ const make = Effect.gen(function* () {
 
   const handle: InfoReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
+      if (event.type === "thread.archived" || event.type === "thread.deleted") {
+        return yield* infos.endThread(event.threadId);
+      }
       if (event.type !== "run.updated" || event.payload.status !== "completed") return;
       const run = event.payload;
       if (!firstCompletion(run.id)) return;
@@ -177,51 +206,69 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  /** Alerts the owner of each slot past its eta, once, so it moves the eta or ends the slot. */
-  const alertOverdue = Effect.fnUntraced(function* () {
-    for (const item of yield* infos.takeOverdue()) {
-      if (item.threadId === null || item.key === undefined) continue;
-      const text =
-        item.kind === "status"
-          ? `[T3 Code, not the user] Your status ("${item.text}") passed its eta ${item.eta}. Call tell_user with kind status: a new eta, or ended:true when it is over.`
-          : `[T3 Code, not the user] Your status \`${item.key}\` ("${item.text}") passed its eta ${item.eta}. Call tell_user with that key: a new eta, or ended:true when it is over.`;
-      yield* engine.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`server:info-overdue:${item.itemId}`),
-        threadId: item.threadId as ThreadId,
-        messageId: MessageId.make(`${OVERDUE_MESSAGE_PREFIX}${item.itemId}`),
-        text,
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      });
-    }
-  });
-
   /**
-   * Alerts the owner of each open item past its waitUntil, once per waitUntil, so it records
-   * progress with a new one or closes the item; the user felt that miss, so it counts against
-   * the owner's model.
+   * One alert per session per sweep for everything it owns past its time. A wait is claimed only
+   * once its alert went out, so a failed dispatch is retried next sweep; an archived, deleted or
+   * missing session is not woken and its waits are claimed quietly.
    */
-  const alertOwedOverdue = Effect.fnUntraced(function* () {
-    for (const item of yield* infos.takeOwedOverdue()) {
-      const shell = yield* projections
-        .getThreadShell(item.ownerThreadId)
-        .pipe(Effect.orElseSucceed(() => null));
-      if (shell === null || shell.archivedAt !== null) continue;
-      yield* infos.recordFeltMiss(shell.modelSelection.model, "owed-overdue");
-      yield* engine.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`server:info-owed-overdue:${item.itemId}:${item.waitUntil}`),
-        threadId: item.ownerThreadId,
-        messageId: MessageId.make(`${OWED_OVERDUE_MESSAGE_PREFIX}${item.itemId}:${item.waitUntil}`),
-        text: `[T3 Code, not the user] The user's request ${item.itemId} ("${item.text.slice(0, 200)}") passed its waitUntil ${item.waitUntil}. Call open_item_progress with a new waitUntil, or open_item_close when it is done.`,
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
+  const alertOverdue = Effect.fnUntraced(function* () {
+    const { slots, owed } = yield* infos.overdue();
+    const byThread = new Map<ThreadId, OverdueOfThread>();
+    const entry = (threadId: ThreadId) => {
+      const existing = byThread.get(threadId) ?? { slots: [], owed: [] };
+      byThread.set(threadId, existing);
+      return existing;
+    };
+    for (const slot of slots) {
+      if (slot.threadId !== null && slot.key !== undefined) entry(slot.threadId).slots.push(slot);
+    }
+    for (const item of owed) entry(item.ownerThreadId).owed.push(item);
+    for (const [threadId, due] of byThread) {
+      const claim = infos.claimOverdue({
+        slots: due.slots.map((slot) => slot.itemId),
+        owed: due.owed.map(({ itemId, waitUntil }) => ({ itemId, waitUntil })),
       });
+      const shell = yield* projections
+        .getThreadShell(threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) {
+        yield* claim;
+        continue;
+      }
+      const lines = overdueLines(due);
+      const stamp = Hash.string(
+        [
+          ...due.slots.map((slot) => `${slot.itemId}@${slot.eta}`),
+          ...due.owed.map((item) => `${item.itemId}@${item.waitUntil}`),
+        ].join(","),
+      );
+      const sent = yield* engine
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:info-overdue:${threadId}:${stamp}`),
+          threadId,
+          messageId: MessageId.make(`${OVERDUE_MESSAGE_PREFIX}${threadId}:${stamp}`),
+          text: `[T3 Code, not the user] Past their time:\n${lines.join("\n")}`,
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        })
+        .pipe(
+          Effect.as(true),
+          Effect.catch((error) =>
+            Effect.logWarning("info overdue alert not sent, retried next sweep", {
+              threadId,
+              error,
+            }).pipe(Effect.as(false)),
+          ),
+        );
+      if (!sent) continue;
+      yield* claim;
+      // The user felt each owed wait that passed, so it counts against the owner's model.
+      for (const _ of due.owed) {
+        yield* infos.recordFeltMiss(shell.modelSelection.model, "owed-overdue");
+      }
     }
   });
 
@@ -250,11 +297,19 @@ const make = Effect.gen(function* () {
     }
   });
 
+  const sweep = Effect.fn("InfoReactor.sweep")(function* () {
+    yield* infos.endPastPhoneSteps();
+    yield* alertOverdue();
+    yield* syncLimits(yield* registry.getProviders);
+  });
+
   const start: InfoReactor["Service"]["start"] = Effect.fn("InfoReactor.start")(function* () {
     const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) =>
-        event.type === "run.updated" && event.payload.status === "completed"
+        (event.type === "run.updated" && event.payload.status === "completed") ||
+        event.type === "thread.archived" ||
+        event.type === "thread.deleted"
           ? threadReactions.run(event.threadId, handle(event))
           : Effect.void,
       ).pipe(
@@ -270,11 +325,7 @@ const make = Effect.gen(function* () {
     );
     // A reset or an eta passes without any event, so a slow sweep notices both.
     yield* forkParked(
-      Effect.gen(function* () {
-        yield* alertOverdue();
-        yield* alertOwedOverdue();
-        yield* syncLimits(yield* registry.getProviders);
-      }).pipe(
+      sweep().pipe(
         Effect.catchCause((cause) => Effect.logWarning("info sweep failed", { cause })),
         Effect.repeat(Schedule.spaced(SWEEP_EVERY)),
         Effect.asVoid,
@@ -289,7 +340,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return { start, handle } satisfies InfoReactor["Service"];
+  return { start, handle, sweep } satisfies InfoReactor["Service"];
 });
 
 export const layer = Layer.effect(InfoReactor, make);
