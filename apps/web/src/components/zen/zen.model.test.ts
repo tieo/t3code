@@ -549,6 +549,8 @@ function openItemOf(world: World, thread: string) {
     createdAt: iso(th.openItemCreatedMs),
     lastProgressAt: null,
     lastNote: null,
+    waitUntil: null,
+    waitingFor: null,
   };
 }
 

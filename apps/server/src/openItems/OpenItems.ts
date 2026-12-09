@@ -23,6 +23,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 /** How much of a message a send between threads records as progress. */
 const SEND_NOTE_LENGTH = 200;
+/** How many notes before the last one an item keeps, so one wrong note cannot lose the state. */
+const EARLIER_NOTES = 3;
 /** How many closed items a list returns when the caller names no limit. */
 const DEFAULT_CLOSED_LIMIT = 50;
 /**
@@ -59,10 +61,19 @@ const OpenItemRow = Schema.Struct({
   createdAt: Schema.String,
   lastProgressAt: Schema.NullOr(Schema.String),
   lastNote: Schema.NullOr(Schema.String),
+  waitUntil: Schema.NullOr(Schema.String),
+  waitingFor: Schema.NullOr(Schema.String),
   resolution: Schema.NullOr(OpenItemResolution),
   closedAt: Schema.NullOr(Schema.String),
 });
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(OpenItemRow));
+const NoteRow = Schema.Struct({
+  itemId: OpenItemId,
+  at: Schema.String,
+  byThreadId: Schema.NullOr(ThreadId),
+  note: Schema.String,
+});
+const decodeNoteRows = Schema.decodeUnknownEffect(Schema.Array(NoteRow));
 
 const toItem = ({
   resolution,
@@ -93,6 +104,11 @@ export class OpenItems extends Context.Service<
       readonly itemId: OpenItemId;
       readonly note: string;
       readonly byThreadId: ThreadId;
+      /** The thread the item now waits on; the owner stays when none is named. */
+      readonly blockedOnThreadId?: ThreadId | undefined;
+      /** Each progress states the wait anew: one that names none clears it. */
+      readonly waitUntil?: string | undefined;
+      readonly waitingFor?: string | undefined;
     }) => Effect.Effect<
       { readonly updatedAt: string },
       OpenItemNotFoundError | OpenItemsStorageError
@@ -119,20 +135,26 @@ export class OpenItems extends Context.Service<
       readonly limit?: number | undefined;
     }) => Effect.Effect<ReadonlyArray<OrchestratorMcpOpenItem>, OpenItemsStorageError>;
     /**
-     * Records what a message one thread sent another means for open items: progress on the
-     * receiver's open items that wait on the sender, and a new item when the send carries one.
+     * Records the open item a message one thread sent another names: a new item it carries, or
+     * progress on the item whose id it gives. A send that names none touches no item, since a
+     * message between two threads is no evidence about any one of their items.
      */
     readonly recordSend: (input: {
       readonly senderThreadId: ThreadId;
       readonly targetThreadId: ThreadId;
       readonly messageId: MessageId;
       readonly message: string;
-      readonly openItem?: { readonly text: string; readonly kind?: OpenItemKind | undefined };
-    }) => Effect.Effect<{ readonly openItemId?: OpenItemId }, OpenItemsStorageError>;
+      readonly openItem?:
+        | { readonly text: string; readonly kind?: OpenItemKind | undefined }
+        | { readonly itemId: OpenItemId };
+    }) => Effect.Effect<
+      { readonly openItemId?: OpenItemId },
+      OpenItemNotFoundError | OpenItemsStorageError
+    >;
   }
 >()("t3/openItems/OpenItems") {}
 
-function liveItem(item: OrchestratorMcpOpenItem): OrchestratorMcpOpenItem {
+function liveItem({ earlierNotes: _, ...item }: OrchestratorMcpOpenItem): OrchestratorMcpOpenItem {
   // Counted in code points, so a cut never splits a surrogate pair.
   const text = Array.from(item.text);
   return text.length <= LIVE_TEXT_LENGTH
@@ -149,6 +171,8 @@ const sameLiveList = (left: OpenItemsListResult, right: OpenItemsListResult) =>
       item.itemId === other.itemId &&
       item.lastProgressAt === other.lastProgressAt &&
       item.lastNote === other.lastNote &&
+      item.waitUntil === other.waitUntil &&
+      item.waitingFor === other.waitingFor &&
       item.text === other.text
     );
   });
@@ -175,18 +199,83 @@ const make = Effect.gen(function* () {
     // Every send between two threads looks up the sender's open items on the receiver.
     sql`CREATE INDEX IF NOT EXISTS open_items_blocked_on_idx
       ON open_items(blocked_on_thread_id, closed_at)`,
+    sql`CREATE TABLE IF NOT EXISTS open_item_notes (
+      item_id TEXT NOT NULL, at TEXT NOT NULL, by_thread_id TEXT, note TEXT NOT NULL
+    )`,
+    sql`CREATE INDEX IF NOT EXISTS open_item_notes_item_idx ON open_item_notes(item_id)`,
   ]).pipe(Effect.mapError(storageError("create the table for")));
+  const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(open_items)`.pipe(
+    Effect.mapError(storageError("read the table of")),
+  );
+  const hasColumn = (column: string) => columns.some(({ name }) => name === column);
+  yield* Effect.all([
+    hasColumn("wait_until") ? Effect.void : sql`ALTER TABLE open_items ADD COLUMN wait_until TEXT`,
+    hasColumn("waiting_for")
+      ? Effect.void
+      : sql`ALTER TABLE open_items ADD COLUMN waiting_for TEXT`,
+    // Items noted before the history existed start it with their last note.
+    sql`
+      INSERT INTO open_item_notes (item_id, at, by_thread_id, note)
+      SELECT item_id, COALESCE(last_progress_at, created_at), last_progress_by_thread_id, last_note
+      FROM open_items
+      WHERE last_note IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM open_item_notes n WHERE n.item_id = open_items.item_id)
+    `,
+  ]).pipe(Effect.mapError(storageError("upgrade the table of")));
+
+  // Every note an item takes also goes to its history, which keeps the last few.
+  const recordNote = (itemId: OpenItemId, at: string, byThreadId: ThreadId | null, note: string) =>
+    Effect.all([
+      sql`INSERT INTO open_item_notes ${sql.insert({
+        item_id: itemId,
+        at,
+        by_thread_id: byThreadId,
+        note,
+      })}`,
+      sql`
+        DELETE FROM open_item_notes WHERE item_id = ${itemId} AND rowid NOT IN (
+          SELECT rowid FROM open_item_notes WHERE item_id = ${itemId}
+          ORDER BY rowid DESC LIMIT ${EARLIER_NOTES + 1}
+        )
+      `,
+    ]);
+
+  const withEarlierNotes = Effect.fn("OpenItems.withEarlierNotes")(function* (
+    items: ReadonlyArray<OrchestratorMcpOpenItem>,
+  ) {
+    const noted = items.filter((item) => item.lastNote !== null).map((item) => item.itemId);
+    if (noted.length === 0) return items;
+    const rows = yield* sql`
+        SELECT item_id AS "itemId", at, by_thread_id AS "byThreadId", note
+        FROM open_item_notes WHERE item_id IN ${sql.in(noted)} ORDER BY rowid DESC
+      `.pipe(Effect.flatMap(decodeNoteRows));
+    const byItem = new Map<OpenItemId, Array<typeof NoteRow.Type>>();
+    for (const row of rows) {
+      const notes = byItem.get(row.itemId) ?? [];
+      notes.push(row);
+      byItem.set(row.itemId, notes);
+    }
+    return items.map((item) => {
+      // The newest row is the last note itself.
+      const earlier = (byItem.get(item.itemId) ?? [])
+        .slice(1, EARLIER_NOTES + 1)
+        .map(({ at, byThreadId, note }) => ({ at, byThreadId, note }));
+      return earlier.length === 0 ? item : { ...item, earlierNotes: earlier };
+    });
+  });
 
   const select = (where: ReturnType<typeof sql.and>, order = sql`ORDER BY created_at, rowid`) =>
     sql`
       SELECT item_id AS "itemId", text, kind, asker_thread_id AS "askerThreadId",
         blocked_on_thread_id AS "blockedOnThreadId", created_at AS "createdAt",
-        last_progress_at AS "lastProgressAt", last_note AS "lastNote", resolution,
+        last_progress_at AS "lastProgressAt", last_note AS "lastNote",
+        wait_until AS "waitUntil", waiting_for AS "waitingFor", resolution,
         closed_at AS "closedAt"
       FROM open_items WHERE ${where} ${order}
     `.pipe(
       Effect.flatMap(decodeRows),
       Effect.map((rows) => rows.map(toItem)),
+      Effect.flatMap(withEarlierNotes),
     );
 
   const create = Effect.fn("OpenItems.create")(
@@ -212,16 +301,29 @@ const make = Effect.gen(function* () {
     itemId,
     note,
     byThreadId,
+    blockedOnThreadId,
+    waitUntil,
+    waitingFor,
   }: Parameters<OpenItems["Service"]["progress"]>[0]) {
     const updatedAt = yield* now;
-    const updated = yield* sql`
-      UPDATE open_items
-      SET last_progress_at = ${updatedAt}, last_note = ${note},
-        last_progress_by_thread_id = ${byThreadId}
-      WHERE item_id = ${itemId}
-      RETURNING item_id
-    `.pipe(Effect.mapError(storageError("record progress on")));
-    if (updated.length === 0) return yield* new OpenItemNotFoundError({ itemId });
+    const updated = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql`
+            UPDATE open_items
+            SET last_progress_at = ${updatedAt}, last_note = ${note},
+              last_progress_by_thread_id = ${byThreadId},
+              blocked_on_thread_id = COALESCE(${blockedOnThreadId ?? null}, blocked_on_thread_id),
+              wait_until = ${waitUntil ?? null}, waiting_for = ${waitingFor ?? null}
+            WHERE item_id = ${itemId}
+            RETURNING item_id
+          `;
+          if (rows.length > 0) yield* recordNote(itemId, updatedAt, byThreadId, note);
+          return rows.length > 0;
+        }),
+      )
+      .pipe(Effect.mapError(storageError("record progress on")));
+    if (!updated) return yield* new OpenItemNotFoundError({ itemId });
     yield* changed;
     return { updatedAt };
   });
@@ -233,12 +335,22 @@ const make = Effect.gen(function* () {
   }: Parameters<OpenItems["Service"]["close"]>[0]) {
     const closedAt = yield* now;
     // A closing note is the item's last word, so it shows where a list reads its notes.
-    yield* sql`
-      UPDATE open_items
-      SET resolution = ${resolution}, closed_at = ${closedAt},
-        last_note = COALESCE(${note ?? null}, last_note)
-      WHERE item_id = ${itemId} AND closed_at IS NULL
-    `.pipe(Effect.mapError(storageError("close")));
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const rows = yield* sql`
+            UPDATE open_items
+            SET resolution = ${resolution}, closed_at = ${closedAt},
+              last_note = COALESCE(${note ?? null}, last_note)
+            WHERE item_id = ${itemId} AND closed_at IS NULL
+            RETURNING item_id
+          `;
+          if (rows.length > 0 && note !== undefined) {
+            yield* recordNote(itemId, closedAt, null, note);
+          }
+        }),
+      )
+      .pipe(Effect.mapError(storageError("close")));
     const [item] = yield* select(sql.and([sql`item_id = ${itemId}`])).pipe(
       Effect.mapError(storageError("close")),
     );
@@ -280,20 +392,30 @@ const make = Effect.gen(function* () {
 
   const recordSend = Effect.fn("OpenItems.recordSend")(
     function* (input: Parameters<OpenItems["Service"]["recordSend"]>[0]) {
-      // Counted in code points, so a cut never splits a surrogate pair.
-      const note = Array.from(input.message).slice(0, SEND_NOTE_LENGTH).join("");
-      const updatedAt = yield* now;
-      // Most sends wait on no open item; only one that moved an item tells the clients.
-      const moved = yield* sql`
-        UPDATE open_items
-        SET last_progress_at = ${updatedAt}, last_note = ${note},
-          last_progress_by_thread_id = ${input.senderThreadId}
-        WHERE blocked_on_thread_id = ${input.senderThreadId}
-          AND asker_thread_id = ${input.targetThreadId} AND closed_at IS NULL
-        RETURNING item_id
-      `;
-      if (moved.length > 0) yield* changed;
       if (input.openItem === undefined) return {};
+      if ("itemId" in input.openItem) {
+        const { itemId } = input.openItem;
+        // The wait is the item owner's to state, so a message about the item leaves it.
+        const updatedAt = yield* now;
+        // Counted in code points, so a cut never splits a surrogate pair.
+        const note = Array.from(input.message).slice(0, SEND_NOTE_LENGTH).join("");
+        const moved = yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const rows = yield* sql`
+              UPDATE open_items
+              SET last_progress_at = ${updatedAt}, last_note = ${note},
+                last_progress_by_thread_id = ${input.senderThreadId}
+              WHERE item_id = ${itemId}
+              RETURNING item_id
+            `;
+            if (rows.length > 0) yield* recordNote(itemId, updatedAt, input.senderThreadId, note);
+            return rows.length > 0;
+          }),
+        );
+        if (!moved) return yield* new OpenItemNotFoundError({ itemId });
+        yield* changed;
+        return { openItemId: itemId };
+      }
       const { itemId } = yield* create({
         text: input.openItem.text,
         kind: input.openItem.kind ?? "request",
@@ -304,7 +426,9 @@ const make = Effect.gen(function* () {
       return { openItemId: itemId };
     },
     Effect.mapError((error) =>
-      error._tag === "OpenItemsStorageError" ? error : storageError("record a send in")(error),
+      error._tag === "OpenItemsStorageError" || error._tag === "OpenItemNotFoundError"
+        ? error
+        : storageError("record a send in")(error),
     ),
   );
 

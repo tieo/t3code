@@ -12,6 +12,7 @@ import * as OpenItems from "./OpenItems.ts";
 const asker = ThreadId.make("thread-asker");
 const worker = ThreadId.make("thread-worker");
 const other = ThreadId.make("thread-other");
+const waiter = ThreadId.make("thread-waiter");
 
 const layer = OpenItems.layer.pipe(
   Layer.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
@@ -54,6 +55,8 @@ it.layer(layer)("OpenItems", (it) => {
             createdAt: created.createdAt,
             lastProgressAt: updatedAt,
             lastNote: "found the cause",
+            waitUntil: null,
+            waitingFor: null,
             state: "open",
           },
         ]);
@@ -109,7 +112,12 @@ it.layer(layer)("OpenItems", (it) => {
           assert.strictEqual(reopened.resolution, undefined);
           // Reopening undoes the close and keeps what was said on the way.
           assert.strictEqual(reopened.lastNote, "shipped");
-          assert.deepStrictEqual(yield* pull, [{ items: [reopened], total: 1 }]);
+          // Clients get the last note only; the earlier ones are for agents reading the item.
+          const { earlierNotes, ...live } = reopened;
+          assert.deepStrictEqual(earlierNotes, [
+            { at: updatedAt, byThreadId: worker, note: "found the cause" },
+          ]);
+          assert.deepStrictEqual(yield* pull, [{ items: [live], total: 1 }]);
           yield* openItems.close({ itemId: created.itemId, resolution: "done" });
           assert.deepStrictEqual(yield* pull, [{ items: [], total: 0 }]);
         }),
@@ -157,7 +165,7 @@ it.layer(layer)("OpenItems", (it) => {
     }),
   );
 
-  it.effect("records a send's new item and its progress on items waiting on the sender", () =>
+  it.effect("records a send's new item, and progress only on the item a send names", () =>
     Effect.gen(function* () {
       const openItems = yield* OpenItems.OpenItems;
       const sent = yield* openItems.recordSend({
@@ -169,6 +177,12 @@ it.layer(layer)("OpenItems", (it) => {
       });
       const itemId = sent.openItemId;
       if (itemId === undefined) return assert.fail("the send recorded no item");
+      const second = yield* openItems.create({
+        text: "also fix the icon",
+        kind: "request",
+        askerThreadId: asker,
+        blockedOnThreadId: worker,
+      });
       const [item] = yield* openItems.list({ state: "open", threadId: worker });
       assert.strictEqual(item?.itemId, itemId);
       assert.strictEqual(item?.kind, "request");
@@ -176,52 +190,116 @@ it.layer(layer)("OpenItems", (it) => {
       assert.strictEqual(item?.blockedOnThreadId, worker);
       assert.strictEqual(item?.lastProgressAt, null);
 
-      // The asker writing again is no progress on its own item.
+      // A send that names no item is progress on none, whoever sends it.
+      for (const [sender, target] of [
+        [asker, worker],
+        [worker, asker],
+        [other, asker],
+      ] as const) {
+        assert.deepStrictEqual(
+          yield* openItems.recordSend({
+            senderThreadId: sender,
+            targetThreadId: target,
+            messageId: MessageId.make(`message-${sender}`),
+            message: "about something else",
+          }),
+          {},
+        );
+      }
       assert.deepStrictEqual(
-        yield* openItems.recordSend({
-          senderThreadId: asker,
-          targetThreadId: worker,
-          messageId: MessageId.make("message-nudge"),
-          message: "any news?",
-        }),
-        {},
-      );
-      // A third thread's message is no progress on it either.
-      yield* openItems.recordSend({
-        senderThreadId: other,
-        targetThreadId: asker,
-        messageId: MessageId.make("message-other"),
-        message: "unrelated",
-      });
-      assert.strictEqual(
-        (yield* openItems.list({ state: "open", threadId: worker }))[0]?.lastNote,
-        null,
+        (yield* openItems.list({ state: "open", threadId: worker })).map((open) => open.lastNote),
+        [null, null],
       );
 
       yield* TestClock.adjust("1 minute");
       const reply = `${"x".repeat(199)}😀 and more`;
-      yield* openItems.recordSend({
-        senderThreadId: worker,
-        targetThreadId: asker,
-        messageId: MessageId.make("message-reply"),
-        message: reply,
-      });
-      const [progressed] = yield* openItems.list({ state: "open", threadId: worker });
-      assert.strictEqual(progressed?.lastNote, `${"x".repeat(199)}😀`);
-      assert.isNotNull(progressed?.lastProgressAt);
-
-      // A closed item takes no more progress from sends.
-      yield* openItems.close({ itemId, resolution: "done" });
-      yield* openItems.recordSend({
-        senderThreadId: worker,
-        targetThreadId: asker,
-        messageId: MessageId.make("message-late"),
-        message: "late",
-      });
-      const closed = (yield* openItems.list({ state: "closed", threadId: worker })).find(
-        (candidate) => candidate.itemId === itemId,
+      assert.deepStrictEqual(
+        yield* openItems.recordSend({
+          senderThreadId: worker,
+          targetThreadId: asker,
+          messageId: MessageId.make("message-reply"),
+          message: reply,
+          openItem: { itemId },
+        }),
+        { openItemId: itemId },
       );
-      assert.strictEqual(closed?.lastNote, `${"x".repeat(199)}😀`);
+      const progressed = yield* openItems.list({ state: "open", threadId: worker });
+      assert.strictEqual(progressed[0]?.lastNote, `${"x".repeat(199)}😀`);
+      assert.isNotNull(progressed[0]?.lastProgressAt);
+      assert.strictEqual(progressed[1]?.itemId, second.itemId);
+      assert.strictEqual(progressed[1]?.lastNote, null);
+
+      const missing = yield* Effect.flip(
+        openItems.recordSend({
+          senderThreadId: worker,
+          targetThreadId: asker,
+          messageId: MessageId.make("message-missing"),
+          message: "done",
+          openItem: { itemId: OpenItemId.make("open-item:missing") },
+        }),
+      );
+      assert.strictEqual(missing._tag, "OpenItemNotFoundError");
+    }),
+  );
+
+  it.effect("keeps what an item waits for and the notes before the last", () =>
+    Effect.gen(function* () {
+      const openItems = yield* OpenItems.OpenItems;
+      const { itemId } = yield* openItems.create({
+        text: "ship the fix",
+        kind: "request",
+        askerThreadId: waiter,
+        blockedOnThreadId: worker,
+      });
+      const at: Array<string> = [];
+      for (const [note, wait] of [
+        ["started", {}],
+        ["built", { waitUntil: "2026-12-10", waitingFor: "CI on build-host" }],
+        ["deployed", {}],
+      ] as const) {
+        yield* TestClock.adjust("1 minute");
+        at.push(
+          (yield* openItems.progress({ itemId, note, byThreadId: worker, ...wait })).updatedAt,
+        );
+        if (note === "built") {
+          const [waiting] = yield* openItems.list({ state: "open", threadId: waiter });
+          assert.strictEqual(waiting?.waitUntil, "2026-12-10");
+          assert.strictEqual(waiting?.waitingFor, "CI on build-host");
+        }
+      }
+      // A progress can hand the item to a new owner; one that names none keeps it.
+      yield* TestClock.adjust("1 minute");
+      const handedOver = yield* openItems.progress({
+        itemId,
+        note: "handed over",
+        byThreadId: worker,
+        blockedOnThreadId: other,
+      });
+      yield* TestClock.adjust("1 minute");
+      yield* openItems.progress({
+        itemId,
+        note: "user tried it",
+        byThreadId: other,
+        waitingFor: "the user's answer",
+      });
+      const [item] = yield* openItems.list({ state: "open", threadId: waiter });
+      assert.strictEqual(item?.blockedOnThreadId, other);
+      // Each progress states the wait anew, so one that names none clears it.
+      assert.strictEqual(item?.waitUntil, null);
+      assert.strictEqual(item?.waitingFor, "the user's answer");
+      assert.strictEqual(item?.lastNote, "user tried it");
+      assert.deepStrictEqual(
+        item?.earlierNotes?.map(({ at: noted, byThreadId, note }): ReadonlyArray<unknown> => [
+          noted,
+          byThreadId,
+          note,
+        ]),
+        [
+          [handedOver.updatedAt, worker, "handed over"],
+          [at[2], worker, "deployed"],
+          [at[1], worker, "built"],
+        ],
+      );
     }),
   );
 });

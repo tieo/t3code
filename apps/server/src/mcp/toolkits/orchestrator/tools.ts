@@ -239,7 +239,7 @@ const OpenItemCreateTool = Tool.make("open_item_create", {
 
 const OpenItemProgressTool = Tool.make("open_item_progress", {
   description:
-    "Record progress on an open item by `itemId`: what was done or is next, in `note`. It replaces the last note.",
+    "Record progress on an open item by `itemId`: what was done or is next, in `note`. Set `waitUntil` or `waitingFor` while it waits; a progress without them clears the wait.",
   parameters: OrchestratorMcpOpenItemProgressInput,
   success: OrchestratorMcpOpenItemProgressResult,
   failure: OrchestratorMcpFailure,
