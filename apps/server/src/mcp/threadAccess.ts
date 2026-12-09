@@ -126,6 +126,18 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   });
 });
 
+/** Refuses a thread id that names no live thread here, such as an owner handed an item. */
+export const assertThreadExists = Effect.fn("mcp.assertThreadExists")(function* (
+  threadId: ThreadId,
+) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
+  if (shell === null || shell.deletedAt !== null) {
+    return yield* threadNotFound(threads, scope, threadId, `No thread has the id ${threadId}.`);
+  }
+});
+
 export const unavailable = () =>
   new OrchestratorMcpFailure({
     code: "orchestration_error",

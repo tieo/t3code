@@ -219,12 +219,6 @@ export function ZenProgress({ note, at }: { note: string | null; at: string | nu
   );
 }
 
-// A bare day parses as UTC midnight, so it is shown in UTC to stay that day.
-const WAIT_DAY_FORMAT = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeZone: "UTC",
-});
-
 /** What a request waits on now, as the thread working on it last said. */
 export function ZenWaiting({
   until,
@@ -243,9 +237,7 @@ export function ZenWaiting({
       <span className="wrap-anywhere">{waitingFor}</span>
       {until ? (
         <time className="pt-0.5 text-xs tabular-nums" dateTime={until}>
-          {/^\d{4}-\d{2}-\d{2}$/.test(until)
-            ? WAIT_DAY_FORMAT.format(new Date(until))
-            : formatUpcomingTimestamp(until, timestampFormat, Date.parse(now), undefined, m)}
+          {formatUpcomingTimestamp(until, timestampFormat, Date.parse(now), undefined, m)}
         </time>
       ) : null}
     </p>
