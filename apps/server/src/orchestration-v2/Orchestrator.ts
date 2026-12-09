@@ -19048,7 +19048,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // The keyed semaphores are neither reentrant nor deadlock-aware.
       const terminal = delegatedTaskTerminalStatus(run.status) !== null;
       const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
-      if (awaitingCapture) yield* reactAfterFailedCapture(stored);
+      if (awaitingCapture) {
+        yield* reactAfterFailedCapture(stored);
+        // A wake the provider began during this run is not held by its capture; nothing else starts.
+        yield* threadDispatch.withLock(threadId, startNextQueuedRun(threadId)).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to start a provider wake during capture", {
+              threadId,
+              cause,
+            }),
+          ),
+        );
+      }
       if (terminal && !awaitingCapture) {
         // Before the parent hears of the failure: a pending continuation keeps the task open.
         if (run.status === "failed" && run.restartContinuationOfRunId !== undefined) {
