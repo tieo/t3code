@@ -31,7 +31,6 @@ import { routineSpan } from "@t3tools/shared/observability";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
-
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
@@ -182,11 +181,10 @@ function entryCandidates(
 }
 
 /**
- * Where a limited thread goes: with seat moves on, its own model on another seat of its group,
- * then each chain entry after its model (from the top when the chain lacks it) on a seat of its
- * group, picked by the rule new threads use: known room first, unknown after, full never.
- * Accounts of different groups (personal, work) never take each other's threads, and a seat
- * without a group only takes threads of other seats without one.
+ * Where a limited thread goes: with seat moves on, its own model on another seat, then each chain
+ * entry after its model (from the top when the chain lacks it), picked by known room first,
+ * unknown after, full never. Seats of another group (personal, work), or with a group where the
+ * failed seat has none, never take it.
  */
 function limitedThreadTarget(
   context: ProjectionStore.ProjectionSeatMoveContext,
