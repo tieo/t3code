@@ -1,6 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  afterCheck,
+  checkMayRun,
+  initialCheckState,
+  isCheckedDriver,
   isStatusPull,
   parseShadowVerdict,
   SHADOW_CHECK_INSTRUCTIONS,
@@ -42,5 +46,32 @@ describe("shadow check", () => {
     ["fix the sidebar", false],
   ])("counts %j as a status pull: %s", (text, pull) => {
     expect(isStatusPull(text)).toBe(pull);
+  });
+});
+
+describe("shadow check backoff", () => {
+  const at = (minutes: number) => `2026-12-09T12:${String(minutes).padStart(2, "0")}:00.000Z`;
+
+  it("backs off after a failure, reports once per change of state, and resumes on success", () => {
+    let state = initialCheckState;
+    expect(checkMayRun(state, at(0))).toBe(true);
+    const failed = afterCheck(state, { ok: false, at: at(0) });
+    expect(failed.report).toBe("failing");
+    state = failed.state;
+    expect(checkMayRun(state, at(1))).toBe(false);
+    expect(checkMayRun(state, at(6))).toBe(true);
+    const again = afterCheck(state, { ok: false, at: at(6) });
+    expect(again.report).toBeNull();
+    expect(checkMayRun(again.state, at(12))).toBe(false);
+    expect(checkMayRun(again.state, at(17))).toBe(true);
+    const recovered = afterCheck(again.state, { ok: true, at: at(17) });
+    expect(recovered.report).toBe("recovered");
+    expect(checkMayRun(recovered.state, at(17))).toBe(true);
+    expect(afterCheck(recovered.state, { ok: true, at: at(18) }).report).toBeNull();
+  });
+
+  it("never checks a turn of a replay or dev provider", () => {
+    expect(isCheckedDriver("devReplay")).toBe(false);
+    expect(isCheckedDriver("claudeAgent")).toBe(true);
   });
 });
