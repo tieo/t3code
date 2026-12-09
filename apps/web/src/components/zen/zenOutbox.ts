@@ -45,6 +45,8 @@ interface ZenOutboxBase {
     readonly notesSent?: true;
     /** The window whose send ended it already moved its text/pins and showed its toast. */
     readonly handled?: true;
+    /** It waited past ZEN_OUTBOX_EXPIRE_MS unsent, so it was never sent. */
+    readonly expired?: true;
   };
 }
 
@@ -135,6 +137,11 @@ const CLAIM_MS = ZEN_STEP_BOUND_MS + 30_000;
 const SETTLED_STALE_MS = 10 * 60_000;
 // Longer than any page stays closed before it is opened again to hand on what it held.
 const GONE_MS = 24 * 60 * 60_000;
+/**
+ * How long an entry may wait unsent before it no longer goes out on its own: past it, what the
+ * user gave shows as not sent instead of landing long after they moved on.
+ */
+export const ZEN_OUTBOX_EXPIRE_MS = 24 * 60 * 60_000;
 
 /** One change to the stored outbox. Each holds only if the outbox still is as it expects. */
 export type ZenOutboxOp =
@@ -164,6 +171,11 @@ export type ZenOutboxOp =
       readonly claimReceipts?: ReadonlyArray<string>;
       readonly id: string;
       readonly commandId: string;
+      /**
+       * Carried only when a closing page hands it on: what the take-back removed there, so the
+       * page that runs it gives back what it held even when no copy of the entry reached the store.
+       */
+      readonly held?: ReadonlyArray<ZenOutboxEntry>;
     }
   /** Claims an entry for one step of its send, unless another window holds it or it backs off. */
   | {
@@ -196,6 +208,8 @@ export type ZenOutboxOp =
       readonly drop: boolean;
       /** Carried only when a closing page hands a refusal settle on, so the next page moves its text. */
       readonly entry?: ZenOutboxEntry;
+      /** Ends an entry that waited too long, only while no window tried it. */
+      readonly expired?: true;
     };
 
 export interface ZenOutboxOpResult {
@@ -318,6 +332,13 @@ export const isZenOutboxSettledStale = (entry: ZenOutboxEntry, now: number) =>
   (entry.settled.outcome === "ok" || !zenOutboxShowsRefusal(entry)) &&
   Date.parse(entry.settled.at) + SETTLED_STALE_MS <= now;
 
+/** Waited too long unsent: it no longer goes out on its own. An undo still goes, late or not. */
+export const isZenOutboxExpired = (entry: ZenOutboxEntry, now: number) =>
+  entry.settled === undefined &&
+  entry.kind !== "reopen" &&
+  canTakeBackZenOutbox(entry) &&
+  Date.parse(entry.queuedAt) + ZEN_OUTBOX_EXPIRE_MS <= now;
+
 /** One queued answer per request: answering again offline replaces it. */
 export function zenOutboxAnswerId(environmentId: string, requestId: string) {
   return `answer:${environmentId}:${requestId}`;
@@ -427,7 +448,9 @@ export function applyZenOutboxOps(
           current !== undefined &&
           !(older && (canTakeBackZenOutbox(current) || current.settled?.outcome === "refused"))
         ) {
+          // Never stored, it never went: a window that gave it away reads it as not counted.
           gone[op.entry.commandId] = iso(now);
+          gone[`refused:${op.entry.commandId}`] = iso(now);
           record(op, { took: false, removed: [] });
           break;
         }
@@ -502,7 +525,11 @@ export function applyZenOutboxOps(
         break;
       }
       case "settle": {
-        if (!same || current.settled !== undefined) {
+        if (
+          !same ||
+          current.settled !== undefined ||
+          (op.expired === true && !canTakeBackZenOutbox(current))
+        ) {
           record(op, { took: false, removed: [] });
           break;
         }
@@ -525,6 +552,7 @@ export function applyZenOutboxOps(
             by: op.by,
             ...(op.message === null ? {} : { message: op.message }),
             ...(op.notesSent ? { notesSent: true as const } : {}),
+            ...(op.expired === true ? { expired: true as const } : {}),
           },
         } as ZenOutboxEntry;
         record(op, { took: true, removed: droppedNotes });
