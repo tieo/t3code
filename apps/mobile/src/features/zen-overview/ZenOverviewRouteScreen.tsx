@@ -3,7 +3,6 @@ import {
   canSee,
   formatEta,
   SEEN_VISIBLE_RATIO,
-  undelivered,
   type ClientInfoItem,
 } from "@t3tools/client-runtime/state/info-items";
 import type {
@@ -13,7 +12,7 @@ import type {
 } from "@t3tools/client-runtime/state/zen-overview";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useState } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -68,7 +67,6 @@ const SECTION_TINTS: Record<ZenSectionId, string> = {
 const VIEWABILITY = { itemVisiblePercentThreshold: SEEN_VISIBLE_RATIO * 100 };
 
 // Each item goes to the server once per app run, however often the lists change.
-const reportDelivered = createItemReporter();
 const reportSeen = createItemReporter(SEEN_BATCH_MS);
 
 /**
@@ -98,30 +96,18 @@ export function ZenOverviewRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const locale = useFormattingLocale();
-  const { overview, items, filter, unknownMachines, now } = useZenOverview();
+  const { overview, filter, unknownMachines, now } = useZenOverview();
   const projects = useProjects();
   const appActive = useAppActive();
   const focused = useIsFocused();
   const [openedAt] = useState(() => new Date().toISOString());
   const [visibleKeys, setVisibleKeys] = useState<ReadonlySet<string>>(new Set());
-  const markDelivered = useAtomCommand(serverEnvironment.markInfoItemsDelivered, {
-    label: "info items delivered",
-  });
   const markSeen = useAtomCommand(serverEnvironment.markInfoItemsSeen, {
     label: "info items seen",
   });
-  const sendDelivered: ItemReport = async (environmentId, itemIds) =>
-    (await markDelivered({ environmentId, input: { itemIds: [...itemIds] } }))._tag === "Success";
   const sendSeen: ItemReport = async (environmentId, itemIds) =>
     (await markSeen({ environmentId, input: { itemIds: [...itemIds] } }))._tag === "Success";
 
-  const pendingDelivery = undelivered(items);
-  const deliveryKey = pendingDelivery.map((item) => item.itemId).join("\n");
-  const deliver = useEffectEvent(() => reportDelivered(pendingDelivery, sendDelivered));
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the server this device received the items
-  useEffect(() => {
-    if (deliveryKey !== "") deliver();
-  }, [deliveryKey]);
   const onSeen = (seen: ReadonlyArray<ClientInfoItem>) => reportSeen(seen, sendSeen);
 
   const sections = keepReadResults(overview, openedAt);
