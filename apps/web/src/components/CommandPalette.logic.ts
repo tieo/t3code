@@ -612,6 +612,8 @@ export function filterCommandPaletteGroups(
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
+    /** Names the hosts thread results are narrowed to, when they are. */
+    threadsLabel?: string;
     now?: number;
   },
   resolve: MessageResolver = m,
@@ -656,7 +658,7 @@ export function filterCommandPaletteGroups(
       ? [
           {
             value: "threads-search",
-            label: resolve(msg("Threads")),
+            label: input.threadsLabel ?? resolve(msg("Threads")),
             items: input.threadSearchItems,
           },
           ...baseGroups,

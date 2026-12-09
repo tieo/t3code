@@ -13,6 +13,9 @@ import {
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 
+import { hostFilterAdmits } from "@t3tools/client-runtime/state/host-filter";
+
+import { useHostScope } from "~/hooks/useHostScope";
 import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environments";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
@@ -124,14 +127,24 @@ export interface ZenQueueState {
   readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
   /** Connected machines whose open requests are not known, by name. */
   readonly unknownMachines: ReadonlyArray<string>;
+  /** The hosts the queue is narrowed to, by name; empty when it shows every host. */
+  readonly hostScope: ReadonlyArray<string>;
+  readonly clearHostScope: () => void;
 }
 
 export function useZenQueue(): ZenQueueState {
   const shells = useVisibleThreadShells();
   const projectList = useProjects();
   const connectedIds = useConnectedEnvironmentIds();
-  const { environments } = useEnvironments();
-  const connectedSet = new Set(connectedIds);
+  const { environments: allEnvironments } = useEnvironments();
+  const hostScope = useHostScope();
+  // The sidebar's host filter narrows the queue too, so both show the same machines.
+  const environments = allEnvironments.filter((environment) =>
+    hostFilterAdmits(hostScope.chosen, environment.environmentId),
+  );
+  const connectedSet = new Set(
+    connectedIds.filter((environmentId) => hostFilterAdmits(hostScope.chosen, environmentId)),
+  );
   const open = useAtomValue(
     openItemsAtom(
       environments
@@ -141,7 +154,11 @@ export function useZenQueue(): ZenQueueState {
     ),
   );
   const now = useZenNow();
-  const items = deriveZenQueue({ threads: shells, openItems: open.items, now });
+  const scopedShells =
+    hostScope.chosen.length === 0
+      ? shells
+      : shells.filter((shell) => hostFilterAdmits(hostScope.chosen, shell.environmentId));
+  const items = deriveZenQueue({ threads: scopedShells, openItems: open.items, now });
   const threads = new Map(shells.map((shell) => [`${shell.environmentId}:${shell.id}`, shell]));
   const projects = new Map(
     projectList.map((project) => [`${project.environmentId}:${project.id}`, project]),
@@ -163,5 +180,9 @@ export function useZenQueue(): ZenQueueState {
     unknownMachines: open.unknown.map(
       (id) => environments.find((environment) => environment.environmentId === id)?.label ?? id,
     ),
+    hostScope: environments.flatMap((environment) =>
+      hostScope.chosen.includes(environment.environmentId) ? [environment.label] : [],
+    ),
+    clearHostScope: () => hostScope.setChosen([]),
   };
 }
