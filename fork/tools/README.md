@@ -28,10 +28,11 @@ reported and left for the server.
 
 ## Service helpers
 
-- `t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> [--user]] [--env KEY=VALUE ...]`:
+- `t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> [--user]] [--env KEY=VALUE ...] [--restart-after MINUTES]`:
   restarts the unit when the program it runs, or one of the given environment values, differs from
   the declared one and no run is active. A restart holds every busy thread's queue for a person to
-  release, so a busy server keeps its build and only a pending mark records the wait.
+  release, so a busy server keeps its build and a pending mark records the wait; `--restart-after`
+  restarts it anyway once the build has waited that long.
 - `t3-restart-monitor --db <statev2.sqlite> --unit <unit> --state <file> [--mark <pending mark>]
   [--send <t3-send>] [--thread <owner>]`: prints restarts and runs held for a restart per day, and
   tells the owner thread once per restart that held queues or per build waiting over 30 minutes.

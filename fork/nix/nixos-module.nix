@@ -127,6 +127,15 @@ in
       default = packages.t3-preview-browser;
       description = "The preview browser installed into the state directory, or null to let T3 download it.";
     };
+    restartAfterMinutes = mkOption {
+      type = types.nullOr types.ints.positive;
+      default = null;
+      description = ''
+        Minutes a deployed build waits for idle before the server restarts
+        anyway; null waits for idle however long. Set it only where a restart
+        holds no thread's queue.
+      '';
+    };
     restartWhenIdle = mkOption {
       type = types.bool;
       default = true;
@@ -334,7 +343,7 @@ in
         description = "Restart T3 Code onto its deployed build once no session runs";
         serviceConfig = {
           Type = "oneshot";
-          ExecStart = "${tool "t3-restart-when-idle"} ${t3} ${stateDir}/userdata/statev2.sqlite ${serverUnit}${lib.concatMapStrings (e: " --env ${e}") hookEnvironment}";
+          ExecStart = "${tool "t3-restart-when-idle"} ${t3} ${stateDir}/userdata/statev2.sqlite ${serverUnit}${lib.concatMapStrings (e: " --env ${e}") hookEnvironment}${lib.optionalString (cfg.restartAfterMinutes != null) " --restart-after ${toString cfg.restartAfterMinutes}"}";
         };
       };
       systemd.timers."${cfg.serviceName}-restart-when-idle" = lib.mkIf cfg.restartWhenIdle {
