@@ -1040,6 +1040,17 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [["  return [...ended, ...unstored, ...out];", "  return [...unstored, ...out];"]],
   },
+  {
+    name: "R103 a take-back of an entry taken from a hand-off ends here while the store refuses it",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "        !takesHanded(op) &&\n        outbox.adopted[then.id] === undefined\n",
+        "        !takesHanded(op)\n",
+      ],
+    ],
+  },
 ];
 
 const web = NodePath.join(import.meta.dirname, "..");
