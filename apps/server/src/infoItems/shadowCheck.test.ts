@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 
 import {
   afterCheck,
@@ -6,6 +7,7 @@ import {
   initialCheckState,
   isCheckedDriver,
   isStatusPull,
+  isTrivialTurn,
   parseShadowVerdict,
   SHADOW_CHECK_INSTRUCTIONS,
   shadowCheckPrompt,
@@ -73,5 +75,18 @@ describe("shadow check backoff", () => {
   it("never checks a turn of a replay or dev provider", () => {
     expect(isCheckedDriver("devReplay")).toBe(false);
     expect(isCheckedDriver("claudeAgent")).toBe(true);
+  });
+});
+
+describe("trivial turns", () => {
+  const command = { type: "command_execution", input: "ls" } as OrchestrationV2TurnItem;
+
+  it.each([
+    ["a one-line answer with no tool call", [], "Sure, on it.", true],
+    ["a one-line answer after a tool call", [command], "Done.", false],
+    ["a longer answer with no tool call", [], "Fixed.\nThe build passes now.", false],
+    ["a one-line answer with blank lines around it", [], "\n  Ok.  \n", true],
+  ])("%s: %s", (_name, items, reply, trivial) => {
+    expect(isTrivialTurn(items, reply)).toBe(trivial);
   });
 });

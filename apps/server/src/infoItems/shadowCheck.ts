@@ -56,6 +56,17 @@ export function turnTold(items: ReadonlyArray<OrchestrationV2TurnItem>): boolean
 }
 
 /**
+ * A turn too small to hold a result: no tool call and a one-line answer. The check skips it, so
+ * a chat reply never costs a model call.
+ */
+export function isTrivialTurn(
+  items: ReadonlyArray<OrchestrationV2TurnItem>,
+  reply: string,
+): boolean {
+  return toolCallsOf(items).length === 0 && !reply.trim().includes("\n");
+}
+
+/**
  * A reply that only asks for the state of things ("eta?", "status", "done?"): the user had to ask
  * for something that should have been on screen.
  */

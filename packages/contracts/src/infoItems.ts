@@ -275,6 +275,9 @@ export const InfoMissRate = Schema.Struct({
   misses: Schema.Number,
   falsePositives: Schema.Number,
   feltMissesToday: Schema.Number,
+  /** Result checks this model's turns cost in the last 24 hours, and how many it may. */
+  checksToday: Schema.Number,
+  checksPerDay: Schema.Number,
   /** Whether inferred items of this model show to the user. */
   showing: Schema.Boolean,
   showingSince: Schema.optional(IsoDateTime),

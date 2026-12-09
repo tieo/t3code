@@ -302,7 +302,7 @@ const TellUserTool = Tool.make("tell_user", {
 
 const InfoMissRatesTool = Tool.make("info_miss_rates", {
   description:
-    "Per model: result turns ending without tell_user over the last 100, false positives, felt misses today, and whether inferred items show.",
+    "Per model: result turns ending without tell_user over the last 100, false positives, felt misses today, result checks used today of the daily cap, and whether inferred items show.",
   success: InfoMissRatesResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
