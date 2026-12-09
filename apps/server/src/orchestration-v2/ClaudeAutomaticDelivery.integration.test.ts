@@ -539,7 +539,7 @@ const wakeAssistant = (uuid: string) =>
     },
   });
 
-it.effect("offers a continuation for a later wake after a queued continuation is cancelled", () =>
+it.effect("offers a continuation for a later wake after the user stops a continuation", () =>
   Effect.gen(function* () {
     const cwd = yield* checkpointWorkspace("claude-cancelled-continuation");
     const sdkMessages = yield* Queue.unbounded<SDKMessage>();
@@ -678,22 +678,26 @@ it.effect("offers a continuation for a later wake after a queued continuation is
         creationSource: "web",
       });
 
-      // The first run is still finalizing when its background task wakes Claude.
+      // The first run is still finalizing when its background task wakes Claude; the wake's run
+      // starts at once, and the user stops it before Claude's wake turn ends.
       yield* userTurnWithBackgroundTask("first", "build-1");
-      const queued = yield* watch(
-        (event) => event.type === "run.created" && event.payload.status === "queued",
+      const started = yield* watch(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.status === "starting" &&
+          event.payload.userMessageId !== MessageId.make("first"),
       );
       yield* offerAndWait(backgroundTaskNotification("build-1"));
       yield* offerAndWait(wakeAssistant("wake-1"));
-      yield* Fiber.join(queued);
+      yield* Fiber.join(started);
       assert.lengthOf(continuations, 1);
       const continuationRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
-        (run) => run.status === "queued",
+        (run) => run.status === "starting",
       );
       assert.ok(continuationRun !== undefined);
       yield* orchestrator.dispatch({
-        type: "queued-run.cancel",
-        commandId: CommandId.make("cancel"),
+        type: "run.interrupt",
+        commandId: CommandId.make("stop"),
         threadId,
         runId: continuationRun.id,
       });
@@ -702,7 +706,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
       yield* orchestrator.resumeQueuedRuns;
       yield* worker.drain();
       const idle = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(idle.runs.find((run) => run.id === continuationRun.id)?.status, "cancelled");
+      assert.equal(idle.runs.find((run) => run.id === continuationRun.id)?.status, "interrupted");
       assert.isFalse(idle.runs.some((run) => run.status === "queued"));
 
       yield* userTurnWithBackgroundTask("second", "build-2");
@@ -725,7 +729,7 @@ it.effect("offers a continuation for a later wake after a queued continuation is
       assert.lengthOf(
         continuations,
         2,
-        "the wake after a cancelled queued continuation must offer a new continuation",
+        "the wake after a stopped continuation must offer a new continuation",
       );
       yield* Fiber.join(secondCreated);
       yield* worker.drain();

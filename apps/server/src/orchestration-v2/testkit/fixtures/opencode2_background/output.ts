@@ -63,7 +63,8 @@ export function assertOpenCode2BackgroundOutput(
   );
   assert.isAtLeast(rootWaiting, 0);
   assert.isAbove(subagentDone, rootWaiting, "run 1 ends its turn before its subagent ends");
-  assert.isAbove(wakeStarted, subagentDone, "the wake follows the subagent's end");
+  // OpenCode prompts the wake before the child's end reaches the parent; its run starts at once.
+  assert.isAbove(wakeStarted, rootWaiting, "the wake starts after run 1 ends its turn");
 
   const child = result.projections.get(subagent.childThreadId!);
   assert.isDefined(child);
