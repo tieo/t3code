@@ -979,7 +979,10 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     rule: "delivered once",
     file: "zenMachine.ts",
     edits: [
-      ["  if (entry.commandId === commandId && entry.settled !== undefined) {", "  if (false) {"],
+      [
+        "    (entry.commandId === commandId && entry.settled !== undefined) ||\n    (stored?.commandId !== commandId && ctx.s.outbox.gone[commandId] !== undefined)",
+        "    false",
+      ],
     ],
   },
   {
