@@ -3380,31 +3380,51 @@ it.layer(
     );
 
     it.effect.each([
-      { rateLimitTier: "default_claude_max_20x", label: "Claude Ultra Subscription" },
-      { rateLimitTier: "default_claude_max_5x", label: "Claude Max Subscription" },
-      { rateLimitTier: undefined, label: "Claude Max Subscription" },
-    ])("names the Max plan by its rate limit tier: $rateLimitTier", ({ rateLimitTier, label }) =>
-      Effect.gen(function* () {
-        const status = yield* checkClaudeProviderStatus(
-          defaultClaudeSettings,
-          claudeCapabilities({
-            subscriptionType: "max",
-            tokenSource: "claude.ai",
-            apiProvider: "firstParty",
-            rateLimitTier,
-          }),
-        );
-        assert.strictEqual(status.auth.type, "max");
-        assert.strictEqual(status.auth.label, label);
-      }).pipe(
-        Effect.provide(
-          layerMockSpawner((args) => {
-            const joined = args.join(" ");
-            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
-            throw new Error(`Unexpected args: ${joined}`);
-          }),
+      {
+        subscriptionType: "max",
+        rateLimitTier: "default_claude_max_20x",
+        label: "Claude Ultra Subscription",
+      },
+      {
+        subscriptionType: "max",
+        rateLimitTier: "default_claude_max_5x",
+        label: "Claude Max Subscription",
+      },
+      { subscriptionType: "max", rateLimitTier: undefined, label: "Claude Max Subscription" },
+      {
+        subscriptionType: "Claude Max",
+        rateLimitTier: "default_claude_max_20x",
+        label: "Claude Ultra Subscription",
+      },
+      {
+        subscriptionType: "Claude Max Subscription",
+        rateLimitTier: "default_claude_max_20x",
+        label: "Claude Ultra Subscription",
+      },
+    ])(
+      "names the Max plan by its rate limit tier: $subscriptionType $rateLimitTier",
+      ({ subscriptionType, rateLimitTier, label }) =>
+        Effect.gen(function* () {
+          const status = yield* checkClaudeProviderStatus(
+            defaultClaudeSettings,
+            claudeCapabilities({
+              subscriptionType,
+              tokenSource: "claude.ai",
+              apiProvider: "firstParty",
+              rateLimitTier,
+            }),
+          );
+          assert.strictEqual(status.auth.type, subscriptionType);
+          assert.strictEqual(status.auth.label, label);
+        }).pipe(
+          Effect.provide(
+            layerMockSpawner((args) => {
+              const joined = args.join(" ");
+              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              throw new Error(`Unexpected args: ${joined}`);
+            }),
+          ),
         ),
-      ),
     );
 
     it.effect("keeps an API key install authenticated when it reports no token source", () =>
