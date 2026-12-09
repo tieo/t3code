@@ -55,8 +55,8 @@ const openItemsAtom = Atom.family((key: string) => {
                   createdAt: item.createdAt,
                   lastProgressAt: item.lastProgressAt,
                   lastNote: item.lastNote,
-                  waitUntil: item.waitUntil,
-                  waitingFor: item.waitingFor,
+                  waitUntil: item.waitUntil ?? null,
+                  waitingFor: item.waitingFor ?? null,
                 })),
                 complete: result.value.items.length >= result.value.total,
               }
