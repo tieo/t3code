@@ -13907,5 +13907,7 @@
   "d54e84c825232c67": "Borttagen",
   "878f426e9cad8be8": "Inloggningen gick ut",
   "0308bab3285da649": "Snoozad",
-  "4793864ee3d4fb8e": "Filtrera värdar"
+  "4793864ee3d4fb8e": "Filtrera värdar",
+  "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
+  "4e2cda7e59c8b279": "Limited"
 }

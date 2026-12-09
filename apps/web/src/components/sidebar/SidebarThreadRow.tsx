@@ -30,12 +30,14 @@ import {
   type HeldQueueSummary,
 } from "@t3tools/client-runtime/state/models";
 import {
+  limitedThreadStatusLabel,
+  limitResetAhead,
   resolveHeldQueuePresentation,
   resolveHeldQueueTone,
   type HeldQueueTone,
 } from "@t3tools/client-runtime/state/held-queue";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
+import { minuteTick, secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import {
   AuthOrchestrationOperateScope,
   type ContextMenuSource,
@@ -966,6 +968,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
   const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const limitResetAt = status === "limited" ? (thread.runtime?.usageLimitResetAt ?? null) : null;
+  // Subscribing to the boolean re-renders a row once when its reset passes, not every minute.
+  const showsLimitReset = useSyncExternalStore(minuteTick.subscribe, () =>
+    limitResetAhead(limitResetAt, Date.parse(`${minuteTick.getSnapshot()}:00.000Z`)),
+  );
   const heldSummary =
     thread.heldQueue != null && thread.heldQueue.count > 0 ? thread.heldQueue : null;
   const isHeldSending = useIsHeldQueueSending(threadKey);
@@ -1041,7 +1048,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 }
               : status === "limited"
                 ? {
-                    label: gt({ context: "thread status: usage limited" })`Limited`,
+                    label: limitedThreadStatusLabel({
+                      resetAheadAt: showsLimitReset ? limitResetAt : null,
+                      formatClock: (iso) => formatShortTimestamp(iso, props.timestampFormat),
+                      resolve: messages,
+                    }),
                     icon: "failed" as const,
                     className: "text-warning-foreground",
                   }

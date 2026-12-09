@@ -13842,5 +13842,7 @@
   "d54e84c825232c67": "Deleted",
   "878f426e9cad8be8": "Sign-in lapsed",
   "0308bab3285da649": "Snoozed",
-  "4793864ee3d4fb8e": "Filter hosts"
+  "4793864ee3d4fb8e": "Filter hosts",
+  "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
+  "4e2cda7e59c8b279": "Limited"
 }
