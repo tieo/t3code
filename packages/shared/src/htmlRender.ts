@@ -492,7 +492,8 @@ const MOCK_MAX_NOTE = 4000;
  * A page lists the states it can show by defining `window.t3MockStates` with `list()` returning
  * `[{ id, title, group }]`, `current()` and `show(id)`. Pages that keep a global `STATES` array
  * with a `cur` id and a `render()` function work without it. The host switches states and pins
- * notes on the page through this bridge; a page published before it shows without either.
+ * notes through this bridge. No unpaired quote in it: injected into an attribute, one hides
+ * the paths after it from the server's local image scan.
  */
 const MOCK_BRIDGE_SCRIPT = `(function(){
 if(window.parent===window)return;
@@ -521,7 +522,7 @@ function css(){
   style.textContent="html.t3-pinning,html.t3-pinning *{cursor:crosshair!important}.t3-pin{position:absolute;z-index:2147483646;display:flex;align-items:flex-start;gap:6px;font:13px/1.4 system-ui,sans-serif;cursor:auto}.t3-pin b{display:grid;place-items:center;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:12px 12px 12px 2px;background:#f59e0b;color:#111;font-weight:600;box-shadow:0 1px 4px rgba(0,0,0,.4)}.t3-pin span{max-width:200px;margin-top:-14px;padding:5px 8px;border:1px solid rgba(255,255,255,.18);border-radius:8px;background:#18181b;color:#fafafa;white-space:pre-wrap;overflow-wrap:anywhere;box-shadow:0 2px 10px rgba(0,0,0,.4)}";
   (document.head||document.documentElement).appendChild(style);
 }
-// The note beside a marker is the host's text, typed there; the page only reports where to pin,
+// The note beside a marker is typed in the host; the page only reports where to pin,
 // and only the host removes a pin.
 function draw(){
   css();
