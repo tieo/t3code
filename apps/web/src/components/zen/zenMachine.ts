@@ -3088,6 +3088,17 @@ function handedOff(ctx: Ctx) {
     ),
   });
   // Each as this window last saw it, so one it already tried stays tried.
+  // A take-back this page already dealt with leaves nothing of its entry to hand on.
+  const tookBackHere = new Set(
+    outbox.writes.flatMap((write) =>
+      write.ops.flatMap((op, index) =>
+        op.op === "take-back" &&
+        !write.follows.some((item) => item.op === index && item.follow.kind === "taken-back")
+          ? [op.commandId as string]
+          : [],
+      ),
+    ),
+  );
   const handedOn = [
     ...outbox.handedOn,
     ...outbox.writes.flatMap((write) =>
@@ -3099,6 +3110,7 @@ function handedOff(ctx: Ctx) {
           outbox.stored[op.op === "queue" ? op.entry.id : ""]?.commandId !==
             (op.op === "queue" ? op.entry.commandId : "");
         if (op.op !== "queue" || !(gaveAway(op.entry.id) || given)) return [];
+        if (tookBackHere.has(op.entry.commandId)) return [];
         const seen = outbox.entries[op.entry.id];
         return [seen?.commandId === op.entry.commandId ? { ...op, entry: seen } : op];
       }),
