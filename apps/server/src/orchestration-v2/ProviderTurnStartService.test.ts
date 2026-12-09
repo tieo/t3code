@@ -79,6 +79,7 @@ import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as SeatUsageReadings from "./SeatUsageReadings.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 const isDomainEvent = Schema.is(OrchestrationV2DomainEvent);
@@ -546,6 +547,7 @@ function makeLocalCommandHarness(input: {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly logoutFailure?: string;
   readonly openFailure?: unknown;
+  readonly seatSpentUntil?: { readonly resetAt: string | null };
   readonly ensureThreadFailure?: unknown;
   readonly historyReadFailureAfterFallback?: unknown;
   readonly resumeFailure?: ProviderAdapter.ProviderAdapterV2Error;
@@ -1522,6 +1524,10 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(RuntimePolicy.RuntimePolicyV2)({
           resolve: resolveRuntimePolicy,
+        }),
+        Layer.succeed(SeatUsageReadings.SeatUsageReadings, {
+          spent: () => Effect.succeed(input.seatSpentUntil !== undefined),
+          spentUntil: () => Effect.succeed(input.seatSpentUntil),
         }),
       ),
     ),
@@ -2799,6 +2805,67 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
         failure: {
           class: "provider_error",
           message: "Failed to open antigravity provider session new-provider-session.",
+        },
+      },
+    ]);
+  }),
+);
+
+// Dotfiles, 9 Dec: sends to threads on an Antigravity seat out until the 14th each waited
+// minutes on a session open that failed, so their messages never ran.
+effectIt.effect(
+  "fails the run on its usage limit without opening a seat its readings show spent",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        seatSpentUntil: { resetAt: "2026-12-14T00:34:56.000Z" },
+      });
+
+      yield* harness.startWithRetry;
+
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.projection().runs.at(-1)).toMatchObject({ status: "failed", startedAt: null });
+      expect(harness.projection().turnItems).toMatchObject([
+        {
+          type: "error",
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            message: "The codex-personal seat is out of usage until 2026-12-14T00:34:56.000Z.",
+            resetAt: "2026-12-14T00:34:56.000Z",
+          },
+        },
+      ]);
+    }),
+);
+
+effectIt.effect("records a usage limit the provider reports while opening, without a retry", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      openFailure: new ProviderAdapter.ProviderAdapterOpenSessionError({
+        driver: ProviderDriverKind.make("kiro"),
+        providerSessionId: ProviderSessionId.make("new-provider-session"),
+        usageLimit: {
+          message: "You have used all of this month's credits.",
+          resetAt: "2026-12-14T00:00:00.000Z",
+        },
+      }),
+    });
+
+    yield* harness.startWithRetry;
+
+    expect(harness.open).toHaveBeenCalledOnce();
+    expect(harness.projection().runs.at(-1)?.status).toBe("failed");
+    expect(harness.projection().turnItems).toMatchObject([
+      {
+        type: "error",
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          message: "You have used all of this month's credits.",
+          resetAt: "2026-12-14T00:00:00.000Z",
         },
       },
     ]);

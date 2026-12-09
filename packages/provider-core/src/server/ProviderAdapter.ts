@@ -276,6 +276,10 @@ export class ProviderAdapterOpenSessionError extends Schema.TaggedError<Provider
     driver: ProviderDriverKind,
     providerSessionId: ProviderSessionId,
     requiresSignIn: Schema.optional(Schema.Literal(true)),
+    /** The provider refused the session because the account is out of usage. */
+    usageLimit: Schema.optional(
+      Schema.Struct({ message: Schema.String, resetAt: Schema.NullOr(Schema.String) }),
+    ),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
