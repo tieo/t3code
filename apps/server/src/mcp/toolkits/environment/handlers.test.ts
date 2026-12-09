@@ -274,8 +274,16 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
 
 it.effect("t3_environment_preferences_update sets the model order and reads it back", () => {
   const modelChain = [
-    { driver: ProviderDriverKind.make("antigravity"), model: "gemini-4-neon" },
-    { driver: ProviderDriverKind.make("claudeAgent"), model: "claude-opus-5-5" },
+    {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      driver: ProviderDriverKind.make("antigravity"),
+      model: "gemini-4-neon",
+    },
+    {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      model: "claude-opus-5-5",
+    },
   ];
   let saved: ServerSettingsPatch | undefined;
   return Effect.gen(function* () {

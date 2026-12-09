@@ -57,7 +57,7 @@ describe("new thread model fallback", () => {
   const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };
   const limited = provider({
     usageLimits: {
-      checkedAt: "2026-09-03T11:00:00.000Z",
+      checkedAt: "2026-09-03T11:55:00.000Z",
       windows: [{ ...window, usedPercent: 100 }],
     },
   });
@@ -69,10 +69,17 @@ describe("new thread model fallback", () => {
   const defaults = {
     defaultSelection: selection,
     modelChain: [
-      { driver: ProviderDriverKind.make("codex"), model: selection.model },
-      { driver: ProviderDriverKind.make("claudeAgent"), model: fallback.model },
+      { ...selection, driver: ProviderDriverKind.make("codex") },
+      { ...fallback, driver: ProviderDriverKind.make("claudeAgent") },
     ],
     providers: [limited, available],
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [selection.instanceId]: { driver: ProviderDriverKind.make("codex") },
+        [fallback.instanceId]: { driver: available.driver },
+      },
+    },
     now,
   };
   it.each([
@@ -190,7 +197,7 @@ describe("new thread model fallback", () => {
                 },
               ],
               usageLimits: {
-                checkedAt: limited.checkedAt,
+                checkedAt: limited.usageLimits!.checkedAt,
                 windows: ids.map((id) => ({
                   ...window,
                   id,
@@ -225,15 +232,15 @@ describe("new thread model chain", () => {
         ? {}
         : {
             usageLimits: {
-              checkedAt: "2026-09-03T11:00:00.000Z",
+              checkedAt: "2026-09-03T11:55:00.000Z",
               windows: [{ ...window, usedPercent }],
             },
           }),
     });
   const chain = [
-    { driver: antigravity, model: "gemini-neon" },
-    { driver: antigravity, model: "claude-opus" },
-    { driver: claudeAgent, model: "claude-opus" },
+    { instanceId: ProviderInstanceId.make("agy-a"), driver: antigravity, model: "gemini-neon" },
+    { instanceId: ProviderInstanceId.make("agy-a"), driver: antigravity, model: "claude-opus" },
+    { instanceId: ProviderInstanceId.make("claude-a"), driver: claudeAgent, model: "claude-opus" },
   ];
   const settings = (groups: Record<string, string>) => ({
     ...DEFAULT_SERVER_SETTINGS,
@@ -248,12 +255,15 @@ describe("new thread model chain", () => {
       ]),
     ),
   });
-  const start = (providers: ReadonlyArray<ServerProvider>, groups: Record<string, string>) =>
+  const start = (
+    providers: ReadonlyArray<ServerProvider>,
+    groups: Record<string, string> | undefined,
+  ) =>
     resolveNewThreadModelSelection({
       defaultSelection: { instanceId: ProviderInstanceId.make("agy-a"), model: "gemini-neon" },
       modelChain: chain,
       providers,
-      settings: settings(groups),
+      ...(groups === undefined ? {} : { settings: settings(groups) }),
       now,
     }).selection;
   const personal = {
@@ -299,6 +309,47 @@ describe("new thread model chain", () => {
           seat("claude-work", claudeAgent, 0, ["claude-opus"]),
         ],
         personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("agy-a"), model: "gemini-neon" });
+  });
+  it("takes a later entry whose readings show room before a seat whose readings are stale", () => {
+    const stale = seat("agy-b", antigravity, 20, ["gemini-neon", "claude-opus"]);
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 100, ["gemini-neon", "claude-opus"]),
+          {
+            ...stale,
+            usageLimits: { ...stale.usageLimits!, checkedAt: "2026-09-03T11:00:00.000Z" },
+          },
+          seat("claude-a", claudeAgent, 50, ["claude-opus"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claude-a"), model: "claude-opus" });
+  });
+
+  it("takes a seat whose readings cannot tell once no seat shows room", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 100, ["gemini-neon", "claude-opus"]),
+          seat("claude-a", claudeAgent, null, ["claude-opus"]),
+          seat("claude-b", claudeAgent, 100, ["claude-opus"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claude-a"), model: "claude-opus" });
+  });
+
+  it("stays on the default without settings, where no seat's group is known", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 100, ["gemini-neon", "claude-opus"]),
+          seat("agy-b", antigravity, 20, ["gemini-neon", "claude-opus"]),
+        ],
+        undefined,
       ),
     ).toEqual({ instanceId: ProviderInstanceId.make("agy-a"), model: "gemini-neon" });
   });

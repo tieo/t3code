@@ -559,6 +559,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit move seat account switch continue")],
   },
   {
+    id: "continue-limited-threads-down-model-chain",
+    title: msg("Continue on the next model in the list"),
+    to: "/settings/threads",
+    searchTerms: [msg("usage quota rate limit fallback model order chain provider switch continue")],
+  },
+  {
     id: "agent-instruction-files",
     title: msg("Instruction files"),
     to: "/settings/threads",
