@@ -174,8 +174,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenOutbox.ts",
     edits: [
       [
-        "          gone[op.entry.commandId] = iso(now);\n          record(op, { took: false, removed: [] });",
-        "          record(op, { took: false, removed: [] });",
+        "          gone[op.entry.commandId] = iso(now);\n          // Handed on untried",
+        "          // Handed on untried",
       ],
     ],
   },
@@ -560,8 +560,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        'if (command.kind === "reply" && (dock[command.dockKey] ?? "").trim() === command.text)',
-        'if (command.kind === "reply" && dock[command.dockKey] === command.text)',
+        '  for (const command of Object.values(state.commands)) {\n    if (command.kind === "reply" && (dock[command.dockKey] ?? "").trim() === command.text)',
+        '  for (const command of Object.values(state.commands)) {\n    if (command.kind === "reply" && dock[command.dockKey] === command.text)',
       ],
     ],
   },
@@ -862,6 +862,42 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     rule: "delivered once",
     file: "zenMachine.ts",
     edits: [["    s.outbox.adopted[entry.id] !== entry.commandId &&\n", ""]],
+  },
+  {
+    name: "R82 an entry waits unsent for ever",
+    rule: "Zen Round 11 invariants",
+    file: "zenMachine.ts",
+    edits: [["      expire(ctx, entry);\n", "      void entry;\n"]],
+  },
+  {
+    name: "R83 the store expires an entry another window started",
+    rule: "Zen Round 11 invariants",
+    file: "zenOutbox.ts",
+    edits: [["          (op.expired === true && !canTakeBackZenOutbox(current))", "          false"]],
+  },
+  {
+    name: "R84 a handed on take-back forgets what it removed",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [["        return [held.length > 0 ? { ...op, held } : op];", "        return [op];"]],
+  },
+  {
+    name: "R85 a queueing the store turned down reads as maybe landed",
+    rule: "answered elsewhere",
+    file: "zenOutbox.ts",
+    edits: [["            gone[`refused:${op.entry.commandId}`] = iso(now);\n", "            void 0;\n"]],
+  },
+  {
+    name: "R86 a handed on end of an entry the store never held does nothing",
+    rule: "delivered once",
+    file: "zenOutbox.ts",
+    edits: [["        if (current === undefined && op.entry !== undefined && gone[op.commandId] === undefined) {", "        if (false) {"]],
+  },
+  {
+    name: "R87 any queueing the store turned down reads as not counted",
+    rule: "answered elsewhere",
+    file: "zenOutbox.ts",
+    edits: [["          if (op.claimReceipts !== undefined && op.entry.attemptedAt === undefined)\n", "          if (true)\n"]],
   },
 ];
 
