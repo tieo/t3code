@@ -198,7 +198,6 @@ import {
   createComposerDraftContextHistory,
   setComposerDraftContext,
   decodePersistedComposerState,
-  persistedComposerDrafts,
   ensureComposerDraftsLoaded,
   type ComposerDraft,
   findNewTaskDraftKeys,
@@ -560,20 +559,38 @@ describe("mobile composer drafts", () => {
     const environmentId = EnvironmentId.make("environment-1");
     const threadId = ThreadId.make("thread-1");
     const key = `${environmentId}:${threadId}`;
+    const h = modelReconciliationHarness(environmentId, threadId, "cached");
     const pick = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+    updateComposerDraftSettings(key, { modelSelection: pick });
+    h.flush();
     const stored = JSON.parse(
-      JSON.stringify({
-        schemaVersion: 1,
-        drafts: persistedComposerDrafts({
-          [key]: { text: "continue", attachments: [], modelSelection: pick },
-        }),
-      }),
+      JSON.stringify({ schemaVersion: 1, drafts: appAtomRegistry.get(composerDraftsAtom) }),
     );
     appAtomRegistry.set(composerDraftsAtom, decodePersistedComposerState(stored).drafts);
+    h.flush();
 
-    const h = modelReconciliationHarness(environmentId, threadId);
-    h.update({ status: "running" });
+    h.update({ status: "running" }, "live");
     expect(getComposerDraftSnapshot(key).modelSelection).toEqual(pick);
+  });
+
+  it("drops a pick made while offline once the live thread turns out moved since", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const key = `${environmentId}:${threadId}`;
+    const h = modelReconciliationHarness(environmentId, threadId, "cached");
+    updateComposerDraftSettings(key, {
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-opus-5-5",
+      },
+    });
+    h.flush();
+
+    h.update(
+      { modelSelection: { instanceId: ProviderInstanceId.make("seat-second"), model: "x" } },
+      "live",
+    );
+    expect(getComposerDraftSnapshot(key).modelSelection).toBeUndefined();
   });
 
   it("undoes an edit merge's pick together with its basis", () => {

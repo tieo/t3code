@@ -1295,24 +1295,55 @@ describe("composerDraftStore modelSelection", () => {
     onTestFinished(() => {
       vi.useRealTimers();
     });
+    const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId, "cached");
     const pick = modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5");
     const store = useComposerDraftStore.getState();
     store.setPrompt(threadRef, "continue");
     store.setModelSelection(threadRef, pick, { explicit: true });
+    h.flush();
     await vi.advanceTimersByTimeAsync(300);
     // Reloading restores the drafts from storage alone.
     await useComposerDraftStore.persist.rehydrate();
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelPickBasis).toBeUndefined();
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({
-      [CLAUDE_AGENT_INSTANCE]: pick,
-    });
+    h.flush();
 
-    const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
-    h.update({ status: "running" });
+    h.update({ status: "running" }, "live");
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({
       [CLAUDE_AGENT_INSTANCE]: pick,
     });
     await useComposerDraftStore.persist.clearStorage();
+  });
+
+  it("drops a pick made while offline once the live thread turns out moved since", () => {
+    const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId, "cached");
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "continue");
+    store.setModelSelection(threadRef, modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5"), {
+      explicit: true,
+    });
+    h.flush();
+
+    h.update(
+      { modelSelection: { instanceId: ProviderInstanceId.make("seat-second"), model: "x" } },
+      "live",
+    );
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
+  });
+
+  it("forgets a sent model whose run ended without the thread reaching it", () => {
+    const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "next");
+    const sent = { instanceId: ProviderInstanceId.make("seat-second"), model: "x" };
+    h.sendOwn(sent);
+    h.update({ status: "running" });
+    h.update({ status: "idle" });
+    store.setModelSelection(threadRef, modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5"), {
+      explicit: true,
+    });
+    h.flush();
+
+    h.update({ modelSelection: sent });
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
   });
 
   it("keeps a newer pick when the thread reaches a model this client sent", () => {
