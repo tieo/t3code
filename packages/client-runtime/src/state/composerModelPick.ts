@@ -35,16 +35,14 @@ export function threadModelSelection(thread: {
 
 /**
  * The thread model a sent pick was made over. The server applies the pick only while the thread
- * is still on it, so a seat move, another client or an agent changing the model since wins.
+ * is still on it, so a seat move, another client or an agent changing the model since wins. A
+ * pick with no recorded basis is unknown, so it holds only where the thread already runs it.
  */
 export function sentModelPickBasis(
   pick: ModelSelection,
   basis: ComposerModelPickBasis | null | undefined,
-  thread: Parameters<typeof threadModelSelection>[0],
 ): ModelSelection {
-  return basis && draftModelPickMatchesThread(basis.pick, pick)
-    ? basis.thread
-    : threadModelSelection(thread);
+  return basis && draftModelPickMatchesThread(basis.pick, pick) ? basis.thread : pick;
 }
 
 /**

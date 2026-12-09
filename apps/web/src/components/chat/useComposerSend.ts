@@ -856,7 +856,6 @@ export function useComposerSend(input: ComposerSendInput) {
                 modelPickBasis: sentModelPickBasis(
                   turnModelSelection,
                   composerDraftForSend?.modelPickBasis,
-                  activeThread,
                 ),
               }
             : {}),
