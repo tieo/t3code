@@ -2225,7 +2225,7 @@ describe("EnvironmentThreads", () => {
       }),
   );
 
-  it.effect("publishes a 20-event catch-up as one state change at its marker", () =>
+  it.effect("publishes a 20-event catch-up as its first arrival and one change at its marker", () =>
     Effect.gen(function* () {
       // Replayed events can predate a backward host clock correction, so only live ones
       // may raise the recorded offset.
@@ -2248,6 +2248,10 @@ describe("EnvironmentThreads", () => {
         );
         yield* Effect.yieldNow;
       }
+      // The first frame records that the host answered, so the client can show it is loading.
+      const arrived = yield* Queue.take(harness.observed);
+      expect(arrived.status).toBe("synchronizing");
+      expect(arrived.sync?.map((mark) => mark.step)).toEqual(["request", "apply"]);
       yield* Queue.offer(harness.inputs, synchronized());
       const live = yield* Queue.take(harness.observed);
       expect(live.status).toBe("live");

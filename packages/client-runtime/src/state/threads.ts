@@ -75,6 +75,11 @@ import {
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
 import { makeThreadRequestsResolvedAnnouncer } from "./threadRequests.ts";
 import {
+  connectionSyncStep,
+  recordThreadSyncMark,
+  type ThreadSyncStep,
+} from "./threadSyncSteps.ts";
+import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   type EnvironmentThreadState,
   type EnvironmentThreadStatus,
@@ -431,6 +436,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
   yield* runCachePersistence(persistence, persist).pipe(Effect.forkScoped);
 
+  const markSync = (step: ThreadSyncStep) =>
+    Clock.currentTimeMillis.pipe(
+      Effect.flatMap((at) =>
+        SubscriptionRef.updateSome(state, (current) => {
+          const sync = recordThreadSyncMark(current.sync, step, at);
+          return sync === undefined || sync === current.sync
+            ? Option.none()
+            : Option.some({ ...current, sync });
+        }),
+      ),
+    );
   const setConnecting = SubscriptionRef.update(state, (current) =>
     current.status === "deleted" || Option.isSome(current.error)
       ? current
@@ -896,6 +912,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         }
         if (catchUp.length === 0) return;
         if (!completes && (yield* Ref.get(awaitingCompletion))) {
+          yield* markSync("apply");
           // A warm resume keeps its "live" status until it learns it is behind.
           yield* SubscriptionRef.updateSome(state, (current) =>
             current.status === "live"
@@ -1403,17 +1420,20 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           Effect.forkIn(scope),
           Effect.flatMap(Fiber.join),
         ),
+      retrySync: () => Queue.offer(resubscribes, undefined).pipe(Effect.asVoid),
     });
     yield* Effect.addFinalizer(() => historyController.value.unregister(registration));
   }
 
   yield* SubscriptionRef.changes(supervisor.state).pipe(
     Stream.runForEach((connectionState) => {
+      const step = connectionSyncStep(connectionState);
+      const marked = step === null ? Effect.void : markSync(step);
       switch (connectionProjectionPhase(connectionState)) {
         case "synchronizing":
-          return setConnecting;
+          return Effect.andThen(marked, setConnecting);
         case "disconnected":
-          return setDisconnected;
+          return Effect.andThen(marked, setDisconnected);
         case "ready":
           return setReady;
       }
@@ -1493,6 +1513,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const config = yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
         yield* markSynchronizing;
+        yield* markSync("request");
         yield* Ref.set(resumingLive, false);
 
         // A server that pages snapshots sends the same bounded window over the

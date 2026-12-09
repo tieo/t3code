@@ -1,0 +1,205 @@
+import { useAtomValue } from "@effect/atom-react";
+import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
+import {
+  threadSyncTimeline,
+  threadSyncView,
+  type ThreadSyncStepState,
+  type ThreadSyncTimelineStep,
+  type ThreadSyncView,
+} from "@t3tools/client-runtime/state/thread-sync-steps";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
+import { useGT } from "gt-react";
+import { CheckIcon, MessagesSquareIcon, PlugIcon, RefreshCwIcon, ServerIcon, WifiIcon } from "lucide-react";
+import type { ReactNode } from "react";
+
+import { environmentCatalog } from "~/connection/catalog";
+import { useNowSecond } from "~/hooks/useNowSecond";
+import { cn } from "~/lib/utils";
+import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+
+const STEP_TONE: Record<ThreadSyncStepState, string> = {
+  pending: "bg-foreground/14",
+  done: "bg-foreground/55",
+  active: "bg-primary",
+  slow: "bg-warning",
+  failed: "bg-destructive",
+};
+
+const STEP_ICON: Record<ThreadSyncTimelineStep, ReactNode> = {
+  route: <WifiIcon />,
+  socket: <PlugIcon />,
+  config: <ServerIcon />,
+  messages: <MessagesSquareIcon />,
+  retry: <RefreshCwIcon />,
+};
+
+function useSyncLabels() {
+  const gt = useGT();
+  return {
+    seconds: (ms: number) => gt`${{ seconds: Math.floor(ms / 1_000) }} s`,
+    view: {
+      connecting: gt`Connecting`,
+      waiting: gt`Waiting for host`,
+      slow: gt`Host not answering`,
+      loading: gt`Loading messages`,
+      retry: gt`Retrying in`,
+      failed: gt`Could not sync messages`,
+    } satisfies Record<ThreadSyncView["kind"], string>,
+    step: {
+      route: gt`Route check`,
+      socket: gt`Socket open`,
+      config: gt`Host config`,
+      messages: gt`Messages`,
+      retry: gt`Retry`,
+    } satisfies Record<ThreadSyncTimelineStep, string>,
+    title: gt`Sync`,
+    retry: gt`Retry`,
+  };
+}
+
+/** The thread's sync steps; mounted only while the thread is not live, so the second tick stops with it. */
+export function ThreadSyncSteps({
+  threadRef,
+  fallback,
+}: {
+  readonly threadRef: ScopedThreadRef;
+  /** Shown when the measurements say nothing, such as while the environment is offline. */
+  readonly fallback: ReactNode;
+}) {
+  const labels = useSyncLabels();
+  const now = useNowSecond();
+  const connection = AsyncResult.getOrElse(
+    useAtomValue(environmentCatalog.stateAtom(threadRef.environmentId)),
+    () => AVAILABLE_CONNECTION_STATE,
+  );
+  const state = useAtomValue(environmentThreadDetails.stateAtom(threadRef));
+  const retrySync = useAtomCommand(threadEnvironment.retrySync, { reportFailure: false });
+  const view = threadSyncView({
+    status: state.status,
+    hasError: Option.isSome(state.error),
+    connection,
+    attempt: state.sync,
+    now,
+  });
+  if (view === null) return fallback;
+  const timeline = threadSyncTimeline(state.sync, now, view.kind);
+  const failed = view.kind === "failed";
+  return (
+    <div
+      className="mx-auto flex w-full min-w-0 max-w-(--chat-content-max-width) items-center gap-2 px-1 text-xs"
+      role={failed ? "alert" : "status"}
+      data-thread-sync-steps={view.kind}
+    >
+      <Popover>
+        <PopoverTrigger
+          className={cn(
+            "-mx-1.5 flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
+            view.kind === "slow" && "text-warning-foreground",
+            failed ? "text-destructive-foreground" : "text-muted-foreground",
+          )}
+        >
+          {view.kind === "retry" ? (
+            <RetryRing fraction={view.retryFraction} />
+          ) : (
+            <span aria-hidden className="flex gap-0.5">
+              {view.steps.map((step, index) => (
+                <span key={index} className={cn("h-1 w-3 rounded-full", STEP_TONE[step])} />
+              ))}
+            </span>
+          )}
+          <span className="truncate">{labels.view[view.kind]}</span>
+          {view.kind === "retry" ? (
+            <span className="tabular-nums opacity-80">
+              {labels.seconds(Math.ceil(view.retryInMs / 1_000) * 1_000)}
+            </span>
+          ) : view.kind === "failed" ? null : (
+            <span className="tabular-nums opacity-80">{labels.seconds(view.elapsedMs)}</span>
+          )}
+        </PopoverTrigger>
+        <PopoverPopup side="top" align="start" width="sm" aria-label={labels.title}>
+          <div className="flex items-baseline justify-between pb-2">
+            <span className="font-medium text-sm">{labels.title}</span>
+            <span className="text-muted-foreground text-xs tabular-nums">
+              {labels.seconds(timeline.totalMs)}
+            </span>
+          </div>
+          <ol className="flex flex-col gap-1.5">
+            {timeline.rows.map((row, index) => (
+              <li key={index} className="flex items-center gap-2.5 text-sm">
+                <span
+                  className={cn(
+                    "flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground/6 text-muted-foreground [&_svg]:size-3.5",
+                    row.state === "done" && "bg-success/12 text-success-foreground",
+                    row.state === "slow" && "bg-warning/14 text-warning-foreground",
+                    row.state === "failed" && "bg-destructive/14 text-destructive-foreground",
+                  )}
+                >
+                  {row.state === "done" ? <CheckIcon /> : STEP_ICON[row.step]}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{labels.step[row.step]}</span>
+                <span
+                  className={cn(
+                    "font-mono text-muted-foreground text-xs tabular-nums",
+                    row.state === "slow" && "text-warning-foreground",
+                  )}
+                >
+                  {labels.seconds(row.durationMs)}
+                </span>
+              </li>
+            ))}
+          </ol>
+          {timeline.totalMs > 0 ? (
+            <div aria-hidden className="mt-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
+              {timeline.rows.map((row, index) => (
+                <span
+                  key={index}
+                  className={cn(
+                    "min-w-0.5",
+                    row.state === "done" ? "bg-foreground/40" : STEP_TONE[row.state],
+                  )}
+                  style={{ flexGrow: row.durationMs }}
+                />
+              ))}
+            </div>
+          ) : null}
+        </PopoverPopup>
+      </Popover>
+      {failed ? (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => void retrySync({ environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId } })}
+        >
+          <RefreshCwIcon />
+          {labels.retry}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function RetryRing({ fraction }: { readonly fraction: number }) {
+  const radius = 5.5;
+  const length = 2 * Math.PI * radius;
+  return (
+    <svg aria-hidden viewBox="0 0 14 14" className="size-3.5 shrink-0">
+      <circle cx="7" cy="7" r={radius} fill="none" strokeWidth="2.5" className="stroke-foreground/14" />
+      <circle
+        cx="7"
+        cy="7"
+        r={radius}
+        fill="none"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        strokeDasharray={`${length * fraction} ${length}`}
+        transform="rotate(-90 7 7)"
+        className="stroke-current"
+      />
+    </svg>
+  );
+}

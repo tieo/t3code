@@ -109,7 +109,13 @@ import { resolveProjectDisplayTitle } from "@t3tools/client-runtime/state/projec
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-workflows";
 import { threadEnvironment } from "../../state/threads";
-import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import {
+  ThreadSyncSheet,
+  ThreadSyncTitle,
+  useThreadSyncPresentation,
+  useThreadSyncText,
+} from "./ThreadSyncSteps";
+import { threadErrorText, type EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { useProjects } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
@@ -655,22 +661,66 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
 }
 
 function ThreadRouteHeader(
-  props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
+  props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle" | "titleContent"> & {
     readonly project: EnvironmentProject | null;
     readonly statusLabel: string | null;
     readonly environmentLabel: string | null;
     readonly originLabel: string | null;
+    readonly sync: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly state: EnvironmentThreadState;
+      /** A status that outranks the sync steps, such as a device waiting for approval. */
+      readonly overridden: boolean;
+    };
   },
 ) {
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, environmentLabel, originLabel, ...headerProps } = props;
+  const { project, statusLabel, environmentLabel, originLabel, sync, ...headerProps } = props;
+  const [syncDetailsOpen, setSyncDetailsOpen] = useState(false);
+  const retrySync = useAtomCommand(threadEnvironment.retrySync, { reportFailure: false });
+  const measured = useThreadSyncPresentation(sync.environmentId, sync.state);
+  // The delayed label keeps a quick sync from flashing the steps.
+  const presentation = statusLabel === null || sync.overridden ? null : measured;
+  const syncText = useThreadSyncText(presentation);
   const projectTitle = project
     ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
     : null;
   const subtitle =
-    statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
-  return <ThreadHeader {...headerProps} subtitle={subtitle} />;
+    syncText ??
+    statusLabel ??
+    [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
+  return (
+    <>
+      <ThreadHeader
+        {...headerProps}
+        subtitle={subtitle}
+        titleContent={
+          presentation === null ? undefined : (
+            <ThreadSyncTitle
+              title={headerProps.title}
+              presentation={presentation}
+              onPress={() => setSyncDetailsOpen(true)}
+            />
+          )
+        }
+      />
+      {syncDetailsOpen && presentation !== null ? (
+        <ThreadSyncSheet
+          presentation={presentation}
+          onClose={() => setSyncDetailsOpen(false)}
+          onRetry={() => {
+            setSyncDetailsOpen(false);
+            void retrySync({
+              environmentId: sync.environmentId,
+              input: { threadId: sync.threadId },
+            });
+          }}
+        />
+      ) : null}
+    </>
+  );
 }
 
 function ThreadRouteContent(
@@ -1439,6 +1489,12 @@ function ThreadRouteContent(
               title={selectedThread.title}
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}
+              sync={{
+                environmentId: selectedThread.environmentId,
+                threadId: selectedThread.id,
+                state: selectedThreadDetailState,
+                overridden: routeEnvironmentRuntime?.connectionAwaitingApproval === true,
+              }}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
               gitControls={threadGitControlProps}
