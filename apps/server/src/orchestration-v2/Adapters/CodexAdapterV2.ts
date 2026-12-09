@@ -107,6 +107,7 @@ import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -2210,30 +2211,35 @@ const codexHomeOf = (settings: CodexSettings, environment: NodeJS.ProcessEnv) =>
   settings.homePath || environment.CODEX_HOME || "~/.codex";
 
 // Rollouts sit under sessions/YYYY/MM/DD, named for the thread; newest days are searched first.
-const locateCodexRollout = Effect.fnUntraced(function* (
+/** Every rollout under `sessions/YYYY/MM/DD/`, by native thread id, the newest one first. */
+const indexCodexRollouts = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
   sessionsDir: string,
-  nativeThreadId: string,
 ) {
-  const suffix = `-${nativeThreadId}.jsonl`;
   const list = (directory: string) =>
     fileSystem.readDirectory(directory).pipe(
       Effect.map((entries) => entries.toSorted().toReversed()),
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
     );
+  const index = new Map<string, string>();
   for (const year of yield* list(sessionsDir)) {
     for (const month of yield* list(path.join(sessionsDir, year))) {
       for (const day of yield* list(path.join(sessionsDir, year, month))) {
         const directory = path.join(sessionsDir, year, month, day);
-        const entry = (yield* list(directory)).find(
-          (name) => name.startsWith("rollout-") && name.endsWith(suffix),
-        );
-        if (entry !== undefined) return path.join(directory, entry);
+        for (const name of yield* list(directory)) {
+          // rollout-YYYY-MM-DDTHH-MM-SS-<thread id>.jsonl
+          const nativeThreadId = /^rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-(.+)\.jsonl$/.exec(
+            name,
+          )?.[1];
+          if (nativeThreadId !== undefined && !index.has(nativeThreadId)) {
+            index.set(nativeThreadId, path.join(directory, name));
+          }
+        }
       }
     }
   }
-  return undefined;
+  return index;
 });
 
 export type CodexAdapterV2DriverEnv =
@@ -2358,6 +2364,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   // Codex restarts a thread's MCP servers on each resume, and an idle thread or app-server
   // is released after minutes, so a server that keeps failing would repeat its notice.
   const shownMcpStartupFailures = new Map<string, Map<string, string>>();
+  const rolloutIndexes = new Map<string, Effect.Effect<ReadonlyMap<string, string>>>();
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -2378,12 +2385,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             codexHomeOf(adapterOptions.settings, adapterOptions.environment),
           yield* HostProcess.HomeDirectory,
         );
-        const rollout = yield* locateCodexRollout(
-          fileSystem,
-          path,
-          path.join(codexHome, "sessions"),
-          nativeThreadId,
-        );
+        const sessionsDir = path.join(codexHome, "sessions");
+        let index = rolloutIndexes.get(sessionsDir);
+        if (index === undefined) {
+          // A restart checks many threads at once; one listing of the day folders serves them all.
+          index = yield* Effect.cachedWithTTL(
+            indexCodexRollouts(fileSystem, path, sessionsDir),
+            Duration.minutes(1),
+          );
+          rolloutIndexes.set(sessionsDir, index);
+        }
+        const rollout = (yield* index).get(nativeThreadId);
         if (rollout === undefined) return "unknown" as const;
         return yield* findMessageInHistoryTail({
           path: rollout,
