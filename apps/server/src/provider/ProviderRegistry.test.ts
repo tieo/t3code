@@ -321,6 +321,7 @@ type TestClaudeCapabilities = {
   readonly tokenSource: string | undefined;
   readonly apiKeySource: string | undefined;
   readonly apiProvider: string | undefined;
+  readonly rateLimitTier?: string | undefined;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly models?: ReadonlyArray<ModelInfo>;
 };
@@ -3451,6 +3452,34 @@ it.layer(
             }),
           ),
         ),
+    );
+
+    it.effect.each([
+      { rateLimitTier: "default_claude_max_20x", label: "Claude Ultra Subscription" },
+      { rateLimitTier: "default_claude_max_5x", label: "Claude Max Subscription" },
+      { rateLimitTier: undefined, label: "Claude Max Subscription" },
+    ])("names the Max plan by its rate limit tier: $rateLimitTier", ({ rateLimitTier, label }) =>
+      Effect.gen(function* () {
+        const status = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          claudeCapabilities({
+            subscriptionType: "max",
+            tokenSource: "claude.ai",
+            apiProvider: "firstParty",
+            rateLimitTier,
+          }),
+        );
+        assert.strictEqual(status.auth.type, "max");
+        assert.strictEqual(status.auth.label, label);
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
     );
 
     it.effect("keeps an API key install authenticated when it reports no token source", () =>
