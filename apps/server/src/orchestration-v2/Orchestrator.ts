@@ -2113,11 +2113,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // Commands decide as if the latest run were still `waiting` until its turn-end capture commits:
   // the capture keeps the thread's effect lane, and steers and queued turns must line up behind it.
+  // A turn the provider started by itself already runs there, so its run starts without waiting.
   const holdRunAwaitingCapture = Effect.fn("Orchestrator.holdRunAwaitingCapture")(function* (
     projection: OrchestrationV2ThreadProjection,
   ) {
     const latest = latestStartedRun(projection.runs);
     if (latest === undefined || !(yield* awaitsCheckpointCapture(latest))) return projection;
+    const next = nextQueuedRun(projection);
+    if (
+      next !== undefined &&
+      projection.messages.some(
+        (message) => message.id === next.userMessageId && isBufferedProviderNotification(message),
+      )
+    ) {
+      return projection;
+    }
     return {
       ...projection,
       runs: projection.runs.map((run) =>
@@ -18563,6 +18573,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
         }),
       );
+    }
+    // A wake queued behind the last turn's capture starts now, while its provider runs it.
+    if (command.type === "message.dispatch" && isBufferedProviderNotification(command)) {
+      yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
     }
     // A new selection can release runs a usage limit held. An automatic switch is followed by
     // its own continue, which starts the queue once it ends. The selection is committed by

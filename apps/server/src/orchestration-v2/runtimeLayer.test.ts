@@ -2146,6 +2146,111 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }),
   );
 
+  // regression: a wake the provider already runs waited out the last turn's capture, then a queued message
+  it.effect(
+    "starts a provider's wake during the last turn's capture, ahead of queued messages",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("runtime-wake-during-capture");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make("runtime-wake-during-capture-project"),
+          title: "Wake during capture",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:first`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:first`),
+          text: "Start work.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* outbox.cancelUnsettled({
+          threadId,
+          effectTypes: ["provider-turn.start"],
+          reason: "provider start not under test",
+        });
+        const { runs, checkpointScopes } = yield* orchestrator.getThreadProjection(threadId);
+        const run = runs[0]!;
+        const now = yield* DateTime.now;
+        // The turn ended and its capture has not run yet.
+        yield* eventSink.writeWithEffects({
+          commandId: CommandId.make(`${threadId}:completed`),
+          events: [
+            {
+              id: EventId.make(`${threadId}:completed-event`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            },
+          ],
+          effects: [
+            {
+              id: `effect:checkpoint.capture:${run.id}`,
+              commandId: CommandId.make(`${threadId}:capture`),
+              threadId,
+              request: {
+                type: "checkpoint.capture",
+                runId: run.id,
+                scopeId: checkpointScopes[0]!.id,
+              },
+              availableAt: DateTime.add(now, { hours: 1 }),
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:queued`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:queued`),
+          text: "Run this after the current turn.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "provider",
+          commandId: CommandId.make(`${threadId}:wake`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:wake`),
+          text: "Background task completed.",
+          notification: {
+            source: { kind: "background_task" },
+            outcome: "updated",
+            summary: "Background activity updated",
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const statusOf = (messageId: string) =>
+          after.runs.find((candidate) => candidate.userMessageId === messageId)?.status;
+        assert.equal(statusOf(`${threadId}:wake`), "starting");
+        assert.equal(statusOf(`${threadId}:queued`), "queued");
+      }),
+  );
+
   // regression: one coordinator's busy lock held up every other coordinator's question wake
   it.effect("wakes an idle coordinator for its task's question while another's lock is busy", () =>
     Effect.gen(function* () {
