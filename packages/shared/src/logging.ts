@@ -16,6 +16,11 @@ export interface RotatingFileSinkOptions {
   readonly throwOnError?: boolean;
   /** Gzips each backup as it rotates out, keeping its `.N` name. */
   readonly compressBackups?: boolean;
+  /**
+   * Removes the oldest backups once all of them together pass this many bytes, so backups left
+   * uncompressed (a failed compression, a stop between rotating and compressing) stay in budget.
+   */
+  readonly maxBackupBytes?: number;
 }
 
 const gzip = NodeUtil.promisify(NodeZlib.gzip);
@@ -393,6 +398,21 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
   const compressing = `${newestBackup}.gz.tmp`;
   if (options.compressBackups === true)
     yield* fs.remove(compressing, { force: true }).pipe(Effect.ignore);
+  const pruneBackupsOverBudget = Effect.fn("RotatingFileSink.pruneBackupsOverBudget")(
+    function* (budget: number) {
+      let kept = 0;
+      for (let index = 1; index <= options.maxFiles; index++) {
+        const backup = `${options.filePath}.${index}`;
+        const size = yield* fs.stat(backup).pipe(
+          Effect.map((stat) => Number(stat.size)),
+          Effect.orElseSucceed(() => 0),
+        );
+        kept += size;
+        if (kept > budget && index > 1) yield* fs.remove(backup, { force: true });
+      }
+    },
+    (effect) => Effect.ignore(effect),
+  );
   // zlib runs on the libuv pool, so the event loop keeps running; writes wait on the semaphore.
   // A backup that fails to compress stays as it was.
   const compressNewestBackup = Effect.gen(function* () {
@@ -433,6 +453,9 @@ export const makeAsyncRotatingFileSink = Effect.fnUntraced(function* (
             needsRecovery = !(yield* runRotation(rotation.rotate));
             currentSize = 0;
             if (!needsRecovery && options.compressBackups === true) yield* compressNewestBackup;
+            if (!needsRecovery && options.maxBackupBytes !== undefined) {
+              yield* pruneBackupsOverBudget(options.maxBackupBytes);
+            }
           }
           yield* fs
             .writeFile(options.filePath, buffer, { flag: "a" })

@@ -1530,7 +1530,7 @@ export const make = Effect.gen(function* () {
           }),
         ),
       ),
-    ).pipe(Effect.orElseSucceed(() => null));
+    );
   });
 
   const readTranscript = Effect.fn("AgentSessionScanner.readTranscript")(function* (
@@ -2003,12 +2003,14 @@ export const make = Effect.gen(function* () {
       known.collection = collection;
       return known.cwd;
     }
-    const cwd = yield* readCwd(source, transcript, budget);
+    // An unreadable transcript reads as having no cwd, and is read again next time.
+    const cwd = yield* readCwd(source, transcript, budget).pipe(Effect.option);
+    if (Option.isNone(cwd)) return null;
     // A null once the budget ran out says nothing about the transcript.
-    if (cwd !== null || !budget.truncated) {
-      knownCwds.set(key, { identity: transcript.identity, cwd, collection });
+    if (cwd.value !== null || !budget.truncated) {
+      knownCwds.set(key, { identity: transcript.identity, cwd: cwd.value, collection });
     }
-    return cwd;
+    return cwd.value;
   });
 
   const groupTranscriptsByCwd = Effect.fn("AgentSessionScanner.groupTranscriptsByCwd")(function* (
