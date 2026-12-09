@@ -49,6 +49,17 @@
       "upstream": ["https://github.com/pingdotgg/t3code/pull/6308"]
     },
     {
+      "id": "android-server-push",
+      "summary": "The Android app receives its servers' own Web Push alerts through a UnifiedPush distributor such as ntfy, per environment in Settings > Notifications, without T3 Connect or Google services; tapping one opens the thread",
+      "terms": [
+        "unifiedpush",
+        "ntfy push",
+        "android push without connect",
+        "self-hosted push android"
+      ],
+      "upstream": []
+    },
+    {
       "id": "providers-readout",
       "summary": "t3 providers [--json] [--watch] and GET /api/providers print each provider instance's auth status, account email (or why it is unknown, via emailUnavailable) and usage limits; --watch long-polls one JSON line per change",
       "terms": [
