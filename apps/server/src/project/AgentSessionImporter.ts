@@ -8,6 +8,7 @@ import {
   AgentSessionImportProjectNotFoundError,
   AgentSessionScanError,
   AgentSessionSource,
+  CommandId,
   EventId,
   ProjectId,
   ProviderDriverKind,
@@ -32,6 +33,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
@@ -42,6 +44,8 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
+import * as OpenItems from "../openItems/OpenItems.ts";
+import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as PaseoAgentTitles from "./PaseoAgentTitles.ts";
@@ -158,6 +162,24 @@ const rankedConversation = ({ outcome, folder }: ScannedImportable) => ({
   firstTypedMessage: outcome.thread.firstTypedMessage ?? "",
 });
 
+const sessionKey = (source: AgentSessionImportSource) =>
+  `${source.provider}\0${source.providerSessionId}`;
+
+/**
+ * Which of a session's threads is the one it keeps: one not archived, then the one that ran last,
+ * then one T3 started, then the one with the most open items, then the oldest.
+ */
+const byCanonical = (
+  left: ProjectionStore.ProjectionNativeSessionThread & { readonly openItemCount?: number },
+  right: ProjectionStore.ProjectionNativeSessionThread & { readonly openItemCount?: number },
+) =>
+  Number(left.archived) - Number(right.archived) ||
+  (right.lastRunAt ?? "").localeCompare(left.lastRunAt ?? "") ||
+  Number(left.imported) - Number(right.imported) ||
+  (right.openItemCount ?? 0) - (left.openItemCount ?? 0) ||
+  left.createdAt.localeCompare(right.createdAt) ||
+  left.threadId.localeCompare(right.threadId);
+
 function dateTime(value: string): DateTime.Utc {
   return DateTime.makeUnsafe(value);
 }
@@ -209,6 +231,7 @@ const make = Effect.gen(function* () {
   const runtimes = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
   const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
   const settingsService = yield* ServerSettings.ServerSettingsService;
   const ceiling = settingsService.managedPolicy?.limits?.maxRuntimeMode;
@@ -259,32 +282,45 @@ const make = Effect.gen(function* () {
         ),
       ),
   );
+  const sessionDriver = (source: AgentSessionImportSource) =>
+    ProviderDriverKind.make(source.provider);
+  // Pi resumes by session file path; its session UUID only names the thread.
+  const nativeIdOf = (source: AgentSessionImportSource) =>
+    source.provider === "pi" ? source.filePath : source.providerSessionId;
+  /**
+   * The thread a session belongs to. Every instance of a driver shares it, since seat homes can
+   * share one projects folder and a seat move takes the session along: an instance only names
+   * where the transcript was found.
+   */
+  const sessionThread = (source: AgentSessionImportSource) =>
+    projections
+      .listNativeSessionThreads({
+        driver: sessionDriver(source),
+        providerInstanceId: source.providerInstanceId,
+        sessionId: source.providerSessionId,
+        nativeId: nativeIdOf(source),
+      })
+      .pipe(
+        Effect.map((held) => held.toSorted(byCanonical)[0] ?? null),
+        Effect.mapError(
+          (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
+        ),
+      );
   // A session T3 already continued changes its transcript, so the transcript no longer matches
-  // the imported one; its thread has runs and holds that session already.
+  // the imported one; its thread has runs and holds that session already. So does a thread T3
+  // started for it.
   const heldByThread = (
     outcome: AgentSessionScanner.AgentSessionRecentThread,
   ): Effect.Effect<AgentSessionScanner.AgentSessionRecentThread, AgentSessionScanError> =>
     outcome._tag !== "Importable"
       ? Effect.succeed(outcome)
-      : orchestrator
-          .getThreadRecords(
-            ThreadId.make(
-              `import:${outcome.source.providerInstanceId}:${outcome.source.providerSessionId}`,
-            ),
-            ["runs"],
-          )
-          .pipe(
-            Effect.map((existing): AgentSessionScanner.AgentSessionRecentThread =>
-              existing.thread.deletedAt === null && existing.runs.length > 0
-                ? { _tag: "AlreadyImported", source: outcome.source }
-                : outcome,
-            ),
-            Effect.catch((cause) =>
-              isProjectionStoreThreadNotFoundError(cause.cause)
-                ? Effect.succeed(outcome)
-                : Effect.fail(new AgentSessionScanError({ operation: "read-projects", cause })),
-            ),
-          );
+      : sessionThread(outcome.source).pipe(
+          Effect.map((held): AgentSessionScanner.AgentSessionRecentThread =>
+            held !== null && (held.runCount > 0 || !held.imported)
+              ? { _tag: "AlreadyImported", source: outcome.source }
+              : outcome,
+          ),
+        );
   const scanFolders = (
     folders: ReadonlyArray<string>,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
@@ -395,15 +431,21 @@ const make = Effect.gen(function* () {
       );
     // The thread's project owns its transcripts: a linked worktree import records the worktree as cwd.
     // A deleted thread's transcripts are not imported any more, so the scan reads them again.
+    // A session keeps one thread across instances, whichever instance's home a transcript is in.
+    const sessionThreads = new Map<string, ThreadId>();
     const completedSources = (yield* Effect.forEach(runtimeRows, (runtime) => {
       const imported = AgentSessionScanner.decodeImportedTranscriptPayload(
         runtime.runtimePayload,
       ).pipe(Option.flatMapNullishOr((payload) => payload.importedTranscripts));
       if (Option.isNone(imported) || imported.value.length === 0) return Effect.succeed([]);
       return orchestrator.getThreadRecords(runtime.threadId, []).pipe(
-        Effect.map(({ thread }) =>
-          thread.projectId === input.projectId && thread.deletedAt === null ? imported.value : [],
-        ),
+        Effect.map(({ thread }) => {
+          if (thread.projectId !== input.projectId || thread.deletedAt !== null) return [];
+          for (const source of imported.value) {
+            sessionThreads.set(sessionKey(source), runtime.threadId);
+          }
+          return imported.value;
+        }),
         Effect.catch((cause) =>
           isProjectionStoreThreadNotFoundError(cause.cause)
             ? Effect.succeed([])
@@ -421,7 +463,6 @@ const make = Effect.gen(function* () {
     // A session picked by `top` is one the user means to work in, so it arrives active; any
     // other import brings back history the user did not pick, so it arrives settled.
     const arrivesSettled = input.top === undefined;
-    const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
 
@@ -431,19 +472,26 @@ const make = Effect.gen(function* () {
         return;
       }
       const source = outcome.source;
-      const threadId = ThreadId.make(
-        `import:${source.providerInstanceId}:${source.providerSessionId}`,
-      );
+      const key = sessionKey(source);
       if (outcome._tag === "AlreadyImported") {
-        importedThreadIds.add(threadId);
-        return;
-      }
-      if (outcome._tag === "Duplicate") {
-        if (importedThreadIds.has(threadId)) {
-          yield* runtimes.recordImportedTranscript({ threadId, source }).pipe(Effect.ignore);
+        if (!sessionThreads.has(key)) {
+          const held = yield* sessionThread(source).pipe(Effect.orElseSucceed(() => null));
+          if (held !== null) sessionThreads.set(key, held.threadId);
         }
         return;
       }
+      if (outcome._tag === "Duplicate") {
+        const held = sessionThreads.get(key);
+        if (held !== undefined) {
+          yield* runtimes.recordImportedTranscript({ threadId: held, source }).pipe(Effect.ignore);
+        }
+        return;
+      }
+      // A run-less import found under another instance takes this transcript's changes.
+      const held = yield* sessionThread(source).pipe(Effect.orElseSucceed(() => null));
+      const threadId =
+        held?.threadId ??
+        ThreadId.make(`import:${source.providerInstanceId}:${source.providerSessionId}`);
 
       const imported = yield* Effect.gen(function* () {
         const thread = outcome.thread;
@@ -457,8 +505,7 @@ const make = Effect.gen(function* () {
           });
         }
         const driver = ProviderDriverKind.make(thread.source);
-        // Pi resumes by session file path; its session UUID only names the thread.
-        const nativeThreadId = thread.source === "pi" ? source.filePath : thread.providerSessionId;
+        const nativeThreadId = nativeIdOf(source);
         // A session from another checkout of the repository keeps working in that checkout.
         const checkout =
           outcome.worktree?.path ??
@@ -547,7 +594,7 @@ const make = Effect.gen(function* () {
           if (!current) return false;
           yield* persistRuntime;
           yield* runtimes.recordImportedTranscript({ threadId, source });
-          importedThreadIds.add(threadId);
+          sessionThreads.set(key, threadId);
           return null;
         }
 
@@ -697,7 +744,7 @@ const make = Effect.gen(function* () {
         ),
       );
       if (imported === true) {
-        importedThreadIds.add(threadId);
+        sessionThreads.set(key, threadId);
         importedCount += 1;
       } else if (imported === false) {
         skippedCount += 1;
@@ -846,3 +893,160 @@ export class AgentSessionImporter extends Context.Service<
 >()("t3/project/AgentSessionImporter") {}
 
 export const layer = Layer.effect(AgentSessionImporter, make);
+
+const describeRun = (at: string | null) =>
+  at === null ? "never ran" : `last ran ${at.slice(0, 16).replace("T", " ")} UTC`;
+
+/**
+ * Keeps one thread per native session: imports that never ran are archived and their open items
+ * move over. A copy that ran is never archived; several such copies raise one question instead.
+ * Each copy and question is done once recorded, so an unarchive sticks and a crash resumes.
+ */
+export const repairSessionThreads = Effect.fn("AgentSessionImporter.repairSessionThreads")(
+  function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const openItems = yield* OpenItems.OpenItems;
+    // A fork-only table, kept out of the numbered migrations so upstream's numbering never collides.
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS session_thread_repairs (
+        thread_id TEXT PRIMARY KEY, kept_thread_id TEXT NOT NULL, outcome TEXT NOT NULL,
+        repaired_at TEXT NOT NULL
+      )
+    `;
+    const recorded = new Map(
+      (yield* sql<{
+        readonly thread_id: string;
+        readonly outcome: string;
+      }>`SELECT thread_id, outcome FROM session_thread_repairs`).map((row) => [
+        row.thread_id,
+        row.outcome,
+      ]),
+    );
+    const isDone = (key: string) => {
+      const outcome = recorded.get(key);
+      return outcome !== undefined && outcome !== "refused";
+    };
+    const now = yield* DateTime.now;
+    const record = (
+      key: string,
+      keptThreadId: ThreadId,
+      outcome: "archived" | "kept" | "asked" | "refused",
+    ) =>
+      sql`
+        INSERT OR REPLACE INTO session_thread_repairs ${sql.insert({
+          thread_id: key,
+          kept_thread_id: keptThreadId,
+          outcome,
+          repaired_at: DateTime.formatIso(now),
+        })}
+      `;
+    const held = yield* projections.listNativeSessionThreads();
+    const sessions = Map.groupBy(
+      held,
+      (thread) => `${thread.driver}\0${thread.scopeInstanceId ?? ""}\0${thread.sessionId}`,
+    );
+    let archivedCount = 0;
+    let reportedCount = 0;
+    for (const [sessionKey, threads] of sessions) {
+      const questionKey = `question:${sessionKey}`;
+      const ran = threads.filter((thread) => thread.runCount > 0 && !thread.archived);
+      const asks = ran.length > 1 && !isDone(questionKey);
+      // Imports the repair may archive (never ran) or finish (archived by hand or by a crashed start).
+      const settle = threads.filter(
+        (thread) =>
+          thread.imported && !isDone(thread.threadId) && (thread.archived || thread.runCount === 0),
+      );
+      if (!asks && settle.length === 0) continue;
+      const counted = yield* Effect.forEach(threads, (thread) =>
+        openItems
+          .list({ state: "open", threadId: thread.threadId, earlierNotes: false })
+          .pipe(Effect.map((items) => ({ ...thread, openItemCount: items.length }))),
+      );
+      const [kept] = counted.toSorted(byCanonical);
+      if (kept === undefined) continue;
+      if (asks) {
+        yield* record(questionKey, kept.threadId, "asked");
+        const copies = ran
+          .toSorted(byCanonical)
+          .map(
+            (thread) =>
+              `"${thread.title}" on ${thread.providerInstanceId}, ${describeRun(thread.lastRunAt)}`,
+          );
+        yield* openItems.create({
+          text: `One conversation runs in ${copies.length} threads: ${copies.join("; ")}. Archive the ones no longer in use.`,
+          kind: "question",
+          askerThreadId: kept.threadId,
+        });
+        yield* Effect.logWarning("A session runs in several threads that all ran", {
+          sessionKey,
+          threadIds: ran.map((thread) => thread.threadId),
+          keptThreadId: kept.threadId,
+        });
+        reportedCount += 1;
+      }
+      for (const extra of settle) {
+        const details = {
+          driver: extra.driver,
+          sessionId: extra.sessionId,
+          threadId: extra.threadId,
+          keptThreadId: kept.threadId,
+        };
+        if (extra.threadId === kept.threadId) {
+          yield* record(extra.threadId, kept.threadId, "kept");
+          continue;
+        }
+        if (!extra.archived) {
+          // Each start dispatches its own command: a refused archive's receipt replays forever.
+          const archived = yield* orchestrator
+            .dispatch({
+              type: "thread.archive",
+              commandId: CommandId.make(
+                `session-thread-repair:archive:${extra.threadId}:${DateTime.toEpochMillis(now)}`,
+              ),
+              threadId: extra.threadId,
+            })
+            .pipe(
+              Effect.as(true),
+              Effect.catch((cause) =>
+                (recorded.get(extra.threadId) === "refused" ? Effect.logDebug : Effect.logWarning)(
+                  "Could not archive a second thread of one session; a later start retries",
+                  { ...details, cause },
+                ).pipe(
+                  Effect.andThen(record(extra.threadId, kept.threadId, "refused")),
+                  Effect.as(false),
+                ),
+              ),
+            );
+          if (!archived) continue;
+          archivedCount += 1;
+        }
+        const movedOpenItems = yield* openItems.moveThread({
+          from: extra.threadId,
+          to: kept.threadId,
+        });
+        yield* record(extra.threadId, kept.threadId, "archived");
+        yield* Effect.logInfo(
+          extra.archived
+            ? "Moved the open items of an archived second thread of one session"
+            : "Archived a second thread of one session that never ran",
+          { ...details, movedOpenItems },
+        );
+      }
+    }
+    return { archivedCount, reportedCount };
+  },
+);
+
+export const layerSessionThreadRepair = Layer.effectDiscard(
+  forkParked(
+    repairSessionThreads().pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not repair the threads of sessions imported twice", {
+          cause: Cause.pretty(cause),
+        }),
+      ),
+    ),
+  ),
+);

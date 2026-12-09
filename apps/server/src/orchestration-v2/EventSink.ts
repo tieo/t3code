@@ -515,14 +515,20 @@ const layerBase: Layer.Layer<
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
             return { committed: [], outcomes: [] };
           }
-          // Check ownership in the same transaction that claims the native session.
+          // Check ownership in the same transaction that claims the native session. Every
+          // instance of a driver counts (seat homes can share one projects folder), except for
+          // drivers whose instances are different agents.
           const imported = input.unlessNativeThreadOwned;
           if (imported?.nativeThreadRef != null) {
             const owners = yield* sql`
               SELECT provider_thread_id
               FROM orchestration_v2_projection_provider_threads
               WHERE driver = ${imported.driver}
-                AND provider_instance_id = ${imported.providerInstanceId}
+                ${
+                  ProjectionStore.isSessionScopedToInstance(imported.driver)
+                    ? sql`AND provider_instance_id = ${imported.providerInstanceId}`
+                    : sql``
+                }
                 AND thread_id IS NOT ${imported.appThreadId}
                 AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ${imported.nativeThreadRef.nativeId}
               LIMIT 1

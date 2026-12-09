@@ -288,6 +288,7 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
       ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
       ThreadCommandExecutor.layer,
       layerProjectionMaintenanceProvided,
+      ProjectionStore.layer,
     ),
   ),
 );
@@ -482,6 +483,11 @@ export const layerProduction = Layer.mergeAll(
   layerProviderContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
+  AgentSessionImporter.layerSessionThreadRepair.pipe(
+    Layer.provide(
+      Layer.mergeAll(ProjectionStore.layer, layerOrchestratorProvided, OpenItems.layer),
+    ),
+  ),
   // Terminal launch restores through it, so turn start still runs setup.
   layerThreadWorktreeRestore,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
