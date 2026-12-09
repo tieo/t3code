@@ -484,6 +484,7 @@ export function applyZenOutboxOps(
         // Taken back before any copy of it reached the store, the entry stays out of it.
         if (!same && gone[op.commandId] === undefined) {
           gone[op.commandId] = iso(now);
+          gone[`refused:${op.commandId}`] = iso(now);
           record(op, { took: true, removed: [] });
           break;
         }
