@@ -129,28 +129,63 @@ it.effect("a sweep sends each session one alert for all its overdue waits, claim
   }),
 );
 
-it.effect("archiving a session ends its lapsed sign-in and phone step", () =>
-  Effect.gen(function* () {
-    const { reactor } = yield* setup(false);
-    yield* Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
-      const reactions = yield* InfoReactor.InfoReactor;
-      yield* infos.recordLapsedSecret({ threadId: live, label: "Bank password" });
-      yield* infos.tell({
-        threadId: live,
-        input: {
-          kind: "act",
-          text: "Type the code.",
-          url: "https://forms.example/p/1",
-          step: "phone",
-        },
-      });
-      assert.strictEqual((yield* infos.listLive()).items.length, 2);
-      yield* reactions.handle({
-        type: "thread.archived",
-        threadId: live,
-      } as unknown as OrchestrationV2DomainEvent);
-      assert.deepStrictEqual((yield* infos.listLive()).items, []);
-    }).pipe(Effect.provide(reactor));
-  }),
+it.effect(
+  "archiving a session ends its lapsed sign-in and phone step, unarchiving brings back what still holds",
+  () =>
+    Effect.gen(function* () {
+      const { reactor } = yield* setup(false);
+      yield* Effect.gen(function* () {
+        const infos = yield* InfoItems.InfoItems;
+        const reactions = yield* InfoReactor.InfoReactor;
+        const on = (type: "thread.archived" | "thread.unarchived" | "thread.deleted") =>
+          reactions.handle({ type, threadId: live } as unknown as OrchestrationV2DomainEvent);
+        const shown = infos
+          .listLive()
+          .pipe(
+            Effect.map((list) =>
+              list.items.map((item) => [item.kind, item.text, item.state]).toSorted(),
+            ),
+          );
+        const askPhone = (text: string, eta?: string) =>
+          infos.tell({
+            threadId: live,
+            input: {
+              kind: "act",
+              text,
+              url: "https://forms.example/p/1",
+              step: "phone",
+              ...(eta === undefined ? {} : { eta }),
+            },
+          });
+        yield* infos.recordLapsedSecret({ threadId: live, label: "Bank password" });
+        yield* askPhone("Type the code.", yield* inMinutes(30));
+        const before = yield* shown;
+        assert.strictEqual(before.length, 2);
+        yield* on("thread.archived");
+        assert.deepStrictEqual(yield* shown, []);
+        yield* on("thread.unarchived");
+        assert.deepStrictEqual(yield* shown, before);
+
+        // Answered elsewhere or past its eta while archived: it stays ended.
+        yield* on("thread.archived");
+        yield* infos.endLapsedSecrets(live);
+        yield* TestClock.adjust("31 minutes");
+        yield* on("thread.unarchived");
+        assert.deepStrictEqual(yield* shown, []);
+
+        // A newer step of the session replaces the one archiving ended.
+        yield* askPhone("Approve in the bank app.");
+        yield* on("thread.archived");
+        yield* askPhone("Scan the QR code.");
+        yield* on("thread.unarchived");
+        assert.deepStrictEqual(yield* shown, [["act", "Scan the QR code.", "stored"]]);
+
+        // Deleting is final.
+        yield* infos.recordLapsedSecret({ threadId: live, label: "Router key" });
+        yield* on("thread.archived");
+        yield* on("thread.deleted");
+        yield* on("thread.unarchived");
+        assert.deepStrictEqual(yield* shown, []);
+      }).pipe(Effect.provide(reactor));
+    }),
 );
