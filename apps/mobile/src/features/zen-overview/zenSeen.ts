@@ -17,6 +17,9 @@ export type ItemReport = (
 const itemKey = (item: Pick<ClientInfoItem, "environmentId" | "itemId">) =>
   `${item.environmentId}\n${item.itemId}`;
 
+// The most ids one mark call takes.
+const MARK_LIMIT = 200;
+
 // Rows read together within this window go to the server in one call per machine.
 export const SEEN_BATCH_MS = 400;
 
@@ -38,11 +41,14 @@ export function createItemReporter(batchMs = 0) {
       groups.set(item.environmentId, [...(groups.get(item.environmentId) ?? []), item.itemId]);
     }
     const report = send!;
-    for (const [environmentId, itemIds] of groups) {
-      void report(environmentId, itemIds).then((ok) => {
-        if (ok) return;
-        for (const itemId of itemIds) reported.delete(itemKey({ environmentId, itemId }));
-      });
+    for (const [environmentId, ids] of groups) {
+      for (let start = 0; start < ids.length; start += MARK_LIMIT) {
+        const itemIds = ids.slice(start, start + MARK_LIMIT);
+        void report(environmentId, itemIds).then((ok) => {
+          if (ok) return;
+          for (const itemId of itemIds) reported.delete(itemKey({ environmentId, itemId }));
+        });
+      }
     }
   };
   return (items: ReadonlyArray<ClientInfoItem>, report: ItemReport) => {

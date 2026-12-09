@@ -20,7 +20,7 @@ import { cn } from "../../lib/cn";
 import { useSeenDwell } from "./zenSeen";
 import { ZenRowControls } from "./ZenRowControls";
 
-const ZEN_TYPE_ICONS: Record<ZenItemType, AppSymbolName> = {
+export const ZEN_TYPE_ICONS: Record<ZenItemType, AppSymbolName> = {
   question: "questionmark.bubble",
   approval: "exclamationmark.shield",
   secret: "key",
@@ -51,7 +51,7 @@ export function useCompactAge() {
   };
 }
 
-function useTypeLabel() {
+export function useTypeLabel() {
   const gt = useGT();
   return (type: ZenItemType): string =>
     ({

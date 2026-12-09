@@ -205,6 +205,7 @@ import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
+import { ThreadZenPins } from "../zen-overview/ThreadZenPins";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
 import {
@@ -1963,6 +1964,9 @@ function ThreadDetailBody(
                           />
                         ) : null}
                       </Animated.View>
+                    ) : null}
+                    {!props.draftMode && props.selectedThreadDetailRef !== null ? (
+                      <ThreadZenPins thread={props.selectedThreadDetailRef} />
                     ) : null}
                     {!props.draftMode && props.selectedThreadDetailRef !== null ? (
                       <ThreadHeldOutboxTray

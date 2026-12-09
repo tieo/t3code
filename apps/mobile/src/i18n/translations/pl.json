@@ -2,7 +2,6 @@
   "1cddd78588e82fc5": "Czaty",
   "b6bcd5a674924f68": "Pull requesty",
   "fa6d4078ba835d1f": "Zgłoszenia",
-  "845562ba8c9d123c": "Requests",
   "3230b4dad06dff84": "Użycie",
   "1d27750e85c2b8dc": "Konto",
   "a959d634705a5dc5": "Nowy czat",
@@ -24,8 +23,6 @@
   "b6f2c11f3498c3cd": "Wybierz uruchomienie przepływu pracy z paska bocznego, aby je sprawdzić.",
   "6f8e69a7f5021c9c": "Wybierz pull request",
   "73c0b71886204b98": "Wybierz pull request z paska bocznego, aby go przejrzeć.",
-  "ec7b2d96a6a95904": "Select a request",
-  "cb581091a17fe64c": "Open the thread of a request from the sidebar.",
   "8ec215d16420c7ad": "Wybierz ustawienie",
   "8ab0b82371b72126": "Wybierz stronę z paska bocznego.",
   "cb0dfc74bf4b1a47": "Wybierz zgłoszenie",
@@ -14902,5 +14899,8 @@
   "65b613142c0934a6": "Unknown session",
   "85289c322861ed71": "Opens the session",
   "fa96c3e416ff50f7": ["Zen overview, ", ["count"], " waiting"],
-  "b9bc4afd10a7f04c": "Zen"
+  "b9bc4afd10a7f04c": "Zen",
+  "4d76c55c33a91e34": [["count"], " more"],
+  "70130c3d39a795b0": "Mark as read",
+  "da21e8a6df0a5531": "Opens the Zen overview"
 }

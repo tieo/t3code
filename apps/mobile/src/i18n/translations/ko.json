@@ -2,7 +2,6 @@
   "1cddd78588e82fc5": "채팅",
   "b6bcd5a674924f68": "풀 리퀘스트",
   "fa6d4078ba835d1f": "이슈",
-  "845562ba8c9d123c": "Requests",
   "3230b4dad06dff84": "사용량",
   "1d27750e85c2b8dc": "계정",
   "a959d634705a5dc5": "새 채팅",
@@ -24,8 +23,6 @@
   "b6f2c11f3498c3cd": "사이드바에서 워크플로 실행을 선택해 자세히 확인하세요.",
   "6f8e69a7f5021c9c": "풀 리퀘스트 선택",
   "73c0b71886204b98": "검토할 풀 리퀘스트를 사이드바에서 선택하세요.",
-  "ec7b2d96a6a95904": "Select a request",
-  "cb581091a17fe64c": "Open the thread of a request from the sidebar.",
   "8ec215d16420c7ad": "설정 선택",
   "8ab0b82371b72126": "사이드바에서 페이지를 선택하세요.",
   "cb0dfc74bf4b1a47": "이슈 선택",
@@ -13019,5 +13016,8 @@
   "65b613142c0934a6": "Unknown session",
   "85289c322861ed71": "Opens the session",
   "fa96c3e416ff50f7": ["Zen overview, ", ["count"], " waiting"],
-  "b9bc4afd10a7f04c": "Zen"
+  "b9bc4afd10a7f04c": "Zen",
+  "4d76c55c33a91e34": [["count"], " more"],
+  "70130c3d39a795b0": "Mark as read",
+  "da21e8a6df0a5531": "Opens the Zen overview"
 }

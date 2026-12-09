@@ -2,7 +2,6 @@
   "1cddd78588e82fc5": "Чаты",
   "b6bcd5a674924f68": "Пул-реквесты",
   "fa6d4078ba835d1f": "Issues",
-  "845562ba8c9d123c": "Requests",
   "3230b4dad06dff84": "Использование",
   "1d27750e85c2b8dc": "Аккаунт",
   "a959d634705a5dc5": "Новый чат",
@@ -24,8 +23,6 @@
   "b6f2c11f3498c3cd": "Выберите запуск рабочего процесса на боковой панели, чтобы просмотреть его.",
   "6f8e69a7f5021c9c": "Выберите пул-реквест",
   "73c0b71886204b98": "Выберите пул-реквест на боковой панели, чтобы провести ревью.",
-  "ec7b2d96a6a95904": "Select a request",
-  "cb581091a17fe64c": "Open the thread of a request from the sidebar.",
   "8ec215d16420c7ad": "Выберите настройку",
   "8ab0b82371b72126": "Выберите страницу на боковой панели.",
   "cb0dfc74bf4b1a47": "Выберите issue",
@@ -14685,5 +14682,8 @@
   "65b613142c0934a6": "Unknown session",
   "85289c322861ed71": "Opens the session",
   "fa96c3e416ff50f7": ["Zen overview, ", ["count"], " waiting"],
-  "b9bc4afd10a7f04c": "Zen"
+  "b9bc4afd10a7f04c": "Zen",
+  "4d76c55c33a91e34": [["count"], " more"],
+  "70130c3d39a795b0": "Mark as read",
+  "da21e8a6df0a5531": "Opens the Zen overview"
 }
