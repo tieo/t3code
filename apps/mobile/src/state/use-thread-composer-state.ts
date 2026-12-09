@@ -50,7 +50,8 @@ import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/mod
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
+import { trimMessageText } from "@t3tools/shared/model";
+import { sentModelPickBasis } from "@t3tools/client-runtime/state/composer-model-pick";
 import {
   composerContextSendBlockReason,
   reidentifyComposerContext,
@@ -934,11 +935,7 @@ export function useThreadComposerState(input: {
             modelSelection: draft.modelSelection,
             modelPickBasis: queuedMessagePickBasis(
               selectedThreadQueuedMessages,
-              // A basis left from an earlier pick says nothing about this one.
-              draft.modelPickBasis &&
-                modelSelectionsEqual(draft.modelPickBasis.pick, draft.modelSelection)
-                ? draft.modelPickBasis.thread
-                : thread.modelSelection,
+              sentModelPickBasis(draft.modelSelection, draft.modelPickBasis, thread),
             ),
           }
         : {}),
@@ -1119,6 +1116,14 @@ export function useThreadComposerState(input: {
     modelSelection,
     /** The composer's own pick; without one a resumed run keeps the thread's model. */
     pickedModelSelection: selectedDraft.modelSelection ?? null,
+    pickedModelPickBasis:
+      selectedDraft.modelSelection && selectedThread
+        ? sentModelPickBasis(
+            selectedDraft.modelSelection,
+            selectedDraft.modelPickBasis,
+            selectedThread,
+          )
+        : null,
     pendingHandoff,
     canSwitchThreadProvider,
     runtimeMode,

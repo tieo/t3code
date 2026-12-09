@@ -935,6 +935,13 @@ export const OrchestrationV2Run = Schema.Struct({
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
+  /**
+   * A queued run's picked `modelSelection` applies when it starts only while the thread is still
+   * on this model (or already on the pick); otherwise the run follows the thread.
+   */
+  modelPickBasis: Schema.optional(ModelSelection),
+  /** The sender's pick, not applied because the thread changed model since the sender saw it. */
+  ignoredModelPick: Schema.optional(ModelSelection),
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
   ),
@@ -4004,6 +4011,11 @@ export const OrchestrationV2Command = Schema.Union([
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),
     modelSelection: Schema.optional(ModelSelection),
+    /**
+     * The thread model the sender saw when it picked `modelSelection`. The pick applies only while
+     * the thread is still on it, so a change since (a seat move, another client, an agent) wins.
+     */
+    modelPickBasis: Schema.optional(ModelSelection),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),

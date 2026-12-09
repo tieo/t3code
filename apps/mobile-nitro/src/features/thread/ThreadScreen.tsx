@@ -406,10 +406,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const missingWorkspace = useMissingWorkspace(shell);
   const resumeWithResult = () => {
     if (missingWorkspace !== null) return Promise.resolve(null);
-    return resumeThreadRun(
-      threadRef,
-      appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
-    );
+    return resumeThreadRun(threadRef, appAtomRegistry.get(composerSettingsAtom(threadRef)));
   };
   const resume = async () => {
     await resumeWithResult();

@@ -1390,9 +1390,41 @@ function queuedRunModelSelection(
   run: OrchestrationV2Run,
 ): ModelSelection {
   const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
-  return followsCurrentConversation(message)
-    ? effectiveThreadModelSelection(projection.thread)
+  const current = effectiveThreadModelSelection(projection.thread);
+  return followsCurrentConversation(message) ||
+    (run.modelPickBasis !== undefined &&
+      !modelPickHolds(run.modelSelection, run.modelPickBasis, current))
+    ? current
     : run.modelSelection;
+}
+
+/** A pick holds while the thread is still on the model it was picked over, or already on the pick. */
+function modelPickHolds(
+  pick: ModelSelection,
+  basis: ModelSelection,
+  current: ModelSelection,
+): boolean {
+  return modelSelectionsEqual(current, basis) || modelSelectionsEqual(current, pick);
+}
+
+/**
+ * The pick a message names but must not apply, because the thread changed model since the sender
+ * saw it. A queued message also holds over the model the queue ahead of it leaves the thread on,
+ * which a sender holding several messages names as the next one's basis.
+ */
+function staleModelPick(
+  command: Pick<
+    Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    "modelSelection" | "modelPickBasis"
+  >,
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
+): ModelSelection | undefined {
+  const { modelSelection: pick, modelPickBasis: basis } = command;
+  if (pick === undefined || basis === undefined) return undefined;
+  return modelPickHolds(pick, basis, effectiveThreadModelSelection(projection.thread)) ||
+    modelSelectionsEqual(basis, queueTailModelSelection(projection))
+    ? undefined
+    : pick;
 }
 
 /** The selection the thread will be on once every queued run has started. */
@@ -3059,10 +3091,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
       const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
+      const pickIgnored =
+        storedQueuedRun.modelPickBasis !== undefined &&
+        !modelSelectionsEqual(modelSelection, storedQueuedRun.modelSelection);
       const queuedRun = {
         ...storedQueuedRun,
         modelSelection,
         providerInstanceId: modelSelection.instanceId,
+        ...(pickIgnored ? { ignoredModelPick: storedQueuedRun.modelSelection } : {}),
       };
       // A user's release lifts a limit later runs passed, unless the run is pinned to a seat
       // whose readings still show its model spent: then it waits for the reset like an
@@ -8872,10 +8908,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
-    command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
+    requested: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
+    let command = requested;
     yield* ensureWithinTurnInputLimit(command, command.text);
     const keepRunIds = [
       command.manualContinuationOfRunId,
@@ -8906,6 +8943,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined,
     );
+    // The server sees the true order of changes, so it decides whether a pick still applies.
+    const ignoredModelPick = staleModelPick(command, projection);
+    if (ignoredModelPick !== undefined) {
+      const { modelSelection: _stale, modelPickBasis: _basis, ...followsThread } = command;
+      command = followsThread;
+    }
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -10020,6 +10063,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeAttemptId: attemptId,
         status: "queued",
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
+        ...(command.modelSelection !== undefined && command.modelPickBasis !== undefined
+          ? { modelPickBasis: queueTailModelSelection(projection) }
+          : {}),
+        ...(ignoredModelPick === undefined ? {} : { ignoredModelPick }),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         ...queuedHoldFields,
         queuePosition:
@@ -10485,6 +10532,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeAttemptId: attemptId,
         status: dispatchMode.type === "defer_start" ? "preparing" : "starting",
         queuePosition: null,
+        ...(ignoredModelPick === undefined ? {} : { ignoredModelPick }),
         requestedAt: now,
         startedAt: null,
         completedAt: null,

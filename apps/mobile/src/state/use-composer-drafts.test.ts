@@ -1,6 +1,5 @@
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
-import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import {
   applyShellStreamEvent,
   createEnvironmentSnapshotAtom,
@@ -320,11 +319,6 @@ function modelReconciliationHarness(
   flush();
   return {
     flush,
-    /** What sending a turn or a selection with `selection` notes for this thread. */
-    sendOwn(selection: ModelSelection) {
-      rememberOwnThreadModelSelection(registry, { environmentId, threadId }, selection);
-      flush();
-    },
     setStatus(status: EnvironmentShellStatus) {
       registry.set(shellStateAtom, { ...registry.get(shellStateAtom), status });
       flush();
@@ -617,49 +611,6 @@ describe("mobile composer drafts", () => {
     )[key];
     expect(restored?.modelSelection).toEqual(before);
     expect(restored?.modelPickBasis).toEqual(snapshot.modelPickBasis);
-  });
-
-  it("keeps a newer pick when the thread reaches a model this client sent", () => {
-    const environmentId = EnvironmentId.make("environment-1");
-    const threadId = ThreadId.make("thread-1");
-    const key = `${environmentId}:${threadId}`;
-    const h = modelReconciliationHarness(environmentId, threadId);
-    const sent = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
-    updateComposerDraftSettings(key, { modelSelection: sent });
-    h.flush();
-    h.sendOwn(sent);
-    const newer = {
-      instanceId: ProviderInstanceId.make("seat-second"),
-      model: "claude-sonnet-5-5",
-    };
-    updateComposerDraftSettings(key, { modelSelection: newer });
-    h.flush();
-
-    h.update({ modelSelection: sent });
-    expect(getComposerDraftSnapshot(key).modelSelection).toEqual(newer);
-    h.update({
-      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
-    });
-    expect(getComposerDraftSnapshot(key).modelSelection).toBeUndefined();
-  });
-
-  it("forgets a plainly sent model once the thread shows it, so a later return to it is foreign", () => {
-    const environmentId = EnvironmentId.make("environment-1");
-    const threadId = ThreadId.make("thread-1");
-    const key = `${environmentId}:${threadId}`;
-    const h = modelReconciliationHarness(environmentId, threadId);
-    const sent = h.model();
-    h.sendOwn(sent);
-    h.update({
-      modelSelection: { instanceId: ProviderInstanceId.make("seat-second"), model: "x" },
-    });
-    updateComposerDraftSettings(key, {
-      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" },
-    });
-    h.flush();
-
-    h.update({ modelSelection: sent });
-    expect(getComposerDraftSnapshot(key).modelSelection).toBeUndefined();
   });
 
   it("keeps a pick made after the server changed the thread's model", () => {

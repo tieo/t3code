@@ -81,7 +81,7 @@ import {
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
   resolveQueuedThreadSettings,
-  queuedTurnModelSelection,
+  queuedTurnModelPick,
   queuedMessagePickBasis,
   shouldRetryThreadOutboxDelivery,
   type QueuedThreadMessage,
@@ -214,81 +214,11 @@ describe("thread outbox", () => {
     ).toEqual(fastOn);
   });
 
-  it("delivers without the captured pick once the thread moved off the model it was picked over", () => {
-    const fullSeat = {
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      model: "claude-opus-5-5",
-    };
-    const pickedOver = {
-      instanceId: ProviderInstanceId.make("antigravity"),
-      model: "claude-opus-5-5",
-    };
-    const movedTo = {
-      instanceId: ProviderInstanceId.make("seat-second"),
-      model: "claude-opus-5-5",
-    };
-    const message = {
-      ...queuedMessage({ messageId: "held", createdAt: "2026-12-08T22:44:00.000Z" }),
-      modelSelection: fullSeat,
-      modelPickBasis: pickedOver,
-    };
-    const thread = (modelSelection: typeof fullSeat) =>
-      ({ modelSelection, runtimeMode: "full-access", interactionMode: "default" }) as const;
-
-    expect(resolveQueuedThreadSettings(message, thread(movedTo)).modelSelection).toEqual(movedTo);
-    expect(resolveQueuedThreadSettings(message, thread(pickedOver)).modelSelection).toEqual(
-      fullSeat,
-    );
-  });
-
-  it("drops a pick saved without a basis once the thread runs another model", () => {
-    const fullSeat = {
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      model: "claude-opus-5-5",
-    };
-    const movedTo = {
-      instanceId: ProviderInstanceId.make("seat-second"),
-      model: "claude-opus-5-5",
-    };
-    const message = {
-      ...queuedMessage({ messageId: "saved-before-basis", createdAt: "2026-12-08T22:44:00.000Z" }),
-      modelSelection: fullSeat,
-    };
-    const thread = {
-      modelSelection: movedTo,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-    } as const;
-
-    expect(resolveQueuedThreadSettings(message, thread).modelSelection).toEqual(movedTo);
-  });
-
-  it("delivers a turn without a model unless its pick still applies", () => {
-    const threadModel = {
-      instanceId: ProviderInstanceId.make("seat-second"),
-      model: "claude-opus-5-5",
-    };
-    const pick = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
-    const thread = {
-      modelSelection: threadModel,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-    } as const;
-    const message = queuedMessage({ messageId: "plain", createdAt: "2026-12-08T22:44:00.000Z" });
-
-    expect(queuedTurnModelSelection(message, thread)).toBeUndefined();
-    expect(
-      queuedTurnModelSelection(
-        { ...message, modelSelection: pick, modelPickBasis: threadModel },
-        thread,
-      ),
-    ).toEqual(pick);
-  });
-
-  it("keeps a later held pick once an earlier held message moved the thread to its own pick", () => {
+  it("delivers a held pick with the model it was picked over, for the server to check", () => {
     const shown = { instanceId: ProviderInstanceId.make("antigravity"), model: "claude-opus-5-5" };
     const first = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
     const second = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    const plain = queuedMessage({ messageId: "plain", createdAt: "2026-12-08T22:43:00.000Z" });
     const earlier = {
       ...queuedMessage({ messageId: "first", createdAt: "2026-12-08T22:44:00.000Z" }),
       modelSelection: first,
@@ -299,13 +229,18 @@ describe("thread outbox", () => {
       modelSelection: second,
       modelPickBasis: queuedMessagePickBasis([earlier], shown),
     };
-    const thread = {
+    const savedBeforeBasis = {
+      ...queuedMessage({ messageId: "saved", createdAt: "2026-12-08T22:46:00.000Z" }),
       modelSelection: first,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-    } as const;
+    };
 
-    expect(resolveQueuedThreadSettings(later, thread).modelSelection).toEqual(second);
+    expect(queuedTurnModelPick(plain)).toBeUndefined();
+    expect(queuedTurnModelPick(earlier)).toEqual({ modelSelection: first, modelPickBasis: shown });
+    expect(queuedTurnModelPick(later)).toEqual({ modelSelection: second, modelPickBasis: first });
+    expect(queuedTurnModelPick(savedBeforeBasis)).toEqual({
+      modelSelection: first,
+      modelPickBasis: first,
+    });
   });
 
   it("keeps atom state aligned with durable writes and removals", async () => {
