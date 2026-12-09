@@ -1,5 +1,9 @@
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
-import { isHostReachable, type HostFilterOption } from "@t3tools/client-runtime/state/host-filter";
+import {
+  hostFilterShowsProject,
+  isHostReachable,
+  type HostFilterOption,
+} from "@t3tools/client-runtime/state/host-filter";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
@@ -47,6 +51,8 @@ type FilterItem =
       readonly value: string;
       readonly label: string;
       readonly project: SidebarProjectSnapshot;
+      /** Every member is on a host the filter hides, so choosing it shows nothing. */
+      readonly onHiddenHosts: boolean;
     };
 
 interface FilterGroup {
@@ -106,15 +112,35 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
     {
       value: "projects" as const,
       label: gt`Projects`,
-      items: props.projects.map((project): FilterItem => ({
-        kind: "project",
-        value: projectValue(project.projectKey),
-        label: project.displayName,
-        project,
-      })),
+      // Projects on shown hosts first; the rest stay pickable, greyed with their hosts.
+      items: props.projects
+        .map((project): FilterItem => ({
+          kind: "project",
+          value: projectValue(project.projectKey),
+          label: project.displayName,
+          project,
+          onHiddenHosts: !hostFilterShowsProject(
+            project.memberProjectRefs.map((ref) => ref.environmentId),
+            props.chosenHostIds,
+          ),
+        }))
+        .sort(
+          (left, right) =>
+            Number(left.kind === "project" && left.onHiddenHosts) -
+            Number(right.kind === "project" && right.onHiddenHosts),
+        ),
     },
   ];
   const allItems = groups.flatMap((group) => group.items);
+  const hostNames = (project: SidebarProjectSnapshot) =>
+    [
+      ...new Set(
+        project.memberProjectRefs.flatMap(
+          (ref) =>
+            props.hosts.find((host) => host.environmentId === ref.environmentId)?.label ?? [],
+        ),
+      ),
+    ].join(", ");
   const chosenValues = new Set([
     ...props.chosenHostIds.map(hostValue),
     ...props.chosenProjects.map((project) => projectValue(project.projectKey)),
@@ -212,7 +238,11 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
                     item={item}
                     isChosen={chosenValues.has(item.value)}
                     hostsLabel={
-                      item.kind === "project" ? props.projectHostsLabel(item.project) : null
+                      item.kind !== "project"
+                        ? null
+                        : item.onHiddenHosts
+                          ? hostNames(item.project)
+                          : props.projectHostsLabel(item.project)
                     }
                     onOnly={() => only(item)}
                     onContextMenu={(event) => {
@@ -287,6 +317,10 @@ function SidebarFilterRow(props: {
         className={cn(
           "min-w-0 flex-1 truncate text-sm",
           props.isChosen && "font-medium text-foreground",
+          item.kind === "project" &&
+            item.onHiddenHosts &&
+            !props.isChosen &&
+            "text-muted-foreground",
         )}
       >
         {item.label}

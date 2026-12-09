@@ -303,6 +303,8 @@ export function useSidebarDrafts(
   scopedProjectKeys: ReadonlySet<string> | null,
   routeDraftId: string | null,
   terminalLabels: ReadonlyMap<string, string>,
+  /** The hosts a host filter shows; null shows every host. */
+  scopedEnvironmentIds: ReadonlyArray<string> | null = null,
 ): { draftIds: readonly DraftId[]; routeDraftComposer: ComposerThreadDraftState | null } {
   const [frozenRoute, setFrozenRoute] = useState<{
     routeDraftId: string | null;
@@ -321,6 +323,12 @@ export function useSidebarDrafts(
         if (
           scopedProjectKeys !== null &&
           !scopedProjectKeys.has(`${session.environmentId}:${session.projectId}`)
+        ) {
+          continue;
+        }
+        if (
+          scopedEnvironmentIds !== null &&
+          !scopedEnvironmentIds.includes(session.environmentId)
         ) {
           continue;
         }
