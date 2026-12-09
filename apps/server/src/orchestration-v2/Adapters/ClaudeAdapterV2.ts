@@ -1666,6 +1666,24 @@ function claudeTranscriptLineCarriesPrompt(line: string, promptUuid: string): bo
   );
 }
 
+/**
+ * Claude stamps prompts, replies and queue operations when it writes them; attachments, late tool
+ * results and compact boundaries can carry an older stamp, so they cannot end the search.
+ */
+function claudeTranscriptLineStampedWhenWritten(line: string): boolean {
+  const entry = parseHistoryLine(line);
+  const type = field(entry, "type");
+  if (type === "assistant" || type === "queue-operation") return true;
+  if (type !== "user" || field(entry, "isMeta") === true) return false;
+  if (field(entry, "isCompactSummary") === true) return false;
+  const content = field(field(entry, "message"), "content");
+  return (
+    typeof content === "string" ||
+    (Array.isArray(content) &&
+      content.every((block: unknown) => field(block, "type") !== "tool_result"))
+  );
+}
+
 // A session resumed from another project dir leaves a copy behind; the newest is the live one.
 const locateClaudeTranscriptIn = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
@@ -6910,6 +6928,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           path: transcript,
           sentAtMs: DateTime.toEpochMillis(input.sentAt),
           matches: (line) => claudeTranscriptLineCarriesPrompt(line, promptUuid),
+          stampedWhenWritten: claudeTranscriptLineStampedWhenWritten,
         });
       },
       (effect) =>
