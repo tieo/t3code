@@ -288,6 +288,22 @@
         "https://github.com/pingdotgg/t3code/issues/19233",
         "https://github.com/pingdotgg/t3code/pull/21473"
       ]
+    },
+    {
+      "id": "sidebar-host-filter",
+      "summary": "One sidebar filter for hosts and projects (multi-select, chips, unreachable hosts shown as unknown); palette, Zen and new-thread targets follow it; host list shared with mobile",
+      "terms": [
+        "environment filter sidebar",
+        "filter by host",
+        "filter by machine",
+        "sidebar environment filter",
+        "hide offline environments"
+      ],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/pull/25069",
+        "https://github.com/pingdotgg/t3code/pull/8530",
+        "https://github.com/pingdotgg/t3code/discussions/6955"
+      ]
     }
   ]
 }
