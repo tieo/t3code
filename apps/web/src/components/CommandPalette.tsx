@@ -73,7 +73,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
-  InboxIcon,
+  LayoutGridIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -1964,12 +1964,22 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
-    value: "action:requests",
-    searchTerms: ["requests", "results", "status", "inbox", "decide", "needs you", "tell_user"],
-    title: gt`Open requests`,
-    icon: <InboxIcon className={ITEM_ICON_CLASS} />,
+    value: "action:zen-overview",
+    searchTerms: [
+      "zen overview",
+      "overview",
+      "sessions",
+      "requests",
+      "results",
+      "status",
+      "needs you",
+      "owed",
+      "running",
+    ],
+    title: gt`Zen overview`,
+    icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
-      await navigate({ to: "/requests" });
+      await navigate({ to: "/zen/overview" });
     },
   });
 

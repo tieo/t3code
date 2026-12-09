@@ -6738,6 +6738,7 @@
   "c239ef746faef305": "Usar o T3 Code em outro app (MCP)",
   "c4a57796810f295b": "Abrir workflows",
   "cb786d50180baabf": "Abrir uso",
+  "456fe953b6d4e04f": "Zen overview",
   "0e0bb4f7ea55661a": "Abrir o Zen",
   "43bf8f748f083289": "Focar a próxima área do workspace",
   "b67bb846c01caafa": "Focar a área anterior do workspace",
@@ -9951,7 +9952,6 @@
   "d78c97e23a46c529": "Caixa de saída",
   "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
   "44a9964ceb0148c6": "Stop retrying",
-  "97bd1866883d1e65": "Open requests",
   "fa13dc15ab16de43": "Stored",
   "b466cad4f0d84f5f": "Delivered",
   "5bfc02477761f093": "Seen",
@@ -9968,30 +9968,6 @@
   "4642f3ad4bdd462e": "Not a result",
   "ca8ee344191f0540": "Open",
   "6054c81543820e09": "Done",
-  "0a69abcf745c9118": "Requests breadcrumb",
-  "ed0e83be5c4c238b": "Show",
-  "426e042cb884c10c": "Requests",
-  "6fae835c1a53ec20": [
-    "All ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "35fb1b5917d49de0": [
-    "Needs you ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "0c16d8dff62d2123": [
-    "New results ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "856f2d451f5f1dd6": [
     "Not known now: ",
     {
@@ -9999,22 +9975,46 @@
       "v": "v"
     }
   ],
-  "1b7c524fccf06537": "Needs you",
-  "8ca9cdc38456198b": "Open",
-  "38fb42288a90f88b": "Other results",
-  "b558a28e3a376a46": "Seen",
-  "7c5a3071fb7d9f14": "Nothing needs you",
-  "eacc30e6e712b8ba": "No new results",
-  "89c44058d9c9d10d": "No open requests",
-  "fd83aea73ed93fb3": [["provider"], " limit"],
-  "c63e0724ea81fa5f": ["until ", ["time"]],
-  "dad09023335ee527": [["text"], " · ", ["time"]],
-  "52dec99b95b47e36": ["Show the history of ", ["title"]],
-  "f3f42a45831761da": "Expected end",
-  "b31887a57bcc2806": "Remove this from the strip",
-  "8406448579abbb62": "Open the thread",
-  "c9707fff8ebea5e2": "Dismiss",
-  "1fb8e4b98c5dd6be": "Requests",
+  "8a875ee7655c5b72": "Sessions on these machines are not known now",
+  "cd31776ba029da94": "No sessions",
+  "99d1652dc32c0403": "Question",
+  "076f205ed8ed452f": "Approval",
+  "0130af441187f104": "Sign-in",
+  "88d629aca421d578": "Decide",
+  "9f359dc72cc8616d": "Act",
+  "bb404c7e246dc823": "Result",
+  "ebbab98a8c13c822": "Failed",
+  "acb93f0d8d6d7516": "Owed",
+  "cd6129da09d37d21": "Status",
+  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
+  "ad5781cf4a94d9da": "Open the session to sign in",
+  "025c0ebb66369e5b": "Open its Zen card",
+  "e59977032c03910b": ["Open the Zen card of ", ["title"]],
+  "ab5a75e63c6f407b": ["Open the thread ", ["title"]],
+  "643893098e74e726": ["Also: ", ["type"]],
+  "6361001563eb5637": "Working",
+  "4d35979b6dd2a3e0": [
+    "Working ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "468e6f767f2e88cc": [
+    "Waiting ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7fd1425c8c7d3613": [
+    "Owed ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "143c9a405da8dfe6": "Open",
   "1990c65e90d13e8c": "Cancelar edição da mensagem retida",
   "7236ab9e385220dc": ["Enviar esta mensagem agora (", ["shortcut"], ")"],
   "a0ae4d9241a014f7": "Enviar esta mensagem agora",
@@ -23154,6 +23154,10 @@
   "69985f3257490105": "Não foi possível enviar a mensagem",
   "de5dd95927ea9cdb": "Enviar novamente",
   "ed3e38074ae85052": "Não foi possível desfazer",
+  "8a2a2844c2a8457f": "When each step was expected, and now",
+  "33efb7a5185bf312": "Late",
+  "24b0cbd8ab357c84": "Show how the expected time moved",
+  "16b642ef8175df30": "met",
   "39cc8f52eb75f3f1": "Marcando como concluído",
   "93d52fe82e4fa263": "Mantendo",
   "fd2845b5391d88fe": "Adiando",
@@ -23253,6 +23257,13 @@
   "c030f993b1aa215a": ["Recomendada pelo agente, ", ["certainty"], " % de certeza"],
   "7d095aeaf1ef1fcc": "Retirar esta resposta. Ela aguarda o envio até a máquina voltar.",
   "f036d2d614fc72f3": ", aguardando envio",
+  "9a962ce0ad8f5908": ["Open the Zen overview: ", ["count"], " need you or are new"],
+  "c2869005535a86fc": "Open the Zen overview",
+  "5f4e6e86d7f659a2": "Needs you",
+  "1158620590ecc010": "New results",
+  "725969e56df2f477": "Owed you",
+  "4f5ccc08dfda4778": "Running",
+  "b2c11d23bb58a396": "Quiet",
   "54533b78caa7c068": ["Resposta à pergunta ", ["number"]],
   "7eb32a000c9db3a6": "Enviar todas as respostas",
   "745122de72bd2b7f": "Enviar as respostas para a conversa",
@@ -23288,11 +23299,22 @@
   "5ad17e619ed4e704": ["Ir para ", ["item"]],
   "b22f1f463fc275b0": "Sair do Zen",
   "dd875531932531d4": "Sair do Zen (Esc)",
+  "9c1ac0d02cba33f9": "Go through what needs you and new results, one card at a time",
+  "b72df9d5d3b24446": ["Start Zen with ", ["count"], " waiting"],
+  "7f564ea5db9d43ef": "Limited",
+  "c30ddbfb0a21359b": [
+    "Limited · resets ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "Item anterior",
   "1bc21c4e81de4496": "Item anterior (←)",
   "49c03292943f1a4c": "Próximo item",
   "d9589a26890ead2d": "Próximo item (→)",
-  "f08aa67ab199dc6a": ["Mostrar todos os ", ["count"], " aguardando"],
+  "07431e120b002edb": ["Open the Zen overview of ", ["count"], " sessions"],
   "d1e509892f907eea": "Mostrar os computadores conectados",
   "651de4a1f6ea7060": ["desde ", ["time"]],
   "7196a691b6f6f9c1": [
