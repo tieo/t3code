@@ -1,6 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
-import * as NodeCrypto from "node:crypto";
-
 import type { AuthSessionId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -9,6 +6,7 @@ import * as Option from "effect/Option";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import { keptCliSessionSecretName, MIN_REMAINING } from "./keptCliToken.ts";
 
 /**
  * Issuing a session writes its row, and the running server can hold the database's write lock
@@ -16,14 +14,9 @@ import * as SessionStore from "../auth/SessionStore.ts";
  * only needs a read to check, and issue a new one about twice a day.
  */
 export const CLI_SESSION_TTL = Duration.days(1);
-/** A command started on a reused token must finish before the token expires. */
-const MIN_REMAINING = Duration.hours(12);
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-
-const secretName = (key: string) =>
-  `cli-session-${NodeCrypto.createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
 
 /**
  * The kept token for `key` while it is live, fits and has `MIN_REMAINING` left; else a new one
@@ -41,7 +34,7 @@ export const reuseCliSession = Effect.fn("cli.reuseCliSession")(function* <E, R,
   readonly revoke: (sessionId: AuthSessionId) => Effect.Effect<unknown, E2, R2>;
 }) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
-  const name = secretName(input.key);
+  const name = keptCliSessionSecretName(input.key);
   const readKept = secrets.get(name).pipe(Effect.map(Option.map((bytes) => decoder.decode(bytes))));
   // Only a token the server no longer accepts is replaced; any other failure, a database lock
   // included, is the command's error.
