@@ -16,13 +16,14 @@ import { runtime } from "../../lib/runtime";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useSavedEnvironmentLabels } from "../../state/use-remote-environment-registry";
+import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { requestAgentNotificationPermission } from "../agent-awareness/notificationPermissions";
 import {
   currentServerPushEndpoint,
   registerServerPush,
-  serverPushDeviceLabel,
+  rememberServerPushRenewal,
   serverPushOn,
+  serverPushSubscribeInput,
   serverPushSupport,
   unregisterServerPush,
 } from "../agent-awareness/serverPush";
@@ -44,9 +45,9 @@ function failureMessage(result: AtomCommandResult<unknown, unknown>): string | n
  */
 export function ServerPushSection() {
   const gt = useGT();
-  const labels = useSavedEnvironmentLabels();
+  const connections = Object.values(useSavedRemoteConnections().savedConnectionsById);
   const [support] = useState(serverPushSupport);
-  if (support === "unsupported" || labels.size === 0) return null;
+  if (support === "unsupported" || connections.length === 0) return null;
   return (
     <SettingsSection title={gt`Push from your servers`}>
       {support === "no-distributor" ? (
@@ -56,15 +57,26 @@ export function ServerPushSection() {
           onPress={() => void Linking.openURL(NTFY_URL)}
         />
       ) : (
-        [...labels].map(([environmentId, label]) => (
-          <ServerPushRow key={environmentId} environmentId={environmentId} label={label} />
+        connections.map((connection) => (
+          <ServerPushRow
+            key={connection.environmentId}
+            environmentId={connection.environmentId}
+            label={connection.environmentLabel}
+            httpBaseUrl={connection.httpBaseUrl}
+          />
         ))
       )}
     </SettingsSection>
   );
 }
 
-function ServerPushRow(props: { readonly environmentId: EnvironmentId; readonly label: string }) {
+type ServerPushRowProps = {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly httpBaseUrl: string;
+};
+
+function ServerPushRow(props: ServerPushRowProps) {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const canSubscribe = useAtomValue(
     serverEnvironment.webPushSubscribe.permissionAtom(props.environmentId),
@@ -74,13 +86,7 @@ function ServerPushRow(props: { readonly environmentId: EnvironmentId; readonly 
   ) : null;
 }
 
-function ServerPushControl({
-  environmentId,
-  label,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-}) {
+function ServerPushControl({ environmentId, label, httpBaseUrl }: ServerPushRowProps) {
   const gt = useGT();
   const query = useEnvironmentQuery(
     serverEnvironment.webPushSubscriptions({ environmentId, input: {} }),
@@ -140,11 +146,7 @@ function ServerPushControl({
     }
     const saved = await subscribe({
       environmentId,
-      input: {
-        ...device.value,
-        label: serverPushDeviceLabel(),
-        kinds: ownSubscription?.kinds ?? ["input", "completion"],
-      },
+      input: serverPushSubscribeInput(device.value),
     });
     if (saved._tag === "Failure") {
       setError(failureMessage(saved));
@@ -153,17 +155,26 @@ function ServerPushControl({
       setLocal(null);
       return;
     }
+    if (saved.value.renewToken !== undefined) {
+      rememberServerPushRenewal({ environmentId, httpBaseUrl, renewToken: saved.value.renewToken });
+    }
     setLocal(device.value);
   };
 
+  // The server forgets the phone first: a failed unsubscribe leaves the switch on, since the
+  // server would keep pushing to a registration dropped here.
   const turnOff = async () => {
     const endpoint = local?.endpoint;
-    unregisterServerPush(environmentId);
-    setLocal(null);
     if (endpoint !== undefined) {
       const removed = await unsubscribe({ environmentId, input: { endpoint } });
-      setError(failureMessage(removed));
+      const failure = failureMessage(removed);
+      if (failure !== null || removed._tag !== "Success") {
+        setError(failure);
+        return;
+      }
     }
+    unregisterServerPush(environmentId);
+    setLocal(null);
   };
 
   const change = async (next: boolean) => {

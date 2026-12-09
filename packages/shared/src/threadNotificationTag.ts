@@ -16,3 +16,11 @@ export function threadNotificationTag(environmentId: string, threadId: string): 
   }
   return hash.toString(16).padStart(16, "0");
 }
+
+/**
+ * The Android alert group of one thread. The relay's FCM pushes and a server's own Web Push
+ * both post under it, so a phone receiving both shows the thread's alert once.
+ */
+export function threadAlertGroup(environmentId: string, threadId: string): string {
+  return JSON.stringify([environmentId, threadId]);
+}
