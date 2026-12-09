@@ -14008,6 +14008,10 @@ const layerSeatReadingsTest = layerTest.pipe(
   Layer.provide(
     Layer.succeed(SeatUsageReadings.SeatUsageReadings, {
       spent: (instanceId, model) => Effect.sync(() => spentSeats.has(`${instanceId}/${model}`)),
+      spentUntil: (instanceId, model) =>
+        Effect.sync(() =>
+          spentSeats.has(`${instanceId}/${model}`) ? { resetAt: null } : undefined,
+        ),
     }),
   ),
 );
@@ -14447,6 +14451,46 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
       assert.deepEqual((yield* runFor("other-model"))?.modelSelection, switchedSelection);
       // A run held by the limit but pinned to another seat keeps its pick.
       assert.deepEqual((yield* runFor("elsewhere"))?.modelSelection, elsewhere);
+    }),
+  );
+
+  // Dotfiles, 9 Dec: agents' sends to a thread whose Antigravity seat was out until the 14th
+  // each started a run that failed on the spent seat, and the limit was lost behind it.
+  it.effect("an agent's message waits behind a limit whose reset is ahead", () =>
+    Effect.gen(function* () {
+      const { orchestrator, threadId } = yield* limitedWithQueue("agent-send");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:agent`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:agent`),
+        text: "from another session",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "mcp",
+        dispatchMode: { type: "start_immediately" },
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (candidate) => candidate.userMessageId === MessageId.make(`${threadId}:agent`),
+      );
+      assert.equal(run?.status, "queued");
+      assert.equal(run?.queueHoldReason, "usageLimit");
+    }),
+  );
+
+  it.effect.each([
+    ["retries a seat with room", false, "starting"],
+    ["waits on a seat its readings show spent", true, "queued"],
+  ] as const)("a user's send after the limit %s", ([, spent, status]) =>
+    Effect.gen(function* () {
+      const { orchestrator, threadId, send } = yield* limitedWithQueue(`user-send-${spent}`);
+      if (spent) spentSeats.add(`${modelSelection.instanceId}/${modelSelection.model}`);
+      yield* send("retry", modelSelection, "start_immediately");
+      spentSeats.clear();
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (candidate) => candidate.userMessageId === MessageId.make(`${threadId}:retry`),
+      );
+      assert.equal(run?.status, status);
     }),
   );
 

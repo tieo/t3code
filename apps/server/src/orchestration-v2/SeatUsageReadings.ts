@@ -23,38 +23,65 @@ function windowMeters(window: ServerProviderUsageWindow, model: string): boolean
   );
 }
 
-/** The seat's readings show a window metering `model` spent and not yet reset. */
-function seatSpentFor(provider: ServerProvider, model: string, nowMs: number): boolean {
+/**
+ * When the seat's readings show a window metering `model` spent and not yet reset: the latest
+ * reset among them, null when one has none. Undefined while it has room or no readings.
+ */
+function seatSpentUntil(
+  provider: ServerProvider,
+  model: string,
+  nowMs: number,
+): { readonly resetAt: string | null } | undefined {
   const limits = provider.usageLimits;
-  if (limits === undefined || limits.unavailable !== undefined) return false;
-  if (limits.zeroSpendCap === true) return true;
-  return limits.windows.some(
-    (window) =>
-      windowMeters(window, model) &&
-      window.usedPercent >= 100 &&
-      (window.resetsAt === undefined || !(Date.parse(window.resetsAt) <= nowMs)),
-  );
+  if (limits === undefined || limits.unavailable !== undefined) return undefined;
+  if (limits.zeroSpendCap === true) return { resetAt: null };
+  let spent: { resetAt: string | null } | undefined;
+  for (const window of limits.windows) {
+    if (!windowMeters(window, model) || window.usedPercent < 100) continue;
+    if (window.resetsAt === undefined) return { resetAt: null };
+    const resetMs = Date.parse(window.resetsAt);
+    if (resetMs <= nowMs) continue;
+    if (spent === undefined || (spent.resetAt !== null && resetMs > Date.parse(spent.resetAt))) {
+      spent = { resetAt: window.resetsAt };
+    }
+  }
+  return spent;
 }
 
 /** Reads a seat's usage readings for the orchestrator; without readings nothing reads as spent. */
 export class SeatUsageReadings extends Context.Reference<{
   readonly spent: (instanceId: ProviderInstanceId, model: string) => Effect.Effect<boolean>;
+  /** When the seat's model reads as spent, until when; undefined while it has room. */
+  readonly spentUntil: (
+    instanceId: ProviderInstanceId,
+    model: string,
+  ) => Effect.Effect<{ readonly resetAt: string | null } | undefined>;
 }>("t3/orchestration-v2/SeatUsageReadings", {
-  defaultValue: () => ({ spent: () => Effect.succeed(false) }),
+  defaultValue: () => ({
+    spent: () => Effect.succeed(false),
+    spentUntil: () => Effect.undefined,
+  }),
 }) {}
 
 export const layer = Layer.effect(
   SeatUsageReadings,
   Effect.gen(function* () {
     const registry = yield* ProviderRegistry.ProviderRegistry;
+    const spentUntil = Effect.fn("SeatUsageReadings.spentUntil")(function* (
+      instanceId: ProviderInstanceId,
+      model: string,
+    ) {
+      const provider = (yield* registry.getProviders).find(
+        (entry) => entry.instanceId === instanceId,
+      );
+      if (provider === undefined) return undefined;
+      return seatSpentUntil(provider, model, DateTime.toEpochMillis(yield* DateTime.now));
+    });
     return {
       spent: Effect.fn("SeatUsageReadings.spent")(function* (instanceId, model) {
-        const provider = (yield* registry.getProviders).find(
-          (entry) => entry.instanceId === instanceId,
-        );
-        if (provider === undefined) return false;
-        return seatSpentFor(provider, model, DateTime.toEpochMillis(yield* DateTime.now));
+        return (yield* spentUntil(instanceId, model)) !== undefined;
       }),
+      spentUntil,
     };
   }),
 );

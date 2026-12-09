@@ -88,6 +88,7 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as SeatUsageReadings from "./SeatUsageReadings.ts";
 import {
   asStartRetryItem,
   makeStartRetryItem,
@@ -131,6 +132,12 @@ const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["stat
   "cancelled",
   "rolled_back",
 ]);
+
+function seatOutMessage(instanceId: string, resetAt: string | null): string {
+  return resetAt === null
+    ? `The ${instanceId} seat is out of usage.`
+    : `The ${instanceId} seat is out of usage until ${resetAt}.`;
+}
 
 function abandonedProviderTurns(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
@@ -455,6 +462,7 @@ export const layer: Layer.Layer<
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+    const seatUsage = yield* SeatUsageReadings.SeatUsageReadings;
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -1277,6 +1285,36 @@ export const layer: Layer.Layer<
             .getThreadRecords(threadId, ["checkpoints"], { checkpointIds: [checkpointId] })
             .pipe(Effect.orElseSucceed(() => ({ checkpoints: [] }))),
       );
+      // A seat its readings show spent fails the turn anyway, after a session start that can
+      // take minutes, so the run stops on the limit before opening one.
+      const seatLimit = yield* seatUsage.spentUntil(
+        run.modelSelection.instanceId,
+        run.modelSelection.model,
+      );
+      if (seatLimit !== undefined) {
+        yield* settleRunBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "seat-usage-limit",
+          status: "failed",
+          now: yield* DateTime.now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: providerThread.id,
+          item: {
+            type: "error",
+            title: "Usage limit reached",
+            failure: makeProviderFailure({
+              class: "usage_limit",
+              message: seatOutMessage(run.modelSelection.instanceId, seatLimit.resetAt),
+              retryable: true,
+              resetAt: seatLimit.resetAt,
+            }),
+          },
+        });
+        return;
+      }
       // Opening a session does not prompt the provider, so the workspace is still unchanged.
       const baseline = yield* runExecution.forkBaseline({
         appThread: projection.thread,
@@ -1318,6 +1356,34 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
+        const usageLimit =
+          "cause" in failure && isProviderAdapterOpenSessionError(failure.cause)
+            ? failure.cause.usageLimit
+            : undefined;
+        if (usageLimit !== undefined) {
+          yield* settleRunBeforeStart({
+            run,
+            rootNode,
+            attempt,
+            turnItems: projection.turnItems,
+            signal: "provider-session-open-usage-limit",
+            status: "failed",
+            now: yield* DateTime.now,
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: providerThread.id,
+            item: {
+              type: "error",
+              title: "Usage limit reached",
+              failure: makeProviderFailure({
+                class: "usage_limit",
+                message: usageLimit.message,
+                retryable: true,
+                resetAt: usageLimit.resetAt,
+              }),
+            },
+          });
+          return;
+        }
         if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
