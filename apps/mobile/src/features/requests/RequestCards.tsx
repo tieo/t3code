@@ -1,3 +1,4 @@
+import { isWebUrl } from "@t3tools/contracts";
 import {
   seenDwellMs,
   type ClientInfoItem,
@@ -291,7 +292,7 @@ function NeedsBlock(props: { readonly item: ClientInfoItem; readonly showText: b
         </View>
       ) : (
         <View className="flex-row flex-wrap gap-2">
-          {item.url === undefined ? null : (
+          {item.url === undefined || !isWebUrl(item.url) ? null : (
             <Button
               size="compact"
               tone="primary"

@@ -3,7 +3,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as InfoItems from "../../../infoItems/InfoItems.ts";
+import { mayAnswerAbout } from "../../../infoItems/aboutAccess.ts";
 import { limitResetFor } from "../../../infoItems/limitEta.ts";
+import * as OpenItems from "../../../openItems/OpenItems.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -29,6 +31,40 @@ export const tellUser = Effect.fn("InfoItems.mcp.tellUser")(function* (input: Te
     input.eta === undefined
       ? limitResetFor(input.key, providers, DateTime.toEpochMillis(yield* DateTime.now))
       : undefined;
+  if (input.about !== undefined && threadId !== null) {
+    const openItems = yield* OpenItems.OpenItems;
+    const [item] = (yield* openItems
+      .list({ state: "open", earlierNotes: false })
+      .pipe(Effect.orElseSucceed(() => []))).filter(
+      (candidate) => candidate.itemId === input.about,
+    );
+    if (item !== undefined) {
+      const projects = new Map<string, string | null>();
+      for (const id of [
+        threadId,
+        item.askerThreadId,
+        item.blockedOnThreadId ?? item.askerThreadId,
+      ]) {
+        if (projects.has(id)) continue;
+        const thread = yield* threads.getThreadShell(id).pipe(Effect.orElseSucceed(() => null));
+        projects.set(id, thread?.projectId ?? null);
+      }
+      const allowed = mayAnswerAbout({
+        callerThreadId: threadId,
+        item: {
+          askerThreadId: item.askerThreadId,
+          ownerThreadId: item.blockedOnThreadId ?? item.askerThreadId,
+        },
+        projectOf: (id) => projects.get(id) ?? null,
+      });
+      if (!allowed) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `about ${input.about} belongs to another project. Leave about out, or ask its own thread.`,
+        });
+      }
+    }
+  }
   const infos = yield* InfoItems.InfoItems;
   return yield* infos
     .tell({

@@ -53,6 +53,21 @@ describe("tellUserRefusal", () => {
       "url is not an absolute URL.",
     ],
     [
+      "a phone link",
+      { kind: "act", text: "Call.", url: "tel:+491234" },
+      "url must start with http:// or https://.",
+    ],
+    [
+      "an Android intent",
+      { kind: "act", text: "Open.", url: "intent://scan/#Intent;scheme=zxing;end" },
+      "url must start with http:// or https://.",
+    ],
+    [
+      "a local host name",
+      { kind: "act", text: "Open the router.", url: "http://router.local/" },
+      null,
+    ],
+    [
       "an over-long result",
       { kind: "result", text: "x".repeat(501) },
       "text is 501 characters; keep it to 500, the part the user needs, and link the rest with `url`.",

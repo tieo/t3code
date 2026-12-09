@@ -1,4 +1,5 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 import { toolCallsOf } from "../orchestration-v2/TurnEndCheckReactor.ts";
 
@@ -64,4 +65,43 @@ export function isStatusPull(text: string): boolean {
   return /^(and\s+)?(eta|status|state|update|news|progress|done|finished|ready|now|so|well)\s*[?!.]*$/.test(
     trimmed,
   );
+}
+
+/** The text generation provider's state as the shadow check sees it. */
+export interface CheckState {
+  readonly failures: number;
+  readonly retryAt: string | null;
+}
+
+export const initialCheckState: CheckState = { failures: 0, retryAt: null };
+
+const FIRST_BACKOFF_MINUTES = 5;
+const MAX_BACKOFF_MINUTES = 6 * 60;
+
+/** A provider that failed is left alone until its backoff ends. */
+export function checkMayRun(state: CheckState, now: string): boolean {
+  return state.retryAt === null || now >= state.retryAt;
+}
+
+/**
+ * The state after a check, and what to report: `failing` on the first failure after success,
+ * `recovered` on the first success after failing, nothing otherwise. A failure doubles the wait,
+ * from 5 minutes up to 6 hours.
+ */
+export function afterCheck(
+  state: CheckState,
+  outcome: { readonly ok: boolean; readonly at: string },
+): { readonly state: CheckState; readonly report: "failing" | "recovered" | null } {
+  if (outcome.ok) {
+    return { state: initialCheckState, report: state.failures > 0 ? "recovered" : null };
+  }
+  const failures = state.failures + 1;
+  const minutes = Math.min(MAX_BACKOFF_MINUTES, FIRST_BACKOFF_MINUTES * 2 ** (failures - 1));
+  const retryAt = DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(outcome.at), { minutes }));
+  return { state: { failures, retryAt }, report: failures === 1 ? "failing" : null };
+}
+
+/** Replay and dev providers replay recorded turns; checking them measures nothing. */
+export function isCheckedDriver(providerInstanceId: string): boolean {
+  return !/^dev/i.test(providerInstanceId);
 }
