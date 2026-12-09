@@ -934,8 +934,10 @@ export type ProviderAdapterV2MessageDelivery = "delivered" | "notDelivered" | "u
 
 export interface ProviderAdapterV2MessageDeliveryInput {
   readonly providerThread: OrchestrationV2ProviderThread;
-  /** The turn the message was offered to. */
+  /** The running turn a steer was offered to. */
   readonly providerTurnId: ProviderTurnId | null;
+  /** The run attempt whose turn a prompt started. */
+  readonly attemptId: RunAttemptId | null;
   readonly messageId: MessageId;
   /** When T3 took the message; history written before it cannot hold it. */
   readonly sentAt: DateTime.Utc;
