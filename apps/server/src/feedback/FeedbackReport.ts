@@ -168,6 +168,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 thread configure",
   "t3 thread rename",
   "t3 thread unsettle",
+  "t3 thread stop-retrying",
   "t3 open-items",
   "t3 open-items list",
   "t3 open-items progress",
