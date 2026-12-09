@@ -175,6 +175,7 @@ export function seatMoveCommands(
       ),
       threadId: thread.id,
       modelSelection: pick.selection,
+      expectedModelSelection: current,
     },
     continueCommand(thread.id, thread.latestRunId),
   ];
