@@ -124,6 +124,12 @@ export function installCommandPaletteCommands(
           void router.navigate({ href: getMainAppHref() });
         else void router.navigate({ to: "/zen" });
       },
+      "zen.overview": (event) => {
+        consume(event);
+        if (event.repeat) return;
+        dispatchCommandPalette({ _tag: "SetOpen", open: false });
+        void router.navigate({ to: "/zen/overview" });
+      },
       "commandPalette.toggle": toggleOverlay("commandPalette.toggle"),
       "filePicker.toggle": toggleOverlay("filePicker.toggle"),
       "projectSearch.toggle": toggleOverlay("projectSearch.toggle"),

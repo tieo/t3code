@@ -11,6 +11,34 @@ import type { MessageResolver } from "~/i18n/messages";
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 
+/** Where the overview was opened from: a Zen card, or anywhere else when absent. */
+export interface ZenOverviewSearch {
+  readonly from?: "zen";
+  readonly card?: string;
+}
+
+export const zenOverviewSearchFromUrl = (raw: Record<string, unknown>): ZenOverviewSearch =>
+  raw.from !== "zen"
+    ? {}
+    : typeof raw.card === "string" && raw.card.length > 0 && raw.card.length <= 512
+      ? { from: "zen", card: raw.card }
+      : { from: "zen" };
+
+/**
+ * Closing the overview returns to where it was opened from: the same Zen card, Zen itself when
+ * that card is gone, or the main app.
+ */
+export function zenOverviewCloseTarget(
+  search: ZenOverviewSearch,
+  cardKeys: ReadonlyArray<string>,
+): { readonly to: "app" } | { readonly to: "zen"; readonly card: string | null } {
+  if (search.from !== "zen") return { to: "app" };
+  return {
+    to: "zen",
+    card: search.card !== undefined && cardKeys.includes(search.card) ? search.card : null,
+  };
+}
+
 /**
  * A result the user saw while the overview is open stays among the new results until they leave,
  * so nothing jumps away under the eye. Rows that already wait on the user keep their place.

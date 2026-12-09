@@ -1978,6 +1978,7 @@ function OpenCommandPaletteDialog(props: {
     ],
     title: gt`Zen overview`,
     icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "zen.overview",
     run: async () => {
       await navigate({ to: "/zen/overview" });
     },

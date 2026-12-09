@@ -1,6 +1,6 @@
 import { formatEta } from "@t3tools/client-runtime/state/info-items";
 import {
-  zenEtaHistory,
+  zenRowEtaHistory,
   type ZenEtaHistoryEntry,
   type ZenRowItem,
 } from "@t3tools/client-runtime/state/zen-overview";
@@ -16,20 +16,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Sheet, SheetPopup, SheetTitle } from "../ui/sheet";
 import { useZenNow } from "./useZenQueue";
 import { etaAxis, formatMinutes } from "./zenOverview.logic";
-
-/** A status's history, or an owed item's single eta, as the history helper reads it. */
-function historyOf(item: ZenRowItem, nowMs: number): ReadonlyArray<ZenEtaHistoryEntry> {
-  if (item.infoItem !== undefined) return zenEtaHistory(item.infoItem, nowMs);
-  return zenEtaHistory(
-    {
-      text: item.progress ?? item.text,
-      createdAt: item.openItem?.lastProgressAt ?? item.at,
-      ...(item.eta === undefined ? {} : { eta: item.eta }),
-      ...(item.etaKind === undefined ? {} : { etaKind: item.etaKind }),
-    },
-    nowMs,
-  );
-}
 
 function useEtaText() {
   const locale = useLocale();
@@ -182,7 +168,7 @@ export function EtaHistoryTrigger({
   const phone = useMediaQuery("max-sm");
   const nowMs = Date.parse(useZenNow());
   const [open, setOpen] = useState(false);
-  const entries = open ? historyOf(item, nowMs) : [];
+  const entries = open ? zenRowEtaHistory(item, nowMs) : [];
   const label = gt`Show how the expected time moved`;
   const button = (
     <button
