@@ -46,7 +46,6 @@ import {
   OrchestratorMcpThreadWaitResult,
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
-  InfoMissRatesInput,
   InfoMissRatesResult,
   TellUserInput,
   TellUserResult,
@@ -303,7 +302,6 @@ const TellUserTool = Tool.make("tell_user", {
 const InfoMissRatesTool = Tool.make("info_miss_rates", {
   description:
     "Per model: result turns ending without tell_user over the last 100, false positives, felt misses today, and whether inferred items show.",
-  parameters: InfoMissRatesInput,
   success: InfoMissRatesResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
