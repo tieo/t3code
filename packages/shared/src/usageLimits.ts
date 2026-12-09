@@ -159,7 +159,7 @@ export function pickBySeatRoom<
     for (const { entry, candidates: options } of candidates) {
       const pick = options
         .filter((candidate) => candidate.room._tag === tag)
-        .toSorted(
+        .sort(
           (a, b) =>
             (b.room._tag === "room" ? b.room.percentLeft : 0) -
               (a.room._tag === "room" ? a.room.percentLeft : 0) ||
@@ -172,12 +172,9 @@ export function pickBySeatRoom<
 }
 
 /**
- * The model a new thread starts on. An explicit pick stands. The chain's first entry, when it is
- * the default, takes a seat of its group by {@link pickBySeatRoom}, then the chain's later entries
- * of that group; a default pinned to a seat (an entry's pin, a project's own default) leaves it
- * only when its readings show it full. `moved` says the selection is not the default, `fallback`
- * that the default reads full. Without settings no seat's group is known, so the thread
- * stays on the default.
+ * A new thread's model: an explicit pick stands; the chain's unpinned first entry takes its
+ * group's seat by {@link pickBySeatRoom}, then later entries of that group; a pinned default moves
+ * only when full. Without settings no group is known, so the default stands.
  */
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
