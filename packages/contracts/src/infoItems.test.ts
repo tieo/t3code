@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
 
-import { type TellUserInput, tellUserRefusal } from "./infoItems.ts";
+import { TellUserInput, tellUserRefusal } from "./infoItems.ts";
 
 const now = "2026-12-09T12:00:00.000Z";
 
@@ -22,6 +23,12 @@ describe("tellUserRefusal", () => {
       { kind: "result", key: "deploy:host-a", text: "Building", eta: "2026-12-09T19:00:00Z" },
       null,
     ],
+    [
+      "a status with a guessed end",
+      { kind: "status", text: "Release build running", eta: "2026-12-09T19:00:00Z" },
+      null,
+    ],
+    ["a status that is over", { kind: "status", text: "Deployed.", ended: true }, null],
     [
       "a decision without options",
       { kind: "decide", text: "Ship now?" },
@@ -99,5 +106,17 @@ describe("tellUserRefusal", () => {
     ],
   ])("%s", (_name, input, expected) => {
     expect(tellUserRefusal(input, now)).toBe(expected);
+  });
+});
+
+const decodeTellUserInput = Schema.decodeUnknownOption(TellUserInput);
+
+describe("TellUserInput", () => {
+  it("leaves sign-ins to request_secret: an agent cannot send a secret item", () => {
+    const sent: ReadonlyArray<unknown> = [
+      { kind: "secret", text: "Sign in." },
+      { kind: "status", text: "Running" },
+    ];
+    expect(sent.map((input) => decodeTellUserInput(input)._tag)).toEqual(["None", "Some"]);
   });
 });
