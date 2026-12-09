@@ -17,7 +17,8 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     projectExpandedById: {},
     projectOrder: [],
     sidebarProjectScopeKeys: [],
-    sidebarHostScopeIds: [],
+    sidebarHiddenHostIds: [],
+    sidebarHostScopeIdsToMigrate: [],
     threadLastVisitedAtById: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
@@ -88,7 +89,8 @@ describe("parsePersistedState", () => {
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
-      sidebarHostScopeIds: [],
+      sidebarHiddenHostIds: [],
+      sidebarHostScopeIdsToMigrate: [],
       pullRequestMergeMethod: "merge",
     });
   });
@@ -137,7 +139,7 @@ describe("uiStateStore persistence", () => {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
-      sidebarHostScopeIds: ["studio", "desktop"],
+      sidebarHiddenHostIds: ["laptop"],
     });
 
     persistState(state);
@@ -156,11 +158,18 @@ describe("uiStateStore persistence", () => {
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
       sidebarProjectScopeKeys: [],
       sidebarProjectScopeKey: null,
-      sidebarHostScopeIds: ["studio", "desktop"],
+      sidebarHiddenHostIds: ["laptop"],
+      sidebarHostScopeIds: [],
       pullRequestMergeMethod: "merge",
     });
     expect(parsePersistedState(persisted)).toEqual({
       ...state,
     });
+  });
+
+  it("keeps a saved choice of hosts to migrate once the known hosts load", () => {
+    const parsed = parsePersistedState({ sidebarHostScopeIds: ["studio"] });
+    expect(parsed.sidebarHiddenHostIds).toEqual([]);
+    expect(parsed.sidebarHostScopeIdsToMigrate).toEqual(["studio"]);
   });
 });
