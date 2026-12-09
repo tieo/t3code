@@ -40,6 +40,8 @@ async function bootWithFailingMainChunk(storage: Storage) {
     "window",
     Object.assign(new EventTarget(), { sessionStorage: storage, location: { reload } }),
   );
+  // The reload guard keys by the entry script, which this page has none of.
+  vi.stubGlobal("document", { querySelector: () => null });
   try {
     const { boot } = await import("./bootstrap");
     await boot;
