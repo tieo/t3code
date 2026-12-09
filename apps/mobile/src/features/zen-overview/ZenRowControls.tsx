@@ -1,5 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
-import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -25,7 +23,7 @@ import { Menu } from "../../components/ui/Menu";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
-import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
@@ -215,18 +213,19 @@ function LapsedSecretControls(props: { readonly item: ZenRowItem }) {
   );
 }
 
+/**
+ * An approval's command and its choices, read from the thread's shell, so a list of waiting
+ * sessions opens no thread's detail.
+ */
 function ApprovalControls(props: { readonly item: ZenRowItem; readonly thread: ScopedThreadRef }) {
   const gt = useGT();
-  const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(props.thread));
   const canRespond = useEnvironmentScope(props.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
-  const approval =
-    requests?.approvals.find((candidate) => candidate.requestId === props.item.requestId) ??
-    requests?.approvals[0];
-  // The thread's detail is still loading: nothing to decide on yet.
-  if (approval === undefined) return null;
+  const { requestId, inlineAnswer: answer } = props.item;
+  // An older server sends no inline answer: the row opens the session instead.
+  if (requestId === undefined || answer?.kind !== "approval") return null;
   const options: ReadonlyArray<ProviderApprovalOption> = [
-    ...(approval.options ?? [
+    ...(answer.options ?? [
       {
         decision: "decline",
         label: gt({ context: "verb, rejects the approval request" })`Decline`,
@@ -236,7 +235,7 @@ function ApprovalControls(props: { readonly item: ZenRowItem; readonly thread: S
   ].sort((left, right) => DECISION_ORDER[left.decision] - DECISION_ORDER[right.decision]);
   return (
     <View className="gap-1.5">
-      {approval.detail ? (
+      {props.item.text ? (
         <View className="mt-1.5 rounded-lg bg-subtle px-2.5 py-1.5">
           <Text
             textRole="label"
@@ -244,19 +243,19 @@ function ApprovalControls(props: { readonly item: ZenRowItem; readonly thread: S
             ellipsizeMode="middle"
             className="font-mono text-foreground"
           >
-            {approval.detail}
+            {props.item.text}
           </Text>
         </View>
       ) : null}
       <OptionButtons
         options={options.map((option) => ({ key: option.decision, label: option.label }))}
-        disabled={!canRespond || approval.responseCapability !== "live"}
+        disabled={!canRespond || !answer.live}
         onChoose={async (decision) => {
           const result = await respond({
             environmentId: props.thread.environmentId,
             input: {
               threadId: props.thread.threadId,
-              requestId: approval.requestId,
+              requestId,
               decision: decision as ProviderApprovalDecision,
             },
           });
@@ -267,42 +266,31 @@ function ApprovalControls(props: { readonly item: ZenRowItem; readonly thread: S
   );
 }
 
-/** A question answered with one tap: a single question that offers a single choice. */
+/**
+ * A question answered with one tap, read from the thread's shell: the server sends an inline
+ * answer only for a single question with a single pick. Any other opens in the thread.
+ */
 function QuestionControls(props: { readonly item: ZenRowItem; readonly thread: ScopedThreadRef }) {
   const gt = useGT();
-  const requests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(props.thread));
   const canRespond = useEnvironmentScope(props.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToUserInput, { reportFailure: false });
-  const request =
-    requests?.userInputs.find((candidate) => candidate.requestId === props.item.requestId) ??
-    requests?.userInputs[0];
-  const question = request?.questions.length === 1 ? request.questions[0] : undefined;
-  // Anything more than one choice (several questions, free text, several picks) is answered in
-  // the thread, which a tap on the row opens.
-  if (
-    request === undefined ||
-    question === undefined ||
-    question.multiSelect === true ||
-    question.options.length === 0 ||
-    request.responseMode === "message"
-  ) {
-    return null;
-  }
+  const { requestId, inlineAnswer: answer } = props.item;
+  if (requestId === undefined || answer?.kind !== "pick") return null;
   return (
     <OptionButtons
-      options={question.options.map((option) => ({
+      options={answer.options.map((option) => ({
         key: option.value ?? option.label,
         label: option.label,
       }))}
-      disabled={!canRespond || request.responseCapability !== "live"}
+      disabled={!canRespond || !answer.live}
       onChoose={async (value) => {
-        const answers = buildPendingUserInputAnswers(request.questions, {
-          [question.id]: { selectedOptionValues: [value] },
-        });
-        if (answers === null) return false;
         const result = await respond({
           environmentId: props.thread.environmentId,
-          input: { threadId: props.thread.threadId, requestId: request.requestId, answers },
+          input: {
+            threadId: props.thread.threadId,
+            requestId,
+            answers: { [answer.questionId]: value },
+          },
         });
         return !reportFailure(gt`Could not send the answer`, result);
       }}

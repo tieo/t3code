@@ -325,8 +325,19 @@ export class InfoItems extends Context.Service<
     >;
     /** Phone steps whose eta passed: the session named when it would be over. */
     readonly endPastPhoneSteps: () => Effect.Effect<void, InfoItemsStorageError>;
-    /** The session was archived or deleted: its lapsed sign-ins and phone steps end. */
-    readonly endThread: (threadId: ThreadId) => Effect.Effect<void, InfoItemsStorageError>;
+    /**
+     * The session was archived or deleted: its lapsed sign-ins and phone steps end. Those an
+     * archive ended come back with restoreThread; a delete is final.
+     */
+    readonly endThread: (
+      threadId: ThreadId,
+      reason: "archived" | "deleted",
+    ) => Effect.Effect<void, InfoItemsStorageError>;
+    /**
+     * The session was unarchived: what its archive ended comes back, unless it was answered,
+     * replaced or passed its eta since.
+     */
+    readonly restoreThread: (threadId: ThreadId) => Effect.Effect<void, InfoItemsStorageError>;
     readonly missRates: () => Effect.Effect<ReadonlyArray<InfoMissRate>, InfoItemsStorageError>;
     /** Whether a slot for this limit should be written: none yet, or its reset moved. */
     readonly limitSlotNeeded: (
@@ -405,6 +416,10 @@ const make = Effect.gen(function* () {
     itemColumns.some(({ name }) => name === "step")
       ? Effect.void
       : sql`ALTER TABLE info_items ADD COLUMN step TEXT`,
+    // When an archive ended the item, so unarchiving brings back exactly those.
+    itemColumns.some(({ name }) => name === "archive_ended_at")
+      ? Effect.void
+      : sql`ALTER TABLE info_items ADD COLUMN archive_ended_at TEXT`,
     turnColumns.some(({ name }) => name === "latest")
       ? Effect.void
       : sql`ALTER TABLE info_turns ADD COLUMN latest INTEGER NOT NULL DEFAULT 0`,
@@ -435,6 +450,11 @@ const make = Effect.gen(function* () {
   `;
   const selectRows = (where: ReturnType<typeof sql.and>, tail = sql``) =>
     sql`SELECT ${columns} FROM info_items WHERE ${where} ${tail}`.pipe(Effect.flatMap(decodeRows));
+
+  /** What an archive ended and something since would have ended too stays ended on unarchive. */
+  const keepEnded = (where: ReturnType<typeof sql.and>) =>
+    sql`UPDATE info_items SET archive_ended_at = NULL
+      WHERE archive_ended_at IS NOT NULL AND ${where}`;
 
   const liveKeyRow = (key: string) =>
     selectRows(sql.and([sql`key = ${key}`, sql`replaced_by IS NULL`, sql`ended_at IS NULL`])).pipe(
@@ -549,6 +569,7 @@ const make = Effect.gen(function* () {
               done_at = COALESCE(done_at, ${at})
               WHERE thread_id = ${threadId} AND step = 'phone' AND item_id != ${itemId}
                 AND replaced_by IS NULL AND ended_at IS NULL AND done_at IS NULL`;
+            yield* keepEnded(sql.and([sql`thread_id = ${threadId}`, sql`step = 'phone'`]));
           }
           return { previous, eta };
         }),
@@ -894,6 +915,7 @@ const make = Effect.gen(function* () {
         Effect.all([
           sql`UPDATE info_items SET done_at = ${at}
             WHERE thread_id = ${input.threadId} AND kind = 'secret' AND done_at IS NULL`,
+          keepEnded(sql.and([sql`thread_id = ${input.threadId}`, sql`kind = 'secret'`])),
           sql`INSERT INTO info_items ${sql.insert({
             item_id: itemId,
             kind: "secret",
@@ -918,6 +940,7 @@ const make = Effect.gen(function* () {
           delivered_at = COALESCE(delivered_at, ${at})
         WHERE thread_id = ${threadId} AND kind = 'secret' AND done_at IS NULL RETURNING item_id
       `;
+      yield* keepEnded(sql.and([sql`thread_id = ${threadId}`, sql`kind = 'secret'`]));
       if (rows.length > 0) yield* changed;
     },
     Effect.mapError(storageError("end lapsed sign-ins in")),
@@ -941,11 +964,15 @@ const make = Effect.gen(function* () {
   );
 
   /** Ends the live phone steps and lapsed sign-ins that match, as done. */
-  const endWhere = Effect.fnUntraced(function* (where: ReturnType<typeof sql.and>) {
+  const endWhere = Effect.fnUntraced(function* (
+    where: ReturnType<typeof sql.and>,
+    byArchive = false,
+  ) {
     const at = yield* now;
     const rows = yield* sql`
       UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}), done_at = ${at},
-        seen_at = COALESCE(seen_at, ${at}), delivered_at = COALESCE(delivered_at, ${at})
+        seen_at = COALESCE(seen_at, ${at}), delivered_at = COALESCE(delivered_at, ${at}),
+        archive_ended_at = ${byArchive ? at : null}
       WHERE replaced_by IS NULL AND ended_at IS NULL AND done_at IS NULL AND ${where}
       RETURNING item_id
     `;
@@ -961,12 +988,45 @@ const make = Effect.gen(function* () {
   );
 
   const endThread = Effect.fn("InfoItems.endThread")(
-    function* (threadId: ThreadId) {
+    function* (threadId: ThreadId, reason: "archived" | "deleted") {
+      if (reason === "deleted") yield* keepEnded(sql.and([sql`thread_id = ${threadId}`]));
       yield* endWhere(
         sql.and([sql`thread_id = ${threadId}`, sql`(step = 'phone' OR kind = 'secret')`]),
+        reason === "archived",
       );
     },
     Effect.mapError(storageError("end the items of a session in")),
+  );
+
+  const restoreThread = Effect.fn("InfoItems.restoreThread")(
+    function* (threadId: ThreadId) {
+      const at = yield* now;
+      // Done and ended both still read the archive's time: nothing answered or ended it since.
+      // Seen and delivered go back only where the archive set them.
+      const rows = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const restored = yield* sql`
+            UPDATE info_items SET ended_at = NULL, done_at = NULL,
+              seen_at = CASE WHEN seen_at = archive_ended_at THEN NULL ELSE seen_at END,
+              delivered_at = CASE WHEN delivered_at = archive_ended_at THEN NULL
+                ELSE delivered_at END,
+              archive_ended_at = NULL
+            WHERE thread_id = ${threadId} AND archive_ended_at IS NOT NULL
+              AND replaced_by IS NULL AND ended_at = archive_ended_at
+              AND done_at = archive_ended_at
+              AND NOT (step = 'phone' AND eta IS NOT NULL AND eta < ${at})
+              AND (key IS NULL OR NOT EXISTS (SELECT 1 FROM info_items AS newer
+                WHERE newer.key = info_items.key AND newer.replaced_by IS NULL
+                  AND newer.ended_at IS NULL))
+            RETURNING item_id
+          `;
+          yield* keepEnded(sql.and([sql`thread_id = ${threadId}`]));
+          return restored;
+        }),
+      );
+      if (rows.length > 0) yield* changed;
+    },
+    Effect.mapError(storageError("restore the items of a session in")),
   );
 
   const statesAbout = Effect.fn("InfoItems.statesAbout")(
@@ -1201,6 +1261,7 @@ const make = Effect.gen(function* () {
     secretToRetry,
     endPastPhoneSteps,
     endThread,
+    restoreThread,
     missRates,
     limitSlotNeeded,
     prune,
