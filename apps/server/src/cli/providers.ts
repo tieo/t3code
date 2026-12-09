@@ -23,8 +23,8 @@ import {
 
 // The server answers a watch read within 25 seconds; anything slower is a server that stopped.
 const READ_TIMEOUT = Duration.seconds(45);
-// Short-lived CLI sessions last 2 minutes, so a watch signs in again before one expires.
-const SESSION_REUSE = Duration.seconds(90);
+// A CLI session has at least 12 hours left when handed out, so a watch signs in again well before.
+const SESSION_REUSE = Duration.hours(1);
 
 const watchFlag = Flag.Boolean("watch").pipe(
   Flag.withDescription(
@@ -83,9 +83,7 @@ const runProviders = Effect.fn("cli.providers")(function* (flags: {
 
     if (!flags.watch) {
       const readout = yield* RunningServer.serverClient(origin, [AuthOrchestrationReadScope]).pipe(
-        Effect.mapError(unreachable),
         Effect.flatMap((client) => readWith(client)(undefined)),
-        Effect.scoped,
       );
       return yield* flags.json ? printJson(readout) : printText(readout);
     }
@@ -93,9 +91,7 @@ const runProviders = Effect.fn("cli.providers")(function* (flags: {
     let seen: string | undefined;
     // Each pass holds one session; it reads until the session nears its end, then signs in again.
     const pass = Effect.gen(function* () {
-      const client = yield* RunningServer.serverClient(origin, [AuthOrchestrationReadScope]).pipe(
-        Effect.mapError(unreachable),
-      );
+      const client = yield* RunningServer.serverClient(origin, [AuthOrchestrationReadScope]);
       const read = readWith(client);
       const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(SESSION_REUSE);
       while ((yield* Clock.currentTimeMillis) < until) {
@@ -105,7 +101,7 @@ const runProviders = Effect.fn("cli.providers")(function* (flags: {
           yield* printJson(readout);
         }
       }
-    }).pipe(Effect.scoped);
+    });
     return yield* Effect.forever(pass);
   }).pipe(
     Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
