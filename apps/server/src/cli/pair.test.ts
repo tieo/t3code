@@ -648,7 +648,18 @@ describe("auth session revoke", () => {
           yield* captureStdout(
             runCli(["auth", "session", "list", "--base-dir", baseDir, "--json"]),
           ),
-        ) as ReadonlyArray<{ readonly sessionId: string }>;
+        ) as ReadonlyArray<{
+          readonly sessionId: string;
+          readonly subject: string;
+          readonly client: { readonly label?: string };
+        }>;
+        // Reaching a recorded server signs the CLI in with a session it keeps for the next
+        // command. It is a credential like any other, so it is listed under its own label.
+        const cliOwn = listed.filter((session) => session.client.label === "t3 cli");
+        assert.deepEqual(
+          cliOwn.map((session) => session.subject),
+          recorded ? ["cli"] : [],
+        );
 
         assert.deepEqual(
           requests,
@@ -661,9 +672,9 @@ describe("auth session revoke", () => {
         } else {
           assert.include(Cause.pretty(Exit.isFailure(exit) ? exit.cause : Cause.empty), outcome);
         }
-        // The stub server revokes nothing, and the CLI's own session is gone either way.
+        // The stub server revokes nothing.
         assert.deepEqual(
-          listed.map((session) => session.sessionId),
+          listed.filter((session) => !cliOwn.includes(session)).map((session) => session.sessionId),
           outcome === "revoked locally" ? [] : [issued.sessionId],
         );
       }).pipe(Effect.scoped),
