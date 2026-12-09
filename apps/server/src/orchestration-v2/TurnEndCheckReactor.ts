@@ -42,11 +42,9 @@ export function pushDepth(userMessageId: string | undefined): number {
  * characters as the version, so two builds of one hook count apart.
  */
 export function hookLabel(command: string): string {
-  const base =
-    command
-      .split("/")
-      .filter((part) => part !== "")
-      .at(-1) ?? command;
+  const parts = command.split("/").filter((part) => part !== "");
+  // A program inside a store package (/nix/store/<hash>-pkg/bin/x) is named by its package.
+  const base = (parts[0] === "nix" && parts[1] === "store" ? parts[2] : parts.at(-1)) ?? command;
   const store = /^([0-9a-z]{32})-(.+)$/.exec(base);
   const name = (store?.[2] ?? base).replace(/^t3-turn-end-/, "").replace(/[^A-Za-z0-9._-]/g, "_");
   return store === null ? name : `${name}@${store[1]!.slice(0, 8)}`;
