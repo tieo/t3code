@@ -281,13 +281,20 @@ function build(values: Map<string, string | true>): void {
   for (const dir of ["pnpm-store", "cargo-registry", "cargo-git"]) {
     NodeFS.mkdirSync(NodePath.join(cache, dir), { recursive: true });
   }
-  // The container's root is this user, so everything it writes stays ours. The
-  // whole root is mounted at its own path so the worktree's .git link resolves.
+  // keep-id runs the build as this user, not root, like the runner's own user: root
+  // writes through file modes, so tests of read-only installs would see them writable.
+  // HOME lies under the mounted root, since this user's home is not in the image.
+  // The whole root is mounted at its own path so the worktree's .git link resolves.
   // --cgroups=disabled keeps the build inside heavy-queue's unit and its memory cap.
+  const home = NodePath.join(root, "home");
+  NodeFS.mkdirSync(home, { recursive: true });
   run("podman", [
     "run",
     "--rm",
     "--cgroups=disabled",
+    "--userns=keep-id",
+    "--env",
+    `HOME=${home}`,
     "--volume",
     `${root}:${root}`,
     "--volume",
