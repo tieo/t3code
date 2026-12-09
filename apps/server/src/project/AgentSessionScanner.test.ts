@@ -379,6 +379,52 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("a later collection reads only the transcripts that changed since", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspace = yield* makeTempDir("t3code-workspace-");
+        const transcript = (name: string) =>
+          path.join(claudeHomePath, "projects", "-slug", `${name}.jsonl`);
+        for (const name of ["a", "b", "c"]) {
+          yield* writeTranscript({
+            filePath: transcript(name),
+            contents: claudeSessionLine(workspace),
+            mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
+          });
+        }
+        const opened: Array<string> = [];
+        const scanner = yield* AgentSessionScanner.AgentSessionScanner.pipe(
+          Effect.provide(layerScannerTest({ claudeHomePath, codexHomePath })),
+          Effect.provideService(
+            FileSystem.FileSystem,
+            FileSystem.FileSystem.of({
+              ...fileSystem,
+              open: (target, options) => {
+                if (target.endsWith(".jsonl")) opened.push(path.basename(target));
+                return fileSystem.open(target, options);
+              },
+            }),
+          ),
+        );
+
+        yield* scanner.scan;
+        expect(opened.toSorted()).toEqual(["a.jsonl", "b.jsonl", "c.jsonl"]);
+
+        opened.length = 0;
+        yield* writeTranscript({
+          filePath: transcript("b"),
+          contents: `${claudeSessionLine(workspace)}${claudeSessionLine(workspace)}`,
+          mtimeMs: Date.parse("2026-01-02T00:00:00.000Z"),
+        });
+        const { candidates } = yield* scanner.scan;
+        expect(opened).toEqual(["b.jsonl"]);
+        expect(candidates.map((candidate) => candidate.threadCount)).toEqual([3]);
+      }),
+    );
+
     it.effect("merges the same cwd seen by both agents and flags imported projects", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
