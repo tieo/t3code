@@ -74,7 +74,8 @@ publishes the same release from a machine with `gh` signed in:
 node fork/releaser/release.ts [--host build-host] [--rev main] [--dry-run]
 ```
 
-It builds on the heavy host through `heavy-queue`, in an Ubuntu 24.04 container
+It builds on the heavy host through `heavy-queue`, as the host user (not root, like the
+runner) in an Ubuntu 24.04 container
 (`fork/releaser/Containerfile`, the runner's environment: the single executable is
 the host's Node binary and the archive copies libatomic out of its Ubuntu package),
 runs `check:changed` against the base, the whole server suite and the smoke test,
