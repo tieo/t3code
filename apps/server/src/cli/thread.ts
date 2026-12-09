@@ -327,7 +327,12 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         ? {}
         : {
             headers: {
-              [McpInvocationContext.CLIENT_LABEL_HEADER]: encodeURIComponent(flags.answerName),
+              // The server keeps this many; a longer header can pass a proxy's size limit.
+              [McpInvocationContext.CLIENT_LABEL_HEADER]: encodeURIComponent(
+                Array.from(flags.answerName)
+                  .slice(0, McpInvocationContext.LABEL_HEADER_MAX_LENGTH)
+                  .join(""),
+              ),
             },
           }),
     }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
