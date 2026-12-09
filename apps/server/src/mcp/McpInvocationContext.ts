@@ -102,6 +102,13 @@ export const ANSWER_WITHIN_HEADER = "t3-answer-within";
  */
 export const LINK_LABEL_HEADER = "t3-link-label";
 
+/**
+ * `T3-Client-Label: <URI-encoded name>`: what this request's answers are named after, so the
+ * CLI can answer as an agent's thread on the one session it keeps. Read only from a client that
+ * is not linked; a client names itself when it signs in, so this grants nothing more.
+ */
+export const CLIENT_LABEL_HEADER = "t3-client-label";
+
 export interface ClientModes {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;

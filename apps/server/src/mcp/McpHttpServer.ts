@@ -311,13 +311,22 @@ const withAnswerWithin = (
 /** Same bound as a client name at registration (`McpOAuth`). */
 const LINK_LABEL_MAX_LENGTH = 100;
 
-/** Names a linked environment as it is called now; a malformed header keeps the paired name. */
+/**
+ * Names a linked environment as it is called now, or a local client's request as it asks; a
+ * malformed header keeps the signed-in name.
+ */
 const withLinkLabel = (
   invocation: McpInvocationContext.McpInvocationScope,
   request: HttpServerRequest.HttpServerRequest,
 ): McpInvocationContext.McpInvocationScope => {
-  const header = request.headers[McpInvocationContext.LINK_LABEL_HEADER];
-  if (header === undefined || invocation.client?.linked !== true) return invocation;
+  if (invocation.client === undefined) return invocation;
+  const header =
+    request.headers[
+      invocation.client.linked === true
+        ? McpInvocationContext.LINK_LABEL_HEADER
+        : McpInvocationContext.CLIENT_LABEL_HEADER
+    ];
+  if (header === undefined) return invocation;
   let label: string;
   try {
     label = Array.from(decodeURIComponent(header).trim()).slice(0, LINK_LABEL_MAX_LENGTH).join("");

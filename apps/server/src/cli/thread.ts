@@ -35,6 +35,7 @@ import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -283,6 +284,8 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
     readonly clientLabel?: string;
+    /** Names this command's answers in place of `clientLabel`, without a session of its own. */
+    readonly answerName?: string;
     readonly environment?: Option.Option<string>;
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
@@ -314,11 +317,19 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         client: { deviceType: "bot" },
         ttl: CLI_SESSION_TTL,
       }),
+      revoke: environmentAuth.revokeSession,
     });
     const session = yield* mcpToolSession({
       endpoint: new URL("/mcp", origin).href,
       authorization: `Bearer ${token}`,
       clientName: "t3-thread-cli",
+      ...(flags.answerName === undefined || flags.answerName === ""
+        ? {}
+        : {
+            headers: {
+              [McpInvocationContext.CLIENT_LABEL_HEADER]: encodeURIComponent(flags.answerName),
+            },
+          }),
     }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
     const tools = makeThreadTools(session, origin);
     return yield* run(
