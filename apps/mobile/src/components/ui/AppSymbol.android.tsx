@@ -1,5 +1,6 @@
 import type { Icon } from "@tabler/icons-react-native/types";
 /* Package-root imports eagerly register the entire Tabler icon set in Metro. */
+import IconActivity from "@tabler/icons-react-native/IconActivity";
 import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
 import IconAlarm from "@tabler/icons-react-native/IconAlarm";
 import IconAlignLeft from "@tabler/icons-react-native/IconAlignLeft";
@@ -31,6 +32,12 @@ import IconCamera from "@tabler/icons-react-native/IconCamera";
 import IconCar from "@tabler/icons-react-native/IconCar";
 import IconChartBar from "@tabler/icons-react-native/IconChartBar";
 import IconCheck from "@tabler/icons-react-native/IconCheck";
+import IconChecks from "@tabler/icons-react-native/IconChecks";
+import IconClockExclamation from "@tabler/icons-react-native/IconClockExclamation";
+import IconFileSearch from "@tabler/icons-react-native/IconFileSearch";
+import IconFlag from "@tabler/icons-react-native/IconFlag";
+import IconSignRight from "@tabler/icons-react-native/IconSignRight";
+import IconThumbDown from "@tabler/icons-react-native/IconThumbDown";
 import IconCloud from "@tabler/icons-react-native/IconCloud";
 import IconChevronDown from "@tabler/icons-react-native/IconChevronDown";
 import IconChevronLeft from "@tabler/icons-react-native/IconChevronLeft";
@@ -184,6 +191,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   archivebox: IconArchive,
   "archivebox.fill": IconArchive,
   "bell.badge": IconBellRinging,
+  bolt: IconBolt,
   "bolt.circle": IconBolt,
   "bolt.horizontal.circle": IconBolt,
   brain: IconBrain,
@@ -192,6 +200,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   car: IconCar,
   "chart.bar.xaxis": IconChartBar,
   checkmark: IconCheck,
+  "checkmark.double": IconChecks,
   "checkmark.circle": IconCircleCheck,
   "checkmark.circle.fill": IconCircleCheck,
   circle: IconCircle,
@@ -202,6 +211,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "calendar.badge.clock": IconCalendarClock,
   alarm: IconAlarm,
   clock: IconClock,
+  "clock.badge.exclamationmark": IconClockExclamation,
   timer: IconClock,
   "face.smiling": IconMoodPlus,
   tag: IconTag,
@@ -217,6 +227,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   doc: IconFileText,
   "doc.on.doc": IconCopy,
   "doc.text": IconFileText,
+  "doc.text.magnifyingglass": IconFileSearch,
   "file.diff": IconFileDiff,
   ellipsis: IconDots,
   moon: IconMoon,
@@ -227,10 +238,12 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   eye: IconEye,
   "eye.slash": IconEyeOff,
   flask: IconFlask,
+  flag: IconFlag,
   folder: IconFolder,
   "folder.badge.plus": IconFolderPlus,
   "folder.fill": IconFolder,
   "gauge.with.needle": IconGauge,
+  "hand.thumbsdown": IconThumbDown,
   gearshape: IconSettings,
   globe: IconWorld,
   hammer: IconHammer,
@@ -279,6 +292,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "server.rack": IconServer,
   stethoscope: IconStethoscope,
   "sidebar.left": IconLayoutSidebar,
+  "signpost.right": IconSignRight,
   "sidebar.right": IconLayoutSidebarRight,
   "slider.horizontal.3": IconAdjustmentsHorizontal,
   "square.and.arrow.up": IconShare,
@@ -314,6 +328,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   trash: IconTrash,
   wifi: IconWifi,
   "wifi.slash": IconWifiOff,
+  "waveform.path.ecg": IconActivity,
   "wrench.and.screwdriver": IconTool,
   xmark: IconX,
   "xmark.circle": IconCircleX,
@@ -326,6 +341,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
     | "git.commit"
     | "git.issue"
     | "file.diff"
+    | "checkmark.double"
     | "robot",
     Icon
   >
@@ -338,6 +354,7 @@ const SF_ICON_LOOKUP: Partial<
     | "git.commit"
     | "git.issue"
     | "file.diff"
+    | "checkmark.double"
     | "robot",
     Icon
   >

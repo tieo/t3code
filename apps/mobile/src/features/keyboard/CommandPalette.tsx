@@ -80,6 +80,7 @@ import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareK
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
+import { openRequests } from "../requests/requests-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
@@ -101,6 +102,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   appearance: "paintbrush",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
+  requests: "tray",
   archive: "archivebox",
   files: "doc.text",
   terminal: "terminal",
@@ -384,6 +386,13 @@ export function CommandPalette(props: {
         title: gt({ context: "command, opens usage settings" })`Usage`,
         searchTerms: ["limits", "accounts", "quota"],
         run: () => openSettings(navigation, "SettingsUsage"),
+      },
+      {
+        key: "requests",
+        kind: "action",
+        title: gt({ context: "command, opens the user's open requests" })`Requests`,
+        searchTerms: ["results", "open items", "needs you", "status"],
+        run: openRequests,
       },
       {
         key: "archive",

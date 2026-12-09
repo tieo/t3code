@@ -9,6 +9,7 @@ import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardComma
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
+import { openRequests } from "../../requests/requests-navigation";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -89,6 +90,11 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
         onSubmit: () => searchHistory.remember(search.value),
         onClear: () => searchHistory.remember(search.value),
       }}
+      actions={
+        connectionState.hasConnections
+          ? [{ accessibilityLabel: gt`Open requests`, icon: "tray", onPress: openRequests }]
+          : undefined
+      }
       menus={
         connectionState.hasConnections
           ? [
