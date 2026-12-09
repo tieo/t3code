@@ -48,6 +48,8 @@ import {
   OrchestratorMcpThreadWaitResult,
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
+  InfoMissRatesInput,
+  InfoMissRatesResult,
   TellUserInput,
   TellUserResult,
   TrimmedNonEmptyString,
@@ -299,6 +301,21 @@ const TellUserTool = Tool.make("tell_user", {
   .annotate(Tool.Title, "Tell the user")
   .annotate(Tool.Destructive, false);
 
+const InfoMissRatesTool = Tool.make("info_miss_rates", {
+  description:
+    "Per model: result turns ending without tell_user over the last 100, false positives, felt misses today, and whether inferred items show.",
+  parameters: InfoMissRatesInput,
+  success: InfoMissRatesResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: infoItemDependencies,
+})
+  .annotate(Tool.Title, "Read tell_user miss rates")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
+
 const RequestSecretTool = Tool.make("request_secret", {
   description:
     'Ask for secrets in a private card, one value per single-line input; never combine values in one. Open it, don\'t offer it. Returns one-use `secretRef`, or `delivery: "file"` a file read only in its command, e.g. `adb pair <ip:port> "$(cat <file>)"`. Asked how: call now. Sign-in link: `url`. Pasted secret for child/script: `value`. Never from an old thread.',
@@ -497,6 +514,7 @@ export const OrchestratorToolkit = Toolkit.make(
   OpenItemCloseTool,
   OpenItemListTool,
   TellUserTool,
+  InfoMissRatesTool,
   RequestSecretTool,
   CreateThreadsTool,
   ThreadListTool,
