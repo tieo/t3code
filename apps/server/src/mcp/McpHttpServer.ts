@@ -40,6 +40,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
+import * as InfoItems from "../infoItems/InfoItems.ts";
 import * as OpenItems from "../openItems/OpenItems.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -1604,6 +1605,7 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 ).pipe(
   Layer.provide(OrchestratorMcpService.layer),
   Layer.provide(ThreadMetadataMcpService.layer),
+  Layer.provide(InfoItems.layer),
   Layer.provide(OpenItems.layer),
 );
 
