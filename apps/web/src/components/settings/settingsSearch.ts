@@ -351,7 +351,9 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "environment-defaults",
     searchTerms: [
-      msg("default fallback model new thread usage limit quota out of usage switch provider order"),
+      msg(
+        "default fallback model agent new thread usage limit quota out of usage switch provider order",
+      ),
     ],
     environmentOnly: true,
   },
