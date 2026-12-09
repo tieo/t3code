@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { isEffectInterruptError } from "../errors/interrupts.ts";
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
 import type { EnvironmentShellStatus } from "./shell.ts";
@@ -62,6 +63,8 @@ function errorMessage(error: unknown): string | null {
 
 /** Dispatch/auth rejections invalidate payloads; other typed failures may be disconnected transports and must retry. */
 export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
+  // An interrupt that surfaced as an error is a request the dropped connection cut off.
+  if (isEffectInterruptError(error)) return true;
   if (typeof error === "object" && error !== null && "_tag" in error) {
     switch (error._tag) {
       case "OrchestrationDispatchCommandError":

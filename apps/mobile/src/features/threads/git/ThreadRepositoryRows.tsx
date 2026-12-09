@@ -1,9 +1,7 @@
+import { causeDisplayText } from "@t3tools/client-runtime/errors";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  isAtomCommandInterrupted,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import {
   addableTaskFolderRepositories,
   pinnableThreadRepositories,
@@ -30,7 +28,7 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import * as Dialog from "../../../components/ui/Dialog";
 import { ListRow } from "../../../components/ui/ListRow";
 import { ListSection } from "../../../components/ui/ListSection";
-import type { MessageResolver } from "../../../i18n/messages";
+import { m as resolveMessage, type MessageResolver } from "../../../i18n/messages";
 import { filesystemEnvironment } from "../../../state/filesystem";
 import { useEnvironmentQuery } from "../../../state/query";
 import { useEnvironmentScope } from "../../../state/session";
@@ -196,10 +194,9 @@ export function ThreadRepositoryRows(props: {
     setAddingName(null);
     if (result._tag === "Failure") {
       if (isAtomCommandInterrupted(result)) return;
-      const error = squashAtomCommandFailure(result);
       Dialog.alert(
         gt`Could not add ${{ name: repository.name }}`,
-        error instanceof Error ? error.message : String(error),
+        causeDisplayText(result.cause, resolveMessage),
       );
       return;
     }

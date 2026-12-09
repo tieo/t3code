@@ -9,7 +9,7 @@ import { FileDiff } from "@pierre/diffs/react";
 import { T, useGT, Var } from "gt-react";
 import { parseDiffFromFile } from "@pierre/diffs";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import * as Cause from "effect/Cause";
+import { squashCause } from "@t3tools/client-runtime/errors";
 import { useState } from "react";
 import { getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
 import { useDiffThemeName } from "../../lib/diffRendering";
@@ -106,7 +106,7 @@ export function CaptureShortcutConfig({
     if (previewed._tag === "Success") {
       setPreview(previewed.value);
     } else {
-      const cause = Cause.squash(previewed.cause);
+      const cause = squashCause(previewed.cause);
       setError({
         message: gt`Couldn't prepare the changes. Check Advanced for help.`,
         ...(cause instanceof Error ? { detail: cause.message } : {}),
@@ -131,7 +131,7 @@ export function CaptureShortcutConfig({
       }
     });
     if (saved._tag === "Failure") {
-      const cause = Cause.squash(saved.cause);
+      const cause = squashCause(saved.cause);
       setError({
         message: gt`Couldn't save your shortcut. Review the changes and try again.`,
         ...(cause instanceof Error ? { detail: cause.message } : {}),
