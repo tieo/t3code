@@ -70,6 +70,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
   ) => Effect.Effect<void, ProviderSetupError, Scope.Scope>;
   readonly logout: Effect.Effect<void | string, ProviderSetupError>;
   readonly removeMethod?: (methodId: string) => Effect.Effect<void, ProviderSetupError>;
+  readonly accountEmail?: Effect.Effect<string | undefined>;
   readonly timeoutMs?: number;
 }) {
   const scope = yield* Scope.Scope;
@@ -141,6 +142,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
 
   const controller: ProviderAuth.ProviderAuthController = {
     credentialBinding: options.credentialBinding,
+    ...(options.accountEmail ? { accountEmail: options.accountEmail } : {}),
     adoptCredentials: Effect.fn("providerAuthFlow.adoptCredentials")(function* (
       update,
       stopSessions,
