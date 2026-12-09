@@ -13,6 +13,7 @@ import { IssueEditScreen } from "../features/issues/IssueEditScreen.tsx";
 import { IssueFilterSearchScreen } from "../features/issues/IssueFilterSearchScreen.tsx";
 import { IssueAssigneesScreen, IssueLabelsScreen } from "../features/issues/IssuePickerScreens.tsx";
 import { IssueScreen } from "../features/issues/IssueScreen.tsx";
+import { InfoChipSheet } from "../features/requests/InfoChipSheet.tsx";
 import { NewChatBranchScreen } from "../features/newChat/NewChatBranchScreen.tsx";
 import { NewChatEnvironmentScreen } from "../features/newChat/NewChatEnvironmentScreen.tsx";
 import { NewChatProjectScreen } from "../features/newChat/NewChatProjectScreen.tsx";
@@ -278,6 +279,11 @@ export function detailScreens(m: MessageResolver) {
         component={WorkflowRunScreen}
         getId={({ params }) => `${params.environmentId}:${params.runId}`}
         options={({ route }) => ({ title: route.params.title })}
+      />
+      <DetailStack.Screen
+        name="InfoChip"
+        component={InfoChipSheet}
+        options={{ title: m(msg({ context: "sheet title, one status slot" })`Status`) }}
       />
       <DetailStack.Screen
         name="WorkflowStep"
