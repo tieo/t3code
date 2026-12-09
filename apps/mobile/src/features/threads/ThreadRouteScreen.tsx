@@ -1066,7 +1066,7 @@ function ThreadRouteContent(
       queueHeld: composer.queueHeld,
       runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
       interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
-      modelSelection: composer.modelSelection,
+      modelSelection: composer.pickedModelSelection,
       messageId: MessageId.make(uuidv4()),
       createdAt: new Date().toISOString(),
       setRuntimeMode: setThreadRuntimeMode,

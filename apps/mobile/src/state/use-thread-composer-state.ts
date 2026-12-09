@@ -84,6 +84,7 @@ import {
   appendAcceptedThreadMessages,
   selectPendingAcknowledgedMessages,
 } from "../features/threads/pending-thread-feed";
+import { queuedMessagePickBasis } from "./thread-outbox-model";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationMessage } from "./pending-thread-creation";
@@ -932,12 +933,14 @@ export function useThreadComposerState(input: {
       ...(draft.modelSelection
         ? {
             modelSelection: draft.modelSelection,
-            // A basis left from an earlier pick says nothing about this one.
-            modelPickBasis:
+            modelPickBasis: queuedMessagePickBasis(
+              selectedThreadQueuedMessages,
+              // A basis left from an earlier pick says nothing about this one.
               draft.modelPickBasis &&
-              modelSelectionsEqual(draft.modelPickBasis.pick, draft.modelSelection)
+                modelSelectionsEqual(draft.modelPickBasis.pick, draft.modelSelection)
                 ? draft.modelPickBasis.thread
                 : thread.modelSelection,
+            ),
           }
         : {}),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
@@ -1115,6 +1118,8 @@ export function useThreadComposerState(input: {
     cancelQueuedRunEdit,
     onRemoveQueuedEditAttachment,
     modelSelection,
+    /** The composer's own pick; without one a resumed run keeps the thread's model. */
+    pickedModelSelection: selectedDraft.modelSelection ?? null,
     pendingHandoff,
     canSwitchThreadProvider,
     runtimeMode,
