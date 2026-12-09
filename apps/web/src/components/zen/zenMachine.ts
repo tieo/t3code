@@ -1932,9 +1932,7 @@ function dropRefusals(ctx: Ctx, itemKey: string, shown?: ReadonlyArray<string>) 
 /** The last Done, Keep or Remind can be taken back now. */
 export function zenCanUndo(s: ZenMachine) {
   const revert = s.undo?.revert;
-  return (
-    revert !== null && revert !== undefined && canAct(s, revert.item.thread.environmentId)
-  );
+  return revert !== null && revert !== undefined && canAct(s, revert.item.thread.environmentId);
 }
 
 export function zenItemActions(s: ZenMachine, item: ZenItem) {
