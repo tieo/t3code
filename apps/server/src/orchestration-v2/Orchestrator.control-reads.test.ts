@@ -3,6 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   MessageId,
   EventId,
   NodeId,
@@ -3450,7 +3451,10 @@ it.effect("pending model selection deferred for background work applies once wor
   );
 });
 
-const seedIdleThread = (name: string, lineage?: OrchestrationV2AppThread["lineage"]) =>
+const seedIdleThread = (
+  name: string,
+  patch?: Partial<Pick<OrchestrationV2AppThread, "lineage" | "delegatedFrom">>,
+) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -3471,14 +3475,14 @@ const seedIdleThread = (name: string, lineage?: OrchestrationV2AppThread["lineag
       createdBy: "user",
       creationSource: "web",
     });
-    if (lineage !== undefined) {
+    if (patch !== undefined) {
       const thread = yield* projections.getThread(threadId);
       yield* projections.apply({
-        id: EventId.make(`${name}:lineage`),
+        id: EventId.make(`${name}:patch`),
         type: "thread.created",
         threadId,
         occurredAt: now,
-        payload: { ...thread, lineage },
+        payload: { ...thread, ...patch },
       });
     }
     yield* projections.apply({
@@ -3642,15 +3646,46 @@ it.effect("a turn a due waiting run starts takes the runs waiting ahead of it fi
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("a send that waits for the next turn starts a finished subagent child at once", () =>
+it.effect("a send that waits for the next turn starts a finished delegated thread at once", () =>
   Effect.gen(function* () {
     const parent = yield* seedIdleThread("next-parent");
     const child = yield* seedIdleThread("next-child", {
-      parentThreadId: parent,
-      relationshipToParent: "subagent",
-      rootThreadId: parent,
+      lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
     });
     const sent = yield* sendIdle(child, "next-child:send", {});
     assert.equal(yield* runStatus(child, sent), "starting");
+    // A task delegated from a linked environment reports to an owner there the same way.
+    const delegated = yield* seedIdleThread("next-delegated", {
+      delegatedFrom: {
+        environmentId: EnvironmentId.make("environment:owner"),
+        threadId: ThreadId.make("thread:owner"),
+        title: "Owner",
+      },
+    });
+    const delegatedSend = yield* sendIdle(delegated, "next-delegated:send", {});
+    assert.equal(yield* runStatus(delegated, delegatedSend), "starting");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("an unarchived thread starts no turn for a message that waited there", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = yield* seedIdleThread("next-archive");
+    const waiting = yield* sendIdle(threadId, "next-archive:waiting", {
+      until: DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 5 })),
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("next-archive:archive"),
+      threadId,
+    });
+    yield* TestClock.adjust("5 minutes");
+    yield* orchestrator.dispatch({
+      type: "thread.unarchive",
+      commandId: CommandId.make("next-archive:unarchive"),
+      threadId,
+    });
+    yield* orchestrator.startDueWaitingRuns([threadId]);
+    assert.equal(yield* runStatus(threadId, waiting), "cancelled");
   }).pipe(Effect.provide(layerTest)),
 );

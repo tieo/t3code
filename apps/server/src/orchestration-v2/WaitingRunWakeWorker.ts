@@ -14,12 +14,10 @@ const makeSweep = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const due = DueHint.make();
-  // A new waiting run brings a wake earlier, and an unarchived thread brings back the wakes
-  // that passed while it was archived; a run that ends drains the queue itself.
+  // Only a new waiting run can bring a wake earlier; a run that ends drains the queue itself.
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-      (event.type === "run.created" && event.payload.waitsForTurnUntil !== undefined) ||
-      event.type === "thread.unarchived"
+      event.type === "run.created" && event.payload.waitsForTurnUntil !== undefined
         ? due.invalidate
         : Effect.void,
     ),

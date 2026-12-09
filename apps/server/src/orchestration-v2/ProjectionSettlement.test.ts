@@ -619,3 +619,17 @@ it.effect("sql: excludes threads with held user queues from auto-settlement cand
     );
   }).pipe(Effect.provide(layerSql)),
 );
+
+it.effect("sql: a thread holding a message that waits for its next turn does not auto-settle", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* createThread("waiting-next-turn");
+    yield* createRun(threadId, "completed", 1);
+    yield* createRun(threadId, "queued", 2, { waitsForTurn: true });
+    const candidates = yield* store.getSettlementCandidates();
+    assert.notInclude(
+      candidates.map((row) => row.id),
+      threadId,
+    );
+  }).pipe(Effect.provide(layerSql)),
+);

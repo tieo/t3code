@@ -6510,12 +6510,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT thread_id FROM orchestration_v2_projection_runs
                 WHERE status IN ('preparing', 'starting', 'running', 'waiting')
                 UNION
-                -- A held queue already went through recovery; rereading it on
-                -- every boot costs a projection read per held thread.
+                -- A held queue already went through recovery, and a run waiting for a
+                -- turn has nothing to recover; rereading either on every boot costs a
+                -- projection read per thread.
                 SELECT thread_id FROM orchestration_v2_projection_runs
                 WHERE status = 'queued'
                   AND CASE WHEN json_valid(payload_json)
                     THEN json_extract(payload_json, '$.queueHeld') IS NOT 1
+                      AND json_extract(payload_json, '$.waitsForTurn') IS NOT 1
                     ELSE 1 END
                 UNION
                 SELECT thread_id FROM orchestration_v2_projection_runtime_requests
@@ -10873,6 +10875,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND json_extract(message.payload_json, '$.createdBy') = 'user'
                   AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
                   AND NOT ${isIdleCompactionMessage("message")}
+                  AND NOT ${isWaitingRunMessage("message")}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_authored_message_at,
@@ -11267,10 +11270,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT latest.run_id FROM orchestration_v2_projection_runs latest
               WHERE latest.thread_id = t.thread_id
                 AND NOT ${isSilentShellRun("latest")}
-                AND NOT (
-                  latest.status = 'queued'
-                  AND json_extract(latest.payload_json, '$.waitsForTurn') IS 1
-                )
               ORDER BY latest.ordinal DESC, latest.run_id DESC
               LIMIT 1
             )
@@ -11316,6 +11315,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 SELECT 1 FROM orchestration_v2_projection_runs active
                 WHERE active.thread_id = t.thread_id
                   AND active.status IN ('preparing', 'starting', 'running', 'waiting')
+              )
+              -- A message waiting for the thread's next turn still has work to do there.
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs waiting
+                WHERE waiting.thread_id = t.thread_id
+                  AND waiting.status = 'queued'
+                  AND json_extract(waiting.payload_json, '$.waitsForTurn') IS 1
               )
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs held

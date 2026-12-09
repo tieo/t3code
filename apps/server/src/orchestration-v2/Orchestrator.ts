@@ -31,6 +31,7 @@ import {
   isCompactionCommandMessage,
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
+  isDelegatedAppThread,
   isProviderNativeSubagentThread,
   MessageId,
   type NodeId,
@@ -8919,12 +8920,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "queue_after_active";
     // On an idle thread a send that waits for the next turn queues behind the last one instead
     // of starting a turn; a thread that never ran has no context to keep warm and starts. A
-    // subagent child starts too: its send reopens the owner's delegated task, which the owner
-    // would otherwise wait on until the child happens to run again.
+    // delegated thread starts too: its send reopens the owner's delegated task, which the owner
+    // would otherwise wait on until the thread happens to run again.
     const lastRunToWaitBehind =
       busyRun === undefined &&
       command.waitForTurn !== undefined &&
-      projection.thread.lineage.relationshipToParent !== "subagent" &&
+      !isDelegatedAppThread(projection.thread) &&
       dispatchMode.type === "queue_after_active"
         ? latestExecutedRun(projection.runs)
         : null;
