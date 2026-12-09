@@ -346,19 +346,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("new thread project provider reasoning effort")],
   },
   {
-    id: "fallback-model",
-    title: msg("Fallback model"),
+    id: "model-chain",
+    title: msg("Models, in order"),
     to: "/settings/threads",
     scope: "environment-defaults",
-    searchTerms: [msg("fallback agent provider out of usage new threads")],
-    environmentOnly: true,
-  },
-  {
-    id: "fallback-limited-threads",
-    title: msg("Continue on the fallback model"),
-    to: "/settings/threads",
-    scope: "environment-defaults",
-    searchTerms: [msg("usage quota rate limit fallback model switch continue limited thread")],
+    searchTerms: [
+      msg("default fallback model new thread usage limit quota out of usage switch provider order"),
+    ],
     environmentOnly: true,
   },
   {
