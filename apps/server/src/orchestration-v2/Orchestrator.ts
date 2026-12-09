@@ -3601,7 +3601,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // runs pinned there follow it.
       const followingRuns = runsFollowingOffLimitedInstance(
         projection,
-        effectiveThreadModelSelection(projection.thread).instanceId,
+        projection.thread.modelSelection.instanceId,
         queuedRun.modelSelection,
         false,
       ).filter((run) => run.id !== queuedRun.id);
@@ -3803,6 +3803,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
+  // A queue that cannot start shows as held after a failure, so the thread does not look idle
+  // and Send all retries it.
+  const holdQueueAfterFailedStart = Effect.fn("Orchestrator.holdQueueAfterFailedStart")(
+    function* (threadId: ThreadId) {
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      const now = yield* DateTime.now;
+      yield* writeSystemEvents(
+        runs
+          .filter(
+            (run) =>
+              run.status === "queued" &&
+              (run.queueHeld !== true || run.queueHoldReason === "usageLimit"),
+          )
+          .map((run) => ({
+            type: "run.updated" as const,
+            threadId,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...run,
+              queueHeld: true,
+              queueHoldReason: "failure" as const,
+              queueHeldAt: run.queueHeldAt ?? now,
+            },
+          })),
+      );
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to hold a queue that could not start", { threadId, cause }),
+        ),
+      ),
+  );
+
   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
     startNextQueuedRunOnce(...args).pipe(
       Effect.flatMap((outcome) =>
@@ -6347,7 +6385,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       const automatic =
         command.type === "provider.switch" ? command.expectedModelSelection : undefined;
-      const left = (automatic ?? effectiveThreadModelSelection(thread)).instanceId;
+      // The thread leaves the selection it runs on; a pending pick is where it goes.
+      const left = (automatic ?? thread.modelSelection).instanceId;
       const { runs } =
         left === command.modelSelection.instanceId
           ? { runs: [] }
@@ -9011,7 +9050,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? []
         : runsFollowingOffLimitedInstance(
             projection,
-            effectiveThreadModelSelection(projection.thread).instanceId,
+            projection.thread.modelSelection.instanceId,
             modelSelection,
             false,
           );
@@ -18537,7 +18576,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.logWarning("Failed to start the queue after a model selection change", {
             threadId: command.threadId,
             cause,
-          }),
+          }).pipe(Effect.andThen(holdQueueAfterFailedStart(command.threadId))),
         ),
       );
     }

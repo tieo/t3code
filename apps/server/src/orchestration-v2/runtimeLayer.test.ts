@@ -13397,11 +13397,13 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
   const switchedSelection = { instanceId: alternateInstanceId, model: "gpt-5.5" };
   /**
    * A run limited on `modelSelection` with one queued message pinned to it, and any `extra`
-   * queued after it, all held by the limit.
+   * queued after it, all held by the limit. `pickWhileRunning` is picked before the limit hits,
+   * so it waits as the thread's pending selection.
    */
   const limitedWithQueue = (
     name: string,
     extra: ReadonlyArray<readonly [string, ModelSelection]> = [],
+    pickWhileRunning?: ModelSelection,
   ) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -13442,6 +13444,18 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
       yield* send("queued", modelSelection, "queue_after_active");
       for (const [message, selection] of extra) {
         yield* send(message, selection, "queue_after_active");
+      }
+      if (pickWhileRunning !== undefined) {
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`${threadId}:pick-while-running`),
+          threadId,
+          modelSelection: pickWhileRunning,
+        });
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.pendingModelSelection,
+          pickWhileRunning,
+        );
       }
       const [limited, queued] = (yield* orchestrator.getThreadProjection(threadId)).runs;
       const now = yield* DateTime.now;
@@ -13496,7 +13510,9 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
         orchestrator
           .getThreadProjection(threadId)
           .pipe(Effect.map((projection) => projection.runs.find((run) => run.id === queued!.id)));
-      assert.equal((yield* queuedRun())?.queueHoldReason, "usageLimit");
+      if (pickWhileRunning === undefined) {
+        assert.equal((yield* queuedRun())?.queueHoldReason, "usageLimit");
+      }
       return { orchestrator, eventSink, threadId, queuedRun, send };
     });
 
@@ -13741,6 +13757,31 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
         assert.equal(started?.status, "starting");
         assert.deepEqual(started?.modelSelection, switchedSelection);
       }),
+  );
+
+  // Review of the second fix: a pick made while the limited run was still running waits as the
+  // pending selection, and applying it later must still take the runs off the seat it leaves.
+  it.effect("a pick made while the run ran takes the runs along once the limit hits", () =>
+    Effect.gen(function* () {
+      const { orchestrator, threadId, queuedRun } = yield* limitedWithQueue(
+        "pending-pick",
+        [],
+        switchedSelection,
+      );
+      // The run end applies the pending pick; Send all applies it too, whichever comes first.
+      yield* orchestrator.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make(`${threadId}:send-all`),
+        threadId,
+      });
+      const started = yield* queuedRun();
+      assert.equal(started?.status, "starting");
+      assert.deepEqual(started?.modelSelection, switchedSelection);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).thread.modelSelection,
+        switchedSelection,
+      );
+    }),
   );
 
   it.effect("a pick of another model on the limited seat keeps the queued pins", () =>
