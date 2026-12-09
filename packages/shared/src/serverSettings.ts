@@ -30,6 +30,7 @@ import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection, readCustomModelEntries } from "./model.ts";
+import { syncModelChain } from "./modelChain.ts";
 import {
   getBackgroundActivityBaseProfile,
   normalizeBackgroundActivitySettings,
@@ -674,7 +675,7 @@ export function applyServerSettingsPatch(
     backgroundActivityProfile: resolvedBackgroundActivity.profile,
   };
   if (!selectionPatch) {
-    return nextWithReplacements;
+    return syncModelChain(current, nextWithReplacements, patch);
   }
 
   const instanceId = selectionPatch.instanceId ?? current.textGenerationModelSelection.instanceId;
@@ -686,10 +687,14 @@ export function applyServerSettingsPatch(
         patch: selectionPatch.options,
       });
 
-  return {
-    ...nextWithReplacements,
-    textGenerationModelSelection: createModelSelection(instanceId, model, options),
-  };
+  return syncModelChain(
+    current,
+    {
+      ...nextWithReplacements,
+      textGenerationModelSelection: createModelSelection(instanceId, model, options),
+    },
+    patch,
+  );
 }
 
 export function resolveModelPreferences(
