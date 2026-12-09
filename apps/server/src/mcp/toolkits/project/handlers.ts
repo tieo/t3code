@@ -463,7 +463,7 @@ const launchesThread = McpToolAccess.startsThreads(
         (projectDefaults
           ? resolveNewThreadModelSelection({
               defaultSelection: projectDefaults.defaultModelSelection,
-              fallbackSelection: projectDefaults.fallbackModelSelection,
+              modelChain: projectDefaults.modelChain,
               providers: yield* ProviderRegistry.ProviderRegistry.pipe(
                 Effect.flatMap((registry) => registry.getProviders),
               ),

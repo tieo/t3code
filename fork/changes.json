@@ -235,7 +235,9 @@
       "terms": [
         "usage limit fallback model",
         "limited thread fallback",
-        "automatic provider switch usage limit"
+        "automatic provider switch usage limit",
+        "modelChain",
+        "ordered fallback models"
       ],
       "upstream": ["https://github.com/pingdotgg/t3code/discussions/48846"]
     },

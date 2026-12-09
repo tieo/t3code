@@ -11,7 +11,6 @@ const SHARED_SERVER_SETTING_KEYS = [
   "autoResumeLimitedThreads",
   "moveLimitedThreads",
   "limitWaitForResetMinutes",
-  "fallbackLimitedThreads",
   "snoozeLimitedThreads",
   "snoozePresets",
   "snoozeWakeOnRequest",

@@ -972,7 +972,7 @@ export default function ChatView(props: ChatViewProps) {
             settings,
             draftThread.projectId,
           ),
-        fallbackSelection: settings.fallbackModelSelection,
+        modelChain: settings.modelChain,
         providers: providersByEnvironment.get(draftThread.environmentId) ?? [],
         settings,
         projectId: draftThread.projectId,
