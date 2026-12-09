@@ -1,6 +1,6 @@
 import { mSource, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import { type MarkedText, markedTextEnglish } from "../errors/translatable.ts";
+import { type MarkedText, markedTextEnglish, thrownErrorMessage } from "../errors/translatable.ts";
 import {
   EnvironmentId,
   type EnvironmentId as EnvironmentIdType,
@@ -289,7 +289,7 @@ function failVcsActionState(
     ...EMPTY_VCS_ACTION_STATE,
     operation,
     actionId,
-    error: error instanceof Error ? error.message : ACTION_FAILED_ERROR,
+    error: thrownErrorMessage(error) ?? ACTION_FAILED_ERROR,
   };
 }
 
