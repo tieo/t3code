@@ -547,7 +547,9 @@ it.effect("show reads the end of a long thread, not its whole history", () =>
 
 /** Serves newest-first activity pages the way the server does, one item a minute. */
 const activityTools = (types: ReadonlyArray<{ readonly runId: RunId; readonly type: string }>) => {
-  const at = (position: number) => new Date(Date.UTC(2026, 0, 1) + position * 60_000).toISOString();
+  // 2026-01-01T00:00:00Z
+  const start = DateTime.makeUnsafe(1_767_225_600_000);
+  const at = (position: number) => DateTime.formatIso(DateTime.add(start, { minutes: position }));
   const items = types.map((item, position) => ({
     ...item,
     position,

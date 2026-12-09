@@ -9,7 +9,6 @@ import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
 
 import * as ServerConfig from "../config.ts";
-import { exportTurns } from "../export/TurnExport.ts";
 import { authLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
 const toJsonLine = (line: unknown): string => JSON.stringify(line);
@@ -49,6 +48,8 @@ const exportTurnsCommand = Command.make("turns", {
           const { dbPath } = yield* ServerConfig.ServerConfig;
           const fs = yield* FileSystem.FileSystem;
           if (!(yield* fs.exists(dbPath))) return [{ kind: "cursor", next: flags.since }];
+          // The export reads through the orchestrator's projections, the CLI's largest module graph.
+          const { exportTurns } = yield* Effect.promise(() => import("../export/TurnExport.ts"));
           return yield* exportTurns({
             since: flags.since,
             until: Option.getOrUndefined(flags.until),
