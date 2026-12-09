@@ -6,7 +6,12 @@ import type {
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { keepSeenResults, stabilizeOverview } from "./zenOverview.logic";
+import {
+  keepSeenResults,
+  stabilizeOverview,
+  zenOverviewCloseTarget,
+  zenOverviewSearchFromUrl,
+} from "./zenOverview.logic";
 
 const result = (seenAt: string | undefined): ZenRowItem => ({
   key: "info:e:r",
@@ -81,5 +86,30 @@ describe("stabilizeOverview", () => {
       overview(row("run", [{ ...status, eta: "2026-12-09T16:00:00.000Z" }])),
     );
     expect(moved.sections[3]!.rows[0]!.top?.eta).toBe("2026-12-09T16:00:00.000Z");
+  });
+});
+
+describe("zenOverviewCloseTarget", () => {
+  it.each([
+    ["opened outside Zen", {}, ["a", "b"], { to: "app" }],
+    [
+      "opened from a Zen card still waiting",
+      { from: "zen", card: "b" },
+      ["a", "b"],
+      { to: "zen", card: "b" },
+    ],
+    [
+      "opened from a Zen card done since",
+      { from: "zen", card: "c" },
+      ["a", "b"],
+      { to: "zen", card: null },
+    ],
+    ["opened from Zen with no card", { from: "zen" }, ["a"], { to: "zen", card: null }],
+  ] as const)("%s", (_, raw, keys, expected) => {
+    expect(zenOverviewCloseTarget(zenOverviewSearchFromUrl(raw), keys)).toEqual(expected);
+  });
+
+  it("ignores a search it does not know", () => {
+    expect(zenOverviewSearchFromUrl({ from: "elsewhere", card: 3 })).toEqual({});
   });
 });

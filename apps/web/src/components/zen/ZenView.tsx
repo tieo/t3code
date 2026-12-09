@@ -235,7 +235,12 @@ export function ZenView() {
         onPrevious={() => step(-1)}
         onNext={() => step(1)}
         sessionCount={sessionCount}
-        onOpenOverview={() => void navigate({ to: "/zen/overview" })}
+        onOpenOverview={() =>
+          void navigate({
+            to: "/zen/overview",
+            search: current ? { from: "zen", card: current.key } : { from: "zen" },
+          })
+        }
         onOpenConnections={() => void navigate({ to: "/settings/connections" })}
         onLeave={leave}
         hostScope={queue.hostScope}
