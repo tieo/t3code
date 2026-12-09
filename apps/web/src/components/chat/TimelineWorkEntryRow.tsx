@@ -776,6 +776,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             ) : null}
             {mcpSignIn}
           </p>
+          {item?.type === "system_notice" &&
+          workEntry.detail &&
+          workEntry.detail !== previewText ? (
+            <p className="min-w-0 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+              {workEntry.detail}
+            </p>
+          ) : null}
         </div>
       }
       trailing={

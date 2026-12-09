@@ -23063,5 +23063,6 @@
   "afeb5b2ccdb36f24": "Decision not counted",
   "3b79e1d7cbbf94c4": "Could not stop retrying",
   "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
-  "6805c87ace4898db": "Stop retrying"
+  "6805c87ace4898db": "Stop retrying",
+  "44a9964ceb0148c6": "Stop retrying"
 }
