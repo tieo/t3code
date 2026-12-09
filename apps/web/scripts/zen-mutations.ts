@@ -923,6 +923,12 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
       ],
     ],
   },
+  {
+    name: "R88 a closing page hands on a copy it replaced after taking it back from another page",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [["        for (const ended of op.ends ?? []) endedHere.add(ended);\n", ""]],
+  },
 ];
 
 const web = NodePath.join(import.meta.dirname, "..");

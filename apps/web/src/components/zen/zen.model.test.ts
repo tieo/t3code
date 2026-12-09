@@ -3084,7 +3084,14 @@ function check(world: World) {
               entry.kind === "answer" && entry.requestId === id && entry.settled === undefined,
           ) ||
             win.machine.outbox.writes.some((write) =>
-              write.ops.some((op) => op.op === "take-back" && op.id === zenOutboxAnswerId(ENV, id)),
+              write.ops.some(
+                (op) =>
+                  (op.op === "take-back" && op.id === zenOutboxAnswerId(ENV, id)) ||
+                  // A queueing whose commit is unknown may have reached the store and gone out.
+                  (op.op === "queue" &&
+                    op.entry.id === zenOutboxAnswerId(ENV, id) &&
+                    (!write.failed || write.hadUncertain === true)),
+              ),
             ))
         )
           continue;
@@ -7185,6 +7192,54 @@ const REGRESSIONS: ReadonlyArray<{
       "w0 picks A in r1#4381",
       "w0 approves r2#11942",
       "server accepts c3, the request stays#14054",
+      "w0 hears t1",
+    ],
+  },
+  {
+    name: "R11: a pick replaced and taken back in another window while this one's queueing is uncertain",
+    rule: "elsewhere",
+    threads: 1,
+    script: [
+      "new request#1366",
+      "w0's store falls behind#8810",
+      "w0 hears t1#43798",
+      "w0 hears detail t1#22435",
+      "offline#84176",
+      "w1 hears t1#93382",
+      "w1 hears detail t1#67283",
+      "w0 picks B in r1#4148",
+      "w1 picks A in r1#18408",
+      "w0's store commits a change after its bound#11674",
+      "w1 picks A in r1#13719",
+      "r1 answered elsewhere#3053",
+      "w0 goes back and forward#1396",
+      "w0 hears detail t1#30018",
+    ],
+  },
+  {
+    name: "R11: a pick handed back after this page replaced it, then a reload",
+    rule: "once",
+    threads: 3,
+    script: [
+      "new request",
+      "new request",
+      "new request#67810",
+      "offline#3578",
+      "store open fails#10634",
+      "w0 hears t2#46168",
+      "w0 hears detail t2#24236",
+      "w0 picks B in r3#68",
+      "w0 goes back and forward#2473",
+      "new request",
+      "new request#22713",
+      "new request",
+      "new request",
+      "w0 hears t1",
+      "w0 picks A in r3#27354",
+      "w0 hears t3",
+      "w1 goes back and forward#22823",
+      "w0 number key#42410",
+      "w0 reloads#7141",
       "w0 hears t1",
     ],
   },
