@@ -1,0 +1,406 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  type ZenLimitPill,
+  type ZenOverview,
+  type ZenOverviewRow,
+  type ZenRowItem,
+  type ZenSectionId,
+} from "@t3tools/client-runtime/state/zen-overview";
+import { msg } from "gt-i18n";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Platform } from "nitro-ui-core";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import {
+  createListDataSource,
+  List,
+  type ListRenderers,
+  Text,
+  View,
+  type ViewRef,
+} from "nitro-ui-renderer";
+
+import { useLocale, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { useSecondClock } from "../../lib/useSecondClock.ts";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
+import type { DetailRoutes } from "../../routes.ts";
+import { readPreferences, savePreferences } from "../../state/preferences.ts";
+import { ListMessage } from "../forge/ForgeUI.tsx";
+import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
+import { useTheme } from "../../ui/theme.ts";
+import { SeenTracker, SeenTrackerContext } from "./seenTracker.ts";
+import {
+  formatAt,
+  isUnreadResult,
+  rowVersion,
+  SECTION_ICON,
+  sectionTitle,
+} from "./zenPresentation.ts";
+import { ZenRow, type ZenRowActions, ZenRowActionsContext } from "./ZenOverviewRow.tsx";
+import {
+  hostFilterAtom,
+  machineLabelsAtom,
+  unknownHostsAtom,
+  zenOverviewAtom,
+} from "./zenState.ts";
+
+type Rows = {
+  limit: { readonly limit: ZenLimitPill };
+  host: { readonly label: string };
+  notice: { readonly text: string };
+  section: { readonly section: ZenSectionId; readonly count: number };
+  row: { readonly row: ZenOverviewRow; readonly version: string };
+  empty: Record<string, never>;
+};
+
+const NONE = {} as Record<string, never>;
+const subscribeAppState = (onChange: () => void) => onAppStateChange(onChange);
+const appActive = () => currentAppState() === "active";
+
+/**
+ * Results seen while the overview is open stay under New results until it closes, so a row
+ * never jumps away under the reader; `kept` names the rows this screen marked seen.
+ */
+function withKeptResults(
+  sections: ZenOverview["sections"],
+  kept: ReadonlySet<string>,
+): ZenOverview["sections"] {
+  if (kept.size === 0) return sections;
+  const moved: ZenOverviewRow[] = [];
+  const rest = sections.map((section) => {
+    if (section.id === "need" || section.id === "res") return section;
+    const rows = section.rows.filter((row) => {
+      const result = row.items.find((item) => item.type === "result" || item.type === "failure");
+      if (!kept.has(row.key) || result === undefined) return true;
+      moved.push({ ...row, section: "res", top: result });
+      return false;
+    });
+    return { ...section, rows };
+  });
+  if (moved.length === 0) return sections;
+  return rest.map((section) =>
+    section.id === "res"
+      ? {
+          ...section,
+          rows: [...section.rows, ...moved].sort((left, right) =>
+            (right.top?.at ?? "").localeCompare(left.top?.at ?? ""),
+          ),
+        }
+      : section,
+  );
+}
+
+function LimitRow(props: { readonly limit: ZenLimitPill }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const locale = useLocale();
+  const now = useSecondClock(true, (ms) => Math.floor(ms / 60_000) * 60_000);
+  const { limit } = props;
+  return (
+    <Pressable
+      onPress={() => openAppLink({ kind: "usage" })}
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        minHeight: 30,
+        marginLeft: 12,
+        marginRight: 12,
+        marginTop: 4,
+        paddingLeft: 10,
+        paddingRight: 10,
+      }}
+      style={{ background: theme.warningBackground, cornerRadius: 8 }}
+    >
+      <Icon name="gauge.with.needle" size={13} color={theme.warningForeground} />
+      <Text fontSize={12} fontWeight="medium" color={theme.warningForeground} numberOfLines={1}>
+        {limit.provider}
+      </Text>
+      <View layout={{ flex: 1 }} />
+      <Text fontSize={12} color={theme.warningForeground} numberOfLines={1}>
+        {limit.eta === undefined
+          ? m(msg({ context: "Zen overview: a provider's usage limit is reached" })`Limited`)
+          : m(
+              msg({
+                context: "Zen overview: a provider's usage limit is reached until a time",
+              })`Limited · resets ${{ at: formatAt(limit.eta, now, locale) }}`,
+            )}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** The thread list's host filter, which the overview shares; the x shows every host again. */
+function HostRow(props: { readonly label: string }) {
+  const theme = useTheme();
+  const m = useMessages();
+  return (
+    <View layout={{ flexDirection: "row", paddingLeft: 12, paddingTop: 6 }}>
+      <Pressable
+        onPress={() =>
+          void savePreferences({
+            threadListFilters: { ...readPreferences().threadListFilters, environmentId: null },
+          })
+        }
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6,
+          height: 28,
+          paddingLeft: 10,
+          paddingRight: 8,
+        }}
+        style={{ background: theme.subtle, cornerRadius: 14 }}
+      >
+        <Icon name="server.rack" size={12} color={theme.icon} />
+        <Text fontSize={12} color={theme.foreground} numberOfLines={1}>
+          {m(
+            msg({ context: "Zen overview: the host the sessions are filtered to" })`Host: ${{
+              host: props.label,
+            }}`,
+          )}
+        </Text>
+        <Icon name="xmark" size={11} color={theme.iconMuted} />
+      </Pressable>
+    </View>
+  );
+}
+
+function NoticeRow(props: { readonly text: string }) {
+  const theme = useTheme();
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 8,
+        paddingLeft: 20,
+        paddingRight: 20,
+        paddingTop: 6,
+      }}
+    >
+      <Icon name="wifi.slash" size={13} color={theme.iconMuted} />
+      <Text fontSize={13} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
+        {props.text}
+      </Text>
+    </View>
+  );
+}
+
+function SectionRow(props: { readonly section: ZenSectionId; readonly count: number }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const color =
+    props.section === "need"
+      ? theme.warningForeground
+      : props.section === "res"
+        ? theme.done
+        : theme.muted;
+  return (
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 7,
+        paddingLeft: 20,
+        paddingRight: 20,
+        paddingTop: 14,
+        paddingBottom: 4,
+      }}
+    >
+      <Icon name={SECTION_ICON[props.section]} size={14} color={color} />
+      <Text fontSize={13} fontWeight="medium" color={color}>
+        {sectionTitle(props.section, m)}
+      </Text>
+      <Text fontSize={13} color={theme.secondary}>
+        {String(props.count)}
+      </Text>
+    </View>
+  );
+}
+
+function EmptyRow() {
+  const m = useMessages();
+  return (
+    <ListMessage
+      icon="square.grid.2x2"
+      title={m(msg({ context: "Zen overview: no sessions on the shown hosts" })`No sessions`)}
+    />
+  );
+}
+
+const renderers: ListRenderers<Rows> = {
+  limit: ({ item }) => <LimitRow limit={item.data.limit} />,
+  host: ({ item }) => <HostRow label={item.data.label} />,
+  notice: ({ item }) => <NoticeRow text={item.data.text} />,
+  section: ({ item }) => <SectionRow section={item.data.section} count={item.data.count} />,
+  row: ({ item }) => <ZenRow row={item.data.row} />,
+  empty: () => <EmptyRow />,
+};
+
+/**
+ * Z1-Z10: every session once, in the section its strongest item puts it in, with what needs
+ * the user answerable in place. Nitro has no Zen card: a row opens its session's thread, where
+ * the pending item waits, and Start opens the first session that needs the user or has news.
+ */
+export function ZenOverviewScreen() {
+  const theme = useTheme();
+  const m = useMessages();
+  const insets = useSafeArea("left", "right", "bottom");
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const role = useSplitRole();
+  const overview = useAtomValue(zenOverviewAtom);
+  const unknown = useAtomValue(unknownHostsAtom);
+  const labels = useAtomValue(machineLabelsAtom);
+  const hostFilter = useAtomValue(hostFilterAtom);
+  const focused = useIsFocused();
+  const active = useSyncExternalStore(subscribeAppState, appActive);
+  const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
+
+  const sections = withKeptResults(overview.sections, kept);
+  const startRows = sections
+    .filter((section) => section.id === "need" || section.id === "res")
+    .flatMap((section) => section.rows)
+    .filter((row) => row.section === "need" || (row.top !== null && isUnreadResult(row.top)));
+  const startCount = startRows.length;
+
+  const openThread = (row: ZenOverviewRow) =>
+    selectSplitDetail<DetailRoutes, "Thread">(navigation, role, "Thread", {
+      environmentId: row.thread.environmentId,
+      threadId: row.thread.threadId,
+      title: row.title || m(msg("Untitled thread")),
+      subtitle: "",
+    });
+  const latest = useRef({ openThread, navigation, setKept });
+  useLayoutEffect(() => {
+    latest.current = { openThread, navigation, setKept };
+  });
+  // One object for the screen's life, so a new overview never redraws every row through it.
+  const [actions] = useState<ZenRowActions>(() => ({
+    openThread: (row) => latest.current.openThread(row),
+    openEtaHistory: (row: ZenOverviewRow, item: ZenRowItem) =>
+      latest.current.navigation.push("ZenEtaHistory", {
+        environmentId: row.thread.environmentId,
+        threadId: row.thread.threadId,
+        itemKey: item.key,
+      }),
+    keepSeen: (rowKey: string) =>
+      latest.current.setKept((current) =>
+        current.has(rowKey) ? current : new Set([...current, rowKey]),
+      ),
+  }));
+
+  const [tracker] = useState(() => new SeenTracker());
+  const viewportRef = useRef<ViewRef | null>(null);
+  // The tracker polls native frames, outside React.
+  useEffect(() => tracker.setReadable(focused && active), [tracker, focused, active]);
+  useEffect(() => {
+    tracker.measureAgainst(() => viewportRef.current);
+    return () => tracker.dispose();
+  }, [tracker]);
+
+  const [rows] = useState(() =>
+    createListDataSource<Rows>({
+      isContentEqualByType: {
+        limit: (left, right) =>
+          left.data.limit.provider === right.data.limit.provider &&
+          left.data.limit.eta === right.data.limit.eta,
+        host: (left, right) => left.data.label === right.data.label,
+        notice: (left, right) => left.data.text === right.data.text,
+        section: (left, right) =>
+          left.data.section === right.data.section && left.data.count === right.data.count,
+        row: (left, right) => left.data.version === right.data.version,
+        empty: () => true,
+      },
+    }),
+  );
+  const unknownText =
+    unknown.length === 0
+      ? null
+      : m(
+          msg({
+            context: "Zen overview: hosts whose sessions are not known yet",
+          })`Not known yet: ${{ machines: unknown.map((id) => labels.get(id) ?? id).join(", ") }}`,
+        );
+  const shown = sections.filter((section) => section.rows.length > 0);
+  // The native List owns its rows outside React.
+  useEffect(() => {
+    rows.replaceData([
+      ...overview.limits.map((limit) => ({
+        type: "limit" as const,
+        key: `limit:${limit.environmentId}:${limit.key}`,
+        data: { limit },
+      })),
+      ...(hostFilter === null
+        ? []
+        : [{ type: "host" as const, key: "host", data: { label: hostFilter.label } }]),
+      ...(unknownText === null
+        ? []
+        : [{ type: "notice" as const, key: "unknown", data: { text: unknownText } }]),
+      ...shown.flatMap((section) => [
+        {
+          type: "section" as const,
+          key: `section:${section.id}`,
+          data: { section: section.id, count: section.rows.length },
+        },
+        ...section.rows.map((row) => ({
+          type: "row" as const,
+          key: row.key,
+          data: { row, version: rowVersion(row, kept.has(row.key)) },
+        })),
+      ]),
+      ...(shown.length === 0 && unknown.length === 0
+        ? [{ type: "empty" as const, key: "empty", data: NONE }]
+        : []),
+    ]);
+  });
+
+  return (
+    <ZenRowActionsContext.Provider value={actions}>
+      <SeenTrackerContext.Provider value={tracker}>
+        <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+          <NavigationBar
+            title={{ text: m(msg({ context: "screen title, the Zen overview" })`Zen`) }}
+            actions={{
+              items: [
+                {
+                  id: "zen-start",
+                  title: m(
+                    msg({
+                      context: "button, opens the first session that needs the user",
+                    })`Start Zen`,
+                  ),
+                  systemImage: "play.fill",
+                  ...(startCount === 0 ? {} : { badge: String(startCount) }),
+                },
+              ],
+              onSelect: (id) => {
+                const first = startRows[0];
+                if (id === "zen-start" && first !== undefined) openThread(first);
+              },
+            }}
+          />
+          <View ref={viewportRef} layout={{ flex: 1 }}>
+            <List
+              dataSource={rows}
+              renderers={renderers}
+              estimatedItemSize={72}
+              contentPadding={{
+                left: insets.left,
+                right: insets.right,
+                top: 4,
+                bottom: Platform.OS === "android" ? insets.bottom + 88 : 24,
+              }}
+              layout={{ flex: 1 }}
+            />
+          </View>
+        </View>
+      </SeenTrackerContext.Provider>
+    </ZenRowActionsContext.Provider>
+  );
+}

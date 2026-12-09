@@ -22,6 +22,8 @@ export interface NavigationAction {
   readonly id: string;
   readonly title: string;
   readonly systemImage: string;
+  /** A count drawn on the button's corner, such as sessions waiting on the user. */
+  readonly badge?: string;
 }
 
 /** A row in the bar's "more" menu, reported by id through `setOnActionSelected`. */

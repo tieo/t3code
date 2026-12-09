@@ -12,7 +12,6 @@ import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts"
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { HomeScreen } from "../home/HomeScreen.tsx";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
-import { RequestsScreen } from "../requests/RequestsScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
 import { UsageAccountScreen } from "../usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "../usage/UsageScreen.tsx";
@@ -312,14 +311,6 @@ export function SettingsTab() {
         component={UsageScreen}
         getId={() => "OverflowUsage"}
         options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
-      />
-      <SettingsStack.Screen
-        name="OverflowRequests"
-        component={RequestsScreen}
-        getId={() => "OverflowRequests"}
-        options={{
-          title: m(msg({ context: "screen title, the user's requests" })`Requests`),
-        }}
       />
       <SettingsStack.Screen
         name="UsageAccount"
