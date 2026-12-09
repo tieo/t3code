@@ -781,7 +781,12 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     name: "R70 a page back from the back-forward cache finishes what another page took from it",
     rule: "delivered once",
     file: "zenMachine.ts",
-    edits: [['    case "handed-off":\n      handedOff(ctx);\n      return;', '    case "handed-off":\n      return;']],
+    edits: [
+      [
+        '    case "handed-off":\n      handedOff(ctx);\n      return;',
+        '    case "handed-off":\n      return;',
+      ],
+    ],
   },
   {
     name: "R72 a page back from the back-forward cache retries the failed changes it handed on",
@@ -820,7 +825,12 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     name: "R75 a page back from the back-forward cache forgets what another page took from it",
     rule: "delivered once",
     file: "zenMachine.ts",
-    edits: [["    ...outbox.handedOn,\n    ...outbox.writes.flatMap", "    ...outbox.handedOn.filter(() => false),\n    ...[].flatMap"]],
+    edits: [
+      [
+        "    ...outbox.handedOn,\n    ...outbox.writes.flatMap",
+        "    ...outbox.handedOn.filter(() => false),\n    ...[].flatMap",
+      ],
+    ],
   },
   {
     name: "R76 a closing page does not hand on dropping a stored refusal",
@@ -873,7 +883,9 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     name: "R83 the store expires an entry another window started",
     rule: "Zen Round 11 invariants",
     file: "zenOutbox.ts",
-    edits: [["          (op.expired === true && !canTakeBackZenOutbox(current))", "          false"]],
+    edits: [
+      ["          (op.expired === true && !canTakeBackZenOutbox(current))", "          false"],
+    ],
   },
   {
     name: "R84 a handed on take-back forgets what it removed",
@@ -885,19 +897,31 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     name: "R85 a queueing the store turned down reads as maybe landed",
     rule: "answered elsewhere",
     file: "zenOutbox.ts",
-    edits: [["            gone[`refused:${op.entry.commandId}`] = iso(now);\n", "            void 0;\n"]],
+    edits: [
+      ["            gone[`refused:${op.entry.commandId}`] = iso(now);\n", "            void 0;\n"],
+    ],
   },
   {
     name: "R86 a handed on end of an entry the store never held does nothing",
     rule: "delivered once",
     file: "zenOutbox.ts",
-    edits: [["        if (current === undefined && op.entry !== undefined && gone[op.commandId] === undefined) {", "        if (false) {"]],
+    edits: [
+      [
+        "        if (current === undefined && op.entry !== undefined && gone[op.commandId] === undefined) {",
+        "        if (false) {",
+      ],
+    ],
   },
   {
     name: "R87 any queueing the store turned down reads as not counted",
     rule: "answered elsewhere",
     file: "zenOutbox.ts",
-    edits: [["          if (op.claimReceipts !== undefined && op.entry.attemptedAt === undefined)\n", "          if (true)\n"]],
+    edits: [
+      [
+        "          if (op.claimReceipts !== undefined && op.entry.attemptedAt === undefined)\n",
+        "          if (true)\n",
+      ],
+    ],
   },
 ];
 
@@ -941,10 +965,7 @@ function check(mutation: Mutation, index: number): Promise<Result> {
     `src/components/zen-mutant-${index}/zen.model.test.ts`,
   ];
   if (mutation.rule !== "")
-    args.push(
-      "-t",
-      `${mutation.rule}|Zen model regressions|Zen Round \\d+ invariants`,
-    );
+    args.push("-t", `${mutation.rule}|Zen model regressions|Zen Round \\d+ invariants`);
   return new Promise((resolve) => {
     NodeChildProcess.execFile(
       NodePath.join(web, "../../node_modules/.bin/vp"),
