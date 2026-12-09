@@ -1,4 +1,5 @@
 import {
+  AuthMcpClientSubject,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -39,6 +40,7 @@ import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
+import { CLI_SESSION_TTL, reuseCliSession } from "./cliSession.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
 /**
@@ -273,8 +275,8 @@ const environmentFlag = Flag.String("environment").pipe(
 );
 
 /**
- * Signs in as a short-lived MCP client of the running server, the same way an
- * outside agent does, and revokes that session when the command ends.
+ * Signs in as an MCP client of the running server, the same way an outside
+ * agent does, with the session the CLI keeps for this label.
  */
 export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function* <A, E, R>(
   flags: {
@@ -295,21 +297,27 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     }
     const origin = runtimeState.value.origin;
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const issued = yield* Effect.acquireRelease(
-      environmentAuth.issueMcpClientSession({
-        label: flags.clientLabel ?? "t3 thread cli",
+    const label = flags.clientLabel ?? "t3 thread cli";
+    const token = yield* reuseCliSession({
+      key: `mcp:full-access:${label}`,
+      fits: (session) =>
+        session.subject === AuthMcpClientSubject &&
+        session.agentAccess === "full-access" &&
+        session.peerLink !== true &&
+        session.client.label === label,
+      issue: environmentAuth.issueMcpClientSession({
+        label,
         // The CLI runs as the machine's owner. New threads still start at
         // the project's default mode, never at this ceiling by default.
         access: "full-access",
         peerLink: false,
         client: { deviceType: "bot" },
+        ttl: CLI_SESSION_TTL,
       }),
-      (session) =>
-        environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
-    );
+    });
     const session = yield* mcpToolSession({
       endpoint: new URL("/mcp", origin).href,
-      authorization: `Bearer ${issued.token}`,
+      authorization: `Bearer ${token}`,
       clientName: "t3-thread-cli",
     }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
     const tools = makeThreadTools(session, origin);
