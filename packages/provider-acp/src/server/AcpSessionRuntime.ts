@@ -1400,6 +1400,14 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     if (!firstTermination) {
       return yield* Deferred.await(terminationRecorded);
     }
+    if (enriched._tag === "AcpProcessExitedError") {
+      yield* Effect.logWarning("acp-runtime.process-exited", {
+        pid: enriched.pid,
+        code: enriched.code,
+        signal: enriched.signal,
+        stderr: enriched.stderr ?? "",
+      });
+    }
     yield* Effect.gen(function* () {
       yield* closeActiveAssistantSegment({ queue: eventQueue, assistantSegmentRef });
       yield* Queue.offer(eventQueue, { _tag: "ConnectionTerminated", error: enriched });
@@ -1419,6 +1427,21 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
       Effect.andThen(runLoggedRequest(method, payload, effect)),
     );
 
+  // The agent's stderr is the only account of a start it never finished.
+  const startupTimedOut = Effect.fn("AcpSessionRuntime.startupTimedOut")(function* (
+    method: string,
+  ) {
+    const stderr = sanitizeAcpStderrExcerpt(yield* Ref.get(stderrTailRef), homeDirectory);
+    yield* Effect.logWarning("acp-runtime.startup-request-timed-out", { method, stderr });
+    return yield* new EffectAcpErrors.AcpTransportError({
+      operation: "call-rpc",
+      method,
+      detail: `${method} timed out waiting for RPC response`,
+      ...(stderr.length === 0 ? {} : { stderr }),
+      cause: undefined,
+    });
+  });
+
   const withStartupTimeout = <A>(
     method: string,
     effect: Effect.Effect<A, EffectAcpErrors.AcpError>,
@@ -1426,15 +1449,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     effect.pipe(
       Effect.timeoutOrElse({
         duration: startupRequestTimeout,
-        orElse: () =>
-          Effect.fail(
-            new EffectAcpErrors.AcpTransportError({
-              operation: "call-rpc",
-              method,
-              detail: `${method} timed out waiting for RPC response`,
-              cause: undefined,
-            }),
-          ),
+        orElse: () => startupTimedOut(method),
       }),
     );
 
