@@ -47,7 +47,11 @@ describe("tellUserRefusal", () => {
       { kind: "act", text: "Sign in." },
       "act needs url: the page where the user does it.",
     ],
-    ["a relative url", { kind: "act", text: "Sign in.", url: "/login" }, "url is not an absolute URL."],
+    [
+      "a relative url",
+      { kind: "act", text: "Sign in.", url: "/login" },
+      "url is not an absolute URL.",
+    ],
     [
       "an over-long result",
       { kind: "result", text: "x".repeat(501) },
