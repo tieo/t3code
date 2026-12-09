@@ -308,8 +308,8 @@ const withAnswerWithin = (
     : invocation;
 };
 
-/** Same bound as a client name at registration (`McpOAuth`). */
-const LINK_LABEL_MAX_LENGTH = 100;
+// Control and bidirectional formatting characters, which could make a shown name read otherwise.
+const HIDDEN_CHARACTERS = /[\p{Cc}\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
 
 /**
  * Names a linked environment as it is called now, or a local client's request as it asks; a
@@ -329,7 +329,9 @@ const withLinkLabel = (
   if (header === undefined) return invocation;
   let label: string;
   try {
-    label = Array.from(decodeURIComponent(header).trim()).slice(0, LINK_LABEL_MAX_LENGTH).join("");
+    label = Array.from(decodeURIComponent(header).replace(HIDDEN_CHARACTERS, "").trim())
+      .slice(0, McpInvocationContext.LABEL_HEADER_MAX_LENGTH)
+      .join("");
   } catch {
     return invocation;
   }

@@ -81,11 +81,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("reuseCliSession"
           assert.notEqual(nearExpiry, afterRevoke);
           assert.equal(issued, 3);
           assert.equal(yield* signIn, nearExpiry);
-          // The session it replaced is gone from Sharing & access, not left to expire.
-          assert.equal(
-            (yield* Effect.flip(sessions.verify(afterRevoke)))._tag,
-            "SessionTokenRevokedError",
-          );
+          // A command still running on the replaced session (a watch, a wait) keeps working.
+          assert.equal((yield* sessions.verify(afterRevoke)).token, afterRevoke);
         }).pipe(Effect.provide(layer));
       }),
   );
@@ -113,6 +110,34 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("reuseCliSession"
         assert.equal(a, b);
         // Nothing else signs in to this database.
         assert.equal((yield* sessions.listActive()).length, 1);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("commands replacing a stale session at once each get a token that still works", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-session-" });
+      const { layer } = yield* makeLayer(baseDir);
+      yield* Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const signIn = reuseCliSession({
+          key: "bearer:replace-race",
+          fits: (session) => session.subject === "cli",
+          issue: sessions.issue({
+            subject: "cli",
+            method: "bearer-access-token",
+            ttl: CLI_SESSION_TTL,
+          }),
+          revoke: sessions.revoke,
+        });
+        const stale = yield* signIn;
+        yield* TestClock.adjust(Duration.hours(13));
+        const tokens = yield* Effect.all([signIn, signIn, signIn], { concurrency: 3 });
+        for (const token of [stale, ...tokens]) {
+          assert.equal((yield* sessions.verify(token)).token, token);
+        }
+        assert.include(tokens, yield* signIn);
       }).pipe(Effect.provide(layer));
     }),
   );
