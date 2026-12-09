@@ -26,6 +26,7 @@ import { useAssistantMessageText, useThreadVisibleTurnItems } from "~/state/enti
 import { environmentThreadDetails } from "~/state/threads";
 import { requestCustomSnooze } from "../CustomSnoozeDialog";
 import { resolveSnoozePresets } from "../Sidebar.snooze";
+import { ZenRequestInfo } from "../infoItems/ZenRequestInfo";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { ZenApproval } from "./ZenApproval";
@@ -185,6 +186,7 @@ export function ZenItem(props: ZenItemProps) {
             {openItem.waitUntil !== null || openItem.waitingFor !== null ? (
               <ZenWaiting until={openItem.waitUntil} waitingFor={openItem.waitingFor} />
             ) : null}
+            <ZenRequestInfo openItem={openItem} />
           </div>
         ) : section !== null ? (
           <section
