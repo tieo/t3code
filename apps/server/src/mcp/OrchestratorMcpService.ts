@@ -4096,9 +4096,13 @@ const make = Effect.gen(function* () {
       const view = input.view ?? "messages";
       const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
-      const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
+      const newestFirst =
+        input.runId !== undefined ||
+        input.beforePosition !== undefined ||
+        input.afterPosition === undefined;
       const timeline = yield* threadManagement
         .getTimelinePage(shell.id, {
+          ...(input.runId === undefined ? {} : { runId: input.runId }),
           ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
           ...(newestFirst
             ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
@@ -4128,6 +4132,7 @@ const make = Effect.gen(function* () {
       const firstPage =
         input.afterPosition === undefined &&
         input.itemId === undefined &&
+        input.runId === undefined &&
         (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
       const nowMs = yield* Clock.currentTimeMillis;
       // A task delegated from another environment reports what it and its children ask, which
