@@ -1493,6 +1493,7 @@ type ShellHeldQueueRow = {
   readonly thread_id: string;
   readonly queue_hold_reason: string | null;
   readonly queue_held_at: string | null;
+  readonly queue_retry_at: string | null;
   readonly requested_at: string;
   readonly preview_text: string | null;
 };
@@ -1500,6 +1501,7 @@ type ShellHeldQueueRow = {
 type ShellHeldQueueEntry = {
   readonly queueHoldReason: OrchestrationV2QueueHoldReason | null;
   readonly queueHeldAt: DateTime.Utc | null;
+  readonly queueRetryAt: DateTime.Utc | null;
   readonly requestedAt: DateTime.Utc;
   readonly previewText: string | null;
 };
@@ -1528,7 +1530,9 @@ function buildHeldQueueSummary(
   let earliestMs = Number.POSITIVE_INFINITY;
   let reason: OrchestrationV2QueueHoldReason | null = null;
   let firstPreview: string | null = null;
+  let retryAt: DateTime.Utc | null = null;
   for (const entry of entries) {
+    if (retryAt === null && entry.queueRetryAt !== null) retryAt = entry.queueRetryAt;
     const heldAt = entry.queueHeldAt ?? entry.requestedAt;
     const ms = DateTime.toEpochMillis(heldAt);
     if (ms < earliestMs) {
@@ -1548,6 +1552,7 @@ function buildHeldQueueSummary(
     reason,
     firstPreview,
     usageLimitResetAt: reason === "usageLimit" ? usageLimitResetAt : null,
+    retryAt: reason === "failure" ? retryAt : null,
   };
 }
 
@@ -1561,6 +1566,7 @@ function heldQueueEntriesByThreadId(
     list.push({
       queueHoldReason: isQueueHoldReason(row.queue_hold_reason) ? row.queue_hold_reason : null,
       queueHeldAt: row.queue_held_at === null ? null : DateTime.makeUnsafe(row.queue_held_at),
+      queueRetryAt: row.queue_retry_at === null ? null : DateTime.makeUnsafe(row.queue_retry_at),
       requestedAt: DateTime.makeUnsafe(row.requested_at),
       previewText: row.preview_text,
     });
@@ -2380,6 +2386,7 @@ export function threadShellFromProjection(
       return {
         queueHoldReason: run.queueHoldReason ?? null,
         queueHeldAt: run.queueHeldAt ?? null,
+        queueRetryAt: run.queueRetryAt ?? null,
         requestedAt: run.requestedAt,
         previewText: message?.context?.guest?.text ?? message?.text ?? null,
       };
