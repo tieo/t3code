@@ -3,7 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId } from "@t3tools/contracts";
+import { AuthSessionId, EnvironmentId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -57,6 +57,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("reuseCliSession"
             issue: sessions
               .issue({ subject: "cli", method: "bearer-access-token", ttl: CLI_SESSION_TTL })
               .pipe(Effect.tap(() => Effect.sync(() => issued++))),
+            revoke: sessions.revoke,
           });
 
           const first = yield* signIn;
@@ -80,7 +81,73 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("reuseCliSession"
           assert.notEqual(nearExpiry, afterRevoke);
           assert.equal(issued, 3);
           assert.equal(yield* signIn, nearExpiry);
+          // The session it replaced is gone from Sharing & access, not left to expire.
+          assert.equal(
+            (yield* Effect.flip(sessions.verify(afterRevoke)))._tag,
+            "SessionTokenRevokedError",
+          );
         }).pipe(Effect.provide(layer));
       }),
+  );
+});
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("reuseCliSession", (it) => {
+  it.effect("two commands signing in at once keep one session and revoke the other", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-session-" });
+      const { layer } = yield* makeLayer(baseDir);
+      yield* Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        const signIn = reuseCliSession({
+          key: "bearer:race",
+          fits: (session) => session.subject === "cli",
+          issue: sessions.issue({
+            subject: "cli",
+            method: "bearer-access-token",
+            ttl: CLI_SESSION_TTL,
+          }),
+          revoke: sessions.revoke,
+        });
+        const [a, b] = yield* Effect.all([signIn, signIn], { concurrency: 2 });
+        assert.equal(a, b);
+        // Nothing else signs in to this database.
+        assert.equal((yield* sessions.listActive()).length, 1);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("fails instead of issuing another session when the kept one cannot be checked", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-session-" });
+      const { layer } = yield* makeLayer(baseDir);
+      const unchecked = new SessionStore.SessionCredentialVerificationError({
+        sessionId: AuthSessionId.make("kept"),
+        cause: new Error("database is locked"),
+      });
+      yield* Effect.gen(function* () {
+        const sessions = yield* SessionStore.SessionStore;
+        let issued = 0;
+        const signIn = reuseCliSession({
+          key: "bearer:unchecked",
+          fits: (session) => session.subject === "cli",
+          issue: sessions
+            .issue({ subject: "cli", method: "bearer-access-token", ttl: CLI_SESSION_TTL })
+            .pipe(Effect.tap(() => Effect.sync(() => issued++))),
+          revoke: sessions.revoke,
+        });
+        yield* signIn;
+        const failed = yield* signIn.pipe(
+          Effect.provideService(SessionStore.SessionStore, {
+            ...sessions,
+            verify: () => Effect.fail(unchecked),
+          }),
+          Effect.flip,
+        );
+        assert.strictEqual(failed, unchecked);
+        assert.equal(issued, 1);
+      }).pipe(Effect.provide(layer));
+    }),
   );
 });
