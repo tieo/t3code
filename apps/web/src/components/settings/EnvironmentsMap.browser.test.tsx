@@ -141,7 +141,9 @@ vi.mock(import("~/state/peerLinks"), async (original) => ({
       ],
     }),
     AsyncResult.success({
-      links: [{ ...hubLinks[0]!, environmentId: HUB, label: "staging", access: "auto-accept-edits" }],
+      links: [
+        { ...hubLinks[0]!, environmentId: HUB, label: "staging", access: "auto-accept-edits" },
+      ],
     }),
   ]) as never,
 }));
