@@ -232,6 +232,10 @@ import {
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
+  findMessageInHistoryTail,
+  parseHistoryLine,
+} from "@t3tools/provider-core/server/historyTail";
+import {
   claudeRateLimitEventToUpdate,
   type ClaudeScopedLimitNames,
 } from "../../provider/claudeUsageLimits.ts";
@@ -1631,6 +1635,49 @@ const claudeConfigDirOf = (
   environment: NodeJS.ProcessEnv,
   homeDirectory: string,
 ) => path.resolve(environment.CLAUDE_CONFIG_DIR ?? path.join(homeDirectory, ".claude"));
+
+/**
+ * A steer's prompt uuid, derived so a restarted server can find it in the transcript. The turn
+ * id keeps it fresh per offer: Claude skips a prompt whose uuid it already recorded.
+ */
+function claudeSteerUuid(providerTurnId: string, messageId: string): string {
+  const hex = NodeCrypto.createHash("sha256")
+    .update(`t3-steer\u0000${providerTurnId}\u0000${messageId}`)
+    .digest("hex");
+  const variant = ((Number.parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** A steer taken mid-turn is recorded as a queued_command attachment, one that ran next as a prompt. */
+function claudeTranscriptLineCarriesPrompt(line: string, promptUuid: string): boolean {
+  if (!line.includes(promptUuid)) return false;
+  const entry = parseHistoryLine(line);
+  if (field(entry, "type") === "user") return field(entry, "uuid") === promptUuid;
+  const attachment = field(entry, "attachment");
+  return (
+    field(entry, "type") === "attachment" &&
+    field(attachment, "type") === "queued_command" &&
+    field(attachment, "source_uuid") === promptUuid
+  );
+}
+
+// A session resumed from another project dir leaves a copy behind; the newest is the live one.
+const locateClaudeTranscriptIn = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  projectsDir: string,
+  nativeThreadId: string,
+) {
+  let newest: { readonly path: string; readonly mtime: number } | undefined;
+  for (const project of yield* fileSystem.readDirectory(projectsDir)) {
+    const candidate = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
+    const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
+    if (Option.isNone(info) || info.value.type !== "File") continue;
+    const mtime = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
+    if (newest === undefined || mtime > newest.mtime) newest = { path: candidate, mtime };
+  }
+  return newest?.path;
+});
 
 // The SDK reads CLAUDE_CONFIG_DIR from process.env. Isolate custom homes in a
 // worker so concurrent providers keep the server's environment.
@@ -6817,6 +6864,36 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         skills !== undefined && planClaudeSkillDispatch(text, skills) !== undefined,
       );
     }),
+    messageDelivery: Effect.fn("ClaudeAdapterV2.messageDelivery")(
+      function* (input: ProviderAdapter.ProviderAdapterV2MessageDeliveryInput) {
+        const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId;
+        // Only steers carry a uuid derived from T3's ids; a prompt's uuid is random.
+        if (nativeThreadId == null || input.providerTurnId === null) return "unknown" as const;
+        const transcript = yield* locateClaudeTranscriptIn(
+          fileSystem,
+          path,
+          path.join(homePath, "projects"),
+          nativeThreadId,
+        );
+        if (transcript === undefined) return "unknown" as const;
+        const promptUuid = claudeSteerUuid(input.providerTurnId, input.messageId);
+        return yield* findMessageInHistoryTail({
+          path: transcript,
+          sentAtMs: DateTime.toEpochMillis(input.sentAt),
+          matches: (line) => claudeTranscriptLineCarriesPrompt(line, promptUuid),
+        });
+      },
+      (effect) =>
+        effect.pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.tapCause((cause) =>
+            Effect.logWarning("Failed to read the Claude transcript for a message's delivery", {
+              cause,
+            }),
+          ),
+          Effect.orElseSucceed(() => "unknown" as const),
+        ),
+    ),
     openSession: Effect.fn("ClaudeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
@@ -14674,16 +14751,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         });
 
         const locateClaudeTranscript = Effect.fnUntraced(function* (nativeThreadId: string) {
-          const projectsDir = yield* claudeProjectsDir;
-          let newest: { readonly path: string; readonly mtime: number } | undefined;
-          for (const project of yield* fileSystem.readDirectory(projectsDir)) {
-            const candidate = path.join(projectsDir, project, `${nativeThreadId}.jsonl`);
-            const info = yield* fileSystem.stat(candidate).pipe(Effect.option);
-            if (Option.isNone(info) || info.value.type !== "File") continue;
-            const mtime = Option.getOrUndefined(info.value.mtime)?.getTime() ?? 0;
-            if (newest === undefined || mtime > newest.mtime) newest = { path: candidate, mtime };
-          }
-          return newest?.path;
+          return yield* locateClaudeTranscriptIn(
+            fileSystem,
+            path,
+            yield* claudeProjectsDir,
+            nativeThreadId,
+          );
         });
 
         // A failed read keeps the process: replacing it is only right when the file proves a miss.
@@ -16122,17 +16195,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
             }
             // Claude echoes this uuid once it accepts the steer.
-            const steerUuid = yield* random.uuidV4().pipe(
-              Effect.filterOrFail(isClaudePromptUuid),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: CLAUDE_PROVIDER,
-                    detail: "Failed to allocate a Claude prompt uuid.",
-                    payload: cause,
-                  }),
-              ),
-            );
+            const steerUuid = claudeSteerUuid(
+              turnInput.providerTurnId,
+              turnInput.message.messageId,
+            ) as NonNullable<SDKUserMessage["uuid"]>;
             const pdfReservation = yield* reserveClaudePdfBudget(
               pdfBudgets.get(existing.nativeThreadId) ??
                 makeClaudeAttachmentBudget({

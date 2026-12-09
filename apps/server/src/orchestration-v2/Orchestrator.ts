@@ -1056,6 +1056,23 @@ function legacyPullRequestLink(
   );
 }
 
+// A provider history read after a restart must not hold the thread lock for long.
+const RESTART_DELIVERY_CHECK_TIMEOUT = Duration.seconds(15);
+const RESTART_STEER_NOTICES = {
+  delivered: {
+    title: "Steer reached the agent before the restart",
+    message: "The agent's history shows it got this message, so T3 did not send it again.",
+  },
+  notDelivered: {
+    title: "Steer sent again after the restart",
+    message: "The agent's history does not show this message, so T3 sends it again.",
+  },
+  unknown: {
+    title: "Steer sent again after the restart",
+    message: "T3 could not read the agent's history for this message, so it sends it again.",
+  },
+} as const;
+
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 
 function delegatedCompletionWakeDetail(
@@ -3981,41 +3998,74 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // A hold waits for a person to review what they queued. Nobody reviews messages from agents,
   // the server or scheduled tasks, so a later completed run releases those unless it was stopped.
-  const releaseUnattendedHolds = Effect.fn("Orchestrator.releaseUnattendedHolds")(function* (
+  const releaseHoldsPastCompletedRun = Effect.fn("Orchestrator.releaseHoldsPastCompletedRun")(
+    function* (threadId: ThreadId, completedRunId: RunId) {
+      const held = yield* projectionStore.getHeldQueuedRuns(threadId);
+      if (held.length === 0) return;
+      const projection = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["runs", "messages", "turnItems"],
+        {
+          messageIds: held.map((run) => run.userMessageId),
+          turnItemTypes: ["run_interrupt_request"],
+          turnItemStatuses: ["completed"],
+          turnItemRunIds: [completedRunId],
+        },
+      );
+      // Only the newest run completing shows the thread moved past the hold; a late or
+      // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
+      if (
+        latestExecutedRun(projection.runs)?.id !== completedRunId ||
+        projection.turnItems.length > 0 ||
+        worktreeSetupPending(projection)
+      )
+        return;
+      const { messages } = projection;
+      const unattended = new Set(
+        messages
+          .filter(
+            (message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined,
+          )
+          .map((message) => message.id),
+      );
+      // The thread is past the restart, so what only the restart held goes out too, unless
+      // something else (a Stop, a failure, a usage limit) holds the queue.
+      const restartOnly = held.every(
+        (run) => run.queueHoldReason === "restart" || unattended.has(run.userMessageId),
+      );
+      const now = yield* DateTime.now;
+      const released = held.filter(
+        (run) =>
+          unattended.has(run.userMessageId) || (restartOnly && run.queueHoldReason === "restart"),
+      );
+      if (released.length === 0) return;
+      yield* writeSystemEvents(
+        released.map((run) => ({
+          type: "run.updated" as const,
+          threadId,
+          runId: run.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: withoutQueueHoldMetadata(run, false),
+        })),
+      );
+    },
+  );
+
+  // A restart holds only what it never sent, plus steers whose delivery the provider's history
+  // already decided, so once nothing it resumes is pending, the queue goes on in order.
+  const releaseRestartHolds = Effect.fn("Orchestrator.releaseRestartHolds")(function* (
     threadId: ThreadId,
-    completedRunId: RunId,
   ) {
     const held = yield* projectionStore.getHeldQueuedRuns(threadId);
-    if (held.length === 0) return;
-    const projection = yield* projectionStore.getThreadRecords(
-      threadId,
-      ["runs", "messages", "turnItems"],
-      {
-        messageIds: held.map((run) => run.userMessageId),
-        turnItemTypes: ["run_interrupt_request"],
-        turnItemStatuses: ["completed"],
-        turnItemRunIds: [completedRunId],
-      },
-    );
-    // Only the newest run completing shows the thread moved past the hold; a late or
-    // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
-    if (
-      latestExecutedRun(projection.runs)?.id !== completedRunId ||
-      projection.turnItems.length > 0 ||
-      worktreeSetupPending(projection)
-    )
-      return;
-    const { messages } = projection;
-    const unattended = new Set(
-      messages
-        .filter((message) => message.createdBy !== "user" || message.scheduledTaskId !== undefined)
-        .map((message) => message.id),
-    );
+    if (held.length === 0 || held.some((run) => run.queueHoldReason !== "restart")) return;
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+    const latest = latestStartedRun(runs);
+    // A continuation resumes the cut run first; its completion releases the holds.
+    if (latest !== undefined && (yield* awaitsRestartContinuation(latest))) return;
     const now = yield* DateTime.now;
-    const released = held.filter((run) => unattended.has(run.userMessageId));
-    if (released.length === 0) return;
     yield* writeSystemEvents(
-      released.map((run) => ({
+      held.map((run) => ({
         type: "run.updated" as const,
         threadId,
         runId: run.id,
@@ -4024,6 +4074,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: withoutQueueHoldMetadata(run, false),
       })),
     );
+    yield* applyPendingModelSelection(threadId);
+    yield* startNextQueuedRun(threadId, { latestRunEnded: true });
   });
 
   // A steer still pending after its run ended was never read: the provider marks one it read
@@ -4086,6 +4138,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     (effect) => Effect.ignore(effect),
   );
 
+  const restartSteerDelivery = Effect.fn("Orchestrator.restartSteerDelivery")(
+    function* (input: {
+      readonly item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>;
+      readonly sentAt: DateTime.Utc;
+      readonly providerThread: OrchestrationV2ProviderThread | undefined;
+    }) {
+      const { item, providerThread } = input;
+      if (providerThread === undefined) return "unknown" as const;
+      const adapter = yield* providerAdapters.get(providerThread.providerInstanceId);
+      if (adapter.messageDelivery === undefined) return "unknown" as const;
+      return yield* adapter
+        .messageDelivery({
+          providerThread,
+          providerTurnId: item.providerTurnId ?? null,
+          messageId: item.messageId,
+          sentAt: input.sentAt,
+        })
+        .pipe(Effect.timeout(RESTART_DELIVERY_CHECK_TIMEOUT));
+    },
+    (effect) =>
+      effect.pipe(
+        // Unknown is the true answer when the history cannot be read; the steer is sent again.
+        Effect.tapCause((cause) =>
+          Effect.logWarning("Failed to read a steer's delivery from provider history", { cause }),
+        ),
+        Effect.orElseSucceed(() => "unknown" as const),
+      ),
+  );
+
   const requeueUnreadSteers = Effect.fn("Orchestrator.requeueUnreadSteers")(function* (
     threadId: ThreadId,
     runIds?: ReadonlyArray<RunId>,
@@ -4101,9 +4182,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
     );
     if (unread.length === 0) return;
-    const projection = yield* projectionStore.getThreadRecords(threadId, ["runs", "messages"], {
-      messageIds: unread.flatMap((item) => (item.type === "user_message" ? [item.messageId] : [])),
-    });
+    const projection = yield* projectionStore.getThreadRecords(
+      threadId,
+      ["runs", "messages", "providerThreads"],
+      {
+        messageIds: unread.flatMap((item) =>
+          item.type === "user_message" ? [item.messageId] : [],
+        ),
+      },
+    );
     const placed = [];
     for (const item of unread) {
       const run = projection.runs.find((candidate) => candidate.id === item.runId);
@@ -4165,6 +4252,70 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ]);
         continue;
+      }
+      // A restart cut the run off before the provider confirmed the steer. Its own history
+      // decides: a steer it holds is not sent twice, any other one is queued again.
+      if (run.status === "cancelled" && item.type === "user_message") {
+        const delivery = yield* restartSteerDelivery({
+          item,
+          sentAt: message.createdAt,
+          providerThread: projection.providerThreads.find(
+            (candidate) => candidate.id === item.providerThreadId,
+          ),
+        });
+        const now = yield* DateTime.now;
+        const notice = RESTART_STEER_NOTICES[delivery];
+        yield* writeSystemEvents([
+          ...(delivery === "delivered"
+            ? [
+                {
+                  type: "turn-item.updated" as const,
+                  threadId,
+                  runId: run.id,
+                  ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+                  providerInstanceId: run.providerInstanceId,
+                  occurredAt: now,
+                  payload: {
+                    ...item,
+                    status: "completed" as const,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+                },
+              ]
+            : []),
+          {
+            type: "turn-item.updated",
+            threadId,
+            runId: run.id,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: idAllocator.derive.runSignalTurnItem({
+                runId: run.id,
+                signal: `restart-steer:${message.id}`,
+              }),
+              threadId,
+              runId: run.id,
+              nodeId: item.nodeId,
+              providerThreadId: item.providerThreadId ?? null,
+              providerTurnId: item.providerTurnId ?? null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: item.ordinal,
+              type: "system_notice" as const,
+              status: "completed" as const,
+              level: "info" as const,
+              title: notice.title,
+              message: notice.message,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+        ]);
+        if (delivery === "delivered") continue;
       }
       // The message's first steer effect recorded which runs were queued before it was sent; a
       // queued message that was promoted also stays behind only the runs queued before its own.
@@ -9334,7 +9485,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? { queueHeld: true as const, queueHoldReason: "failure" as const, queueHeldAt: now }
           : limitedRunToQueueBehind !== undefined
             ? { queueHeld: true as const, queueHoldReason: "usageLimit" as const, queueHeldAt: now }
-            : // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
+            : // A steer the restart cut off waits behind whatever the restart resumes; the provider's
+              // history already said it never got the steer, or could not say.
               steerFollowUpSource?.status === "cancelled"
               ? { queueHeld: true as const, queueHoldReason: "restart" as const, queueHeldAt: now }
               : heldRunsToRelease.length === 0 &&
@@ -15317,7 +15469,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         continue;
       }
-      if (run.queueHeld === true && run.queueHoldReason !== "usageLimit") continue;
+      // Stop outranks a restart hold, which would otherwise release once the restart is over.
+      if (
+        run.queueHeld === true &&
+        run.queueHoldReason !== "usageLimit" &&
+        run.queueHoldReason !== "restart"
+      )
+        continue;
       yield* emitEvent({
         type: "run.updated",
         threadId: thread.id,
@@ -19100,7 +19258,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .withLock(
             threadId,
             (run.status === "completed"
-              ? releaseUnattendedHolds(threadId, run.id)
+              ? releaseHoldsPastCompletedRun(threadId, run.id)
               : Effect.void
             ).pipe(
               Effect.andThen(
@@ -19455,6 +19613,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Effect.catchCause((cause) =>
         Effect.logWarning("Failed to inspect unread steers during recovery", { cause }),
+      ),
+    );
+    yield* projectionStore.getRecoveryThreadIds("queued-runs").pipe(
+      Effect.flatMap((threadIds) =>
+        Effect.forEach(
+          threadIds,
+          (threadId) =>
+            threadDispatch.withLock(threadId, releaseRestartHolds(threadId)).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Failed to release restart holds during recovery", {
+                  threadId,
+                  cause,
+                }),
+              ),
+            ),
+          { discard: true },
+        ),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to inspect restart holds during recovery", { cause }),
       ),
     );
   });
