@@ -10,6 +10,7 @@ import {
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
@@ -261,6 +262,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const processes = yield* ProcessRunner;
+  const fileSystem = yield* FileSystem.FileSystem;
   const hooksValue = yield* Config.String(HOOKS_ENV).pipe(Config.option);
   const hooks = yield* Option.match(hooksValue, {
     onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
@@ -378,7 +380,11 @@ const make = Effect.gen(function* () {
           );
           if (reason !== null) {
             reasons.push(reason);
-            checks.push(hookLabel(command));
+            // A stable link names no build; its target does, so a push says which build refused.
+            const target = yield* fileSystem
+              .realPath(command)
+              .pipe(Effect.orElseSucceed(() => command));
+            checks.push(hookLabel(target));
           }
         }
       }
