@@ -69,8 +69,8 @@ function Pin(props: {
       <Text fontSize={14} lineHeight={20} color={theme.foreground} numberOfLines={4}>
         {item.text}
       </Text>
-      {item.open && item.type === "decide" ? <DecideControls item={item} /> : null}
-      {item.open && item.type === "act" ? <ActControls item={item} /> : null}
+      {item.open && item.type === "decide" ? <DecideControls key={item.key} item={item} /> : null}
+      {item.open && item.type === "act" ? <ActControls key={item.key} item={item} /> : null}
     </View>
   );
 }

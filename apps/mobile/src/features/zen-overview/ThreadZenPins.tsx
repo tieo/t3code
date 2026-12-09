@@ -65,7 +65,7 @@ function PinRow(props: {
       <Text selectable textRole="footnote" numberOfLines={4} className="text-foreground">
         {item.text}
       </Text>
-      <ZenRowControls item={item} thread={props.thread} />
+      <ZenRowControls key={item.key} item={item} thread={props.thread} />
     </View>
   );
 }

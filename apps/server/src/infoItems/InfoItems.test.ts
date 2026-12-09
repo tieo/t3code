@@ -668,7 +668,7 @@ it.layer(layer)("InfoItems", (it) => {
 
         // Archiving or deleting the session ends it.
         yield* askPhone(session);
-        yield* infos.endThread(session);
+        yield* infos.endThread(session, "archived");
         assert.deepStrictEqual(yield* phoneStepsOf(session), []);
         assert.strictEqual((yield* phoneStepsOf(other)).length, 1);
       }),
@@ -743,7 +743,7 @@ it.layer(layer)("InfoItems", (it) => {
         assert.strictEqual(refused._tag, "InfoItemRefusedError");
 
         // Archiving or deleting the session ends it.
-        yield* infos.endThread(session);
+        yield* infos.endThread(session, "archived");
         assert.deepStrictEqual(yield* secretsOf(session), []);
       }),
   );
