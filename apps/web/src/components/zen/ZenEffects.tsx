@@ -37,7 +37,7 @@ import {
 import { useZenNow, useZenQueue } from "./useZenQueue";
 import { openZenDraftStore } from "./zenDraftStore";
 import { openZenOutboxStore } from "./zenOutboxStore";
-import { dispatchZen, setZenRunner, useZenStore } from "./zenStore";
+import { dispatchZen, setZenRunner, useZenStore, ZEN_OFFLINE } from "./zenStore";
 
 type Result = AtomCommandResult<unknown, unknown>;
 
@@ -429,7 +429,7 @@ export function ZenEffects() {
   }, []);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a page closing with changes it has not stored hands them on, and the next page to open stores them
   useEffect(() => {
-    if (store === null) return;
+    if (store === null || !ZEN_OFFLINE) return;
     const adopt = () => {
       for (const ops of store.takeHandOffs()) dispatchZen({ type: "adopt", ops });
     };

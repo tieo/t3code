@@ -18,7 +18,7 @@ import { ZenQueueSheet, type ZenQueueGroup } from "./ZenQueueSheet";
 import { ZenTopBar, type ZenSegment } from "./ZenTopBar";
 import { useZenNow, useZenQueue, type ZenQueueState } from "./useZenQueue";
 import { zenThreadKey } from "./zen.logic";
-import { zenKeyTarget } from "./zenMachine";
+import { zenCanUndo, zenKeyTarget } from "./zenMachine";
 import { dispatchZen, useZenStore } from "./zenStore";
 
 const UNDO_SHOWN_MS = 6_000;
@@ -53,6 +53,7 @@ export function ZenView() {
   const phone = useMediaQuery("max-sm");
   const view = useZenStore((state) => state.machine.view);
   const lastUndo = useZenStore((state) => state.machine.undo);
+  const canUndo = useZenStore((state) => zenCanUndo(state.machine));
   const threadUndo = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [listOpen, setListOpen] = useState(false);
@@ -103,7 +104,7 @@ export function ZenView() {
       return;
     const mod = event.metaKey || event.ctrlKey;
     if (mod && event.key.toLowerCase() === "z" && !event.shiftKey && !isEditableFocused(target)) {
-      if (lastUndo?.revert) {
+      if (canUndo) {
         event.preventDefault();
         dispatchZen({ type: "undo" });
       }
@@ -273,7 +274,7 @@ export function ZenView() {
               key={lastUndo.id}
               action={lastUndo.action}
               shortcutLabel={undoShortcut}
-              onUndo={lastUndo.revert ? () => dispatchZen({ type: "undo" }) : null}
+              onUndo={canUndo ? () => dispatchZen({ type: "undo" }) : null}
             />
           ) : (
             <ZenUndoBar
