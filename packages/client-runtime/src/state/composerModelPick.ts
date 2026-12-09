@@ -8,7 +8,7 @@ import {
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
 
-import { parseScopedThreadKey, scopedThreadKey } from "../environment/scoped.ts";
+import { scopedThreadKey } from "../environment/scoped.ts";
 import type { EnvironmentShellState, EnvironmentThreadShell } from "./shell.ts";
 
 /** A composer draft that holds a model pick for an existing thread. */
@@ -25,92 +25,32 @@ export interface ComposerModelPickChange<Draft> {
   readonly change: Exclude<ComposerModelPickReconciliation, { readonly _tag: "keep" }>;
 }
 
-const MAX_OWN_SELECTIONS_PER_THREAD = 4;
-const MAX_OWN_SELECTION_THREADS = 32;
-
-interface OwnSelection {
-  readonly selection: ModelSelection;
-  /** The live thread was busy since: a run that ends without reaching the model drops it. */
-  readonly busySeen: boolean;
+/** The model the thread runs next: one set while a turn runs waits as its pending selection. */
+export function threadModelSelection(thread: {
+  readonly modelSelection: ModelSelection;
+  readonly pendingModelSelection?: ModelSelection | null | undefined;
+}): ModelSelection {
+  return thread.pendingModelSelection ?? thread.modelSelection;
 }
 
-/** Models this client sent to each thread, by scoped thread key, until the thread reaches them. */
-const ownThreadModelSelectionsAtom = Atom.make<ReadonlyMap<string, ReadonlyArray<OwnSelection>>>(
-  new Map(),
-).pipe(Atom.keepAlive);
-
 /**
- * Notes a model the server accepted from this client for a thread (with a turn or as its
- * selection), so the thread reaching it later, a queued turn included, reads as this client's
- * change, not another's.
+ * The thread model a sent pick was made over. The server applies the pick only while the thread
+ * is still on it, so a seat move, another client or an agent changing the model since wins.
  */
-export function rememberOwnThreadModelSelection(
-  registry: AtomRegistry.AtomRegistry,
-  ref: ScopedThreadRef,
-  selection: ModelSelection,
-): void {
-  const key = scopedThreadKey(ref);
-  const current = registry.get(ownThreadModelSelectionsAtom);
-  const next = new Map(current);
-  // Re-inserted so the thread sent to longest ago is the first one dropped.
-  next.delete(key);
-  next.set(
-    key,
-    [...(current.get(key) ?? []), { selection, busySeen: false }].slice(
-      -MAX_OWN_SELECTIONS_PER_THREAD,
-    ),
-  );
-  for (const oldest of next.keys()) {
-    if (next.size <= MAX_OWN_SELECTION_THREADS) break;
-    next.delete(oldest);
-  }
-  registry.set(ownThreadModelSelectionsAtom, next);
-}
-
-type OwnSelectionUpdate = {
-  readonly key: string;
-  readonly own: ReadonlyArray<OwnSelection>;
-};
-
-function updateOwnThreadModelSelections(
-  registry: AtomRegistry.AtomRegistry,
-  updates: ReadonlyArray<OwnSelectionUpdate>,
-): void {
-  const next = new Map(registry.get(ownThreadModelSelectionsAtom));
-  for (const { key, own } of updates) {
-    if (own.length > 0) next.set(key, own);
-    else next.delete(key);
-  }
-  registry.set(ownThreadModelSelectionsAtom, next);
+export function sentModelPickBasis(
+  pick: ModelSelection,
+  basis: ComposerModelPickBasis | null | undefined,
+  thread: Parameters<typeof threadModelSelection>[0],
+): ModelSelection {
+  return basis && draftModelPickMatchesThread(basis.pick, pick)
+    ? basis.thread
+    : threadModelSelection(thread);
 }
 
 /**
- * The thread's sent models once the live thread is seen: one it shows is reached and dropped; a
- * busy thread marks the rest, and an idle one drops those whose run ended without reaching them.
- */
-function settleOwnSelections(
-  own: ReadonlyArray<OwnSelection>,
-  thread: {
-    readonly modelSelection: ModelSelection;
-    readonly status: string;
-    readonly heldQueue?: unknown;
-  },
-): ReadonlyArray<OwnSelection> {
-  const busy = thread.status !== "idle" || (thread.heldQueue ?? null) !== null;
-  return own.flatMap((entry) =>
-    draftModelPickMatchesThread(entry.selection, thread.modelSelection) || (!busy && entry.busySeen)
-      ? []
-      : busy && !entry.busySeen
-        ? [{ ...entry, busySeen: true }]
-        : [entry],
-  );
-}
-
-/**
- * Records the shown thread model under a new pick at once, cached or not, so the pick keeps what
- * the user saw. Releases a pick the thread already runs or that something else replaced since,
- * deciding that only on the live snapshot with no pick of this client in flight, so a cached or
- * optimistic model never releases or re-anchors a pick.
+ * Records the shown thread model under a new pick at once, cached or not. Releases a pick the
+ * thread runs or that something else replaced since, only on the live snapshot with no command in
+ * flight; the server checks sent picks itself, so this only keeps the composer truthful.
  */
 export function subscribeComposerModelPickReconciliation<Draft>(input: {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -129,7 +69,6 @@ export function subscribeComposerModelPickReconciliation<Draft>(input: {
   );
   const changesAtom = Atom.make((get) => {
     const threadKeys = get(threadKeysAtom);
-    const ownByThread = get(ownThreadModelSelectionsAtom);
     const changes: Array<ComposerModelPickChange<Draft>> = [];
     // Status and selection must come from the same emission; derived atoms can update apart.
     const liveThread = (ref: ScopedThreadRef) => {
@@ -142,63 +81,38 @@ export function subscribeComposerModelPickReconciliation<Draft>(input: {
         ) ?? null
       );
     };
-    // A pick this round could not settle still needs its thread's sent models next round.
-    const unsettledKeys = new Set<string>();
     for (const entry of get(input.entriesAtom)) {
       if (!threadKeys.has(entry.key)) continue;
       const thread = get(input.threadShellAtom(entry.ref));
       if (!thread) continue;
+      const shown = threadModelSelection(thread);
       if (
         (!entry.basis || !draftModelPickMatchesThread(entry.basis.pick, entry.pick)) &&
-        !draftModelPickMatchesThread(entry.pick, thread.modelSelection)
+        !draftModelPickMatchesThread(entry.pick, shown)
       ) {
         changes.push({
           entry,
-          change: { _tag: "record", basis: { pick: entry.pick, thread: thread.modelSelection } },
+          change: { _tag: "record", basis: { pick: entry.pick, thread: shown } },
         });
         continue;
       }
-      const own = (ownByThread.get(entry.key) ?? []).map(({ selection }) => selection);
-      const shown = reconcileComposerModelPick(entry.pick, entry.basis, thread.modelSelection, own);
-      if (shown._tag === "keep") {
-        unsettledKeys.add(entry.key);
-        continue;
-      }
+      if (reconcileComposerModelPick(entry.pick, entry.basis, shown)._tag === "keep") continue;
       // The pick can match an old model while an earlier pick in flight still replaces it.
       const authoritativeThread = liveThread(entry.ref);
-      const change = authoritativeThread
-        ? reconcileComposerModelPick(
-            entry.pick,
-            entry.basis,
-            authoritativeThread.modelSelection,
-            own,
-          )
-        : null;
-      if (!change || change._tag === "keep" || change._tag !== shown._tag) {
-        unsettledKeys.add(entry.key);
-        continue;
-      }
-      changes.push({ entry, change });
-    }
-    const ownUpdates: Array<OwnSelectionUpdate> = [];
-    for (const [key, own] of ownByThread) {
-      const ref = parseScopedThreadKey(key);
-      if (!ref || unsettledKeys.has(key)) continue;
-      const authoritativeThread = liveThread(ref);
       if (!authoritativeThread) continue;
-      const settled = settleOwnSelections(own, authoritativeThread);
-      if (settled.length !== own.length || settled.some((entry, index) => entry !== own[index])) {
-        ownUpdates.push({ key, own: settled });
-      }
+      const change = reconcileComposerModelPick(
+        entry.pick,
+        entry.basis,
+        threadModelSelection(authoritativeThread),
+      );
+      if (change._tag !== "keep") changes.push({ entry, change });
     }
-    return { changes, ownUpdates };
+    return changes;
   });
   return input.registry.subscribe(
     changesAtom,
-    ({ changes, ownUpdates }) => {
+    (changes) => {
       if (changes.length > 0) input.apply(changes);
-      // Updated only once the drafts hold their new bases, which no longer need them.
-      if (ownUpdates.length > 0) updateOwnThreadModelSelections(input.registry, ownUpdates);
     },
     { immediate: true },
   );

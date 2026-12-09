@@ -38,7 +38,6 @@ export {
 
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import { withImplicitFastModeSelection } from "../lib/providerOptions";
-import { reconcileComposerModelPick } from "@t3tools/shared/model";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -147,22 +146,6 @@ function storedPickBasis(
 }
 
 /**
- * The model a queued message still switches the thread to: its pick, unless the thread already
- * runs it or something else moved the thread off the model the pick was made over.
- */
-export function queuedMessagePick(
-  message: Pick<QueuedThreadMessage, "modelSelection" | "modelPickBasis">,
-  threadModel: ModelSelectionType,
-): ModelSelectionType | undefined {
-  const pick = message.modelSelection;
-  if (pick === undefined) return undefined;
-  return reconcileComposerModelPick(pick, storedPickBasis(message, pick), threadModel)._tag ===
-    "release"
-    ? undefined
-    : pick;
-}
-
-/**
  * The thread model a new message's pick is made over: the last earlier held message's pick in
  * that thread, which moves the thread before this one is delivered, else the model the composer
  * showed.
@@ -197,7 +180,7 @@ export function resolveQueuedThreadSettings(
   > = [],
 ): ThreadSettingsSnapshot {
   const modelSelection = withImplicitFastModeSelection(
-    queuedMessagePick(message, thread.modelSelection) ?? thread.modelSelection,
+    message.modelSelection ?? thread.modelSelection,
     providers,
   );
   const provider = providers.find(
@@ -214,17 +197,21 @@ export function resolveQueuedThreadSettings(
 }
 
 /**
- * The model a delivered turn carries: the message's pick while it still applies, else none, so
- * the run takes the thread's model when it starts, also after a seat move.
+ * The pick a delivered turn carries, with the thread model it was made over. The server applies it
+ * only while the thread is still on that model, so a seat move or another change since wins.
  */
-export function queuedTurnModelSelection(
+export function queuedTurnModelPick(
   message: QueuedThreadMessage,
-  thread: ThreadSettingsSnapshot,
   providers: Parameters<typeof resolveQueuedThreadSettings>[2] = [],
-): ModelSelectionType | undefined {
-  return queuedMessagePick(message, thread.modelSelection) === undefined
-    ? undefined
-    : resolveQueuedThreadSettings(message, thread, providers).modelSelection;
+):
+  | { readonly modelSelection: ModelSelectionType; readonly modelPickBasis: ModelSelectionType }
+  | undefined {
+  const pick = message.modelSelection;
+  if (pick === undefined) return undefined;
+  return {
+    modelSelection: withImplicitFastModeSelection(pick, providers),
+    modelPickBasis: storedPickBasis(message, pick).thread,
+  };
 }
 
 export function modelSelectionsEqual(left: ModelSelectionType, right: ModelSelectionType): boolean {
