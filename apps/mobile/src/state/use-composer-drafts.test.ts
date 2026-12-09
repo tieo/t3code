@@ -198,6 +198,7 @@ import {
   createComposerDraftContextHistory,
   setComposerDraftContext,
   decodePersistedComposerState,
+  persistedComposerDrafts,
   ensureComposerDraftsLoaded,
   type ComposerDraft,
   findNewTaskDraftKeys,
@@ -553,6 +554,52 @@ describe("mobile composer drafts", () => {
     modelReconciliationHarness(environmentId, threadId);
     expect(getComposerDraftSnapshot(key).modelSelection).toBeUndefined();
     expect(getComposerDraftSnapshot(key).text).toBe("continue");
+  });
+
+  it("keeps a pick made while offline after an app restart when nothing moved the thread", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const threadId = ThreadId.make("thread-1");
+    const key = `${environmentId}:${threadId}`;
+    const pick = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+    const stored = JSON.parse(
+      JSON.stringify({
+        schemaVersion: 1,
+        drafts: persistedComposerDrafts({
+          [key]: { text: "continue", attachments: [], modelSelection: pick },
+        }),
+      }),
+    );
+    appAtomRegistry.set(composerDraftsAtom, decodePersistedComposerState(stored).drafts);
+
+    const h = modelReconciliationHarness(environmentId, threadId);
+    h.update({ status: "running" });
+    expect(getComposerDraftSnapshot(key).modelSelection).toEqual(pick);
+  });
+
+  it("undoes an edit merge's pick together with its basis", () => {
+    const key = "environment-1:thread-undo";
+    const before = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    const merged = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+    const snapshot = {
+      text: "draft",
+      attachments: [],
+      modelSelection: before,
+      modelPickBasis: { pick: before, thread: before },
+    };
+    const mergedDraft = {
+      text: "draft edited",
+      attachments: [],
+      modelSelection: merged,
+      modelPickBasis: { pick: merged, thread: before },
+    };
+    const restored = undoComposerDraftMergeState(
+      { [key]: { ...mergedDraft, text: "draft edited and typed" } },
+      key,
+      snapshot,
+      mergedDraft,
+    )[key];
+    expect(restored?.modelSelection).toEqual(before);
+    expect(restored?.modelPickBasis).toEqual(snapshot.modelPickBasis);
   });
 
   it("keeps a newer pick when the thread reaches a model this client sent", () => {
