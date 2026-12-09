@@ -212,6 +212,12 @@ export const InfoMissRate = Schema.Struct({
 });
 export type InfoMissRate = typeof InfoMissRate.Type;
 
+export const InfoMissRatesInput = Schema.Struct({});
+export type InfoMissRatesInput = typeof InfoMissRatesInput.Type;
+
+export const InfoMissRatesResult = Schema.Struct({ models: Schema.Array(InfoMissRate) });
+export type InfoMissRatesResult = typeof InfoMissRatesResult.Type;
+
 export class InfoItemsError extends Schema.TaggedError<InfoItemsError>()("InfoItemsError", {
   message: Schema.String,
 }) {}
