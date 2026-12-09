@@ -12779,6 +12779,32 @@ describe("CodexAdapterV2 message delivery", () => {
       // The line from before the send proves the steer never got there.
       assert.equal(yield* delivery("codex-thread", "message:lost"), "notDelivered");
       assert.equal(yield* delivery("other-thread", "message:read"), "unknown");
+      // A managed instance runs Codex in a home only its runtime names.
+      const managed = yield* CodexAdapterV2.makeCodexAdapterV2({
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        settings: DEFAULT_CODEX_SETTINGS,
+        environment: { CODEX_HOME: `${home}/not-the-runtime-home` },
+        historyHomePath: home,
+        clientFactory: { open: () => Effect.die("no Codex process in this test") },
+        digest: yield* Digest.Digest,
+        fileSystem,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(
+          "codex-managed-message-delivery",
+        ).pipe(Effect.orDie),
+      });
+      assert.equal(
+        yield* managed.messageDelivery!({
+          providerThread: {
+            id: ProviderThreadId.make("provider-thread:codex"),
+            nativeThreadRef: { nativeId: "codex-thread" },
+          } as never,
+          providerTurnId: null,
+          messageId: MessageId.make("message:read"),
+          sentAt: DateTime.makeUnsafe("2026-12-09T10:00:00.000Z"),
+        }),
+        "delivered",
+      );
     }).pipe(
       Effect.scoped,
       Effect.provide(

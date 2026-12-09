@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 
 import type { ProviderAdapterV2MessageDelivery } from "./ProviderAdapter.ts";
 
@@ -22,12 +21,14 @@ function historyLineBefore(line: string, sentAtMs: number): boolean {
 
 /**
  * Reads a JSONL history newest line first, a chunk at a time, until `matches` finds the message,
- * a line older than its send proves it absent, or the byte budget runs out (unknown).
+ * a line older than its send proves it absent, or the byte budget runs out (unknown). Only lines
+ * `stampedWhenWritten` accepts can prove absence: some histories copy older stamps into new lines.
  */
 export const findMessageInHistoryTail = Effect.fn("findMessageInHistoryTail")(function* (input: {
   readonly path: string;
   readonly sentAtMs: number;
   readonly matches: (line: string) => boolean;
+  readonly stampedWhenWritten?: (line: string) => boolean;
   readonly maxBytes?: number;
 }) {
   const fileSystem = yield* FileSystem.FileSystem;
@@ -42,11 +43,15 @@ export const findMessageInHistoryTail = Effect.fn("findMessageInHistoryTail")(fu
       while (position > 0) {
         if (read >= maxBytes) return "unknown" satisfies ProviderAdapterV2MessageDelivery;
         const start = Math.max(0, position - CHUNK_BYTES);
-        yield* handle.seek(BigInt(start), "start");
-        const chunk = Option.getOrElse(
-          yield* handle.readAlloc(position - start),
-          () => new Uint8Array(0),
-        );
+        const chunk = new Uint8Array(position - start);
+        // A read may return fewer bytes than asked for; an early 0 means the file shrank.
+        for (let filled = 0; filled < chunk.length;) {
+          const count = yield* handle.read(chunk.subarray(filled), {
+            position: BigInt(start + filled),
+          });
+          if (count === 0) return "unknown" satisfies ProviderAdapterV2MessageDelivery;
+          filled += count;
+        }
         read += chunk.length;
         position = start;
         const bytes = new Uint8Array(chunk.length + carry.length);
@@ -60,7 +65,10 @@ export const findMessageInHistoryTail = Effect.fn("findMessageInHistoryTail")(fu
           end = index;
           if (line.length === 0) continue;
           if (input.matches(line)) return "delivered" satisfies ProviderAdapterV2MessageDelivery;
-          if (historyLineBefore(line, input.sentAtMs)) {
+          if (
+            historyLineBefore(line, input.sentAtMs) &&
+            (input.stampedWhenWritten?.(line) ?? true)
+          ) {
             return "notDelivered" satisfies ProviderAdapterV2MessageDelivery;
           }
         }
