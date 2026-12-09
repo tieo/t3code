@@ -296,6 +296,8 @@ const TellUserTool = Tool.make("tell_user", {
   dependencies: infoItemDependencies,
 })
   .annotate(Tool.Title, "Tell the user")
+  // It changes nothing in the workspace, so Plan mode lets it through without asking, like send_to_user.
+  .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
 const InfoMissRatesTool = Tool.make("info_miss_rates", {
