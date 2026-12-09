@@ -6,8 +6,10 @@ import {
   type ClientTurnEnd,
   type InfoItemsMachineResult,
 } from "@t3tools/client-runtime/state/info-items";
+import { hostFilterAdmits, hostFilterOptions } from "@t3tools/client-runtime/state/host-filter";
 import {
   createZenOverviewDeriver,
+  zenUnknownHosts,
   type ZenOverview,
 } from "@t3tools/client-runtime/state/zen-overview";
 import {
@@ -22,14 +24,13 @@ import {
   type InfoItemsListResult,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useMemo, useSyncExternalStore } from "react";
 
 import { serverEnvironment } from "../../state/server";
 import { environmentThreadShells } from "../../state/threads";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkspaceEnvironments } from "../../state/workspace";
-import { homeListFilterEnvironments } from "../home/home-list-filter-menu";
 import { useHomeListOptions } from "../home/home-list-options";
 import { createItemReporter, type ItemReport } from "./zenSeen";
 
@@ -180,33 +181,25 @@ const zenOverviewAtom = Atom.family((key: string) => {
       infoItems: data.items,
       turnEnds: data.turnEnds,
       now: new Date(get(zenNowAtom)).toISOString(),
+      // The key already names only the shown hosts.
+      shown: NO_ENVIRONMENTS,
     });
   });
 });
 
 /**
  * The machines the overview reads: the ones the thread list's host filter shows, so the overview
- * and the list agree on which hosts are in view. The filter is a single host or every host.
+ * and the list agree on which hosts are in view.
  */
 function useZenMachines() {
-  const environments = homeListFilterEnvironments(useWorkspaceEnvironments());
-  const available = new Set(environments.map((environment) => environment.environmentId));
-  const { options, setSelectedEnvironmentId } = useHomeListOptions(available);
-  const picked = options.selectedEnvironmentId;
-  const shown =
-    picked === null
-      ? environments
-      : environments.filter((environment) => environment.environmentId === picked);
+  const workspaceEnvironments = useWorkspaceEnvironments();
+  const options = useMemo(() => hostFilterOptions(workspaceEnvironments), [workspaceEnvironments]);
+  const { options: listOptions, setSelectedEnvironmentId } = useHomeListOptions(options);
+  const shownIds = listOptions.shownEnvironmentIds;
   return {
-    environments: shown,
-    all: environments,
-    filter:
-      picked === null
-        ? null
-        : {
-            label: shown[0]?.label ?? picked,
-            clear: () => setSelectedEnvironmentId(null),
-          },
+    environments: options.filter((option) => hostFilterAdmits(shownIds, option.environmentId)),
+    all: options,
+    hosts: { options, shown: shownIds, show: setSelectedEnvironmentId },
   };
 }
 
@@ -246,7 +239,7 @@ function useReportDelivered(items: ReadonlyArray<ClientInfoItem>) {
  * and the machines whose items are not known yet.
  */
 export function useZenOverview() {
-  const { environments, all, filter } = useZenMachines();
+  const { environments, all, hosts } = useZenMachines();
   const key = machinesKey(environments);
   const data = useAtomValue(zenSourcesAtom(key));
   // Delivered is about this device receiving the items, so hidden hosts report too.
@@ -254,19 +247,14 @@ export function useZenOverview() {
   useReportDelivered(received.items);
   const overview = useAtomValue(zenOverviewAtom(key));
   const current = useZenNow();
-  const labels = new Map(
-    environments.map((environment) => [environment.environmentId, environment.label]),
-  );
-  const unreachable = environments
-    .filter((environment) => environment.connectionState !== "connected")
-    .map((environment) => environment.environmentId);
+  // A host that is offline or has not answered is unknown, never shown as having nothing.
+  const unknown = zenUnknownHosts({ notLoaded: data.unknown, options: all, shown: hosts.shown });
   return {
     overview,
     items: data.items,
-    filter,
-    // A machine that is offline or has not answered is unknown, never shown as having nothing.
-    unknownMachines: [...new Set([...data.unknown, ...unreachable])].map(
-      (id) => labels.get(id) ?? id,
+    hosts,
+    unknownMachines: unknown.map(
+      (id) => all.find((option) => option.environmentId === id)?.label ?? id,
     ),
     now: current,
   };

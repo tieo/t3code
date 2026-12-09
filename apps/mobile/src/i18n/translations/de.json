@@ -14262,7 +14262,6 @@
   "c40ecb7610b9fa1c": "Antworten",
   "1f613ac2162219c0": "Limitiert",
   "8d401bed9ecbd120": ["Limitiert · wird ", ["at"], " zurückgesetzt"],
-  "53be35e807f5d2dc": ["Host: ", ["host"]],
   "daf4d93e69ebbc7a": "Keine Sessions",
   "ef4ca51cb08c1802": ["Noch unbekannt: ", ["machines"]],
   "92770784df888dc9": "Zen starten",
@@ -14337,6 +14336,7 @@
   "d54e84c825232c67": "Gelöscht",
   "878f426e9cad8be8": "Anmeldung abgelaufen",
   "0308bab3285da649": "Zurückgestellt",
+  "4793864ee3d4fb8e": "Hosts filtern",
   "ed38905fcb789a13": [
     "Deine Sitzung auf ",
     ["targetName"],
