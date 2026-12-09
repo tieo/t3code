@@ -149,7 +149,10 @@ it.layer(layer)("InfoItems", (it) => {
     Effect.gen(function* () {
       const infos = yield* InfoItems.InfoItems;
       for (const minutes of [20, 40]) {
-        yield* infos.tell({ threadId: worker, input: { kind: "result", key: "build", text: "Go" } });
+        yield* infos.tell({
+          threadId: worker,
+          input: { kind: "result", key: "build", text: "Go" },
+        });
         yield* TestClock.adjust(`${minutes} minutes`);
         yield* infos.tell({
           threadId: worker,
@@ -219,9 +222,7 @@ it.layer(layer)("InfoItems", (it) => {
         told: true,
         lastMessage: "Released.",
       });
-      assert.isUndefined(
-        (yield* infos.listLive()).turnEnds.find((end) => end.threadId === owner),
-      );
+      assert.isUndefined((yield* infos.listLive()).turnEnds.find((end) => end.threadId === owner));
     }),
   );
 

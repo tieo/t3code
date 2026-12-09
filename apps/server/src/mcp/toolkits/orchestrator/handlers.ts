@@ -214,12 +214,14 @@ const handlers = {
         .pipe(Effect.mapError(openItemFailure));
       // Whether the user saw an answer reads here, so a read never has to wake the agent.
       const infos = yield* InfoItems.InfoItems;
-      const told = yield* infos.statesAbout(items.map((item) => item.itemId)).pipe(
-        Effect.mapError(
-          (error) =>
-            new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
-        ),
-      );
+      const told = yield* infos
+        .statesAbout(items.map((item) => item.itemId))
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+          ),
+        );
       return {
         items: items.map((item) => {
           const states = told.get(item.itemId);
