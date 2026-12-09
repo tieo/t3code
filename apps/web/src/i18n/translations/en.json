@@ -22804,6 +22804,7 @@
   "9696ea5ac782776a": "Could not change what waits to be sent",
   "29a12371719f5c37": "This device cannot store changes right now. Try again in a moment.",
   "3372d09908f4443c": "A message written offline could not be sent",
+  "0cb7dcee8d3bfa94": "It waited more than a day.",
   "1b1de9d83664643c": "Pinned notes were not sent",
   "e09b5c2a7aed376f": "Their request ended. They are in the thread's message box.",
   "040a4a8ceb796aed": "Failed to send the pinned notes",

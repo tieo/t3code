@@ -448,9 +448,11 @@ export function applyZenOutboxOps(
           current !== undefined &&
           !(older && (canTakeBackZenOutbox(current) || current.settled?.outcome === "refused"))
         ) {
-          // Never stored, it never went: a window that gave it away reads it as not counted.
           gone[op.entry.commandId] = iso(now);
-          gone[`refused:${op.entry.commandId}`] = iso(now);
+          // Handed on untried and never stored, it never went: the page that gave it away reads it
+          // as not counted. Its own page may have sent it from memory while the store refused it.
+          if (op.claimReceipts !== undefined && op.entry.attemptedAt === undefined)
+            gone[`refused:${op.entry.commandId}`] = iso(now);
           record(op, { took: false, removed: [] });
           break;
         }
@@ -525,6 +527,14 @@ export function applyZenOutboxOps(
         break;
       }
       case "settle": {
+        // A closing page ended an entry that never reached the store, and its user moved past it:
+        // the page that takes the hand-off still does what that end does, once.
+        if (current === undefined && op.entry !== undefined && gone[op.commandId] === undefined) {
+          gone[op.commandId] = iso(now);
+          if (op.outcome === "refused") gone[`refused:${op.commandId}`] = iso(now);
+          record(op, { took: true, removed: [] });
+          break;
+        }
         if (
           !same ||
           current.settled !== undefined ||
