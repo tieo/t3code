@@ -30,7 +30,7 @@ export type ZenItemType =
   | "status";
 
 export type ZenSectionId = "need" | "res" | "owed" | "run" | "quiet";
-export const ZEN_SECTION_ORDER: ReadonlyArray<ZenSectionId> = [
+const ZEN_SECTION_ORDER: ReadonlyArray<ZenSectionId> = [
   "need",
   "res",
   "owed",
