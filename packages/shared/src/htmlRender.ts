@@ -500,11 +500,10 @@ const MOCK_MAX_TEXT = 200;
 const MOCK_MAX_NOTE = 4000;
 
 /**
- * A page lists the states it can show by defining `window.t3MockStates` with `list()` returning
- * `[{ id, title, group }]`, `current()` and `show(id)`. Pages that keep a global `STATES` array
- * with a `cur` id and a `render()` function work without it. The host switches states and pins
- * notes through this bridge. No unpaired quote in it: injected into an attribute, one hides
- * the paths after it from the server's local image scan.
+ * A page lists its states via `window.t3MockStates` (`list()` of `{ id, title, group }`,
+ * `current()`, `show(id)`), or a global `STATES` array with `cur` and `render()`. The host
+ * switches states and pins notes through it. No unpaired quote: injected into an attribute,
+ * one hides the paths after it from the server's local image scan.
  */
 const MOCK_BRIDGE_SCRIPT = `(function(){
 if(window.parent===window)return;
