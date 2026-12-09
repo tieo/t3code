@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { sanitizeAcpStderrExcerpt } from "./stderr.ts";
+import { appendAcpStderrTail, sanitizeAcpStderrExcerpt } from "./stderr.ts";
 
 describe("AcpStderr", () => {
+  it("keeps the last 64 KiB of stderr", () => {
+    const tail = appendAcpStderrTail("a".repeat(40_000), `${"b".repeat(40_000)}end`);
+
+    expect(tail).toHaveLength(65_536);
+    expect(tail.endsWith("bend")).toBe(true);
+  });
+
   it("redacts home paths, pairing URLs, and tokens from stderr excerpts", () => {
     const excerpt = sanitizeAcpStderrExcerpt(
       [
