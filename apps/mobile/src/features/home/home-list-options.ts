@@ -1,27 +1,51 @@
+import {
+  hideHostsBut,
+  savedHostFilter,
+  type HostFilterOption,
+} from "@t3tools/client-runtime/state/host-filter";
 import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { DEFAULT_SIDEBAR_PROJECT_SORT_ORDER } from "@t3tools/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { createContext, createElement, useContext, useState, type PropsWithChildren } from "react";
+import {
+  createContext,
+  createElement,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type PropsWithChildren,
+} from "react";
 
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { HomeProjectSortOrder } from "./homeThreadList";
 
-export interface HomeListOptions {
-  readonly selectedEnvironmentId: EnvironmentId | null;
+interface HomeListOptions {
+  /** Hosts the user hid; a host added later shows on its own. */
+  readonly hiddenEnvironmentIds: ReadonlyArray<string>;
+  /** One host to show, saved before hidden hosts; turned into hidden hosts once hosts load. */
+  readonly environmentIdToMigrate: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly projectSortOrder: HomeProjectSortOrder;
 }
 
-export interface ResolvedHomeListOptions extends HomeListOptions {
+export interface ResolvedHomeListOptions {
+  /** The hosts the list shows; empty shows every host. */
+  readonly shownEnvironmentIds: ReadonlyArray<EnvironmentId>;
+  /** The one host shown, for labels and new projects; null when several or all show. */
+  readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly selectedProjectKey: string | null;
+  readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
 }
 
 function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
   return {
-    selectedEnvironmentId: filters?.environmentId ?? null,
+    hiddenEnvironmentIds: filters?.hiddenEnvironmentIds ?? [],
+    environmentIdToMigrate:
+      filters?.hiddenEnvironmentIds === undefined ? (filters?.environmentId ?? null) : null,
     selectedProjectKey: filters?.projectKey ?? null,
     projectSortOrder:
       DEFAULT_SIDEBAR_PROJECT_SORT_ORDER === "manual"
@@ -57,13 +81,17 @@ export function HomeListOptionsProvider({
     const next = { ...current, ...patch };
     registry.set(optionsAtom, next);
     if (
-      next.selectedEnvironmentId !== current.selectedEnvironmentId ||
+      next.hiddenEnvironmentIds !== current.hiddenEnvironmentIds ||
+      next.environmentIdToMigrate !== current.environmentIdToMigrate ||
       next.selectedProjectKey !== current.selectedProjectKey
     ) {
       void savePreferences({
         threadListFilters: {
-          environmentId: next.selectedEnvironmentId,
+          environmentId: next.environmentIdToMigrate,
           projectKey: next.selectedProjectKey,
+          ...(next.environmentIdToMigrate === null
+            ? { hiddenEnvironmentIds: [...next.hiddenEnvironmentIds] }
+            : {}),
         },
       });
     }
@@ -72,29 +100,41 @@ export function HomeListOptionsProvider({
   return createElement(HomeListOptionsContext, { value }, children);
 }
 
-export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<EnvironmentId>) {
+export function useHomeListOptions(environments: ReadonlyArray<HostFilterOption>) {
   const shared = useContext(HomeListOptionsContext);
   const [localOptions, setLocalOptions] = useState<HomeListOptions>(defaultHomeListOptions);
   const options = shared?.options ?? localOptions;
   const updateOptions =
     shared?.updateOptions ??
     ((patch: Partial<HomeListOptions>) => setLocalOptions((current) => ({ ...current, ...patch })));
-  const selectedEnvironmentId =
-    options.selectedEnvironmentId !== null &&
-    availableEnvironmentIds.has(options.selectedEnvironmentId)
-      ? options.selectedEnvironmentId
-      : null;
-  const availableOptions =
-    selectedEnvironmentId === options.selectedEnvironmentId
-      ? options
-      : { ...options, selectedEnvironmentId };
+  const toMigrate = options.environmentIdToMigrate;
+  const hidden = options.hiddenEnvironmentIds;
+  const { shown: shownEnvironmentIds, migrated } = useMemo(
+    () =>
+      savedHostFilter({ hidden, toMigrate: toMigrate === null ? [] : [toMigrate] }, environments),
+    [environments, hidden, toMigrate],
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a saved host becomes hidden hosts only against the hosts known once they load
+  useEffect(() => {
+    if (migrated !== null) {
+      updateOptions({ hiddenEnvironmentIds: migrated, environmentIdToMigrate: null });
+    }
+  }, [migrated, updateOptions]);
   const resolvedOptions: ResolvedHomeListOptions = {
-    ...availableOptions,
+    shownEnvironmentIds,
+    selectedEnvironmentId: shownEnvironmentIds.length === 1 ? shownEnvironmentIds[0]! : null,
+    selectedProjectKey: options.selectedProjectKey,
+    projectSortOrder: options.projectSortOrder,
     projectGroupingMode: shared?.projectGroupingMode ?? "repository",
   };
 
+  // Picking a host shows only it; null shows every host.
   const setSelectedEnvironmentId = (value: EnvironmentId | null) => {
-    updateOptions({ selectedEnvironmentId: value });
+    updateOptions({
+      hiddenEnvironmentIds:
+        value === null ? [] : hideHostsBut([value], options.hiddenEnvironmentIds, environments),
+      environmentIdToMigrate: null,
+    });
   };
   const setSelectedProjectKey = (value: string | null) => {
     updateOptions({ selectedProjectKey: value });

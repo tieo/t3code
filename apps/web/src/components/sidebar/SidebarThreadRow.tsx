@@ -59,6 +59,7 @@ import {
   FolderGit2Icon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
+  FunnelXIcon,
   PinIcon,
   PinOffIcon,
   ShieldQuestionIcon,
@@ -753,6 +754,8 @@ type SidebarThreadRowProps = {
   // Unlike isActive, never true for the ancestor standing in for an open
   // subagent: drafts and PR clicks care about which composer is on screen.
   isRouteThread: boolean;
+  /** Set on the open thread when the sidebar's filter hides it; a click adds what hides it. */
+  outsideFilter?: { readonly names: string; readonly onShow: () => void } | undefined;
   // Read at click time; a prop would re-render every row on entering or leaving a thread route.
   readOpensPullRequestsInRightPanel: () => boolean;
   jumpLabel: string | null;
@@ -1516,6 +1519,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     )
   ) : null;
 
+  const outsideFilterIndicator = props.outsideFilter ? (
+    <SharedTooltipTrigger
+      render={
+        <button
+          type="button"
+          aria-label={gt`Add ${{ names: props.outsideFilter.names }} to the filter`}
+          onClick={(event) => {
+            event.stopPropagation();
+            props.outsideFilter?.onShow();
+          }}
+          className="inline-flex cursor-pointer items-center rounded-sm text-muted-foreground/65 outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        />
+      }
+      label={gt`Add ${{ names: props.outsideFilter.names }} to the filter`}
+    >
+      <FunnelXIcon aria-hidden className="size-3 shrink-0" />
+    </SharedTooltipTrigger>
+  ) : null;
+
   const hostPressureIcon = (
     <SidebarThreadHostPressureIcon environmentId={thread.environmentId} threadId={thread.id} />
   );
@@ -1939,6 +1961,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {title}
             {multiline ? titleLineItems : null}
             {pinIndicator}
+            {outsideFilterIndicator}
             {hostPressureIcon}
             {multiline || !shows("terminals") ? null : terminalStatusIcon}
             {multiline || !shows("issues") ? null : issueBadge}
@@ -2195,6 +2218,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               {/* Left of the status slot, the pin would slide when hover swaps the
                   label for the wider row controls. */}
               {pinIndicator}
+              {outsideFilterIndicator}
               {hostPressureIcon}
               {renderLine("top", topTokens.slice(leadingTopTokens))}
             </div>

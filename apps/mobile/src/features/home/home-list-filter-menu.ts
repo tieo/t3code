@@ -19,7 +19,8 @@ export function buildHomeListFilterMenuItems(
   props: {
     readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
     readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
-    readonly selectedEnvironmentId: EnvironmentId | null;
+    /** The hosts the list shows; empty shows every host. */
+    readonly shownEnvironmentIds: ReadonlyArray<EnvironmentId>;
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
@@ -46,13 +47,13 @@ export function buildHomeListFilterMenuItems(
           id: "all-environments",
           title: resolve(msg("All environments")),
           subtitle: resolve(msg("Show threads from every environment")),
-          selected: props.selectedEnvironmentId === null,
+          selected: props.shownEnvironmentIds.length === 0,
           onPress: () => props.onEnvironmentChange(null),
         },
         ...props.environments.map((environment) => ({
           id: `environment:${environment.environmentId}`,
           title: environment.label,
-          selected: props.selectedEnvironmentId === environment.environmentId,
+          selected: props.shownEnvironmentIds.includes(environment.environmentId),
           onPress: () => props.onEnvironmentChange(environment.environmentId),
         })),
       ],

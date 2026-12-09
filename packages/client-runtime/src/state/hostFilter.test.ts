@@ -3,8 +3,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   hostFilterAdmits,
+  hiddenFromChosen,
+  hostFilterShowsProject,
+  hideHostsBut,
   hostFilterOptions,
   resolveHostFilter,
+  savedHostFilter,
   toggleHostFilter,
   unreachableChosenHosts,
 } from "./hostFilter.ts";
@@ -56,20 +60,57 @@ describe("resolveHostFilter", () => {
     environment("laptop", { connectionState: "offline" }),
   ]);
 
-  it("reads no choice as every host", () => {
+  it("reads nothing hidden as every host", () => {
     expect(resolveHostFilter([], options)).toEqual([]);
   });
 
-  it("drops a removed host, so its threads leave the filter", () => {
-    expect(resolveHostFilter(["desktop", "gone"], options)).toEqual([desktop]);
+  it("shows every host but the hidden ones", () => {
+    expect(resolveHostFilter(["studio"], options)).toEqual([desktop, laptop]);
   });
 
-  it("reads a filter whose every host was removed as every host", () => {
+  it("shows a host added while a host filter is active", () => {
+    const before = hostFilterOptions([environment("studio"), environment("desktop")]);
+    expect(resolveHostFilter(["desktop"], before)).toEqual([studio]);
+    expect(resolveHostFilter(["desktop"], options)).toEqual([laptop, studio]);
+  });
+
+  it("ignores a hidden host that is gone", () => {
     expect(resolveHostFilter(["gone"], options)).toEqual([]);
   });
 
-  it("keeps an unreachable host chosen", () => {
-    expect(resolveHostFilter(["laptop"], options)).toEqual([laptop]);
+  it("reads every known host hidden as every host", () => {
+    expect(resolveHostFilter(["studio", "desktop", "laptop"], options)).toEqual([]);
+  });
+
+  it("keeps an unreachable host shown", () => {
+    expect(resolveHostFilter(["studio", "desktop"], options)).toEqual([laptop]);
+  });
+});
+
+describe("hideHostsBut", () => {
+  const options = hostFilterOptions([environment("studio"), environment("desktop")]);
+
+  it("hides every listed host but the shown ones", () => {
+    expect(hideHostsBut([studio], [], options)).toEqual([desktop]);
+  });
+
+  it("clears the filter when every listed host is shown, or none is", () => {
+    expect(hideHostsBut([studio, desktop], [desktop], options)).toEqual([]);
+    expect(hideHostsBut([], [desktop], options)).toEqual([]);
+  });
+
+  it("keeps hiding a host this client does not list right now", () => {
+    expect(hideHostsBut([studio], ["laptop"], options)).toEqual(["laptop", desktop]);
+  });
+});
+
+describe("hiddenFromChosen", () => {
+  it("turns a saved choice of hosts into every other known host hidden", () => {
+    expect(hiddenFromChosen(["studio"], [studio, desktop, laptop])).toEqual([desktop, laptop]);
+  });
+
+  it("keeps no filter as no filter", () => {
+    expect(hiddenFromChosen([], [studio, desktop])).toEqual([]);
   });
 });
 
@@ -99,5 +140,44 @@ describe("unreachableChosenHosts", () => {
       unreachableChosenHosts([studio, laptop], options).map((option) => option.environmentId),
     ).toEqual([laptop]);
     expect(unreachableChosenHosts([], options)).toEqual([]);
+  });
+});
+
+describe("hostFilterShowsProject", () => {
+  it("shows a project with a member on a shown host, and every project without a filter", () => {
+    expect(hostFilterShowsProject([studio, laptop], [laptop])).toBe(true);
+    expect(hostFilterShowsProject([studio], [laptop])).toBe(false);
+    expect(hostFilterShowsProject([studio], [])).toBe(true);
+  });
+});
+
+describe("savedHostFilter", () => {
+  const options = hostFilterOptions([environment("studio"), environment("desktop")]);
+
+  it("shows an old saved single host until it migrates, then hides every other known host", () => {
+    expect(savedHostFilter({ hidden: [], toMigrate: ["studio"] }, options)).toEqual({
+      shown: [studio],
+      migrated: [desktop],
+    });
+  });
+
+  it("shows a host added after the migration", () => {
+    const { migrated } = savedHostFilter({ hidden: [], toMigrate: ["studio"] }, options);
+    const withLaptop = hostFilterOptions([
+      environment("studio"),
+      environment("desktop"),
+      environment("laptop"),
+    ]);
+    expect(savedHostFilter({ hidden: migrated ?? [], toMigrate: [] }, withLaptop)).toEqual({
+      shown: [laptop, studio],
+      migrated: null,
+    });
+  });
+
+  it("waits for the hosts to load before migrating", () => {
+    expect(savedHostFilter({ hidden: [], toMigrate: ["studio"] }, [])).toEqual({
+      shown: [],
+      migrated: null,
+    });
   });
 });

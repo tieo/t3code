@@ -158,17 +158,22 @@ export function ZenTopBar({
         ) : null}
       </div>
       {hostScope.length > 0 && onClearHostScope ? (
-        <Button
-          size="sm"
-          variant="outline"
-          className="max-w-48 [-webkit-app-region:no-drag]"
-          title={gt`Show all hosts`}
-          onClick={onClearHostScope}
+        <SharedTooltipTrigger
+          label={gt`Show all hosts`}
+          render={
+            <Button
+              size="sm"
+              variant="outline"
+              className="max-w-48 [-webkit-app-region:no-drag]"
+              aria-label={gt`Show all hosts`}
+              onClick={onClearHostScope}
+            />
+          }
         >
           <ServerIcon />
           <span className="min-w-0 truncate">{hostScope.join(", ")}</span>
           <XIcon className="text-muted-foreground" />
-        </Button>
+        </SharedTooltipTrigger>
       ) : null}
       <Button
         size={connection === "online" ? "icon-lg" : "sm"}

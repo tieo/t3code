@@ -209,35 +209,33 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const { confirmDeletePendingTask } = usePendingTaskListActions((params) =>
     selectDetail({ name: "Thread", params }),
   );
-  const environments = hostFilterOptions(workspaceEnvironments);
-  const availableEnvironmentIds = new Set(
-    environments.map((environment) => environment.environmentId),
+  const environments = useMemo(
+    () => hostFilterOptions(workspaceEnvironments),
+    [workspaceEnvironments],
   );
   const { options, setSelectedEnvironmentId, setSelectedProjectKey } =
-    useHomeListOptions(availableEnvironmentIds);
-  const searchEnvironmentIds =
-    options.selectedEnvironmentId === null
-      ? workspaceEnvironments
-          .filter((environment) => environment.connectionState === "connected")
-          .map((environment) => environment.environmentId)
-      : workspaceEnvironments.some(
-            (environment) =>
-              environment.environmentId === options.selectedEnvironmentId &&
-              environment.connectionState === "connected",
-          )
-        ? [options.selectedEnvironmentId]
-        : [];
+    useHomeListOptions(environments);
+  const { shownEnvironmentIds } = options;
+  const searchEnvironmentIds = workspaceEnvironments
+    .filter(
+      (environment) =>
+        environment.connectionState === "connected" &&
+        (shownEnvironmentIds.length === 0 ||
+          shownEnvironmentIds.includes(environment.environmentId)),
+    )
+    .map((environment) => environment.environmentId);
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
         {
           projects,
-          environmentId: options.selectedEnvironmentId,
+          environmentId: null,
+          environmentIds: shownEnvironmentIds,
           projectGroupingMode: options.projectGroupingMode,
         },
         messages,
       ),
-    [projects, options.selectedEnvironmentId, options.projectGroupingMode, messages],
+    [projects, shownEnvironmentIds, options.projectGroupingMode, messages],
   );
   const projectFilterOptions = pickableProjectGroups(
     sortHomeProjectScopes({
@@ -299,7 +297,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
   const listActive = tabActive && props.visible;
-  const settledResetKey = `${options.selectedEnvironmentId ?? "all"}:${selectedProjectKey ?? "all"}:${props.searchQuery.trim()}`;
+  const settledResetKey = `${shownEnvironmentIds.join(",") || "all"}:${selectedProjectKey ?? "all"}:${props.searchQuery.trim()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   const resetSelection = lastSettledResetKey !== settledResetKey;
   if (resetSelection) {
@@ -369,7 +367,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = useThreadListV2({
     threads: launchingThreads,
     pendingTasks,
-    environmentId: options.selectedEnvironmentId,
+    environmentIds: shownEnvironmentIds.length === 0 ? null : shownEnvironmentIds,
     projectRefs: selectedProjectScope === null ? null : selectedProjectScope.projectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
@@ -453,7 +451,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       pendingOrder === null &&
       activeNewTask === null &&
       shelfPreferencesLoaded,
-    options.selectedEnvironmentId,
+    shownEnvironmentIds.join(",") || null,
     selectedProjectKey,
     () => listRef.current?.getState(),
   );
@@ -767,12 +765,12 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         accessibilityLabel: gt`Search threads`,
       }}
       filter={{
-        customized: options.selectedEnvironmentId !== null || selectedProjectKey !== null,
+        customized: shownEnvironmentIds.length > 0 || selectedProjectKey !== null,
         items: buildHomeListFilterMenuItems(
           {
             environments,
             projects: projectFilterOptions,
-            selectedEnvironmentId: options.selectedEnvironmentId,
+            shownEnvironmentIds,
             selectedProjectKey,
             onEnvironmentChange: setSelectedEnvironmentId,
             onProjectChange: setSelectedProjectKey,

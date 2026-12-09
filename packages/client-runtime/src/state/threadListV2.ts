@@ -865,6 +865,8 @@ export function buildThreadListV2Items(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
   readonly environmentId: EnvironmentId | null;
+  /** The hosts a host filter shows; null or empty shows every host. */
+  readonly environmentIds?: ReadonlyArray<EnvironmentId> | null;
   readonly projectRefs?: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;
@@ -917,6 +919,7 @@ export function buildThreadListV2Items(input: {
     threads: input.threads,
     now,
     environmentId: input.environmentId,
+    environmentIds: input.environmentIds,
     scopedProjectKeys,
     delegatedUnderParent: input.delegatedUnderParent,
     settlementEnvironmentIds: input.settlementEnvironmentIds,
