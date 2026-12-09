@@ -1,6 +1,5 @@
 import type { Icon } from "@tabler/icons-react-native/types";
 /* Package-root imports eagerly register the entire Tabler icon set in Metro. */
-import IconActivity from "@tabler/icons-react-native/IconActivity";
 import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
 import IconAlarm from "@tabler/icons-react-native/IconAlarm";
 import IconAlignLeft from "@tabler/icons-react-native/IconAlignLeft";
@@ -37,7 +36,11 @@ import IconClockExclamation from "@tabler/icons-react-native/IconClockExclamatio
 import IconFileSearch from "@tabler/icons-react-native/IconFileSearch";
 import IconFlag from "@tabler/icons-react-native/IconFlag";
 import IconSignRight from "@tabler/icons-react-native/IconSignRight";
-import IconThumbDown from "@tabler/icons-react-native/IconThumbDown";
+import IconHandFinger from "@tabler/icons-react-native/IconHandFinger";
+import IconHandStop from "@tabler/icons-react-native/IconHandStop";
+import IconKey from "@tabler/icons-react-native/IconKey";
+import IconListCheck from "@tabler/icons-react-native/IconListCheck";
+import IconQuote from "@tabler/icons-react-native/IconQuote";
 import IconCloud from "@tabler/icons-react-native/IconCloud";
 import IconChevronDown from "@tabler/icons-react-native/IconChevronDown";
 import IconChevronLeft from "@tabler/icons-react-native/IconChevronLeft";
@@ -201,6 +204,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   car: IconCar,
   "chart.bar.xaxis": IconChartBar,
   checkmark: IconCheck,
+  checklist: IconListCheck,
   "checkmark.double": IconChecks,
   "checkmark.circle": IconCircleCheck,
   "checkmark.circle.fill": IconCircleCheck,
@@ -244,7 +248,8 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "folder.badge.plus": IconFolderPlus,
   "folder.fill": IconFolder,
   "gauge.with.needle": IconGauge,
-  "hand.thumbsdown": IconThumbDown,
+  "hand.raised": IconHandStop,
+  "hand.tap": IconHandFinger,
   gearshape: IconSettings,
   globe: IconWorld,
   hammer: IconHammer,
@@ -253,6 +258,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "info.circle": IconInfoCircle,
   internaldrive: IconDatabase,
   iphone: IconDeviceMobile,
+  key: IconKey,
   keyboard: IconKeyboard,
   laptopcomputer: IconDeviceLaptop,
   link: IconLink,
@@ -311,6 +317,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   terminal: IconTerminal2,
   "text.alignleft": IconAlignLeft,
   "text.bubble": IconMessage,
+  "quote.opening": IconQuote,
   "questionmark.bubble": IconMessageCircleQuestion,
   "exclamationmark.shield": IconShieldQuestion,
   "bubble.left.and.bubble.right": IconMessage,
@@ -329,7 +336,6 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   trash: IconTrash,
   wifi: IconWifi,
   "wifi.slash": IconWifiOff,
-  "waveform.path.ecg": IconActivity,
   "wrench.and.screwdriver": IconTool,
   xmark: IconX,
   "xmark.circle": IconCircleX,

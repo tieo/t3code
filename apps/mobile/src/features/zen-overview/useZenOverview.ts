@@ -1,23 +1,25 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
-  deriveStatusChips,
   readInfoItems,
-  requestsView,
   type ClientInfoItem,
   type ClientTurnEnd,
   type InfoItemsMachineResult,
 } from "@t3tools/client-runtime/state/info-items";
+import { deriveZenOverview } from "@t3tools/client-runtime/state/zen-overview";
 import { readZenOpenItems, type ZenOpenItem } from "@t3tools/client-runtime/state/zen-queue";
 import type { EnvironmentId, InfoItemsListResult } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useSyncExternalStore } from "react";
 
-import { useEnvironments } from "../../state/environments";
+import { useThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
+import { useWorkspaceEnvironments } from "../../state/workspace";
+import { homeListFilterEnvironments } from "../home/home-list-filter-menu";
+import { useHomeListOptions } from "../home/home-list-options";
 
 const NO_ENVIRONMENTS: ReadonlyArray<EnvironmentId> = [];
 
-interface RequestsData {
+interface ZenSourceData {
   readonly openItems: ReadonlyArray<ZenOpenItem>;
   readonly items: ReadonlyArray<ClientInfoItem>;
   readonly turnEnds: ReadonlyArray<ClientTurnEnd>;
@@ -33,9 +35,9 @@ let lastKnownInfo: ReadonlyMap<EnvironmentId, InfoItemsListResult> = new Map();
  * Open requests and info items of every known machine, keyed by `id:1` for a connected machine
  * and `id:0` for one that is not. A stream that fails or has not answered is unknown, never empty.
  */
-const requestsAtom = Atom.family((key: string) => {
-  let previous: { readonly signature: string; readonly data: RequestsData } | null = null;
-  return Atom.make((get): RequestsData => {
+const zenSourcesAtom = Atom.family((key: string) => {
+  let previous: { readonly signature: string; readonly data: ZenSourceData } | null = null;
+  return Atom.make((get): ZenSourceData => {
     const machines = key
       .split("\n")
       .filter(Boolean)
@@ -95,7 +97,7 @@ const requestsAtom = Atom.family((key: string) => {
     const unknown = [...new Set([...open.unknown, ...info.unknown])].filter((id) =>
       connected.has(id),
     );
-    const data: RequestsData = {
+    const data: ZenSourceData = {
       openItems: open.items,
       items: info.items,
       turnEnds: info.turnEnds,
@@ -109,7 +111,7 @@ const requestsAtom = Atom.family((key: string) => {
   });
 });
 
-// Etas pass on the clock, so the strip is read again every half minute.
+// Etas and ages pass on the clock, so the overview is read again every half minute.
 const TICK_MS = 30_000;
 let now = Date.now();
 const tickListeners = new Set<() => void>();
@@ -129,33 +131,82 @@ function subscribeTick(listener: () => void) {
   };
 }
 
-/** Wall-clock time that moves on the strip's tick, so rendering stays pure. */
-export function useRequestsNow(): number {
+/** Wall-clock time that moves on the overview's tick, so rendering stays pure. */
+export function useZenNow(): number {
   return useSyncExternalStore(subscribeTick, () => now);
 }
 
-export function useRequests() {
-  const { environments } = useEnvironments();
+/**
+ * The machines the overview reads: the ones the thread list's host filter shows, so the overview
+ * and the list agree on which hosts are in view. The filter is a single host or every host.
+ */
+function useZenMachines() {
+  const environments = homeListFilterEnvironments(useWorkspaceEnvironments());
+  const available = new Set(environments.map((environment) => environment.environmentId));
+  const { options, setSelectedEnvironmentId } = useHomeListOptions(available);
+  const picked = options.selectedEnvironmentId;
+  const shown =
+    picked === null
+      ? environments
+      : environments.filter((environment) => environment.environmentId === picked);
+  return {
+    environments: shown,
+    filter:
+      picked === null
+        ? null
+        : {
+            label: shown[0]?.label ?? picked,
+            clear: () => setSelectedEnvironmentId(null),
+          },
+  };
+}
+
+/**
+ * The Zen overview of the machines in view: every session in its section, the provider limits,
+ * and the machines whose items are not known yet.
+ */
+export function useZenOverview() {
+  const { environments, filter } = useZenMachines();
   const data = useAtomValue(
-    requestsAtom(
+    zenSourcesAtom(
       environments
         .map(
-          ({ environmentId, connection }) =>
-            `${environmentId}:${connection.phase === "connected" ? 1 : 0}`,
+          ({ environmentId, connectionState }) =>
+            `${environmentId}:${connectionState === "connected" ? 1 : 0}`,
         )
         .sort()
         .join("\n"),
     ),
   );
-  const current = useRequestsNow();
+  const shells = useThreadShells();
+  const current = useZenNow();
+  const inView = new Set(environments.map((environment) => environment.environmentId));
   const labels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label]),
   );
+  const unreachable = environments
+    .filter((environment) => environment.connectionState !== "connected")
+    .map((environment) => environment.environmentId);
+  const overview = deriveZenOverview({
+    threads: shells.filter((shell) => inView.has(shell.environmentId)),
+    openItems: data.openItems,
+    infoItems: data.items,
+    turnEnds: data.turnEnds,
+    now: new Date(current).toISOString(),
+  });
   return {
+    overview,
     items: data.items,
-    view: requestsView(data),
-    chips: deriveStatusChips(data.items, current),
-    unknownMachines: data.unknown.map((id) => labels.get(id) ?? id),
+    filter,
+    // A machine that is offline or has not answered is unknown, never shown as having nothing.
+    unknownMachines: [...new Set([...data.unknown, ...unreachable])].map(
+      (id) => labels.get(id) ?? id,
+    ),
     now: current,
   };
+}
+
+/** Sessions Zen walks through on start, for the entry button's badge. */
+export function useZenStartCount(): number {
+  return useZenOverview().overview.start;
 }

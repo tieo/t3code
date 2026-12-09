@@ -42,7 +42,7 @@ export function createWorkspaceListHeaderItems(input: {
     readonly items: ReadonlyArray<AppBarMenuItem>;
   };
   readonly onOpenSettings?: () => void;
-  readonly onOpenRequests?: () => void;
+  readonly zenOverview?: { readonly count: number; readonly onPress: () => void };
   readonly resolve?: MessageResolver;
 }): NativeStackHeaderItem[] {
   const resolve = input.resolve ?? m;
@@ -58,15 +58,20 @@ export function createWorkspaceListHeaderItems(input: {
         items: toNativeHeaderMenuItems(input.filter.items),
       },
     }),
-    ...(input.onOpenRequests
+    ...(input.zenOverview
       ? [
           withNativeGlassHeaderItem({
             type: "button",
             axisBehavior: "horizontalOnly",
-            label: resolve(msg({ context: "button, opens the user's open requests" })`Requests`),
-            accessibilityLabel: resolve(msg("Open requests")),
-            icon: sfSymbolIcon("tray"),
-            onPress: input.onOpenRequests,
+            label: resolve(msg({ context: "button, opens the overview of every session" })`Zen`),
+            accessibilityLabel: resolve(
+              msg`Zen overview, ${{ count: input.zenOverview.count }} waiting`,
+            ),
+            icon: sfSymbolIcon("square.grid.2x2"),
+            ...(input.zenOverview.count > 0
+              ? { badge: { value: String(input.zenOverview.count) } }
+              : {}),
+            onPress: input.zenOverview.onPress,
           }),
         ]
       : []),
