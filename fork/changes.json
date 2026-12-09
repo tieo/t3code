@@ -19,12 +19,7 @@
     {
       "id": "turn-end-check",
       "summary": "A turn that ends announcing work the agent could start gets one push to start it, for every provider",
-      "terms": [
-        "auto continue turn",
-        "announced work stop",
-        "keep agent working",
-        "turn end check"
-      ],
+      "terms": ["auto continue turn", "announced work stop", "keep agent working", "turn end check"],
       "upstream": []
     },
     {
@@ -174,6 +169,58 @@
         "paused queue"
       ],
       "upstream": []
+    },
+    {
+      "id": "interrupt-errors",
+      "summary": "A reconnect that interrupts a queued send no longer hands it back with Effect interrupt text",
+      "terms": [
+        "all fibers interrupted without error",
+        "queued send interrupted reconnect",
+        "attachment upload interrupted"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/issues/51615"]
+    },
+    {
+      "id": "queued-runs-follow-limited-seat",
+      "summary": "Queued runs pinned to a limited provider instance follow the thread when it leaves that instance",
+      "terms": [
+        "queued run limited instance",
+        "pinned queued run switches thread back",
+        "usage limit queued runs"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/issues/51616"]
+    },
+    {
+      "id": "composer-follows-seat-move",
+      "summary": "The server applies a sent composer model pick only while the thread is still on the model the sender saw",
+      "terms": ["stale composer model pick", "modelPickBasis", "pick switches thread back"],
+      "upstream": ["https://github.com/pingdotgg/t3code/issues/51617"]
+    },
+    {
+      "id": "restart-hold-autosend",
+      "summary": "Messages a server restart held go out once the provider history says whether they arrived",
+      "terms": [
+        "restart held queue",
+        "messages held after restart",
+        "steer delivered after restart"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/issues/51618"]
+    },
+    {
+      "id": "limited-thread-fallback",
+      "summary": "A thread whose model hits its usage limit continues on the next entry of an ordered cross-provider model list",
+      "terms": [
+        "usage limit fallback model",
+        "limited thread fallback",
+        "automatic provider switch usage limit"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/discussions/48846"]
+    },
+    {
+      "id": "thread-send-mode-next",
+      "summary": "t3_thread_send / t3 thread send --mode next --wake-after: the message waits for the next turn instead of waking an idle thread",
+      "terms": ["thread send mode next", "wake after minutes", "send without waking thread"],
+      "upstream": ["https://github.com/pingdotgg/t3code/discussions/51619"]
     }
   ]
 }
