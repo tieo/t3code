@@ -120,6 +120,7 @@ import {
   useSelectedSplitDetail,
 } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
+import { zenStartCountAtom } from "../zen/zenState.ts";
 import {
   nextEnvironmentId,
   threadJumpIndex,
@@ -1337,6 +1338,7 @@ function ChatsContent() {
   const openAddEnvironment = () =>
     openAppLink({ kind: "settings", screen: { name: "AddEnvironment" } });
   const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
+  const zenCount = useAtomValue(zenStartCountAtom);
 
   useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, (command) => {
     let index = threadJumpIndex(command);
@@ -1387,6 +1389,36 @@ function ChatsContent() {
           onChange: handleSearchChange,
         }}
         {...(headerFilterGroups.length > 0 ? { filters: filterMenu(headerFilterGroups) } : {})}
+        actions={{
+          items: [
+            {
+              id: "zen-overview",
+              title:
+                zenCount === 0
+                  ? m(
+                      msg({
+                        context: "button, opens the Zen overview of every session",
+                      })`Zen overview`,
+                    )
+                  : m(
+                      msg({
+                        context: "button, opens the Zen overview; the count waits on the user",
+                      })`Zen overview, ${{ count: zenCount }} waiting`,
+                    ),
+              systemImage: "square.grid.2x2",
+              ...(zenCount === 0 ? {} : { badge: String(zenCount) }),
+            },
+          ],
+          onSelect: (id) => {
+            if (id === "zen-overview") {
+              selectSplitDetail<DetailRoutes, "ZenOverview">(
+                stackNavigation,
+                splitRole,
+                "ZenOverview",
+              );
+            }
+          },
+        }}
         railCompose
       />
       {hasAnyThreads ? (

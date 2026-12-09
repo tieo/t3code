@@ -13,8 +13,6 @@ import pullRequestIcon from "./assets/pull-request.png";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssuesScreen } from "./features/issues/IssuesScreen.tsx";
-import { InfoItemsDelivery } from "./features/requests/InfoItemsDelivery.tsx";
-import { RequestsScreen } from "./features/requests/RequestsScreen.tsx";
 import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKeyboardCommandProvider.tsx";
 import { ForgeListScreen } from "./features/forge/forgeList.tsx";
 import { SettingsTab } from "./features/settings/SettingsTab.tsx";
@@ -24,6 +22,7 @@ import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputContro
 import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
+import { InfoItemsDelivery } from "./features/zen/InfoItemsDelivery.tsx";
 import { useMessages } from "./i18n/messages.ts";
 import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
@@ -125,25 +124,6 @@ function IssuesTab() {
   );
 }
 
-function RequestsTab() {
-  const m = useMessages();
-  return (
-    <TabStack.Navigator
-      tabName="RequestsTab"
-      initialRouteName="RequestList"
-      screenOptions={routePresentation}
-      placeholder={<SplitEmptyDetail kind="requests" />}
-    >
-      <TabStack.Screen
-        name="RequestList"
-        component={RequestsScreen}
-        options={{ title: m(msg({ context: "screen title, the user's requests" })`Requests`) }}
-      />
-      {detailScreens(m)}
-    </TabStack.Navigator>
-  );
-}
-
 function UsageTab() {
   const m = useMessages();
   return (
@@ -167,7 +147,6 @@ const ROUTE_FOR_TAB: Readonly<Record<NavigationTab, keyof TabRoutes>> = {
   pullRequests: "PullRequests",
   issues: "IssuesTab",
   usage: "UsageTab",
-  requests: "RequestsTab",
 };
 
 export function App() {
@@ -316,21 +295,6 @@ function TabsScreen() {
                     tabBarIcon: Platform.select({
                       ios: { sfSymbol: "smallcircle.filled.circle" },
                       android: androidSymbolIcons["smallcircle.filled.circle"],
-                    }),
-                  }}
-                />
-              );
-            case "requests":
-              return (
-                <Tabs.Screen
-                  key="RequestsTab"
-                  name="RequestsTab"
-                  component={RequestsTab}
-                  options={{
-                    title: m(NAVIGATION_TAB_LABELS.requests),
-                    tabBarIcon: Platform.select({
-                      ios: { sfSymbol: "tray.full" },
-                      android: androidSymbolIcons["tray.full"],
                     }),
                   }}
                 />
