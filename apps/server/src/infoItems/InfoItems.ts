@@ -42,6 +42,8 @@ const EARLIER_LIMIT = 3;
 const ETA_HISTORY_LIMIT = 6;
 /** The quote of a turn's last message a request card shows. */
 const TURN_END_QUOTE_LENGTH = 400;
+/** Result checks one model's turns may cost in 24 hours; beyond it its turns go unchecked. */
+export const RESULT_CHECKS_PER_DAY = 100;
 /** How long finished rows are kept. */
 const KEEP_DAYS = 30;
 /** Rows each key keeps past that, for its history and how long its runs took. */
@@ -339,6 +341,11 @@ export class InfoItems extends Context.Service<
      */
     readonly restoreThread: (threadId: ThreadId) => Effect.Effect<void, InfoItemsStorageError>;
     readonly missRates: () => Effect.Effect<ReadonlyArray<InfoMissRate>, InfoItemsStorageError>;
+    /**
+     * Takes one of the day's result checks for this turn's model; false when the turn was checked
+     * already or its model used up its checks of the last 24 hours.
+     */
+    readonly claimCheck: (runId: string) => Effect.Effect<boolean, InfoItemsStorageError>;
     /** Whether a slot for this limit should be written: none yet, or its reset moved. */
     readonly limitSlotNeeded: (
       key: string,
@@ -423,6 +430,9 @@ const make = Effect.gen(function* () {
     turnColumns.some(({ name }) => name === "latest")
       ? Effect.void
       : sql`ALTER TABLE info_turns ADD COLUMN latest INTEGER NOT NULL DEFAULT 0`,
+    turnColumns.some(({ name }) => name === "checked_at")
+      ? Effect.void
+      : sql`ALTER TABLE info_turns ADD COLUMN checked_at TEXT`,
   ]).pipe(Effect.mapError(storageError("upgrade the tables of")));
   yield* Effect.all(
     [
@@ -691,6 +701,9 @@ const make = Effect.gen(function* () {
       const [felt] = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM info_felt_misses WHERE model = ${name} AND at >= ${dayAgo}
       `;
+      const [checks] = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM info_turns WHERE model = ${name} AND checked_at >= ${dayAgo}
+      `;
       const [state] = yield* sql<{
         readonly showing: number;
         readonly since: string | null;
@@ -702,6 +715,8 @@ const make = Effect.gen(function* () {
         misses: counts?.misses ?? 0,
         falsePositives: counts?.falsePositives ?? 0,
         feltMissesToday: felt?.count ?? 0,
+        checksToday: checks?.count ?? 0,
+        checksPerDay: RESULT_CHECKS_PER_DAY,
         showing: state?.showing === 1,
         ...(state?.since == null ? {} : { showingSince: state.since }),
         lowSince: state?.lowSince ?? null,
@@ -733,6 +748,23 @@ const make = Effect.gen(function* () {
       return rows.map(({ lowSince: _lowSince, ...row }) => row);
     },
     Effect.mapError(storageError("rate")),
+  );
+
+  const claimCheck = Effect.fn("InfoItems.claimCheck")(
+    function* (runId: string) {
+      const at = yield* now;
+      const dayAgo = DateTime.formatIso(DateTime.subtract(DateTime.makeUnsafe(at), { hours: 24 }));
+      const claimed = yield* sql`
+        UPDATE info_turns SET checked_at = ${at}
+        WHERE run_id = ${runId} AND checked_at IS NULL
+          AND (SELECT COUNT(*) FROM info_turns AS used
+            WHERE used.model = info_turns.model AND used.checked_at >= ${dayAgo})
+            < ${RESULT_CHECKS_PER_DAY}
+        RETURNING run_id
+      `;
+      return claimed.length > 0;
+    },
+    Effect.mapError(storageError("claim a result check in")),
   );
 
   const notAResult = Effect.fn("InfoItems.notAResult")(
@@ -1252,6 +1284,7 @@ const make = Effect.gen(function* () {
     statesAbout,
     recordTurnEnd,
     recordLabel,
+    claimCheck,
     recordFeltMiss,
     previousTurnUntold,
     overdue,
