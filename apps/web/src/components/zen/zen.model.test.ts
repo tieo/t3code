@@ -3351,7 +3351,12 @@ function run(
     trail.push(name);
     script.push(n === 0 ? name : `${name}#${n}`);
     world.step += 1;
-    step(world, n);
+    // A machine that never settles throws from the store; the script replays it.
+    try {
+      step(world, n);
+    } catch (error) {
+      throw new Error(`${String(error)}\n  script: ${JSON.stringify(script)}`, { cause: error });
+    }
     trackGiven(world);
     if (env.ZEN_MODEL_TRACE !== undefined) trail[trail.length - 1] += ` ${traceOf(world)}`;
     check(world);
@@ -3360,7 +3365,11 @@ function run(
   }
   names.push("(everything settles)");
   trail.push("(everything settles)");
-  quiesce(world);
+  try {
+    quiesce(world);
+  } catch (error) {
+    throw new Error(`${String(error)}\n  script: ${JSON.stringify(script)}`, { cause: error });
+  }
   if (env.ZEN_MODEL_TRACE !== undefined)
     world.settles.push(
       `\n  settled: ${traceOf(world)}\n    message boxes: ${JSON.stringify(world.composer)}`,
@@ -7330,6 +7339,105 @@ const REGRESSIONS: ReadonlyArray<{
       "w0 picks A in r3#8257",
       "w1's store keeps up#23202",
       "w0 hears storage",
+    ],
+  },
+  {
+    name: "R11: a reply still out when an open item changes its card, then handed on",
+    rule: "moves",
+    threads: 1,
+    script: [
+      "a reply arrives on t1#21628",
+      "w0 hears t1#25260",
+      "w0 pins#7327",
+      "w1 hears t1#57031",
+      "offline#90979",
+      "online#110299",
+      "w0 sends the dock#6946",
+      "an open item arrives on t1#7032",
+      "w0 hears t1#34432",
+      "w0 goes back and forward#3997",
+      "new request",
+    ],
+  },
+  {
+    name: "R11: notes handed on and then refused here are moved by the page that took them only",
+    rule: "pins",
+    threads: 2,
+    script: [
+      "storage full#10095",
+      "offline#126306",
+      "new request#3702",
+      "w0 hears t2#3082",
+      "w1 hears t1#22345",
+      "w1 hears detail t1#44328",
+      "w1 pins#3621",
+      "subagent asks on t2#1954",
+      "w0 hears t1#8139",
+      "w1 number key#8802",
+      "storage recovers#11041",
+      "store open fails#9766",
+      "w1 goes back and forward#13083",
+      "w1 picks B in r1#4569",
+      "w0 hears detail t1#1891",
+      "new request",
+      "w0 number key#7046",
+      "new request",
+    ],
+  },
+  {
+    name: "R11: an end handed on before this window's claim stops its send",
+    rule: "once",
+    threads: 1,
+    script: [
+      "offline#4693",
+      "new request#57732",
+      "new request#105043",
+      "new request#210659",
+      "new request",
+      "new request",
+      "new request",
+      "new request",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "w0 picks A in r1#14383",
+      "online",
+      "w1 duplicated#3757",
+      "w0 hears t1",
+      "w0 loads its config#31487",
+      "w0 duplicated#7517",
+      "offline#18151",
+      "store open fails#24046",
+      "server takes c1#12914",
+      "reply c1#6947",
+      "store open recovers#4729",
+      "w0 hears detail t1#140943",
+      "store open fails#13741",
+      "w0 hears t1",
+      "w1 duplicated#17532",
+      "online#44543",
+      "w1 loads its config#2210",
+      "time passes#11861",
+      "w0 goes back and forward#8579",
+      "w0 hears t1",
+    ],
+  },
+  {
+    name: "R11: pins after an answer this page handed on do not loop through the store",
+    rule: "once",
+    threads: 2,
+    script: [
+      "offline#168507",
+      "online#168542",
+      "new request#7742",
+      "w1 hears t1#33329",
+      "offline#51445",
+      "store open fails#1489",
+      "new request#8170",
+      "w1 hears detail t1#20609",
+      "w1 picks A in r2#16996",
+      "r2 cancelled#6965",
+      "w1 goes back and forward#2783",
+      "w1 pins#5833",
     ],
   },
 ];
