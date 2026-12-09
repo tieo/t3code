@@ -108,8 +108,9 @@ Traps that have broken multiple adapters:
 - **Usage limits.** Classify quota/rate-limit errors as `usage_limit` (with reset time when
   available) rather than generic failures. A limit reported while opening a session goes on
   `ProviderAdapterOpenSessionError.usageLimit`, so the run stops on the limit instead of
-  retrying the open. A seat whose usage readings show the run's model spent fails the run on
-  its limit before any session opens.
+  retrying the open. An automatic send fails on its limit before any session opens when usage
+  readings under 15 minutes old prove its model spent until a known reset; a person's send
+  always tries the seat.
 - **Symlinked workspaces.** Test symlinked paths (such as macOS `/tmp`); providers that compare
   canonical paths break if cwd handling disagrees.
 - **Instructions T3 adds.** Put session-invariant text (orchestration guidance, the user's
