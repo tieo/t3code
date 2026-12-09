@@ -170,6 +170,27 @@ const bundleAgents = Effect.gen(function* () {
 const ACP_TEST_DRIVER = ProviderDriverKind.make("acp-test");
 const decodeUnknownJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
+describe("acpRegistryPromptFailure", () => {
+  it("reads an agent's usage-limit error with its reset, and leaves other errors provider errors", () => {
+    const limited = acpRegistryPromptFailure(
+      "local",
+      new EffectAcpErrors.AcpRequestError({
+        code: -32000,
+        errorMessage: "You have reached your usage limit.",
+        data: { "t3code/usageLimit": { resetAt: "2026-10-19T13:00:00.000Z" } },
+      }),
+    );
+    assert.equal(limited.class, "usage_limit");
+    assert.equal(limited.resetAt, "2026-10-19T13:00:00.000Z");
+    assert.equal(limited.message, "You have reached your usage limit.");
+    const other = acpRegistryPromptFailure(
+      "local",
+      new EffectAcpErrors.AcpRequestError({ code: -32000, errorMessage: "boom", data: {} }),
+    );
+    assert.equal(other.class, "provider_error");
+  });
+});
+
 describe("acpPerTurnPromptUsage", () => {
   it("maps a per-turn sample straight onto TurnTokenUsage", () => {
     assert.deepEqual(
