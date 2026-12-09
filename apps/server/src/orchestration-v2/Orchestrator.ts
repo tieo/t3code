@@ -9004,7 +9004,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource;
+    // A message for a seat that stopped on its usage limit with a reset still ahead waits behind
+    // the limit, as queued runs do, instead of failing on the spent seat. A user's own send
+    // retries unless the seat's readings still show it spent.
+    const limitedRunToQueueBehind = yield* Effect.gen(function* () {
+      if (
+        activeRun !== undefined ||
+        worktreeMissingRun !== undefined ||
+        steerFollowUpSource !== undefined ||
+        (dispatchMode.type !== "queue_after_active" && dispatchMode.type !== "start_immediately") ||
+        command.usageLimitContinuationOfRunId !== undefined ||
+        command.manualContinuationOfRunId !== undefined ||
+        command.restartContinuationOfRunId !== undefined ||
+        isBufferedProviderNotification({ ...command, delegatedCompletion }) ||
+        latestRun?.status !== "failed"
+      ) {
+        return undefined;
+      }
+      const selection =
+        command.modelSelection ??
+        projection.thread.pendingModelSelection ??
+        projection.thread.modelSelection;
+      if (latestRun.providerInstanceId !== selection.instanceId) return undefined;
+      const failure = latestRootProviderFailure(latestRun, projection.turnItems);
+      if (failure?.class !== "usage_limit" || failure.resetAt == null) return undefined;
+      if (Date.parse(failure.resetAt) <= DateTime.toEpochMillis(yield* DateTime.now)) {
+        return undefined;
+      }
+      const sentByUser =
+        command.createdBy === "user" &&
+        (command.creationSource === "web" || command.creationSource === "mobile") &&
+        command.scheduledTaskId === undefined;
+      if (sentByUser && !(yield* seatUsage.spent(selection.instanceId, selection.model))) {
+        return undefined;
+      }
+      return latestRun;
+    });
+    const queueBehindRun =
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? limitedRunToQueueBehind;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -9059,7 +9096,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
     const heldRunsToRelease =
-      sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
+      sentByUserFromClient &&
+      startsOrQueuesRun &&
+      !worktreeSetupUnresolved &&
+      limitedRunToQueueBehind === undefined
         ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
         : [];
     // A message starting on another instance moves the thread off a limited one, and the runs
@@ -9233,21 +9273,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedHoldFields =
         worktreeMissingRun !== undefined
           ? { queueHeld: true as const, queueHoldReason: "failure" as const, queueHeldAt: now }
-          : // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
-            steerFollowUpSource?.status === "cancelled"
-            ? { queueHeld: true as const, queueHoldReason: "restart" as const, queueHeldAt: now }
-            : heldRunsToRelease.length === 0 &&
-                queueIsHeld &&
-                !wakeSkipsHold &&
-                queuedRunStop?.skipsHeldQueue !== true
-              ? {
-                  queueHeld: true as const,
-                  ...(carriedHoldReason === undefined
-                    ? {}
-                    : { queueHoldReason: carriedHoldReason }),
-                  queueHeldAt: now,
-                }
-              : {};
+          : limitedRunToQueueBehind !== undefined
+            ? { queueHeld: true as const, queueHoldReason: "usageLimit" as const, queueHeldAt: now }
+            : // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
+              steerFollowUpSource?.status === "cancelled"
+              ? { queueHeld: true as const, queueHoldReason: "restart" as const, queueHeldAt: now }
+              : heldRunsToRelease.length === 0 &&
+                  queueIsHeld &&
+                  !wakeSkipsHold &&
+                  queuedRunStop?.skipsHeldQueue !== true
+                ? {
+                    queueHeld: true as const,
+                    ...(carriedHoldReason === undefined
+                      ? {}
+                      : { queueHoldReason: carriedHoldReason }),
+                    queueHeldAt: now,
+                  }
+                : {};
       const run: OrchestrationV2Run = {
         id: runId,
         threadId: command.threadId,

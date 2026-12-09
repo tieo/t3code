@@ -106,7 +106,10 @@ Traps that have broken multiple adapters:
 - **Terminal settlement.** Every terminal path (completion, Stop, provider error, process exit) must
   settle open tool calls, subagents, and pending requests.
 - **Usage limits.** Classify quota/rate-limit errors as `usage_limit` (with reset time when
-  available) rather than generic failures.
+  available) rather than generic failures. A limit reported while opening a session goes on
+  `ProviderAdapterOpenSessionError.usageLimit`, so the run stops on the limit instead of
+  retrying the open. A seat whose usage readings show the run's model spent fails the run on
+  its limit before any session opens.
 - **Symlinked workspaces.** Test symlinked paths (such as macOS `/tmp`); providers that compare
   canonical paths break if cwd handling disagrees.
 - **Instructions T3 adds.** Put session-invariant text (orchestration guidance, the user's
