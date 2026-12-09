@@ -502,6 +502,75 @@ it.layer(layer)("InfoItems", (it) => {
     }),
   );
 
+  it.effect("a phone step stays until its session ends it or tells its next act or status", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const session = ThreadId.make("thread-phone");
+      const other = ThreadId.make("thread-phone-other");
+      const phoneStepsOf = (threadId: ThreadId) =>
+        infos
+          .listLive()
+          .pipe(
+            Effect.map((live) =>
+              live.items.filter((item) => item.step === "phone" && item.threadId === threadId),
+            ),
+          );
+      const askPhone = (threadId: ThreadId, key?: string) =>
+        infos.tell({
+          threadId,
+          input: {
+            kind: "act",
+            text: "Type the code from the text message.",
+            url: "https://forms.example/p/1",
+            step: "phone",
+            ...(key === undefined ? {} : { key }),
+          },
+        });
+
+      yield* askPhone(session, "sign-in:bank");
+      yield* askPhone(other);
+      assert.deepStrictEqual(
+        (yield* phoneStepsOf(session)).map((item) => [item.kind, item.step, item.state]),
+        [["act", "phone", "stored"]],
+      );
+      // A result tells nothing about the phone, so the step stays.
+      yield* infos.tell({ threadId: session, input: { kind: "result", text: "Form filled." } });
+      assert.strictEqual((yield* phoneStepsOf(session)).length, 1);
+      // The caller ends it with its key.
+      yield* infos.tell({
+        threadId: session,
+        input: {
+          kind: "act",
+          key: "sign-in:bank",
+          text: "Signed in.",
+          url: "https://forms.example/p/1",
+          ended: true,
+        },
+      });
+      assert.deepStrictEqual(yield* phoneStepsOf(session), []);
+
+      // Or the session moves on: its next status ends the step, another session's stays.
+      yield* askPhone(session);
+      yield* infos.tell({ threadId: session, input: { kind: "status", text: "Paying" } });
+      assert.deepStrictEqual(yield* phoneStepsOf(session), []);
+      assert.strictEqual((yield* phoneStepsOf(other)).length, 1);
+
+      // A new act replaces it the same way.
+      yield* askPhone(session);
+      yield* infos.tell({
+        threadId: session,
+        input: { kind: "act", text: "Approve the payment.", url: "https://pay.example/" },
+      });
+      const acts = (yield* infos.listLive()).items.filter(
+        (item) => item.kind === "act" && item.threadId === session,
+      );
+      assert.deepStrictEqual(
+        acts.map((item) => [item.text, item.step]),
+        [["Approve the payment.", undefined]],
+      );
+    }),
+  );
+
   it.effect("a status past its own eta alerts its session once", () =>
     Effect.gen(function* () {
       const infos = yield* InfoItems.InfoItems;

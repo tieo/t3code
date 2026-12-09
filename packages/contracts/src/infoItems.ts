@@ -20,6 +20,10 @@ export type TellUserKind = typeof TellUserKind.Type;
 export const InfoItemKind = Schema.Literals([...TellUserKind.literals, "secret"]);
 export type InfoItemKind = typeof InfoItemKind.Type;
 
+/** `phone`: the user does the act on their phone; the calling session ends it, not the user. */
+export const InfoItemStep = Schema.Literals(["phone"]);
+export type InfoItemStep = typeof InfoItemStep.Type;
+
 /** `known`: a fact a system reports (a usage reset, a scheduled run). `estimate`: a guess. */
 export const InfoItemEtaKind = Schema.Literals(["known", "estimate"]);
 export type InfoItemEtaKind = typeof InfoItemEtaKind.Type;
@@ -76,6 +80,12 @@ export const TellUserInput = Schema.Struct({
   url: Schema.optional(
     Schema.String.annotate({ description: "act: the page where the user acts. Others: a link." }),
   ),
+  step: Schema.optional(
+    InfoItemStep.annotate({
+      description:
+        "act: phone when the user does it on their phone (a form_ask_page link). No Done: you end it, by `key` with ended:true or your next act or status.",
+    }),
+  ),
 });
 export type TellUserInput = typeof TellUserInput.Type;
 
@@ -109,6 +119,7 @@ export function tellUserRefusal(input: TellUserInput, now: string): string | nul
   } else if (input.options !== undefined) {
     return "only decide takes options.";
   }
+  if (input.step !== undefined && input.kind !== "act") return "only act takes step.";
   if (input.kind === "act" && input.url === undefined) {
     return "act needs url: the page where the user does it.";
   }
@@ -162,6 +173,7 @@ export const InfoItem = Schema.Struct({
   key: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(Schema.String)),
   url: Schema.optional(Schema.String),
+  step: Schema.optional(InfoItemStep),
   eta: Schema.optional(IsoDateTime),
   etaKind: Schema.optional(InfoItemEtaKind),
   /** Earlier etas of this key, oldest first, so a slip shows. */

@@ -1,21 +1,29 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   readInfoItems,
+  undelivered,
   type ClientInfoItem,
   type ClientTurnEnd,
   type InfoItemsMachineResult,
 } from "@t3tools/client-runtime/state/info-items";
 import { deriveZenOverview } from "@t3tools/client-runtime/state/zen-overview";
 import { readZenOpenItems, type ZenOpenItem } from "@t3tools/client-runtime/state/zen-queue";
-import type { EnvironmentId, InfoItemsListResult } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type InfoItemsListResult,
+} from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
 import { useThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
+import { readEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { homeListFilterEnvironments } from "../home/home-list-filter-menu";
 import { useHomeListOptions } from "../home/home-list-options";
+import { createItemReporter, type ItemReport } from "./zenSeen";
 
 const NO_ENVIRONMENTS: ReadonlyArray<EnvironmentId> = [];
 
@@ -161,6 +169,37 @@ function useZenMachines() {
   };
 }
 
+// Each item goes to the server once per app run, however many screens read the stream.
+const reportDelivered = createItemReporter();
+
+/**
+ * Tells each machine this device received its items, wherever the stream is read: the thread
+ * list's badge keeps it open, so delivery does not wait for the overview. A machine this session
+ * may not operate would refuse the mark, so it is never asked.
+ */
+function useReportDelivered(items: ReadonlyArray<ClientInfoItem>) {
+  const markDelivered = useAtomCommand(serverEnvironment.markInfoItemsDelivered, {
+    label: "info items delivered",
+  });
+  const send: ItemReport = async (environmentId, itemIds) =>
+    (await markDelivered({ environmentId, input: { itemIds: [...itemIds] } }))._tag === "Success";
+  const pending = undelivered(items);
+  const pendingKey = pending.map((item) => `${item.environmentId}\n${item.itemId}`).join("\n");
+  // Read when sending: an item skipped because the session is still loading goes with the next list.
+  const deliver = useEffectEvent(() =>
+    reportDelivered(
+      pending.filter((item) =>
+        readEnvironmentScope(item.environmentId, AuthOrchestrationOperateScope),
+      ),
+      send,
+    ),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the server this device received the items
+  useEffect(() => {
+    if (pendingKey !== "") deliver();
+  }, [pendingKey]);
+}
+
 /**
  * The Zen overview of the machines in view: every session in its section, the provider limits,
  * and the machines whose items are not known yet.
@@ -178,6 +217,7 @@ export function useZenOverview() {
         .join("\n"),
     ),
   );
+  useReportDelivered(data.items);
   const shells = useThreadShells();
   const current = useZenNow();
   const inView = new Set(environments.map((environment) => environment.environmentId));
