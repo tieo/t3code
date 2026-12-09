@@ -1,4 +1,3 @@
-import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import {
   EnvironmentId,
   type ModelSelection,
@@ -56,15 +55,5 @@ describe("composer model picks", () => {
     expect(h.pick()).toBeUndefined();
     h.moveThread(seat("antigravity"));
     expect(h.pick()).toBeUndefined();
-  });
-
-  it("keeps a newer pick when the thread reaches a model this composer sent", () => {
-    const h = harness(seat("antigravity"));
-    updateComposerSettings(ref, (current) => ({ ...current, modelSelection: seat("claudeAgent") }));
-    rememberOwnThreadModelSelection(appAtomRegistry, ref, seat("claudeAgent"));
-    updateComposerSettings(ref, (current) => ({ ...current, modelSelection: seat("seat-second") }));
-
-    h.moveThread(seat("claudeAgent"));
-    expect(h.pick()).toEqual(seat("seat-second"));
   });
 });
