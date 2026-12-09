@@ -39,12 +39,14 @@ import {
   type EnvironmentMachineKind,
   type ThreadGroup,
 } from "@t3tools/contracts";
-import { toServerClock } from "@t3tools/client-runtime/clock";
+import { minuteTick, toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import {
   heldQueueSendingThreadKeysAtom,
   heldQueueThreadKey,
+  limitedThreadStatusLabel,
+  limitResetAhead,
   resolveHeldQueuePresentation,
   type HeldQueueTone,
 } from "@t3tools/client-runtime/state/held-queue";
@@ -54,7 +56,15 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
-import { memo, useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import {
   Platform,
   Pressable,
@@ -1638,9 +1648,22 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     // A completion read from rows that are still checking in can be old news.
     unread: isUnread && !syncing,
   });
+  const limitResetAt = status === "limited" ? (thread.runtime?.usageLimitResetAt ?? null) : null;
+  // Subscribing to the boolean re-renders a row once when its reset passes, not every minute.
+  const showsLimitReset = useSyncExternalStore(minuteTick.subscribe, () =>
+    limitResetAhead(limitResetAt, Date.parse(`${minuteTick.getSnapshot()}:00.000Z`)),
+  );
   const statusLabel = statusEntry && {
     ...statusEntry,
-    label: statusEntry.label === null ? null : m(statusEntry.label),
+    label:
+      status === "limited"
+        ? limitedThreadStatusLabel({
+            resetAheadAt: showsLimitReset ? limitResetAt : null,
+            resolve: m,
+          })
+        : statusEntry.label === null
+          ? null
+          : m(statusEntry.label),
   };
   const recede = shouldRecedeThreadListRow({
     status,
