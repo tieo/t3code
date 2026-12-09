@@ -3373,6 +3373,8 @@ const replay =
     : env.ZEN_MODEL_SEED === undefined
       ? { seed: 20261208 }
       : { seed: Number(env.ZEN_MODEL_SEED), path: env.ZEN_MODEL_PATH ?? "" };
+// ZEN_MODEL_NOSHRINK reports the first failing sequence as found, for one that shrinks too slowly.
+const shrink = env.ZEN_MODEL_NOSHRINK === undefined ? {} : { endOnFailure: true };
 
 describe.each<[string, Rule]>([
   ["a request still waiting is reachable in Zen", "reachable"],
@@ -3388,7 +3390,7 @@ describe.each<[string, Rule]>([
         const { failure } = run(threadCount, choices, new Set([rule]));
         if (failure !== null) throw new Error(failure);
       }),
-      { numRuns: Number(env.ZEN_MODEL_RUNS ?? 300), ...replay },
+      { numRuns: Number(env.ZEN_MODEL_RUNS ?? 300), ...replay, ...shrink },
     );
   });
 });
@@ -3413,7 +3415,7 @@ describe.each<[string, Rule]>([
         const { failure } = run(threadCount, choices, new Set([rule]), ONE_WINDOW);
         if (failure !== null) throw new Error(failure);
       }),
-      { numRuns: Number(env.ZEN_MODEL_RUNS ?? 300), ...replay },
+      { numRuns: Number(env.ZEN_MODEL_RUNS ?? 300), ...replay, ...shrink },
     );
   });
 });
@@ -7105,6 +7107,83 @@ const REGRESSIONS: ReadonlyArray<{
       "w0 takes back c3#8644",
       "w0 reloads#4949",
       "new request",
+    ],
+  },
+  {
+    name: "R11: a refused reply moved past before the store ran its end, then the page is replaced",
+    rule: "once",
+    threads: 2,
+    script: [
+      "store open fails#5835",
+      "t2 deleted#8812",
+      "offline#136843",
+      "new request#6988",
+      "w1's store falls behind#15800",
+      "online#244035",
+      "w1 hears t1#52380",
+      "offline#25982",
+      "w0 hears t2#37781",
+      "w1 pins#36655",
+      "w1 sends the dock#18262",
+      "w0 hears t1#52377",
+      "w0 types#5719",
+      "w0 sends the dock#21548",
+      "subagent asks on t2#8044",
+      "online#77454",
+      "t1 archived#2396",
+      "w0 hears t1#12051",
+      "w1 hears detail t1#8881",
+      "w0's store falls behind#3222",
+      "w1 hears t2#3495",
+      "w1 hears t1#7836",
+      "w0 loads its config#27871",
+      "store open recovers#9138",
+      "w1 loads its config#4241",
+      "server takes c6#13662",
+      "w0 hears detail t1#81998",
+      "w0 pins#7960",
+      "w0 hears t2#154997",
+      "a moment passes#14222",
+      "new request",
+      "reply c6#1406",
+      "w0 next#4154",
+      "w0 duplicated#241",
+      "w1 duplicated#9978",
+    ],
+  },
+  {
+    name: "R11: an answer sent from memory while the store was full, a stale hand-off copy before it",
+    rule: "elsewhere",
+    threads: 2,
+    script: [
+      "new request#14484",
+      "offline#174373",
+      "new request",
+      "online#5557",
+      "w0 hears t1#114141",
+      "w1 loads its config#980",
+      "new request#4276",
+      "offline#4544",
+      "storage full#17980",
+      "w0 hears detail t1#30826",
+      "w0 number key#12520",
+      "w0 reloads#9116",
+      "new request#474",
+      "new request#192050",
+      "w0 hears t1#35562",
+      "online#72137",
+      "w0 hears detail t1#74845",
+      "new request",
+      "w1 takes a stale copy of a hand-off#5607",
+      "new request",
+      "w0 loads its config#10620",
+      "w0 picks A in r5#1961",
+      "server takes c2#25022",
+      "c2 is not confirmed in time#43843",
+      "w0 picks A in r1#4381",
+      "w0 approves r2#11942",
+      "server accepts c3, the request stays#14054",
+      "w0 hears t1",
     ],
   },
 ];
