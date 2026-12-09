@@ -126,7 +126,26 @@ export function registerMistralVibeAcpExtensions(context: AcpAdapterV2ExtensionC
   );
 }
 
+/** ACP has no usage-limit error; an agent may mark one with T3's own `data` key and its reset. */
+const AcpUsageLimitErrorData = Schema.Struct({
+  "t3code/usageLimit": Schema.Struct({ resetAt: Schema.optionalKey(Schema.String) }),
+});
+const usageLimitErrorData = Schema.decodeUnknownOption(AcpUsageLimitErrorData);
+
 export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
+  const usageLimit = isAcpRequestError(cause)
+    ? Option.getOrUndefined(usageLimitErrorData(cause.data))
+    : undefined;
+  if (isAcpRequestError(cause) && usageLimit !== undefined) {
+    return makeProviderFailure({
+      cause,
+      message: cause.errorMessage,
+      code: String(cause.code),
+      class: "usage_limit",
+      retryable: true,
+      resetAt: usageLimit["t3code/usageLimit"].resetAt ?? null,
+    });
+  }
   return makeProviderFailure({
     cause,
     ...(isAcpRequestError(cause)
