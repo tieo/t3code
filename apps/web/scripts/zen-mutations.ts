@@ -1059,6 +1059,17 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
       ["          for (const held of op.held ?? []) gone[held.commandId] ??= iso(now);\n", ""],
     ],
   },
+  {
+    name: "R105 a claim answered after its entry was ended and dropped still sends",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "    (stored?.commandId !== commandId && ctx.s.outbox.gone[commandId] !== undefined)",
+        "    false",
+      ],
+    ],
+  },
 ];
 
 const web = NodePath.join(import.meta.dirname, "..");
