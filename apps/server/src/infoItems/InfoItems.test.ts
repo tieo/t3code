@@ -793,3 +793,41 @@ it.layer(layer)("InfoItems", (it) => {
     }),
   );
 });
+
+// Its own store: moving the clock a day on would make other tests' slots overdue.
+it.effect("result checks stop at a daily cap per model, counted beside its miss rate", () =>
+  Effect.gen(function* () {
+    const infos = yield* InfoItems.InfoItems;
+    const thread = ThreadId.make("thread-model-cap");
+    const untold = (index: number) =>
+      infos.recordTurnEnd({
+        runId: `run-cap-${index}`,
+        threadId: thread,
+        model: "model-cap",
+        told: false,
+        lastMessage: "Done.",
+      });
+    const cap = InfoItems.RESULT_CHECKS_PER_DAY;
+    const claimed: Array<boolean> = [];
+    for (let index = 0; index <= cap; index += 1) {
+      yield* untold(index);
+      claimed.push(yield* infos.claimCheck(`run-cap-${index}`));
+    }
+    assert.strictEqual(claimed.filter(Boolean).length, cap);
+    assert.strictEqual(claimed.at(-1), false);
+    const rate = (yield* infos.missRates()).find((row) => row.model === "model-cap");
+    assert.strictEqual(rate?.checksToday, cap);
+    assert.strictEqual(rate?.checksPerDay, cap);
+    // A turn is checked once, however often it is claimed.
+    assert.strictEqual(yield* infos.claimCheck("run-cap-0"), false);
+
+    // A day later the count starts over.
+    yield* TestClock.adjust("25 hours");
+    yield* untold(cap + 1);
+    assert.strictEqual(yield* infos.claimCheck(`run-cap-${cap + 1}`), true);
+    assert.strictEqual(
+      (yield* infos.missRates()).find((row) => row.model === "model-cap")?.checksToday,
+      1,
+    );
+  }).pipe(Effect.provide(layer)),
+);
