@@ -83,6 +83,7 @@ const runProviders = Effect.fn("cli.providers")(function* (flags: {
 
     if (!flags.watch) {
       const readout = yield* RunningServer.serverClient(origin, [AuthOrchestrationReadScope]).pipe(
+        Effect.mapError(unreachable),
         Effect.flatMap((client) => readWith(client)(undefined)),
       );
       return yield* flags.json ? printJson(readout) : printText(readout);
@@ -91,7 +92,9 @@ const runProviders = Effect.fn("cli.providers")(function* (flags: {
     let seen: string | undefined;
     // Each pass holds one session; it reads until the session nears its end, then signs in again.
     const pass = Effect.gen(function* () {
-      const client = yield* RunningServer.serverClient(origin, [AuthOrchestrationReadScope]);
+      const client = yield* RunningServer.serverClient(origin, [AuthOrchestrationReadScope]).pipe(
+        Effect.mapError(unreachable),
+      );
       const read = readWith(client);
       const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(SESSION_REUSE);
       while ((yield* Clock.currentTimeMillis) < until) {
