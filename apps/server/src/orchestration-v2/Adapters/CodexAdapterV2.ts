@@ -2206,6 +2206,9 @@ function codexRolloutLineCarriesMessage(line: string, messageId: string): boolea
   );
 }
 
+const codexHomeOf = (settings: CodexSettings, environment: NodeJS.ProcessEnv) =>
+  settings.homePath || environment.CODEX_HOME || "~/.codex";
+
 // Rollouts sit under sessions/YYYY/MM/DD, named for the thread; newest days are searched first.
 const locateCodexRollout = Effect.fnUntraced(function* (
   fileSystem: FileSystem.FileSystem,
@@ -2247,7 +2250,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   { instanceId, environment, enabled, config }: ProviderAdapterDriverCreateInput<CodexSettings>,
   hooks: Pick<
     CodexAdapterV2Options,
-    "onUsageLimits" | "resolveRuntime" | "compatibility" | "models"
+    "onUsageLimits" | "resolveRuntime" | "historyHomePath" | "compatibility" | "models"
   > = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
@@ -2309,6 +2312,11 @@ export interface CodexAdapterV2Options {
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
+  /**
+   * The home `resolveRuntime` runs Codex in, known without resolving it: resolving can refresh
+   * sign-in tokens, which a history read must not do.
+   */
+  readonly historyHomePath?: string;
   readonly compatibility?: (
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
@@ -2366,7 +2374,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId;
         if (nativeThreadId == null) return "unknown" as const;
         const codexHome = expandHomePath(
-          adapterOptions.settings.homePath || adapterOptions.environment.CODEX_HOME || "~/.codex",
+          adapterOptions.historyHomePath ??
+            codexHomeOf(adapterOptions.settings, adapterOptions.environment),
           yield* HostProcess.HomeDirectory,
         );
         const rollout = yield* locateCodexRollout(
@@ -2418,10 +2427,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
-        const codexHome =
-          (resolvedRuntime?.config ?? adapterOptions.settings).homePath ||
-          (resolvedRuntime?.environment ?? adapterOptions.environment).CODEX_HOME ||
-          "~/.codex";
+        const codexHome = codexHomeOf(
+          resolvedRuntime?.config ?? adapterOptions.settings,
+          resolvedRuntime?.environment ?? adapterOptions.environment,
+        );
         // Read once per native thread: Codex resends additionalContext whenever a value changes.
         const userInstructionsByThread = new Map<string, ReadonlyArray<UserInstructionFile>>();
         const userInstructionsFor = Effect.fn("CodexAdapterV2.userInstructionsFor")(function* (
