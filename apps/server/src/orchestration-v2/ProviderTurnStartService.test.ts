@@ -547,7 +547,7 @@ function makeLocalCommandHarness(input: {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly logoutFailure?: string;
   readonly openFailure?: unknown;
-  readonly seatSpentUntil?: { readonly resetAt: string | null };
+  readonly seatSpentUntil?: { readonly resetAt: string; readonly seatName: string };
   readonly ensureThreadFailure?: unknown;
   readonly historyReadFailureAfterFallback?: unknown;
   readonly resumeFailure?: ProviderAdapter.ProviderAdapterV2Error;
@@ -2814,30 +2814,49 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
 // Dotfiles, 9 Dec: sends to threads on an Antigravity seat out until the 14th each waited
 // minutes on a session open that failed, so their messages never ran.
 effectIt.effect(
-  "fails the run on its usage limit without opening a seat its readings show spent",
+  "fails an agent's run on its usage limit without opening a seat fresh readings prove spent",
   () =>
     Effect.gen(function* () {
       const harness = makeLocalCommandHarness({
         text: "Continue",
-        seatSpentUntil: { resetAt: "2026-12-14T00:34:56.000Z" },
+        createdBy: "agent",
+        seatSpentUntil: { resetAt: "2026-12-14T00:34:56.000Z", seatName: "Antigravity" },
       });
 
       yield* harness.startWithRetry;
 
       expect(harness.open).not.toHaveBeenCalled();
-      expect(harness.projection().runs.at(-1)).toMatchObject({ status: "failed", startedAt: null });
+      expect(harness.projection().runs.at(-1)).toMatchObject({
+        status: "failed",
+        startedAt: null,
+      });
       expect(harness.projection().turnItems).toMatchObject([
         {
           type: "error",
           status: "failed",
+          nodeId: harness.projection().runs.at(-1)?.rootNodeId,
           failure: {
             class: "usage_limit",
-            message: "The codex-personal seat is out of usage until 2026-12-14T00:34:56.000Z.",
+            message: "Antigravity is out of usage until 2026-12-14T00:34:56.000Z.",
             resetAt: "2026-12-14T00:34:56.000Z",
           },
         },
       ]);
     }),
+);
+
+effectIt.effect("a person's send tries a seat its readings show spent", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      seatSpentUntil: { resetAt: "2026-12-14T00:34:56.000Z", seatName: "Antigravity" },
+      openFailure: new Error("provider session rejected"),
+    });
+
+    yield* harness.startWithRetry.pipe(Effect.ignore);
+
+    expect(harness.open).toHaveBeenCalled();
+  }),
 );
 
 effectIt.effect("records a usage limit the provider reports while opening, without a retry", () =>
