@@ -401,8 +401,9 @@ function main(): void {
   // State is saved only once the report is delivered, so a failed send repeats it next run.
   const commits: (() => void)[] = [];
 
-  git("fetch", "--quiet", "origin", "main", "--tags");
-  git("fetch", "--quiet", "upstream", "--tags");
+  // The clone mirrors both remotes, so a tag moved there (a history rewrite, an upstream retag) is taken as it is.
+  git("fetch", "--quiet", "--force", "origin", "main", "--tags");
+  git("fetch", "--quiet", "--force", "upstream", "--tags");
 
   const tags: TagInfo[] = git(
     "for-each-ref",
