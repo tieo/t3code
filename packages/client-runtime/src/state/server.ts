@@ -7,8 +7,10 @@ import {
   withI18nMessage,
 } from "../errors/translatable.ts";
 import {
+  applyInfoItemsEvent,
   type DesktopUpdateChannel,
   type EnvironmentId,
+  type InfoItemsListResult,
   type ProviderInstanceId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
@@ -2194,9 +2196,20 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:open-items:live",
       tag: WS_METHODS.openItemsSubscribe,
     }),
+    // The server sends the list once, then changes; each resubscription starts from a snapshot.
     infoItemsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:info-items:live",
       tag: WS_METHODS.infoItemsSubscribe,
+      transform: (events) =>
+        events.pipe(
+          Stream.mapAccum(
+            (): InfoItemsListResult | undefined => undefined,
+            (current, event) => {
+              const next = applyInfoItemsEvent(current, event);
+              return [next, [next]] as const;
+            },
+          ),
+        ),
     }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
