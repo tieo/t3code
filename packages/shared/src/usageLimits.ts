@@ -18,7 +18,7 @@ import {
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
-import { chainEntryNamesModel } from "./modelChain.ts";
+import { chainEntryNamesModel, chainEntryServedBy } from "./modelChain.ts";
 
 import * as DateTime from "effect/DateTime";
 
@@ -167,10 +167,12 @@ export function pickBySeatRoom<Entry, Candidate extends { readonly room: SeatMod
 }
 
 /**
- * The model a new thread starts on. An explicit pick stands. Otherwise, when the default's seat
- * reads full for its model, the same model on another seat of its group, then each model of the
- * chain after the default's on a seat of that group, by {@link pickBySeatRoom}. Without settings
- * no seat's group is known, so the thread stays on the default.
+ * The model a new thread starts on. An explicit pick stands. The chain's first entry, when it is
+ * the default, takes a seat of its group by {@link pickBySeatRoom}, then the chain's later entries
+ * of that group; a default pinned to a seat (an entry's pin, a project's own default) leaves it
+ * only when its readings show it full. `moved` says the selection is not the default, `fallback`
+ * that the default reads full. Without settings no seat's group is known, so the thread
+ * stays on the default.
  */
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
@@ -182,17 +184,28 @@ export function resolveNewThreadModelSelection(input: {
   readonly projectId?: ProjectId | null;
 }) {
   const selection = input.explicitSelection ?? input.defaultSelection;
-  const unchanged = { selection, fallback: null };
+  const unchanged = { selection, fallback: null, moved: false };
   if (input.explicitSelection || !selection) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
-  if (!provider || seatModelRoom(provider, selection.model, input.now)._tag !== "full")
-    return unchanged;
-  const window = exhaustedUsageWindow(provider, input.now, selection.model);
   const settings = input.settings;
-  if (settings === undefined) return unchanged;
+  if (!provider || settings === undefined) return unchanged;
+  const defaultRoom = seatModelRoom(provider, selection.model, input.now);
   const groupOf = (instanceId: ProviderInstanceId) =>
     settings.providerInstances[instanceId]?.seatGroup;
   const group = groupOf(provider.instanceId);
+  const first = input.modelChain[0];
+  const own: ModelChainEntry =
+    first !== undefined &&
+    first.instanceId === undefined &&
+    chainEntryNamesModel(first, provider.driver, selection.model)
+      ? first
+      : {
+          driver: provider.driver,
+          model: selection.model,
+          ...(selection.options === undefined ? {} : { options: selection.options }),
+          instanceId: provider.instanceId,
+        };
+  if (own.instanceId !== undefined && defaultRoom._tag !== "full") return unchanged;
   const usable = (seat: ServerProvider) =>
     seat.enabled &&
     seat.installed &&
@@ -200,13 +213,25 @@ export function resolveNewThreadModelSelection(input: {
     isProviderAvailable(seat) &&
     groupOf(seat.instanceId) === group &&
     resolveProjectProviderInstanceEnabled(settings, input.projectId ?? null, seat.instanceId);
-  const own = { driver: provider.driver, model: selection.model, options: selection.options };
   const at = input.modelChain.findIndex((entry) =>
     chainEntryNamesModel(entry, provider.driver, selection.model),
   );
-  const pick = pickBySeatRoom([own, ...input.modelChain.slice(at + 1)], (entry) =>
+  const pinnedFull = own.instanceId !== undefined;
+  const entries = [
+    // A full pinned default may still run on another seat of its group.
+    pinnedFull
+      ? {
+          driver: own.driver,
+          model: own.model,
+          ...(own.options === undefined ? {} : { options: own.options }),
+          ...(group === undefined ? {} : { seatGroup: group }),
+        }
+      : own,
+    ...input.modelChain.slice(at + 1),
+  ];
+  const pick = pickBySeatRoom(entries, (entry) =>
     input.providers.flatMap((seat) => {
-      if (seat.driver !== entry.driver || !usable(seat)) return [];
+      if (!usable(seat) || !chainEntryServedBy(entry, seat, groupOf(seat.instanceId))) return [];
       // A seat that has not listed its models yet takes the entry's model as named.
       const model =
         seat.models.length === 0
@@ -219,14 +244,20 @@ export function resolveNewThreadModelSelection(input: {
       return [{ instanceId: seat.instanceId, model, room: seatModelRoom(seat, model, input.now) }];
     }),
   );
-  if (pick === null) return unchanged;
+  if (
+    pick === null ||
+    (pick.candidate.instanceId === selection.instanceId && pick.candidate.model === selection.model)
+  )
+    return unchanged;
+  const window = exhaustedUsageWindow(provider, input.now, selection.model);
   return {
     selection: {
       instanceId: pick.candidate.instanceId,
       model: pick.candidate.model,
       ...(pick.entry.options === undefined ? {} : { options: pick.entry.options }),
     },
-    fallback: { provider, resetsAt: window?.resetsAt ?? null },
+    fallback: defaultRoom._tag === "full" ? { provider, resetsAt: window?.resetsAt ?? null } : null,
+    moved: true,
   };
 }
 

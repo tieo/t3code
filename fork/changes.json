@@ -231,7 +231,7 @@
     },
     {
       "id": "limited-thread-fallback",
-      "summary": "A thread whose model hits its usage limit continues on the next entry of an ordered cross-provider model list",
+      "summary": "An ordered cross-provider model list generalising upstream's default and fallback models (#26164, new threads only), migrated losslessly both ways; a separate default-off setting moves a thread that hits its usage limit to the next entry with room; personal/work seat groups are a fork layer on top, an entry without a group being the upstream form",
       "terms": [
         "usage limit fallback model",
         "limited thread fallback",
@@ -239,7 +239,10 @@
         "modelChain",
         "ordered fallback models"
       ],
-      "upstream": ["https://github.com/pingdotgg/t3code/discussions/48846"]
+      "upstream": {
+        "plan": "comment on #48846 with the settled design (ordered list on top of #26164, migration, default-off running-thread move) once merged and the recorded switch works",
+        "issue": "https://github.com/pingdotgg/t3code/discussions/48846"
+      }
     },
     {
       "id": "thread-send-mode-next",
