@@ -32,16 +32,16 @@ const opus = {
   model: "claude-opus",
   options: [{ id: "effort", value: "high" }],
 };
-const geminiEntry = { instanceId: agySeat, driver: antigravity, model: "gemini-neon" };
+const geminiEntry = { driver: antigravity, model: "gemini-neon" };
 const opusEntry = {
-  instanceId: alfred,
   driver: claudeAgent,
   model: "claude-opus",
   options: opus.options,
+  seatGroup: "personal",
 };
 
 describe("model chain migration", () => {
-  it("builds the chain from the default and fallback models once, on their seats", () => {
+  it("builds the chain from the default and fallback models once, in their seats' groups", () => {
     const migrated = migrateModelChain(
       settings({ defaultModelSelection: gemini, fallbackModelSelection: opus }),
     );
@@ -74,12 +74,9 @@ describe("model chain patches", () => {
     settings({ defaultModelSelection: opus, fallbackModelSelection: gemini }),
   );
 
-  it("starts new threads on the first entry's own seat, never another seat of its driver", () => {
+  it("starts new threads on a seat of the first entry's group, never another group's", () => {
     const next = applyServerSettingsPatch(current, {
-      modelChain: [
-        { instanceId: codexPersonal, driver: codex, model: "gpt-6" },
-        opusEntry,
-      ],
+      modelChain: [{ driver: codex, model: "gpt-6", seatGroup: "personal" }, opusEntry],
     });
     expect(next.defaultModelSelection).toEqual({ instanceId: codexPersonal, model: "gpt-6" });
     expect(next.fallbackModelSelection).toEqual(opus);
@@ -88,22 +85,46 @@ describe("model chain patches", () => {
     expect(emptied.fallbackModelSelection).toBeNull();
   });
 
-  it("keeps the same model on two seats as two entries", () => {
+  it("starts new threads on the seat an entry is pinned to", () => {
+    const next = applyServerSettingsPatch(current, {
+      modelChain: [{ driver: codex, model: "gpt-6", instanceId: codexWork }],
+    });
+    expect(next.defaultModelSelection).toEqual({ instanceId: codexWork, model: "gpt-6" });
+  });
+
+  it("serves an entry from a seat added to its group after the list was saved", () => {
+    const saved = applyServerSettingsPatch(
+      { ...current, providerInstances: { [alfred]: current.providerInstances[alfred]! } },
+      { modelChain: [{ driver: codex, model: "gpt-6", seatGroup: "personal" }] },
+    );
+    // No seat of the group runs the driver yet: the driver's default instance stands in.
+    expect(saved.defaultModelSelection?.instanceId).toBe("codex");
+    const added = applyServerSettingsPatch(saved, {
+      providerInstances: {
+        ...saved.providerInstances,
+        [codexPersonal]: { driver: codex, seatGroup: "personal" },
+      },
+    });
+    expect(added.defaultModelSelection).toEqual({ instanceId: codexPersonal, model: "gpt-6" });
+    expect(added.modelChain).toEqual(saved.modelChain);
+  });
+
+  it("keeps the same model in two groups as two entries", () => {
     const next = applyServerSettingsPatch(current, {
       modelChain: [
-        { instanceId: codexPersonal, driver: codex, model: "gpt-6" },
-        { instanceId: codexWork, driver: codex, model: "gpt-6" },
-        { instanceId: codexPersonal, driver: codex, model: "gpt-6" },
+        { driver: codex, model: "gpt-6", seatGroup: "personal" },
+        { driver: codex, model: "gpt-6", seatGroup: "work" },
+        { driver: codex, model: "gpt-6", seatGroup: "personal" },
       ],
     });
-    expect(next.modelChain.map((entry) => entry.instanceId)).toEqual([codexPersonal, codexWork]);
+    expect(next.modelChain.map((entry) => entry.seatGroup)).toEqual(["personal", "work"]);
   });
 
   describe("an older client's writes", () => {
     const longer = applyServerSettingsPatch(current, {
       modelChain: [
         ...current.modelChain,
-        { instanceId: alfred, driver: claudeAgent, model: "claude-sonnet" },
+        { driver: claudeAgent, model: "claude-sonnet", seatGroup: "personal" },
       ],
     });
 

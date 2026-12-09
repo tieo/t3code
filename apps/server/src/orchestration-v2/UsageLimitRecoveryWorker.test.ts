@@ -4,6 +4,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  type ModelChainEntry,
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
   type ServerProvider,
@@ -504,13 +505,13 @@ describe("seatMoveCommands", () => {
     const claudeAgent = ProviderDriverKind.make("claudeAgent");
     // The user's chain: Gemini and Claude on Antigravity, then Claude on a Claude account.
     const chain = [
-      { instanceId: agy, driver: antigravity, model: "gemini-neon" },
-      { instanceId: agy, driver: antigravity, model: "claude-opus" },
+      { driver: antigravity, model: "gemini-neon", seatGroup: "personal" },
+      { driver: antigravity, model: "claude-opus", seatGroup: "personal" },
       {
-        instanceId: ProviderInstanceId.make("claude-a"),
         driver: claudeAgent,
         model: "claude-opus",
         options: [{ id: "effort", value: "high" }],
+        seatGroup: "personal",
       },
     ];
     const chainOn = { move: false, waitForResetMs: HOUR_MS, chain };
@@ -613,6 +614,41 @@ describe("seatMoveCommands", () => {
           }),
         ),
         { instanceId: agy, model: "gemini-neon" },
+      );
+    });
+
+    it("moves onto a seat added to the entry's group after the list was saved", () => {
+      const providers = [
+        agySeat("agy-a", [gemini(100), claude(100)]),
+        provider("claude-a", [window(100)]),
+        provider("claude-new", [window(10)]),
+      ];
+      assert.equal(
+        switchTarget(
+          walk(providers, { groups: new Map([...seats, ["claude-new", "personal"]]) }),
+        )?.instanceId,
+        "claude-new",
+      );
+    });
+
+    it("takes only the seat an entry is pinned to", () => {
+      const pinned = [
+        chain[0]!,
+        { driver: claudeAgent, model: "claude-opus", instanceId: ProviderInstanceId.make("claude-a") },
+      ];
+      const providers = [
+        agySeat("agy-a", [gemini(100), claude(100)]),
+        provider("claude-a", [window(90)]),
+        provider("claude-b", [window(10)]),
+      ];
+      assert.equal(
+        switchTarget(walk(providers, { rule: { ...chainOn, chain: pinned } }))?.instanceId,
+        "claude-a",
+      );
+      assert.isNull(
+        walk([providers[0]!, provider("claude-a", [window(100)]), providers[2]!], {
+          rule: { ...chainOn, chain: pinned },
+        }),
       );
     });
 
@@ -808,9 +844,9 @@ it.effect("a sweep walks a chain of more than one model only with its own settin
     const thread = failedThread(HOUR_MS, -3 * HOUR_MS);
     const agy = ProviderInstanceId.make("agy-a");
     const antigravity = ProviderDriverKind.make("antigravity");
-    const chain = [
-      { instanceId: agy, driver: antigravity, model: "gemini-neon" },
-      { instanceId: agy, driver: antigravity, model: "claude-opus" },
+    const chain: ReadonlyArray<ModelChainEntry> = [
+      { driver: antigravity, model: "gemini-neon" },
+      { driver: antigravity, model: "claude-opus" },
     ];
     const run = (modelChain: typeof chain, continueLimitedThreadsDownModelChain = true) =>
       Effect.gen(function* () {

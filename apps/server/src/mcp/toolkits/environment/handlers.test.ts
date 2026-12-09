@@ -294,11 +294,7 @@ it("preferences cuts writing-style instructions at a whole grapheme", () => {
 
 it.effect("t3_environment_preferences_update sets the model order and reads it back", () => {
   const modelChain = [
-    {
-      instanceId: ProviderInstanceId.make("antigravity"),
-      driver: ProviderDriverKind.make("antigravity"),
-      model: "gemini-4-neon",
-    },
+    { driver: ProviderDriverKind.make("antigravity"), model: "gemini-4-neon", seatGroup: "work" },
     {
       instanceId: ProviderInstanceId.make("claudeAgent"),
       driver: ProviderDriverKind.make("claudeAgent"),
@@ -309,11 +305,18 @@ it.effect("t3_environment_preferences_update sets the model order and reads it b
   return Effect.gen(function* () {
     const toolkit = yield* EnvironmentToolkit;
     const result = yield* toolkit
-      .handle("t3_environment_preferences_update", { modelChain })
+      .handle("t3_environment_preferences_update", {
+        modelChain,
+        continueLimitedThreadsDownModelChain: true,
+      })
       .pipe(Stream.unwrap, Stream.runCollect);
 
     expect(saved?.modelChain).toEqual(modelChain);
-    expect(result.at(-1)?.result).toMatchObject({ modelChain });
+    expect(saved?.continueLimitedThreadsDownModelChain).toBe(true);
+    expect(result.at(-1)?.result).toMatchObject({
+      modelChain,
+      continueLimitedThreadsDownModelChain: true,
+    });
   }).pipe(
     Effect.provide(
       McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
@@ -323,7 +326,12 @@ it.effect("t3_environment_preferences_update sets the model order and reads it b
             updateSettings: (patch) =>
               Effect.sync(() => {
                 saved = patch;
-                return { ...DEFAULT_SERVER_SETTINGS, modelChain: patch.modelChain ?? [] };
+                return {
+                  ...DEFAULT_SERVER_SETTINGS,
+                  modelChain: patch.modelChain ?? [],
+                  continueLimitedThreadsDownModelChain:
+                    patch.continueLimitedThreadsDownModelChain ?? false,
+                };
               }),
           }),
         ),

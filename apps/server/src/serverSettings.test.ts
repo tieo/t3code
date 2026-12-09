@@ -213,10 +213,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
 
       const settings = yield* service.getSettings;
       assert.deepEqual(
-        settings.modelChain.map((entry) => [entry.instanceId, entry.model]),
+        settings.modelChain.map((entry) => [entry.driver, entry.model, entry.instanceId]),
         [
-          ["codex", "gpt-6"],
-          ["claudeAgent", "claude-opus"],
+          ["codex", "gpt-6", undefined],
+          ["claudeAgent", "claude-opus", undefined],
         ],
       );
       const persisted = yield* decodeServerSettingsJson(
