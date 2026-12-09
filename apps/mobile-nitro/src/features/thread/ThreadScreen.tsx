@@ -161,6 +161,7 @@ import {
   useThreadHostPressureNote,
 } from "./ThreadHostPressureIcon.tsx";
 import { sideChatRequest, ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import { ThreadZenPins } from "../zen/ThreadZenPins.tsx";
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet.tsx";
 import { useCanMoveThreadWorkspace, useMissingWorkspace } from "./useThreadWorkspace.ts";
 import {
@@ -1746,6 +1747,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       canOperate={canOperate}
                     />
                   ) : null}
+                  <ThreadZenPins threadRef={threadRef} />
                   <HeldOutboxTray
                     key={`${environmentId}:${threadId}`}
                     environmentId={environmentId}

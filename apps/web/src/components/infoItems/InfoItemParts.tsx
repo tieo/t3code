@@ -11,6 +11,7 @@ import {
   CircleDashedIcon,
   ScanSearchIcon,
   SignpostIcon,
+  SmartphoneIcon,
   ThumbsDownIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -288,6 +289,18 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
           {option}
         </Button>
       ))}
+    </div>
+  ) : item.step === "phone" && item.url ? (
+    // The session ends a phone step once the user has acted, so it has no Done.
+    <div className={cn("flex flex-wrap gap-1.5", className)}>
+      <Button
+        size="sm"
+        title={gt`Open the page to finish this on your phone`}
+        onClick={() => openUrl(item.url!)}
+      >
+        <SmartphoneIcon />
+        <T context="verb, opens the page where the user acts">Open</T>
+      </Button>
     </div>
   ) : (
     <div className={cn("flex flex-wrap gap-1.5", className)}>
