@@ -8,6 +8,7 @@ import {
   makeQueuedRunsAtom,
 } from "@t3tools/client-runtime/queued-run-edit";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
+import { threadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -116,12 +117,21 @@ interface QueuedRunEditContent {
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
   record.kind === "thread" || record.kind === "environment";
 
+/** The thread model shown beside the edit when it is saved, which the server checks a new pick against. */
+function editedPickBasis(environmentId: EnvironmentId, editing: EditingQueuedRun) {
+  const thread = appAtomRegistry.get(
+    environmentThreadShells.threadShellAtom({ environmentId, threadId: editing.threadId }),
+  );
+  return thread ? { modelPickBasis: threadModelSelection(thread) } : {};
+}
+
 async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
   readonly draftTarget: ComposerThreadTarget;
   readonly editing: EditingQueuedRun;
   readonly content: QueuedRunEditContent;
   readonly modelSelection?: ModelSelection;
+  readonly modelPickBasis?: ModelSelection;
   readonly editQueuedRun: ReturnType<typeof useEditQueuedRunCommand>;
   readonly draftChanged: () => boolean;
 }): Promise<string | null> {
@@ -188,6 +198,9 @@ async function submitQueuedRunEdit(input: {
         runId: editing.runId,
         text: restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0),
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+        ...(input.modelSelection && input.modelPickBasis
+          ? { modelPickBasis: input.modelPickBasis }
+          : {}),
         edit: {
           messageId: editing.messageId,
           attachments: uploads,
@@ -572,7 +585,7 @@ export function useQueuedRunEdit(input: {
       editing,
       content,
       ...(!editing.followsThreadSelection || draftBeforeSave?.modelSelectionExplicit
-        ? { modelSelection: content.modelSelection }
+        ? { modelSelection: content.modelSelection, ...editedPickBasis(environmentId, editing) }
         : {}),
       editQueuedRun: editQueuedRunCommand,
       draftChanged,
