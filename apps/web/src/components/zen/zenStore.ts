@@ -26,7 +26,7 @@ const WINDOW_ID: string = randomUUID();
  * page hands what it has not stored to the next. Off, Zen offers nothing while a machine is
  * unreachable.
  */
-export const ZEN_OFFLINE = false;
+export const ZEN_OFFLINE = true;
 
 /** Module state, so a trip to a thread and back finds Zen as it was left. */
 export const useZenStore = create<ZenState>(() => ({
