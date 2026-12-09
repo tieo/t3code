@@ -252,7 +252,7 @@ function useOperate(environmentId: EnvironmentId) {
 }
 
 /** A decision's options: the tapped one spins at once, the others wait for the answer to land. */
-function DecideControls(props: { readonly item: ZenRowItem }) {
+export function DecideControls(props: { readonly item: ZenRowItem }) {
   const m = useMessages();
   const info = props.item.infoItem!;
   const canOperate = useOperate(info.environmentId);
@@ -311,12 +311,26 @@ function DecideControls(props: { readonly item: ZenRowItem }) {
 }
 
 /** An action: its page when it names one, and Done once the user did it. */
-function ActControls(props: { readonly item: ZenRowItem }) {
+export function ActControls(props: { readonly item: ZenRowItem }) {
   const m = useMessages();
   const info = props.item.infoItem!;
   const canOperate = useOperate(info.environmentId);
   const [doneSent, setDoneSent] = useState(false);
   const url = props.item.url;
+  // The session ends a phone step once the user has acted, so it has no Done.
+  if (props.item.step === "phone") {
+    return url === undefined || !isWebUrl(url) ? null : (
+      <View layout={{ flexDirection: "row" }}>
+        <Button
+          compact
+          tone="primary"
+          icon="iphone"
+          label={m(msg({ context: "button, opens the page where the user acts" })`Open`)}
+          onPress={() => openUrl(url)}
+        />
+      </View>
+    );
+  }
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
       {url === undefined || !isWebUrl(url) ? null : (

@@ -266,6 +266,8 @@ export interface WebSocketTransferRecorder {
   readonly awaitOpen: Effect.Effect<void>;
   /** Resolves once every queued ws.send frame has flushed to the underlying TCP socket. */
   readonly awaitFlushed: Effect.Effect<void>;
+  /** Resolves once the socket has received `count` messages in all. */
+  readonly awaitRxMessages: (count: number) => Effect.Effect<void>;
 }
 
 interface NodeWebSocketWithTransport extends NodeWS.WebSocket {
@@ -314,6 +316,7 @@ function makeWebSocketTransferRecorder(options?: {
   let pendingSends = 0;
   let flushError: Error | null = null;
   const flushWaiters = new Set<(error?: Error) => void>();
+  const rxWaiters = new Set<{ readonly count: number; readonly resume: () => void }>();
   const notifyFlushWaiters = () => {
     if (flushError !== null) {
       const error = flushError;
@@ -460,6 +463,11 @@ function makeWebSocketTransferRecorder(options?: {
         const bytes = rawDataBytes(data);
         rxDecodedBytes += bytes;
         rxMessages += 1;
+        for (const waiter of rxWaiters) {
+          if (rxMessages < waiter.count) continue;
+          rxWaiters.delete(waiter);
+          waiter.resume();
+        }
       });
       return nextSocket as unknown as globalThis.WebSocket;
     },
@@ -515,6 +523,23 @@ function makeWebSocketTransferRecorder(options?: {
         orElse: () => Effect.die(new Error("Timed out waiting for WebSocket sends to flush")),
       }),
     ),
+    awaitRxMessages: (count) =>
+      Effect.callback<void>((resume) => {
+        if (rxMessages >= count) {
+          resume(Effect.void);
+          return;
+        }
+        const waiter = { count, resume: () => resume(Effect.void) };
+        rxWaiters.add(waiter);
+        return Effect.sync(() => {
+          rxWaiters.delete(waiter);
+        });
+      }).pipe(
+        Effect.timeoutOrElse({
+          duration: "30 seconds",
+          orElse: () => Effect.die(new Error(`Timed out waiting for ${count} received messages`)),
+        }),
+      ),
   };
 }
 

@@ -112,6 +112,20 @@ function ActControls(props: { readonly item: ZenRowItem }) {
     if (reportFailure(gt`Could not mark it done`, result)) setPending(false);
   };
   const url = props.item.url;
+  // The session ends a phone step once the user has acted, so it has no Done.
+  if (props.item.step === "phone") {
+    return url === undefined || !isWebUrl(url) ? null : (
+      <View className="flex-row flex-wrap gap-2 pt-1.5">
+        <Button
+          size="compact"
+          tone="primary"
+          icon="iphone"
+          label={gt({ context: "verb, opens the page where the user acts" })`Open`}
+          onPress={() => void tryOpenExternalUrl(url)}
+        />
+      </View>
+    );
+  }
   return (
     <View className="flex-row flex-wrap gap-2 pt-1.5">
       {url === undefined || !isWebUrl(url) ? null : (
