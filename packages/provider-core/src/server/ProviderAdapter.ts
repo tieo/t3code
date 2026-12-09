@@ -39,6 +39,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
+import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
@@ -918,6 +919,18 @@ export interface ProviderAdapterV2SessionRuntime {
   ) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterV2Error>;
 }
 
+/** Whether a message reached the provider's session, read from the provider's own history. */
+export type ProviderAdapterV2MessageDelivery = "delivered" | "notDelivered" | "unknown";
+
+export interface ProviderAdapterV2MessageDeliveryInput {
+  readonly providerThread: OrchestrationV2ProviderThread;
+  /** The turn the message was offered to. */
+  readonly providerTurnId: ProviderTurnId | null;
+  readonly messageId: MessageId;
+  /** When T3 took the message; history written before it cannot hold it. */
+  readonly sentAt: DateTime.Utc;
+}
+
 export class ProviderAdapterV2 extends Context.Service<
   ProviderAdapterV2,
   {
@@ -948,6 +961,14 @@ export class ProviderAdapterV2 extends Context.Service<
       readonly text: string;
       readonly providerThreadId: ProviderThreadId;
     }) => Effect.Effect<boolean>;
+    /**
+     * Reads the provider's own history for whether a message offered to a session that a server
+     * restart cut off reached the agent. Answers only from an exact id match, never from text.
+     * Absent when the provider keeps no history T3 can match, which counts as unknown.
+     */
+    readonly messageDelivery?: (
+      input: ProviderAdapterV2MessageDeliveryInput,
+    ) => Effect.Effect<ProviderAdapterV2MessageDelivery>;
     readonly openSession: (
       input: ProviderAdapterV2OpenSessionInput,
     ) => Effect.Effect<ProviderAdapterV2SessionRuntime, ProviderAdapterV2Error, Scope.Scope>;

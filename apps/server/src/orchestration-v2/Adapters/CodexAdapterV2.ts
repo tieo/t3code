@@ -152,6 +152,11 @@ import {
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { field } from "../unknownField.ts";
+import {
+  findMessageInHistoryTail,
+  parseHistoryLine,
+} from "@t3tools/provider-core/server/historyTail";
 import { resolveCodexLaunchArgs } from "../../provider/codexLaunchArgs.ts";
 import {
   mergeProviderInstanceEnvironment,
@@ -2189,6 +2194,45 @@ export const layerAppServerClientFactory: Layer.Layer<
   }),
 );
 
+/** Codex records the client id T3 sends with a steer or prompt on the user message item. */
+function codexRolloutLineCarriesMessage(line: string, messageId: string): boolean {
+  if (!line.includes(messageId)) return false;
+  const payload = field(parseHistoryLine(line), "payload");
+  const item = field(payload, "item");
+  return (
+    (field(payload, "type") === "item_started" || field(payload, "type") === "item_completed") &&
+    field(item, "type") === "UserMessage" &&
+    field(item, "client_id") === messageId
+  );
+}
+
+// Rollouts sit under sessions/YYYY/MM/DD, named for the thread; newest days are searched first.
+const locateCodexRollout = Effect.fnUntraced(function* (
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  sessionsDir: string,
+  nativeThreadId: string,
+) {
+  const suffix = `-${nativeThreadId}.jsonl`;
+  const list = (directory: string) =>
+    fileSystem.readDirectory(directory).pipe(
+      Effect.map((entries) => entries.toSorted().toReversed()),
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    );
+  for (const year of yield* list(sessionsDir)) {
+    for (const month of yield* list(path.join(sessionsDir, year))) {
+      for (const day of yield* list(path.join(sessionsDir, year, month))) {
+        const directory = path.join(sessionsDir, year, month, day);
+        const entry = (yield* list(directory)).find(
+          (name) => name.startsWith("rollout-") && name.endsWith(suffix),
+        );
+        if (entry !== undefined) return path.join(directory, entry);
+      }
+    }
+  }
+  return undefined;
+});
+
 export type CodexAdapterV2DriverEnv =
   | CodexAppServerClientFactory
   | Digest.Digest
@@ -2301,6 +2345,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
+  const path = yield* Path.Path;
   const continuationRequests = adapterOptions.continuationRequests;
   // Codex restarts a thread's MCP servers on each resume, and an idle thread or app-server
   // is released after minutes, so a server that keeps failing would repeat its notice.
@@ -2316,6 +2361,38 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     planSelectionTransition: Effect.fn("CodexAdapterV2.planSelectionTransition")(function () {
       return Effect.succeed(turnScopedSelectionTransition());
     }),
+    messageDelivery: Effect.fn("CodexAdapterV2.messageDelivery")(
+      function* (input: ProviderAdapter.ProviderAdapterV2MessageDeliveryInput) {
+        const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId;
+        if (nativeThreadId == null) return "unknown" as const;
+        const codexHome = expandHomePath(
+          adapterOptions.settings.homePath || adapterOptions.environment.CODEX_HOME || "~/.codex",
+          yield* HostProcess.HomeDirectory,
+        );
+        const rollout = yield* locateCodexRollout(
+          fileSystem,
+          path,
+          path.join(codexHome, "sessions"),
+          nativeThreadId,
+        );
+        if (rollout === undefined) return "unknown" as const;
+        return yield* findMessageInHistoryTail({
+          path: rollout,
+          sentAtMs: DateTime.toEpochMillis(input.sentAt),
+          matches: (line) => codexRolloutLineCarriesMessage(line, input.messageId),
+        });
+      },
+      (effect) =>
+        effect.pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.tapCause((cause) =>
+            Effect.logWarning("Failed to read the Codex rollout for a message's delivery", {
+              cause,
+            }),
+          ),
+          Effect.orElseSucceed(() => "unknown" as const),
+        ),
+    ),
     openSession: Effect.fn("CodexAdapterV2.openSession")(
       function* (input) {
         const scope = yield* Scope.Scope;
