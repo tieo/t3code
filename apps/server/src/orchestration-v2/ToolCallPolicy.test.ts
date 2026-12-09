@@ -7,6 +7,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 
 import type { ToolCallCheck } from "@t3tools/provider-core/server/ToolCallPolicy";
@@ -14,27 +15,43 @@ import { ToolCallPolicy as ToolCallPolicyTag } from "@t3tools/provider-core/serv
 
 import * as ToolCallPolicy from "./ToolCallPolicy.ts";
 
-// A guard in the line protocol: refuses `rm -rf /`, never answers `sleep`, exits on `exit`.
-const GUARD = `#!/usr/bin/env node
+// A guard in the line protocol: refuses `rm -rf /`, never answers `sleep`, exits on `exit`,
+// marks `slow` as received in its directory and refuses it after 300 ms. Every refusal names the
+// guard's version.
+const guardSource = (version: string) => `#!/usr/bin/env node
 const rl = require("node:readline").createInterface({ input: process.stdin });
 rl.on("line", (line) => {
   const req = JSON.parse(line);
   const command = String(req.tool_input?.command ?? "");
   if (command === "exit") process.exit(3);
   if (command === "sleep") return;
-  const output = command === "rm -rf /"
-    ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "no rm of / (" + req.thread_id + ")" } }
-    : null;
-  process.stdout.write(JSON.stringify({ id: req.id, output }) + "\\n");
+  const deny = (why) => ({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: why } });
+  const answer = (output) => process.stdout.write(JSON.stringify({ id: req.id, output }) + "\\n");
+  if (command === "slow") {
+    require("node:fs").writeFileSync(require("node:path").join(__dirname, "slow-received"), "");
+    return setTimeout(() => answer(deny("slow${version}")), 300);
+  }
+  answer(command === "rm -rf /" ? deny("no rm of / (" + req.thread_id + ")${version}") : null);
 });
 `;
 
-const guardPath = () => {
-  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-guard-"));
-  const file = NodePath.join(dir, "guard.cjs");
-  NodeFS.writeFileSync(file, GUARD, { mode: 0o755 });
+const writeGuard = (dir: string, name: string, version: string) => {
+  const file = NodePath.join(dir, name);
+  NodeFS.writeFileSync(file, guardSource(version), { mode: 0o755 });
   return file;
 };
+
+const guardPath = () =>
+  writeGuard(NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-guard-")), "guard.cjs", "");
+
+const fileAppears = (file: string) =>
+  Effect.callback<void>((resume) => {
+    const watcher = NodeFS.watch(NodePath.dirname(file), () => {
+      if (NodeFS.existsSync(file)) resume(Effect.void);
+    });
+    if (NodeFS.existsSync(file)) resume(Effect.void);
+    return Effect.sync(() => watcher.close());
+  });
 
 const call = (command: string): ToolCallCheck => ({
   thread_id: "thread-1",
@@ -92,6 +109,30 @@ it.live(
         ],
       );
     }).pipe(Effect.provide(withGuards(guard, events)));
+  },
+);
+
+// Live clock: the old guard's slow answer arrives after the swap.
+it.live(
+  "a guard path whose link moves to a new build is respawned; the old one finishes its checks",
+  () => {
+    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-guard-"));
+    const v1 = writeGuard(dir, "v1.cjs", " v1");
+    const v2 = writeGuard(dir, "v2.cjs", " v2");
+    const link = NodePath.join(dir, "guard");
+    NodeFS.symlinkSync(v1, link);
+    return Effect.gen(function* () {
+      const policy = yield* ToolCallPolicyTag;
+      const slow = yield* Effect.forkChild(policy.check(call("slow")));
+      yield* fileAppears(NodePath.join(dir, "slow-received"));
+      NodeFS.symlinkSync(v2, `${link}.next`);
+      NodeFS.renameSync(`${link}.next`, link);
+      assert.deepStrictEqual(yield* policy.check(call("rm -rf /")), {
+        allow: false,
+        reason: "no rm of / (thread-1) v2",
+      });
+      assert.deepStrictEqual(yield* Fiber.join(slow), { allow: false, reason: "slow v1" });
+    }).pipe(Effect.provide(withGuards(link)));
   },
 );
 
