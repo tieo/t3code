@@ -132,6 +132,24 @@ export interface ZenQueueState {
   readonly clearHostScope: () => void;
 }
 
+/** Open requests of every known machine, and the connected machines whose requests are unknown. */
+export function useOpenRequests(): {
+  readonly items: ReadonlyArray<ZenOpenItem>;
+  readonly unknown: ReadonlyArray<EnvironmentId>;
+} {
+  const connectedIds = useConnectedEnvironmentIds();
+  const { environments } = useEnvironments();
+  const connectedSet = new Set(connectedIds);
+  return useAtomValue(
+    openItemsAtom(
+      environments
+        .map(({ environmentId }) => `${environmentId}:${connectedSet.has(environmentId) ? 1 : 0}`)
+        .sort()
+        .join("\n"),
+    ),
+  );
+}
+
 export function useZenQueue(): ZenQueueState {
   const shells = useVisibleThreadShells();
   const projectList = useProjects();
@@ -145,14 +163,11 @@ export function useZenQueue(): ZenQueueState {
   const connectedSet = new Set(
     connectedIds.filter((environmentId) => hostFilterAdmits(hostScope.chosen, environmentId)),
   );
-  const open = useAtomValue(
-    openItemsAtom(
-      environments
-        .map(({ environmentId }) => `${environmentId}:${connectedSet.has(environmentId) ? 1 : 0}`)
-        .sort()
-        .join("\n"),
-    ),
-  );
+  const requests = useOpenRequests();
+  const open = {
+    items: requests.items.filter((item) => hostFilterAdmits(hostScope.chosen, item.environmentId)),
+    unknown: requests.unknown.filter((id) => hostFilterAdmits(hostScope.chosen, id)),
+  };
   const now = useZenNow();
   const scopedShells =
     hostScope.chosen.length === 0

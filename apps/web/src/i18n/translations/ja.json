@@ -22113,6 +22113,70 @@
   "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
   "6805c87ace4898db": "Stop retrying",
   "44a9964ceb0148c6": "Stop retrying",
+  "97bd1866883d1e65": "Open requests",
+  "fa13dc15ab16de43": "Stored",
+  "b466cad4f0d84f5f": "Delivered",
+  "5bfc02477761f093": "Seen",
+  "376e673fd3250155": "Done",
+  "8bcb2174415df170": "Result",
+  "43bff0db7b8188ad": "Read from the turn's last message",
+  "1df72cca4b06e547": "Remove it and count it as a wrong guess",
+  "2ee78d381231aabe": "Decide",
+  "e28620d739dabd57": "To do",
+  "08453bb6c95c8932": "Mark it done",
+  "938df2905471023a": "Open the link",
+  "8bcddaea4218af28": "Turn ended without a result",
+  "fa8fbe85a49a6291": "Inferred",
+  "4642f3ad4bdd462e": "Not a result",
+  "ca8ee344191f0540": "Open",
+  "6054c81543820e09": "Done",
+  "0a69abcf745c9118": "Requests breadcrumb",
+  "ed0e83be5c4c238b": "Show",
+  "426e042cb884c10c": "Requests",
+  "6fae835c1a53ec20": [
+    "All ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "35fb1b5917d49de0": [
+    "Needs you ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "0c16d8dff62d2123": [
+    "New results ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "856f2d451f5f1dd6": [
+    "Not known now: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1b7c524fccf06537": "Needs you",
+  "8ca9cdc38456198b": "Open",
+  "665555a096485ff6": "New results",
+  "b558a28e3a376a46": "Seen",
+  "7c5a3071fb7d9f14": "Nothing needs you",
+  "eacc30e6e712b8ba": "No new results",
+  "89c44058d9c9d10d": "No open requests",
+  "fd83aea73ed93fb3": [["provider"], " limit"],
+  "c63e0724ea81fa5f": ["until ", ["time"]],
+  "dad09023335ee527": [["text"], " · ", ["time"]],
+  "52dec99b95b47e36": ["Show the history of ", ["title"]],
+  "f3f42a45831761da": "Expected end",
+  "b31887a57bcc2806": "Remove this from the strip",
+  "8406448579abbb62": "Open the thread",
+  "c9707fff8ebea5e2": "Dismiss",
+  "1fb8e4b98c5dd6be": "Requests",
   "60b223a4ed49fb07": "このマシンのキーが変わりました。更新してコードをもう一度照合してください。",
   "93cd1976850fed52": ["リレーがマシンリクエストを拒否しました (", ["reason"], ")。"],
   "2bd26446508bc312": "このマシンリクエストはもう存在しません。",
