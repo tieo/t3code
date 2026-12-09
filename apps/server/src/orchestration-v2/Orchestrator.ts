@@ -1163,6 +1163,16 @@ function worktreeSetupPending(
   );
 }
 
+/** A turn the provider started by itself; it runs there whatever T3 decides about its run. */
+function isProviderWakeRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "messages">,
+  run: Pick<OrchestrationV2Run, "userMessageId">,
+): boolean {
+  return projection.messages.some(
+    (message) => message.id === run.userMessageId && isBufferedProviderNotification(message),
+  );
+}
+
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): OrchestrationV2Run | undefined {
@@ -2107,6 +2117,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const readCommandProjection = (
     threadId: ThreadId,
     recent?: ProjectionRecordFilter["recentCommandRuns"],
+    startingQueue?: { readonly queuedRunId?: RunId | undefined },
   ) =>
     projectionStore
       .getThreadRecords(
@@ -2142,7 +2153,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .pipe(
         Effect.flatMap((records) =>
           Effect.map(
-            holdRunAwaitingCapture(records.runs, records.messages),
+            holdRunAwaitingCapture(records.runs, records.messages, startingQueue),
             (runs): OrchestrationV2ThreadProjection => ({
               ...records,
               runs,
@@ -2159,22 +2170,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // Commands decide as if the latest run were still `waiting` until its turn-end capture commits:
   // the capture keeps the thread's effect lane, and steers and queued turns must line up behind it.
-  // A turn the provider started by itself already runs there, so its run starts without waiting.
+  // Only starting the queue for a turn the provider began by itself skips the wait: it already runs.
   const holdRunAwaitingCapture = Effect.fn("Orchestrator.holdRunAwaitingCapture")(function* (
     runs: ReadonlyArray<OrchestrationV2Run>,
     messages: ReadonlyArray<OrchestrationV2Message>,
+    startingQueue?: { readonly queuedRunId?: RunId | undefined },
   ) {
     const latest = latestStartedRun(runs);
     if (latest === undefined || !(yield* awaitsCheckpointCapture(latest))) return runs;
-    const next = nextQueuedRun({ runs, messages });
-    if (
-      next !== undefined &&
-      messages.some(
-        (message) => message.id === next.userMessageId && isBufferedProviderNotification(message),
-      )
-    ) {
-      return runs;
-    }
+    const next =
+      startingQueue === undefined
+        ? undefined
+        : startingQueue.queuedRunId === undefined
+          ? nextQueuedRun({ runs, messages })
+          : runs.find((run) => run.id === startingQueue.queuedRunId && run.status === "queued");
+    if (next !== undefined && isProviderWakeRun({ messages }, next)) return runs;
     return runs.map((run) =>
       run.id === latest.id ? { ...run, status: "waiting" as const, completedAt: null } : run,
     );
@@ -2844,13 +2854,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     ) {
       if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
+      const startingQueue = { queuedRunId: options?.queuedRunId };
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
           (runId) => (runId === undefined ? [] : [runId]),
         ),
       };
-      let projection = yield* readCommandProjection(threadId, recentRuns);
+      let projection = yield* readCommandProjection(threadId, recentRuns, startingQueue);
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -2862,7 +2873,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       if (yield* cancelStaleQuestionWakes(projection)) {
-        projection = yield* readCommandProjection(threadId, recentRuns);
+        projection = yield* readCommandProjection(threadId, recentRuns, startingQueue);
       }
       let storedQueuedRun =
         options?.queuedRunId === undefined
@@ -2877,7 +2888,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
-        projection = yield* readCommandProjection(threadId, recentRuns);
+        projection = yield* readCommandProjection(threadId, recentRuns, startingQueue);
         storedQueuedRun = nextQueuedRun(projection);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
@@ -2899,7 +2910,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         ]);
         const runId = storedQueuedRun.id;
-        projection = yield* readCommandProjection(threadId, recentRuns);
+        projection = yield* readCommandProjection(threadId, recentRuns, startingQueue);
         storedQueuedRun = projection.runs.find((run) => run.id === runId);
       }
       if (storedQueuedRun === undefined) {
@@ -2921,8 +2932,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         options?.userStarted !== true ||
         (!followsCurrentConversation(queuedMessage) &&
           (yield* seatUsage.spent(modelSelection.instanceId, modelSelection.model)));
-      // A limited provider would fail and consume every waiting message.
+      // A limited provider would fail and consume every waiting message. A provider's own wake
+      // prompts nothing and already ran there, so it starts even then.
       if (
+        !isProviderWakeRun(projection, queuedRun) &&
         usageLimitHoldsQueue(
           projection,
           queuedRun.providerInstanceId,
@@ -3169,7 +3182,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (selectionChanged &&
           projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)
       ) {
-        projection = yield* readCommandProjection(threadId);
+        projection = yield* readCommandProjection(threadId, undefined, startingQueue);
       }
       const switchPlan =
         selectionChanged || switchFromActiveProvider
@@ -19249,7 +19262,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
     // A wake queued behind the last turn's capture starts now, while its provider runs it.
-    if (command.type === "message.dispatch" && isBufferedProviderNotification(command)) {
+    if (
+      committed.committed &&
+      command.type === "message.dispatch" &&
+      isBufferedProviderNotification(command) &&
+      committed.storedEvents.some(
+        ({ event }) =>
+          event.type === "run.created" &&
+          event.payload.userMessageId === command.messageId &&
+          event.payload.status === "queued",
+      )
+    ) {
       yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
     }
     // A new selection can release runs a usage limit held. An automatic switch is followed by
