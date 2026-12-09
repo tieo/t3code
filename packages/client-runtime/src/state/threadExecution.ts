@@ -41,7 +41,10 @@ import {
   resolveSelectableModel,
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  unsentManualContinuationSource,
+  usageLimitRefusedContinuationSource,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
@@ -458,10 +461,13 @@ export function deriveResumableRunId(
       runtime?.lastErrorClass === "usage_limit" &&
       latestRootProviderFailure(run, projection.turnItems)?.class === "usage_limit");
   if (!resumable) return null;
-  // Without native resume the server can only resend a message the provider never received.
+  // Without native resume the server can only resend a message the provider never received or a
+  // usage limit refused.
   if (
     runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&
-    unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) === undefined
+    unsentManualContinuationSource({ manualContinuationOfRunId: run.id }, projection) === undefined &&
+    usageLimitRefusedContinuationSource({ manualContinuationOfRunId: run.id }, projection) ===
+      undefined
   ) {
     return null;
   }
