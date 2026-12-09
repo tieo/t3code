@@ -151,7 +151,7 @@ const makeHarness = Effect.fnUntraced(function* (respond: (endpoint: string) => 
       const answer = respond(endpoint);
       return Promise.resolve(
         typeof answer === "number"
-          ? new Response(null, { status: answer })
+          ? new Response(answer >= 400 ? "the push service's own page" : null, { status: answer })
           : new Response(null, {
               status: answer.status,
               headers: { "retry-after": answer.retryAfter },
@@ -171,10 +171,11 @@ const makeHarness = Effect.fnUntraced(function* (respond: (endpoint: string) => 
     deletedAt: null,
   };
   const privateKey = NodeCrypto.randomBytes(32);
-  const layer = WebPush.layer.pipe(
+  const layer = WebPush.layerWithoutClient.pipe(
     Layer.provide(
       Layer.mergeAll(
         SqlitePersistence.layerMemory,
+        FetchHttpClient.layer,
         Layer.succeed(FetchHttpClient.Fetch, fetch),
         Layer.mock(ServerSecretStore.ServerSecretStore)({
           getOrCreateRandom: () => Effect.succeed(privateKey),
@@ -248,6 +249,8 @@ it.effect("pushes each new wait once and a finished run after its confirmation",
       body: "Fix the login page",
       path: `/${ENVIRONMENT_ID}/${THREAD_ID}`,
       tag: threadNotificationTag(ENVIRONMENT_ID, THREAD_ID),
+      group: JSON.stringify([ENVIRONMENT_ID, THREAD_ID]),
+      at: Date.parse(NOW),
     });
 
     // A run that ends and continues at once never alerts.
@@ -340,7 +343,101 @@ it.effect("retries a failing push service and sends each device the alert once",
     assert.match(
       subscriptions.find((subscription) => subscription.endpoint === tablet.endpoint)?.lastError ??
         "",
-      new RegExp(`^Gave up after ${triesToTablet} tries\\. HTTP 429`),
+      new RegExp(`^Gave up after ${triesToTablet} tries: HTTP 429$`),
     );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("moves a renewable subscription to its new endpoint and drops one left unconfirmed", () =>
+  Effect.gen(function* () {
+    const before = makeBrowser("https://ntfy.sh/upBefore?up=1");
+    const after = makeBrowser("https://ntfy.sh/upAfter?up=1");
+    const laptop = makeBrowser("https://updates.push.services.mozilla.com/wpush/v2/laptop");
+    const { webPush, update, deliveries } = yield* makeHarness(() => 201);
+    const subscribed = yield* webPush.subscribe({
+      ...before,
+      label: "Phone",
+      kinds: ["input"],
+      renewable: true,
+    });
+    const renewToken = subscribed.renewToken!;
+    assert.match(renewToken, /^[A-Za-z0-9_-]{43}$/);
+    assert.deepStrictEqual(
+      yield* webPush.subscribe({ ...laptop, label: "Laptop", kinds: ["input"] }),
+      {},
+    );
+
+    // The distributor handed the phone a new endpoint while the app was closed.
+    assert.isFalse(yield* webPush.renew({ ...after, renewToken: "not-a-token" }));
+    assert.isTrue(yield* webPush.renew({ ...after, renewToken }));
+    yield* update({
+      activityRunStatus: "running",
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("request-1"),
+        kind: "command",
+        createdAt: DateTime.makeUnsafe(NOW),
+      },
+    });
+    assert.deepStrictEqual(deliveries.map((delivery) => delivery.endpoint).sort(), [
+      after.endpoint,
+      laptop.endpoint,
+    ]);
+    assert.strictEqual(
+      (
+        after.decrypt(deliveries.find((d) => d.endpoint === after.endpoint)!.body) as {
+          title: string;
+        }
+      ).title,
+      "Approval needed",
+    );
+
+    // A phone that confirmed within the window keeps its subscription.
+    yield* TestClock.adjust("29 days");
+    yield* update({
+      activityRunStatus: "running",
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("request-2"),
+        kind: "command",
+        createdAt: DateTime.makeUnsafe(NOW),
+      },
+    });
+    assert.include(
+      (yield* webPush.list).subscriptions.map((subscription) => subscription.endpoint),
+      after.endpoint,
+    );
+
+    // An uninstalled app never answers 404 through ntfy; without a confirmation it lapses.
+    yield* TestClock.adjust("2 days");
+    yield* update({
+      activityRunStatus: "running",
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("request-3"),
+        kind: "command",
+        createdAt: DateTime.makeUnsafe(NOW),
+      },
+    });
+    const { subscriptions } = yield* webPush.list;
+    assert.deepStrictEqual(
+      subscriptions.map((subscription) => subscription.endpoint),
+      [laptop.endpoint],
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect("keeps only the status of a push service's refusal", () =>
+  Effect.gen(function* () {
+    const phone = makeBrowser("https://fcm.googleapis.com/fcm/send/phone");
+    const { webPush, update } = yield* makeHarness(() => 400);
+    yield* webPush.subscribe({ ...phone, label: "Phone", kinds: ["input"] });
+    yield* update({
+      activityRunStatus: "running",
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("request-1"),
+        kind: "command",
+        createdAt: DateTime.makeUnsafe(NOW),
+      },
+    });
+    const { subscriptions } = yield* webPush.list;
+    assert.strictEqual(subscriptions[0]?.lastError, "HTTP 400");
   }).pipe(Effect.scoped),
 );

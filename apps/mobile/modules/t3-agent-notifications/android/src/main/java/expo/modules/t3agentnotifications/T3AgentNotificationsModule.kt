@@ -28,6 +28,14 @@ class T3AgentNotificationsModule : Module() {
       appContext.reactContext?.let { UnifiedPush.getDistributors(it) } ?: emptyList<String>()
     }
 
+    Function("serverPushInstances") {
+      appContext.reactContext?.let { ServerPush.instances(it) } ?: emptyList<String>()
+    }
+
+    Function("serverPushSetRenewal") { instance: String, renewUrl: String, token: String ->
+      appContext.reactContext?.let { ServerPush.setRenewal(it, instance, renewUrl, token) }
+    }
+
     Function("serverPushEndpoint") { instance: String ->
       appContext.reactContext?.let { ServerPush.endpoint(it, instance) }
     }

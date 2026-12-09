@@ -68,6 +68,7 @@ import {
   WebPushError,
   WebPushPublicKey,
   WebPushSubscribeInput,
+  WebPushSubscribeResult,
   WebPushSubscriptionList,
   WebPushUnsubscribeInput,
 } from "./webPush.ts";
@@ -1224,7 +1225,7 @@ const WsWebPushGetPublicKeyRpc = Rpc.make(WS_METHODS.webPushGetPublicKey, {
 
 const WsWebPushSubscribeRpc = Rpc.make(WS_METHODS.webPushSubscribe, {
   payload: WebPushSubscribeInput,
-  success: Schema.Struct({}),
+  success: WebPushSubscribeResult,
   error: Schema.Union([WebPushError, EnvironmentAuthorizationError]),
 });
 
