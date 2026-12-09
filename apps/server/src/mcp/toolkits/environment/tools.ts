@@ -33,8 +33,7 @@ const PreferenceFields = {
     description:
       "Models in order, each a provider driver and model, served by any seat of that driver in `seatGroup` (or ungrouped seats without one), or only by `instanceId` when set. The first starts new threads; with `continueLimitedThreadsDownModelChain` on, a thread out of usage continues on the next one with room.",
   }),
-  continueLimitedThreadsDownModelChain:
-    ServerSettings.fields.continueLimitedThreadsDownModelChain,
+  continueLimitedThreadsDownModelChain: ServerSettings.fields.continueLimitedThreadsDownModelChain,
   backgroundActivity: Schema.Struct({ profile: BackgroundActivityProfileSelection }),
   sourceControlWritingStyle: Schema.Struct({
     mode: Schema.String,

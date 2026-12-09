@@ -18,7 +18,7 @@ function instanceDriver(
 }
 
 /** The entry for a selection: its driver's model in its seat's group, not pinned to the seat. */
-export function modelChainEntryOf(
+function modelChainEntryOf(
   selection: ModelSelection,
   instances: ProviderInstances,
 ): ModelChainEntry {
@@ -111,11 +111,8 @@ export function migrateModelChain(settings: ServerSettings): ServerSettings {
       settings.modelChain.length > 0
         ? settings.modelChain
         : dedupeModelChain(
-            [settings.defaultModelSelection, settings.fallbackModelSelection].flatMap(
-              (selection) =>
-                selection === null
-                  ? []
-                  : [modelChainEntryOf(selection, settings.providerInstances)],
+            [settings.defaultModelSelection, settings.fallbackModelSelection].flatMap((selection) =>
+              selection === null ? [] : [modelChainEntryOf(selection, settings.providerInstances)],
             ),
           ),
     modelChainMigrated: true,
