@@ -211,6 +211,7 @@ export function ZenItem(props: ZenItemProps) {
             ) : (
               <ZenQuestionItem
                 machine={machine}
+                online={props.online}
                 side={turn.pages.length > 0 && !phone}
                 threadRef={threadRef}
                 userInput={section.userInput}
@@ -593,6 +594,7 @@ function useZenSnooze(threadRef: ScopedThreadRef, now: string) {
 
 function ZenQuestionItem({
   machine,
+  online,
   side,
   threadRef,
   userInput,
@@ -600,6 +602,7 @@ function ZenQuestionItem({
   ended,
 }: {
   machine: ZenMachine;
+  online: boolean;
   side: boolean;
   threadRef: ScopedThreadRef;
   userInput: ThreadPendingUserInput;
@@ -625,7 +628,7 @@ function ZenQuestionItem({
       drafts={drafts}
       answers={ended ? {} : undefined}
       sending={state.sending || state.fixed}
-      disabled={ended || !canRespond}
+      disabled={ended || !canRespond || (!online && !machine.offline)}
       part={phone && several ? Math.min(part, userInput.questions.length - 1) : null}
       threadRef={threadRef}
       onPart={(next) => setZenPart(requestId, next)}
@@ -695,7 +698,7 @@ function ZenItemDock({
   section: ZenSection | null;
   /** Some section waits, so a reply goes to the thread while every request stays open. */
   sectionsWaiting: boolean;
-  /** Offline, an answer or a reply waits on this device; an approval cannot be decided. */
+  /** Offline, an answer or a reply waits on this device when Zen keeps them; an approval cannot be decided. */
   online: boolean;
   disabled: boolean;
 }) {
@@ -731,7 +734,7 @@ function ZenItemDock({
           ? "reply"
           : null;
   const requestStaysOpen = mode === "reply" && sectionsWaiting;
-  const blocked = disabled || (!online && mode === "feedback");
+  const blocked = disabled || (!online && (mode === "feedback" || !machine.offline));
 
   if (mode === null) return null;
 
@@ -760,7 +763,7 @@ function ZenItemDock({
       lead={mode === "answer" && (freeQuestion?.options.length ?? 0) === 0}
       disabled={blocked}
       pending={zenDockPending(machine, dockKey) || queuedFixed}
-      waiting={!online}
+      waiting={!online && machine.offline}
       voice={<TextFieldSpeechControls speech={speech} disabled={disabled || !online} />}
     />
   );
