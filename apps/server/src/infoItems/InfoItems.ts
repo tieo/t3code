@@ -200,6 +200,13 @@ interface Eta {
   readonly source: "agent" | "t3";
 }
 
+export interface OwedOverdue {
+  readonly itemId: OpenItemId;
+  readonly text: string;
+  readonly ownerThreadId: ThreadId;
+  readonly waitUntil: string;
+}
+
 export interface TellInput {
   readonly threadId: ThreadId | null;
   readonly input: TellUserInput;
@@ -281,21 +288,26 @@ export class InfoItems extends Context.Service<
       threadId: ThreadId,
       runId: string,
     ) => Effect.Effect<{ readonly model: string } | null, InfoItemsStorageError>;
-    /** Slots past their eta not alerted yet; each is returned once. */
-    readonly takeOverdue: () => Effect.Effect<ReadonlyArray<InfoItem>, InfoItemsStorageError>;
     /**
-     * Open items past their waitUntil, each returned once per waitUntil value; the alerted value
-     * is stored, so a restart does not alert again.
+     * Slots past their own eta and open items past their waitUntil that were not alerted yet.
+     * Listing claims nothing; `claimOverdue` does once the alert went out. A wait that had already
+     * passed when this store first ran is never listed.
      */
-    readonly takeOwedOverdue: () => Effect.Effect<
-      ReadonlyArray<{
-        readonly itemId: OpenItemId;
-        readonly text: string;
-        readonly ownerThreadId: ThreadId;
-        readonly waitUntil: string;
-      }>,
+    readonly overdue: () => Effect.Effect<
+      {
+        readonly slots: ReadonlyArray<InfoItem>;
+        readonly owed: ReadonlyArray<OwedOverdue>;
+      },
       InfoItemsStorageError
     >;
+    /**
+     * Records these as alerted, so they are not listed again: a slot once, an open item once per
+     * waitUntil value. A claimed slot counts as a felt miss against its model.
+     */
+    readonly claimOverdue: (input: {
+      readonly slots: ReadonlyArray<InfoItemId>;
+      readonly owed: ReadonlyArray<Pick<OwedOverdue, "itemId" | "waitUntil">>;
+    }) => Effect.Effect<void, InfoItemsStorageError>;
     /** A sign-in card that closed unanswered: kept as the thread's one secret item. */
     readonly recordLapsedSecret: (input: {
       readonly threadId: ThreadId;
@@ -304,6 +316,17 @@ export class InfoItems extends Context.Service<
     }) => Effect.Effect<void, InfoItemsStorageError>;
     /** The thread's next sign-in was answered: its lapsed one is done. */
     readonly endLapsedSecrets: (threadId: ThreadId) => Effect.Effect<void, InfoItemsStorageError>;
+    /** The session and sign-in a lapsed sign-in asks again for; refused once it is finished. */
+    readonly secretToRetry: (
+      itemId: InfoItemId,
+    ) => Effect.Effect<
+      { readonly threadId: ThreadId; readonly label: string },
+      InfoItemRefusedError | InfoItemsStorageError
+    >;
+    /** Phone steps whose eta passed: the session named when it would be over. */
+    readonly endPastPhoneSteps: () => Effect.Effect<void, InfoItemsStorageError>;
+    /** The session was archived or deleted: its lapsed sign-ins and phone steps end. */
+    readonly endThread: (threadId: ThreadId) => Effect.Effect<void, InfoItemsStorageError>;
     readonly missRates: () => Effect.Effect<ReadonlyArray<InfoMissRate>, InfoItemsStorageError>;
     /** Whether a slot for this limit should be written: none yet, or its reset moved. */
     readonly limitSlotNeeded: (
@@ -361,7 +384,17 @@ const make = Effect.gen(function* () {
     sql`CREATE TABLE IF NOT EXISTS info_owed_alerts (
       item_id TEXT PRIMARY KEY, wait_until TEXT NOT NULL
     )`,
+    sql`CREATE TABLE IF NOT EXISTS info_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   ]).pipe(Effect.mapError(storageError("create the tables for")));
+  // Waits that had passed before overdue alerts existed were never promised an alert: the first
+  // sweep after an upgrade must not wake every session for them at once.
+  const overdueBaseline = yield* Effect.gen(function* () {
+    yield* sql`INSERT INTO info_meta (key, value) VALUES ('overdue_baseline', ${yield* now})
+      ON CONFLICT(key) DO NOTHING`;
+    const [row] = yield* sql<{ readonly value: string }>`
+      SELECT value FROM info_meta WHERE key = 'overdue_baseline'`;
+    return row?.value ?? (yield* now);
+  }).pipe(Effect.mapError(storageError("record the overdue baseline of")));
   const itemColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_items)`;
   const turnColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_turns)`;
   yield* Effect.all([
@@ -510,8 +543,8 @@ const make = Effect.gen(function* () {
             created_at: at,
             ended_at: input.ended === true ? at : null,
           })}`;
-          // A phone step has no Done: the session moving on to its next act or status ends it.
-          if (threadId !== null && (input.kind === "act" || isStatus)) {
+          // A phone step has no Done: the session telling anything but a decision has moved on.
+          if (threadId !== null && input.kind !== "decide") {
             yield* sql`UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}),
               done_at = COALESCE(done_at, ${at})
               WHERE thread_id = ${threadId} AND step = 'phone' AND item_id != ${itemId}
@@ -789,60 +822,63 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("read turns in")),
   );
 
-  const takeOverdue = Effect.fn("InfoItems.takeOverdue")(
+  const overdue = Effect.fn("InfoItems.overdue")(
     function* () {
       const at = yield* now;
-      const rows = yield* sql<{ readonly itemId: InfoItemId; readonly model: string | null }>`
-        UPDATE info_items SET overdue_at = ${at}
-        WHERE key IS NOT NULL AND replaced_by IS NULL AND ended_at IS NULL AND overdue_at IS NULL
-          AND eta IS NOT NULL AND eta < ${at} AND eta_source = 'agent'
-        RETURNING item_id AS "itemId", model
-      `;
-      if (rows.length === 0) return [];
-      for (const row of rows) {
-        if (row.model !== null) {
-          yield* sql`INSERT INTO info_felt_misses ${sql.insert({
-            model: row.model,
-            at,
-            reason: "overdue",
-          })}`;
-          yield* reconsider(row.model);
-        }
-      }
-      const items = yield* selectRows(
-        sql.and([sql`item_id IN ${sql.in(rows.map((row) => row.itemId))}`]),
+      const slots = yield* selectRows(
+        sql.and([
+          sql`key IS NOT NULL`,
+          sql`replaced_by IS NULL`,
+          sql`ended_at IS NULL`,
+          sql`overdue_at IS NULL`,
+          sql`eta IS NOT NULL`,
+          sql`eta < ${at}`,
+          sql`eta >= ${overdueBaseline}`,
+          sql`eta_source = 'agent'`,
+        ]),
+        sql`ORDER BY created_at, rowid`,
       );
-      return items.map(toItem);
+      const owed = yield* sql<OwedOverdue>`
+        SELECT o.item_id AS "itemId", o.text AS "text",
+          COALESCE(o.blocked_on_thread_id, o.asker_thread_id) AS "ownerThreadId",
+          o.wait_until AS "waitUntil"
+        FROM open_items o
+        WHERE o.closed_at IS NULL AND o.wait_until IS NOT NULL AND o.wait_until < ${at}
+          AND o.wait_until >= ${overdueBaseline}
+          AND NOT EXISTS (SELECT 1 FROM info_owed_alerts a
+            WHERE a.item_id = o.item_id AND a.wait_until = o.wait_until)
+        ORDER BY o.wait_until, o.item_id
+      `;
+      return { slots: slots.map(toItem), owed };
     },
     Effect.mapError(storageError("read overdue")),
   );
 
-  const takeOwedOverdue = Effect.fn("InfoItems.takeOwedOverdue")(
-    function* () {
+  const claimOverdue = Effect.fn("InfoItems.claimOverdue")(
+    function* (input: Parameters<InfoItems["Service"]["claimOverdue"]>[0]) {
       const at = yield* now;
-      // Claimed in one statement, so two sweeps never alert the same wait twice.
-      return yield* sql<{
-        readonly itemId: OpenItemId;
-        readonly text: string;
-        readonly ownerThreadId: ThreadId;
-        readonly waitUntil: string;
-      }>`
-        WITH due AS (
-          SELECT o.item_id, o.wait_until FROM open_items o
-          WHERE o.closed_at IS NULL AND o.wait_until IS NOT NULL AND o.wait_until < ${at}
-            AND NOT EXISTS (SELECT 1 FROM info_owed_alerts a
-              WHERE a.item_id = o.item_id AND a.wait_until = o.wait_until)
-        )
-        INSERT INTO info_owed_alerts (item_id, wait_until) SELECT item_id, wait_until FROM due WHERE true
-        ON CONFLICT(item_id) DO UPDATE SET wait_until = excluded.wait_until
-        RETURNING item_id AS "itemId",
-          (SELECT text FROM open_items WHERE item_id = info_owed_alerts.item_id) AS "text",
-          (SELECT COALESCE(blocked_on_thread_id, asker_thread_id) FROM open_items
-            WHERE item_id = info_owed_alerts.item_id) AS "ownerThreadId",
-          wait_until AS "waitUntil"
-      `;
+      // Claimed in one statement each, so two sweeps never count the same wait twice.
+      const claimed =
+        input.slots.length === 0
+          ? []
+          : yield* sql<{ readonly model: string | null }>`
+              UPDATE info_items SET overdue_at = ${at}
+              WHERE item_id IN ${sql.in(input.slots)} AND overdue_at IS NULL
+              RETURNING model
+            `;
+      for (const { model } of claimed) {
+        if (model === null) continue;
+        yield* sql`INSERT INTO info_felt_misses ${sql.insert({ model, at, reason: "overdue" })}`;
+        yield* reconsider(model);
+      }
+      for (const item of input.owed) {
+        yield* sql`
+          INSERT INTO info_owed_alerts (item_id, wait_until) VALUES (${item.itemId}, ${item.waitUntil})
+          ON CONFLICT(item_id) DO UPDATE SET wait_until = excluded.wait_until
+        `;
+      }
     },
-    Effect.mapError(storageError("read overdue open items in")),
+    Effect.mapError(storageError("claim overdue in")),
   );
 
   const recordLapsedSecret = Effect.fn("InfoItems.recordLapsedSecret")(
@@ -885,6 +921,52 @@ const make = Effect.gen(function* () {
       if (rows.length > 0) yield* changed;
     },
     Effect.mapError(storageError("end lapsed sign-ins in")),
+  );
+
+  const secretToRetry = Effect.fn("InfoItems.secretToRetry")(
+    function* (itemId: InfoItemId) {
+      const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`]));
+      if (row === undefined || row.kind !== "secret" || row.threadId === null) {
+        return yield* new InfoItemRefusedError({ reason: `${itemId} is no lapsed sign-in.` });
+      }
+      if (row.doneAt !== null) {
+        return yield* new InfoItemRefusedError({ reason: "This sign-in is no longer waiting." });
+      }
+      return { threadId: row.threadId, label: row.text };
+    },
+    Effect.catchTags({
+      SqlError: (cause) => Effect.fail(storageError("read a lapsed sign-in in")(cause)),
+      SchemaError: (cause) => Effect.fail(storageError("read a lapsed sign-in in")(cause)),
+    }),
+  );
+
+  /** Ends the live phone steps and lapsed sign-ins that match, as done. */
+  const endWhere = Effect.fnUntraced(function* (where: ReturnType<typeof sql.and>) {
+    const at = yield* now;
+    const rows = yield* sql`
+      UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}), done_at = ${at},
+        seen_at = COALESCE(seen_at, ${at}), delivered_at = COALESCE(delivered_at, ${at})
+      WHERE replaced_by IS NULL AND ended_at IS NULL AND done_at IS NULL AND ${where}
+      RETURNING item_id
+    `;
+    if (rows.length > 0) yield* changed;
+  });
+
+  const endPastPhoneSteps = Effect.fn("InfoItems.endPastPhoneSteps")(
+    function* () {
+      const at = yield* now;
+      yield* endWhere(sql.and([sql`step = 'phone'`, sql`eta IS NOT NULL`, sql`eta < ${at}`]));
+    },
+    Effect.mapError(storageError("end past phone steps in")),
+  );
+
+  const endThread = Effect.fn("InfoItems.endThread")(
+    function* (threadId: ThreadId) {
+      yield* endWhere(
+        sql.and([sql`thread_id = ${threadId}`, sql`(step = 'phone' OR kind = 'secret')`]),
+      );
+    },
+    Effect.mapError(storageError("end the items of a session in")),
   );
 
   const statesAbout = Effect.fn("InfoItems.statesAbout")(
@@ -1112,10 +1194,13 @@ const make = Effect.gen(function* () {
     recordLabel,
     recordFeltMiss,
     previousTurnUntold,
-    takeOverdue,
-    takeOwedOverdue,
+    overdue,
+    claimOverdue,
     recordLapsedSecret,
     endLapsedSecrets,
+    secretToRetry,
+    endPastPhoneSteps,
+    endThread,
     missRates,
     limitSlotNeeded,
     prune,
