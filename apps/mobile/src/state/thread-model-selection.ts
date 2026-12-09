@@ -50,7 +50,6 @@ export function selectThreadModel(
   ) {
     return;
   }
-  rememberOwnThreadModelSelection(appAtomRegistry, ref, modelSelection);
   void runAtomCommand(
     appAtomRegistry,
     threadEnvironment.setModelSelection,
@@ -59,6 +58,7 @@ export function selectThreadModel(
   ).then((result) => {
     // Released on the reply, so a later change from another client shows.
     if (result._tag === "Success") {
+      rememberOwnThreadModelSelection(appAtomRegistry, ref, modelSelection);
       releaseComposerDraftModelSelection(threadKey, modelSelection);
     } else {
       const error = squashAtomCommandFailure(result);
