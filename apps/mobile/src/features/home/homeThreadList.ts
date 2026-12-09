@@ -17,6 +17,7 @@ export function buildHomeProjectScopes(
   input: {
     readonly projects: ReadonlyArray<EnvironmentProject>;
     readonly environmentId: EnvironmentId | null;
+    readonly environmentIds?: ReadonlyArray<EnvironmentId> | null;
     readonly projectGroupingMode: SidebarProjectGroupingMode;
   },
   resolve: MessageResolver = m,

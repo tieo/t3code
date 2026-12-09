@@ -49,12 +49,16 @@ export function buildHomeProjectScopes(
   input: {
     readonly projects: ReadonlyArray<EnvironmentProject>;
     readonly environmentId: EnvironmentId | null;
+    /** The hosts a host filter shows; null or empty shows every host. */
+    readonly environmentIds?: ReadonlyArray<EnvironmentId> | null;
     readonly projectGroupingMode: SidebarProjectGroupingMode;
   },
   resolve: M = mFallback,
 ): ReadonlyArray<HomeProjectScope> {
   const projects = input.projects.filter(
-    (project) => input.environmentId === null || project.environmentId === input.environmentId,
+    (project) =>
+      (input.environmentId === null || project.environmentId === input.environmentId) &&
+      (!input.environmentIds?.length || input.environmentIds.includes(project.environmentId)),
   );
   return buildProjectGroups(
     {
