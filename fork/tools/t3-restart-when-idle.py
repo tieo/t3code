@@ -1,13 +1,13 @@
-"""Restarts the T3 Code server onto the build the system declares, once idle or capped.
+"""Restarts the T3 Code server onto the build the system declares, once idle.
 
 A deploy does not restart the T3 Code server (restartIfChanged = false), since
-that interrupts active turns. Each minute this compares the program the
-running server was started from with the one the unit names now, and restarts
-the unit when they differ and either no run is queued/under way or the new
-build has already waited MAX_WAIT_S (default 25 minutes, overridable via
-T3_RESTART_MAX_WAIT_S). T3 records restart continuations and resumes
-interrupted turns on startup, so the cap keeps a busy server from stalling a
-deploy forever.
+that interrupts active turns and holds every busy thread's queue for a person
+to release. Each minute this compares the program the running server was
+started from (and the --env values it was given) with what the unit names now,
+and restarts the unit when they differ and no run is queued or under way.
+While runs are active it only keeps the pending mark, whose age
+t3-restart-monitor reports, so whoever owns the server decides whether a
+waiting build is worth interrupting the sessions for.
 
 Usage: t3-restart-when-idle <declared t3 binary> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...]
 
@@ -19,10 +19,8 @@ import os
 import sqlite3
 import subprocess
 import sys
-import time
 
 ACTIVE = ("queued", "preparing", "starting", "running", "waiting")
-MAX_WAIT_S = int(os.environ.get("T3_RESTART_MAX_WAIT_S", str(25 * 60)))
 UNIT = "t3-code-pilot.service"
 SYSTEMCTL = ["systemctl"]
 MARK = "/run/t3-code-pilot-restart-pending"
@@ -118,21 +116,12 @@ def main() -> int:
         return 0
     why = "; ".join(reasons)
     busy = active_runs(db)
-    waited = 0.0
     if busy:
-        since = os.path.getmtime(MARK) if os.path.exists(MARK) else None
-        if since is None:
+        if not os.path.exists(MARK):
+            print(f"waiting for idle with {busy} active run(s): {why}", flush=True)
             open(MARK, "w").close()
-            return 0
-        waited = time.time() - since
-        if waited < MAX_WAIT_S:
-            return 0
-        print(
-            f"restarting {UNIT} after waiting {int(waited // 60)} min with {busy} active run(s): {why}",
-            flush=True,
-        )
-    else:
-        print(f"restarting {UNIT}: {why}", flush=True)
+        return 0
+    print(f"restarting {UNIT}: {why}", flush=True)
     subprocess.run([*SYSTEMCTL, "restart", UNIT], check=True)
     if os.path.exists(MARK):
         os.remove(MARK)
