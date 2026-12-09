@@ -88,7 +88,9 @@ function stringFlag(values: Map<string, string | true>, name: string, fallback?:
   const value = values.get(name);
   if (typeof value === "string") return value;
   if (fallback !== undefined) return fallback;
-  throw new Error(`--${name} is required`);
+  throw new Error(
+    name === "host" ? "--host or FORK_RELEASE_HOST is required" : `--${name} is required`,
+  );
 }
 
 function sha256(file: string): string {
@@ -356,7 +358,7 @@ function heavyHostNode(host: string): string {
 }
 
 async function release(values: Map<string, string | true>): Promise<void> {
-  const host = stringFlag(values, "host", "build-host");
+  const host = stringFlag(values, "host", process.env.FORK_RELEASE_HOST);
   const rev = stringFlag(values, "rev", "main");
   const mem = stringFlag(values, "mem", "8");
   const dryRun = values.get("dry-run") === true;
