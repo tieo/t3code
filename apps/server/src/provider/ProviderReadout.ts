@@ -2,6 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  type ProviderInstanceConfigMap,
+  type ProviderInstanceId,
   type ProviderReadout as ProviderReadoutEntry,
   type ProvidersReadout,
   type ServerProvider,
@@ -14,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 /** How long a read that names a seen revision waits for a change before it answers anyway. */
@@ -21,11 +24,29 @@ const CHANGE_WAIT = Duration.seconds(25);
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-function providersReadout(providers: ReadonlyArray<ServerProvider>): ProvidersReadout {
+/** The home an instance's settings name, which drivers that keep one read as `config.homePath`. */
+const configuredHome = (
+  instances: ProviderInstanceConfigMap | undefined,
+  instanceId: ProviderInstanceId,
+) => {
+  if (instances === undefined) return {};
+  const config: unknown = instances[instanceId]?.config;
+  const home =
+    typeof config === "object" && config !== null && "homePath" in config
+      ? config.homePath
+      : undefined;
+  return { homePath: typeof home === "string" && home.trim().length > 0 ? home.trim() : null };
+};
+
+function providersReadout(
+  providers: ReadonlyArray<ServerProvider>,
+  instances: ProviderInstanceConfigMap | undefined,
+): ProvidersReadout {
   const entries = providers.map((provider): ProviderReadoutEntry => ({
     instanceId: provider.instanceId,
     driver: provider.driver,
     enabled: provider.enabled,
+    ...configuredHome(instances, provider.instanceId),
     status: provider.status,
     auth: {
       status: provider.auth.status,
@@ -63,14 +84,25 @@ export class ProviderReadout extends Context.Service<
 
 const make = Effect.gen(function* () {
   const registry = yield* ProviderRegistry.ProviderRegistry;
-  const current = Effect.map(registry.getProviders, providersReadout);
+  const settings = yield* ServerSettings.ServerSettingsService;
+  // Unreadable settings leave `homePath` out, which reads as unknown rather than the default home.
+  const instances = settings.getSettings.pipe(
+    Effect.map((current): ProviderInstanceConfigMap | undefined => current.providerInstances),
+    Effect.tapError((error) =>
+      Effect.logWarning("provider readout could not read instance homes", { error: error.message }),
+    ),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const readout = (providers: ReadonlyArray<ServerProvider>) =>
+    Effect.map(instances, (configs) => providersReadout(providers, configs));
+  const current = Effect.flatMap(registry.getProviders, readout);
 
   const read = Effect.fn("ProviderReadout.read")(function* (input: { readonly after?: string }) {
     const now = yield* current;
     if (input.after === undefined || now.revision !== input.after) return now;
     // A change between the read above and the subscription is answered by the timeout's re-read.
     const changed = yield* registry.streamChanges.pipe(
-      Stream.map(providersReadout),
+      Stream.mapEffect(readout),
       Stream.filter((next) => next.revision !== input.after),
       Stream.runHead,
       Effect.timeoutOption(CHANGE_WAIT),

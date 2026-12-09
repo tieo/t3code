@@ -10,6 +10,11 @@ export const ProviderReadout = Schema.Struct({
   instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,
   enabled: Schema.Boolean,
+  /**
+   * The home directory set in the instance's settings, such as `CLAUDE_CONFIG_DIR`. Null when the
+   * instance uses its driver's default home; absent when unknown, as from older servers.
+   */
+  homePath: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   status: ServerProviderState,
   auth: Schema.Struct({
     status: ServerProviderAuthStatus,
