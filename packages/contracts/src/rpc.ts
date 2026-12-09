@@ -503,6 +503,15 @@ import {
   OpenItemsReopenInput,
   OpenItemsSubscribeInput,
 } from "./openItems.ts";
+import {
+  InfoItemsAck,
+  InfoItemsAnswerInput,
+  InfoItemsError,
+  InfoItemsItemInput,
+  InfoItemsListResult,
+  InfoItemsMarkInput,
+  InfoItemsSubscribeInput,
+} from "./infoItems.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {
@@ -717,6 +726,13 @@ export const WS_METHODS = {
   openItemsSubscribe: "openItems.subscribe",
   openItemsClose: "openItems.close",
   openItemsReopen: "openItems.reopen",
+  infoItemsSubscribe: "infoItems.subscribe",
+  infoItemsMarkDelivered: "infoItems.markDelivered",
+  infoItemsMarkSeen: "infoItems.markSeen",
+  infoItemsMarkDone: "infoItems.markDone",
+  infoItemsAnswer: "infoItems.answer",
+  infoItemsNotAResult: "infoItems.notAResult",
+  infoItemsDismissKey: "infoItems.dismissKey",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
   scheduledTasksSetEnabled: "scheduledTasks.setEnabled",
@@ -2668,6 +2684,51 @@ const WsOpenItemsReopenRpc = Rpc.make(WS_METHODS.openItemsReopen, {
   error: Schema.Union([OpenItemsError, EnvironmentAuthorizationError]),
 });
 
+const infoItemsError = Schema.Union([InfoItemsError, EnvironmentAuthorizationError]);
+
+const WsInfoItemsSubscribeRpc = Rpc.make(WS_METHODS.infoItemsSubscribe, {
+  payload: InfoItemsSubscribeInput,
+  success: InfoItemsListResult,
+  error: infoItemsError,
+  stream: true,
+});
+
+const WsInfoItemsMarkDeliveredRpc = Rpc.make(WS_METHODS.infoItemsMarkDelivered, {
+  payload: InfoItemsMarkInput,
+  success: InfoItemsAck,
+  error: infoItemsError,
+});
+
+const WsInfoItemsMarkSeenRpc = Rpc.make(WS_METHODS.infoItemsMarkSeen, {
+  payload: InfoItemsMarkInput,
+  success: InfoItemsAck,
+  error: infoItemsError,
+});
+
+const WsInfoItemsMarkDoneRpc = Rpc.make(WS_METHODS.infoItemsMarkDone, {
+  payload: InfoItemsMarkInput,
+  success: InfoItemsAck,
+  error: infoItemsError,
+});
+
+const WsInfoItemsAnswerRpc = Rpc.make(WS_METHODS.infoItemsAnswer, {
+  payload: InfoItemsAnswerInput,
+  success: InfoItemsAck,
+  error: infoItemsError,
+});
+
+const WsInfoItemsNotAResultRpc = Rpc.make(WS_METHODS.infoItemsNotAResult, {
+  payload: InfoItemsItemInput,
+  success: InfoItemsAck,
+  error: infoItemsError,
+});
+
+const WsInfoItemsDismissKeyRpc = Rpc.make(WS_METHODS.infoItemsDismissKey, {
+  payload: Schema.Struct({ key: Schema.String }),
+  success: InfoItemsAck,
+  error: infoItemsError,
+});
+
 const WsScheduledTasksSubscribeRpc = Rpc.make(WS_METHODS.scheduledTasksSubscribe, {
   payload: ScheduledTaskListInput,
   success: ScheduledTaskListResult,
@@ -2868,6 +2929,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsOpenItemsSubscribeRpc,
   WsOpenItemsCloseRpc,
   WsOpenItemsReopenRpc,
+  WsInfoItemsSubscribeRpc,
+  WsInfoItemsMarkDeliveredRpc,
+  WsInfoItemsMarkSeenRpc,
+  WsInfoItemsMarkDoneRpc,
+  WsInfoItemsAnswerRpc,
+  WsInfoItemsNotAResultRpc,
+  WsInfoItemsDismissKeyRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
   WsScheduledTasksSetEnabledRpc,

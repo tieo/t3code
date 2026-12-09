@@ -2,6 +2,7 @@ import {
   AgentToolsListError,
   GitCommandError,
   OpenItemsError,
+  InfoItemsError,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -66,7 +67,7 @@ import {
   type OrchestrationV2Command,
   type GitActionProgressEvent,
   type GitManagerServiceError,
-  type MessageId,
+  MessageId,
   type AcpRegistryDeleteSessionInput,
   type AcpRegistryDisableProviderInput,
   type AcpRegistryListProvidersInput,
@@ -163,6 +164,7 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as InfoItems from "./infoItems/InfoItems.ts";
 import * as OpenItems from "./openItems/OpenItems.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -2071,6 +2073,9 @@ export const layerWsRpc = (
       const openItems = yield* OpenItems.OpenItems;
       const toOpenItemsError = (error: { readonly message: string }) =>
         new OpenItemsError({ message: error.message });
+      const infoItems = yield* InfoItems.InfoItems;
+      const toInfoItemsError = (error: { readonly message: string }) =>
+        new InfoItemsError({ message: error.message });
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -3196,6 +3201,52 @@ export const layerWsRpc = (
           openItems.close(input).pipe(Effect.mapError(toOpenItemsError)),
         [WS_METHODS.openItemsReopen]: (input) =>
           openItems.reopen(input).pipe(Effect.mapError(toOpenItemsError)),
+        [WS_METHODS.infoItemsSubscribe]: (_input) =>
+          infoItems.subscribeLive().pipe(Stream.mapError(toInfoItemsError)),
+        [WS_METHODS.infoItemsMarkDelivered]: (input) =>
+          infoItems.markDelivered(input.itemIds).pipe(
+            Effect.map((updated) => ({ updated })),
+            Effect.mapError(toInfoItemsError),
+          ),
+        [WS_METHODS.infoItemsMarkSeen]: (input) =>
+          infoItems.markSeen(input.itemIds).pipe(
+            Effect.map((updated) => ({ updated })),
+            Effect.mapError(toInfoItemsError),
+          ),
+        [WS_METHODS.infoItemsMarkDone]: (input) =>
+          infoItems.markDone(input.itemIds).pipe(
+            Effect.map((updated) => ({ updated })),
+            Effect.mapError(toInfoItemsError),
+          ),
+        [WS_METHODS.infoItemsAnswer]: (input) =>
+          Effect.gen(function* () {
+            const { threadId } = yield* infoItems.answer(input.itemId, input.option);
+            // The pick reaches the agent as the user's reply, after any turn it is in.
+            if (threadId !== null) {
+              yield* orchestrationEngine.dispatch({
+                type: "message.dispatch",
+                commandId: yield* serverCommandId("info-answer"),
+                threadId,
+                messageId: MessageId.make(`message:info-answer:${input.itemId}`),
+                text: input.option,
+                attachments: [],
+                dispatchMode: { type: "queue_after_active" },
+                createdBy: "user",
+                creationSource: "server",
+              });
+            }
+            return { updated: 1 };
+          }).pipe(Effect.mapError(toInfoItemsError)),
+        [WS_METHODS.infoItemsNotAResult]: (input) =>
+          infoItems.notAResult(input.itemId).pipe(
+            Effect.as({ updated: 1 }),
+            Effect.mapError(toInfoItemsError),
+          ),
+        [WS_METHODS.infoItemsDismissKey]: (input) =>
+          infoItems.endKey(input.key).pipe(
+            Effect.as({ updated: 1 }),
+            Effect.mapError(toInfoItemsError),
+          ),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

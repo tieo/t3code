@@ -187,6 +187,7 @@ import * as ResourceAttribution from "../src/resourceTelemetry/ResourceAttributi
 import * as ResourceTelemetry from "../src/resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "../src/review/ReviewService.ts";
 import * as ScheduledTasks from "../src/scheduledTasks/ScheduledTaskService.ts";
+import * as InfoItems from "../src/infoItems/InfoItems.ts";
 import * as OpenItems from "../src/openItems/OpenItems.ts";
 import * as SecretCheck from "../src/secrets/SecretCheck.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
@@ -1383,6 +1384,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
         Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
         Layer.mock(OpenItems.OpenItems)({}),
+        Layer.mock(InfoItems.InfoItems)({}),
         Workflows.layerDisabled,
         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),

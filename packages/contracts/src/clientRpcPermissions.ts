@@ -90,6 +90,12 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   // Closing an item tells every session the user's request is settled.
   [WS_METHODS.openItemsClose]: AuthOrchestrationOperateScope,
   [WS_METHODS.openItemsReopen]: AuthOrchestrationOperateScope,
+  [WS_METHODS.infoItemsMarkDelivered]: AuthOrchestrationOperateScope,
+  [WS_METHODS.infoItemsMarkSeen]: AuthOrchestrationOperateScope,
+  [WS_METHODS.infoItemsMarkDone]: AuthOrchestrationOperateScope,
+  [WS_METHODS.infoItemsAnswer]: AuthOrchestrationOperateScope,
+  [WS_METHODS.infoItemsNotAResult]: AuthOrchestrationOperateScope,
+  [WS_METHODS.infoItemsDismissKey]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,

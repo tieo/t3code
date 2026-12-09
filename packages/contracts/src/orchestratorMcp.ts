@@ -1185,6 +1185,16 @@ export const OrchestratorMcpOpenItem = Schema.Struct({
   state: OpenItemState,
   resolution: Schema.optional(OpenItemResolution),
   closedAt: Schema.optional(IsoDateTime),
+  /** What `tell_user` said about it, newest first, and how far each got; only agents read it. */
+  told: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        itemId: Schema.String,
+        kind: Schema.Literals(["result", "failure", "decide", "act"]),
+        state: Schema.Literals(["stored", "delivered", "seen", "done"]),
+      }),
+    ),
+  ),
 });
 export type OrchestratorMcpOpenItem = typeof OrchestratorMcpOpenItem.Type;
 
