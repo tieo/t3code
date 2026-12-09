@@ -102,3 +102,17 @@ It depends on `@getpaseo/relay` at the exact version Paseo ships, so the wire pr
 Paseo's, and needs no Paseo install. `node fork/relay/connector.mjs {keygen|host|edge} <config>`:
 `host` runs beside a T3 server and dials it for each stream, `edge` listens on loopback and carries
 each connection to its host.
+
+## Nix
+
+`fork/flake.nix` (input `github:tieo/t3code?dir=fork`) is the way hosts run the fork. It sits under
+`fork/` beside the rest of our code, so a rebase never meets an upstream root flake; upstream points
+Nix users at nixpkgs instead. `fork/nix/release.nix` pins the release archive the server package runs,
+by hash: a release is built from a commit of `main`, so moving the pin is a later commit of that file.
+
+- `packages.x86_64-linux`: `t3-server`, `t3-relay-connector`, `t3-send` (`.override { defaultHost;
+  defaultHome; }`), `t3-tools`, `t3-preview-browser`, `caddy-l4`.
+- `nixosModules.t3code`: a system server (`services.t3code`), its Caddy front and relay connectors.
+- `homeManagerModules.t3code`: a user server (`services.t3code`), its relay host connector and the
+  settings sync of instruction files and MCP servers into T3 servers' settings.
+- `checks.x86_64-linux.tools`: the tests in `fork/tools` ([README](tools/README.md)).

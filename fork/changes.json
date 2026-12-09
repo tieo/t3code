@@ -19,7 +19,12 @@
     {
       "id": "turn-end-check",
       "summary": "A turn that ends announcing work the agent could start gets one push to start it, for every provider",
-      "terms": ["auto continue turn", "announced work stop", "keep agent working", "turn end check"],
+      "terms": [
+        "auto continue turn",
+        "announced work stop",
+        "keep agent working",
+        "turn end check"
+      ],
       "upstream": []
     },
     {
@@ -221,6 +226,16 @@
       "summary": "t3_thread_send / t3 thread send --mode next --wake-after: the message waits for the next turn instead of waking an idle thread",
       "terms": ["thread send mode next", "wake after minutes", "send without waking thread"],
       "upstream": ["https://github.com/pingdotgg/t3code/discussions/51619"]
+    },
+    {
+      "id": "nix-flake",
+      "summary": "fork/flake.nix: the release server, relay connector, t3-send and settings tools as packages, with NixOS and home-manager modules",
+      "terms": ["nix flake", "nixos module", "home-manager module", "flake packages"],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/issues/15278",
+        "https://github.com/pingdotgg/t3code/pull/12561",
+        "https://github.com/pingdotgg/t3code/pull/16212"
+      ]
     }
   ]
 }
