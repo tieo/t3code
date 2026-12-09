@@ -42,6 +42,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { vitePlusCommand } from "./check-changed-command.ts";
+import { formatHits, loadDenyList, scanFiles } from "./private-names.ts";
 
 const GiB = 1024 ** 3;
 
@@ -358,6 +359,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const lines = (...args: Array<string>) => gitLines(root, args);
 
   const { ref, base } = yield* comparisonBase(root, input.ref);
+  // A list that cannot be read fails the run: an unreadable list must not pass as a clean scan.
+  const denyList = yield* Effect.try({
+    try: () => loadDenyList(root, process.env),
+    catch: (error) => (error as Error).message,
+  });
   // --no-renames lists a rename as its old and new path, as CI does.
   const changedFiles = lines("diff", "--name-only", "--no-renames", base, "--");
   const untrackedFiles = lines("ls-files", "--others", "--exclude-standard");
@@ -425,6 +431,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const keyHash = NodeCrypto.createHash("sha256");
     // CI changes test behavior (vite.config.ts rejects .only under CI).
     keyHash.update(`${process.version}\0${base}\0${ci}\0`);
+    // A changed deny list changes what the private-names step finds in unchanged files.
+    keyHash.update(
+      `${denyList.kind === "list" ? NodeCrypto.createHash("sha256").update(denyList.entries.join("\n")).digest("hex") : "none"}\0`,
+    );
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
       keyHash.update(`${category}:${categories[category]}\0`);
     }
@@ -623,7 +633,17 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const typecheckWorkers = Math.min(concurrency, affected.length);
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
+  const privateNames: Step<never> = {
+    name: "private names",
+    run: Effect.sync(() => {
+      if (denyList.kind === "skipped") return { ok: true, output: `skipped, ${denyList.reason}` };
+      const hits = scanFiles(root, present, denyList.entries);
+      return { ok: hits.length === 0, output: hits.length === 0 ? "" : formatHits(hits) };
+    }),
+  };
+
   const steps: Array<Step<never>> = [
+    ...(present.length > 0 ? [privateNames] : []),
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
     ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
@@ -717,6 +737,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     "release smoke": outputs.release_smoke,
   }).flatMap(([job, runs]) => (runs ? [job] : []));
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
+  if (denyList.kind === "skipped") summary.push(`  private names skipped: ${denyList.reason}`);
   if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
   if (!runKnip) summary.push("  knip skipped: no code or manifest changed");
   yield* Console.log(`\n${summary.join("\n")}`);
