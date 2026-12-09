@@ -40,3 +40,9 @@ export const tellUser = Effect.fn("InfoItems.mcp.tellUser")(function* (input: Te
     })
     .pipe(Effect.mapError(infoFailure));
 });
+
+export const infoMissRates = Effect.fn("InfoItems.mcp.missRates")(function* () {
+  const infos = yield* InfoItems.InfoItems;
+  const models = yield* infos.missRates().pipe(Effect.mapError(infoFailure));
+  return { models };
+});
