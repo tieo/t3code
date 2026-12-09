@@ -167,6 +167,7 @@ function convertToolbarChild(
           : "plain",
       identifier: typeof child.props.identifier === "string" ? child.props.identifier : undefined,
       visibilityPriority: child.props.visibilityPriority as NativeStackHeaderVisibilityPriority,
+      ...(typeof child.props.badge === "string" ? { badge: { value: child.props.badge } } : {}),
     };
   }
 
@@ -296,6 +297,8 @@ function NativeHeaderToolbarButton(_props: {
   readonly variant?: "plain" | "done" | "prominent";
   readonly identifier?: string;
   readonly visibilityPriority?: NativeStackHeaderVisibilityPriority;
+  /** iOS 26: a count on the button's corner. */
+  readonly badge?: string;
 }) {
   return null;
 }

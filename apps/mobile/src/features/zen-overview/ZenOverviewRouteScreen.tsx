@@ -1,0 +1,326 @@
+import { LegendList } from "@legendapp/list/react-native";
+import {
+  canSee,
+  formatEta,
+  SEEN_VISIBLE_RATIO,
+  undelivered,
+  type ClientInfoItem,
+} from "@t3tools/client-runtime/state/info-items";
+import type {
+  ZenOverview,
+  ZenOverviewRow as Row,
+  ZenSectionId,
+} from "@t3tools/client-runtime/state/zen-overview";
+import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
+import { useGT } from "gt-react-native";
+import { useEffect, useEffectEvent, useState } from "react";
+import { Pressable, View } from "react-native";
+
+import { AppBar } from "../../components/ui/AppBar";
+import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { Chip } from "../../components/ui/Chip";
+import { EmptyState } from "../../components/ui/EmptyState";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { useAppActive } from "../../lib/appState";
+import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { useProjects } from "../../state/entities";
+import { serverEnvironment } from "../../state/server";
+import { startOpeningEnvironmentThread } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { openSettings } from "../settings/settings-navigation";
+import { createItemReporter, SEEN_BATCH_MS, type ItemReport } from "./zenSeen";
+import { ZenOverviewRow } from "./ZenOverviewRow";
+import { useZenOverview } from "./useZenOverview";
+
+type ListRow =
+  | {
+      readonly kind: "section";
+      readonly key: string;
+      readonly section: ZenSectionId;
+      readonly count: number;
+    }
+  | {
+      readonly kind: "row";
+      readonly key: string;
+      readonly section: ZenSectionId;
+      readonly row: Row;
+    };
+
+const SECTION_ICONS: Record<ZenSectionId, AppSymbolName> = {
+  need: "hand.raised",
+  res: "flag",
+  owed: "quote.opening",
+  run: "clock",
+  quiet: "circle.dashed.inset.filled",
+};
+
+const SECTION_TINTS: Record<ZenSectionId, string> = {
+  need: "accent-warning-foreground",
+  res: "accent-adaptive-emerald-600-400",
+  owed: "accent-adaptive-violet-600-400",
+  run: "accent-icon-muted",
+  quiet: "accent-icon-muted",
+};
+
+// A row counts as on screen while half of it shows; its own dwell timer does the waiting.
+const VIEWABILITY = { itemVisiblePercentThreshold: SEEN_VISIBLE_RATIO * 100 };
+
+// Each item goes to the server once per app run, however often the lists change.
+const reportDelivered = createItemReporter();
+const reportSeen = createItemReporter(SEEN_BATCH_MS);
+
+/**
+ * A result read while the overview is open stays under New results until the overview closes,
+ * so the row the user is reading does not jump away from under them.
+ */
+function keepReadResults(overview: ZenOverview, openedAt: string) {
+  const kept = (row: Row) =>
+    row.top !== null &&
+    (row.top.type === "result" || row.top.type === "failure") &&
+    row.top.tick === "seen" &&
+    row.top.seenAt !== undefined &&
+    Date.parse(row.top.seenAt) >= Date.parse(openedAt);
+  const quiet = overview.sections.find((section) => section.id === "quiet")?.rows ?? [];
+  const keep = quiet.filter(kept);
+  if (keep.length === 0) return overview.sections;
+  return overview.sections.map((section) =>
+    section.id === "res"
+      ? { ...section, rows: [...section.rows, ...keep] }
+      : section.id === "quiet"
+        ? { ...section, rows: section.rows.filter((row) => !kept(row)) }
+        : section,
+  );
+}
+
+export function ZenOverviewRouteScreen() {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const locale = useFormattingLocale();
+  const { overview, items, filter, unknownMachines, now } = useZenOverview();
+  const projects = useProjects();
+  const appActive = useAppActive();
+  const focused = useIsFocused();
+  const [openedAt] = useState(() => new Date().toISOString());
+  const [visibleKeys, setVisibleKeys] = useState<ReadonlySet<string>>(new Set());
+  const markDelivered = useAtomCommand(serverEnvironment.markInfoItemsDelivered, {
+    label: "info items delivered",
+  });
+  const markSeen = useAtomCommand(serverEnvironment.markInfoItemsSeen, {
+    label: "info items seen",
+  });
+  const sendDelivered: ItemReport = async (environmentId, itemIds) =>
+    (await markDelivered({ environmentId, input: { itemIds: [...itemIds] } }))._tag === "Success";
+  const sendSeen: ItemReport = async (environmentId, itemIds) =>
+    (await markSeen({ environmentId, input: { itemIds: [...itemIds] } }))._tag === "Success";
+
+  const pendingDelivery = undelivered(items);
+  const deliveryKey = pendingDelivery.map((item) => item.itemId).join("\n");
+  const deliver = useEffectEvent(() => reportDelivered(pendingDelivery, sendDelivered));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the server this device received the items
+  useEffect(() => {
+    if (deliveryKey !== "") deliver();
+  }, [deliveryKey]);
+  const onSeen = (seen: ReadonlyArray<ClientInfoItem>) => reportSeen(seen, sendSeen);
+
+  const sections = keepReadResults(overview, openedAt);
+  const rows: ListRow[] = sections.flatMap(({ id, rows: sectionRows }): ListRow[] =>
+    sectionRows.length === 0
+      ? []
+      : [
+          { kind: "section", key: `section:${id}`, section: id, count: sectionRows.length },
+          ...sectionRows.map((row): ListRow => ({ kind: "row", key: row.key, section: id, row })),
+        ],
+  );
+  const startRows = sections
+    .filter((section) => section.id === "need" || section.id === "res")
+    .flatMap((section) => section.rows);
+  const projectsByKey = new Map(
+    projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
+  );
+  const reading = canSee({ visible: appActive, focused });
+  const sectionTitle: Record<ZenSectionId, string> = {
+    need: gt({ context: "Zen overview section, sessions waiting on the user" })`Needs you`,
+    res: gt({ context: "Zen overview section, results not read yet" })`New results`,
+    owed: gt({ context: "Zen overview section, answers agents owe the user" })`Owed you`,
+    run: gt({ context: "Zen overview section, sessions at work" })`Running`,
+    quiet: gt({ context: "Zen overview section, sessions with nothing new" })`Quiet`,
+  };
+  const openSession = (row: Row) => {
+    startOpeningEnvironmentThread(row.thread.environmentId, row.thread.threadId);
+    navigation.dispatch(
+      StackActions.push("Thread", {
+        environmentId: row.thread.environmentId,
+        threadId: row.thread.threadId,
+      }),
+    );
+  };
+  const openEta = (row: Row) =>
+    navigation.dispatch(
+      StackActions.push("ZenEtaHistory", {
+        environmentId: row.thread.environmentId,
+        threadId: row.thread.threadId,
+      }),
+    );
+  const first = startRows[0];
+
+  const header = (
+    <View className="gap-2 px-4 pb-1 pt-2">
+      <View className="flex-row flex-wrap items-center gap-2">
+        {filter === null ? null : (
+          <Chip
+            icon="desktopcomputer"
+            trailingIcon="xmark"
+            selected
+            label={filter.label}
+            accessibilityLabel={gt`Showing ${{ host: filter.label }} only. Shows every host`}
+            onPress={filter.clear}
+          />
+        )}
+        <View className="flex-1" />
+        <Button
+          size="compact"
+          tone="primary"
+          icon="play.fill"
+          label={String(overview.start)}
+          accessibilityLabel={gt`Open the first session waiting on you, ${{ count: overview.start }} waiting`}
+          disabled={first === undefined}
+          onPress={() => {
+            if (first !== undefined) openSession(first);
+          }}
+        />
+      </View>
+      {unknownMachines.length === 0 ? null : (
+        <View className="flex-row items-center gap-2">
+          <SymbolView name="wifi.slash" size={14} tintColorClassName="accent-icon-muted" />
+          <Text textRole="caption" className="flex-1 text-foreground-muted">
+            {gt`Not known yet: ${{ machines: unknownMachines.join(", ") }}`}
+          </Text>
+        </View>
+      )}
+      {overview.limits.map((limit) => (
+        <Pressable
+          key={`${limit.environmentId}:${limit.key}`}
+          accessibilityRole="button"
+          accessibilityHint={gt`Opens usage and limits`}
+          onPress={() => openSettings(navigation, "SettingsUsage")}
+          className="min-h-8 flex-row items-center gap-2 rounded-lg bg-warning px-2.5 py-1.5 active:opacity-70"
+        >
+          <SymbolView name="bolt" size={13} tintColorClassName="accent-warning-foreground" />
+          <Text textRole="label" className="font-t3-medium text-warning-foreground">
+            {limit.provider}
+          </Text>
+          <View className="flex-1" />
+          <Text textRole="label" className="text-warning-foreground">
+            {limit.eta === undefined
+              ? gt({ context: "a provider's usage limit is reached" })`Limited`
+              : gt`Limited · resets ${{
+                  time: formatEta({
+                    eta: limit.eta,
+                    etaKind: limit.etaKind ?? "estimate",
+                    now,
+                    locale,
+                  }),
+                }}`}
+          </Text>
+        </Pressable>
+      ))}
+      {overview.global.map((item) => (
+        <View
+          key={`${item.environmentId}:${item.itemId}`}
+          className="flex-row items-center gap-2 rounded-lg bg-subtle px-2.5 py-1.5"
+        >
+          <SymbolView
+            name={item.kind === "failure" ? "exclamationmark.triangle" : "info.circle"}
+            size={13}
+            tintColorClassName={
+              item.kind === "failure" ? "accent-danger-foreground" : "accent-icon-muted"
+            }
+          />
+          <Text textRole="label" numberOfLines={2} className="flex-1 text-foreground-secondary">
+            {item.text}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+
+  return (
+    <View collapsable={false} className="flex-1 bg-screen">
+      <AppBar
+        title={gt({ context: "page title, the overview of every session" })`Zen`}
+        onBack={() => navigation.goBack()}
+      />
+      <LegendList
+        renderScrollComponent={NativeScrollView}
+        className="flex-1"
+        contentInsetAdjustmentBehavior="automatic"
+        contentContainerStyle={{ paddingBottom: 32 }}
+        data={rows}
+        extraData={`${reading}:${now}:${[...visibleKeys].join()}`}
+        estimatedItemSize={64}
+        getItemType={(row) => row.kind}
+        keyExtractor={(row) => row.key}
+        ListHeaderComponent={header}
+        ListEmptyComponent={
+          <EmptyState
+            variant="plain"
+            title={unknownMachines.length === 0 ? gt`No sessions` : gt`Nothing known yet`}
+            detail={
+              unknownMachines.length === 0
+                ? gt`Sessions on your hosts show up here.`
+                : gt`Your hosts have not answered yet.`
+            }
+          />
+        }
+        viewabilityConfig={VIEWABILITY}
+        onViewableItemsChanged={({ viewableItems }) => {
+          const next = new Set(
+            viewableItems.filter((token) => token.isViewable).map((token) => token.item.key),
+          );
+          setVisibleKeys((previous) =>
+            previous.size === next.size && [...next].every((key) => previous.has(key))
+              ? previous
+              : next,
+          );
+        }}
+        renderItem={({ item: listRow }) =>
+          listRow.kind === "section" ? (
+            <View className="flex-row items-center gap-2 px-4 pb-1 pt-4">
+              <SymbolView
+                name={SECTION_ICONS[listRow.section]}
+                size={14}
+                tintColorClassName={SECTION_TINTS[listRow.section]}
+              />
+              <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+                {sectionTitle[listRow.section]}
+              </Text>
+              <Text textRole="caption" className="tabular-nums text-foreground-muted">
+                {listRow.count}
+              </Text>
+            </View>
+          ) : (
+            <ZenOverviewRow
+              row={listRow.row}
+              section={listRow.section}
+              project={
+                listRow.row.projectId === null
+                  ? null
+                  : (projectsByKey.get(
+                      `${listRow.row.thread.environmentId}:${listRow.row.projectId}`,
+                    ) ?? null)
+              }
+              now={now}
+              dwelling={reading && visibleKeys.has(listRow.key)}
+              onSeen={onSeen}
+              onOpen={() => openSession(listRow.row)}
+              onOpenEta={() => openEta(listRow.row)}
+            />
+          )
+        }
+        showsVerticalScrollIndicator={false}
+      />
+    </View>
+  );
+}
