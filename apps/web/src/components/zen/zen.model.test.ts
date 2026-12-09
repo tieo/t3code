@@ -18,6 +18,7 @@ import {
   zenCardView,
   zenMachine,
   zenReduce,
+  zenRefusals,
   zenRequestState,
   zenDrafts,
   zenThreadInfo,
@@ -31,6 +32,7 @@ import {
 } from "./zenMachine";
 import {
   applyZenOutboxOps,
+  type ZenOutboxEntries,
   type ZenOutboxEntry,
   type ZenOutboxGone,
   type ZenOutboxOp,
@@ -245,6 +247,8 @@ interface World {
   readonly adopted: Array<ReadonlyArray<ZenOutboxOp>>;
   /** Commands a closing page could not hand on, as the device refused that too. */
   readonly handOffFailed: Set<string>;
+  /** Commands a page back from the back-forward cache left to the page that took its hand-off. */
+  readonly givenUp: Set<string>;
   /** Refusal settles a closing page could not hand on because localStorage was full. */
   readonly settleHandOffFailed: Set<string>;
   /** Done, Keep and Remind whose refusal every window's card showed for a while. */
@@ -414,6 +418,7 @@ function fresh(threadCount: number): World {
     handOffs: [],
     adopted: [],
     handOffFailed: new Set(),
+    givenUp: new Set(),
     settleHandOffFailed: new Set(),
     pinsLostWithPage: new Set(),
     savedDrafts: new Map(),
@@ -632,10 +637,31 @@ function commit(world: World, win: Win, late = false) {
     ops: ReadonlyArray<ZenOutboxOp>,
     results: ReadonlyArray<ZenOutboxOpResult>,
     onlyHere: boolean,
+    after?: ZenOutboxEntries,
   ) =>
     ops.forEach((op, index) => {
       const result = results[index];
-      if (result === undefined || !result.took) return;
+      if (result === undefined) return;
+      // An answer replaced or taken back where it was made stays out of a store that never held it.
+      const ended =
+        onlyHere || after === undefined
+          ? []
+          : op.op === "queue" && result.took
+            ? (op.ends ?? [])
+            : op.op === "take-back" && world.store.get(op.id)?.commandId !== op.commandId
+              ? [op.commandId]
+              : [];
+      for (const commandId of ended) {
+        if (Object.values(after!).some((entry) => entry.commandId === commandId)) continue;
+        const given = world.given.get(commandId);
+        const own =
+          given?.author === win.author ||
+          (given !== undefined && windowOf(world, given.author) === undefined) ||
+          world.givenUp.has(commandId);
+        if (given === undefined || given.end !== null || !own) continue;
+        given.end = op.op === "take-back" ? "taken back" : "replaced";
+      }
+      if (!result.took) return;
       // Taking back an entry the store holds waits for the store, which may find it sent, and
       // with it the notes after it.
       if (onlyHere && op.op === "take-back" && world.store.has(op.id)) return;
@@ -659,7 +685,8 @@ function commit(world: World, win: Win, late = false) {
         // A closed page's changes reach the store through the window that took its hand-off.
         const own =
           given?.author === win.author ||
-          (given !== undefined && windowOf(world, given.author) === undefined);
+          (given !== undefined && windowOf(world, given.author) === undefined) ||
+          world.givenUp.has(gone.commandId);
         if (given === undefined || given.end !== null || !own) continue;
         if (op.op === "take-back") given.end = "taken back";
         if (op.op === "queue" && gone.kind === "answer") given.end = "replaced";
@@ -687,7 +714,7 @@ function commit(world: World, win: Win, late = false) {
     world.gone,
     world.receipts,
   );
-  judgeOps(txn!.ops, results, false);
+  judgeOps(txn!.ops, results, false, entries);
   world.gone = gone;
   world.receipts = receipts;
   world.store.clear();
@@ -767,6 +794,23 @@ const cutResult: ZenSendResult = {
   message: "the socket closed",
 };
 
+/**
+ * A copy of the entry that can still reach the store besides this window's own changes, which a
+ * change the device refused leaves be. What a window shows of a hand-off it gave away is no copy.
+ */
+const heldElsewhere = (world: World, win: Win, commandId: string) =>
+  [...world.store.values()].some((entry) => entry.commandId === commandId) ||
+  world.windows.some(
+    (other) =>
+      other !== win &&
+      other.machine.outbox.writes.some((write) =>
+        write.ops.some((op) => op.op === "queue" && op.entry.commandId === commandId),
+      ),
+  ) ||
+  world.handOffs.some((ops) =>
+    ops.some((handed) => handed.op === "queue" && handed.entry.commandId === commandId),
+  );
+
 /** Runs one event through a window's machine and plays the store and the server for its effects. */
 function dispatch(world: World, win: Win, event: ZenEvent, wakes = false) {
   const { state, effects } = zenReduce(win.machine, event, {
@@ -780,14 +824,13 @@ function dispatch(world: World, win: Win, event: ZenEvent, wakes = false) {
       if (op.op === "queue") {
         if (!write.failed || write.hadUncertain === true) continue;
         for (const gone of write.optimistic[index]?.removed ?? []) {
-          if (gone.kind !== "answer" || world.store.get(gone.id)?.commandId === gone.commandId)
-            continue;
+          if (gone.kind !== "answer" || heldElsewhere(world, win, gone.commandId)) continue;
           const g = world.given.get(gone.commandId);
           if (g !== undefined && g.end === null && g.author === win.author) g.end = "replaced";
         }
         continue;
       }
-      if (op.op !== "take-back" || world.store.get(op.id)?.commandId === op.commandId) continue;
+      if (op.op !== "take-back" || heldElsewhere(world, win, op.commandId)) continue;
       if (write.follows.some((item) => item.op === index && item.follow.kind === "taken-back"))
         continue;
       for (const gone of write.optimistic[index]?.removed ?? []) {
@@ -1861,8 +1904,7 @@ function reload(world: World, index: 0 | 1, handOffFails: boolean) {
     for (const [idx, op] of write.ops.entries())
       if (op.op === "queue")
         for (const gone of write.optimistic[idx]?.removed ?? []) {
-          if (gone.kind !== "answer" || world.store.get(gone.id)?.commandId === gone.commandId)
-            continue;
+          if (gone.kind !== "answer" || heldElsewhere(world, old, gone.commandId)) continue;
           const g = world.given.get(gone.commandId);
           if (g !== undefined && g.end === null && g.author === old.author) g.end = "replaced";
         }
@@ -1988,8 +2030,7 @@ function duplicateTab(world: World, fromIndex: 0 | 1) {
     for (const [idx, op] of write.ops.entries())
       if (op.op === "queue")
         for (const gone of write.optimistic[idx]?.removed ?? []) {
-          if (gone.kind !== "answer" || world.store.get(gone.id)?.commandId === gone.commandId)
-            continue;
+          if (gone.kind !== "answer" || heldElsewhere(world, old, gone.commandId)) continue;
           const g = world.given.get(gone.commandId);
           if (g !== undefined && g.end === null && g.author === old.author) g.end = "replaced";
         }
@@ -2028,6 +2069,51 @@ function duplicateTab(world: World, fromIndex: 0 | 1) {
       receipts: world.receipts,
     });
   connectWindow(world, win);
+}
+
+/**
+ * A page goes into the back-forward cache and comes back with its memory intact: as it hides it
+ * hands on what it has not stored, as any closing page does; as it shows it takes its own hand-off
+ * back, or, when the other window heard it and took it meanwhile (n odd), leaves it to that one.
+ */
+function backForward(world: World, index: 0 | 1, n: number) {
+  const win = world.windows[index];
+  const handed = zenHandOff(win.machine);
+  const kept = handed.length > 0 && !world.storageFull;
+  if (kept && n % 2 === 1) {
+    // The page finds its hand-off taken once it shows; frozen until then, it does nothing else.
+    const sends = (machine: ZenMachine) =>
+      new Set([
+        ...Object.keys(machine.commands),
+        ...Object.values(machine.outbox.sending).flatMap((sending) =>
+          sending.sendId === null ? [] : [sending.sendId],
+        ),
+      ]);
+    const before = sends(win.machine);
+    dispatch(world, win, { type: "handed-off" });
+    const after = sends(win.machine);
+    // What the page gave up is still on its way, as a closed page's sends are, unheard.
+    for (const rpc of [...world.rpcs, ...world.dropped])
+      if (rpc.window === index && before.has(rpc.id) && !after.has(rpc.id)) rpc.orphan = true;
+    for (const op of handed)
+      if (op.op !== "claim" && op.op !== "release")
+        world.givenUp.add(op.op === "queue" ? op.entry.commandId : op.commandId);
+    world.handOffs.push(handed);
+    adoptHandOffs(world, world.windows[1 - index]!);
+  }
+  adoptHandOffs(world, win);
+  // The page reads the store again, as it may have changed while the page was frozen.
+  if (world.storeOpenFails) dispatch(world, win, { type: "store-read-failed" });
+  else {
+    win.heardStorage = world.storageVersion;
+    dispatch(world, win, {
+      type: "stored",
+      write: null,
+      entries: snapshot(world),
+      gone: world.gone,
+      receipts: world.receipts,
+    });
+  }
 }
 
 function adoptHandOffs(world: World, win: Win) {
@@ -2578,6 +2664,9 @@ function steps(world: World): Record<Group, Step[]> {
   for (const win of world.windows) {
     add(`w${win.index} reloads`, (w, n) => reload(w, win.index, n % 2 === 1));
     add(`w${win.index} duplicated`, (w) => duplicateTab(w, win.index));
+    // Browsers keep no page in the back-forward cache in the middle of an IndexedDB transaction.
+    if (!world.txns.some((txn) => txn.author === win.author))
+      add(`w${win.index} goes back and forward`, (w, n) => backForward(w, win.index, n));
     if (world.handOffs.length > 0)
       add(`w${win.index} takes what closed pages handed on`, (w) => adoptHandOffs(w, win));
     if (world.adopted.length > 0)
@@ -2734,9 +2823,17 @@ function endGiven(world: World) {
     [...stored(world), ...pendingEntries(world)].map((entry) => entry.commandId as string),
   );
   const sending = new Set(world.rpcs.map((rpc) => rpc.base));
+  // A take-back still on its way to the store ends the entry once it lands.
+  const takingBack = new Set(
+    [
+      ...world.windows.flatMap((win) => win.machine.outbox.writes.flatMap((write) => write.ops)),
+      ...world.handOffs.flat(),
+    ].flatMap((op) => (op.op === "take-back" ? [op.commandId] : [])),
+  );
   const holds = (commandId: string, author: Author) =>
     stores.has(commandId) ||
     sending.has(commandId) ||
+    takingBack.has(commandId) ||
     entriesOf(windowOf(world, author) ?? world.windows[0]).some(
       (entry) => entry.commandId === commandId,
     );
@@ -2856,6 +2953,9 @@ function check(world: World) {
         if (
           entry.settled !== undefined ||
           entry.queuedBy !== win.machine.windowId ||
+          // A hand-off another page may hold too waits for the store.
+          win.machine.outbox.adopted[entry.id] === entry.commandId ||
+          win.machine.outbox.handedOn.some((op) => op.entry.commandId === entry.commandId) ||
           win.machine.outbox.stored[entry.id] !== undefined ||
           win.machine.outbox.sending[entry.id] !== undefined ||
           win.machine.outbox.writes.some(
@@ -6804,6 +6904,157 @@ const REGRESSIONS: ReadonlyArray<{
       "new request",
     ],
   },
+  {
+    name: "R11: a page back from the back-forward cache takes its own hand-off",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1",
+      "w0 hears t1",
+      "offline",
+      "w0 types",
+      "w0 sends the dock",
+      "online",
+      "w0 loads its config",
+      "server refuses c3",
+      "store open fails",
+      "reply c3",
+      "w0 goes back and forward",
+      "store open recovers",
+      "time passes",
+    ],
+  },
+  {
+    name: "R11: a hand-off taken from the back-forward cache keeps its view of receipts",
+    rule: "once",
+    threads: 2,
+    script: [
+      "store open fails#19512",
+      "a reply arrives on t2#5939",
+      "w0 hears t2#1606",
+      "w0 snoozes#13869",
+      "w1 hears t2#30679",
+      "w0 goes back and forward#261",
+      "w1 pins#27267",
+      "w1 hears t1#7691",
+      "w0 hears t1#16848",
+      "w1 hears detail t2#23533",
+      "w1 goes back and forward#20367",
+    ],
+  },
+  {
+    name: "R11: a reply still out when another page took the hand-off goes from that page only",
+    rule: "once",
+    threads: 3,
+    script: [
+      "an open item arrives on t3#3465",
+      "w0 hears t3#36641",
+      "w0 types#1000",
+      "w0 sends the dock#1030",
+      "w0 next#21551",
+      "w0 goes back and forward#8575",
+    ],
+  },
+  {
+    name: "R11: a take-back the other window finishes for a page in the cache counts as taken back",
+    rule: "once",
+    threads: 3,
+    script: [
+      "new request#81589",
+      "offline#140746",
+      "new request",
+      "new request#37055",
+      "new request#208855",
+      "new request",
+      "new request",
+      "new request",
+      "online#227420",
+      "w0's store falls behind#18472",
+      "w0 hears t2#86849",
+      "w0 hears t1",
+      "w0 hears t3",
+      "w0 hears detail t2",
+      "offline",
+      "w0 number key#5415",
+      "w0 picks B in r1#22316",
+      "w0's store commits a change after its bound#20281",
+      "storage full#8898",
+      "w0 hears storage",
+      "storage recovers#15526",
+      "w0 goes back and forward#19781",
+    ],
+  },
+  {
+    name: "R11: a stale copy of a hand-off taken back from the cache sends nothing twice",
+    rule: "once",
+    threads: 3,
+    script: [
+      "a reply arrives on t3#6454",
+      "w0's store falls behind#7484",
+      "w0 hears t3#14435",
+      "store open fails#5719",
+      "w0 types#15642",
+      "w0 pins#333",
+      "w0's store keeps up#10233",
+      "w0 sends the dock#14247",
+      "w0 goes back and forward#4035",
+      "w0 takes a stale copy of a hand-off#148",
+      "new request",
+      "new request",
+      "new request",
+      "new request",
+      "new request",
+      "w0 hears t2#1988",
+    ],
+  },
+  {
+    name: "R11: an answer given again after the hand-off was taken outlasts a stale copy of the first",
+    rule: "once",
+    threads: 1,
+    script: [
+      "new request#120056",
+      "w0 hears t1#156772",
+      "w0 hears detail t1#50314",
+      "store open fails#5450",
+      "new request#244899",
+      "offline#54694",
+      "w0 number key#44052",
+      "new request",
+      "new request",
+      "new request",
+      "new request#6093",
+      "new request",
+      "w0 goes back and forward#15011",
+      "w0 number key#48996",
+      "w0 reloads#1201",
+      "w0 hears t1",
+      "w0 hears detail t1",
+      "w1 duplicated#6615",
+      "w1 reloads#2995",
+      "w0 takes a stale copy of a hand-off#13352",
+      "w1 duplicated#17507",
+    ],
+  },
+  {
+    name: "R11: the other window takes the hand-off while the page is in the back-forward cache",
+    rule: "once",
+    threads: 1,
+    script: [
+      "a reply arrives on t1",
+      "w0 hears t1",
+      "offline",
+      "w0 types",
+      "w0 sends the dock",
+      "online",
+      "w0 loads its config",
+      "server refuses c3",
+      "store open fails",
+      "reply c3",
+      "w0 goes back and forward#1",
+      "store open recovers",
+      "time passes",
+    ],
+  },
 ];
 
 describe("Zen model regressions", () => {
@@ -7960,6 +8211,138 @@ describe("Zen without offline queueing", () => {
     m = step(m, { type: "undo" });
     expect(leaves(effects)).toEqual([]);
     expect(m.undo).not.toBeNull();
+  });
+});
+
+describe("Zen Round 11 invariants", () => {
+  const makeReplyItems = (count: number) => {
+    const world = fresh(count);
+    for (const threadId of world.threadIds) {
+      world.threads.get(threadId)!.runMs = world.clock;
+      hearShell(world, world.windows[0], threadId);
+    }
+    return {
+      queue: heardQueue(world, world.windows[0]),
+      threads: threadInfo(world.windows[0], world),
+    };
+  };
+
+  /** One browser's IndexedDB, which commits a page's changes or refuses them all while it fails. */
+  const browser = () => {
+    let nextId = 1;
+    let now = START;
+    const db = {
+      entries: {} as Record<string, ZenOutboxEntry>,
+      gone: {} as ZenOutboxGone,
+      receipts: {} as ZenOutboxReceipts,
+      failing: false,
+    };
+    const composer: string[] = [];
+    const toasts: string[] = [];
+    const sends: Array<Extract<ZenEffect, { type: "send" }>> = [];
+    const step = (m: ZenMachine, event: ZenEvent): ZenMachine => {
+      const out = zenReduce(m, event, { now, newId: () => `c${nextId++}` });
+      let state = out.state;
+      for (const effect of out.effects) {
+        if (effect.type === "composer") composer.push(effect.text);
+        else if (effect.type === "toast") toasts.push(effect.toast.kind);
+        else if (effect.type === "send") sends.push(effect);
+        else if (effect.type === "store") {
+          if (db.failing) {
+            state = step(state, { type: "store-failed", write: effect.write });
+            continue;
+          }
+          const applied = applyZenOutboxOps(db.entries, effect.ops, now, db.gone, db.receipts);
+          db.entries = { ...applied.entries };
+          db.gone = applied.gone;
+          db.receipts = applied.receipts;
+          state = step(state, {
+            type: "stored",
+            write: effect.write,
+            entries: db.entries,
+            gone: db.gone,
+            receipts: db.receipts,
+            results: applied.results,
+          });
+        }
+      }
+      return state;
+    };
+    const open = (windowId: string, online: boolean) => {
+      let m = step(zenMachine(windowId), {
+        type: "stored",
+        write: null,
+        entries: db.entries,
+        gone: db.gone,
+        receipts: db.receipts,
+      });
+      const reached = new Set(online ? [ENV] : []);
+      m = step(m, { type: "connected", environmentIds: reached, ready: reached });
+      return m;
+    };
+    const pass = (m: ZenMachine, ms: number) => {
+      now += ms;
+      return step(m, { type: "tick" });
+    };
+    return { db, composer, toasts, sends, step, open, pass };
+  };
+
+  it("a page back from the back-forward cache keeps its own refusal from being handled twice", () => {
+    const b = browser();
+    const { queue, threads } = makeReplyItems(1);
+    let w1 = b.open("w1", false);
+    w1 = b.step(w1, { type: "queue", items: queue, threads });
+    w1 = b.step(w1, { type: "dock-text", text: "typed-77" });
+    // Offline, the reply waits in the store and goes once the machine is reached.
+    w1 = b.step(w1, { type: "dock-send" });
+    w1 = b.step(w1, {
+      type: "connected",
+      environmentIds: new Set([ENV]),
+      ready: new Set([ENV]),
+    });
+    const send = b.sends.at(-1)!;
+    // The server refuses it while IndexedDB fails, so the refusal waits for the store.
+    b.db.failing = true;
+    w1 = b.step(w1, { type: "sent", id: send.id, result: refusedResult });
+    expect(b.composer).toEqual([]);
+    // The page goes into the back-forward cache, another page takes its hand-off, and it comes back.
+    const handed = zenHandOff(w1);
+    expect(handed.length).toBeGreaterThan(0);
+    let w2 = b.open("w2", true);
+    w2 = b.step(w2, { type: "adopt", ops: handed });
+    w1 = b.step(w1, { type: "handed-off" });
+    b.db.failing = false;
+    for (let round = 0; round < 6; round++) {
+      w1 = b.pass(w1, 60_000);
+      w2 = b.pass(w2, 0);
+    }
+    expect(b.composer).toEqual(["typed-77"]);
+    expect(b.toasts.filter((kind) => kind === "unsent")).toHaveLength(1);
+  });
+
+  it("a closing page hands on dropping a stored refusal the user moved past", () => {
+    const b = browser();
+    const { queue, threads } = makeReplyItems(2);
+    let w1 = b.open("w1", true);
+    w1 = b.step(w1, { type: "queue", items: queue, threads });
+    w1 = b.step(w1, { type: "dock-text", text: "typed-drop" });
+    w1 = b.step(w1, { type: "dock-send" });
+    const send = b.sends.at(-1)!;
+    // The direct send is refused and its mark is stored.
+    w1 = b.step(w1, { type: "sent", id: send.id, result: refusedResult });
+    expect(Object.values(b.db.entries).some((entry) => entry.kind === "refused")).toBe(true);
+    // The store starts failing; the user moves past the item, and dropping its mark fails.
+    b.db.failing = true;
+    w1 = b.step(w1, { type: "go", key: queue[1]!.key });
+    expect(zenRefusals(w1, queue[0]!.key)).toEqual([]);
+    const handed = zenHandOff(w1);
+    // The next page opens once the store works again and takes what the closed page handed on.
+    b.db.failing = false;
+    let w2 = b.open("w2", true);
+    w2 = b.step(w2, { type: "adopt", ops: handed });
+    w2 = b.step(w2, { type: "queue", items: queue, threads });
+    expect(zenRefusals(w2, queue[0]!.key)).toEqual([]);
+    expect(Object.values(b.db.entries).some((entry) => entry.kind === "refused")).toBe(false);
   });
 });
 

@@ -309,6 +309,8 @@ interface ZenWrite {
   readonly held?: true;
   /** Timed out without knowing whether IndexedDB committed it, so another window may already see it. */
   readonly hadUncertain?: true;
+  /** Of a change on its way when another page took over the rest of it, where the store's results for its own ops are. */
+  readonly resultsAt?: ReadonlyArray<number>;
 }
 
 /** An entry this window sends: the step on its way, once its claim took, and since when. */
@@ -325,6 +327,9 @@ export interface ZenOutboxState {
   readonly loaded: boolean;
   /** The store as last read or written here. */
   readonly stored: ZenOutboxEntries;
+  /** The store's gone commands and receipts as last read, under this window's own changes. */
+  readonly storedGone: ZenOutboxGone;
+  readonly storedReceipts: ZenOutboxReceipts;
   /** What this window shows and decides from: the store with its own changes on top. */
   readonly entries: ZenOutboxEntries;
   /** The commands that left the outbox, in the same view. */
@@ -341,6 +346,13 @@ export interface ZenOutboxState {
   readonly sending: Readonly<Record<string, ZenSending>>;
   /** When the store last refused this window's claim on an entry, which waits before claiming again. */
   readonly claimRefused: Readonly<Record<string, number>>;
+  /**
+   * Queueings another page took over from this one, shown here until the store has them, so what
+   * the user does to them here still applies.
+   */
+  readonly handedOn: ReadonlyArray<Extract<ZenOutboxOp, { op: "queue" }>>;
+  /** Commands this window took from a hand-off, by entry id, until the store has the entry. */
+  readonly adopted: Readonly<Record<string, string>>;
 }
 
 export interface ZenUndoState {
@@ -532,6 +544,8 @@ export type ZenEvent =
     }
   /** Changes a closed page handed on, which this window stores as its own. */
   | { readonly type: "adopt"; readonly ops: ReadonlyArray<ZenOutboxOp> }
+  /** Back from the back-forward cache, this page found what it handed on taken by another. */
+  | { readonly type: "handed-off" }
   /** What this tab's page had not sent before it reloaded. */
   | { readonly type: "drafts"; readonly saved: ZenDrafts }
   | { readonly type: "store-failed"; readonly write: number; readonly uncertain?: boolean }
@@ -629,6 +643,8 @@ export function zenMachine(
     outbox: {
       loaded: false,
       stored: {},
+      storedGone: {},
+      storedReceipts: {},
       entries: {},
       gone: {},
       receipts: {},
@@ -639,6 +655,8 @@ export function zenMachine(
       retryStoreAt: null,
       sending: {},
       claimRefused: {},
+      handedOn: [],
+      adopted: {},
     },
     undo: null,
     leaving: {},
@@ -722,8 +740,21 @@ function writeOutbox(
   follows: ReadonlyArray<{ readonly op: number; readonly follow: ZenThen }> = [],
 ): ReadonlyArray<ZenOutboxOpResult> {
   const outbox = ctx.s.outbox;
-  const ops = stampOps(ctx.s.windowId, outbox.nextWrite, rawOps);
-  const applied = applyZenOutboxOps(outbox.entries, ops, ctx.io.now, outbox.gone, outbox.receipts);
+  const stamped = stampOps(ctx.s.windowId, outbox.nextWrite, rawOps);
+  const applied = applyZenOutboxOps(
+    outbox.entries,
+    stamped,
+    ctx.io.now,
+    outbox.gone,
+    outbox.receipts,
+  );
+  // What a queueing replaced here stays replaced in a store that never held it.
+  const ops = stamped.map((op, index) => {
+    const removed = applied.results[index]?.removed ?? [];
+    return op.op === "queue" && removed.length > 0
+      ? { ...op, ends: removed.map((gone) => gone.commandId) }
+      : op;
+  });
   // The store takes changes in the order they were made, so none goes ahead of one it refused.
   const behind = outbox.writes.some((candidate) => candidate.failed);
   const write: ZenWrite = {
@@ -773,7 +804,11 @@ function onlyHere(outbox: ZenOutboxState, id: string) {
  * it holds. A closed page's hand-off may sit in another window too, so it waits for the store.
  */
 function ownOnlyHere(s: ZenMachine, entry: ZenOutboxEntry) {
-  return entry.queuedBy === s.windowId && onlyHere(s.outbox, entry.id);
+  return (
+    entry.queuedBy === s.windowId &&
+    s.outbox.adopted[entry.id] !== entry.commandId &&
+    onlyHere(s.outbox, entry.id)
+  );
 }
 
 /** The store's outbox with this window's unconfirmed changes on top. */
@@ -783,12 +818,13 @@ function viewOf(
   receipts: ZenOutboxReceipts,
   writes: ReadonlyArray<ZenWrite>,
   now: number,
+  handedOn: ReadonlyArray<ZenOutboxOp>,
 ) {
-  return writes.reduce<{
+  return [handedOn, ...writes.map((write) => write.ops)].reduce<{
     entries: ZenOutboxEntries;
     gone: ZenOutboxGone;
     receipts: ZenOutboxReceipts;
-  }>((view, write) => applyZenOutboxOps(view.entries, write.ops, now, view.gone, view.receipts), {
+  }>((view, ops) => applyZenOutboxOps(view.entries, ops, now, view.gone, view.receipts), {
     entries: stored,
     gone,
     receipts,
@@ -891,6 +927,8 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
         if (match?.follow.kind !== "settled") return [];
         return [{ ...op, entry: match.follow.entry }];
       }
+      // A drop of an entry the store holds, such as a refusal the user moved past, still has to go.
+      if (op.op === "drop") return droppedHere.has(op.commandId) ? [] : [op];
       if (op.op !== "queue") return [];
       if (
         settledOk.has(op.entry.commandId) ||
@@ -2736,7 +2774,12 @@ function settledHere(
 }
 
 /** What the store said of one of this window's changes. */
-function follow(ctx: Ctx, write: ZenWrite, results: ReadonlyArray<ZenOutboxOpResult>) {
+function follow(
+  ctx: Ctx,
+  write: ZenWrite,
+  results: ReadonlyArray<ZenOutboxOpResult>,
+  handedOn = ctx.s.outbox.handedOn,
+) {
   for (const { op, follow: then } of write.follows) {
     const result = results[op]!;
     switch (then.kind) {
@@ -2794,7 +2837,13 @@ function follow(ctx: Ctx, write: ZenWrite, results: ReadonlyArray<ZenOutboxOpRes
       }
       case "taken-back": {
         if (result.took) {
-          tookBack(ctx, result.removed, then.adopted === true);
+          // Taken back before any copy reached the store: what it held comes back from this
+          // window's own copy of it, handed on to another page.
+          const removed =
+            result.removed.length > 0
+              ? result.removed
+              : handedOn.flatMap((op) => (op.entry.id === then.id ? [op.entry] : []));
+          tookBack(ctx, removed, then.adopted === true);
           break;
         }
         // Another window was already sending it: the item it closes stays closed.
@@ -2841,7 +2890,7 @@ function storeFailed(ctx: Ctx, writeId: number, uncertain = false) {
   setOutbox(ctx, {
     writes: outbox.writes.map((candidate) => {
       if (candidate.id !== writeId) return candidate;
-      const { held: _held, ...rest } = candidate;
+      const { held: _held, resultsAt: _resultsAt, ...rest } = candidate;
       return {
         ...rest,
         follows: later,
@@ -2855,6 +2904,87 @@ function storeFailed(ctx: Ctx, writeId: number, uncertain = false) {
   if (!outbox.storeFailed) ctx.effects.push({ type: "toast", toast: { kind: "store-failed" } });
   ctx.effects.push({ type: "wake", at: retryAt });
   follow(ctx, { ...write, follows: now }, write.optimistic);
+}
+
+/**
+ * Another page took what this page handed on as it went into the back-forward cache: that page
+ * stores and finishes it, so this one, back again, neither retries it, acts on how it went, nor
+ * goes on sending an entry only the hand-off carried. Its other claims and sends stay its own.
+ */
+function handedOff(ctx: Ctx) {
+  const s = ctx.s;
+  const outbox = s.outbox;
+  const gaveAway = (id: string) => onlyHere(outbox, id);
+  const ownsStill = ({ follow: then }: { readonly follow: ZenThen }) =>
+    then.kind === "claim" && !gaveAway(then.id);
+  const ownOf = (write: ZenWrite) => {
+    const kept = write.ops.flatMap((op, index) =>
+      (op.op === "claim" || op.op === "release") && !gaveAway(op.id) ? [index] : [],
+    );
+    return {
+      resultsAt: kept.map((index) => write.resultsAt?.[index] ?? index),
+      ops: kept.map((index) => write.ops[index]!),
+      optimistic: kept.map((index) => write.optimistic[index]!),
+      follows: write.follows.flatMap((item) =>
+        ownsStill(item) && kept.includes(item.op) ? [{ ...item, op: kept.indexOf(item.op) }] : [],
+      ),
+    };
+  };
+  const writes = outbox.writes.flatMap((write): ReadonlyArray<ZenWrite> => {
+    const { resultsAt, ...own } = ownOf(write);
+    // A change on its way may still commit, which the taking page learns from its receipt; this
+    // window keeps waiting for it only for what stays its own.
+    if (!write.failed) return [{ ...write, ...own, resultsAt }];
+    return own.ops.length === 0 ? [] : [{ ...write, ...own }];
+  });
+  const handed = Object.values(s.commands).filter(
+    (command) => sentMessageEntry(s, command) !== null,
+  );
+  const dock = { ...s.dock };
+  for (const command of handed)
+    if (command.kind === "reply" && (dock[command.dockKey] ?? "").trim() === command.text)
+      delete dock[command.dockKey];
+  patch(ctx, {
+    commands: Object.fromEntries(
+      Object.entries(s.commands).filter(([, command]) => !handed.includes(command)),
+    ),
+    dock,
+  });
+  // Each as this window last saw it, so one it already tried stays tried.
+  const handedOn = [
+    ...outbox.handedOn,
+    ...outbox.writes.flatMap((write) =>
+      write.ops.flatMap((op): ReadonlyArray<Extract<ZenOutboxOp, { op: "queue" }>> => {
+        if (op.op !== "queue" || !gaveAway(op.entry.id)) return [];
+        const seen = outbox.entries[op.entry.id];
+        return [seen?.commandId === op.entry.commandId ? { ...op, entry: seen } : op];
+      }),
+    ),
+  ];
+  setOutbox(ctx, {
+    ...viewOf(
+      outbox.stored,
+      outbox.storedGone,
+      outbox.storedReceipts,
+      writes,
+      ctx.io.now,
+      handedOn,
+    ),
+    writes,
+    handedOn,
+    sending: Object.fromEntries(Object.entries(outbox.sending).filter(([id]) => !gaveAway(id))),
+  });
+  // An answer the other page now sends may land unseen from here, so it is no longer one that waits.
+  const given = new Set([
+    ...handedOn.map((op) => op.entry.commandId as string),
+    ...Object.entries(outbox.sending).flatMap(([id, sending]) =>
+      gaveAway(id) ? [sending.entry.commandId as string] : [],
+    ),
+  ]);
+  for (const [mark, answer] of Object.entries(ctx.s.answers))
+    for (const [commandId, state] of Object.entries(answer.commands))
+      if (given.has(commandId) && (state === "waiting" || state === "sending"))
+        setCommandState(ctx, mark, answer.thread, commandId, "unsure");
 }
 
 /** Changes made behind a refused one count as refused too, once the step that made them is done. */
@@ -3377,15 +3507,34 @@ function apply(ctx: Ctx, event: ZenEvent) {
           ? undefined
           : outbox.writes.find((candidate) => candidate.id === event.write);
       const writes = outbox.writes.filter((candidate) => candidate.id !== event.write);
+      const handedOn = outbox.handedOn.filter(
+        (op) =>
+          event.gone[op.entry.commandId] === undefined &&
+          !Object.values(event.entries).some((entry) => entry.commandId === op.entry.commandId),
+      );
       setOutbox(ctx, {
         loaded: true,
         stored: event.entries,
-        ...viewOf(event.entries, event.gone, event.receipts ?? {}, writes, ctx.io.now),
+        adopted: Object.fromEntries(
+          Object.entries(outbox.adopted).filter(([id]) => event.entries[id] === undefined),
+        ),
+        storedGone: event.gone,
+        storedReceipts: event.receipts ?? {},
+        handedOn,
+        ...viewOf(event.entries, event.gone, event.receipts ?? {}, writes, ctx.io.now, handedOn),
         writes,
         storeFailed: writes.some((candidate) => candidate.failed),
         readFailures: 0,
       });
-      if (write !== undefined && event.results !== undefined) follow(ctx, write, event.results);
+      if (write !== undefined && event.results !== undefined)
+        follow(
+          ctx,
+          write,
+          write.resultsAt === undefined
+            ? event.results
+            : write.resultsAt.map((index) => event.results![index]!),
+          outbox.handedOn,
+        );
       return;
     }
     case "store-failed":
@@ -3423,17 +3572,28 @@ function apply(ctx: Ctx, event: ZenEvent) {
     case "adopt": {
       const ops = event.ops
         .filter(
-          (op): op is Extract<ZenOutboxOp, { op: "queue" | "take-back" | "settle" }> =>
+          (op): op is Extract<ZenOutboxOp, { op: "queue" | "take-back" | "settle" | "drop" }> =>
             op.op === "queue" ||
             op.op === "take-back" ||
+            op.op === "drop" ||
             (op.op === "settle" && (op.outcome === "ok" || op.entry !== undefined)),
         )
         .map((op) => {
-          if (op.opId === undefined) return op;
+          if (op.op === "drop" || op.opId === undefined) return op;
           const { opId, ...rest } = op;
           return { ...rest, claimReceipts: [...(op.claimReceipts ?? []), opId] };
         });
       if (ops.length === 0) return;
+      // Even one this window queued before it went into the back-forward cache: another page
+      // may hold the same hand-off, so it waits for the store.
+      setOutbox(ctx, {
+        adopted: {
+          ...s.outbox.adopted,
+          ...Object.fromEntries(
+            ops.flatMap((op) => (op.op === "queue" ? [[op.entry.id, op.entry.commandId]] : [])),
+          ),
+        },
+      });
       writeOutbox(
         ctx,
         ops,
@@ -3447,7 +3607,7 @@ function apply(ctx: Ctx, event: ZenEvent) {
                     follow: { kind: "taken-back" as const, id: op.id, adopted: true as const },
                   },
                 ]
-              : op.entry !== undefined
+              : op.op === "settle" && op.entry !== undefined
                 ? [
                     {
                       op: index,
@@ -3466,6 +3626,9 @@ function apply(ctx: Ctx, event: ZenEvent) {
       );
       return;
     }
+    case "handed-off":
+      handedOff(ctx);
+      return;
     case "sent": {
       if (s.commands[event.id] !== undefined) {
         settleDirect(ctx, event.id, event.result);

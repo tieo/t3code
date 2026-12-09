@@ -148,6 +148,8 @@ export type ZenOutboxOp =
       readonly dropOthersNotes?: boolean;
       /** Notes go after this command of the entry they follow, and with no other. */
       readonly afterCommand?: string;
+      /** Commands this queueing replaced where it was made, gone too from a store that never held them. */
+      readonly ends?: ReadonlyArray<string>;
     }
   | {
       readonly op: "drop";
@@ -437,6 +439,9 @@ export function applyZenOutboxOps(
             : [];
         const removed = [...remove(current === undefined ? [] : [current.id]), ...remove(others)];
         entries[op.entry.id] = op.entry;
+        for (const ended of op.ends ?? [])
+          if (!Object.values(entries).some((entry) => entry.commandId === ended))
+            gone[ended] ??= iso(now);
         record(op, { took: true, removed });
         break;
       }
@@ -448,6 +453,12 @@ export function applyZenOutboxOps(
         );
         break;
       case "take-back":
+        // Taken back before any copy of it reached the store, the entry stays out of it.
+        if (current === undefined && gone[op.commandId] === undefined) {
+          gone[op.commandId] = iso(now);
+          record(op, { took: true, removed: [] });
+          break;
+        }
         record(
           op,
           same && canTakeBackZenOutbox(current) && current.settled === undefined
