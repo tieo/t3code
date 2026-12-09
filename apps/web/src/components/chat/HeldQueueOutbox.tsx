@@ -327,19 +327,30 @@ function HeldQueueOutboxView({
 
           <div className="flex shrink-0 items-center gap-1.5">
             {summary.retryAt && onStopRetrying ? (
-              <Button
-                size="xs"
-                variant="ghost-muted"
-                disabled={!canOperateThread || isBusy}
-                onClick={onStopRetrying}
+              <SharedTooltipTrigger
+                render={<span className="flex shrink-0" />}
+                label={gt({
+                  context: "verb, turn off the automatic retry of held outbox messages",
+                })`Stop retrying`}
               >
-                <TimerOffIcon aria-hidden />
-                <span>
-                  <T context="verb, turn off the automatic retry of held outbox messages">
-                    Stop retrying
-                  </T>
-                </span>
-              </Button>
+                <Button
+                  size="xs"
+                  variant="ghost-muted"
+                  aria-label={gt({
+                    context: "verb, turn off the automatic retry of held outbox messages",
+                  })`Stop retrying`}
+                  disabled={!canOperateThread || isBusy}
+                  onClick={onStopRetrying}
+                >
+                  <TimerOffIcon aria-hidden />
+                  {/* A narrow tray keeps the reason readable; the tooltip names the action. */}
+                  <span className="@max-[720px]/outbox:hidden">
+                    <T context="verb, turn off the automatic retry of held outbox messages">
+                      Stop retrying
+                    </T>
+                  </span>
+                </Button>
+              </SharedTooltipTrigger>
             ) : null}
             {presentation.showSecondarySend ? (
               <Button

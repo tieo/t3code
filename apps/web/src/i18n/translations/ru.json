@@ -24565,6 +24565,7 @@
   "3b79e1d7cbbf94c4": "Could not stop retrying",
   "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
   "6805c87ace4898db": "Stop retrying",
+  "44a9964ceb0148c6": "Stop retrying",
   "60b223a4ed49fb07": "Ключ этого компьютера изменился. Обновите и снова сравните код.",
   "93cd1976850fed52": ["Relay отклонил запрос компьютера (", ["reason"], ")."],
   "2bd26446508bc312": "Этого запроса компьютера больше нет.",
