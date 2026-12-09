@@ -63,6 +63,25 @@ gh workflow run fork-release.yml --repo tieo/t3code --ref <branch> -f dry_run=tr
 Upstream's own workflows are disabled on the fork: they need Blacksmith runners
 and upstream secrets.
 
+### Releasing without GitHub Actions
+
+GitHub can switch Actions off for a public fork on its side while the API still
+reports it enabled: pushes start no run and a dispatch answers `HTTP 422: Actions
+has been disabled for this repository`. `fork/releaser/release.ts` then builds and
+publishes the same release from a machine with `gh` signed in:
+
+```
+node fork/releaser/release.ts [--host nasx1] [--rev main] [--dry-run]
+```
+
+It builds on the heavy host through `heavy-queue`, in an Ubuntu 24.04 container
+(`fork/releaser/Containerfile`, the runner's environment: the single executable is
+the host's Node binary and the archive copies libatomic out of its Ubuntu package),
+runs `check:changed` against the base, the whole server suite and the smoke test,
+then copies the archive back, verifies `SHA256SUMS` and creates the
+`fork-<base>-<sha>` release. The host keeps its clone, caches and outputs under
+`~/scratch/fork-release`; a failed build keeps its worktree there.
+
 ## Overlap watch
 
 Each change of ours is listed in `fork/changes.json` with the words that would name
