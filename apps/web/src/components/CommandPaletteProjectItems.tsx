@@ -2,6 +2,7 @@ import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import { projectSearchPathTerm } from "@t3tools/shared/paletteSearch";
 import { T, useGT } from "gt-react";
+import { EyeOffIcon } from "lucide-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
 import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
@@ -88,7 +89,11 @@ export function buildProjectSearchItems(input: ProjectItemsInput, resolve: Messa
 
 /** Projects as targets of the "New thread in..." submenu. */
 export function buildNewThreadInProjectItems(
-  input: ProjectItemsInput & { readonly currentProjectKey: string | null },
+  input: ProjectItemsInput & {
+    readonly currentProjectKey: string | null;
+    /** Targets on hosts the sidebar's filter hides, as `environmentId:projectId`. */
+    readonly hiddenHostTargetKeys?: ReadonlySet<string>;
+  },
 ) {
   return buildProjectActionItems({
     projects: input.projects,
@@ -109,6 +114,7 @@ export function buildNewThreadInProjectItems(
         location={input.locationByEnvironmentId.get(project.environmentId)}
         workspaceRoot={project.workspaceRoot}
         current={input.currentProjectKey === `${project.environmentId}:${project.id}`}
+        onHiddenHost={input.hiddenHostTargetKeys?.has(`${project.environmentId}:${project.id}`)}
       />
     ),
     icon: projectFaviconIcon(input),
@@ -121,6 +127,7 @@ function ProjectLocationDescription(props: {
   readonly location: CommandPaletteProjectLocation | undefined;
   readonly workspaceRoot: string;
   readonly current?: boolean;
+  readonly onHiddenHost?: boolean | undefined;
 }) {
   const gt = useGT();
   const location: CommandPaletteProjectLocation = props.location ?? {
@@ -139,6 +146,13 @@ function ProjectLocationDescription(props: {
         </>
       ) : null}
       <span className="inline-flex min-w-0 items-center gap-1">
+        {props.onHiddenHost ? (
+          <EyeOffIcon
+            role="img"
+            aria-label={gt`On a host the sidebar filter hides`}
+            className={COMMAND_PALETTE_META_ICON_CLASS}
+          />
+        ) : null}
         {location.kind === "remote" ? (
           <EnvironmentMachineIcon
             aria-hidden

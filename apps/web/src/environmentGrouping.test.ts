@@ -192,4 +192,27 @@ describe("environment grouping", () => {
     });
     expect(entry?.targetProject).toMatchObject({ environmentId: remoteEnvironmentId });
   });
+
+  it("says when a project lives only on hidden hosts", () => {
+    const remoteOnly = makeProject({
+      id: ProjectId.make("remote-only"),
+      environmentId: remoteEnvironmentId,
+      title: "remote-only",
+      workspaceRoot: "/remote/remote-only",
+    });
+    const groups = buildSidebarProjectSnapshots({
+      projects: [remoteOnly],
+      settings: defaultGroupingSettings,
+      primaryEnvironmentId,
+      resolveEnvironmentLabel: () => null,
+    });
+
+    const [entry] = buildSidebarProjectPickerEntries({
+      groups,
+      preferredProjectRef: null,
+      hostScope: [primaryEnvironmentId],
+    });
+    expect(entry?.onHiddenHostsOnly).toBe(true);
+    expect(entry?.targetProject.environmentId).toBe(remoteEnvironmentId);
+  });
 });

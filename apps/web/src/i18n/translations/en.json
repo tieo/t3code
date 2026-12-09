@@ -6681,6 +6681,7 @@
   "e092f36585c645c5": "Type a port number to forward it",
   "68759d0de0b46dcf": "Forward a port",
   "8fc2e7e1744aa5e2": "Forwarded ports",
+  "08200a31032eeda8": "On a host the sidebar filter hides",
   "f844c41fac2d339c": "Current",
   "69154433587763c0": "No matching actions.",
   "90c3a382ecefa0ce": "No matching commands, projects, or threads.",
@@ -21228,6 +21229,7 @@
     ]
   ],
   "5d951bbad16901a1": "Pinned",
+  "1ed8b01e4d69abc3": ["Add ", ["names"], " to the filter"],
   "c44f94c59e5d5430": [
     [
       "count",

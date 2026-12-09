@@ -169,7 +169,8 @@ function observeInbox(
 export function useThreadListV2(input: {
   readonly threads: LayoutInput["threads"];
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
-  readonly environmentId: EnvironmentId | null;
+  /** The hosts the list shows; null shows every host. */
+  readonly environmentIds: ReadonlyArray<EnvironmentId> | null;
   readonly projectRefs: LayoutInput["projectRefs"];
   readonly searchQuery: string;
   /** Threads that match the search by content, keyed like `threadSearchMatchKey`. */
@@ -289,12 +290,12 @@ export function useThreadListV2(input: {
     () =>
       resolveOlderSettledScopes({
         environmentIds:
-          input.environmentId === null
+          input.environmentIds === null
             ? [...input.settlementEnvironmentIds]
-            : [input.environmentId],
+            : [...input.environmentIds],
         projectRefs: input.projectRefs,
       }),
-    [input.environmentId, input.projectRefs, input.settlementEnvironmentIds],
+    [input.environmentIds, input.projectRefs, input.settlementEnvironmentIds],
   );
   const olderSettledShelf = useOlderSettledShelf({
     scopes,
@@ -308,7 +309,8 @@ export function useThreadListV2(input: {
       buildThreadListV2Items({
         pendingOrder: input.pendingOrder,
         threads: threads.filter((thread) => thread.archivedAt === null),
-        environmentId: input.environmentId,
+        environmentId: null,
+        environmentIds: input.environmentIds,
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
         matchedThreadKeys: new Set(input.searchMatches.keys()),
@@ -349,7 +351,7 @@ export function useThreadListV2(input: {
     [
       input.pendingOrder,
       threads,
-      input.environmentId,
+      input.environmentIds,
       input.projectRefs,
       input.searchQuery,
       input.searchMatches,
@@ -387,14 +389,15 @@ export function useThreadListV2(input: {
     const searchQuery = input.searchQuery.trim().toLocaleLowerCase();
     return input.pendingTasks.filter(
       (pendingTask) =>
-        (input.environmentId === null || pendingTask.environmentId === input.environmentId) &&
+        (input.environmentIds === null ||
+          input.environmentIds.includes(pendingTask.environmentId)) &&
         (scopedProjectKeys === null ||
           scopedProjectKeys.has(
             scopedProjectKey(pendingTask.environmentId, pendingTask.projectId),
           )) &&
         (searchQuery.length === 0 || pendingTask.title.toLocaleLowerCase().includes(searchQuery)),
     );
-  }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentId]);
+  }, [input.projectRefs, input.searchQuery, input.pendingTasks, input.environmentIds]);
   const visibleReorderMask = visibleReorderSupportMask(
     layout.items,
     input.pinReorderEnvironmentIds,

@@ -1070,6 +1070,13 @@ function OpenCommandPaletteDialog(props: {
           : null,
         projectGroupByTargetKey,
         locationByEnvironmentId: projectEnvironmentLocationById,
+        hiddenHostTargetKeys: new Set(
+          projectPickerEntries.flatMap((entry) =>
+            entry.onHiddenHostsOnly
+              ? [`${entry.targetProject.environmentId}:${entry.targetProject.id}`]
+              : [],
+          ),
+        ),
         pin: projectPin,
         runProject: async (project) => {
           const group = projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
@@ -2084,8 +2091,8 @@ function OpenCommandPaletteDialog(props: {
                 {
                   value: NEW_THREAD_IN_GROUP,
                   label: gt`Projects`,
-                  // Every project archived and no "No project" home leaves only adding one.
-                  items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
+                  // Adding a project ends the list, where a new thread's project is chosen.
+                  items: [...projectThreadItems, addProjectAction],
                 },
               ]
             : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
