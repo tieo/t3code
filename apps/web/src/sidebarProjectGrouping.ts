@@ -71,6 +71,8 @@ export interface SidebarProjectPickerEntry {
   group: SidebarProjectSnapshot;
   targetProject: SidebarProjectGroupMember;
   isPreferred: boolean;
+  /** Every member is on a host the sidebar's filter hides; a new thread still starts there. */
+  onHiddenHostsOnly: boolean;
 }
 
 export function getSidebarProjectSettingsKey(
@@ -255,7 +257,14 @@ export function buildSidebarProjectPickerEntries(input: {
       members[0];
     if (!targetProject) return [];
 
-    return [{ group, targetProject, isPreferred }];
+    return [
+      {
+        group,
+        targetProject,
+        isPreferred,
+        onHiddenHostsOnly: hostScope.length > 0 && onChosenHosts.length === 0,
+      },
+    ];
   });
   // The current project leads, even ahead of pinned projects.
   const preferred = entries.find((entry) => entry.isPreferred);

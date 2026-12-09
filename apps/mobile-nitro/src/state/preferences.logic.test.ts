@@ -12,6 +12,13 @@ import {
 } from "./preferences.logic.ts";
 
 describe("decodePreferences", () => {
+  it("keeps a filter saved as one host, so the list can turn it into hidden hosts", () => {
+    const decoded = decodePreferences(
+      JSON.stringify({ threadListFilters: { environmentId: "env-1", projectKey: null } }),
+    );
+    expect(decoded.threadListFilters).toEqual({ environmentId: "env-1", projectKey: null });
+  });
+
   it("defaults a missing or unreadable file", () => {
     expect(DEFAULT_PREFERENCES.streamingHapticsEnabled).toBe(false);
     expect(decodePreferences(undefined)).toEqual(DEFAULT_PREFERENCES);
@@ -60,7 +67,11 @@ describe("decodePreferences", () => {
       followUpBehavior: "queue",
       composerEnterBehavior: "newline",
       projectGroupingMode: "repository_path",
-      threadListFilters: { environmentId: null, projectKey: "repo:github.com/t3/code" },
+      threadListFilters: {
+        environmentId: null,
+        projectKey: "repo:github.com/t3/code",
+        hiddenEnvironmentIds: ["env-2"],
+      },
       threadSearchHistory: ["flaky deploy", "sidebar"],
       pullRequestListFilters: {
         environmentId: null,
