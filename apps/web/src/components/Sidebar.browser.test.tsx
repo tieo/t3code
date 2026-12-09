@@ -1192,7 +1192,8 @@ describe("sidebar host filter", () => {
     await expect.element(screen.getByText("Server thread")).toBeVisible();
 
     // The marker lifts only what hides the thread: its host, not the whole filter.
-    await userEvent.click(marker);
+    // The row's hover card can open over the narrow test sidebar and take a pointer click.
+    await act(() => (marker.element() as HTMLElement).click());
     expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([desktop]);
   });
 });
