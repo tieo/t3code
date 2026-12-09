@@ -1042,16 +1042,24 @@ export function resolveScopedNewThreadProjectRef<
     readonly memberProjectRefs: readonly TRef[];
   }[];
   viewed: { readonly environmentId: string; readonly projectId: string } | null | undefined;
+  /** The sidebar's host filter; a project on several hosts starts on one it shows. */
+  hostScope?: ReadonlyArray<string>;
 }): TRef | null {
   const [group, ...otherGroups] = input.scopedProjectGroups;
   if (input.shiftKey || !group || otherGroups.length > 0) return null;
+  const hostScope = input.hostScope ?? [];
+  const shown = (environmentId: string) =>
+    hostScope.length === 0 || hostScope.includes(environmentId);
   const memberAt = (environmentId: string, projectId: string) =>
-    group.memberProjectRefs.find(
-      (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
-    );
+    shown(environmentId)
+      ? group.memberProjectRefs.find(
+          (ref) => ref.environmentId === environmentId && ref.projectId === projectId,
+        )
+      : undefined;
   return (
     (input.viewed && memberAt(input.viewed.environmentId, input.viewed.projectId)) ??
     memberAt(group.environmentId, group.id) ??
+    group.memberProjectRefs.find((ref) => shown(ref.environmentId)) ??
     null
   );
 }
@@ -1218,32 +1226,6 @@ export function pullRequestMatchesSearchQuery(
   if (normalizedQuery.length === 0) return false;
   const haystack = normalizeSearchText(threadPullRequestSearchTerms(pullRequest).join(" "));
   return normalizedQuery.split(" ").every((token) => haystack.includes(token));
-}
-
-export const ADD_PROJECT_SCOPE_ITEM_VALUE = "add-project";
-
-interface SidebarProjectScopeMenuState {
-  readonly open: boolean;
-  readonly query: string;
-}
-
-type SidebarProjectScopeMenuAction =
-  | { readonly type: "query-changed"; readonly query: string }
-  | { readonly type: "open-changed"; readonly open: boolean }
-  | { readonly type: "project-settings-opened" };
-
-export function reduceSidebarProjectScopeMenuState(
-  state: SidebarProjectScopeMenuState,
-  action: SidebarProjectScopeMenuAction,
-): SidebarProjectScopeMenuState {
-  switch (action.type) {
-    case "query-changed":
-      return { ...state, query: action.query };
-    case "open-changed":
-      return { open: action.open, query: "" };
-    case "project-settings-opened":
-      return { open: false, query: "" };
-  }
 }
 
 export function resolveWorkingStartedAt(
