@@ -82,6 +82,7 @@ import {
   resolveThreadOutboxDispatchStep,
   resolveThreadOutboxFailureAction,
   resolveQueuedThreadSettings,
+  queuedTurnModelSelection,
   shouldRetryThreadOutboxDelivery,
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
@@ -205,8 +206,11 @@ describe("thread outbox", () => {
       { id: "fastMode", value: false },
     ]);
     expect(
-      resolveQueuedThreadSettings({ ...message, modelSelection: fastOn }, thread, providers)
-        .modelSelection,
+      resolveQueuedThreadSettings(
+        { ...message, modelSelection: fastOn, modelPickBasis: cursor },
+        thread,
+        providers,
+      ).modelSelection,
     ).toEqual(fastOn);
   });
 
@@ -235,6 +239,50 @@ describe("thread outbox", () => {
     expect(resolveQueuedThreadSettings(message, thread(pickedOver)).modelSelection).toEqual(
       fullSeat,
     );
+  });
+
+  it("drops a pick saved without a basis once the thread runs another model", () => {
+    const fullSeat = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+    };
+    const movedTo = {
+      instanceId: ProviderInstanceId.make("seat-second"),
+      model: "claude-opus-5-5",
+    };
+    const message = {
+      ...queuedMessage({ messageId: "saved-before-basis", createdAt: "2026-12-08T22:44:00.000Z" }),
+      modelSelection: fullSeat,
+    };
+    const thread = {
+      modelSelection: movedTo,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    } as const;
+
+    expect(resolveQueuedThreadSettings(message, thread).modelSelection).toEqual(movedTo);
+  });
+
+  it("delivers a turn without a model unless its pick still applies", () => {
+    const threadModel = {
+      instanceId: ProviderInstanceId.make("seat-second"),
+      model: "claude-opus-5-5",
+    };
+    const pick = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    const thread = {
+      modelSelection: threadModel,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    } as const;
+    const message = queuedMessage({ messageId: "plain", createdAt: "2026-12-08T22:44:00.000Z" });
+
+    expect(queuedTurnModelSelection(message, thread)).toBeUndefined();
+    expect(
+      queuedTurnModelSelection(
+        { ...message, modelSelection: pick, modelPickBasis: threadModel },
+        thread,
+      ),
+    ).toEqual(pick);
   });
 
   it("keeps atom state aligned with durable writes and removals", async () => {
