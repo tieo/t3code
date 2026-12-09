@@ -2,6 +2,7 @@ import type {
   InfoItem,
   InfoItemEtaKind,
   InfoItemStep,
+  OrchestrationV2PendingRuntimeRequestSummary,
   ProjectId,
   RuntimeRequestId,
   ScopedThreadRef,
@@ -51,6 +52,8 @@ export interface ZenRowItem {
   readonly step?: InfoItemStep;
   /** The request to answer, for a question, approval or live sign-in card. */
   readonly requestId?: RuntimeRequestId;
+  /** What a row may answer in place, read from the thread's shell. */
+  readonly inlineAnswer?: OrchestrationV2PendingRuntimeRequestSummary["inlineAnswer"];
   readonly infoItem?: ClientInfoItem;
   readonly openItem?: ZenOpenItem;
   readonly eta?: string;
@@ -64,6 +67,8 @@ export interface ZenRowItem {
   readonly owedMinutes?: number;
   /** Owed: a day or more without progress. */
   readonly stale?: boolean;
+  /** The subagent that holds the item, when it is not the row's session itself. */
+  readonly subagent?: { readonly thread: ScopedThreadRef; readonly title: string | null };
 }
 
 /** What a row with no item shows: a turn at work, a reply not read yet, or the last activity. */
@@ -85,7 +90,10 @@ export interface ZenOverviewRow {
   /** Every item of the row, the top one first. */
   readonly items: ReadonlyArray<ZenRowItem>;
   readonly activity: ZenRowActivity;
+  /** A snoozed session shows here only while its agent is blocked on the user. */
   readonly snoozed: boolean;
+  /** The session was archived or deleted while it still owes the user: its requests stay. */
+  readonly sessionEnded: "archived" | "deleted" | null;
   /** The session's latest turn ended telling the user nothing. */
   readonly turnEnd: ClientTurnEnd | null;
 }
@@ -205,6 +213,7 @@ function fromShell(thread: ZenOverviewThread): ZenRowItem | null {
     tick: null,
     open: true,
     ...(request === null ? {} : { requestId: request.id }),
+    ...(request?.inlineAnswer === undefined ? {} : { inlineAnswer: request.inlineAnswer }),
   };
 }
 
@@ -256,8 +265,15 @@ function activityOf(thread: ZenOverviewThread | undefined): ZenRowActivity {
   return { kind: "idle", since: since ?? null };
 }
 
+/** An approval, question or live sign-in: the agent waits in its turn until the user answers. */
+const blocksAgent = (item: ZenRowItem) =>
+  item.open &&
+  (item.type === "approval" ||
+    item.type === "question" ||
+    (item.type === "secret" && item.infoItem === undefined));
+
 function sectionOf(top: ZenRowItem | null, activity: ZenRowActivity, snoozed: boolean) {
-  if (snoozed) return "quiet";
+  if (snoozed && (top === null || !blocksAgent(top))) return "quiet";
   if (top !== null) {
     if (top.open) return "need";
     if (rankOf(top) === 1) return "res";
@@ -295,9 +311,9 @@ function compareRows(section: ZenSectionId) {
 
 /**
  * The Zen overview: every session as one row, in the section its strongest item puts it in.
- * need: a question, approval, sign-in, decision or action waits on the user. res: a result or
- * failure not seen yet. owed: the user's open requests. run: a status with an eta, or a turn at
- * work. quiet: everything else, seen results included. A snoozed session stays quiet.
+ * need: something waits on the user. res: a result not seen yet. owed: the user's open requests.
+ * run: a status with an eta, or a turn at work. quiet: the rest, and a snoozed session unless its
+ * agent is blocked on the user.
  */
 export function deriveZenOverview(input: {
   readonly threads: ReadonlyArray<ZenOverviewThread>;
@@ -308,25 +324,56 @@ export function deriveZenOverview(input: {
 }): ZenOverview {
   const now = Date.parse(input.now);
   const threads = new Map<string, ZenOverviewThread>();
-  const hidden = new Set<string>();
+  const known = new Map(
+    input.threads.map((thread) => [threadKey(thread.environmentId, thread.id), thread]),
+  );
+  const ended = new Map<string, "archived" | "deleted">();
   const rowItems = new Map<string, { thread: ScopedThreadRef; items: ZenRowItem[] }>();
-  const add = (thread: ScopedThreadRef, item: ZenRowItem) => {
+  /** A subagent's work reaches the user through the top-level session that started it. */
+  const ownerOf = (thread: ScopedThreadRef) => {
+    let current = known.get(threadKey(thread.environmentId, thread.threadId));
+    const seen = new Set<string>();
+    while (
+      current !== undefined &&
+      current.lineage.relationshipToParent === "subagent" &&
+      current.lineage.parentThreadId != null &&
+      !seen.has(current.id)
+    ) {
+      seen.add(current.id);
+      const parentId = current.lineage.parentThreadId;
+      const parent = known.get(threadKey(thread.environmentId, parentId));
+      if (parent === undefined) return { environmentId: thread.environmentId, threadId: parentId };
+      current = parent;
+    }
+    return current === undefined
+      ? thread
+      : { environmentId: current.environmentId, threadId: current.id };
+  };
+  const add = (holder: ScopedThreadRef, item: ZenRowItem, keepWhenEnded = false) => {
+    const thread = ownerOf(holder);
     const key = threadKey(thread.environmentId, thread.threadId);
-    if (hidden.has(key)) return;
+    if (ended.has(key) && !keepWhenEnded) return;
     const entry = rowItems.get(key) ?? { thread, items: [] };
-    entry.items.push(item);
+    entry.items.push(
+      thread.threadId === holder.threadId
+        ? item
+        : {
+            ...item,
+            subagent: {
+              thread: holder,
+              title: known.get(threadKey(holder.environmentId, holder.threadId))?.title ?? null,
+            },
+          },
+    );
     rowItems.set(key, entry);
   };
 
   for (const thread of input.threads) {
     const key = threadKey(thread.environmentId, thread.id);
-    // A subagent's work reaches the user through the session that started it.
-    if (
-      thread.archivedAt != null ||
-      thread.deletedAt != null ||
-      thread.lineage.relationshipToParent === "subagent"
-    ) {
-      hidden.add(key);
+    if (thread.lineage.relationshipToParent === "subagent") continue;
+    if (thread.archivedAt != null || thread.deletedAt != null) {
+      ended.set(key, thread.deletedAt != null ? "deleted" : "archived");
+      threads.set(key, thread);
       continue;
     }
     threads.set(key, thread);
@@ -361,10 +408,12 @@ export function deriveZenOverview(input: {
     if (item.state === "done") continue;
     add({ environmentId: item.environmentId, threadId: item.threadId }, fromInfo(item, now));
   }
+  // What a session still owes stays after it is archived or deleted, so no request vanishes.
   for (const item of input.openItems) {
     add(
       { environmentId: item.environmentId, threadId: item.blockedOnThreadId ?? item.askerThreadId },
       fromOpenItem(item, now),
+      true,
     );
   }
   const turnEnds = new Map(
@@ -376,8 +425,10 @@ export function deriveZenOverview(input: {
     const thread = threads.get(key);
     const items = [...entry.items].sort(compareItems);
     const top = items[0] ?? null;
-    const activity = activityOf(thread);
-    const snoozed = thread !== undefined && effectiveSnoozed(thread, { now: input.now });
+    const sessionEnded = ended.get(key) ?? null;
+    const activity = sessionEnded === null ? activityOf(thread) : activityOf(undefined);
+    const snoozed =
+      sessionEnded === null && thread !== undefined && effectiveSnoozed(thread, { now: input.now });
     const section = sectionOf(top, activity, snoozed);
     sections.get(section)!.push({
       key,
@@ -390,6 +441,7 @@ export function deriveZenOverview(input: {
       items,
       activity,
       snoozed,
+      sessionEnded,
       turnEnd: turnEnds.get(key) ?? null,
     });
   }
@@ -404,6 +456,127 @@ export function deriveZenOverview(input: {
     start: ordered
       .filter((section) => section.id === "need" || section.id === "res")
       .reduce((count, section) => count + section.rows.length, 0),
+  };
+}
+
+function sameItem(left: ZenRowItem, right: ZenRowItem): boolean {
+  return (
+    left.key === right.key &&
+    left.type === right.type &&
+    left.text === right.text &&
+    left.at === right.at &&
+    left.tick === right.tick &&
+    left.open === right.open &&
+    left.url === right.url &&
+    left.step === right.step &&
+    left.requestId === right.requestId &&
+    JSON.stringify(left.inlineAnswer) === JSON.stringify(right.inlineAnswer) &&
+    left.eta === right.eta &&
+    left.etaKind === right.etaKind &&
+    left.overdueMinutes === right.overdueMinutes &&
+    left.seenAt === right.seenAt &&
+    left.progress === right.progress &&
+    left.owedMinutes === right.owedMinutes &&
+    left.stale === right.stale &&
+    left.subagent?.thread.threadId === right.subagent?.thread.threadId &&
+    left.subagent?.title === right.subagent?.title &&
+    (left.options ?? []).join("\n") === (right.options ?? []).join("\n") &&
+    left.infoItem?.answer === right.infoItem?.answer &&
+    (left.infoItem?.earlier?.length ?? 0) === (right.infoItem?.earlier?.length ?? 0) &&
+    (left.infoItem?.etaHistory?.length ?? 0) === (right.infoItem?.etaHistory?.length ?? 0) &&
+    left.openItem?.lastProgressAt === right.openItem?.lastProgressAt &&
+    (left.openItem?.waitHistory?.length ?? 0) === (right.openItem?.waitHistory?.length ?? 0)
+  );
+}
+
+function sameRow(left: ZenOverviewRow, right: ZenOverviewRow): boolean {
+  return (
+    left.key === right.key &&
+    left.section === right.section &&
+    left.title === right.title &&
+    left.projectId === right.projectId &&
+    left.snoozed === right.snoozed &&
+    left.sessionEnded === right.sessionEnded &&
+    left.activity.kind === right.activity.kind &&
+    left.activity.since === right.activity.since &&
+    left.turnEnd?.endedAt === right.turnEnd?.endedAt &&
+    left.turnEnd?.lastMessage === right.turnEnd?.lastMessage &&
+    left.marks.join() === right.marks.join() &&
+    left.items.length === right.items.length &&
+    left.items.every((item, index) => sameItem(item, right.items[index]!))
+  );
+}
+
+/**
+ * The next overview with every row that did not change kept as the same object, and the whole
+ * overview kept when nothing changed, so an event of one session re-renders one row.
+ */
+export function stabilizeZenOverview(previous: ZenOverview | null, next: ZenOverview): ZenOverview {
+  if (previous === null) return next;
+  const rows = new Map(
+    previous.sections.flatMap((section) => section.rows.map((row) => [row.key, row] as const)),
+  );
+  let changed = previous.start !== next.start;
+  const sections = next.sections.map((section, index) => {
+    const before = previous.sections[index];
+    const kept = section.rows.map((row) => {
+      const old = rows.get(row.key);
+      return old !== undefined && sameRow(old, row) ? old : row;
+    });
+    const same =
+      before !== undefined &&
+      before.id === section.id &&
+      before.rows.length === kept.length &&
+      before.rows.every((row, rowIndex) => row === kept[rowIndex]);
+    if (!same) changed = true;
+    return same ? before : { ...section, rows: kept };
+  });
+  const sameLimits =
+    previous.limits.length === next.limits.length &&
+    previous.limits.every(
+      (limit, index) =>
+        limit.key === next.limits[index]!.key &&
+        limit.eta === next.limits[index]!.eta &&
+        limit.provider === next.limits[index]!.provider,
+    );
+  const sameGlobal =
+    previous.global.length === next.global.length &&
+    previous.global.every(
+      (item, index) =>
+        item.itemId === next.global[index]!.itemId && item.state === next.global[index]!.state,
+    );
+  if (!changed && sameLimits && sameGlobal) return previous;
+  return {
+    sections,
+    limits: sameLimits ? previous.limits : next.limits,
+    global: sameGlobal ? previous.global : next.global,
+    start: next.start,
+  };
+}
+
+type ZenOverviewInput = Parameters<typeof deriveZenOverview>[0];
+
+/**
+ * Derives the overview once per change of its inputs (each compared by identity) and keeps what
+ * did not change as the same objects. Every reader of one client shares one deriver, so a badge
+ * and the overview never derive it twice.
+ */
+export function createZenOverviewDeriver(): (input: ZenOverviewInput) => ZenOverview {
+  let last: { readonly input: ZenOverviewInput; readonly overview: ZenOverview } | null = null;
+  return (input) => {
+    if (
+      last !== null &&
+      last.input.threads === input.threads &&
+      last.input.openItems === input.openItems &&
+      last.input.infoItems === input.infoItems &&
+      last.input.turnEnds === input.turnEnds &&
+      last.input.now === input.now
+    ) {
+      return last.overview;
+    }
+    const overview = stabilizeZenOverview(last?.overview ?? null, deriveZenOverview(input));
+    last = { input, overview };
+    return overview;
   };
 }
 
