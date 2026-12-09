@@ -155,6 +155,15 @@ export class AcpSpawnError extends Schema.TaggedError<AcpSpawnError>()("AcpSpawn
   }
 }
 
+// The error carries the whole stderr tail; its message, which lands in logs and outbox rows on
+// every retry, keeps only the end.
+const STDERR_MESSAGE_EXCERPT_CHARS = 4_096;
+
+function stderrMessageSuffix(stderr: string | undefined): string {
+  const excerpt = stderr?.trim().slice(-STDERR_MESSAGE_EXCERPT_CHARS);
+  return excerpt && excerpt.length > 0 ? `\n${excerpt}` : "";
+}
+
 export class AcpProcessExitedError extends Schema.TaggedError<AcpProcessExitedError>()(
   "AcpProcessExitedError",
   {
@@ -172,8 +181,7 @@ export class AcpProcessExitedError extends Schema.TaggedError<AcpProcessExitedEr
         : this.code === undefined
           ? "ACP process exited"
           : `ACP process exited with code ${this.code}`;
-    const excerpt = this.stderr?.trim();
-    return excerpt && excerpt.length > 0 ? `${base}\n${excerpt}` : base;
+    return `${base}${stderrMessageSuffix(this.stderr)}`;
   }
 }
 
@@ -240,6 +248,8 @@ export class AcpTransportError extends Schema.TaggedError<AcpTransportError>()(
     method: Schema.optional(Schema.String),
     detail: Schema.optional(Schema.String),
     pid: Schema.optionalKey(Schema.Int),
+    /** The agent's stderr tail, for failures such as a startup request it never answered. */
+    stderr: Schema.optionalKey(Schema.String),
     cause: Schema.Defect(),
   },
 ) {
@@ -248,7 +258,7 @@ export class AcpTransportError extends Schema.TaggedError<AcpTransportError>()(
     const method = this.method ? ` for method ${this.method}` : "";
     // Callers often pass a sentence; strip its period so the message ends with exactly one.
     const detail = this.detail ? `: ${this.detail.replace(/\.$/, "")}` : "";
-    return `ACP transport operation${operation} failed${method}${detail}.`;
+    return `ACP transport operation${operation} failed${method}${detail}.${stderrMessageSuffix(this.stderr)}`;
   }
 }
 
