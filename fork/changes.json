@@ -264,6 +264,22 @@
       "summary": "Rotated server trace files are gzipped and kept for a day or more within a fixed disk budget",
       "terms": ["trace file rotation gzip", "trace retention", "compress rotated logs"],
       "upstream": []
+    },
+    {
+      "id": "restart-hold-autosend",
+      "summary": "After a server restart, a steer the cut run left unconfirmed is checked against the provider's own history (Claude transcript by derived prompt uuid, Codex rollout by client id): one the agent got is marked delivered, any other is queued again, and messages only the restart held are sent in order once nothing it resumes is pending",
+      "terms": [
+        "restart held queue",
+        "queueHoldReason restart",
+        "unread steer restart",
+        "steer delivered before restart",
+        "messageDelivery adapter",
+        "queue held after restart"
+      ],
+      "upstream": [
+        "https://github.com/pingdotgg/t3code/issues/19233",
+        "https://github.com/pingdotgg/t3code/pull/21473"
+      ]
     }
   ]
 }
