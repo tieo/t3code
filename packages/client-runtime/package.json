@@ -584,6 +584,10 @@
       "types": "./src/state/threadSettled.ts",
       "default": "./src/state/threadSettled.ts"
     },
+    "./state/info-items": {
+      "types": "./src/state/infoItems.ts",
+      "default": "./src/state/infoItems.ts"
+    },
     "./state/zen-queue": {
       "types": "./src/state/zenQueue.ts",
       "default": "./src/state/zenQueue.ts"
