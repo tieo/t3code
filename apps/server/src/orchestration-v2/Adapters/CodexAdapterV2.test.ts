@@ -12804,3 +12804,75 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     );
   });
 });
+
+describe("CodexAdapterV2 message delivery", () => {
+  // Shaped like a rollout Codex wrote: the steer's user message item carries T3's message id.
+  const rolloutLine = (timestamp: string, clientId: string) =>
+    JSON.stringify({
+      timestamp,
+      type: "event_msg",
+      payload: {
+        type: "item_completed",
+        thread_id: "codex-thread",
+        turn_id: "codex-turn",
+        item: {
+          type: "UserMessage",
+          id: `item-${clientId}`,
+          client_id: clientId,
+          content: [{ type: "text", text: "steer", text_elements: [] }],
+        },
+      },
+    });
+
+  it.effect("reads the rollout for whether a steer reached Codex", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      const day = `${home}/sessions/2026/12/09`;
+      yield* fileSystem.makeDirectory(day, { recursive: true });
+      yield* fileSystem.writeFileString(
+        `${day}/rollout-2026-12-09T09-00-00-codex-thread.jsonl`,
+        [
+          rolloutLine("2026-12-09T08:00:00.000Z", "message:old"),
+          rolloutLine("2026-12-09T10:00:05.000Z", "message:read"),
+        ].join("\n"),
+      );
+      const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+        instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+        settings: { ...DEFAULT_CODEX_SETTINGS, homePath: home },
+        environment: {},
+        clientFactory: { open: () => Effect.die("no Codex process in this test") },
+        digest: yield* Digest.Digest,
+        fileSystem,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+        serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig(
+          "codex-message-delivery",
+        ).pipe(Effect.orDie),
+      });
+      const delivery = (nativeId: string, messageId: string) =>
+        adapter.messageDelivery!({
+          providerThread: {
+            id: ProviderThreadId.make("provider-thread:codex"),
+            nativeThreadRef: { nativeId },
+          } as never,
+          providerTurnId: null,
+          messageId: MessageId.make(messageId),
+          sentAt: DateTime.makeUnsafe("2026-12-09T10:00:00.000Z"),
+        });
+      assert.equal(yield* delivery("codex-thread", "message:read"), "delivered");
+      // The line from before the send proves the steer never got there.
+      assert.equal(yield* delivery("codex-thread", "message:lost"), "notDelivered");
+      assert.equal(yield* delivery("other-thread", "message:read"), "unknown");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+});
