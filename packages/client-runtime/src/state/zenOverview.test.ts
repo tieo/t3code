@@ -19,7 +19,9 @@ import {
   zenEtaHistory,
   zenOwedEtaHistory,
   zenThreadPins,
+  zenUnknownHosts,
 } from "./zenOverview.ts";
+import type { HostFilterOption } from "./hostFilter.ts";
 import type { ZenOpenItem } from "./zenQueue.ts";
 
 // The mock's world: 14:20 on 9 Dec, the sessions of mock-zen-overview.html.
@@ -667,7 +669,14 @@ describe("createZenOverviewDeriver", () => {
     const infoItems = threads.map((entry) =>
       info(entry.id, { kind: "result", text: `Result of ${entry.id}`, state: "seen" }),
     );
-    return { threads, infoItems, openItems: [] as Array<ZenOpenItem>, turnEnds: [], now: NOW };
+    return {
+      threads,
+      infoItems,
+      openItems: [] as Array<ZenOpenItem>,
+      turnEnds: [],
+      now: NOW,
+      shown: [] as Array<EnvironmentId>,
+    };
   };
   const rowsOf = (overview: ZenOverview) => overview.sections.flatMap((section) => section.rows);
 
@@ -685,6 +694,94 @@ describe("createZenOverviewDeriver", () => {
     const before = new Set(rowsOf(first));
     const rerendered = rowsOf(next).filter((row) => !before.has(row));
     expect(rerendered.map((row) => row.thread.threadId)).toEqual(["s7"]);
+  });
+});
+
+describe("the overview under a host filter", () => {
+  const other = EnvironmentId.make("environment-2");
+  const twoHosts = () => {
+    const world = mockWorld();
+    return {
+      threads: [
+        ...world.threads,
+        thread("away", { environmentId: other }),
+        thread("away-ask", { environmentId: other, hasPendingApprovals: true }),
+      ],
+      infoItems: [
+        ...world.infoItems,
+        info("away", { environmentId: other, kind: "result", text: "Away result." }),
+        info(null, {
+          environmentId: other,
+          kind: "failure",
+          key: "limit:claude",
+          source: "t3",
+          text: "Claude",
+          eta: at("18:00"),
+          etaKind: "known",
+        }),
+      ],
+      openItems: [...world.openItems, owed("away", { environmentId: other })],
+      turnEnds: [],
+      now: NOW,
+    };
+  };
+  const hostsOf = (overview: ZenOverview) => [
+    ...new Set(
+      overview.sections.flatMap((section) => section.rows.map((row) => row.thread.environmentId)),
+    ),
+  ];
+
+  it("shows every host when nothing is hidden, and only the shown hosts otherwise", () => {
+    const derive = createZenOverviewDeriver();
+    const world = twoHosts();
+    const all = derive({ ...world, shown: [] });
+    expect(hostsOf(all).toSorted()).toEqual([env, other]);
+    expect(all.limits.map((limit) => limit.environmentId).toSorted()).toEqual([env, other]);
+
+    const narrowed = derive({ ...world, shown: [other] });
+    expect(hostsOf(narrowed)).toEqual([other]);
+    expect(narrowed.limits.map((limit) => limit.environmentId)).toEqual([other]);
+    // Start counts what needs you and new results on the shown host only.
+    expect(narrowed.start).toBe(2);
+  });
+
+  it("keeps the narrowed overview as the same object until the data or the shown hosts change", () => {
+    const derive = createZenOverviewDeriver();
+    const world = twoHosts();
+    const first = derive({ ...world, shown: [other] });
+    // A client rebuilds the shown list each render; the same hosts are the same overview.
+    expect(derive({ ...world, shown: [other] })).toBe(first);
+    expect(derive({ ...world, shown: [env] })).not.toBe(first);
+  });
+});
+
+describe("zenUnknownHosts", () => {
+  const host = (id: string, connectionState: HostFilterOption["connectionState"]) => ({
+    environmentId: EnvironmentId.make(id),
+    label: id,
+    connectionState,
+    isPinned: false,
+  });
+  const options = [
+    host("laptop", "connected"),
+    host("server", "offline"),
+    host("nas", "reconnecting"),
+  ];
+
+  it("lists shown hosts whose items have not loaded and shown hosts it cannot reach", () => {
+    expect(
+      zenUnknownHosts({ notLoaded: [EnvironmentId.make("laptop")], options, shown: [] }),
+    ).toEqual(["laptop", "server", "nas"]);
+  });
+
+  it("leaves out hosts the filter hides", () => {
+    expect(
+      zenUnknownHosts({
+        notLoaded: [EnvironmentId.make("laptop")],
+        options,
+        shown: [EnvironmentId.make("laptop"), EnvironmentId.make("nas")],
+      }),
+    ).toEqual(["laptop", "nas"]);
   });
 });
 

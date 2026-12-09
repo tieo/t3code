@@ -33,6 +33,7 @@ import { useSeen } from "../infoItems/useSeen";
 import { getMainAppHref } from "../sidebar/mainAppLocation";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ZenOverviewHostFilter } from "./ZenOverviewHostFilter";
 import { ZenOverviewRow } from "./ZenOverviewRow";
 import { useZenNow } from "./useZenQueue";
 import { useZenOverview } from "./useZenOverview";
@@ -194,7 +195,7 @@ export function ZenOverviewPage() {
   const navigate = useNavigate();
   const wide = useMediaQuery("lg");
   const projectList = useProjects();
-  const { overview: live, unknown } = useZenOverview();
+  const { overview: live, unknown, hosts } = useZenOverview();
   const queueItems = useZenStore((state) => state.machine.view.items);
   // A result seen while the overview is open stays among the new ones until the user leaves.
   const [openedAt] = useState(() => new Date().toISOString());
@@ -295,6 +296,7 @@ export function ZenOverviewPage() {
           <T context="title of the Zen overview">Zen</T>
         </h1>
         {wide ? <div className="max-w-md min-w-0 [-webkit-app-region:no-drag]">{pills}</div> : null}
+        <ZenOverviewHostFilter hosts={hosts} />
         <Button
           size="sm-pill"
           className="[-webkit-app-region:no-drag]"
