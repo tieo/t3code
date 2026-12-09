@@ -924,7 +924,13 @@ export const layer: Layer.Layer<
       const manualResume =
         run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
       const resumeSource = manualResume
-        ? unsentManualContinuationSource(run, projection)
+        ? (unsentManualContinuationSource(run, projection) ??
+          (projection.usageLimitRefusedSource !== undefined &&
+          projection.providerSessions.find(
+            (candidate) => candidate.id === providerThread.providerSessionId,
+          )?.capabilities.turns.supportsNativeResume === false
+            ? projection.usageLimitRefusedSource
+            : undefined))
         : undefined;
       const unsentResumeMessage =
         resumeSource !== undefined
