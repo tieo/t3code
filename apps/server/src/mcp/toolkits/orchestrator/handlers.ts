@@ -4,6 +4,13 @@ import {
   type OrchestratorMcpThreadSendResult,
   type ThreadId,
 } from "@t3tools/contracts";
+import {
+  assertNewItemOwner,
+  createItem,
+  openItemFailure,
+  openItemFailureCode,
+  progressItem,
+} from "./openItemCalls.ts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -13,7 +20,7 @@ import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
-import { assertThreadExists, readCaller } from "../../threadAccess.ts";
+import { readCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
@@ -25,34 +32,6 @@ const groupsHidden = Effect.map(
   (scope) => scope.threadGroups !== true,
 );
 const withoutGroup = <T extends { readonly group?: unknown }>({ group: _, ...thread }: T) => thread;
-
-const openItemFailureCode = {
-  OpenItemNotFoundError: "open_item_not_found",
-  OpenItemClosedError: "invalid_request",
-  OpenItemWaitInPastError: "invalid_request",
-  OpenItemsStorageError: "orchestration_error",
-} as const;
-
-const openItemFailure = (
-  error:
-    | OpenItems.OpenItemNotFoundError
-    | OpenItems.OpenItemClosedError
-    | OpenItems.OpenItemWaitInPastError
-    | OpenItems.OpenItemsStorageError,
-) => new OrchestratorMcpFailure({ code: openItemFailureCode[error._tag], message: error.message });
-
-/** The thread a call names, or the calling thread when it names none. */
-const threadOrCaller = Effect.fnUntraced(function* (threadId: ThreadId | undefined, field: string) {
-  const scope = yield* McpInvocationContext.McpInvocationContext;
-  const resolved = threadId ?? scope.thread?.threadId;
-  if (resolved === undefined) {
-    return yield* new OrchestratorMcpFailure({
-      code: "invalid_request",
-      message: `Pass \`${field}\`: this call comes from no thread.`,
-    });
-  }
-  return resolved;
-});
 
 const isLinkedSender = (scope: McpInvocationContext.McpInvocationScope) =>
   scope.client?.senderThread !== undefined;
@@ -215,32 +194,8 @@ const handlers = {
     }),
   ),
   // Open items belong to no thread, and a linked environment's agent may track what it asked here.
-  open_item_create: McpToolAccess.writes(
-    (input) =>
-      Effect.gen(function* () {
-        const askerThreadId = yield* threadOrCaller(input.askerThreadId, "askerThreadId");
-        const openItems = yield* OpenItems.OpenItems;
-        return yield* openItems
-          .create({ ...input, askerThreadId })
-          .pipe(Effect.mapError(openItemFailure));
-      }),
-    { linkedCallers: "allowed" },
-  ),
-  open_item_progress: McpToolAccess.writes(
-    (input) =>
-      Effect.gen(function* () {
-        const byThreadId = yield* threadOrCaller(input.byThreadId, "byThreadId");
-        // An owner that is no thread here would leave the item with nobody to wait on.
-        if (input.blockedOnThreadId !== undefined) {
-          yield* assertThreadExists(input.blockedOnThreadId);
-        }
-        const openItems = yield* OpenItems.OpenItems;
-        return yield* openItems
-          .progress({ ...input, byThreadId })
-          .pipe(Effect.mapError(openItemFailure));
-      }),
-    { linkedCallers: "allowed" },
-  ),
+  open_item_create: McpToolAccess.writes(createItem, { linkedCallers: "allowed" }),
+  open_item_progress: McpToolAccess.writes(progressItem, { linkedCallers: "allowed" }),
   open_item_close: McpToolAccess.writes(
     (input) =>
       Effect.gen(function* () {
@@ -322,6 +277,7 @@ const handlers = {
               message: "`openItem` needs a calling thread to ask it. Use `open_item_create`.",
             });
           }
+          yield* assertNewItemOwner(openItem, input.threadId);
           const sent = yield* service.sendToThread(scope, input);
           if (sender === undefined) return sent;
           return yield* recordSend(sender, input, sent, openItem);
