@@ -95,6 +95,7 @@ import {
   TurnItemId,
   NodeId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
@@ -251,6 +252,32 @@ export interface ProjectionSeatMoveContext {
     readonly instanceId: ProviderInstanceId;
     readonly resetAt: string;
   }>;
+}
+
+/**
+ * Drivers whose instances are different agents, so a session id names a session only within
+ * its instance. Every other driver's instances are accounts or homes of one agent.
+ */
+const INSTANCE_SCOPED_SESSION_DRIVERS: ReadonlyArray<string> = ["acpRegistry"];
+export const isSessionScopedToInstance = (driver: ProviderDriverKind) =>
+  INSTANCE_SCOPED_SESSION_DRIVERS.includes(driver);
+
+/** A live thread that holds a native session, read to keep one thread per session. */
+export interface ProjectionNativeSessionThread {
+  readonly threadId: ThreadId;
+  readonly driver: ProviderDriverKind;
+  /** The instance that scopes the session, only for drivers scoped to their instance. */
+  readonly scopeInstanceId: ProviderInstanceId | null;
+  readonly sessionId: string;
+  readonly title: string;
+  /** The instance the thread runs on now. */
+  readonly providerInstanceId: ProviderInstanceId;
+  /** Its history came from the native session, not from a thread T3 started. */
+  readonly imported: boolean;
+  readonly archived: boolean;
+  readonly runCount: number;
+  readonly lastRunAt: string | null;
+  readonly createdAt: string;
 }
 
 export type ProjectionThreadPullRequests = Pick<
@@ -782,6 +809,17 @@ export interface ProjectionStoreV2Shape {
   >;
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
+  /**
+   * Live threads that hold a native session, across every instance of its driver (or within its
+   * instance, for drivers scoped to theirs). With a session, only its threads; without, only the
+   * sessions more than one live thread holds.
+   */
+  readonly listNativeSessionThreads: (session?: {
+    readonly driver: ProviderDriverKind;
+    readonly providerInstanceId: ProviderInstanceId;
+    readonly sessionId: string;
+    readonly nativeId: string;
+  }) => Effect.Effect<ReadonlyArray<ProjectionNativeSessionThread>, ProjectionStoreV2Error>;
   /** Every active thread, in shell order. */
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
@@ -2803,6 +2841,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const digests = yield* Digest.Digest;
+    // The fork's own index, kept out of the numbered migrations so upstream's numbering never
+    // collides: an import looks up the thread of each transcript's session by its native id.
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS orchestration_v2_projection_provider_threads_native_id_idx
+      ON orchestration_v2_projection_provider_threads (
+        driver,
+        json_extract(payload_json, '$.nativeThreadRef.nativeId')
+      )
+    `.pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not create the native session index", { cause }),
+      ),
+    );
 
     // SQLite uses the partial conversation index of migration 082 only for this exact predicate.
     const CONVERSATION_INDEX_EXCLUDED_TYPES = sql.literal(
@@ -12251,6 +12302,123 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows[0]?.count ?? 0;
     }, Effect.mapError(shellSnapshotReadError));
 
+    // A provider thread's native ref names its session; Pi's names the session file, so a Pi
+    // session found under another home is matched by the import id that names its session.
+    const listNativeSessionThreads = Effect.fn("ProjectionStore.listNativeSessionThreads")(
+      function* (session?: Parameters<ProjectionStoreV2Shape["listNativeSessionThreads"]>[0]) {
+        const scoped = sql.in(INSTANCE_SCOPED_SESSION_DRIVERS);
+        const held =
+          session === undefined
+            ? sql`
+                SELECT DISTINCT
+                  provider.thread_id,
+                  provider.driver,
+                  CASE WHEN provider.driver IN ${scoped} THEN provider.provider_instance_id END
+                    AS scope_instance_id,
+                  CASE
+                    WHEN substr(provider.thread_id, 1, length(provider.provider_instance_id) + 8) =
+                      'import:' || provider.provider_instance_id || ':'
+                    THEN substr(provider.thread_id, length(provider.provider_instance_id) + 9)
+                    ELSE json_extract(provider.payload_json, '$.nativeThreadRef.nativeId')
+                  END AS session_id
+                FROM orchestration_v2_projection_provider_threads AS provider
+              `
+            : sql`
+                SELECT provider.thread_id, provider.driver,
+                  ${isSessionScopedToInstance(session.driver) ? session.providerInstanceId : null}
+                    AS scope_instance_id,
+                  ${session.sessionId} AS session_id
+                FROM orchestration_v2_projection_provider_threads AS provider
+                WHERE provider.driver = ${session.driver}
+                  AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') =
+                    ${session.nativeId}
+                  ${
+                    isSessionScopedToInstance(session.driver)
+                      ? sql`AND provider.provider_instance_id = ${session.providerInstanceId}`
+                      : sql``
+                  }
+                ${
+                  session.nativeId === session.sessionId
+                    ? sql``
+                    : sql`
+                      UNION
+                      SELECT provider.thread_id, provider.driver, NULL, ${session.sessionId}
+                      FROM orchestration_v2_projection_threads AS thread
+                      JOIN orchestration_v2_projection_provider_threads AS provider
+                        ON provider.thread_id = thread.thread_id
+                      WHERE thread.thread_id GLOB ${`import:*:${session.sessionId}`}
+                        AND provider.driver = ${session.driver}
+                        AND thread.thread_id =
+                          'import:' || provider.provider_instance_id || ':' || ${session.sessionId}
+                    `
+                }
+              `;
+        const rows = yield* sql<{
+          readonly thread_id: string;
+          readonly driver: string;
+          readonly scope_instance_id: string | null;
+          readonly session_id: string;
+          readonly title: string;
+          readonly provider_instance_id: string;
+          readonly imported: number;
+          readonly archived: number;
+          readonly run_count: number;
+          readonly last_run_at: string | null;
+          readonly created_at: string;
+        }>`
+          WITH held AS (${held}),
+          live AS (
+            SELECT DISTINCT held.thread_id, held.driver, held.scope_instance_id, held.session_id
+            FROM held
+            JOIN orchestration_v2_projection_threads AS thread
+              ON thread.thread_id = held.thread_id
+            WHERE thread.deleted_at IS NULL AND held.session_id IS NOT NULL
+          )
+          SELECT
+            live.thread_id,
+            live.driver,
+            live.scope_instance_id,
+            live.session_id,
+            thread.title,
+            thread.provider_instance_id,
+            json_extract(thread.payload_json, '$.historyOrigin') IS 'v1_import' AS imported,
+            thread.archived_at IS NOT NULL AS archived,
+            (SELECT COUNT(*) FROM orchestration_v2_projection_runs AS run
+              WHERE run.thread_id = live.thread_id) AS run_count,
+            (SELECT MAX(run.requested_at) FROM orchestration_v2_projection_runs AS run
+              WHERE run.thread_id = live.thread_id) AS last_run_at,
+            thread.created_at
+          FROM live
+          JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = live.thread_id
+          ${
+            session === undefined
+              ? sql`WHERE (live.driver, IFNULL(live.scope_instance_id, ''), live.session_id) IN (
+                  SELECT driver, IFNULL(scope_instance_id, ''), session_id FROM live
+                  GROUP BY driver, IFNULL(scope_instance_id, ''), session_id
+                  HAVING COUNT(DISTINCT thread_id) > 1
+                )`
+              : sql``
+          }
+          ORDER BY live.driver, live.scope_instance_id, live.session_id, live.thread_id
+        `;
+        return rows.map((row): ProjectionNativeSessionThread => ({
+          threadId: ThreadId.make(row.thread_id),
+          driver: ProviderDriverKind.make(row.driver),
+          scopeInstanceId:
+            row.scope_instance_id === null ? null : ProviderInstanceId.make(row.scope_instance_id),
+          sessionId: row.session_id,
+          title: row.title,
+          providerInstanceId: ProviderInstanceId.make(row.provider_instance_id),
+          imported: row.imported === 1,
+          archived: row.archived === 1,
+          runCount: row.run_count,
+          lastRunAt: row.last_run_at,
+          createdAt: row.created_at,
+        }));
+      },
+      Effect.mapError(shellSnapshotReadError),
+    );
+
     const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* () {
       const rows = yield* sql<{
         readonly thread_id: string;
@@ -12590,6 +12758,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getPullRequestSnapshot: readOnReader(getPullRequestSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
+      listNativeSessionThreads: readOnReader(listNativeSessionThreads),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       listActiveThreads: readOnReader(listActiveThreads),
       readShellSnapshot: readOnReader(readShellSnapshot),
