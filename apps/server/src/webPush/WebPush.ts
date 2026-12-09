@@ -360,12 +360,12 @@ const make = Effect.gen(function* () {
     },
   ) {
     const host = endpointHost(subscription.endpoint);
-    // Rows saved before subscriptions were limited to the push services are never posted to.
+    // Rows saved before a rule change narrowed the accepted push services are never posted to.
     if (!isPushServiceEndpoint(subscription.endpoint)) {
-      yield* Effect.logWarning("web push skipped; the endpoint is not a browser push service", {
+      yield* Effect.logWarning("web push skipped; the endpoint is not a public push service", {
         host,
       });
-      yield* recordFailure(subscription.endpoint, "Not a browser push service.");
+      yield* recordFailure(subscription.endpoint, "Not a public push service.");
       return done;
     }
     const pair = yield* keys;
