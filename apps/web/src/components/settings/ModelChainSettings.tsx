@@ -44,7 +44,9 @@ function chainEntryModel(entry: ModelChainEntry, seats: ReadonlyArray<ProviderIn
   return seats
     .filter((seat) => seat.driverKind === entry.driver)
     .flatMap((seat) => seat.models)
-    .find((candidate) => candidate.slug === entry.model || candidate.aliases?.includes(entry.model));
+    .find(
+      (candidate) => candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
+    );
 }
 
 /** How much of the most used window metering `model` a seat has spent, or null without readings. */
