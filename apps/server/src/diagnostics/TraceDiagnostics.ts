@@ -8,6 +8,7 @@ import type {
   ServerTraceDiagnosticsSpanSummary,
 } from "@t3tools/contracts";
 import { WsRpcGroup } from "@t3tools/contracts";
+import { decodeRotatedFile } from "@t3tools/shared/logging";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,7 +19,6 @@ import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 
 interface TraceEventLike {
   readonly name?: unknown;
@@ -61,6 +61,8 @@ interface TraceDiagnosticsErrorSummary {
 }
 
 const DEFAULT_SLOW_SPAN_THRESHOLD_MS = 1_000;
+/** Settings → Diagnostics reads only the newest files, not the whole retained history. */
+export const RECENT_TRACE_FILES = 10;
 const TOP_LIMIT = 10;
 const RECENT_LIMIT = 20;
 
@@ -392,11 +394,19 @@ export function streamTraceFileLines(
   path: string,
   onLine: (line: string) => void,
 ): Effect.Effect<boolean, TraceFileReadError> {
-  return fileSystem.stream(path).pipe(
-    Stream.decodeText,
-    Stream.splitLines,
-    Stream.runForEachArray((lines) => Effect.sync(() => lines.forEach(onLine))),
-    Effect.as(true),
+  // Rotated trace files are gzipped, so each is read whole; one holds at most the sink's maxBytes.
+  return fileSystem.readFile(path).pipe(
+    Effect.flatMap((bytes) =>
+      decodeRotatedFile(bytes).pipe(
+        Effect.mapError(
+          (cause) => new TraceFileReadError({ traceFilePath: path, causeTag: "Decompress", cause }),
+        ),
+      ),
+    ),
+    Effect.map((text) => {
+      for (const line of text.split(/\r?\n/)) if (line.length > 0) onLine(line);
+      return true;
+    }),
     Effect.catchTags({
       PlatformError: (cause) =>
         isNotFoundError(cause)
