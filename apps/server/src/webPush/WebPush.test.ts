@@ -23,6 +23,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import { HttpRouter } from "effect/http";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -441,3 +442,83 @@ it.effect("keeps only the status of a push service's refusal", () =>
     assert.strictEqual(subscriptions[0]?.lastError, "HTTP 400");
   }).pipe(Effect.scoped),
 );
+
+it.effect("moves a renewable subscription onto an endpoint that still owes deliveries", () =>
+  Effect.gen(function* () {
+    const phone = makeBrowser("https://ntfy.sh/upPhone?up=1");
+    const stale = makeBrowser("https://ntfy.sh/upStale?up=1");
+    const { webPush, update } = yield* makeHarness(() => 503);
+    const { renewToken } = yield* webPush.subscribe({
+      ...phone,
+      label: "Phone",
+      kinds: ["input"],
+      renewable: true,
+    });
+    yield* webPush.subscribe({ ...stale, label: "Old phone", kinds: ["input"] });
+    // Both devices now owe the same alert a retry.
+    yield* update({
+      activityRunStatus: "running",
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("request-1"),
+        kind: "command",
+        createdAt: DateTime.makeUnsafe(NOW),
+      },
+    });
+
+    assert.isTrue(yield* webPush.renew({ ...stale, renewToken: renewToken! }));
+    const { subscriptions } = yield* webPush.list;
+    assert.deepStrictEqual(
+      subscriptions.map((subscription) => [subscription.endpoint, subscription.label]),
+      [[stale.endpoint, "Phone"]],
+    );
+  }).pipe(Effect.scoped),
+);
+
+it("refuses a renew body over the cap before reading it", async () => {
+  const renewed: Array<string> = [];
+  const { handler, dispose } = HttpRouter.toWebHandler(
+    WebPush.layerRenewRoute.pipe(
+      Layer.provideMerge(
+        Layer.mock(WebPush.WebPush)({
+          renew: (input) =>
+            Effect.sync(() => {
+              renewed.push(input.endpoint);
+              return true;
+            }),
+        }),
+      ),
+    ),
+  );
+  try {
+    const post = (
+      body: string | ReadableStream<Uint8Array>,
+      headers: Record<string, string> = {},
+    ) =>
+      handler(
+        new Request("http://localhost/api/web-push/renew", {
+          method: "POST",
+          body,
+          headers,
+          duplex: "half",
+        }),
+      );
+    const big = "x".repeat(64 * 1024);
+    assert.strictEqual((await post(big, { "content-length": String(big.length) })).status, 413);
+    // A chunked body declares no length; the reader stops at the cap.
+    const chunked = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let index = 0; index < 64; index += 1) {
+          controller.enqueue(new TextEncoder().encode(big));
+        }
+        controller.close();
+      },
+    });
+    assert.strictEqual((await post(chunked)).status, 413);
+    const phone = makeBrowser("https://ntfy.sh/upPhone?up=1");
+    const valid = JSON.stringify({ renewToken: "token", ...phone });
+    assert.strictEqual((await post(valid)).status, 204);
+    assert.deepStrictEqual(renewed, [phone.endpoint]);
+  } finally {
+    await dispose();
+  }
+});
