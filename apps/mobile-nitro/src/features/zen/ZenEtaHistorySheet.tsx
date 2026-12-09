@@ -1,9 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   type ZenEtaHistoryEntry,
-  zenEtaHistory,
+  zenRowEtaHistory,
   type ZenOverviewRow,
-  type ZenRowItem,
 } from "@t3tools/client-runtime/state/zen-overview";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -21,21 +20,6 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { formatAge, formatAt } from "./zenPresentation.ts";
 import { zenOverviewAtom } from "./zenState.ts";
-
-/** The eta history of a status, or of an owed request's single eta, which keeps no earlier ones. */
-function historyOf(item: ZenRowItem, now: number): ReadonlyArray<ZenEtaHistoryEntry> {
-  if (item.infoItem !== undefined) return zenEtaHistory(item.infoItem, now);
-  const open = item.openItem;
-  if (open === undefined) return [];
-  return zenEtaHistory(
-    {
-      text: open.lastNote ?? open.text,
-      createdAt: open.lastProgressAt ?? open.createdAt,
-      ...(open.waitUntil === null ? {} : { eta: open.waitUntil, etaKind: "estimate" as const }),
-    },
-    now,
-  );
-}
 
 /** Each stated eta as a dot on one time line (met filled, missed ringed), with now as a mark. */
 function EtaAxis(props: {
@@ -232,7 +216,7 @@ export function ZenEtaHistorySheet() {
       </View>
     );
   }
-  const history = historyOf(item, now);
+  const history = zenRowEtaHistory(item, now);
   const title = row.title || m(msg("Untitled thread"));
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.sheet }}>
