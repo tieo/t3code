@@ -1271,6 +1271,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const displayText =
     readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, messages);
   const isSystemNotice = row.projectedItem.item.type === "system_notice";
+  const noticeLine =
+    isSystemNotice && row.workEntry.detail && row.workEntry.detail !== displayText
+      ? row.workEntry.detail
+      : null;
   const isUsageLimit =
     row.projectedItem.item.type === "error" &&
     row.projectedItem.item.failure.class === "usage_limit" &&
@@ -1394,7 +1398,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 />
               )}
             </WorkLogIconSlot>
-            {answerPreview ? (
+            {noticeLine ? (
+              <View className="min-w-0 flex-1 gap-0.5">
+                <WorkLogLabel>{displayText}</WorkLogLabel>
+                <Text selectable={false} className="text-sm leading-snug text-foreground-muted">
+                  {noticeLine}
+                </Text>
+              </View>
+            ) : answerPreview ? (
               <View className="min-w-0 flex-1 flex-row items-baseline gap-1.5">
                 <Text numberOfLines={1} className="shrink text-sm text-foreground-muted">
                   {displayText}
