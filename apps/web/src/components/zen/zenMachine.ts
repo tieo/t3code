@@ -2977,14 +2977,25 @@ function handedOff(ctx: Ctx) {
     (command) => sentMessageEntry(s, command) !== null,
   );
   const dock = { ...s.dock };
-  for (const command of handed)
-    if (command.kind === "reply" && (dock[command.dockKey] ?? "").trim() === command.text)
-      delete dock[command.dockKey];
+  const leaving = { ...s.leaving };
+  for (const [commandId, command] of Object.entries(s.commands)) {
+    if (!handed.includes(command) || command.kind !== "reply") continue;
+    if ((dock[command.dockKey] ?? "").trim() === command.text) delete dock[command.dockKey];
+    // Its landing, read from the store, still moves the user on, as one moved to the outbox does.
+    if (command.advance !== null)
+      leaving[commandId] = {
+        kind: "reply",
+        item: command.item,
+        staysOpen: command.staysOpen,
+        from: command.advance,
+      };
+  }
   patch(ctx, {
     commands: Object.fromEntries(
       Object.entries(s.commands).filter(([, command]) => !handed.includes(command)),
     ),
     dock,
+    leaving,
   });
   // Each as this window last saw it, so one it already tried stays tried.
   const handedOn = [
