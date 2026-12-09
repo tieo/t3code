@@ -7,7 +7,11 @@ import {
 } from "@t3tools/client-runtime/state/info-items";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { deriveZenOverview } from "@t3tools/client-runtime/state/zen-overview";
-import { readZenOpenItems, type ZenOpenItem } from "@t3tools/client-runtime/state/zen-queue";
+import {
+  readZenOpenItems,
+  type ZenOpenItem,
+  zenOpenItemFromWire,
+} from "@t3tools/client-runtime/state/zen-queue";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -97,18 +101,7 @@ const openItemsAtom = Atom.make((get) => {
       result: AsyncResult.isSuccess(result)
         ? {
             _tag: "loaded" as const,
-            items: result.value.items.map((item): ZenOpenItem => ({
-              environmentId,
-              itemId: item.itemId,
-              text: item.text,
-              askerThreadId: item.askerThreadId,
-              blockedOnThreadId: item.blockedOnThreadId,
-              createdAt: item.createdAt,
-              lastProgressAt: item.lastProgressAt,
-              lastNote: item.lastNote,
-              waitUntil: item.waitUntil ?? null,
-              waitingFor: item.waitingFor ?? null,
-            })),
+            items: result.value.items.map((item) => zenOpenItemFromWire(environmentId, item)),
             complete: result.value.items.length >= result.value.total,
           }
         : AsyncResult.isFailure(result)

@@ -26,6 +26,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 const SEND_NOTE_LENGTH = 200;
 /** How many notes before the last one an item keeps, so one wrong note cannot lose the state. */
 const EARLIER_NOTES = 3;
+/** How many replaced waits an item keeps, so clients can show which etas held. */
+const WAIT_HISTORY = 4;
+/** How much of the note that stated a wait its history keeps. */
+const WAIT_NOTE_LENGTH = 200;
 /** How many closed items a list returns when the caller names no limit. */
 const DEFAULT_CLOSED_LIMIT = 50;
 /**
@@ -93,6 +97,17 @@ const NoteRow = Schema.Struct({
   note: Schema.String,
 });
 const decodeNoteRows = Schema.decodeUnknownEffect(Schema.Array(NoteRow));
+const WaitRow = Schema.Struct({
+  itemId: OpenItemId,
+  eta: Schema.String,
+  statedAt: Schema.String,
+  replacedAt: Schema.String,
+  note: Schema.String,
+});
+const decodeWaitRows = Schema.decodeUnknownEffect(Schema.Array(WaitRow));
+
+// Counted in code points, so a cut never splits a surrogate pair.
+const cut = (text: string, length: number) => Array.from(text).slice(0, length).join("");
 
 const toItem = ({
   resolution,
@@ -201,6 +216,7 @@ const sameLiveList = (left: OpenItemsListResult, right: OpenItemsListResult) =>
       item.lastNote === other.lastNote &&
       item.waitUntil === other.waitUntil &&
       item.waitingFor === other.waitingFor &&
+      item.waitHistory?.length === other.waitHistory?.length &&
       item.text === other.text
     );
   });
@@ -231,6 +247,11 @@ const make = Effect.gen(function* () {
       item_id TEXT NOT NULL, at TEXT NOT NULL, by_thread_id TEXT, note TEXT NOT NULL
     )`,
     sql`CREATE INDEX IF NOT EXISTS open_item_notes_item_idx ON open_item_notes(item_id)`,
+    sql`CREATE TABLE IF NOT EXISTS open_item_waits (
+      item_id TEXT NOT NULL, eta TEXT NOT NULL, stated_at TEXT NOT NULL,
+      replaced_at TEXT NOT NULL, note TEXT NOT NULL
+    )`,
+    sql`CREATE INDEX IF NOT EXISTS open_item_waits_item_idx ON open_item_waits(item_id)`,
   ]).pipe(Effect.mapError(storageError("create the table for")));
   const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(open_items)`.pipe(
     Effect.mapError(storageError("read the table of")),
@@ -241,6 +262,11 @@ const make = Effect.gen(function* () {
     hasColumn("waiting_for")
       ? Effect.void
       : sql`ALTER TABLE open_items ADD COLUMN waiting_for TEXT`,
+    // When the current wait was stated and the note that stated it, for its history.
+    hasColumn("wait_set_at")
+      ? Effect.void
+      : sql`ALTER TABLE open_items ADD COLUMN wait_set_at TEXT`,
+    hasColumn("wait_note") ? Effect.void : sql`ALTER TABLE open_items ADD COLUMN wait_note TEXT`,
     // Items noted before the history existed start it with their last note.
     sql`
       INSERT INTO open_item_notes (item_id, at, by_thread_id, note)
@@ -292,6 +318,28 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const withWaitHistory = Effect.fn("OpenItems.withWaitHistory")(function* (
+    items: ReadonlyArray<OrchestratorMcpOpenItem>,
+  ) {
+    const open = items.filter((item) => item.state === "open").map((item) => item.itemId);
+    if (open.length === 0) return items;
+    const rows = yield* sql`
+        SELECT item_id AS "itemId", eta, stated_at AS "statedAt", replaced_at AS "replacedAt", note
+        FROM open_item_waits WHERE item_id IN ${sql.in(open)} ORDER BY rowid DESC
+      `.pipe(Effect.flatMap(decodeWaitRows));
+    if (rows.length === 0) return items;
+    const byItem = new Map<OpenItemId, Array<Omit<typeof WaitRow.Type, "itemId">>>();
+    for (const { itemId, ...wait } of rows) {
+      const waits = byItem.get(itemId) ?? [];
+      waits.push(wait);
+      byItem.set(itemId, waits);
+    }
+    return items.map((item) => {
+      const waits = byItem.get(item.itemId);
+      return waits === undefined ? item : { ...item, waitHistory: waits };
+    });
+  });
+
   const byCreation = sql`ORDER BY created_at, rowid`;
   const selectLast = (where: ReturnType<typeof sql.and>, order: typeof byCreation = byCreation) =>
     sql`
@@ -304,13 +352,15 @@ const make = Effect.gen(function* () {
     `.pipe(
       Effect.flatMap(decodeRows),
       Effect.map((rows) => rows.map(toItem)),
+      Effect.flatMap(withWaitHistory),
     );
   const select = (where: ReturnType<typeof sql.and>, order?: typeof byCreation) =>
     selectLast(where, order).pipe(Effect.flatMap(withEarlierNotes));
 
   /**
    * Records one progress note on an open item, in one transaction with its history. `set` adds
-   * the columns a caller states anew, such as the wait or the owner.
+   * the columns a caller states anew, such as the owner. `wait` is the wait it states anew, or
+   * undefined to leave the wait as it is; a different one moves the old wait to its history.
    */
   const noColumns = sql``;
   const recordProgress = (
@@ -319,20 +369,55 @@ const make = Effect.gen(function* () {
     byThreadId: ThreadId,
     note: string,
     set: typeof noColumns,
+    wait?: { readonly waitUntil: string | null; readonly waitingFor: string | null },
   ) =>
     sql.withTransaction(
       Effect.gen(function* () {
-        const [found] = yield* sql<{ readonly closedAt: string | null }>`
-          SELECT closed_at AS "closedAt" FROM open_items WHERE item_id = ${itemId}
+        const [found] = yield* sql<{
+          readonly closedAt: string | null;
+          readonly waitUntil: string | null;
+          readonly waitSetAt: string | null;
+          readonly waitNote: string | null;
+          readonly lastProgressAt: string | null;
+          readonly createdAt: string;
+        }>`
+          SELECT closed_at AS "closedAt", wait_until AS "waitUntil", wait_set_at AS "waitSetAt",
+            wait_note AS "waitNote", last_progress_at AS "lastProgressAt", created_at AS "createdAt"
+          FROM open_items WHERE item_id = ${itemId}
         `;
         if (found === undefined) return yield* new OpenItemNotFoundError({ itemId });
         if (found.closedAt !== null) return yield* new OpenItemClosedError({ itemId });
+        const waitChanged = wait !== undefined && wait.waitUntil !== found.waitUntil;
+        const waitColumns =
+          wait === undefined
+            ? noColumns
+            : waitChanged
+              ? sql`, wait_until = ${wait.waitUntil}, waiting_for = ${wait.waitingFor},
+                  wait_set_at = ${wait.waitUntil === null ? null : at},
+                  wait_note = ${wait.waitUntil === null ? null : cut(note, WAIT_NOTE_LENGTH)}`
+              : sql`, waiting_for = ${wait.waitingFor}`;
         yield* sql`
           UPDATE open_items
           SET last_progress_at = ${at}, last_note = ${note},
-            last_progress_by_thread_id = ${byThreadId}${set}
+            last_progress_by_thread_id = ${byThreadId}${set}${waitColumns}
           WHERE item_id = ${itemId}
         `;
+        if (waitChanged && found.waitUntil !== null) {
+          yield* sql`INSERT INTO open_item_waits ${sql.insert({
+            item_id: itemId,
+            eta: found.waitUntil,
+            // Waits stated before the history existed date from the item's last progress.
+            stated_at: found.waitSetAt ?? found.lastProgressAt ?? found.createdAt,
+            replaced_at: at,
+            note: found.waitNote ?? "",
+          })}`;
+          yield* sql`
+            DELETE FROM open_item_waits WHERE item_id = ${itemId} AND rowid NOT IN (
+              SELECT rowid FROM open_item_waits WHERE item_id = ${itemId}
+              ORDER BY rowid DESC LIMIT ${WAIT_HISTORY}
+            )
+          `;
+        }
         yield* recordNote(itemId, at, byThreadId, note);
       }),
     );
@@ -374,8 +459,8 @@ const make = Effect.gen(function* () {
       updatedAt,
       byThreadId,
       note,
-      sql`, blocked_on_thread_id = COALESCE(${blockedOnThreadId ?? null}, blocked_on_thread_id),
-        wait_until = ${waitUntilAt}, waiting_for = ${waitingFor ?? null}`,
+      sql`, blocked_on_thread_id = COALESCE(${blockedOnThreadId ?? null}, blocked_on_thread_id)`,
+      { waitUntil: waitUntilAt, waitingFor: waitingFor ?? null },
     ).pipe(
       Effect.catchTags({
         SqlError: (cause) => Effect.fail(storageError("record progress on")(cause)),
@@ -399,7 +484,7 @@ const make = Effect.gen(function* () {
             UPDATE open_items
             SET resolution = ${resolution}, closed_at = ${closedAt},
               last_note = COALESCE(${note ?? null}, last_note),
-              wait_until = NULL, waiting_for = NULL
+              wait_until = NULL, waiting_for = NULL, wait_set_at = NULL, wait_note = NULL
             WHERE item_id = ${itemId} AND closed_at IS NULL
             RETURNING item_id
           `;
@@ -460,8 +545,7 @@ const make = Effect.gen(function* () {
         const { itemId } = input.openItem;
         // The wait is the item owner's to state, so a message about the item leaves it.
         const updatedAt = yield* now;
-        // Counted in code points, so a cut never splits a surrogate pair.
-        const note = Array.from(input.message).slice(0, SEND_NOTE_LENGTH).join("");
+        const note = cut(input.message, SEND_NOTE_LENGTH);
         yield* recordProgress(itemId, updatedAt, input.senderThreadId, note, noColumns);
         yield* changed;
         return { openItemId: itemId };

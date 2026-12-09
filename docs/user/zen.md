@@ -5,7 +5,7 @@ Zen shows everything that waits on you, one item at a time, from every machine y
 ## Open Zen
 
 - **Sidebar** (web and desktop): the **Zen** button in the row at the bottom of the sidebar. Hide it in **Settings → General → Sidebar**.
-- **Keyboard**: `mod+shift+.` opens Zen and leaves it again. Change it in **Settings → Keybindings** (**Zen: Toggle**).
+- **Keyboard**: `mod+shift+.` opens Zen and leaves it again, `mod+shift+,` opens the overview. Change them in **Settings → Keybindings** (**Zen: Toggle**, **Zen: Overview**).
 - **Command palette**: **Open Zen**.
 
 `Esc` or the close button returns to where you were.
