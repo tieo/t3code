@@ -1152,6 +1152,17 @@ export const OrchestratorMcpOpenItem = Schema.Struct({
   /** Absent when the item waits on nothing; older servers never send it. */
   waitUntil: Schema.optional(IsoDateTime),
   waitingFor: Schema.optional(Schema.String),
+  /** Earlier waits a later progress replaced or cleared, newest first; the last few only. */
+  waitHistory: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        eta: IsoDateTime,
+        statedAt: IsoDateTime,
+        replacedAt: IsoDateTime,
+        note: Schema.String,
+      }),
+    ),
+  ),
   /** Notes before `lastNote`, newest first; only agents read them. */
   earlierNotes: Schema.optional(
     Schema.Array(

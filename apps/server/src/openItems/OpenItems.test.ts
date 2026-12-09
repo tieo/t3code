@@ -320,6 +320,72 @@ it.layer(layer)("OpenItems", (it) => {
       );
     }),
   );
+  it.effect("keeps each replaced wait with when it was stated and replaced, the last few", () =>
+    Effect.gen(function* () {
+      const openItems = yield* OpenItems.OpenItems;
+      const owner = ThreadId.make("thread-eta-history");
+      const { itemId } = yield* openItems.create({
+        text: "ship it",
+        kind: "request",
+        askerThreadId: owner,
+      });
+      const step = (note: string, waitUntil?: string) =>
+        TestClock.adjust("1 minute").pipe(
+          Effect.andThen(
+            openItems.progress({
+              itemId,
+              note,
+              byThreadId: worker,
+              ...(waitUntil === undefined ? {} : { waitUntil }),
+            }),
+          ),
+          Effect.map(({ updatedAt }) => updatedAt),
+        );
+      const history = Effect.map(
+        openItems.list({ state: "open", threadId: owner }),
+        ([item]) => item?.waitHistory,
+      );
+
+      const statedA = yield* step("building", "2026-12-10T10:00:00Z");
+      // Restating the same wait is no new eta.
+      yield* step("still building", "2026-12-10T10:00:00Z");
+      assert.strictEqual(yield* history, undefined);
+      const replacedA = yield* step("tests now", "2026-12-10T12:00:00Z");
+      const cleared = yield* step("done waiting");
+      assert.deepStrictEqual(yield* history, [
+        {
+          eta: "2026-12-10T12:00:00.000Z",
+          statedAt: replacedA,
+          replacedAt: cleared,
+          note: "tests now",
+        },
+        {
+          eta: "2026-12-10T10:00:00.000Z",
+          statedAt: statedA,
+          replacedAt: replacedA,
+          note: "building",
+        },
+      ]);
+      // A note between two waits leaves the history as it was.
+      yield* step("a note");
+      assert.strictEqual((yield* history)?.length, 2);
+
+      for (const hour of ["13", "14", "15", "16"]) yield* step(hour, `2026-12-10T${hour}:00:00Z`);
+      const kept = yield* history;
+      assert.deepStrictEqual(
+        kept?.map((entry) => entry.eta),
+        [
+          "2026-12-10T15:00:00.000Z",
+          "2026-12-10T14:00:00.000Z",
+          "2026-12-10T13:00:00.000Z",
+          "2026-12-10T12:00:00.000Z",
+        ],
+      );
+      // Clients' live list reads items without their earlier notes, still with their waits.
+      const [live] = yield* openItems.list({ state: "open", threadId: owner, earlierNotes: false });
+      assert.deepStrictEqual(live?.waitHistory, kept);
+    }),
+  );
   it.effect("takes only real future wait times, stored in UTC, and clears the wait on close", () =>
     Effect.gen(function* () {
       const decode = Schema.decodeUnknownExit(OrchestratorMcpOpenItemProgressInput);

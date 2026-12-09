@@ -30,13 +30,7 @@ export type ZenItemType =
   | "status";
 
 export type ZenSectionId = "need" | "res" | "owed" | "run" | "quiet";
-const ZEN_SECTION_ORDER: ReadonlyArray<ZenSectionId> = [
-  "need",
-  "res",
-  "owed",
-  "run",
-  "quiet",
-];
+const ZEN_SECTION_ORDER: ReadonlyArray<ZenSectionId> = ["need", "res", "owed", "run", "quiet"];
 
 /** How far an item got with the user; null where T3 does not track it (a provider's request). */
 export type ZenTick = "stored" | "delivered" | "seen" | "answered" | "done";
@@ -462,7 +456,18 @@ export interface ZenEtaHistoryEntry {
  * newest first, with the eta it stated and whether the next one came in time.
  */
 export function zenEtaHistory(
-  item: Pick<InfoItem, "text" | "createdAt" | "eta" | "etaKind" | "earlier">,
+  item: Pick<InfoItem, "text" | "createdAt" | "eta" | "etaKind"> & {
+    /** Each earlier step ends where the next one starts unless it names its own end. */
+    readonly earlier?:
+      | ReadonlyArray<{
+          readonly text: string;
+          readonly at: string;
+          readonly eta?: string | undefined;
+          readonly etaKind?: InfoItemEtaKind | undefined;
+          readonly endedAt?: string | undefined;
+        }>
+      | undefined;
+  },
   now: number,
 ): Array<ZenEtaHistoryEntry> {
   const steps = [
@@ -470,7 +475,12 @@ export function zenEtaHistory(
     ...(item.earlier ?? []),
   ];
   return steps.map((step, index) => {
-    const endedAt = index === 0 ? null : steps[index - 1]!.at;
+    const endedAt =
+      index === 0
+        ? null
+        : "endedAt" in step && step.endedAt !== undefined
+          ? step.endedAt
+          : steps[index - 1]!.at;
     const eta = step.eta ?? null;
     if (eta === null) {
       return {
@@ -495,4 +505,42 @@ export function zenEtaHistory(
       lateMinutes: late > 0 ? late : null,
     };
   });
+}
+
+/**
+ * An owed request's eta history: its last word with the wait it holds now, then each wait a later
+ * progress replaced or cleared, met when replaced before its eta.
+ */
+export function zenOwedEtaHistory(item: ZenOpenItem, now: number): Array<ZenEtaHistoryEntry> {
+  return zenEtaHistory(
+    {
+      text: item.lastNote ?? item.text,
+      createdAt: item.lastProgressAt ?? item.createdAt,
+      // A waitUntil is the agent's own guess at when it answers.
+      ...(item.waitUntil === null ? {} : { eta: item.waitUntil, etaKind: "estimate" as const }),
+      earlier: (item.waitHistory ?? []).map((wait) => ({
+        text: wait.note || item.text,
+        at: wait.statedAt,
+        eta: wait.eta,
+        etaKind: "estimate" as const,
+        endedAt: wait.replacedAt,
+      })),
+    },
+    now,
+  );
+}
+
+/** The eta history a row item opens: a status's statuses or an owed request's waits. */
+export function zenRowEtaHistory(item: ZenRowItem, now: number): Array<ZenEtaHistoryEntry> {
+  if (item.infoItem !== undefined) return zenEtaHistory(item.infoItem, now);
+  if (item.openItem !== undefined) return zenOwedEtaHistory(item.openItem, now);
+  return zenEtaHistory(
+    {
+      text: item.progress ?? item.text,
+      createdAt: item.at,
+      ...(item.eta === undefined ? {} : { eta: item.eta }),
+      ...(item.etaKind === undefined ? {} : { etaKind: item.etaKind }),
+    },
+    now,
+  );
 }
