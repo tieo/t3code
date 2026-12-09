@@ -1,20 +1,14 @@
-// Syncs Nix-declared global instruction files into a T3 Code server's
-// userdata/settings.json under `.agentInstructionFiles`, so every provider T3
-// runs (Claude, Codex, Antigravity, and future drivers) reads the same global
-// rules from one provider-neutral place. Unrelated settings stay untouched.
-//
-// Usage:
-//   node t3-instruction-files.cjs <settings.json> <path1> [path2 ...]
-'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
+// Declared instruction files into settings.json's agentInstructionFiles (README.md).
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
 
 function normalizePaths(rawPaths) {
   const seen = new Set();
   const out = [];
   for (const raw of rawPaths) {
-    const trimmed = String(raw || '').trim();
-    if (!trimmed || (!path.isAbsolute(trimmed) && !trimmed.startsWith('~/'))) {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed || (!path.isAbsolute(trimmed) && !trimmed.startsWith("~/"))) {
       throw new Error(`instruction file path must be absolute or start with ~/: ${raw}`);
     }
     if (seen.has(trimmed)) continue;
@@ -27,7 +21,7 @@ function normalizePaths(rawPaths) {
 function parseArgs(argv) {
   const [file, ...rawPaths] = argv;
   if (!file || rawPaths.length === 0) {
-    console.error('usage: t3-instruction-files <settings.json> <path1> [path2 ...]');
+    console.error("usage: t3-instruction-files <settings.json> <path1> [path2 ...]");
     process.exit(2);
   }
   let files;
@@ -47,13 +41,15 @@ function syncFile({ file, files }) {
   let existed = true;
   let existingMode = null;
   try {
-    settings = JSON.parse(fs.readFileSync(file, 'utf8'));
+    settings = JSON.parse(fs.readFileSync(file, "utf8"));
     existingMode = fs.statSync(file).mode & 0o777;
   } catch (error) {
-    if (error.code === 'ENOENT') {
+    if (error.code === "ENOENT") {
       existed = false;
     } else {
-      console.error(`t3-instruction-files: ${file} is not readable JSON (${error.message}); left as it is`);
+      console.error(
+        `t3-instruction-files: ${file} is not readable JSON (${error.message}); left as it is`,
+      );
       process.exit(1);
     }
   }
