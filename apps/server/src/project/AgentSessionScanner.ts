@@ -1979,6 +1979,38 @@ export const make = Effect.gen(function* () {
     return { transcripts, truncated, operationsUsed: operationBudget - operationsRemaining };
   });
 
+  // A transcript's cwd changes only with its content, so each collection reuses what an earlier
+  // one read and spends no read budget on it. Imports collect again for every project, and
+  // reading every transcript each time made a bulk import cost minutes per project.
+  const knownCwds = new Map<
+    string,
+    {
+      readonly identity: TranscriptIdentity;
+      readonly cwd: string | false | null;
+      collection: number;
+    }
+  >();
+  let collection = 0;
+  // Untraced: it runs once per transcript, thousands of times a collection.
+  const readCwdOnce = Effect.fnUntraced(function* (
+    source: AgentSessionSource,
+    transcript: TranscriptCandidate,
+    budget: MetadataReadBudget,
+  ) {
+    const key = `${source}\0${transcript.filePath}`;
+    const known = knownCwds.get(key);
+    if (known !== undefined && sameTranscriptIdentity(known.identity, transcript.identity)) {
+      known.collection = collection;
+      return known.cwd;
+    }
+    const cwd = yield* readCwd(source, transcript, budget);
+    // A null once the budget ran out says nothing about the transcript.
+    if (cwd !== null || !budget.truncated) {
+      knownCwds.set(key, { identity: transcript.identity, cwd, collection });
+    }
+    return cwd;
+  });
+
   const groupTranscriptsByCwd = Effect.fn("AgentSessionScanner.groupTranscriptsByCwd")(function* (
     source: AgentSessionSource,
     transcripts: ReadonlyArray<TranscriptCandidate>,
@@ -2011,7 +2043,7 @@ export const make = Effect.gen(function* () {
           (imported) =>
             imported.source.provider === source &&
             sameTranscriptIdentity(imported.source, transcript.identity),
-        )?.cwd ?? (yield* readCwd(source, transcript, budget));
+        )?.cwd ?? (yield* readCwdOnce(source, transcript, budget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
       const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
       const key = `${transcript.providerInstanceId}\0${cwd}`;
@@ -2042,6 +2074,7 @@ export const make = Effect.gen(function* () {
   });
 
   const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
+    collection += 1;
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
     );
@@ -2224,6 +2257,9 @@ export const make = Effect.gen(function* () {
       metadataTruncated ||= metadataBudget.truncated;
     }
 
+    for (const [key, known] of knownCwds) {
+      if (known.collection !== collection) knownCwds.delete(key);
+    }
     return { candidates: raw, truncated: truncated || metadataTruncated, metadataTruncated };
   });
 
