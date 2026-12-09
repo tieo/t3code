@@ -68,6 +68,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
    * diagnostic read from its cause. Same safety rule as `authenticate`.
    */
   readonly describeFailure?: (error: ProviderSetupError) => string;
+  readonly accountEmail?: Effect.Effect<string | undefined>;
   readonly timeoutMs?: number;
 }) {
   const failureMessage = (cause: Cause.Cause<ProviderSetupError>) => {
@@ -145,6 +146,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
 
   const controller: ProviderAuth.ProviderAuthController = {
     credentialBinding: options.credentialBinding,
+    ...(options.accountEmail ? { accountEmail: options.accountEmail } : {}),
     adoptCredentials: Effect.fn("providerAuthFlow.adoptCredentials")(function* (
       update,
       stopSessions,

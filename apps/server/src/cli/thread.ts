@@ -267,7 +267,7 @@ const makeThreadTools = (session: McpToolSession, origin: string) => {
 };
 export type ThreadTools = ReturnType<typeof makeThreadTools>;
 
-/** Sends every thread and project tool call to a linked environment, over the server's peer link. */
+/** Sends every thread, project and provider tool call to a linked environment, over the server's peer link. */
 export const withEnvironment = (tools: ThreadTools, environmentId: string): ThreadTools => ({
   call: <S extends Schema.Decoder<unknown>>(
     tool: string,
@@ -276,14 +276,16 @@ export const withEnvironment = (tools: ThreadTools, environmentId: string): Thre
   ) =>
     tools.call(
       tool,
-      tool.startsWith("t3_thread_") || tool.startsWith("t3_project_")
+      tool.startsWith("t3_thread_") ||
+        tool.startsWith("t3_project_") ||
+        tool.startsWith("t3_provider")
         ? { ...args, environmentId }
         : args,
       schema,
     ),
 });
 
-const environmentFlag = Flag.String("environment").pipe(
+export const environmentFlag = Flag.String("environment").pipe(
   Flag.withDescription(
     "Id of a linked environment to act in, reached over this server's peer link. Omit for this machine.",
   ),
