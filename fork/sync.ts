@@ -73,7 +73,7 @@ export function upstreamState(url: string): string | null {
         NodeChildProcess.execFileSync(
           "gh",
           ["api", `repos/${UPSTREAM_REPO}/discussions/${match[2]}`],
-          { encoding: "utf8" },
+          { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
         ),
       ) as { state: string; state_reason?: string | null };
       return discussion.state_reason
@@ -85,7 +85,7 @@ export function upstreamState(url: string): string | null {
         NodeChildProcess.execFileSync(
           "gh",
           ["pr", "view", match[2], "--repo", UPSTREAM_REPO, "--json", "state,mergeCommit"],
-          { encoding: "utf8" },
+          { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
         ),
       ) as { state: string; mergeCommit: { oid: string } | null };
       return pr.state === "MERGED"
@@ -104,7 +104,7 @@ export function upstreamState(url: string): string | null {
           "--json",
           "state,closedByPullRequestsReferences",
         ],
-        { encoding: "utf8" },
+        { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
       ),
     ) as { state: string; closedByPullRequestsReferences: { url: string }[] };
     const fixes = issue.closedByPullRequestsReferences.map((pr) => pr.url);
@@ -115,6 +115,210 @@ export function upstreamState(url: string): string | null {
     console.error(`fork sync: cannot read ${url}: ${String(error).split("\n")[0]}`);
     return null;
   }
+}
+
+const SELF_LOGIN = process.env.FORK_SELF_LOGIN ?? "tieo";
+const [UPSTREAM_OWNER, UPSTREAM_NAME] = UPSTREAM_REPO.split("/") as [string, string];
+const SEEN_IDS_KEPT = 200;
+
+export interface WatchEntry {
+  readonly id: string;
+  readonly author: string;
+  readonly url: string;
+  readonly text: string;
+}
+export interface WatchSnapshot {
+  readonly labels: ReadonlyArray<string>;
+  readonly entries: ReadonlyArray<WatchEntry>;
+}
+export interface WatchMarker {
+  readonly labels: ReadonlyArray<string>;
+  readonly seen: ReadonlyArray<string>;
+}
+
+const ENTRY_FIELDS = "id url author { login } body";
+const COMMENT_FIELDS = `comments(last: 30) { nodes { ${ENTRY_FIELDS} } }`;
+const WATCH_SELECTION: Record<string, string> = {
+  issues: `... on Issue { labels(first: 30) { nodes { name } } ${COMMENT_FIELDS} }`,
+  pull: `... on PullRequest {
+    labels(first: 30) { nodes { name } } ${COMMENT_FIELDS}
+    reviews(last: 30) { nodes { ${ENTRY_FIELDS} state } }
+    reviewThreads(last: 30) { nodes { comments(last: 10) { nodes { ${ENTRY_FIELDS} } } } }
+  }`,
+  discussions: `... on Discussion {
+    labels(first: 30) { nodes { name } }
+    comments(last: 30) { nodes { ${ENTRY_FIELDS} replies(last: 10) { nodes { ${ENTRY_FIELDS} } } } }
+  }`,
+};
+const WATCH_ROOT: Record<string, string> = {
+  issues: "issue",
+  pull: "pullRequest",
+  discussions: "discussion",
+};
+
+export function parseUpstreamUrl(url: string): { kind: string; number: number } | null {
+  const match = /\/(issues|pull|discussions)\/(\d+)$/.exec(url);
+  return match ? { kind: match[1]!, number: Number(match[2]) } : null;
+}
+
+/** One GraphQL request for the labels and the newest comments, reviews and replies of every URL. */
+export function buildWatchQuery(urls: ReadonlyArray<string>): string {
+  const fields = urls.flatMap((url, index) => {
+    const item = parseUpstreamUrl(url);
+    return item
+      ? [
+          `u${index}: ${WATCH_ROOT[item.kind]}(number: ${item.number}) { ${WATCH_SELECTION[item.kind]} }`,
+        ]
+      : [];
+  });
+  return `query { repository(owner: "${UPSTREAM_OWNER}", name: "${UPSTREAM_NAME}") { ${fields.join(" ")} } }`;
+}
+
+interface RawNode {
+  id?: string;
+  url?: string;
+  author?: { login: string } | null;
+  body?: string;
+  state?: string;
+  comments?: { nodes: RawNode[] };
+  replies?: { nodes: RawNode[] };
+}
+interface RawItem {
+  labels: { nodes: { name: string }[] };
+  comments?: { nodes: RawNode[] };
+  reviews?: { nodes: RawNode[] };
+  reviewThreads?: { nodes: { comments: { nodes: RawNode[] } }[] };
+}
+
+/** The first line that says something: bots open with HTML comment markers and `> [!NOTE]` tags. */
+export function firstLine(body: string): string {
+  const line = body
+    .split("\n")
+    .map((l) =>
+      l
+        .replace(/<[^>]*>/g, "")
+        .replace(/\*\*/g, "")
+        .replace(/^[\s>#]+/, "")
+        .trim(),
+    )
+    .find((l) => l !== "" && !l.startsWith("<!--") && !/^\[![A-Z]+\]$/.test(l));
+  return (line ?? "").slice(0, 160);
+}
+
+/** Flattens an item's comments, discussion replies, reviews and inline review comments. */
+export function toSnapshot(item: RawItem): WatchSnapshot {
+  const nodes: RawNode[] = [
+    ...(item.comments?.nodes ?? []).flatMap((c) => [c, ...(c.replies?.nodes ?? [])]),
+    ...(item.reviews?.nodes ?? []),
+    ...(item.reviewThreads?.nodes ?? []).flatMap((t) => t.comments.nodes),
+  ];
+  return {
+    labels: item.labels.nodes.map((l) => l.name),
+    entries: nodes.map((n) => ({
+      id: n.id ?? "",
+      author: n.author?.login ?? "ghost",
+      url: n.url ?? "",
+      text: firstLine(n.body ?? "") || (n.state ?? "").toLowerCase(),
+    })),
+  };
+}
+
+/**
+ * What changed since the marker: labels added or removed and comments by anyone but us.
+ * A URL with no marker yet is a baseline: everything on it counts as seen, nothing is reported.
+ */
+export function diffWatch(
+  marker: WatchMarker | undefined,
+  snapshot: WatchSnapshot,
+  self: string,
+  itemUrl: string,
+): { lines: string[]; marker: WatchMarker } {
+  const ids = snapshot.entries.map((e) => e.id);
+  const next: WatchMarker = {
+    labels: snapshot.labels,
+    seen: [...new Set([...(marker?.seen ?? []), ...ids])].slice(-SEEN_IDS_KEPT),
+  };
+  if (marker === undefined) return { lines: [], marker: next };
+  const lines: string[] = [];
+  const added = snapshot.labels.filter((l) => !marker.labels.includes(l)).map((l) => `+${l}`);
+  const removed = marker.labels.filter((l) => !snapshot.labels.includes(l)).map((l) => `-${l}`);
+  if (added.length + removed.length > 0)
+    lines.push(`labels ${[...added, ...removed].join(" ")} ${itemUrl}`);
+  const seen = new Set(marker.seen);
+  for (const entry of snapshot.entries) {
+    if (seen.has(entry.id) || entry.author === self) continue;
+    lines.push(`${entry.author}: ${entry.text} ${entry.url}`);
+  }
+  return { lines, marker: next };
+}
+
+/** Runs one GraphQL request; a partly failed answer (an item gone) still carries data. */
+function graphql(query: string, variables: Record<string, string> = {}): { data?: unknown } {
+  const args = ["api", "graphql", "-f", `query=${query}`];
+  for (const [name, value] of Object.entries(variables)) args.push("-f", `${name}=${value}`);
+  try {
+    return JSON.parse(NodeChildProcess.execFileSync("gh", args, { encoding: "utf8" }));
+  } catch (error) {
+    const out = (error as { stdout?: string }).stdout;
+    if (out) return JSON.parse(out);
+    throw error;
+  }
+}
+
+/** Snapshots keyed by URL; an unreadable item is absent from the result. */
+export function fetchWatchSnapshots(urls: ReadonlyArray<string>): Map<string, WatchSnapshot> {
+  const result = new Map<string, WatchSnapshot>();
+  const readable = urls.filter((url) => parseUpstreamUrl(url) !== null);
+  const answer = graphql(buildWatchQuery(readable)) as {
+    data?: { repository?: Record<string, RawItem | null> };
+  };
+  readable.forEach((url, index) => {
+    const item = answer.data?.repository?.[`u${index}`];
+    if (item) result.set(url, toSnapshot(item));
+  });
+  return result;
+}
+
+/**
+ * Pull request, issue and discussion hits for each term, in one GraphQL request per 15 terms:
+ * `gh search` calls per term pass GitHub's search limit of 30 requests a minute.
+ */
+export function searchUpstream(
+  terms: ReadonlyArray<string>,
+): Map<string, { url: string; title: string }[]> {
+  const result = new Map<string, { url: string; title: string }[]>();
+  const unique = [...new Set(terms)];
+  const CHUNK = 15;
+  for (let from = 0; from < unique.length; from += CHUNK) {
+    const chunk = unique.slice(from, from + CHUNK);
+    const declarations = chunk.map((_, i) => `$q${i}: String!`).join(", ");
+    const fields = chunk
+      .flatMap((_, i) =>
+        ["ISSUE", "DISCUSSION"].map(
+          (type) =>
+            `${type[0]!.toLowerCase()}${i}: search(query: $q${i}, type: ${type}, first: 20) { nodes { ... on Issue { url title } ... on PullRequest { url title } ... on Discussion { url title } } }`,
+        ),
+      )
+      .join(" ");
+    const variables = Object.fromEntries(
+      chunk.map((term, i) => [`q${i}`, `repo:${UPSTREAM_REPO} ${term}`]),
+    );
+    const answer = graphql(`query(${declarations}) { ${fields} }`, variables) as {
+      data?: Record<string, { nodes: { url?: string; title?: string }[] }>;
+    };
+    if (answer.data === undefined) throw new Error("upstream search answered without data");
+    chunk.forEach((term, i) => {
+      const nodes = [
+        ...(answer.data?.[`i${i}`]?.nodes ?? []),
+        ...(answer.data?.[`d${i}`]?.nodes ?? []),
+      ];
+      result.set(
+        term,
+        nodes.flatMap((n) => (n.url && n.title ? [{ url: n.url, title: n.title }] : [])),
+      );
+    });
+  }
+  return result;
 }
 
 function readJson<T>(path: string, fallback: T): T {
@@ -236,7 +440,7 @@ function main(): void {
     }
   }
 
-  // Overlap watch: new upstream PRs and issues matching a change's words.
+  // Overlap watch: new upstream PRs, issues and discussions matching a change's words.
   const changes = readJson<{ changes: { id: string; terms: string[]; upstream?: string[] }[] }>(
     NodePath.join(repo, "fork/changes.json"),
     { changes: [] },
@@ -247,24 +451,24 @@ function main(): void {
   }));
   const overlapPath = NodePath.join(stateDir, "overlap-reported.json");
   const reported = readJson<Record<string, string[]>>(overlapPath, {});
+  const hits = searchUpstream(changes.flatMap((change) => change.terms));
   for (const change of changes) {
     const known = new Set(reported[change.id] ?? []);
     const found: string[] = [];
+    // Discussions were not searched before: the first run records what exists without reporting it.
+    const discussionKey = `discussions:${change.id}`;
+    const knownDiscussions = new Set(reported[discussionKey] ?? []);
+    const discussionsSearched = reported[discussionKey] !== undefined;
     for (const term of change.terms) {
-      for (const kind of ["prs", "issues"]) {
-        const out = NodeChildProcess.execFileSync(
-          "gh",
-          ["search", kind, "--repo", UPSTREAM_REPO, term, "--json", "url,title", "--limit", "20"],
-          { encoding: "utf8" },
-        );
-        for (const hit of JSON.parse(out) as { url: string; title: string }[]) {
-          if (!known.has(hit.url)) {
-            known.add(hit.url);
-            found.push(`${hit.title} ${hit.url}`);
-          }
-        }
+      for (const hit of hits.get(term) ?? []) {
+        const isDiscussion = hit.url.includes("/discussions/");
+        const seenBefore = isDiscussion ? knownDiscussions : known;
+        if (seenBefore.has(hit.url)) continue;
+        seenBefore.add(hit.url);
+        if (!isDiscussion || discussionsSearched) found.push(`${hit.title} ${hit.url}`);
       }
     }
+    reported[discussionKey] = [...knownDiscussions];
     reported[change.id] = [...known];
     if (found.length > 0) report.push(`Upstream overlap for ${change.id}: ${found.join(" | ")}`);
   }
@@ -289,6 +493,27 @@ function main(): void {
     }
   }
   if (!dryRun) writeJson(statesPath, states);
+
+  // Replies and labels on every linked item: a maintainer asking for information, declining,
+  // or proposing another fix is reported once, whoever else already saw it.
+  const owners = new Map<string, string[]>();
+  for (const change of linkedChanges) {
+    for (const url of change.upstream) owners.set(url, [...(owners.get(url) ?? []), change.id]);
+  }
+  const watchPath = NodePath.join(stateDir, "upstream-watch.json");
+  const markers = readJson<Record<string, WatchMarker>>(watchPath, {});
+  const snapshots = fetchWatchSnapshots([...owners.keys()]);
+  for (const [url, ids] of owners) {
+    const snapshot = snapshots.get(url);
+    if (snapshot === undefined) {
+      report.push(`Could not read replies on upstream ${url} for ${ids.join(", ")}.`);
+      continue;
+    }
+    const diff = diffWatch(markers[url], snapshot, SELF_LOGIN, url);
+    markers[url] = diff.marker;
+    for (const line of diff.lines) report.push(`Upstream ${ids.join(", ")}: ${line}`);
+  }
+  if (!dryRun) writeJson(watchPath, markers);
 
   if (report.length > 0) {
     const message = `fork sync: ${report.join("\n")}`;
