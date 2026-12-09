@@ -433,9 +433,19 @@ export function ZenEffects() {
     const adopt = () => {
       for (const ops of store.takeHandOffs()) dispatchZen({ type: "adopt", ops });
     };
-    const hide = () => store.handOff(zenHandOff(useZenStore.getState().machine));
+    // A page kept in the back-forward cache may show again: it takes its hand-off back, unless
+    // another page took it meanwhile, which then finishes what it held.
+    let handed: string | null = null;
+    const hide = () => {
+      handed = store.handOff(zenHandOff(useZenStore.getState().machine));
+    };
     const show = (event: PageTransitionEvent) => {
-      if (event.persisted) adopt();
+      if (!event.persisted) return;
+      if (handed !== null && !store.takeBack(handed)) dispatchZen({ type: "handed-off" });
+      handed = null;
+      adopt();
+      // The store may have changed while the page was frozen, unheard.
+      void readStore();
     };
     adopt();
     window.addEventListener("pagehide", hide);
