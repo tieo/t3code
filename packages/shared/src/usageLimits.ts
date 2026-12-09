@@ -18,7 +18,7 @@ import {
   type UsageLimitSourceSnapshot,
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
-import { sameModelChainEntry } from "./modelChain.ts";
+import { chainEntryNamesModel } from "./modelChain.ts";
 
 import * as DateTime from "effect/DateTime";
 
@@ -35,10 +35,7 @@ export function exhaustedUsageWindow(
   const exhausted = windows.filter(
     (window) =>
       (window.usedPercent ?? 0) >= 100 &&
-      (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model === undefined ||
-        window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
+      (model === undefined || usageWindowMeters(window, model)) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
@@ -97,10 +94,83 @@ export function exhaustedUsageWindow(
   }
 }
 
+/** Readings older than this may predate a reset, a cap raise, a redeemed credit or a new sign-in. */
+export const SEAT_READINGS_FRESH_MS = 15 * MINUTE;
+
 /**
- * The model a new thread starts on. An explicit pick stands. Otherwise, when the default's seat is
- * out of usage for its model, the same model on another seat of its driver and group, then each
- * model of the chain after the default's, on its seat of that group with the most room.
+ * Whether `window` may meter `model`. Empty modelIds name no model the provider can tell
+ * apart, such as an aggregate of per-model spend, so they may meter any of them.
+ */
+export function usageWindowMeters(window: ServerProviderUsageWindow, model: string): boolean {
+  return (
+    (window.modelIds === undefined ||
+      window.modelIds.length === 0 ||
+      window.modelIds.includes(model)) &&
+    (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? ""))
+  );
+}
+
+export type SeatModelRoom =
+  | { readonly _tag: "room"; readonly percentLeft: number }
+  | { readonly _tag: "unknown" }
+  | { readonly _tag: "full" };
+
+const UNKNOWN_ROOM: SeatModelRoom = { _tag: "unknown" };
+
+/**
+ * What a seat's readings say about `model`: room, full, or unknown when they are missing, failed,
+ * older than {@link SEAT_READINGS_FRESH_MS}, or taken before a window's reset that has passed.
+ */
+export function seatModelRoom(seat: ServerProvider, model: string, nowMs: number): SeatModelRoom {
+  const limits = seat.usageLimits;
+  if (limits === undefined || limits.unavailable !== undefined || limits.needsUsageAccess === true)
+    return UNKNOWN_ROOM;
+  if (!(nowMs - Date.parse(limits.checkedAt) <= SEAT_READINGS_FRESH_MS)) return UNKNOWN_ROOM;
+  if (limits.zeroSpendCap === true || exhaustedUsageWindow(seat, nowMs, model) !== undefined)
+    return { _tag: "full" };
+  const metering = limits.windows.filter((window) => usageWindowMeters(window, model));
+  if (
+    metering.length === 0 ||
+    metering.some((window) => window.resetsAt !== undefined && !(Date.parse(window.resetsAt) > nowMs))
+  )
+    return UNKNOWN_ROOM;
+  return {
+    _tag: "room",
+    percentLeft: Math.max(0, 100 - Math.max(...metering.map((window) => window.usedPercent))),
+  };
+}
+
+/**
+ * The best candidate by one rule for new threads and limited threads alike: the first entry with a
+ * seat whose readings show room, on its seat with the most room; failing that the first entry with
+ * a seat whose readings cannot tell; never a seat whose readings show it full.
+ */
+export function pickBySeatRoom<Entry, Candidate extends { readonly room: SeatModelRoom; readonly instanceId: string }>(
+  entries: ReadonlyArray<Entry>,
+  candidatesOf: (entry: Entry) => ReadonlyArray<Candidate>,
+): { readonly entry: Entry; readonly candidate: Candidate } | null {
+  const candidates = entries.map((entry) => ({ entry, candidates: candidatesOf(entry) }));
+  for (const tag of ["room", "unknown"] as const) {
+    for (const { entry, candidates: options } of candidates) {
+      const pick = options
+        .filter((candidate) => candidate.room._tag === tag)
+        .toSorted(
+          (a, b) =>
+            (b.room._tag === "room" ? b.room.percentLeft : 0) -
+              (a.room._tag === "room" ? a.room.percentLeft : 0) ||
+            a.instanceId.localeCompare(b.instanceId),
+        )[0];
+      if (pick !== undefined) return { entry, candidate: pick };
+    }
+  }
+  return null;
+}
+
+/**
+ * The model a new thread starts on. An explicit pick stands. Otherwise, when the default's seat
+ * reads full for its model, the same model on another seat of its group, then each model of the
+ * chain after the default's on a seat of that group, by {@link pickBySeatRoom}. Without settings
+ * no seat's group is known, so the thread stays on the default.
  */
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
@@ -115,10 +185,13 @@ export function resolveNewThreadModelSelection(input: {
   const unchanged = { selection, fallback: null };
   if (input.explicitSelection || !selection) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
+  if (!provider || seatModelRoom(provider, selection.model, input.now)._tag !== "full")
+    return unchanged;
   const window = exhaustedUsageWindow(provider, input.now, selection.model);
-  if (!provider || !window) return unchanged;
+  const settings = input.settings;
+  if (settings === undefined) return unchanged;
   const groupOf = (instanceId: ProviderInstanceId) =>
-    input.settings?.providerInstances[instanceId]?.seatGroup;
+    settings.providerInstances[instanceId]?.seatGroup;
   const group = groupOf(provider.instanceId);
   const usable = (seat: ServerProvider) =>
     seat.enabled &&
@@ -126,62 +199,35 @@ export function resolveNewThreadModelSelection(input: {
     seat.auth.status !== "unauthenticated" &&
     isProviderAvailable(seat) &&
     groupOf(seat.instanceId) === group &&
-    (!input.settings ||
-      resolveProjectProviderInstanceEnabled(
-        input.settings,
-        input.projectId ?? null,
-        seat.instanceId,
-      ));
-  const own: ModelChainEntry = {
-    driver: provider.driver,
-    model: selection.model,
-    ...(selection.options === undefined ? {} : { options: selection.options }),
+    resolveProjectProviderInstanceEnabled(settings, input.projectId ?? null, seat.instanceId);
+  const own = { driver: provider.driver, model: selection.model, options: selection.options };
+  const at = input.modelChain.findIndex((entry) =>
+    chainEntryNamesModel(entry, provider.driver, selection.model),
+  );
+  const pick = pickBySeatRoom([own, ...input.modelChain.slice(at + 1)], (entry) =>
+    input.providers.flatMap((seat) => {
+      if (seat.driver !== entry.driver || !usable(seat)) return [];
+      // A seat that has not listed its models yet takes the entry's model as named.
+      const model =
+        seat.models.length === 0
+          ? entry.model
+          : seat.models.find(
+              (candidate) =>
+                candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
+            )?.slug;
+      if (model === undefined) return [];
+      return [{ instanceId: seat.instanceId, model, room: seatModelRoom(seat, model, input.now) }];
+    }),
+  );
+  if (pick === null) return unchanged;
+  return {
+    selection: {
+      instanceId: pick.candidate.instanceId,
+      model: pick.candidate.model,
+      ...(pick.entry.options === undefined ? {} : { options: pick.entry.options }),
+    },
+    fallback: { provider, resetsAt: window?.resetsAt ?? null },
   };
-  const at = input.modelChain.findIndex((entry) => sameModelChainEntry(entry, own));
-  for (const entry of [own, ...input.modelChain.slice(at + 1)]) {
-    const pick = input.providers
-      .flatMap((seat) => {
-        if (seat.driver !== entry.driver || !usable(seat)) return [];
-        // A seat that has not listed its models yet takes the entry's model as named.
-        const model =
-          seat.models.length === 0
-            ? entry.model
-            : seat.models.find(
-                (candidate) =>
-                  candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
-              )?.slug;
-        if (model === undefined || exhaustedUsageWindow(seat, input.now, model)) return [];
-        return [{ seat, model, room: seatRoomFor(seat, model) }];
-      })
-      .sort((a, b) => b.room - a.room || a.seat.instanceId.localeCompare(b.seat.instanceId))[0];
-    if (pick === undefined) continue;
-    return {
-      selection: {
-        instanceId: pick.seat.instanceId,
-        model: pick.model,
-        ...(entry.options === undefined ? {} : { options: entry.options }),
-      },
-      fallback: { provider, resetsAt: window.resetsAt ?? null },
-    };
-  }
-  return unchanged;
-}
-
-/** Percent left in the fullest window metering `model`, or -1 when the seat reports none. */
-function seatRoomFor(seat: ServerProvider, model: string): number {
-  const limits = seat.usageLimits;
-  if (limits === undefined || limits.unavailable !== undefined) return -1;
-  const used = limits.windows
-    .filter(
-      (window) =>
-        (window.modelIds === undefined ||
-          window.modelIds.length === 0 ||
-          window.modelIds.includes(model)) &&
-        (window.providerIds === undefined ||
-          window.providerIds.includes(model.split("/")[0] ?? "")),
-    )
-    .map((window) => window.usedPercent);
-  return used.length === 0 ? -1 : 100 - Math.max(...used);
 }
 
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";

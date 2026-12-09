@@ -83,6 +83,7 @@ const clientLaunchHarness = (input: {
           ? []
           : [
               {
+                instanceId: input.fallbackModel.instanceId,
                 driver: ProviderDriverKind.make(input.fallbackModel.instanceId),
                 model: input.fallbackModel.model,
               },
