@@ -36,6 +36,7 @@ export {
   type ThreadOutboxDeliveryAction,
 } from "@t3tools/client-runtime/state/thread-outbox";
 
+import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 import { DraftComposerAttachmentSchema } from "../lib/composer-image-schema";
 import { withImplicitFastModeSelection } from "../lib/providerOptions";
 import type { ComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -146,18 +147,26 @@ function storedPickBasis(
 }
 
 /**
- * The thread model a new message's pick is made over: the last earlier held message's pick in
- * that thread, which moves the thread before this one is delivered, else the model the composer
- * showed.
+ * The thread model a new message's pick holds over: the model the user saw, moved on by each
+ * earlier held message in that thread whose pick the server will apply when it arrives first.
  */
 export function queuedMessagePickBasis(
-  earlierHeld: ReadonlyArray<Pick<QueuedThreadMessage, "modelSelection">>,
-  shownThreadModel: ModelSelectionType,
+  earlierHeld: ReadonlyArray<QueuedThreadMessage>,
+  seenThreadModel: ModelSelectionType,
+  providers: Parameters<typeof resolveQueuedThreadSettings>[2] = [],
 ): ModelSelectionType {
-  return (
-    earlierHeld.findLast((message) => message.modelSelection !== undefined)?.modelSelection ??
-    shownThreadModel
-  );
+  let thread = seenThreadModel;
+  for (const message of earlierHeld) {
+    const sent = queuedTurnModelPick(message, providers);
+    if (
+      sent &&
+      (draftModelPickMatchesThread(sent.modelPickBasis, thread) ||
+        draftModelPickMatchesThread(sent.modelSelection, thread))
+    ) {
+      thread = sent.modelSelection;
+    }
+  }
+  return thread;
 }
 
 /** The composer settings a queued message brings back when it returns to the draft. */

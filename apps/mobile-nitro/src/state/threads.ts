@@ -261,11 +261,7 @@ export function sendMessage(
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection)
       ? {
           modelSelection: pick,
-          modelPickBasis: sentModelPickBasis(
-            pick,
-            settings.modelPickBasis,
-            thread.projection.thread,
-          ),
+          modelPickBasis: sentModelPickBasis(pick, settings.modelPickBasis),
         }
       : undefined;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));

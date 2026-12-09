@@ -51,7 +51,10 @@ import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { trimMessageText } from "@t3tools/shared/model";
-import { sentModelPickBasis } from "@t3tools/client-runtime/state/composer-model-pick";
+import {
+  sentModelPickBasis,
+  threadModelSelection,
+} from "@t3tools/client-runtime/state/composer-model-pick";
 import {
   composerContextSendBlockReason,
   reidentifyComposerContext,
@@ -610,7 +613,10 @@ export function useThreadComposerState(input: {
         runId: edit.runId,
         text: restoreAttachmentOnlyBootstrapPrompt(text, payload.attachments.length > 0),
         ...(!edit.followsThreadSelection || draft.modelSelection
-          ? { modelSelection: draft.modelSelection ?? thread.modelSelection }
+          ? {
+              modelSelection: draft.modelSelection ?? thread.modelSelection,
+              modelPickBasis: threadModelSelection(thread),
+            }
           : {}),
         edit: {
           messageId: edit.messageId,
@@ -936,7 +942,8 @@ export function useThreadComposerState(input: {
             modelSelection: draft.modelSelection,
             modelPickBasis: queuedMessagePickBasis(
               selectedThreadQueuedMessages,
-              sentModelPickBasis(draft.modelSelection, draft.modelPickBasis, thread),
+              sentModelPickBasis(draft.modelSelection, draft.modelPickBasis),
+              serverConfig?.providers,
             ),
           }
         : {}),
@@ -1119,11 +1126,7 @@ export function useThreadComposerState(input: {
     pickedModelSelection: selectedDraft.modelSelection ?? null,
     pickedModelPickBasis:
       selectedDraft.modelSelection && selectedThread
-        ? sentModelPickBasis(
-            selectedDraft.modelSelection,
-            selectedDraft.modelPickBasis,
-            selectedThread,
-          )
+        ? sentModelPickBasis(selectedDraft.modelSelection, selectedDraft.modelPickBasis)
         : null,
     pendingHandoff,
     canSwitchThreadProvider,
