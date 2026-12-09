@@ -1,8 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { MessageId, OpenItemId, ThreadId } from "@t3tools/contracts";
+import {
+  MessageId,
+  OpenItemId,
+  OrchestratorMcpOpenItemProgressInput,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -55,8 +61,6 @@ it.layer(layer)("OpenItems", (it) => {
             createdAt: created.createdAt,
             lastProgressAt: updatedAt,
             lastNote: "found the cause",
-            waitUntil: null,
-            waitingFor: null,
             state: "open",
           },
         ]);
@@ -239,6 +243,19 @@ it.layer(layer)("OpenItems", (it) => {
         }),
       );
       assert.strictEqual(missing._tag, "OpenItemNotFoundError");
+
+      // A closed item takes no progress; reopening it is a separate, explicit step.
+      yield* openItems.close({ itemId: second.itemId, resolution: "done" });
+      const late = yield* Effect.flip(
+        openItems.recordSend({
+          senderThreadId: worker,
+          targetThreadId: asker,
+          messageId: MessageId.make("message-late"),
+          message: "late",
+          openItem: { itemId: second.itemId },
+        }),
+      );
+      assert.strictEqual(late._tag, "OpenItemClosedError");
     }),
   );
 
@@ -263,7 +280,8 @@ it.layer(layer)("OpenItems", (it) => {
         );
         if (note === "built") {
           const [waiting] = yield* openItems.list({ state: "open", threadId: waiter });
-          assert.strictEqual(waiting?.waitUntil, "2026-12-10");
+          // A bare day waits until that day ends in UTC.
+          assert.strictEqual(waiting?.waitUntil, "2026-12-10T23:59:59.999Z");
           assert.strictEqual(waiting?.waitingFor, "CI on build-host");
         }
       }
@@ -285,7 +303,7 @@ it.layer(layer)("OpenItems", (it) => {
       const [item] = yield* openItems.list({ state: "open", threadId: waiter });
       assert.strictEqual(item?.blockedOnThreadId, other);
       // Each progress states the wait anew, so one that names none clears it.
-      assert.strictEqual(item?.waitUntil, null);
+      assert.strictEqual(item?.waitUntil, undefined);
       assert.strictEqual(item?.waitingFor, "the user's answer");
       assert.strictEqual(item?.lastNote, "user tried it");
       assert.deepStrictEqual(
@@ -300,6 +318,50 @@ it.layer(layer)("OpenItems", (it) => {
           [at[1], worker, "built"],
         ],
       );
+    }),
+  );
+  it.effect("takes only real future wait times, stored in UTC, and clears the wait on close", () =>
+    Effect.gen(function* () {
+      const decode = Schema.decodeUnknownExit(OrchestratorMcpOpenItemProgressInput);
+      for (const waitUntil of ["2026-13-45", "2026-02-30", "tomorrow", "2026-12-10T25:00Z"]) {
+        assert.isTrue(
+          decode({ itemId: "open-item:x", note: "n", waitUntil })._tag === "Failure",
+          waitUntil,
+        );
+      }
+
+      const openItems = yield* OpenItems.OpenItems;
+      const owner = ThreadId.make("thread-closer");
+      const { itemId } = yield* openItems.create({
+        text: "wait then close",
+        kind: "request",
+        askerThreadId: owner,
+      });
+      yield* openItems.progress({
+        itemId,
+        note: "waiting on CI",
+        byThreadId: worker,
+        waitUntil: "2026-12-10T12:00:00+02:00",
+        waitingFor: "CI",
+      });
+      const [waiting] = yield* openItems.list({ state: "open", threadId: owner });
+      assert.strictEqual(waiting?.waitUntil, "2026-12-10T10:00:00.000Z");
+
+      const past = yield* Effect.flip(
+        openItems.progress({ itemId, note: "x", byThreadId: worker, waitUntil: "1969-12-31" }),
+      );
+      assert.strictEqual(past._tag, "OpenItemWaitInPastError");
+
+      const closed = yield* openItems.close({ itemId, resolution: "done" });
+      assert.strictEqual(closed.waitUntil, undefined);
+      assert.strictEqual(closed.waitingFor, undefined);
+      const refused = yield* Effect.flip(
+        openItems.progress({ itemId, note: "after close", byThreadId: worker }),
+      );
+      assert.strictEqual(refused._tag, "OpenItemClosedError");
+      const reopened = yield* openItems.reopen({ itemId });
+      assert.strictEqual(reopened.waitingFor, undefined);
+      yield* openItems.progress({ itemId, note: "after reopen", byThreadId: worker });
     }),
   );
 });
