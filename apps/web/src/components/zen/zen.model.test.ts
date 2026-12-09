@@ -2883,9 +2883,11 @@ function endGiven(world: World) {
     }
     // Pinned notes may reach the message box together with others pinned since, or come back to
     // their page, where the pin rules follow them.
+    // A refusal whose end the closing page could neither store nor hand on dies with that page.
     if (
       (given.end === "refused" || given.end === "lost") &&
       given.text !== null &&
+      !world.settleHandOffFailed.has(commandId) &&
       ![...world.composer, ...world.messages.map((message) => message.text)].some((held) =>
         held.includes(given.text!),
       ) &&
