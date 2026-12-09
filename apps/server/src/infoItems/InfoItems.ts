@@ -9,6 +9,7 @@ import {
   InfoItemKind,
   InfoItemSource,
   type InfoItemsListResult,
+  type InfoItemsLiveEvent,
   type InfoItemState,
   type InfoMissRate,
   OpenItemId,
@@ -39,6 +40,10 @@ const EARLIER_LIMIT = 3;
 const ETA_HISTORY_LIMIT = 6;
 /** The quote of a turn's last message a request card shows. */
 const TURN_END_QUOTE_LENGTH = 400;
+/** How long finished rows are kept. */
+const KEEP_DAYS = 30;
+/** Rows each key keeps past that, for its history and how long its runs took. */
+const KEEP_PER_KEY = 10;
 /** Result turns a model's miss rate is read over. */
 const RATE_WINDOW = 100;
 /** Below this many result turns a rate says nothing. */
@@ -178,6 +183,13 @@ function nextShowing(input: {
     : { showing: true, lowSince };
 }
 
+/** An eta and who set it: only an agent's own counts against it when it passes. */
+interface Eta {
+  readonly eta: string;
+  readonly etaKind: InfoItemEtaKind;
+  readonly source: "agent" | "t3";
+}
+
 export interface TellInput {
   readonly threadId: ThreadId | null;
   readonly input: TellUserInput;
@@ -224,7 +236,7 @@ export class InfoItems extends Context.Service<
     /** The user says an inferred item was no result: hidden, and counted against the check. */
     readonly notAResult: (itemId: InfoItemId) => Effect.Effect<void, InfoItemsStorageError>;
     readonly listLive: () => Effect.Effect<InfoItemsListResult, InfoItemsStorageError>;
-    readonly subscribeLive: () => Stream.Stream<InfoItemsListResult, InfoItemsStorageError>;
+    readonly subscribeLive: () => Stream.Stream<InfoItemsLiveEvent, InfoItemsStorageError>;
     /** What became of each item answering these open items, newest first. */
     readonly statesAbout: (
       itemIds: ReadonlyArray<OpenItemId>,
@@ -262,6 +274,16 @@ export class InfoItems extends Context.Service<
     /** Slots past their eta not alerted yet; each is returned once. */
     readonly takeOverdue: () => Effect.Effect<ReadonlyArray<InfoItem>, InfoItemsStorageError>;
     readonly missRates: () => Effect.Effect<ReadonlyArray<InfoMissRate>, InfoItemsStorageError>;
+    /** Whether a slot for this limit should be written: none yet, or its reset moved. */
+    readonly limitSlotNeeded: (
+      key: string,
+      eta: string,
+    ) => Effect.Effect<boolean, InfoItemsStorageError>;
+    /** Drops finished rows older than a month; each key and thread keeps what it still reads. */
+    readonly prune: () => Effect.Effect<
+      { readonly items: number; readonly turns: number },
+      InfoItemsStorageError
+    >;
   }
 >()("t3/infoItems/InfoItems") {}
 
@@ -273,7 +295,11 @@ const make = Effect.gen(function* () {
   const storageError = (operation: string) => (cause: unknown) =>
     new InfoItemsStorageError({ operation, cause });
   const changes = yield* PubSub.sliding<void>(1);
-  const changed = PubSub.publish(changes, undefined);
+  let version = 0;
+  const changed = Effect.suspend(() => {
+    version += 1;
+    return PubSub.publish(changes, undefined);
+  });
 
   // Fork-only tables, kept out of the numbered migrations like open items.
   yield* Effect.all([
@@ -302,6 +328,33 @@ const make = Effect.gen(function* () {
       model TEXT PRIMARY KEY, showing INTEGER NOT NULL, since TEXT, low_since TEXT
     )`,
   ]).pipe(Effect.mapError(storageError("create the tables for")));
+  const itemColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_items)`;
+  const turnColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_turns)`;
+  yield* Effect.all([
+    // Who set an eta: only an agent's own is held against it when it passes.
+    itemColumns.some(({ name }) => name === "eta_source")
+      ? Effect.void
+      : sql`ALTER TABLE info_items ADD COLUMN eta_source TEXT`,
+    turnColumns.some(({ name }) => name === "latest")
+      ? Effect.void
+      : sql`ALTER TABLE info_turns ADD COLUMN latest INTEGER NOT NULL DEFAULT 0`,
+  ]).pipe(Effect.mapError(storageError("upgrade the tables of")));
+  yield* Effect.all(
+    [
+      sql`UPDATE info_turns SET latest = 1
+      WHERE rowid IN (SELECT MAX(rowid) FROM info_turns GROUP BY thread_id)`,
+      sql`CREATE INDEX IF NOT EXISTS info_turns_latest_idx ON info_turns(latest, told)`,
+      sql`CREATE INDEX IF NOT EXISTS info_items_live_idx ON info_items(replaced_by, created_at)`,
+      // One live slot per key: older duplicates end before the index that forbids them.
+      sql`UPDATE info_items SET ended_at = created_at
+      WHERE key IS NOT NULL AND replaced_by IS NULL AND ended_at IS NULL
+        AND rowid NOT IN (SELECT MAX(rowid) FROM info_items
+          WHERE key IS NOT NULL AND replaced_by IS NULL AND ended_at IS NULL GROUP BY key)`,
+      sql`CREATE UNIQUE INDEX IF NOT EXISTS info_items_live_key_idx ON info_items(key)
+      WHERE key IS NOT NULL AND replaced_by IS NULL AND ended_at IS NULL`,
+    ],
+    { concurrency: 1 },
+  ).pipe(Effect.mapError(storageError("index the tables of")));
 
   const columns = sql`
     item_id AS "itemId", kind, text, source, thread_id AS "threadId",
@@ -348,42 +401,47 @@ const make = Effect.gen(function* () {
         }
       }
       const itemId = InfoItemId.make(`info:${yield* random.uuidV4()}`);
-      const previous = input.key === undefined ? undefined : yield* liveKeyRow(input.key);
       const given =
         input.eta === undefined ? undefined : (openItemWaitUntilInstant(input.eta) ?? undefined);
-      // An agent's eta is a guess unless it says a system reported it; T3's own data is known.
-      const eta: { eta: string; etaKind: InfoItemEtaKind } | undefined =
-        given !== undefined
-          ? { eta: given, etaKind: input.etaKind ?? "estimate" }
-          : knownEta !== undefined
-            ? { eta: knownEta, etaKind: "known" }
-            : previous?.eta != null && previous.etaKind !== null
-              ? { eta: previous.eta, etaKind: previous.etaKind }
-              : undefined;
-      const estimated =
-        eta === undefined && input.key !== undefined && previous === undefined && !input.ended
-          ? yield* estimateFromHistory(input.key, at)
-          : undefined;
-      const finalEta =
-        eta ??
-        (estimated === undefined ? undefined : { eta: estimated, etaKind: "estimate" as const });
-      const earlierHistory =
-        previous?.etaHistoryJson == null
-          ? []
-          : Option.getOrElse(decodeEtaHistory(previous.etaHistoryJson), () => []);
-      const slipped =
-        previous?.eta != null &&
-        previous.etaKind !== null &&
-        finalEta !== undefined &&
-        finalEta.eta !== previous.eta;
-      const etaHistory = slipped
-        ? [...earlierHistory, { eta: previous.eta!, etaKind: previous.etaKind!, at }].slice(
-            -ETA_HISTORY_LIMIT,
-          )
-        : earlierHistory;
-
-      yield* sql.withTransaction(
+      // The slot's row is read and replaced in one transaction, so two steps of one key at once
+      // still leave one live slot.
+      const { previous, eta } = yield* sql.withTransaction(
         Effect.gen(function* () {
+          const previous = input.key === undefined ? undefined : yield* liveKeyRow(input.key);
+          // An agent's eta is a guess unless it says a system reported it; T3's own data is
+          // known. A step without one has none: an older eta may not fit the new step.
+          const stated: Eta | undefined =
+            given !== undefined
+              ? { eta: given, etaKind: input.etaKind ?? "estimate", source: "agent" }
+              : knownEta !== undefined
+                ? { eta: knownEta, etaKind: "known", source: "t3" }
+                : undefined;
+          const estimated =
+            stated === undefined &&
+            input.key !== undefined &&
+            previous === undefined &&
+            !input.ended
+              ? yield* estimateFromHistory(input.key, at)
+              : undefined;
+          const eta: Eta | undefined =
+            stated ??
+            (estimated === undefined
+              ? undefined
+              : { eta: estimated, etaKind: "estimate", source: "t3" });
+          const earlierHistory =
+            previous?.etaHistoryJson == null
+              ? []
+              : Option.getOrElse(decodeEtaHistory(previous.etaHistoryJson), () => []);
+          const slipped =
+            previous?.eta != null &&
+            previous.etaKind !== null &&
+            eta !== undefined &&
+            eta.eta !== previous.eta;
+          const etaHistory = slipped
+            ? [...earlierHistory, { eta: previous.eta!, etaKind: previous.etaKind!, at }].slice(
+                -ETA_HISTORY_LIMIT,
+              )
+            : earlierHistory;
           if (previous !== undefined) {
             yield* sql`UPDATE info_items SET replaced_by = ${itemId} WHERE item_id = ${previous.itemId}`;
           }
@@ -397,13 +455,15 @@ const make = Effect.gen(function* () {
             key: input.key ?? null,
             options_json: input.options === undefined ? null : encodeJson(input.options),
             url: input.url ?? null,
-            eta: finalEta?.eta ?? null,
-            eta_kind: finalEta?.etaKind ?? null,
+            eta: eta?.eta ?? null,
+            eta_kind: eta?.etaKind ?? null,
+            eta_source: eta?.source ?? null,
             eta_history_json: etaHistory.length === 0 ? null : encodeJson(etaHistory),
             model: model ?? null,
             created_at: at,
             ended_at: input.ended === true ? at : null,
           })}`;
+          return { previous, eta };
         }),
       );
       yield* changed;
@@ -414,7 +474,7 @@ const make = Effect.gen(function* () {
         ...(previous === undefined
           ? {}
           : { replaced: { itemId: previous.itemId, state: stateOf(previous) } }),
-        ...(finalEta === undefined ? {} : finalEta),
+        ...(eta === undefined ? {} : { eta: eta.eta, etaKind: eta.etaKind }),
       };
     },
     Effect.catchTags({
@@ -422,7 +482,6 @@ const make = Effect.gen(function* () {
       SchemaError: (cause) => Effect.fail(storageError("store")(cause)),
     }),
   );
-
   const endKey = Effect.fn("InfoItems.endKey")(
     function* (key: string) {
       const at = yield* now;
@@ -467,7 +526,7 @@ const make = Effect.gen(function* () {
         return yield* new InfoItemRefusedError({ reason: `${itemId} is no decision.` });
       }
       if (row.doneAt !== null) {
-        return yield* new InfoItemRefusedError({ reason: "This decision was already made." });
+        return yield* new InfoItemRefusedError({ reason: "This decision was already answered." });
       }
       const options = row.optionsJson === null ? undefined : decodeOptions(row.optionsJson);
       if (options?._tag !== "Some" || !options.value.includes(option)) {
@@ -476,11 +535,16 @@ const make = Effect.gen(function* () {
         });
       }
       const at = yield* now;
-      yield* sql`
-      UPDATE info_items SET answer = ${option}, done_at = ${at},
-        delivered_at = COALESCE(delivered_at, ${at}), seen_at = COALESCE(seen_at, ${at})
-      WHERE item_id = ${itemId}
-    `;
+      // Only the first answer wins: two devices answering at once must not send two replies.
+      const won = yield* sql`
+        UPDATE info_items SET answer = ${option}, done_at = ${at},
+          delivered_at = COALESCE(delivered_at, ${at}), seen_at = COALESCE(seen_at, ${at})
+        WHERE item_id = ${itemId} AND done_at IS NULL
+        RETURNING item_id
+      `;
+      if (won.length === 0) {
+        return yield* new InfoItemRefusedError({ reason: "This decision was already answered." });
+      }
       yield* changed;
       return { threadId: row.threadId };
     },
@@ -584,17 +648,29 @@ const make = Effect.gen(function* () {
   const recordTurnEnd = Effect.fn("InfoItems.recordTurnEnd")(
     function* (input: Parameters<InfoItems["Service"]["recordTurnEnd"]>[0]) {
       const at = yield* now;
-      yield* sql`
-        INSERT INTO info_turns ${sql.insert({
-          run_id: input.runId,
-          thread_id: input.threadId,
-          model: input.model,
-          ended_at: at,
-          told: input.told ? 1 : 0,
-          last_message: Array.from(input.lastMessage).slice(0, TURN_END_QUOTE_LENGTH).join(""),
-        })}
-        ON CONFLICT(run_id) DO NOTHING
-      `;
+      // `latest` marks each thread's newest turn, so the live list reads it by index.
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const inserted = yield* sql`
+            INSERT INTO info_turns ${sql.insert({
+              run_id: input.runId,
+              thread_id: input.threadId,
+              model: input.model,
+              ended_at: at,
+              told: input.told ? 1 : 0,
+              last_message: Array.from(input.lastMessage).slice(0, TURN_END_QUOTE_LENGTH).join(""),
+              latest: 1,
+            })}
+            ON CONFLICT(run_id) DO NOTHING
+            RETURNING run_id
+          `;
+          if (inserted.length === 0) return;
+          yield* sql`
+            UPDATE info_turns SET latest = 0
+            WHERE thread_id = ${input.threadId} AND latest = 1 AND run_id != ${input.runId}
+          `;
+        }),
+      );
       if (input.told) yield* reconsider(input.model);
       yield* changed;
     },
@@ -665,7 +741,7 @@ const make = Effect.gen(function* () {
       const rows = yield* sql<{ readonly itemId: InfoItemId; readonly model: string | null }>`
         UPDATE info_items SET overdue_at = ${at}
         WHERE key IS NOT NULL AND replaced_by IS NULL AND ended_at IS NULL AND overdue_at IS NULL
-          AND eta IS NOT NULL AND eta < ${at} AND source != 't3'
+          AND eta IS NOT NULL AND eta < ${at} AND eta_source = 'agent'
         RETURNING item_id AS "itemId", model
       `;
       if (rows.length === 0) return [];
@@ -770,8 +846,7 @@ const make = Effect.gen(function* () {
       }>`
         SELECT t.thread_id AS "threadId", t.ended_at AS "endedAt", t.last_message AS "lastMessage"
         FROM info_turns t
-        WHERE t.rowid IN (SELECT MAX(rowid) FROM info_turns GROUP BY thread_id)
-          AND t.told = 0
+        WHERE t.latest = 1 AND t.told = 0
           AND EXISTS (
             SELECT 1 FROM open_items o WHERE o.closed_at IS NULL
               AND COALESCE(o.blocked_on_thread_id, o.asker_thread_id) = t.thread_id
@@ -785,23 +860,112 @@ const make = Effect.gen(function* () {
 
   // Subscribed before the first list, so a change made while it runs is never missed. Open items
   // closing changes which results are live, so their changes count too.
+  // Every subscriber reads the same list after a change, so it is read once per change.
+  let cached: { readonly key: string; readonly value: InfoItemsListResult } | undefined;
+  const liveFor = Effect.fnUntraced(function* (openKey: string) {
+    const key = `${version}|${openKey}`;
+    if (cached?.key === key) return cached.value;
+    const value = yield* listLive();
+    cached = { key, value };
+    return value;
+  });
+
+  // A subscriber gets the list once, then only the items that changed and the ids that left.
   const subscribeLive = () =>
     Stream.unwrap(
-      Effect.map(PubSub.subscribe(changes), (subscription) =>
-        Stream.merge(
+      Effect.map(PubSub.subscribe(changes), (subscription) => {
+        let openKey = "";
+        let sent: Map<InfoItemId, string> | undefined;
+        let sentTurnEnds = "";
+        return Stream.merge(
           Stream.fromSubscription(subscription),
-          openItems.subscribeOpen().pipe(Stream.map(() => undefined)),
+          openItems.subscribeOpen().pipe(
+            Stream.map((open) => {
+              openKey = `${open.total}:${open.items.map((item) => item.itemId).join(",")}`;
+            }),
+          ),
         ).pipe(
           Stream.prepend([undefined]),
-          Stream.mapEffect(() => listLive()),
-          Stream.changesWith((left, right) => encodeJson(left) === encodeJson(right)),
-        ),
-      ),
+          Stream.mapEffect(() => liveFor(openKey)),
+          Stream.map((live): InfoItemsLiveEvent | null => {
+            const next = new Map(live.items.map((item) => [item.itemId, encodeJson(item)]));
+            const turnEnds = encodeJson(live.turnEnds);
+            if (sent === undefined) {
+              sent = next;
+              sentTurnEnds = turnEnds;
+              return { kind: "snapshot", items: live.items, turnEnds: live.turnEnds };
+            }
+            const previous = sent;
+            const upserted = live.items.filter(
+              (item) => previous.get(item.itemId) !== next.get(item.itemId),
+            );
+            const removed = [...previous.keys()].filter((itemId) => !next.has(itemId));
+            const turnEndsChanged = turnEnds !== sentTurnEnds;
+            sent = next;
+            sentTurnEnds = turnEnds;
+            if (upserted.length === 0 && removed.length === 0 && !turnEndsChanged) return null;
+            return {
+              kind: "delta",
+              upserted,
+              removed,
+              ...(turnEndsChanged ? { turnEnds: live.turnEnds } : {}),
+            };
+          }),
+          Stream.filter((event): event is InfoItemsLiveEvent => event !== null),
+        );
+      }),
     ).pipe(
       Stream.mapError((error) =>
         error._tag === "InfoItemsStorageError" ? error : storageError("follow")(error),
       ),
     );
+
+  const limitSlotNeeded = Effect.fn("InfoItems.limitSlotNeeded")(
+    function* (key: string, eta: string) {
+      // The newest row of the key, live or dismissed: a dismissal holds until the reset moves.
+      const [row] = yield* sql<{ readonly eta: string | null }>`
+        SELECT eta FROM info_items WHERE key = ${key} ORDER BY created_at DESC, rowid DESC LIMIT 1
+      `;
+      return row === undefined || row.eta !== eta;
+    },
+    Effect.mapError(storageError("read a slot in")),
+  );
+
+  const prune = Effect.fn("InfoItems.prune")(
+    function* () {
+      const at = yield* now;
+      const cutoff = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(at), { days: KEEP_DAYS }),
+      );
+      const feltCutoff = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(at), { days: 2 }),
+      );
+      // Finished items go; each key keeps its newest rows for its history and run lengths.
+      const items = yield* sql`
+        DELETE FROM info_items
+        WHERE created_at < ${cutoff}
+          AND (replaced_by IS NOT NULL OR ended_at IS NOT NULL OR done_at IS NOT NULL
+            OR seen_at IS NOT NULL OR key IS NULL)
+          AND (key IS NULL OR rowid NOT IN (
+            SELECT rowid FROM (
+              SELECT rowid, ROW_NUMBER() OVER (PARTITION BY key ORDER BY created_at DESC, rowid DESC) AS n
+              FROM info_items WHERE key IS NOT NULL
+            ) WHERE n <= ${KEEP_PER_KEY}
+          ))
+          AND (about_item_id IS NULL OR about_item_id NOT IN
+            (SELECT item_id FROM open_items WHERE closed_at IS NULL))
+        RETURNING item_id
+      `;
+      // A thread's latest turn stays: it is what a request card reads.
+      const turns = yield* sql`
+        DELETE FROM info_turns WHERE ended_at < ${cutoff} AND latest = 0 RETURNING run_id
+      `;
+      yield* sql`DELETE FROM info_felt_misses WHERE at < ${feltCutoff}`;
+      if (items.length > 0 || turns.length > 0) yield* changed;
+      return { items: items.length, turns: turns.length };
+    },
+    Effect.mapError(storageError("prune")),
+  );
 
   return InfoItems.of({
     tell,
@@ -820,6 +984,8 @@ const make = Effect.gen(function* () {
     previousTurnUntold,
     takeOverdue,
     missRates,
+    limitSlotNeeded,
+    prune,
   });
 });
 
