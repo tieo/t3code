@@ -752,6 +752,44 @@ describe("pools", () => {
     ).toContainEqual(["pro@example.com", 95]);
   });
 
+  it("weights pooled Claude sessions by the plan label the server reports", () => {
+    const [pool] = collectLimitPools(
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [
+                  ["ultra", "Claude Ultra Subscription", 100],
+                  ["pro", "Claude Pro Subscription", 0],
+                ].map(([id, label, usedPercent]) =>
+                  provider({
+                    driver: claude,
+                    instanceId: ProviderInstanceId.make(String(id)),
+                    auth: {
+                      status: "authenticated",
+                      email: `${id}@example.com`,
+                      label: String(label),
+                    },
+                    usageLimits: {
+                      checkedAt,
+                      windows: [{ ...window, usedPercent: Number(usedPercent) }],
+                    },
+                  }),
+                ),
+              },
+            },
+          ],
+        ]),
+      ),
+      now,
+    );
+    // Ultra 20x holds 20 of the pool's 21 capacity parts.
+    expect(pool?.windows[0]?.remainingPercent).toBe(5);
+  });
+
   it("pools windows by id across accounts and orders resets by when they land", () => {
     const input = new Map([
       [
