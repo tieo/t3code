@@ -11,7 +11,10 @@ import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  unsentManualContinuationSource,
+  usageLimitRefusedContinuationSource,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -937,6 +940,8 @@ export interface ProjectionStoreV2Shape {
     > & {
       readonly hasConversation: boolean;
       readonly routableSubagents: ReadonlyArray<ProjectionRoutableSubagent>;
+      /** The run whose message a usage limit refused, which this continuation sends again. */
+      readonly usageLimitRefusedSource?: OrchestrationV2Run;
     },
     ProjectionStoreV2Error
   >;
@@ -6989,7 +6994,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               attempts,
               providerTurns,
             });
-            const messageIds = [run, unsentSource].flatMap((source) =>
+            const continuedRunIds: Array<RunId> = [];
+            for (
+              let id = run?.manualContinuationOfRunId;
+              id !== undefined && !continuedRunIds.includes(id);
+              id = runs.find((source) => source.id === id)?.manualContinuationOfRunId
+            ) {
+              continuedRunIds.push(id);
+            }
+            const continuedErrors =
+              unsentSource !== undefined || continuedRunIds.length === 0
+                ? []
+                : yield* sql<PayloadRow>`
+                    SELECT payload_json FROM orchestration_v2_projection_turn_items
+                    WHERE thread_id = ${threadId} AND run_id IN ${sql.in(continuedRunIds)} AND type = 'error'
+                    ORDER BY ordinal ASC, turn_item_id ASC
+                  `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
+            const usageLimitRefusedSource = usageLimitRefusedContinuationSource(run, {
+              runs,
+              turnItems: continuedErrors,
+            });
+            const messageIds = [run, unsentSource, usageLimitRefusedSource].flatMap((source) =>
               source === undefined ? [] : [source.userMessageId],
             );
             // Earlier slash command turns defer context too; isSlashCommandMessage narrows the match.
@@ -7027,6 +7052,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               contextHandoffs,
               contextTransfers,
               turnItems,
+              ...(usageLimitRefusedSource === undefined ? {} : { usageLimitRefusedSource }),
             };
           }),
         )
