@@ -25,9 +25,11 @@ const asker = ThreadId.make("thread-asker");
 const inMinutes = (minutes: number) =>
   DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
 
-const setup = Effect.fnUntraced(function* (failFirst: boolean) {
+/** `failures` dispatches fail before the next one goes out. */
+const setup = Effect.fnUntraced(function* (failures: number) {
   const sent = yield* Ref.make<ReadonlyArray<{ threadId: ThreadId; text: string }>>([]);
-  const failing = yield* Ref.make(failFirst);
+  const failing = yield* Ref.make(failures);
+  const attempts = yield* Ref.make(0);
   const stores = InfoItems.layer.pipe(
     Layer.provideMerge(OpenItems.layer),
     Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
@@ -39,7 +41,8 @@ const setup = Effect.fnUntraced(function* (failFirst: boolean) {
         Layer.mock(Orchestrator.OrchestratorV2)({
           dispatch: (command) =>
             Effect.gen(function* () {
-              if (yield* Ref.getAndSet(failing, false)) {
+              if (command.type === "message.dispatch") yield* Ref.update(attempts, (n) => n + 1);
+              if ((yield* Ref.getAndUpdate(failing, (n) => Math.max(0, n - 1))) > 0) {
                 return yield* Effect.fail(new Error("dispatch down") as never);
               }
               if (command.type === "message.dispatch") {
@@ -66,12 +69,12 @@ const setup = Effect.fnUntraced(function* (failFirst: boolean) {
       ),
     ),
   );
-  return { sent, reactor };
+  return { sent, attempts, reactor };
 });
 
 it.effect("a sweep sends each session one alert for all its overdue waits, claimed once sent", () =>
   Effect.gen(function* () {
-    const { sent, reactor } = yield* setup(true);
+    const { sent, reactor } = yield* setup(1);
     yield* Effect.gen(function* () {
       const infos = yield* InfoItems.InfoItems;
       const openItems = yield* OpenItems.OpenItems;
@@ -114,7 +117,10 @@ it.effect("a sweep sends each session one alert for all its overdue waits, claim
       );
       assert.strictEqual(left.owed.length, 1);
 
-      // The next sweep sends one message naming all three, then nothing more.
+      // The sweep after the wait sends one message naming all three, then nothing more.
+      yield* reactions.sweep();
+      assert.deepStrictEqual(yield* Ref.get(sent), []);
+      yield* TestClock.adjust("5 minutes");
       yield* reactions.sweep();
       const alerts = yield* Ref.get(sent);
       assert.deepStrictEqual(
@@ -130,10 +136,49 @@ it.effect("a sweep sends each session one alert for all its overdue waits, claim
 );
 
 it.effect(
+  "an alert that cannot be sent waits longer each time, then marks the waits undeliverable on the session",
+  () =>
+    Effect.gen(function* () {
+      const { sent, attempts, reactor } = yield* setup(99);
+      yield* Effect.gen(function* () {
+        const infos = yield* InfoItems.InfoItems;
+        const reactions = yield* InfoReactor.InfoReactor;
+        yield* infos.tell({
+          threadId: live,
+          input: { kind: "status", text: "Deploying", eta: yield* inMinutes(5) },
+          model: "model-live",
+        });
+        yield* TestClock.adjust("6 minutes");
+
+        // Sweeps run every minute; a failing alert is tried again after 5, 10, 20, 40 minutes.
+        const triedAt: Array<number> = [];
+        for (let minute = 0; minute <= 80; minute += 1) {
+          const before = yield* Ref.get(attempts);
+          yield* reactions.sweep();
+          if ((yield* Ref.get(attempts)) > before) triedAt.push(minute);
+          yield* TestClock.adjust("1 minute");
+        }
+        assert.deepStrictEqual(triedAt, [0, 5, 15, 35, 75]);
+        assert.deepStrictEqual(yield* Ref.get(sent), []);
+
+        // After the fifth try the wait is claimed and the session's row says the alert failed.
+        assert.deepStrictEqual(yield* infos.overdue(), { slots: [], owed: [] });
+        const failed = (yield* infos.listLive()).items.filter(
+          (item) => item.source === "t3" && item.threadId === live && item.kind === "failure",
+        );
+        assert.deepStrictEqual(
+          failed.map((item) => item.key),
+          [`alert:${live}`],
+        );
+      }).pipe(Effect.provide(reactor));
+    }),
+);
+
+it.effect(
   "archiving a session ends its lapsed sign-in and phone step, unarchiving brings back what still holds",
   () =>
     Effect.gen(function* () {
-      const { reactor } = yield* setup(false);
+      const { reactor } = yield* setup(0);
       yield* Effect.gen(function* () {
         const infos = yield* InfoItems.InfoItems;
         const reactions = yield* InfoReactor.InfoReactor;
