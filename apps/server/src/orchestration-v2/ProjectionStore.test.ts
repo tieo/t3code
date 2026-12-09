@@ -8280,9 +8280,30 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           updatedAt: now,
           type: "user_input_request",
           requestId,
-          questions: [{ id: "scope", header: "Scope", question: "Which scope?", options: [] }],
+          questions: [
+            {
+              id: "scope",
+              header: "Scope",
+              question: "Which scope?",
+              options: [{ label: "All", description: "Everything" }],
+            },
+          ],
         },
       });
+      // A list answers a one-pick question in place from the shell, with no thread detail.
+      const withCard = yield* projectionStore.getThreadProjection(threadId);
+      for (const questionShell of [
+        (yield* projectionStore.getShellSnapshot()).threads.find((row) => row.id === threadId)!,
+        ProjectionStore.threadShellFromProjection(withCard),
+      ]) {
+        assert.equal(questionShell.pendingRuntimeRequest?.prompt, "Which scope?");
+        assert.deepEqual(questionShell.pendingRuntimeRequest?.inlineAnswer, {
+          kind: "pick",
+          live: true,
+          questionId: "scope",
+          options: [{ label: "All", description: "Everything" }],
+        });
+      }
       const newerRequestId = RuntimeRequestId.make("request:projection-shell-question:newer");
       yield* projectionStore.apply({
         id: EventId.make("event:projection-shell-question:newer"),

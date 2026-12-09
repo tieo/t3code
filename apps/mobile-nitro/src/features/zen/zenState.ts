@@ -6,7 +6,7 @@ import {
   undelivered,
 } from "@t3tools/client-runtime/state/info-items";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { deriveZenOverview } from "@t3tools/client-runtime/state/zen-overview";
+import { createZenOverviewDeriver } from "@t3tools/client-runtime/state/zen-overview";
 import {
   readZenOpenItems,
   type ZenOpenItem,
@@ -134,17 +134,39 @@ const minuteNowAtom = Atom.make((get) => {
   return read();
 });
 
-/** Every session of the filtered hosts in the section its strongest item puts it in. */
+/** One input of the overview narrowed to the shown hosts, kept while neither changes. */
+function shownList<A extends { readonly environmentId: EnvironmentId }>() {
+  let last: {
+    list: ReadonlyArray<A>;
+    hosts: ReadonlySet<EnvironmentId>;
+    shown: ReadonlyArray<A>;
+  } | null = null;
+  return (list: ReadonlyArray<A>, hosts: ReadonlySet<EnvironmentId>) => {
+    if (last?.list !== list || last.hosts !== hosts) {
+      last = { list, hosts, shown: list.filter((entry) => hosts.has(entry.environmentId)) };
+    }
+    return last.shown;
+  };
+}
+
+const deriveOverview = createZenOverviewDeriver();
+const shownThreads = shownList<Parameters<typeof deriveOverview>[0]["threads"][number]>();
+const shownOpen = shownList<Parameters<typeof deriveOverview>[0]["openItems"][number]>();
+const shownInfo = shownList<ClientInfoItem>();
+const shownTurnEnds = shownList<ClientTurnEnd>();
+
+/**
+ * Every session of the filtered hosts in the section its strongest item puts it in, derived once
+ * per change of its data, with rows that did not change kept as the same objects.
+ */
 export const zenOverviewAtom = Atom.make((get) => {
   const hosts = get(shownHostsAtom);
-  const shown = <A extends { readonly environmentId: EnvironmentId }>(list: ReadonlyArray<A>) =>
-    list.filter((entry) => hosts.has(entry.environmentId));
   const info = get(infoItemsAtom);
-  return deriveZenOverview({
-    threads: shown(get(environmentThreadShells.threadShellsAtom)),
-    openItems: shown(get(openItemsAtom).items),
-    infoItems: shown(info.items),
-    turnEnds: shown(info.turnEnds),
+  return deriveOverview({
+    threads: shownThreads(get(environmentThreadShells.threadShellsAtom), hosts),
+    openItems: shownOpen(get(openItemsAtom).items, hosts),
+    infoItems: shownInfo(info.items, hosts),
+    turnEnds: shownTurnEnds(info.turnEnds, hosts),
     now: get(minuteNowAtom),
   });
 });
