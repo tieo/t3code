@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ModelChainEntry,
   type ServerProvider,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
@@ -238,9 +239,9 @@ describe("new thread model chain", () => {
           }),
     });
   const chain = [
-    { instanceId: ProviderInstanceId.make("agy-a"), driver: antigravity, model: "gemini-neon" },
-    { instanceId: ProviderInstanceId.make("agy-a"), driver: antigravity, model: "claude-opus" },
-    { instanceId: ProviderInstanceId.make("claude-a"), driver: claudeAgent, model: "claude-opus" },
+    { driver: antigravity, model: "gemini-neon", seatGroup: "personal" },
+    { driver: antigravity, model: "claude-opus", seatGroup: "personal" },
+    { driver: claudeAgent, model: "claude-opus", seatGroup: "personal" },
   ];
   const settings = (groups: Record<string, string>) => ({
     ...DEFAULT_SERVER_SETTINGS,
@@ -258,10 +259,11 @@ describe("new thread model chain", () => {
   const start = (
     providers: ReadonlyArray<ServerProvider>,
     groups: Record<string, string> | undefined,
+    modelChain: ReadonlyArray<ModelChainEntry> = chain,
   ) =>
     resolveNewThreadModelSelection({
       defaultSelection: { instanceId: ProviderInstanceId.make("agy-a"), model: "gemini-neon" },
-      modelChain: chain,
+      modelChain,
       providers,
       ...(groups === undefined ? {} : { settings: settings(groups) }),
       now,
@@ -340,6 +342,55 @@ describe("new thread model chain", () => {
         personal,
       ),
     ).toEqual({ instanceId: ProviderInstanceId.make("claude-a"), model: "claude-opus" });
+  });
+
+  it("starts the first entry on the seat of its group with the most room", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 60, ["gemini-neon"]),
+          seat("agy-b", antigravity, 10, ["gemini-neon"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("agy-b"), model: "gemini-neon" });
+  });
+
+  it("starts the first entry on a seat added to its group after the list was saved", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 100, ["gemini-neon"]),
+          seat("agy-new", antigravity, 0, ["gemini-neon"]),
+        ],
+        { ...personal, "agy-new": "personal" },
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("agy-new"), model: "gemini-neon" });
+  });
+
+  it("starts the first entry on a seat whose readings show room before one that cannot tell", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, null, ["gemini-neon"]),
+          seat("agy-b", antigravity, 20, ["gemini-neon"]),
+        ],
+        personal,
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("agy-b"), model: "gemini-neon" });
+  });
+
+  it("keeps a first entry pinned to its seat there while that seat has room", () => {
+    expect(
+      start(
+        [
+          seat("agy-a", antigravity, 60, ["gemini-neon"]),
+          seat("agy-b", antigravity, 10, ["gemini-neon"]),
+        ],
+        personal,
+        [{ driver: antigravity, model: "gemini-neon", instanceId: ProviderInstanceId.make("agy-a") }],
+      ),
+    ).toEqual({ instanceId: ProviderInstanceId.make("agy-a"), model: "gemini-neon" });
   });
 
   it("stays on the default without settings, where no seat's group is known", () => {

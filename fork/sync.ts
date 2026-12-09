@@ -483,13 +483,21 @@ function main(): void {
   }
 
   // Overlap watch: new upstream PRs, issues and discussions matching a change's words.
-  const changes = readJson<{ changes: { id: string; terms: string[]; upstream?: string[] }[] }>(
-    NodePath.join(repo, "fork/changes.json"),
-    { changes: [] },
-  ).changes;
+  const changes = readJson<{
+    changes: {
+      id: string;
+      terms: string[];
+      // A change not yet put upstream names its plan and, once filed, the issue to watch.
+      upstream?: string[] | { plan: string; issue: string | null };
+    }[];
+  }>(NodePath.join(repo, "fork/changes.json"), { changes: [] }).changes;
   const linkedChanges = changes.map((change) => ({
     id: change.id,
-    upstream: change.upstream ?? [],
+    upstream: Array.isArray(change.upstream)
+      ? change.upstream
+      : change.upstream?.issue
+        ? [change.upstream.issue]
+        : [],
   }));
   const overlapPath = NodePath.join(stateDir, "overlap-reported.json");
   const reported = readJson<Record<string, string[]>>(overlapPath, {});
