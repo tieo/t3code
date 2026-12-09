@@ -224,6 +224,10 @@
       "types": "./src/serverSettings.ts",
       "import": "./src/serverSettings.ts"
     },
+    "./modelChain": {
+      "types": "./src/modelChain.ts",
+      "import": "./src/modelChain.ts"
+    },
     "./agentTools": {
       "types": "./src/agentTools.ts",
       "import": "./src/agentTools.ts"

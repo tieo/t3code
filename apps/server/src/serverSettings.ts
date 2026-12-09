@@ -59,6 +59,7 @@ import {
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
 } from "@t3tools/shared/serverSettings";
+import { migrateModelChain } from "@t3tools/shared/modelChain";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
@@ -1137,11 +1138,13 @@ const make = Effect.gen(function* () {
             ),
           );
 
-    const loaded = migrateProviderDisplayNames(
-      normalizeProviderInstances(
-        legacyProviders === undefined
-          ? settings
-          : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
+    const loaded = migrateModelChain(
+      migrateProviderDisplayNames(
+        normalizeProviderInstances(
+          legacyProviders === undefined
+            ? settings
+            : migrateLegacyProviderSettings(settings, legacyProviders, yield* readProviderHistory),
+        ),
       ),
     );
     const folded = settingsFileTrusted

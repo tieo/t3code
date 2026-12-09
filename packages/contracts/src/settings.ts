@@ -116,6 +116,17 @@ export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
 const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
 
 export const MAX_LIMIT_WAIT_FOR_RESET_MINUTES = 24 * 60;
+/**
+ * One step of the model chain: a provider driver and a model, never an account. The account is
+ * chosen where the model is used, so adding or removing accounts never breaks the chain.
+ */
+export const ModelChainEntry = Schema.Struct({
+  driver: ProviderDriverKind,
+  model: TrimmedNonEmptyString,
+  options: Schema.optionalKey(ProviderOptionSelections),
+});
+export type ModelChainEntry = typeof ModelChainEntry.Type;
+
 export const LimitWaitForResetMinutes = Schema.Int.check(
   Schema.isBetween({ minimum: 0, maximum: MAX_LIMIT_WAIT_FOR_RESET_MINUTES }),
 );
@@ -1545,6 +1556,13 @@ export const ServerSettings = Schema.Struct({
   fallbackModelSelection: Schema.NullOr(ModelSelection).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /**
+   * Models in order: the first starts new threads, the next take a thread whose model is out of
+   * usage. `defaultModelSelection` and `fallbackModelSelection` mirror its first two entries.
+   */
+  modelChain: Schema.Array(ModelChainEntry).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  /** Built `modelChain` from the default and fallback models once. */
+  modelChainMigrated: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   defaultRuntimeMode: RuntimeMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_RUNTIME_MODE)),
   ),
@@ -1585,8 +1603,6 @@ export const ServerSettings = Schema.Struct({
   limitWaitForResetMinutes: LimitWaitForResetMinutes.pipe(
     Schema.withDecodingDefault(Effect.succeed(60)),
   ),
-  /** A limited thread no seat move can take continues on `fallbackModelSelection` when it has room. */
-  fallbackLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2272,6 +2288,8 @@ export const ServerSettingsPatch = Schema.Struct({
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   fallbackModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  /** Replaces the whole chain. */
+  modelChain: Schema.optionalKey(Schema.Array(ModelChainEntry)),
   /** Replaces each project's override set; null removes it. Omitted providerInstances retains its stored value. */
   projectSettingsOverrides: Schema.optionalKey(
     Schema.Record(
@@ -2302,7 +2320,6 @@ export const ServerSettingsPatch = Schema.Struct({
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   moveLimitedThreads: Schema.optionalKey(Schema.Boolean),
   limitWaitForResetMinutes: Schema.optionalKey(LimitWaitForResetMinutes),
-  fallbackLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   snoozeWakeOnRequest: Schema.optionalKey(Schema.Boolean),
