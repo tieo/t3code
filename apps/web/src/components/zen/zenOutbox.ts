@@ -485,6 +485,8 @@ export function applyZenOutboxOps(
         if (!same && gone[op.commandId] === undefined) {
           gone[op.commandId] = iso(now);
           gone[`refused:${op.commandId}`] = iso(now);
+          // Notes it took back with it, gone too, so a late copy of them is not moved again.
+          for (const held of op.held ?? []) gone[held.commandId] ??= iso(now);
           record(op, { took: true, removed: [] });
           break;
         }
