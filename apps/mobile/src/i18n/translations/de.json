@@ -13982,5 +13982,8 @@
     ["host"],
     " hat die Entscheidung nicht innerhalb von 60 Sekunden bestätigt."
   ],
-  "411b20b3ebef8867": [["host"], " hat die Antwort nicht innerhalb von 60 Sekunden bestätigt."]
+  "411b20b3ebef8867": [["host"], " hat die Antwort nicht innerhalb von 60 Sekunden bestätigt."],
+  "3b79e1d7cbbf94c4": "Could not stop retrying",
+  "44a9964ceb0148c6": "Stop retrying",
+  "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]]
 }

@@ -763,6 +763,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-message.promote-to-steer":
     case "queued-run.start":
     case "queue.resume":
+    case "queue.retry.cancel":
     case "queued-run.reorder":
     case "queued-run.cancel":
     case "queued-run.edit":
@@ -1290,7 +1291,13 @@ function withoutQueueHoldMetadata(
   run: OrchestrationV2Run,
   queueHeld: false | undefined = false,
 ): OrchestrationV2Run {
-  const { queueHoldReason: _reason, queueHeldAt: _heldAt, queueHeld: _held, ...rest } = run;
+  const {
+    queueHoldReason: _reason,
+    queueHeldAt: _heldAt,
+    queueHeld: _held,
+    queueRetryAt: _retryAt,
+    ...rest
+  } = run;
   return queueHeld === false ? { ...rest, queueHeld: false } : rest;
 }
 
@@ -1342,6 +1349,11 @@ export function queuedThreadUpdates(input: {
     updates.push({ type: "thread.metadata-updated", thread });
   }
   return updates;
+}
+
+function withoutQueueRetry(run: OrchestrationV2Run): OrchestrationV2Run {
+  const { queueRetryAt: _retryAt, ...rest } = run;
+  return rest;
 }
 
 function withoutPendingModelSelection(thread: OrchestrationV2AppThread): OrchestrationV2AppThread {
@@ -3162,22 +3174,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : retryDelay === undefined
               ? FAILURE_RETRIES_EXHAUSTED_NOTICE
               : failureRetryNotice(retry);
+        const retryAt =
+          retryDelay === undefined || failedRun === null
+            ? undefined
+            : DateTime.add(now, { minutes: retryDelay });
         yield* writeSystemEvents(
           [
-            ...heldNow.map((run) => ({
-              type: "run.updated" as const,
-              threadId,
-              runId: run.id,
-              providerInstanceId: run.providerInstanceId,
-              occurredAt: now,
-              payload: {
-                ...run,
-                queueHeld: true,
-                ...(run.queueHeld !== true || run.queueHoldReason === "usageLimit"
-                  ? { queueHoldReason: holdReason, queueHeldAt: run.queueHeldAt ?? now }
-                  : {}),
-              },
-            })),
+            ...heldNow.map((run) => {
+              const { queueRetryAt: _previousRetry, ...unscheduled } = run;
+              const reason =
+                run.queueHeld !== true || run.queueHoldReason === "usageLimit"
+                  ? holdReason
+                  : run.queueHoldReason;
+              return {
+                type: "run.updated" as const,
+                threadId,
+                runId: run.id,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  ...unscheduled,
+                  queueHeld: true,
+                  ...(run.queueHeld !== true || run.queueHoldReason === "usageLimit"
+                    ? { queueHoldReason: holdReason, queueHeldAt: run.queueHeldAt ?? now }
+                    : {}),
+                  ...(retryAt !== undefined && reason === "failure"
+                    ? { queueRetryAt: retryAt }
+                    : {}),
+                },
+              };
+            }),
             ...(retryNotice === undefined || failedRun === null
               ? []
               : [
@@ -3213,14 +3239,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   },
                 ]),
           ],
-          retryDelay === undefined || failedRun === null
+          retryAt === undefined || failedRun === null
             ? []
             : [
                 {
                   id: `effect:queue.failure-retry:${failedRun.id}`,
                   commandId: CommandId.make(`command:system:failure-retry:${failedRun.id}`),
                   threadId,
-                  availableAt: DateTime.add(now, { minutes: retryDelay }),
+                  availableAt: retryAt,
                   request: { type: "queue.failure-retry", failedRunId: failedRun.id },
                 },
               ],
@@ -4381,7 +4407,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     failedRunId: RunId,
   ) {
     const held = yield* projectionStore.getHeldQueuedRuns(threadId);
-    if (held.length === 0 || held.some((run) => run.queueHoldReason !== "failure")) return;
+    // Stop or "Stop retrying" took the schedule off the queue; it waits for the user then.
+    if (
+      held.length === 0 ||
+      held.some((run) => run.queueHoldReason !== "failure" || run.queueRetryAt === undefined)
+    )
+      return;
     const { thread, runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
     if (thread.archivedAt !== null || thread.deletedAt !== null) return;
     if (latestExecutedRun(runs)?.id !== failedRunId) return;
@@ -15904,7 +15935,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: run.providerInstanceId,
         occurredAt: input.now,
         payload: {
-          ...run,
+          ...withoutQueueRetry(run),
           queueHeld: true,
           queueHoldReason: "stop",
           queueHeldAt: run.queueHeldAt ?? input.now,
@@ -18853,6 +18884,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId: command.threadId,
             occurredAt: now,
             payload: projection.thread,
+          });
+        }
+        break;
+      }
+      case "queue.retry.cancel": {
+        // The queue stays held for the user; the scheduled retry finds nothing to send.
+        const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
+          runStatuses: ["queued"],
+        });
+        const now = yield* DateTime.now;
+        const scheduled = runs.filter(
+          (run) => run.status === "queued" && run.queueRetryAt !== undefined,
+        );
+        for (const run of scheduled) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: withoutQueueRetry(run),
+          });
+        }
+        if (scheduled.length === 0) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "thread.metadata-updated",
+            threadId: command.threadId,
+            occurredAt: now,
+            payload: thread,
           });
         }
         break;

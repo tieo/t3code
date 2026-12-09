@@ -23366,5 +23366,8 @@
   "dbbe834606bfabba": "Não adiado",
   "ed3e38074ae85052": "Não foi possível desfazer",
   "88df08fb65007acc": "Resposta não considerada",
-  "afeb5b2ccdb36f24": "Decisão não considerada"
+  "afeb5b2ccdb36f24": "Decisão não considerada",
+  "3b79e1d7cbbf94c4": "Could not stop retrying",
+  "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
+  "6805c87ace4898db": "Stop retrying"
 }

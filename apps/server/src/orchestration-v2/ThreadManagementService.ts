@@ -564,6 +564,11 @@ export interface ThreadManagementServiceShape {
   readonly getThreadEventSequence: Orchestrator.OrchestratorV2["Service"]["getThreadEventSequence"];
   readonly recoverDelegatedTask: Orchestrator.OrchestratorV2["Service"]["recoverDelegatedTask"];
   readonly retryFailureHold: Orchestrator.OrchestratorV2["Service"]["retryFailureHold"];
+  /** Turns off the automatic retry of a queue a provider failure held; the queue stays held. */
+  readonly stopQueueRetry: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+  }) => ReturnType<ThreadManagementServiceShape["dispatch"]>;
   readonly cancelDelegatedTask: Orchestrator.OrchestratorV2["Service"]["cancelDelegatedTask"];
   readonly delegatedTaskResultPending: Orchestrator.OrchestratorV2["Service"]["delegatedTaskResultPending"];
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
@@ -2133,6 +2138,12 @@ const make = Effect.gen(function* () {
     getThreadEventSequence: orchestrator.getThreadEventSequence,
     recoverDelegatedTask: orchestrator.recoverDelegatedTask,
     retryFailureHold: orchestrator.retryFailureHold,
+    stopQueueRetry: Effect.fn("ThreadManagementService.stopQueueRetry")(function ({
+      threadId,
+      commandId,
+    }) {
+      return dispatch({ type: "queue.retry.cancel", threadId, commandId });
+    }),
     cancelDelegatedTask: orchestrator.cancelDelegatedTask,
     delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
     streamStoredEvents: orchestrator.streamStoredEvents,

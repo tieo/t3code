@@ -130,6 +130,14 @@ export function resumeQueue(ref: ThreadRef, runId?: RunId) {
   });
 }
 
+/** Turns off the automatic retry of a queue a provider failure held; the queue stays held. */
+export function stopQueueRetry(ref: ThreadRef) {
+  return runAtomCommand(appAtomRegistry, threadEnvironment.stopThreadQueueRetry, {
+    environmentId: ref.environmentId,
+    input: { threadId: ref.threadId },
+  });
+}
+
 /** The queue sheet's Send now: starts the run when the thread is idle, else steers it in. */
 export function sendQueuedRunNow(ref: ThreadRef, runId: RunId) {
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));

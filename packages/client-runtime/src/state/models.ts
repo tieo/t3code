@@ -189,6 +189,8 @@ export interface HeldQueueSummary {
   readonly reason: OrchestrationV2QueueHoldReason | null;
   readonly firstPreview: string | null;
   readonly usageLimitResetAt: string | null;
+  /** When a queue a provider failure held is sent again on its own. */
+  readonly retryAt?: string | null;
 }
 
 export interface EnvironmentThreadShell {
@@ -397,6 +399,7 @@ export function presentThreadShell(
             reason: thread.heldQueue.reason ?? null,
             firstPreview: thread.heldQueue.firstPreview ?? null,
             usageLimitResetAt: thread.heldQueue.usageLimitResetAt ?? null,
+            retryAt: nullableIso(thread.heldQueue.retryAt ?? null),
           },
     blockedOnThreadWait: thread.blockedOnThreadWait ?? false,
     latestUserMessageAt: nullableIso(thread.latestUserMessageAt),
