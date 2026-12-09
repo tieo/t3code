@@ -149,6 +149,8 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
   };
+  /** apps/mobile's status slot sheet: one keyed state of the Requests strip. */
+  InfoChip: { readonly environmentId: EnvironmentId; readonly key: string };
   /** An agent's HTML render full screen. */
   HtmlRender: {
     readonly environmentId: EnvironmentId;
@@ -358,6 +360,7 @@ export type SettingsRoutes = {
   OverflowPullRequests: undefined;
   OverflowIssues: undefined;
   OverflowUsage: undefined;
+  OverflowRequests: undefined;
 };
 
 export type UsageRoutes = {
@@ -375,6 +378,7 @@ export type TabStackRoutes = {
   Chats: undefined;
   PullRequestList: undefined;
   IssueList: undefined;
+  RequestList: undefined;
 } & DetailRoutes;
 
 export type TabRoutes = {
@@ -382,5 +386,6 @@ export type TabRoutes = {
   PullRequests: undefined;
   IssuesTab: undefined;
   UsageTab: undefined;
+  RequestsTab: undefined;
   SettingsTab: undefined;
 };

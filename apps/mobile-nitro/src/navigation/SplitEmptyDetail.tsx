@@ -16,7 +16,7 @@ import { useTheme } from "../ui/theme.ts";
 import { openNewChatWithDraft } from "./rootNavigation.ts";
 import { useOptionalSplitView } from "./splitView.ts";
 
-export type SplitEmptyDetailKind = "chats" | "forge" | "issues" | "settings";
+export type SplitEmptyDetailKind = "chats" | "forge" | "issues" | "settings" | "requests";
 
 /**
  * Empty detail column shown beside a split sidebar when no item is selected, matching
@@ -84,8 +84,18 @@ function ForgeEmptyDetail() {
   );
 }
 
-function SimpleEmptyDetail(props: { readonly kind: "issues" | "settings" }) {
+function SimpleEmptyDetail(props: { readonly kind: "issues" | "settings" | "requests" }) {
   const m = useMessages();
+  if (props.kind === "requests") {
+    return (
+      <EmptyDetailFrame
+        headerTitle={m(msg({ context: "screen title, the user's requests" })`Requests`)}
+        icon="sidebar.left"
+        title={m(msg("Select a request"))}
+        detail={m(msg("Open the thread of a request from the sidebar."))}
+      />
+    );
+  }
   if (props.kind === "settings") {
     return (
       <EmptyDetailFrame
