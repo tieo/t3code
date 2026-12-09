@@ -965,10 +965,12 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
         removedByHandled.has(op.entry.commandId) ||
         takenBackHere.has(op.entry.commandId) ||
         droppedHere.has(op.entry.commandId) ||
-        // Another window's entry a change here replaced still goes, so the store runs that change
-        // and the window that takes it on moves the notes the replacement drops.
+        // Another window's notes a replacement here dropped still go: the store finds their answer
+        // gone, and the window that takes them on moves them to the message box.
         ((replacedHere.has(op.entry.commandId) || endedHere.has(op.entry.commandId)) &&
-          (op.entry.queuedBy === undefined || op.entry.queuedBy === state.windowId))
+          (op.entry.kind !== "message" ||
+            op.entry.queuedBy === undefined ||
+            op.entry.queuedBy === state.windowId))
       )
         return [];
       const seen = entries[op.entry.id];
@@ -1044,8 +1046,8 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
     const entry = sentMessageEntry(state, command);
     return entry === null ? [] : [{ op: "queue", entry: { ...entry, attempts: 1 } }];
   });
-  // An answer of its own this page replaced stays out of the store even where a stale copy of an
-  // earlier hand-off still carries it.
+  // An answer this page replaced stays out of the store even where a stale copy of an earlier
+  // hand-off still carries it, and the window that gave it reads it as not counted.
   const ended = [
     ...new Map(
       state.outbox.writes
@@ -1053,8 +1055,7 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
         .flatMap((op) =>
           op.op === "queue" &&
           op.entry.kind === "answer" &&
-          (replacedHere.has(op.entry.commandId) || endedHere.has(op.entry.commandId)) &&
-          (op.entry.queuedBy === undefined || op.entry.queuedBy === state.windowId)
+          (replacedHere.has(op.entry.commandId) || endedHere.has(op.entry.commandId))
             ? [[op.entry.commandId, op.entry.id] as const]
             : [],
         ),
