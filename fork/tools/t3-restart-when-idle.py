@@ -5,11 +5,11 @@ that interrupts active turns and holds every busy thread's queue for a person
 to release. Each minute this compares the program the running server was
 started from (and the --env values it was given) with what the unit names now,
 and restarts the unit when they differ and no run is queued or under way.
-While runs are active it only keeps the pending mark, whose age
-t3-restart-monitor reports, so whoever owns the server decides whether a
-waiting build is worth interrupting the sessions for.
+While runs are active it keeps the pending mark, whose age
+t3-restart-monitor reports, and restarts anyway only once the build has waited
+--restart-after minutes, an option for servers whose restarts hold no queue.
 
-Usage: t3-restart-when-idle <declared t3 binary> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...]
+Usage: t3-restart-when-idle <declared t3 binary> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...] [--restart-after MINUTES]
 
 Without a unit it watches t3-code-pilot.service of the system manager; with a
 unit, that unit of the system manager, and with --user that unit of the calling
@@ -19,6 +19,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 
 ACTIVE = ("queued", "preparing", "starting", "running", "waiting")
 UNIT = "t3-code-pilot.service"
@@ -72,12 +73,18 @@ def active_runs(db: str) -> int:
 def main() -> int:
     global UNIT, SYSTEMCTL, MARK
     want_env: dict[str, str] = {}
+    restart_after: int | None = None
     pos: list[str] = []
     i = 1
     while i < len(sys.argv):
-        if sys.argv[i] == "--env":
+        if sys.argv[i] == "--restart-after":
+            if i + 1 >= len(sys.argv) or not sys.argv[i + 1].isdigit():
+                sys.exit("usage: t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...] [--restart-after MINUTES]")
+            restart_after = int(sys.argv[i + 1]) * 60
+            i += 2
+        elif sys.argv[i] == "--env":
             if i + 1 >= len(sys.argv) or "=" not in sys.argv[i + 1]:
-                sys.exit("usage: t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...]")
+                sys.exit("usage: t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...] [--restart-after MINUTES]")
             k, v = sys.argv[i + 1].split("=", 1)
             want_env[k] = v
             i += 2
@@ -85,7 +92,7 @@ def main() -> int:
             pos.append(sys.argv[i])
             i += 1
     if len(pos) < 2:
-        sys.exit("usage: t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...]")
+        sys.exit("usage: t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...] [--restart-after MINUTES]")
     declared, db = pos[0:2]
     if len(pos) > 2:
         UNIT = pos[2]
@@ -94,7 +101,7 @@ def main() -> int:
             SYSTEMCTL = ["systemctl", "--user"]
             MARK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"{UNIT}-restart-pending")
         elif pos[3:]:
-            sys.exit("usage: t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...]")
+            sys.exit("usage: t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...] [--restart-after MINUTES]")
     pid = running_pid()
     running = running_program(pid) if pid else None
     if running is None:
@@ -120,8 +127,13 @@ def main() -> int:
         if not os.path.exists(MARK):
             print(f"waiting for idle with {busy} active run(s): {why}", flush=True)
             open(MARK, "w").close()
-        return 0
-    print(f"restarting {UNIT}: {why}", flush=True)
+            return 0
+        waited = time.time() - os.path.getmtime(MARK)
+        if restart_after is None or waited < restart_after:
+            return 0
+        print(f"restarting {UNIT} after waiting {int(waited // 60)} min with {busy} active run(s): {why}", flush=True)
+    else:
+        print(f"restarting {UNIT}: {why}", flush=True)
     subprocess.run([*SYSTEMCTL, "restart", UNIT], check=True)
     if os.path.exists(MARK):
         os.remove(MARK)
