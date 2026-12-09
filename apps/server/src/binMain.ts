@@ -1,5 +1,15 @@
 import { enableCliCompileCache } from "./cliCompileCache.ts";
 
+/**
+ * Monitors run these every few minutes. They only call the running server or read the database,
+ * so they skip the full command tree, whose modules cost most of a command's start.
+ */
+const TOOLS_CLI_COMMANDS: ReadonlySet<string | undefined> = new Set([
+  "thread",
+  "open-items",
+  "export",
+]);
+
 // Packaged builds load this graph with require(esm): top-level await anywhere in it breaks them.
 // ACP agents spawn `acp-mcp-bridge` per session and `acp-mcp-call` per tool call, so those fast
 // paths dispatch before the full CLI module graph (seconds of evaluation) loads.
@@ -55,6 +65,11 @@ export async function runCliCommand() {
     // Windows desktop launches without stdin; attach before reading, except on fast paths using pipes.
     const { attachConsoleStdin } = await import("./cli/consoleStdin.ts");
     attachConsoleStdin();
+    if (TOOLS_CLI_COMMANDS.has(command)) {
+      const { runToolsCli } = await import("./binToolsCli.ts");
+      runToolsCli();
+      return;
+    }
     const importStart = performance.now();
     const { runCli } = await import("./binCli.ts");
     if (process.env.T3CODE_STARTUP_PROFILE_DIR) {

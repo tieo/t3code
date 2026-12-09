@@ -1,5 +1,4 @@
 import {
-  AuthMcpClientSubject,
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
@@ -32,17 +31,21 @@ import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
 import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
-import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import {
+  type AcpMcpBridgeError,
+  mcpToolSession,
+  type McpToolSession,
+} from "../mcp/AcpMcpStdioBridge.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { isNativeMaintenanceCommand } from "../orchestration-v2/CommandPolicy.ts";
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
-import { CLI_SESSION_TTL, reuseCliSession } from "./cliSession.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
+import { readKeptCliToken } from "./keptCliToken.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -300,43 +303,50 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
       return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
     }
     const origin = runtimeState.value.origin;
-    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const label = flags.clientLabel ?? "t3 thread cli";
-    const token = yield* reuseCliSession({
-      key: `mcp:full-access:${label}`,
-      fits: (session) =>
-        session.subject === AuthMcpClientSubject &&
-        session.agentAccess === "full-access" &&
-        session.peerLink !== true &&
-        session.client.label === label,
-      issue: environmentAuth.issueMcpClientSession({
-        label,
-        // The CLI runs as the machine's owner. New threads still start at
-        // the project's default mode, never at this ceiling by default.
-        access: "full-access",
-        peerLink: false,
-        client: { deviceType: "bot" },
-        ttl: CLI_SESSION_TTL,
-      }),
-      revoke: environmentAuth.revokeSession,
+    const key = `mcp:full-access:${label}`;
+    const connect = (token: string) =>
+      mcpToolSession({
+        endpoint: new URL("/mcp", origin).href,
+        authorization: `Bearer ${token}`,
+        clientName: "t3-thread-cli",
+        ...(flags.answerName === undefined || flags.answerName === ""
+          ? {}
+          : {
+              headers: {
+                // The server keeps this many; a longer header can pass a proxy's size limit.
+                [McpInvocationContext.CLIENT_LABEL_HEADER]: encodeURIComponent(
+                  Array.from(flags.answerName)
+                    .slice(0, McpInvocationContext.LABEL_HEADER_MAX_LENGTH)
+                    .join(""),
+                ),
+              },
+            }),
+      });
+    const unreachable = (cause: AcpMcpBridgeError) =>
+      new ThreadServerUnreachableError({ origin, cause });
+    const signIn = Effect.gen(function* () {
+      const { issueThreadCliToken } = yield* Effect.promise(() => import("./threadSession.ts"));
+      const token = yield* issueThreadCliToken({ config, key, label, minimumLogLevel });
+      return yield* connect(token).pipe(Effect.mapError(unreachable));
     });
-    const session = yield* mcpToolSession({
-      endpoint: new URL("/mcp", origin).href,
-      authorization: `Bearer ${token}`,
-      clientName: "t3-thread-cli",
-      ...(flags.answerName === undefined || flags.answerName === ""
-        ? {}
-        : {
-            headers: {
-              // The server keeps this many; a longer header can pass a proxy's size limit.
-              [McpInvocationContext.CLIENT_LABEL_HEADER]: encodeURIComponent(
-                Array.from(flags.answerName)
-                  .slice(0, McpInvocationContext.LABEL_HEADER_MAX_LENGTH)
-                  .join(""),
-              ),
-            },
-          }),
-    }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
+    const kept = yield* readKeptCliToken(key).pipe(
+      Effect.provide(ServerSecretStore.layer.pipe(Layer.provide(ServerConfig.layer(config)))),
+    );
+    const session = yield* Option.match(kept, {
+      onNone: () => signIn,
+      onSome: (token) =>
+        connect(token).pipe(
+          Effect.asSome,
+          // A revoked kept session is answered with 401; signing in again replaces it.
+          Effect.catchIf(
+            (cause) => cause.status === 401,
+            () => Effect.succeed(Option.none<McpToolSession>()),
+          ),
+          Effect.mapError(unreachable),
+          Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => signIn })),
+        ),
+    });
     const tools = makeThreadTools(session, origin);
     return yield* run(
       Option.match(flags.environment ?? Option.none(), {
@@ -344,16 +354,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
         onSome: (environmentId) => withEnvironment(tools, environmentId),
       }),
     );
-  }).pipe(
-    Effect.scoped,
-    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
-    Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
-        Layer.provide(ServerConfig.layer(config)),
-        Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
-      ),
-    ),
-  );
+  }).pipe(Effect.scoped, Effect.provideService(References.MinimumLogLevel, minimumLogLevel));
 });
 
 const readMessageArgument = Effect.fn("cli.thread.readMessage")(function* (argument: string) {
