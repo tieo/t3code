@@ -7243,6 +7243,22 @@ const REGRESSIONS: ReadonlyArray<{
       "w0 hears t1",
     ],
   },
+  {
+    name: "R11: a reply sent online, handed to another page by the back-forward cache, lands from there",
+    rule: "moves",
+    threads: 1,
+    script: [
+      "a reply arrives on t1",
+      "w0 hears t1",
+      "w0 pins",
+      "w1 hears t1",
+      "offline",
+      "online",
+      "w0 sends the dock",
+      "w0 goes back and forward#3997",
+      "time passes",
+    ],
+  },
 ];
 
 describe("Zen model regressions", () => {

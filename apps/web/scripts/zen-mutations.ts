@@ -929,6 +929,17 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [["        for (const ended of op.ends ?? []) endedHere.add(ended);\n", ""]],
   },
+  {
+    name: "R89 a reply handed on from the back-forward cache no longer moves the user on",
+    rule: "Zen moves on",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "    if (command.advance !== null)\n      leaving[commandId] = {",
+        "    if (false)\n      leaving[commandId] = {",
+      ],
+    ],
+  },
 ];
 
 const web = NodePath.join(import.meta.dirname, "..");
