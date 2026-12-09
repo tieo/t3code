@@ -315,6 +315,43 @@ describe("useQueuedRunEdit", () => {
     },
   );
 
+  it("saves a text-only edit without re-sending the run's model", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    await beginChangedEdit(hook);
+    await act(() => requireHook(hook).saveEdit(savedContent("changed"), () => {}));
+    expect(mocks.editQueuedRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        input: expect.not.objectContaining({ modelSelection: expect.anything() }),
+      }),
+    );
+    expect(mocks.editQueuedRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        input: expect.not.objectContaining({ modelPickBasis: expect.anything() }),
+      }),
+    );
+  });
+
+  it("sends a model picked in the edit over the thread model shown when it opened", async () => {
+    const { hook } = setup();
+    mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+    await using _screen = await render(view(THREAD_A, "queued", hook));
+    await beginChangedEdit(hook);
+    const picked = { instanceId: ProviderInstanceId.make("codex"), model: "picked" };
+    await act(() =>
+      requireHook(hook).saveEdit({ ...savedContent("changed"), modelSelection: picked }, () => {}),
+    );
+    expect(mocks.editQueuedRun).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          modelSelection: picked,
+          modelPickBasis: { instanceId: ProviderInstanceId.make("codex"), model: "current-model" },
+        }),
+      }),
+    );
+  });
+
   it("saves an edited code fragment with its first line's indentation", async () => {
     const { hook } = setup();
     mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });

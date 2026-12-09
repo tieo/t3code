@@ -6,7 +6,8 @@ import type { M } from "gt-i18n";
  * once, when the projection reports it, wherever the user is in the app. It also
  * owns the edit's save, because a save outlives the view that started it.
  */
-import type { RunId } from "@t3tools/contracts";
+import type { ModelSelection, RunId } from "@t3tools/contracts";
+import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 
 export interface QueuedRunStatus {
@@ -220,4 +221,21 @@ export function makeQueuedRunEditStore<E extends { readonly runId: RunId }>(opti
       };
     },
   };
+}
+
+/**
+ * The model a queued-message edit sends. A model the edit kept stays off the wire, so a text-only
+ * edit never pins a run back on a model the server moved it off; a changed one goes with the
+ * thread model shown when the edit opened, which the server checks it against.
+ */
+export function queuedRunEditModelPick(input: {
+  readonly edited: ModelSelection | undefined;
+  readonly original: ModelSelection | undefined;
+  readonly basis: ModelSelection | undefined;
+}): { readonly modelSelection?: ModelSelection; readonly modelPickBasis?: ModelSelection } {
+  const { edited, original, basis } = input;
+  if (edited === undefined || (original && draftModelPickMatchesThread(edited, original))) {
+    return {};
+  }
+  return { modelSelection: edited, ...(basis ? { modelPickBasis: basis } : {}) };
 }

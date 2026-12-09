@@ -43,6 +43,8 @@ import {
 
 export interface QueuedRunEdit {
   readonly modelSelection?: ModelSelection;
+  /** The thread model shown when the edit opened, which a model picked in it is checked against. */
+  readonly modelPickBasis?: ModelSelection;
   readonly followsThreadSelection?: boolean;
   readonly runId: RunId;
   readonly messageId: MessageId;
