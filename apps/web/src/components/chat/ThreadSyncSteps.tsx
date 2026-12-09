@@ -37,6 +37,8 @@ const STEP_TONE: Record<ThreadSyncStepState, string> = {
   failed: "bg-destructive",
 };
 
+const STEP_KEYS = ["connect", "host", "messages"] as const;
+
 const STEP_ICON: Record<ThreadSyncTimelineStep, ReactNode> = {
   route: <WifiIcon />,
   socket: <PlugIcon />,
@@ -104,18 +106,22 @@ export function ThreadSyncSteps({
     >
       <Popover>
         <PopoverTrigger
-          className={cn(
-            "-mx-1.5 flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-1.5 py-0.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring",
-            view.kind === "slow" && "text-warning-foreground",
-            failed ? "text-destructive-foreground" : "text-muted-foreground",
-          )}
+          render={
+            <Button
+              size="xs"
+              variant={
+                failed ? "ghost-destructive" : view.kind === "slow" ? "ghost-warning" : "ghost-muted"
+              }
+              className="-mx-2 min-w-0"
+            />
+          }
         >
           {view.kind === "retry" ? (
             <RetryRing fraction={view.retryFraction} />
           ) : (
             <span aria-hidden className="flex gap-0.5">
               {view.steps.map((step, index) => (
-                <span key={index} className={cn("h-1 w-3 rounded-full", STEP_TONE[step])} />
+                <span key={STEP_KEYS[index]} className={cn("h-1 w-3 rounded-full", STEP_TONE[step])} />
               ))}
             </span>
           )}
@@ -136,8 +142,8 @@ export function ThreadSyncSteps({
             </span>
           </div>
           <ol className="flex flex-col gap-1.5">
-            {timeline.rows.map((row, index) => (
-              <li key={index} className="flex items-center gap-2.5 text-sm">
+            {timeline.rows.map((row) => (
+              <li key={row.step} className="flex items-center gap-2.5 text-sm">
                 <span
                   className={cn(
                     "flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground/6 text-muted-foreground [&_svg]:size-3.5",
@@ -162,9 +168,9 @@ export function ThreadSyncSteps({
           </ol>
           {timeline.totalMs > 0 ? (
             <div aria-hidden className="mt-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
-              {timeline.rows.map((row, index) => (
+              {timeline.rows.map((row) => (
                 <span
-                  key={index}
+                  key={row.step}
                   className={cn(
                     "min-w-0.5",
                     row.state === "done" ? "bg-foreground/40" : STEP_TONE[row.state],

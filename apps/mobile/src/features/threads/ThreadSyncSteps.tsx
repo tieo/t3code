@@ -60,6 +60,8 @@ const STEP_TONE: Record<ThreadSyncStepState, string> = {
   failed: "bg-danger",
 };
 
+const STEP_KEYS = ["connect", "host", "messages"] as const;
+
 const STEP_SYMBOL: Record<ThreadSyncTimelineStep, AppSymbolName> = {
   route: "globe",
   socket: "cable.connector",
@@ -149,7 +151,7 @@ export function ThreadSyncTitle(props: {
         ) : (
           <View className="flex-row gap-0.5">
             {view.steps.map((step, index) => (
-              <View key={index} className={cn("h-1 w-3 rounded-full", STEP_TONE[step])} />
+              <View key={STEP_KEYS[index]} className={cn("h-1 w-3 rounded-full", STEP_TONE[step])} />
             ))}
           </View>
         )}
@@ -221,8 +223,8 @@ export function ThreadSyncSheet(props: {
             {labels.seconds(timeline.totalMs)}
           </Text>
         </View>
-        {timeline.rows.map((row, index) => (
-          <View key={index} className="flex-row items-center gap-3">
+        {timeline.rows.map((row) => (
+          <View key={row.step} className="flex-row items-center gap-3">
             <View
               className={cn(
                 "size-7 items-center justify-center rounded-full bg-foreground/10",
@@ -258,9 +260,9 @@ export function ThreadSyncSheet(props: {
         ))}
         {timeline.totalMs > 0 ? (
           <View className="h-2 flex-row gap-0.5 overflow-hidden rounded-full">
-            {timeline.rows.map((row, index) => (
+            {timeline.rows.map((row) => (
               <View
-                key={index}
+                key={row.step}
                 className={row.state === "done" ? "bg-foreground-muted" : STEP_TONE[row.state]}
                 style={{ flexGrow: Math.max(row.durationMs, 1), minWidth: 3 }}
               />

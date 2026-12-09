@@ -35,7 +35,7 @@ export type ThreadSyncView =
   | { readonly kind: "failed"; readonly steps: ThreadSyncSteps };
 
 /** The host has had this long to answer once nothing came back; past it the wait is the host's. */
-export const HOST_SLOW_AFTER_MS = 5_000;
+const HOST_SLOW_AFTER_MS = 5_000;
 
 // Which earlier step each step continues; anything else begins a new attempt.
 const CONTINUES: Record<ThreadSyncStep, ReadonlySet<ThreadSyncStep>> = {
