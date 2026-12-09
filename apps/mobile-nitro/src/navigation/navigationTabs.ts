@@ -1,13 +1,7 @@
 import { msg, type Msg } from "gt-i18n";
 
 // New tabs go last, so a bar nobody customised keeps the tabs it had.
-export const NAVIGATION_TAB_ORDER = [
-  "threads",
-  "pullRequests",
-  "usage",
-  "issues",
-  "requests",
-] as const;
+export const NAVIGATION_TAB_ORDER = ["threads", "pullRequests", "usage", "issues"] as const;
 export type NavigationTab = (typeof NAVIGATION_TAB_ORDER)[number];
 
 /** Maximum customizable tabs shown in the bottom bar beside Settings (total 4 tabs + compose). */
@@ -18,9 +12,6 @@ export const NAVIGATION_TAB_LABELS: Readonly<Record<NavigationTab, string | Msg>
   pullRequests: msg({ context: "navigation tab, pull requests" })`PRs`,
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
-  requests: msg({
-    context: "navigation tab, the user's requests and what agents told them",
-  })`Requests`,
 };
 
 export const NAVIGATION_TAB_SETTINGS_LABELS: Readonly<Record<NavigationTab, string | Msg>> = {
@@ -28,9 +19,6 @@ export const NAVIGATION_TAB_SETTINGS_LABELS: Readonly<Record<NavigationTab, stri
   pullRequests: msg("Pull requests"),
   issues: msg({ context: "navigation tab, issues from an issue tracker" })`Issues`,
   usage: msg({ context: "navigation tab, provider usage limits" })`Usage`,
-  requests: msg({
-    context: "navigation tab, the user's requests and what agents told them",
-  })`Requests`,
 };
 
 export function isNavigationTab(value: unknown): value is NavigationTab {
