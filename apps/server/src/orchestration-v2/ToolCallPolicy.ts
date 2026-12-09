@@ -105,12 +105,14 @@ const makeGuard = Effect.fn("ToolCallPolicy.makeGuard")(function* (
     readonly scope: Scope.Closeable;
     readonly requests: Queue.Queue<string>;
     readonly alive: Ref.Ref<boolean>;
+    readonly retired: Ref.Ref<boolean>;
     readonly waiting: Map<number, Deferred.Deferred<unknown>>;
   };
 
   const start = Effect.fn("ToolCallPolicy.startGuard")(function* (target: string) {
     const scope = yield* Scope.fork(serverScope, "sequential");
     const alive = yield* Ref.make(true);
+    const retired = yield* Ref.make(false);
     const requests = yield* Queue.unbounded<string>();
     const waiting = new Map<number, Deferred.Deferred<unknown>>();
     const settleAll = Effect.suspend(() => {
@@ -149,7 +151,12 @@ const makeGuard = Effect.fn("ToolCallPolicy.makeGuard")(function* (
             onFailure: () => `${command} ended`,
             onSuccess: (code) => `${command} exited (${code})`,
           }),
-          Effect.flatMap(report),
+          // A retired build is stopped on purpose; its exit is no problem.
+          Effect.flatMap((message) =>
+            Ref.get(retired).pipe(
+              Effect.flatMap((planned) => (planned ? Effect.void : report(message))),
+            ),
+          ),
         ),
       ),
       // Watched from the server's scope, so closing this run's scope does not stop the watcher itself.
@@ -162,7 +169,7 @@ const makeGuard = Effect.fn("ToolCallPolicy.makeGuard")(function* (
       Effect.ignore,
       Effect.forkIn(scope),
     );
-    return { target, scope, requests, alive, waiting } satisfies Running;
+    return { target, scope, requests, alive, retired, waiting } satisfies Running;
   });
 
   // The old build answers what it was asked, then stops; a check it never answers times out anyway.
@@ -171,27 +178,40 @@ const makeGuard = Effect.fn("ToolCallPolicy.makeGuard")(function* (
       discard: true,
     }).pipe(
       Effect.timeoutOption(CHECK_TIMEOUT),
+      Effect.andThen(Ref.set(old.retired, true)),
       Effect.andThen(Ref.set(old.alive, false)),
       Effect.andThen(Scope.close(old.scope, Exit.void)),
       Effect.forkIn(serverScope),
     );
 
   const current = yield* SynchronizedRef.make<Running | null>(null);
-  const running = SynchronizedRef.modifyEffect(current, (existing) =>
-    Effect.gen(function* () {
-      // A guard that cannot be resolved is spawned by its own path, so the failure is the spawn's.
-      const target = yield* fileSystem.realPath(command).pipe(Effect.orElseSucceed(() => command));
-      const ok = existing === null ? false : yield* Ref.get(existing.alive);
-      if (ok && existing !== null && existing.target === target)
-        return [existing, existing] as const;
-      if (ok && existing !== null) {
-        yield* report(`${command} now resolves to ${target}, restarting it`);
-        yield* retire(existing);
-      }
-      const next = yield* start(target);
-      return [next, next] as const;
-    }),
-  );
+  const guardFor = Effect.fn("ToolCallPolicy.guardFor")(function* (existing: Running | null) {
+    const ok = existing === null ? false : yield* Ref.get(existing.alive);
+    const resolved = yield* fileSystem.realPath(command).pipe(Effect.option);
+    // A link caught mid-switch resolves nowhere for a moment; a guard that runs stays.
+    if (ok && existing !== null && (Option.isNone(resolved) || resolved.value === existing.target))
+      return existing;
+    // Unresolved with nothing running: spawning the path itself makes the failure the spawn's.
+    const target = Option.getOrElse(resolved, () => command);
+    if (ok && existing !== null) {
+      yield* report(`${command} now resolves to ${target}, restarting it`);
+      yield* retire(existing);
+    }
+    return yield* start(target);
+  });
+  // The request is registered and sent while the guard is chosen, so a swap's retirement waits
+  // for every check already given the old guard.
+  const send = (id: number, answer: Deferred.Deferred<unknown>, line: string) =>
+    SynchronizedRef.modifyEffect(current, (existing) =>
+      guardFor(existing).pipe(
+        Effect.tap((guard) =>
+          Effect.sync(() => guard.waiting.set(id, answer)).pipe(
+            Effect.andThen(Queue.offer(guard.requests, line)),
+          ),
+        ),
+        Effect.map((guard) => [guard, guard] as const),
+      ),
+    );
 
   // Reported once per change of state, not on every call while a guard stays broken.
   let failing = false;
@@ -208,11 +228,9 @@ const makeGuard = Effect.fn("ToolCallPolicy.makeGuard")(function* (
 
   const check: GuardCheck = Effect.fn("ToolCallPolicy.guardCheck")(
     function* (input) {
-      const guard = yield* running;
       const id = nextId++;
       const answer = yield* Deferred.make<unknown>();
-      guard.waiting.set(id, answer);
-      yield* Queue.offer(guard.requests, requestLine(id, input));
+      const guard = yield* send(id, answer, requestLine(id, input));
       const output = yield* Deferred.await(answer).pipe(Effect.timeoutOption(CHECK_TIMEOUT));
       if (Option.isNone(output)) {
         guard.waiting.delete(id);

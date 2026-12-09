@@ -50,6 +50,10 @@ it("names each hook with its build and reads the checks back from a push id", ()
     hookLabel("/nix/store/0123456789abcdefghijklmnopqrstuv-t3-turn-end-calques"),
     "calques@01234567",
   );
+  assert.strictEqual(
+    hookLabel("/nix/store/0123456789abcdefghijklmnopqrstuv-t3-turn-end-calques/bin/run"),
+    "calques@01234567",
+  );
   assert.strictEqual(hookLabel("/usr/local/bin/my-check"), "my-check");
   assert.deepStrictEqual(
     turnCheckOf("message:turn-end-check:1:c=announced-work+calques@01234567:mcp:t:run:r"),
