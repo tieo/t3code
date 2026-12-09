@@ -251,8 +251,6 @@ export function sendMessage(
   const pick = settings.modelSelection;
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
-  // The thread reaching this model later, even from a queued turn, is this composer's doing.
-  if (modelSelection) rememberOwnThreadModelSelection(appAtomRegistry, input, modelSelection);
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
@@ -314,6 +312,8 @@ export function sendMessage(
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   ).then((result) => {
     if (result._tag === "Success" && pick !== undefined) {
+      // The thread reaching this model later, even from a queued turn, is this composer's doing.
+      if (modelSelection) rememberOwnThreadModelSelection(appAtomRegistry, input, modelSelection);
       releaseComposerModelPick(input, pick);
     }
     return result;

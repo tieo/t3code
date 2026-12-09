@@ -926,8 +926,14 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      modelSelection,
-      modelPickBasis: draft.modelPickBasis?.thread ?? thread.modelSelection,
+      // Without a composer pick the message carries no model, so it runs on whatever the thread
+      // is on when it is delivered and started, also after a seat move.
+      ...(draft.modelSelection
+        ? {
+            modelSelection: draft.modelSelection,
+            modelPickBasis: draft.modelPickBasis?.thread ?? thread.modelSelection,
+          }
+        : {}),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
@@ -1030,7 +1036,7 @@ export function useThreadComposerState(input: {
       text,
       restoreToDraft: false,
       attachments: [],
-      modelSelection,
+      // Without a model the command runs on whatever the thread is on when it is delivered.
       runtimeMode: thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       createdAt: metadata.createdAt,

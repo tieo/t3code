@@ -75,6 +75,8 @@ import {
 import { removeThreadOutboxMessage } from "./thread-outbox-removal";
 import {
   isQueuedThreadCreationSendable,
+  queuedMessageDraftPick,
+  queuedTurnModelSelection,
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
   resolveThreadOutboxFailureAction,
@@ -444,14 +446,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
         { restore: true },
       );
       updateComposerDraftSettings(draftKey, {
-        ...(kept.modelSelection !== undefined
-          ? {
-              modelSelection: kept.modelSelection,
-              ...(kept.modelPickBasis
-                ? { modelPickBasis: { pick: kept.modelSelection, thread: kept.modelPickBasis } }
-                : {}),
-            }
-          : {}),
+        ...queuedMessageDraftPick(kept),
         ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
         ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
       });
@@ -557,19 +552,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       );
       if (editing()) return yield* withdraw(getComposerDraftSnapshot(draftKey));
       updateComposerDraftSettings(draftKey, {
-        ...(queuedMessage.modelSelection
-          ? {
-              modelSelection: queuedMessage.modelSelection,
-              ...(queuedMessage.modelPickBasis
-                ? {
-                    modelPickBasis: {
-                      pick: queuedMessage.modelSelection,
-                      thread: queuedMessage.modelPickBasis,
-                    },
-                  }
-                : {}),
-            }
-          : {}),
+        ...queuedMessageDraftPick(queuedMessage),
         ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
         ...(queuedMessage.interactionMode
           ? { interactionMode: queuedMessage.interactionMode }
@@ -1006,11 +989,12 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
-    // The thread reaching this model later, even from a queued turn, is this client's doing.
-    rememberOwnThreadModelSelection(
-      appAtomRegistry,
-      { environmentId: queuedMessage.environmentId, threadId: queuedMessage.threadId },
-      sendSettings.modelSelection,
+    // Without a pick that still applies the turn carries no model, so it runs on whatever the
+    // thread is on when it starts, also after a seat move.
+    const turnModelSelection = queuedTurnModelSelection(
+      queuedMessage,
+      thread,
+      currentConfig.providers,
     );
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
@@ -1028,7 +1012,7 @@ export function createThreadOutboxDelivery(): {
             attachments: [],
             idleCompaction: "onReturn",
           },
-          modelSelection: sendSettings.modelSelection,
+          ...(turnModelSelection ? { modelSelection: turnModelSelection } : {}),
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
           createdAt: queuedMessage.createdAt,
@@ -1064,7 +1048,7 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        modelSelection: sendSettings.modelSelection,
+        ...(turnModelSelection ? { modelSelection: turnModelSelection } : {}),
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,
@@ -1084,6 +1068,14 @@ export function createThreadOutboxDelivery(): {
     }
     if (failure?.action === "restore") {
       return yield* restoreQueuedMessage(persistedMessage, failure.message);
+    }
+    // The thread reaching this model later, even from a queued turn, is this client's doing.
+    if (turnModelSelection) {
+      rememberOwnThreadModelSelection(
+        appAtomRegistry,
+        { environmentId: queuedMessage.environmentId, threadId: queuedMessage.threadId },
+        turnModelSelection,
+      );
     }
     acknowledgedExistingThreadMessageIds.add(persistedMessage.messageId);
     const outcome = yield* completeQueuedMessageDelivery(
