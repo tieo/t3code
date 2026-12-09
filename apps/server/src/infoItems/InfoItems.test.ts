@@ -451,4 +451,160 @@ it.layer(layer)("InfoItems", (it) => {
       }
     }),
   );
+  it.effect("a status belongs to its session: the newer replaces the older, ended clears it", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const session = ThreadId.make("thread-status");
+      const other = ThreadId.make("thread-status-other");
+      const refused = yield* infos
+        .tell({ threadId: null, input: { kind: "status", text: "Deploying" } })
+        .pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "InfoItemRefusedError");
+
+      const firstEta = yield* inMinutes(30);
+      const first = yield* infos.tell({
+        threadId: session,
+        input: { kind: "status", text: "Release build running", eta: firstEta },
+      });
+      yield* infos.tell({ threadId: other, input: { kind: "status", text: "Crawling" } });
+      yield* TestClock.adjust("10 minutes");
+      const second = yield* infos.tell({
+        threadId: session,
+        input: { kind: "status", text: "Tests running", eta: yield* inMinutes(20) },
+      });
+      assert.deepStrictEqual(second.replaced, { itemId: first.itemId, state: "stored" });
+      const statusOf = (threadId: ThreadId) =>
+        infos
+          .listLive()
+          .pipe(
+            Effect.map((live) =>
+              live.items.filter((item) => item.kind === "status" && item.threadId === threadId),
+            ),
+          );
+      const live = yield* statusOf(session);
+      assert.deepStrictEqual(
+        live.map((item) => item.text),
+        ["Tests running"],
+      );
+      // The eta history reads each earlier status with the eta it had.
+      assert.deepStrictEqual(
+        live[0]?.earlier?.map((earlier) => [earlier.text, earlier.eta]),
+        [["Release build running", firstEta]],
+      );
+      assert.strictEqual((yield* statusOf(other)).length, 1);
+
+      yield* infos.tell({
+        threadId: session,
+        input: { kind: "status", text: "Done", ended: true },
+      });
+      assert.deepStrictEqual(yield* statusOf(session), []);
+      assert.strictEqual((yield* statusOf(other)).length, 1);
+    }),
+  );
+
+  it.effect("a status past its own eta alerts its session once", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const session = ThreadId.make("thread-status-overdue");
+      yield* infos.tell({
+        threadId: session,
+        input: { kind: "status", text: "Deploying", eta: yield* inMinutes(5) },
+        model: "model-status",
+      });
+      yield* TestClock.adjust("6 minutes");
+      const overdue = (yield* infos.takeOverdue()).filter((item) => item.threadId === session);
+      assert.deepStrictEqual(
+        overdue.map((item) => item.kind),
+        ["status"],
+      );
+      assert.deepStrictEqual(
+        (yield* infos.takeOverdue()).filter((item) => item.threadId === session),
+        [],
+      );
+    }),
+  );
+
+  it.effect(
+    "a sign-in card that lapsed stays as a secret item until the next one is answered",
+    () =>
+      Effect.gen(function* () {
+        const infos = yield* InfoItems.InfoItems;
+        const session = ThreadId.make("thread-secret");
+        const secretsOf = (threadId: ThreadId) =>
+          infos
+            .listLive()
+            .pipe(
+              Effect.map((live) =>
+                live.items.filter((item) => item.kind === "secret" && item.threadId === threadId),
+              ),
+            );
+        yield* infos.recordLapsedSecret({
+          threadId: session,
+          label: "Google password",
+          url: "https://accounts.example.com/",
+        });
+        yield* infos.recordLapsedSecret({ threadId: session, label: "Google password" });
+        const lapsed = yield* secretsOf(session);
+        // Asking again lapses into the same card, not a second one.
+        assert.deepStrictEqual(
+          lapsed.map((item) => [item.text, item.source, item.url]),
+          [["Google password", "t3", undefined]],
+        );
+
+        yield* infos.endLapsedSecrets(session);
+        assert.deepStrictEqual(yield* secretsOf(session), []);
+
+        // Dismissed by the user: done, and gone.
+        yield* infos.recordLapsedSecret({ threadId: session, label: "Router key" });
+        const [again] = yield* secretsOf(session);
+        yield* infos.markDone([again!.itemId]);
+        assert.deepStrictEqual(yield* secretsOf(session), []);
+      }),
+  );
+
+  it.effect("an open item past its waitUntil alerts its owner once per waitUntil", () =>
+    Effect.gen(function* () {
+      const openItems = yield* OpenItems.OpenItems;
+      const infos = yield* InfoItems.InfoItems;
+      const owner = ThreadId.make("thread-owed");
+      const request = yield* openItems.create({
+        text: "display how long it will take",
+        kind: "request",
+        askerThreadId: asker,
+        blockedOnThreadId: owner,
+      });
+      const mine = Effect.map(infos.takeOwedOverdue(), (items) =>
+        items.filter((item) => item.itemId === request.itemId),
+      );
+      const waitUntil = yield* inMinutes(10);
+      yield* openItems.progress({
+        itemId: request.itemId,
+        note: "Mock ready",
+        byThreadId: owner,
+        waitUntil,
+      });
+      assert.deepStrictEqual(yield* mine, []);
+      yield* TestClock.adjust("11 minutes");
+      const overdue = yield* mine;
+      assert.deepStrictEqual(
+        overdue.map((item) => [item.ownerThreadId, item.waitUntil]),
+        [[owner, waitUntil]],
+      );
+      assert.deepStrictEqual(yield* mine, []);
+
+      const later = yield* inMinutes(10);
+      yield* openItems.progress({
+        itemId: request.itemId,
+        note: "Bar waits on catch-up",
+        byThreadId: owner,
+        waitUntil: later,
+      });
+      yield* TestClock.adjust("11 minutes");
+      assert.deepStrictEqual(
+        (yield* mine).map((item) => item.waitUntil),
+        [later],
+      );
+      assert.deepStrictEqual(yield* mine, []);
+    }),
+  );
 });

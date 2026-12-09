@@ -15,17 +15,17 @@ const optional = <Key extends string, Value>(key: Key, value: Option.Option<Valu
 
 const tellCommand = Command.make("tell", {
   ...projectLocationFlags,
-  kind: Flag.String("kind").pipe(Flag.withDescription("result, failure, decide or act.")),
+  kind: Flag.String("kind").pipe(Flag.withDescription("result, failure, decide, act or status.")),
   text: Flag.String("text").pipe(Flag.withDescription("What the user needs to know.")),
   about: Flag.String("about").pipe(
     Flag.withDescription("The open item it answers."),
     Flag.optional,
   ),
   key: Flag.String("key").pipe(
-    Flag.withDescription("A state that changes over time; one slot per key."),
+    Flag.withDescription("Results that supersede each other; a newer one replaces the older."),
     Flag.optional,
   ),
-  ended: Flag.Boolean("ended").pipe(Flag.withDescription("The keyed state is over.")),
+  ended: Flag.Boolean("ended").pipe(Flag.withDescription("The status or keyed state is over.")),
   eta: Flag.String("eta").pipe(Flag.withDescription("ISO time it ends."), Flag.optional),
   etaKind: Flag.String("eta-kind").pipe(
     Flag.withDescription("known or estimate (default)."),
@@ -38,7 +38,7 @@ const tellCommand = Command.make("tell", {
   url: Flag.String("url").pipe(Flag.withDescription("act: where the user acts."), Flag.optional),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("Tell the user a result, failure, decision or action."),
+  Command.withDescription("Tell the user a result, failure, decision, action or status."),
   Command.withHandler((flags) =>
     withThreadTools(
       { ...flags, clientLabel: "t3 info-items cli" },

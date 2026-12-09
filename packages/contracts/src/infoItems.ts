@@ -4,14 +4,20 @@ import { IsoDateTime, NonBlankString, ThreadId, TrimmedNonEmptyString } from "./
 import { OpenItemId, openItemWaitUntilInstant } from "./orchestratorMcp.ts";
 
 /**
- * Info items: what an agent tells the user through `tell_user`. A result or failure lands on the
- * request it answers (`about`) or, with a `key`, in that key's one slot of the status strip; a
- * decision or an action waits until the user has done it.
+ * Info items: what an agent tells the user through `tell_user`, and what T3 keeps for the user
+ * itself. Every item but a provider limit belongs to a session. A result or failure lands on the
+ * request it answers (`about`); a decision or an action waits until the user has done it; a
+ * status is the session's one current state, replaced by its next.
  */
 export const InfoItemId = TrimmedNonEmptyString.pipe(Schema.brand("InfoItemId"));
 export type InfoItemId = typeof InfoItemId.Type;
 
-export const InfoItemKind = Schema.Literals(["result", "failure", "decide", "act"]);
+/** What an agent may send. A sign-in is T3's own: it comes from `request_secret`. */
+export const TellUserKind = Schema.Literals(["result", "failure", "decide", "act", "status"]);
+export type TellUserKind = typeof TellUserKind.Type;
+
+/** `secret`: a sign-in card that lapsed unanswered, kept until it is answered or dismissed. */
+export const InfoItemKind = Schema.Literals([...TellUserKind.literals, "secret"]);
 export type InfoItemKind = typeof InfoItemKind.Type;
 
 /** `known`: a fact a system reports (a usage reset, a scheduled run). `estimate`: a guess. */
@@ -33,9 +39,9 @@ const INFO_ITEM_MAX_OPTIONS = 6;
 const keyPattern = /^[A-Za-z0-9][A-Za-z0-9:._/@-]{0,79}$/;
 
 export const TellUserInput = Schema.Struct({
-  kind: InfoItemKind.annotate({
+  kind: TellUserKind.annotate({
     description:
-      "result: work finished. failure: it did not work. decide: the user must choose (needs `options`). act: the user must do something (needs `url`).",
+      "result: work finished. failure: it did not work. decide: the user must choose (needs `options`). act: the user must do something (needs `url`). status: what this session is doing now, with `eta`.",
   }),
   text: NonBlankString.check(Schema.isMaxLength(4_000)).annotate({
     description: `What the user needs to know, standing alone, at most ${INFO_ITEM_TEXT_LIMIT} characters.`,
@@ -46,14 +52,16 @@ export const TellUserInput = Schema.Struct({
   key: Schema.optional(
     Schema.String.annotate({
       description:
-        "A state that changes over time (`deploy:staging`, `limit:codex`): a newer item with the same key replaces the older one in the status strip.",
+        "Results that supersede each other (`check:nightly`): a newer item with the same key replaces the older.",
     }),
   ),
   ended: Schema.optional(
-    Schema.Boolean.annotate({ description: "With `key`: the state is over; its slot leaves." }),
+    Schema.Boolean.annotate({
+      description: "With status or `key`: the state is over; it leaves.",
+    }),
   ),
   eta: Schema.optional(
-    Schema.String.annotate({ description: "ISO time the state or work is expected to end." }),
+    Schema.String.annotate({ description: "ISO time the status or work is expected to end." }),
   ),
   etaKind: Schema.optional(
     InfoItemEtaKind.annotate({
@@ -112,7 +120,9 @@ export function tellUserRefusal(input: TellUserInput, now: string): string | nul
   if (input.key !== undefined && !keyPattern.test(input.key)) {
     return "key is letters, digits and : . _ / @ -, up to 80, like `deploy:staging`.";
   }
-  if (input.ended === true && input.key === undefined) return "ended needs the key it ends.";
+  if (input.ended === true && input.key === undefined && input.kind !== "status") {
+    return "ended needs the key it ends.";
+  }
   if (input.etaKind !== undefined && input.eta === undefined) return "etaKind needs eta.";
   if (input.eta !== undefined) {
     const at = openItemWaitUntilInstant(input.eta);
@@ -156,9 +166,17 @@ export const InfoItem = Schema.Struct({
   etaKind: Schema.optional(InfoItemEtaKind),
   /** Earlier etas of this key, oldest first, so a slip shows. */
   etaHistory: Schema.optional(Schema.Array(InfoItemEtaChange)),
-  /** Earlier items of this key, newest first. */
+  /** Earlier items of this key, newest first, each with the eta it had. */
   earlier: Schema.optional(
-    Schema.Array(Schema.Struct({ kind: InfoItemKind, text: Schema.String, at: IsoDateTime })),
+    Schema.Array(
+      Schema.Struct({
+        kind: InfoItemKind,
+        text: Schema.String,
+        at: IsoDateTime,
+        eta: Schema.optional(IsoDateTime),
+        etaKind: Schema.optional(InfoItemEtaKind),
+      }),
+    ),
   ),
   state: InfoItemState,
   createdAt: IsoDateTime,
