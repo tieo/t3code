@@ -433,7 +433,10 @@ describe("layoutFleetGraph", () => {
     const access = "Auto-accept edits";
     const graph = withFleetText(
       build([
-        environment("staging", [link("desktop"), link("work-laptop WSL", { access: "auto-accept-edits" })]),
+        environment("staging", [
+          link("desktop"),
+          link("work-laptop WSL", { access: "auto-accept-edits" }),
+        ]),
         environment("work-laptop WSL", [link("staging", { access: "auto-accept-edits" })]),
         environment("desktop", "hidden", {
           routes: [{ id: "forward", kind: "loopback", label: "Through work-laptop WSL", via: "x" }],

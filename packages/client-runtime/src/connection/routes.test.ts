@@ -114,7 +114,9 @@ describe("connection routes", () => {
     const forwarded = direct("desktop", "http://localhost:3773/peers/desktop/");
     expect(routeForwarder(forwarded, saved)).toEqual({ via: "staging" });
     expect(connectionRouteLabelText(forwarded, mFallback, "staging")).toBe("Through staging");
-    expect(routeForwarder(direct("desktop", "https://desk.example.com/peers/desktop/"), saved)).toEqual({
+    expect(
+      routeForwarder(direct("desktop", "https://desk.example.com/peers/desktop/"), saved),
+    ).toEqual({
       via: "work-laptop WSL",
     });
     // A forward from an origin no saved environment sits at, or from another forward's path.
