@@ -83,7 +83,7 @@ function useEta() {
     formatEta({ eta, etaKind: etaKind ?? "estimate", now, locale });
 }
 
-function StatusChipButton({ chip }: { chip: StatusChip }) {
+function StatusChipButton({ chip, fill = false }: { chip: StatusChip; fill?: boolean }) {
   const gt = useGT();
   const title = useChipTitle()(chip);
   const eta = useEta();
@@ -107,7 +107,8 @@ function StatusChipButton({ chip }: { chip: StatusChip }) {
             ref={attach}
             aria-label={gt`Show the history of ${{ title }}`}
             className={cn(
-              "flex h-11 max-w-60 shrink-0 cursor-pointer items-center gap-2 rounded-xl border bg-card ps-2.5 pe-3 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+              fill ? "w-full" : "max-w-60 shrink-0",
+              "flex h-11 cursor-pointer items-center gap-2 rounded-xl border bg-card ps-2.5 pe-3 text-start outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
               chip.overdue ? "border-warning/70" : unseen ? "border-info/55" : "border-border",
             )}
           />
@@ -240,7 +241,8 @@ function StatusChipDetails({
 }
 
 /** The keyed states agents report, one chip each; the ones needing attention first. */
-export function StatusStrip({ className }: { className?: string }) {
+/** `grid`: the sidebar's narrow column shows two slots per row instead of one long scrolling row. */
+export function StatusStrip({ className, grid = false }: { className?: string; grid?: boolean }) {
   const gt = useGT();
   const { items } = useInfoItems();
   const now = Date.parse(useZenNow());
@@ -250,11 +252,20 @@ export function StatusStrip({ className }: { className?: string }) {
     <div
       role="list"
       aria-label={gt`Status`}
-      className={cn("flex gap-1.5 overflow-x-auto [scrollbar-width:none]", className)}
+      className={cn(
+        grid
+          ? "grid max-h-24 grid-cols-2 gap-1.5 overflow-y-auto [scrollbar-width:none]"
+          : "flex gap-1.5 overflow-x-auto [scrollbar-width:none]",
+        className,
+      )}
     >
       {chips.map((chip) => (
-        <div role="listitem" key={`${chip.environmentId}:${chip.key}`} className="shrink-0">
-          <StatusChipButton chip={chip} />
+        <div
+          role="listitem"
+          key={`${chip.environmentId}:${chip.key}`}
+          className={grid ? "min-w-0" : "shrink-0"}
+        >
+          <StatusChipButton chip={chip} fill={grid} />
         </div>
       ))}
     </div>
