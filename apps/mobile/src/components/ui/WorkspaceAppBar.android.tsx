@@ -37,6 +37,8 @@ export interface WorkspaceAppBarProps {
     readonly onOpen: () => void;
     readonly onClose: () => void;
   };
+  /** An extra action left of search, such as the Zen overview button; hidden while searching. */
+  readonly trailing?: ReactNode;
   /** Stays trailing while searching, so it never moves and still narrows the results. */
   readonly filter?: {
     readonly accessibilityLabel: string;
@@ -232,6 +234,15 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
               style={{ right: ACTION_END_INSET, top: (height - ACTION_SIZE) / 2 }}
             >
               {filterMenu}
+            </View>
+          ) : null}
+          {props.trailing ? (
+            // The native bar holds exactly two action slots, so an extra action sits left of them.
+            <View
+              className="absolute"
+              style={{ right: ACTION_END_INSET + 2 * ACTION_SIZE, top: (height - ACTION_SIZE) / 2 }}
+            >
+              {props.trailing}
             </View>
           ) : null}
         </View>
