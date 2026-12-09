@@ -54,6 +54,26 @@ describe("findMessageInHistoryTail", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("ends the search only at lines stamped when they were written", () =>
+    Effect.gen(function* () {
+      const path = yield* historyFile([
+        line("2026-12-09T08:00:00.000Z", "prompt"),
+        line("2026-12-09T10:00:01.000Z", "steer"),
+        line("2026-12-09T09:00:00.000Z", "copied-stamp"),
+        line("2026-12-09T10:00:02.000Z", "reply"),
+      ]);
+      const search = (id: string) =>
+        findMessageInHistoryTail({
+          path,
+          sentAtMs,
+          matches: (candidate) => candidate.includes(`"id":"${id}"`),
+          stampedWhenWritten: (candidate) => !candidate.includes("copied-stamp"),
+        });
+      assert.equal(yield* search("steer"), "delivered");
+      assert.equal(yield* search("lost"), "notDelivered");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("answers unknown when the budget runs out before the send", () =>
     Effect.gen(function* () {
       const path = yield* historyFile([
