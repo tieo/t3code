@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { ChevronLeftIcon, ChevronRightIcon, CloudOffIcon, XIcon } from "lucide-react";
+import { ChevronLeftIcon, ChevronRightIcon, CloudOffIcon, ServerIcon, XIcon } from "lucide-react";
 
 import { isElectron } from "~/env";
 import { cn } from "~/lib/utils";
@@ -82,6 +82,8 @@ export function ZenTopBar({
   onOpenList,
   onOpenConnections,
   onLeave,
+  hostScope = [],
+  onClearHostScope,
 }: {
   segments: ReadonlyArray<ZenSegment>;
   currentKey: string | null;
@@ -94,6 +96,9 @@ export function ZenTopBar({
   onOpenList: () => void;
   onOpenConnections: () => void;
   onLeave: () => void;
+  /** Hosts the queue is narrowed to by the sidebar's filter. */
+  hostScope?: ReadonlyArray<string>;
+  onClearHostScope?: () => void;
 }) {
   const gt = useGT();
   const count = segments.length;
@@ -152,6 +157,19 @@ export function ZenTopBar({
           </>
         ) : null}
       </div>
+      {hostScope.length > 0 && onClearHostScope ? (
+        <Button
+          size="sm"
+          variant="outline"
+          className="max-w-48 [-webkit-app-region:no-drag]"
+          title={gt`Show all hosts`}
+          onClick={onClearHostScope}
+        >
+          <ServerIcon />
+          <span className="min-w-0 truncate">{hostScope.join(", ")}</span>
+          <XIcon className="text-muted-foreground" />
+        </Button>
+      ) : null}
       <Button
         size={connection === "online" ? "icon-lg" : "sm"}
         variant={connection === "offline" ? "ghost-warning" : "ghost-muted"}
