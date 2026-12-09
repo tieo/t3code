@@ -8,17 +8,17 @@ export type WebPushNotificationKind = typeof WebPushNotificationKind.Type;
 
 const Base64Url = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/));
 
-// A push service is a public HTTPS host: the browsers' services or a UnifiedPush server such as
-// ntfy, which Android apps without Google services receive through. Addresses, single-label and
-// private-use names and other ports are refused, so a client allowed to subscribe cannot make the
-// server post into its own network.
+// Public HTTPS push services only (browsers' or UnifiedPush servers such as ntfy), so a client
+// that may subscribe cannot make the server post into its own network. The server also checks
+// each address a name resolves to as it connects.
 const PRIVATE_NAME =
   /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|private|home\.arpa)$/;
 
 export function isPushServiceEndpoint(endpoint: string): boolean {
   if (!URL.canParse(endpoint)) return false;
   const url = new URL(endpoint);
-  const host = url.hostname.toLowerCase();
+  // "localhost." names the same host as "localhost".
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
   return (
     url.protocol === "https:" &&
     url.port === "" &&
@@ -46,8 +46,30 @@ export const WebPushSubscribeInput = Schema.Struct({
   /** Names the device in the server's list, such as the browser and platform. */
   label: TrimmedNonEmptyString.check(Schema.isMaxLength(100)),
   kinds: Schema.Array(WebPushNotificationKind),
+  /**
+   * Asks for a renew token, for a device whose endpoint can change while its app is closed
+   * (UnifiedPush). Such a subscription lapses unless the device confirms it again within
+   * the server's window, since a UnifiedPush server never reports an uninstalled app.
+   */
+  renewable: Schema.optionalKey(Schema.Boolean),
 });
 export type WebPushSubscribeInput = typeof WebPushSubscribeInput.Type;
+
+export const WebPushSubscribeResult = Schema.Struct({
+  /** Lets the device move its subscription to a new endpoint over `WEB_PUSH_RENEW_PATH`. */
+  renewToken: Schema.optionalKey(Schema.String),
+});
+export type WebPushSubscribeResult = typeof WebPushSubscribeResult.Type;
+
+/** Where a device posts a `WebPushRenewInput` when its endpoint changed while its app was closed. */
+export const WEB_PUSH_RENEW_PATH = "/api/web-push/renew";
+
+export const WebPushRenewInput = Schema.Struct({
+  renewToken: Schema.String.check(Schema.isMaxLength(200)),
+  endpoint: WebPushSubscribeInput.fields.endpoint,
+  keys: WebPushSubscribeInput.fields.keys,
+});
+export type WebPushRenewInput = typeof WebPushRenewInput.Type;
 
 export const WebPushUnsubscribeInput = Schema.Struct({ endpoint: Schema.String });
 export type WebPushUnsubscribeInput = typeof WebPushUnsubscribeInput.Type;
@@ -86,6 +108,10 @@ export const WebPushMessage = Schema.Struct({
   path: Schema.String,
   /** Repeats for one thread replace each other on the device. */
   tag: Schema.String,
+  /** The Android alert group, shared with the relay's pushes so one thread shows one alert. */
+  group: Schema.String,
+  /** When the alert was queued, in epoch milliseconds; a device drops one older than it shows. */
+  at: Schema.Number,
 });
 export type WebPushMessage = typeof WebPushMessage.Type;
 

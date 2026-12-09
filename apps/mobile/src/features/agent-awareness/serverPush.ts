@@ -1,3 +1,5 @@
+import { WEB_PUSH_RENEW_PATH } from "@t3tools/contracts";
+import { resolveEnvironmentUrl } from "@t3tools/shared/advertisedEndpoint";
 import * as Device from "expo-device";
 
 import {
@@ -86,6 +88,56 @@ export function registerServerPush(input: {
 
 export function unregisterServerPush(environmentId: string): void {
   androidServerPushModule()?.serverPushUnregister?.(environmentId);
+}
+
+const FORGET_TIMEOUT_MS = 5_000;
+
+/**
+ * Drops this phone's registration for an environment, after asking its server to stop pushing
+ * (bounded, so an unreachable server never holds up a removal).
+ */
+export async function forgetServerPush(
+  environmentId: string,
+  unsubscribe: (endpoint: string) => Promise<unknown>,
+): Promise<void> {
+  const endpoint = currentServerPushEndpoint(environmentId)?.endpoint;
+  if (endpoint === undefined) return;
+  await Promise.race([
+    unsubscribe(endpoint).catch(() => undefined),
+    new Promise((resolve) => setTimeout(resolve, FORGET_TIMEOUT_MS)),
+  ]);
+  unregisterServerPush(environmentId);
+}
+
+/** The environments this phone holds a distributor registration for. */
+export function serverPushInstances(): ReadonlyArray<string> {
+  return androidServerPushModule()?.serverPushInstances?.() ?? [];
+}
+
+/**
+ * Lets the native push receiver move the subscription itself when the distributor hands out
+ * a new endpoint while the app is closed.
+ */
+export function rememberServerPushRenewal(input: {
+  readonly environmentId: string;
+  readonly httpBaseUrl: string;
+  readonly renewToken: string;
+}): void {
+  androidServerPushModule()?.serverPushSetRenewal?.(
+    input.environmentId,
+    resolveEnvironmentUrl(input.httpBaseUrl, WEB_PUSH_RENEW_PATH).href,
+    input.renewToken,
+  );
+}
+
+/** What a subscribe call sends for this phone's endpoint. */
+export function serverPushSubscribeInput(endpoint: ServerPushEndpoint) {
+  return {
+    ...endpoint,
+    label: serverPushDeviceLabel(),
+    kinds: ["input", "completion"] as const,
+    renewable: true,
+  };
 }
 
 /** Names this phone in the server's device list and in the distributor. */
