@@ -51,7 +51,7 @@ Answers go to the agent at once. **Done**, **Keep**, and snoozing can be undone 
 
 ## Move around
 
-The line at the top holds one mark per waiting item; click a mark to go there, or use `←` and `→` (`j` and `k`). The number next to it opens the whole list, grouped by project. Click the project name above an item to open the list at that project, or the arrow to open the thread.
+The line at the top holds one mark per waiting item; click a mark to go there, or use `←` and `→` (`j` and `k`). The grid button next to it opens the overview. Click the project name above an item to open the list at that project, or the arrow to open the thread.
 
 | Key         | Action                                     |
 | ----------- | ------------------------------------------ |

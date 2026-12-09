@@ -1,8 +1,6 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ClientInfoItem, ClientTurnEnd } from "@t3tools/client-runtime/state/info-items";
-import type { EnvironmentId, InfoItemState, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, InfoItemState } from "@t3tools/contracts";
 import { isWebUrl } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
@@ -21,10 +19,8 @@ import { useState } from "react";
 import { useOpenInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
-import { useThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { buildThreadRouteParams } from "~/threadRoutes";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -92,41 +88,6 @@ export function InfoTime({ at, className }: { at: string; className?: string }) 
     <time className={cn("shrink-0 tabular-nums", className)} dateTime={at}>
       {formatDayAwareTimestamp(at, timestampFormat, Date.parse(now), undefined, m)}
     </time>
-  );
-}
-
-/** The thread an item came from; a click opens it. */
-export function InfoThreadLink({
-  environmentId,
-  threadId,
-  className,
-}: {
-  environmentId: EnvironmentId;
-  threadId: ThreadId;
-  className?: string;
-}) {
-  const gt = useGT();
-  const navigate = useNavigate();
-  const ref = scopeThreadRef(environmentId, threadId);
-  const thread = useThreadShell(ref);
-  return (
-    <SharedTooltipTrigger
-      label={gt`Open the thread`}
-      render={
-        <button
-          type="button"
-          onClick={() =>
-            void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) })
-          }
-          className={cn(
-            "min-w-0 truncate rounded-md px-1 py-0.5 text-start outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-            className,
-          )}
-        />
-      }
-    >
-      {thread?.title ?? gt`Thread`}
-    </SharedTooltipTrigger>
   );
 }
 
@@ -272,6 +233,27 @@ export function InfoNeed({
   attach?: SeenTracker["attach"];
 }) {
   const gt = useGT();
+  return (
+    <div ref={attach} className="flex flex-col gap-2">
+      <div className="grid grid-cols-[1.125rem_minmax(0,1fr)] items-start gap-2 text-sm text-foreground">
+        <SignpostIcon
+          role="img"
+          aria-label={item.kind === "decide" ? gt`Decide` : gt`To do`}
+          className="mt-0.5 size-4 text-warning-foreground"
+        />
+        <p className="m-0 whitespace-pre-wrap wrap-anywhere">{item.text}</p>
+      </div>
+      <InfoNeedActions item={item} className="ps-6.5" />
+    </div>
+  );
+}
+
+/**
+ * A decision's options or an action's link and Done. The option picked shows a spinner at once
+ * and the others wait until the machine took it; a refusal gives them back.
+ */
+export function InfoNeedActions({ item, className }: { item: ClientInfoItem; className?: string }) {
+  const gt = useGT();
   const openUrl = useOpenItemUrl(item.environmentId);
   const [picked, setPicked] = useState<string | null>(null);
   const answer = useAtomCommand(serverEnvironment.answerInfoItem);
@@ -292,51 +274,38 @@ export function InfoNeed({
     });
     if (result._tag === "Failure") setPicked(null);
   };
-  return (
-    <div ref={attach} className="flex flex-col gap-2">
-      <div className="grid grid-cols-[1.125rem_minmax(0,1fr)] items-start gap-2 text-sm text-foreground">
-        <SignpostIcon
-          role="img"
-          aria-label={item.kind === "decide" ? gt`Decide` : gt`To do`}
-          className="mt-0.5 size-4 text-warning-foreground"
-        />
-        <p className="m-0 whitespace-pre-wrap wrap-anywhere">{item.text}</p>
-      </div>
-      {item.kind === "decide" ? (
-        <div className="flex flex-wrap gap-1.5 ps-6.5">
-          {(item.options ?? []).map((option, index) => (
-            <Button
-              key={option}
-              size="sm"
-              variant={index === 0 ? "default" : "outline"}
-              disabled={picked !== null}
-              onClick={() => void pick(option)}
-            >
-              {picked === option ? <Spinner /> : null}
-              {option}
-            </Button>
-          ))}
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-1.5 ps-6.5">
-          {item.url ? (
-            <Button size="sm" onClick={() => openUrl(item.url!)}>
-              <ArrowUpRightIcon />
-              <T context="verb, opens the page where the user acts">Open</T>
-            </Button>
-          ) : null}
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={picked !== null}
-            title={gt`Mark it done`}
-            onClick={() => void done()}
-          >
-            {picked === "" ? <Spinner /> : <CheckIcon />}
-            <T context="verb, marks a task done">Done</T>
-          </Button>
-        </div>
-      )}
+  return item.kind === "decide" ? (
+    <div className={cn("flex flex-wrap gap-1.5", className)}>
+      {(item.options ?? []).map((option, index) => (
+        <Button
+          key={option}
+          size="sm"
+          variant={index === 0 ? "default" : "outline"}
+          disabled={picked !== null}
+          onClick={() => void pick(option)}
+        >
+          {picked === option ? <Spinner /> : null}
+          {option}
+        </Button>
+      ))}
+    </div>
+  ) : (
+    <div className={cn("flex flex-wrap gap-1.5", className)}>
+      {item.url ? (
+        <Button size="sm" variant="outline" onClick={() => openUrl(item.url!)}>
+          <ArrowUpRightIcon />
+          <T context="verb, opens the page where the user acts">Open</T>
+        </Button>
+      ) : null}
+      <Button
+        size="sm"
+        disabled={picked !== null}
+        title={gt`Mark it done`}
+        onClick={() => void done()}
+      >
+        {picked === "" ? <Spinner /> : <CheckIcon />}
+        <T context="verb, marks a task done">Done</T>
+      </Button>
     </div>
   );
 }

@@ -280,7 +280,8 @@ function TopBarDemo({
       onSelect={setCurrent}
       onPrevious={() => step(-1)}
       onNext={() => step(1)}
-      onOpenList={() => {}}
+      sessionCount={list.length}
+      onOpenOverview={() => {}}
       onOpenConnections={() => {}}
       onLeave={() => {}}
     />

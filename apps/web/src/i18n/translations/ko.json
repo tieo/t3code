@@ -6251,6 +6251,7 @@
   "c239ef746faef305": "다른 앱에서 T3 Code 사용(MCP)",
   "c4a57796810f295b": "워크플로 열기",
   "cb786d50180baabf": "사용량 열기",
+  "456fe953b6d4e04f": "Zen overview",
   "43bf8f748f083289": "다음 작업 영역으로 포커스 이동",
   "b67bb846c01caafa": "이전 작업 영역으로 포커스 이동",
   "534ca1f3a56c84db": "설정 열기",
@@ -21882,11 +21883,22 @@
   "5ad17e619ed4e704": [["item"], "(으)로 이동"],
   "b22f1f463fc275b0": "Zen 나가기",
   "dd875531932531d4": "Zen 나가기 (Esc)",
+  "9c1ac0d02cba33f9": "Go through what needs you and new results, one card at a time",
+  "b72df9d5d3b24446": ["Start Zen with ", ["count"], " waiting"],
+  "7f564ea5db9d43ef": "Limited",
+  "c30ddbfb0a21359b": [
+    "Limited · resets ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "이전 항목",
   "1bc21c4e81de4496": "이전 항목 (←)",
   "49c03292943f1a4c": "다음 항목",
   "d9589a26890ead2d": "다음 항목 (→)",
-  "f08aa67ab199dc6a": ["대기 중인 ", ["count"], "개 모두 보기"],
+  "07431e120b002edb": ["Open the Zen overview of ", ["count"], " sessions"],
   "d1e509892f907eea": "연결된 컴퓨터 보기",
   "08f1b9d9e6bf8fa4": "질문이나 승인이 오면 일찍 깨우기",
   "5d2a27e63f882232": "다시 알림으로 미룬 스레드는 에이전트가 질문하거나 승인이 필요할 때 예정보다 일찍 돌아옵니다. 지금부터 미루는 스레드에 적용됩니다.",
@@ -21911,6 +21923,13 @@
   "062f1dc3c6376ac9": "메모 고정: 페이지에서 위치를 클릭 (P)",
   "7d095aeaf1ef1fcc": "이 답변을 되돌립니다. 머신이 돌아올 때까지 보내기를 기다립니다.",
   "f036d2d614fc72f3": ", 보내기 대기 중",
+  "9a962ce0ad8f5908": ["Open the Zen overview: ", ["count"], " need you or are new"],
+  "c2869005535a86fc": "Open the Zen overview",
+  "5f4e6e86d7f659a2": "Needs you",
+  "1158620590ecc010": "New results",
+  "725969e56df2f477": "Owed you",
+  "4f5ccc08dfda4778": "Running",
+  "b2c11d23bb58a396": "Quiet",
   "9b2273a9a2920122": "오프라인에서 한 답변을 보내지 못했습니다",
   "3372d09908f4443c": "오프라인에서 쓴 메시지를 보내지 못했습니다",
   "651de4a1f6ea7060": [["time"], "부터"],
@@ -21945,13 +21964,16 @@
   "fc333b8a60e5fb1e": "유지되지 않음",
   "dbbe834606bfabba": "다시 알림이 설정되지 않음",
   "ed3e38074ae85052": "실행 취소하지 못했습니다",
+  "8a2a2844c2a8457f": "When each step was expected, and now",
+  "33efb7a5185bf312": "Late",
+  "24b0cbd8ab357c84": "Show how the expected time moved",
+  "16b642ef8175df30": "met",
   "88df08fb65007acc": "답변이 반영되지 않음",
   "afeb5b2ccdb36f24": "결정이 반영되지 않음",
   "3b79e1d7cbbf94c4": "Could not stop retrying",
   "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
   "6805c87ace4898db": "Stop retrying",
   "44a9964ceb0148c6": "Stop retrying",
-  "97bd1866883d1e65": "Open requests",
   "fa13dc15ab16de43": "Stored",
   "b466cad4f0d84f5f": "Delivered",
   "5bfc02477761f093": "Seen",
@@ -21968,30 +21990,6 @@
   "4642f3ad4bdd462e": "Not a result",
   "ca8ee344191f0540": "Open",
   "6054c81543820e09": "Done",
-  "0a69abcf745c9118": "Requests breadcrumb",
-  "ed0e83be5c4c238b": "Show",
-  "426e042cb884c10c": "Requests",
-  "6fae835c1a53ec20": [
-    "All ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "35fb1b5917d49de0": [
-    "Needs you ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "0c16d8dff62d2123": [
-    "New results ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "856f2d451f5f1dd6": [
     "Not known now: ",
     {
@@ -21999,22 +21997,46 @@
       "v": "v"
     }
   ],
-  "1b7c524fccf06537": "Needs you",
-  "8ca9cdc38456198b": "Open",
-  "38fb42288a90f88b": "Other results",
-  "b558a28e3a376a46": "Seen",
-  "7c5a3071fb7d9f14": "Nothing needs you",
-  "eacc30e6e712b8ba": "No new results",
-  "89c44058d9c9d10d": "No open requests",
-  "fd83aea73ed93fb3": [["provider"], " limit"],
-  "c63e0724ea81fa5f": ["until ", ["time"]],
-  "dad09023335ee527": [["text"], " · ", ["time"]],
-  "52dec99b95b47e36": ["Show the history of ", ["title"]],
-  "f3f42a45831761da": "Expected end",
-  "b31887a57bcc2806": "Remove this from the strip",
-  "8406448579abbb62": "Open the thread",
-  "c9707fff8ebea5e2": "Dismiss",
-  "1fb8e4b98c5dd6be": "Requests",
+  "8a875ee7655c5b72": "Sessions on these machines are not known now",
+  "cd31776ba029da94": "No sessions",
+  "99d1652dc32c0403": "Question",
+  "076f205ed8ed452f": "Approval",
+  "0130af441187f104": "Sign-in",
+  "88d629aca421d578": "Decide",
+  "9f359dc72cc8616d": "Act",
+  "bb404c7e246dc823": "Result",
+  "ebbab98a8c13c822": "Failed",
+  "acb93f0d8d6d7516": "Owed",
+  "cd6129da09d37d21": "Status",
+  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
+  "ad5781cf4a94d9da": "Open the session to sign in",
+  "025c0ebb66369e5b": "Open its Zen card",
+  "e59977032c03910b": ["Open the Zen card of ", ["title"]],
+  "ab5a75e63c6f407b": ["Open the thread ", ["title"]],
+  "643893098e74e726": ["Also: ", ["type"]],
+  "6361001563eb5637": "Working",
+  "4d35979b6dd2a3e0": [
+    "Working ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "468e6f767f2e88cc": [
+    "Waiting ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "7fd1425c8c7d3613": [
+    "Owed ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "143c9a405da8dfe6": "Open",
   "60b223a4ed49fb07": "이 컴퓨터의 키가 바뀌었습니다. 새로 고친 뒤 코드를 다시 비교하세요.",
   "93cd1976850fed52": ["릴레이가 컴퓨터 요청을 거부했습니다 (", ["reason"], ")."],
   "2bd26446508bc312": "이 컴퓨터 요청은 더 이상 존재하지 않습니다.",
