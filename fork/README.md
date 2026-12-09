@@ -88,7 +88,13 @@ Each change of ours is listed in `fork/changes.json` with the words that would n
 it upstream. Before work on a change starts, upstream pull requests, issues and
 discussions are searched for those words and the matches recorded there. The daily
 sync searches again and reports new matches, so work upstream is already doing is
-noticed before ours grows beside it.
+noticed before ours grows beside it. The search covers pull requests, issues and
+discussions; a discussion hit is first recorded without a report, so only new ones surface.
+
+Every upstream URL in `upstream` is also watched for replies: each run reports comments,
+discussion replies and reviews by anyone but `FORK_SELF_LOGIN` (default `tieo`) that it
+has not reported before, and label changes, one line each with the link and the first line
+of the text. The first run on a URL records what is there without reporting it.
 
 ## Where things go
 
