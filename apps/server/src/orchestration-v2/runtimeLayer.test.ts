@@ -2267,6 +2267,132 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       }),
   );
 
+  // regression: a wake queued behind a running turn waited out that turn's capture, and while it
+  // waited, a steer at the ended turn started ahead of it before the capture committed
+  it.effect("starts a wake queued behind a turn during its capture, and keeps a steer behind", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-wake-behind-turn");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make("runtime-wake-behind-turn-project"),
+        title: "Wake behind a turn",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:first`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:first`),
+        text: "Start work.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      // The provider wakes while the turn still runs, so its wake queues behind it.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "provider",
+        commandId: CommandId.make(`${threadId}:wake`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:wake`),
+        text: "Background task completed.",
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "updated",
+          summary: "Background activity updated",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-turn.start"],
+        reason: "provider start not under test",
+      });
+      const { runs, checkpointScopes } = yield* orchestrator.getThreadProjection(threadId);
+      const run = runs.find((candidate) => candidate.userMessageId === `${threadId}:first`)!;
+      assert.equal(
+        runs.find((candidate) => candidate.userMessageId === `${threadId}:wake`)?.status,
+        "queued",
+      );
+      const wakeStarted = orchestrator
+        .streamStoredEventsFrom({
+          threadId,
+          afterSequence: yield* eventSink.latestSequence(),
+          eventType: "run.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.userMessageId === `${threadId}:wake` &&
+              event.payload.status !== "queued",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+      const now = yield* DateTime.now;
+      yield* eventSink.writeWithEffects({
+        commandId: CommandId.make(`${threadId}:completed`),
+        events: [
+          {
+            id: EventId.make(`${threadId}:completed-event`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+        effects: [
+          {
+            id: `effect:checkpoint.capture:${run.id}`,
+            commandId: CommandId.make(`${threadId}:capture`),
+            threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId: run.id,
+              scopeId: checkpointScopes[0]!.id,
+            },
+            availableAt: DateTime.add(now, { hours: 1 }),
+          },
+        ],
+      });
+      // A steer at the ended turn becomes a new turn, which waits for the capture and the wake.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:steer`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:steer`),
+        text: "One more thing.",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: run.id },
+      });
+      const steer = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (candidate) => candidate.userMessageId === `${threadId}:steer`,
+      );
+      assert.equal(steer?.status, "queued");
+      yield* wakeStarted;
+      const capture = yield* outbox.get(`effect:checkpoint.capture:${run.id}`);
+      assert.equal(Option.getOrThrow(capture).status, "pending");
+    }),
+  );
+
   // regression: a wake on a usage-limited seat sorted first, never started, and held the queue
   it.effect("starts a provider's wake queued for a usage-limited seat", () =>
     Effect.gen(function* () {
