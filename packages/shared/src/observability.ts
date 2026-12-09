@@ -427,6 +427,8 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
     filePath: options.filePath,
     maxBytes: options.maxBytes,
     maxFiles: options.maxFiles,
+    // Trace JSON compresses about 7x, so the same disk holds a day of history instead of hours.
+    compressBackups: true,
   }).pipe(Effect.orDie);
 
   let buffer: Array<{ readonly text: string; readonly bytes: number }> = [];
