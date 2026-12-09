@@ -50,7 +50,7 @@ import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/mod
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { trimMessageText } from "@t3tools/shared/model";
+import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import {
   composerContextSendBlockReason,
   reidentifyComposerContext,
@@ -932,7 +932,12 @@ export function useThreadComposerState(input: {
       ...(draft.modelSelection
         ? {
             modelSelection: draft.modelSelection,
-            modelPickBasis: draft.modelPickBasis?.thread ?? thread.modelSelection,
+            // A basis left from an earlier pick says nothing about this one.
+            modelPickBasis:
+              draft.modelPickBasis &&
+              modelSelectionsEqual(draft.modelPickBasis.pick, draft.modelSelection)
+                ? draft.modelPickBasis.thread
+                : thread.modelSelection,
           }
         : {}),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
