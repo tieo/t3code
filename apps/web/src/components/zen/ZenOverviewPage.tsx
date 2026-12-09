@@ -5,7 +5,7 @@ import type {
   ZenOverviewRow as Row,
   ZenSectionId,
 } from "@t3tools/client-runtime/state/zen-overview";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, useGT, useLocale, Var } from "gt-react";
 import {
   CircleDotDashedIcon,
@@ -37,7 +37,7 @@ import { ZenOverviewRow } from "./ZenOverviewRow";
 import { useZenNow } from "./useZenQueue";
 import { useZenOverview } from "./useZenOverview";
 import { zenThreadKey } from "./zen.logic";
-import { keepSeenResults } from "./zenOverview.logic";
+import { keepSeenResults, zenOverviewCloseTarget } from "./zenOverview.logic";
 import { dispatchZen, useZenStore } from "./zenStore";
 
 const SECTION_ICON: Record<ZenSectionId, LucideIcon> = {
@@ -204,7 +204,19 @@ export function ZenOverviewPage() {
   );
   const cards = new Set(queueItems.map((item) => zenThreadKey(item.thread)));
 
-  const leave = () => void navigate({ href: getMainAppHref() });
+  const search = useSearch({ from: "/_chat/zen_/overview" });
+  const leave = () => {
+    const target = zenOverviewCloseTarget(
+      search,
+      queueItems.map((item) => item.key),
+    );
+    if (target.to === "app") {
+      void navigate({ href: getMainAppHref() });
+      return;
+    }
+    if (target.card !== null) dispatchZen({ type: "go", key: target.card });
+    void navigate({ to: "/zen" });
+  };
   const onOpen = (row: Row) => {
     const card = queueItems.find((item) => zenThreadKey(item.thread) === zenThreadKey(row.thread));
     if (card === undefined) {
@@ -273,8 +285,8 @@ export function ZenOverviewPage() {
           size="icon-lg"
           variant="ghost-muted"
           className="[-webkit-app-region:no-drag]"
-          aria-label={gt`Leave Zen`}
-          title={gt`Leave Zen (Esc)`}
+          aria-label={search.from === "zen" ? gt`Back to Zen` : gt`Leave Zen`}
+          title={search.from === "zen" ? gt`Back to Zen (Esc)` : gt`Leave Zen (Esc)`}
           onClick={leave}
         >
           <XIcon />
