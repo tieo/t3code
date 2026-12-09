@@ -179,8 +179,26 @@ function hasApiKey(apiKeySource: string | undefined): boolean {
   return Boolean(apiKeySource) && apiKeySource !== "none";
 }
 
+/**
+ * The init account keeps the subscription type of the token's issue, so an upgraded Max seat
+ * still says "max". Its rate limit tier names the 5x or 20x allowance.
+ */
+function claudeMaxPlanFromRateLimitTier(
+  subscriptionType: string,
+  rateLimitTier: string | undefined,
+): string {
+  if (!["Max", "Ultra"].includes(claudeSubscriptionLabel(subscriptionType) ?? "")) {
+    return subscriptionType;
+  }
+  const tier = rateLimitTier?.toLowerCase() ?? "";
+  if (/(?:^|_)20x(?:_|$)/.test(tier)) return "max20";
+  if (/(?:^|_)5x(?:_|$)/.test(tier)) return "max5";
+  return subscriptionType;
+}
+
 function claudeAuthMetadata(input: {
   readonly subscriptionType: string | undefined;
+  readonly rateLimitTier: string | undefined;
   readonly authMethod: string | undefined;
   readonly apiKeySource: string | undefined;
 }): { readonly type: string; readonly label: string } | undefined {
@@ -194,7 +212,9 @@ function claudeAuthMetadata(input: {
   if (input.subscriptionType) {
     return {
       type: input.subscriptionType,
-      label: formatClaudeSubscriptionAuthLabel(input.subscriptionType),
+      label: formatClaudeSubscriptionAuthLabel(
+        claudeMaxPlanFromRateLimitTier(input.subscriptionType, input.rateLimitTier),
+      ),
     };
   }
 
@@ -307,6 +327,8 @@ export type ClaudeCapabilitiesProbe = {
   readonly email: string | undefined;
   readonly workspaceId?: string | undefined;
   readonly subscriptionType: string | undefined;
+  /** From Claude's sign-in files, which follow a plan change the init account does not. */
+  readonly rateLimitTier?: string | undefined;
   readonly tokenSource: string | undefined;
   readonly apiKeySource: string | undefined;
   /** OAuth applies only to firstParty; Bedrock uses external AWS credentials and omits subscription/token fields. */
@@ -868,6 +890,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
       : undefined) ??
     claudeAuthMetadata({
       subscriptionType: capabilities.subscriptionType,
+      rateLimitTier: capabilities.rateLimitTier,
       authMethod: capabilities.tokenSource,
       apiKeySource: capabilities.apiKeySource,
     });
