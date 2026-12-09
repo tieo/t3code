@@ -1,0 +1,217 @@
+import * as Schema from "effect/Schema";
+
+import { IsoDateTime, NonBlankString, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { OpenItemId, openItemWaitUntilInstant } from "./orchestratorMcp.ts";
+
+/**
+ * Info items: what an agent tells the user through `tell_user`. A result or failure lands on the
+ * request it answers (`about`) or, with a `key`, in that key's one slot of the status strip; a
+ * decision or an action waits until the user has done it.
+ */
+export const InfoItemId = TrimmedNonEmptyString.pipe(Schema.brand("InfoItemId"));
+export type InfoItemId = typeof InfoItemId.Type;
+
+export const InfoItemKind = Schema.Literals(["result", "failure", "decide", "act"]);
+export type InfoItemKind = typeof InfoItemKind.Type;
+
+/** `known`: a fact a system reports (a usage reset, a scheduled run). `estimate`: a guess. */
+export const InfoItemEtaKind = Schema.Literals(["known", "estimate"]);
+export type InfoItemEtaKind = typeof InfoItemEtaKind.Type;
+
+/** stored: on the server. delivered: a client has it. seen: on screen long enough. done: acted on. */
+export const InfoItemState = Schema.Literals(["stored", "delivered", "seen", "done"]);
+export type InfoItemState = typeof InfoItemState.Type;
+
+/** agent: a `tell_user` call. inferred: the shadow check read it from a turn's last message. t3: T3's own data. */
+export const InfoItemSource = Schema.Literals(["agent", "inferred", "t3"]);
+export type InfoItemSource = typeof InfoItemSource.Type;
+
+/** The longest text an item may carry, in code points: a card shows it whole. */
+export const INFO_ITEM_TEXT_LIMIT = 500;
+export const INFO_ITEM_OPTION_LIMIT = 80;
+export const INFO_ITEM_MAX_OPTIONS = 6;
+const keyPattern = /^[A-Za-z0-9][A-Za-z0-9:._/@-]{0,79}$/;
+
+export const TellUserInput = Schema.Struct({
+  kind: InfoItemKind.annotate({
+    description:
+      "result: work finished. failure: it did not work. decide: the user must choose (needs `options`). act: the user must do something (needs `url`).",
+  }),
+  text: NonBlankString.check(Schema.isMaxLength(4_000)).annotate({
+    description: `What the user needs to know, standing alone, at most ${INFO_ITEM_TEXT_LIMIT} characters.`,
+  }),
+  about: Schema.optional(
+    OpenItemId.annotate({ description: "The open item (`open-item:…`) this answers." }),
+  ),
+  key: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "A state that changes over time (`deploy:staging`, `limit:codex`): a newer item with the same key replaces the older one in the status strip.",
+    }),
+  ),
+  ended: Schema.optional(
+    Schema.Boolean.annotate({ description: "With `key`: the state is over; its slot leaves." }),
+  ),
+  eta: Schema.optional(
+    Schema.String.annotate({ description: "ISO time the state or work is expected to end." }),
+  ),
+  etaKind: Schema.optional(
+    InfoItemEtaKind.annotate({
+      description: "known: a system reported it. estimate (default): your guess.",
+    }),
+  ),
+  options: Schema.optional(
+    Schema.Array(Schema.String).annotate({
+      description: "decide only: 2 to 6 short choices, the recommended one first.",
+    }),
+  ),
+  url: Schema.optional(
+    Schema.String.annotate({ description: "act: the page where the user acts. Others: a link." }),
+  ),
+});
+export type TellUserInput = typeof TellUserInput.Type;
+
+const codePoints = (value: string) => Array.from(value).length;
+
+/**
+ * Why a `tell_user` call is refused, or null when it is well formed. Checks that span fields live
+ * here rather than in the schema, so an agent gets one sentence it can act on.
+ */
+export function tellUserRefusal(input: TellUserInput, now: string): string | null {
+  if (codePoints(input.text) > INFO_ITEM_TEXT_LIMIT) {
+    return `text is ${codePoints(input.text)} characters; keep it to ${INFO_ITEM_TEXT_LIMIT}, the part the user needs, and link the rest with \`url\`.`;
+  }
+  if (input.kind === "decide") {
+    const options = input.options ?? [];
+    if (options.length < 2) return 'decide needs options: ["first = recommended", …], 2 to 6.';
+    if (options.length > INFO_ITEM_MAX_OPTIONS) {
+      return `decide takes at most ${INFO_ITEM_MAX_OPTIONS} options.`;
+    }
+    const blank = options.find((option) => option.trim() === "");
+    if (blank !== undefined) return "an option is blank.";
+    const long = options.find((option) => codePoints(option) > INFO_ITEM_OPTION_LIMIT);
+    if (long !== undefined) return `option "${long}" is over ${INFO_ITEM_OPTION_LIMIT} characters.`;
+    if (new Set(options.map((option) => option.trim())).size !== options.length) {
+      return "two options are the same.";
+    }
+  } else if (input.options !== undefined) {
+    return "only decide takes options.";
+  }
+  if (input.kind === "act" && input.url === undefined) {
+    return "act needs url: the page where the user does it.";
+  }
+  if (input.url !== undefined && !URL.canParse(input.url)) {
+    return "url is not an absolute URL.";
+  }
+  if (input.key !== undefined && !keyPattern.test(input.key)) {
+    return "key is letters, digits and : . _ / @ -, up to 80, like `deploy:staging`.";
+  }
+  if (input.ended === true && input.key === undefined) return "ended needs the key it ends.";
+  if (input.etaKind !== undefined && input.eta === undefined) return "etaKind needs eta.";
+  if (input.eta !== undefined) {
+    const at = openItemWaitUntilInstant(input.eta);
+    if (at === null) return "eta is not an ISO time like 2026-12-09T19:00:00Z.";
+    if (input.ended !== true && at <= now) return "eta is in the past.";
+  }
+  return null;
+}
+
+export const TellUserResult = Schema.Struct({
+  itemId: InfoItemId,
+  state: InfoItemState,
+  /** The open item it landed on. */
+  answers: Schema.optional(OpenItemId),
+  /** The item with the same key it replaced, and how far that one got. */
+  replaced: Schema.optional(Schema.Struct({ itemId: InfoItemId, state: InfoItemState })),
+  /** Set when T3 filled the eta from its own data. */
+  eta: Schema.optional(IsoDateTime),
+  etaKind: Schema.optional(InfoItemEtaKind),
+});
+export type TellUserResult = typeof TellUserResult.Type;
+
+export const InfoItemEtaChange = Schema.Struct({
+  eta: IsoDateTime,
+  etaKind: InfoItemEtaKind,
+  at: IsoDateTime,
+});
+export type InfoItemEtaChange = typeof InfoItemEtaChange.Type;
+
+export const InfoItem = Schema.Struct({
+  itemId: InfoItemId,
+  kind: InfoItemKind,
+  text: Schema.String,
+  source: InfoItemSource,
+  threadId: Schema.NullOr(ThreadId),
+  about: Schema.optional(OpenItemId),
+  key: Schema.optional(Schema.String),
+  options: Schema.optional(Schema.Array(Schema.String)),
+  url: Schema.optional(Schema.String),
+  eta: Schema.optional(IsoDateTime),
+  etaKind: Schema.optional(InfoItemEtaKind),
+  /** Earlier etas of this key, oldest first, so a slip shows. */
+  etaHistory: Schema.optional(Schema.Array(InfoItemEtaChange)),
+  /** Earlier items of this key, newest first. */
+  earlier: Schema.optional(
+    Schema.Array(Schema.Struct({ kind: InfoItemKind, text: Schema.String, at: IsoDateTime })),
+  ),
+  state: InfoItemState,
+  createdAt: IsoDateTime,
+  deliveredAt: Schema.optional(IsoDateTime),
+  seenAt: Schema.optional(IsoDateTime),
+  doneAt: Schema.optional(IsoDateTime),
+  /** The option the user picked on a decision. */
+  answer: Schema.optional(Schema.String),
+});
+export type InfoItem = typeof InfoItem.Type;
+
+/** A thread whose latest turn ended without telling the user anything. */
+export const InfoTurnEnd = Schema.Struct({
+  threadId: ThreadId,
+  endedAt: IsoDateTime,
+  /** The start of the turn's last message, quoted on the request card. */
+  lastMessage: Schema.String,
+});
+export type InfoTurnEnd = typeof InfoTurnEnd.Type;
+
+export const InfoItemsListResult = Schema.Struct({
+  items: Schema.Array(InfoItem),
+  turnEnds: Schema.Array(InfoTurnEnd),
+});
+export type InfoItemsListResult = typeof InfoItemsListResult.Type;
+
+export const InfoItemsSubscribeInput = Schema.Struct({});
+export type InfoItemsSubscribeInput = typeof InfoItemsSubscribeInput.Type;
+
+export const InfoItemsMarkInput = Schema.Struct({
+  itemIds: Schema.Array(InfoItemId).check(Schema.isMaxLength(200)),
+});
+export type InfoItemsMarkInput = typeof InfoItemsMarkInput.Type;
+
+export const InfoItemsAnswerInput = Schema.Struct({
+  itemId: InfoItemId,
+  option: Schema.String,
+});
+export type InfoItemsAnswerInput = typeof InfoItemsAnswerInput.Type;
+
+export const InfoItemsItemInput = Schema.Struct({ itemId: InfoItemId });
+export type InfoItemsItemInput = typeof InfoItemsItemInput.Type;
+
+export const InfoItemsAck = Schema.Struct({ updated: Schema.Number });
+export type InfoItemsAck = typeof InfoItemsAck.Type;
+
+/** How often one model ends a result turn without `tell_user`, over its last result turns. */
+export const InfoMissRate = Schema.Struct({
+  model: Schema.String,
+  resultTurns: Schema.Number,
+  misses: Schema.Number,
+  falsePositives: Schema.Number,
+  feltMissesToday: Schema.Number,
+  /** Whether inferred items of this model show to the user. */
+  showing: Schema.Boolean,
+  showingSince: Schema.optional(IsoDateTime),
+});
+export type InfoMissRate = typeof InfoMissRate.Type;
+
+export class InfoItemsError extends Schema.TaggedError<InfoItemsError>()("InfoItemsError", {
+  message: Schema.String,
+}) {}
