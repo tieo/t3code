@@ -62,6 +62,7 @@ export const serverClient = Effect.fn("RunningServer.serverClient")(function* (
       label: CLI_SESSION_LABEL,
       ttl: CLI_SESSION_TTL,
     }),
+    revoke: environmentAuth.revokeSession,
   });
   return yield* HttpApiClient.make(EnvironmentHttpApi, {
     baseUrl: origin,
