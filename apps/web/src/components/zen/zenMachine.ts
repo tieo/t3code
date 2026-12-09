@@ -57,6 +57,7 @@ import {
 import {
   applyZenOutboxOps,
   canTakeBackZenOutbox,
+  isZenOutboxExpired,
   isZenOutboxSettledStale,
   zenOutboxAnswerId,
   zenOutboxBackoffUntil,
@@ -64,6 +65,7 @@ import {
   zenOutboxNextStep,
   zenOutboxShowsRefusal,
   zenOutboxWaits,
+  ZEN_OUTBOX_EXPIRE_MS,
   ZEN_STEP_BOUND_MS,
   type ZenOutboxEntries,
   type ZenOutboxGone,
@@ -234,6 +236,8 @@ export interface ZenRefusal {
   /** What the user gave, when it has words: a typed text or the options picked. */
   readonly text: string | null;
   readonly message: string | null;
+  /** It waited too long unsent, so it never went out. */
+  readonly expired: boolean;
   /** The request an answer or decision was for, whose section shows it. */
   readonly requestId: string | null;
 }
@@ -282,6 +286,7 @@ type ZenThen =
       readonly message: string | null;
       readonly notesSent: boolean;
       readonly adopted?: true;
+      readonly expired?: true;
     }
   | { readonly kind: "queued"; readonly entry: ZenOutboxEntry }
   /** Adopted from a closed page, whose pins come back to this window as its own. */
@@ -289,6 +294,8 @@ type ZenThen =
       readonly kind: "taken-back";
       readonly id: string;
       readonly adopted?: true;
+      /** What a closed page's take-back removed there, handed on with it. */
+      readonly held?: ReadonlyArray<ZenOutboxEntry>;
       /** The item it closed, closed again should the store find the entry already on its way. */
       readonly closed?: {
         readonly key: string;
@@ -439,6 +446,7 @@ export type ZenToast =
       readonly thread: ScopedThreadRef;
       readonly kept: boolean;
       readonly message: string | null;
+      readonly expired?: true;
       readonly about: ReadonlyArray<string>;
     }
   | { readonly kind: "pins-moved"; readonly thread: ScopedThreadRef }
@@ -909,7 +917,17 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
   };
   const rawUnstored = state.outbox.writes.flatMap((write) =>
     write.ops.flatMap((op, index): ReadonlyArray<ZenOutboxOp> => {
-      if (op.op === "take-back") return takenBackHere.has(op.commandId) ? [] : [op];
+      if (op.op === "take-back") {
+        if (takenBackHere.has(op.commandId)) return [];
+        const held =
+          write.optimistic[index]?.removed ??
+          state.outbox.handedOn.flatMap((queued) =>
+            queued.entry.id === op.id && queued.entry.commandId === op.commandId
+              ? [queued.entry]
+              : [],
+          );
+        return [held.length > 0 ? { ...op, held } : op];
+      }
       if (op.op === "settle" && op.outcome === "ok") {
         const onlyLocal = unstoredQueued.has(op.commandId) && !maybeStoredQueued.has(op.commandId);
         const sameAtomicQueue =
@@ -1667,6 +1685,7 @@ function queued(ctx: Ctx, entry: ZenOutboxEntry, result: ZenOutboxOpResult, ende
         outcome: entry.settled.outcome,
         message: entry.settled.message ?? null,
         notesSent: entry.settled.notesSent === true,
+        ...(entry.settled.expired === true ? { expired: true as const } : {}),
       },
       [],
     );
@@ -1906,7 +1925,12 @@ const answerText = (answers: Readonly<Record<string, PendingUserInputAnswer>>) =
 /** What a refused entry tells on its item's card; an undo's refusal only a toast tells. */
 function refusalOf(entry: ZenOutboxEntry): ZenRefusal | null {
   if (entry.settled?.outcome !== "refused" || !zenOutboxShowsRefusal(entry)) return null;
-  const base = { id: entry.id, message: entry.settled.message ?? null, requestId: null };
+  const base = {
+    id: entry.id,
+    message: entry.settled.message ?? null,
+    expired: entry.settled.expired === true,
+    requestId: null,
+  };
   switch (entry.kind) {
     case "answer":
       return {
@@ -2697,6 +2721,7 @@ function settledHere(
 ) {
   const { entry, outcome, message, notesSent } = then;
   const thread = threadOf(entry);
+  const expired = then.expired === true ? { expired: true as const } : {};
   switch (entry.kind) {
     case "answer": {
       if (outcome === "ok") {
@@ -2716,6 +2741,7 @@ function settledHere(
           thread,
           kept,
           message,
+          ...expired,
           about: [entry, ...notes].map((gone) => gone.commandId),
         },
       });
@@ -2739,6 +2765,7 @@ function settledHere(
           thread,
           kept: keepText(ctx, [entry]),
           message,
+          ...expired,
           about: [entry.commandId],
         },
       });
@@ -2759,6 +2786,7 @@ function settledHere(
             thread,
             kept: keepText(ctx, [entry]),
             message,
+            ...expired,
             about: [entry.commandId],
           },
         });
@@ -2839,10 +2867,13 @@ function follow(
         if (result.took) {
           // Taken back before any copy reached the store: what it held comes back from this
           // window's own copy of it, handed on to another page.
+          const copies = handedOn.flatMap((op) => (op.entry.id === then.id ? [op.entry] : []));
           const removed =
             result.removed.length > 0
               ? result.removed
-              : handedOn.flatMap((op) => (op.entry.id === then.id ? [op.entry] : []));
+              : copies.length > 0
+                ? copies
+                : (then.held ?? []);
           tookBack(ctx, removed, then.adopted === true);
           break;
         }
@@ -3219,10 +3250,18 @@ function deliver(ctx: Ctx) {
         notes: false,
       })),
     );
+  for (const entry of Object.values(ctx.s.outbox.entries))
+    if (ctx.s.outbox.sending[entry.id] === undefined && isZenOutboxExpired(entry, now))
+      expire(ctx, entry);
   const rechecks: number[] = [];
   for (const entry of Object.values(ctx.s.outbox.entries)) {
     if (entry.settled !== undefined || ctx.s.outbox.sending[entry.id] !== undefined) continue;
-    if (!ctx.s.ready.has(entry.environmentId)) continue;
+    if (!ctx.s.ready.has(entry.environmentId)) {
+      // Waiting on its machine, it shows as not sent once it waited too long.
+      if (entry.kind !== "reopen" && canTakeBackZenOutbox(entry))
+        rechecks.push(Date.parse(entry.queuedAt) + ZEN_OUTBOX_EXPIRE_MS);
+      continue;
+    }
     if (ctx.s.outbox.storeFailed && !ownOnlyHere(ctx.s, entry)) continue;
     const refusedAt = ctx.s.outbox.claimRefused[entry.id];
     if (refusedAt !== undefined && refusedAt + CLAIM_PAUSE_MS > now) {
@@ -3243,6 +3282,43 @@ function deliver(ctx: Ctx) {
     else claimStep(ctx, entry, step, landed);
   }
   if (rechecks.length > 0) ctx.effects.push({ type: "wake", at: Math.min(...rechecks) });
+}
+
+/**
+ * An entry that waited too long unsent shows as not sent, as a refusal does, instead of landing
+ * long after the user moved on. The store ends it only while no window has tried it.
+ */
+function expire(ctx: Ctx, entry: ZenOutboxEntry) {
+  const own = entry.queuedBy === ctx.s.windowId;
+  writeOutbox(
+    ctx,
+    [
+      {
+        op: "settle",
+        id: entry.id,
+        commandId: entry.commandId,
+        by: ctx.s.windowId,
+        outcome: "refused",
+        message: null,
+        notesSent: false,
+        drop: own && !zenOutboxShowsRefusal(entry),
+        expired: true,
+      },
+    ],
+    [
+      {
+        op: 0,
+        follow: {
+          kind: "settled",
+          entry,
+          outcome: "refused",
+          message: null,
+          notesSent: false,
+          expired: true,
+        },
+      },
+    ],
+  );
 }
 
 /** A step that did not answer within its bound counts as one that may have landed. */
@@ -3604,7 +3680,12 @@ function apply(ctx: Ctx, event: ZenEvent) {
               ? [
                   {
                     op: index,
-                    follow: { kind: "taken-back" as const, id: op.id, adopted: true as const },
+                    follow: {
+                      kind: "taken-back" as const,
+                      id: op.id,
+                      adopted: true as const,
+                      ...(op.held === undefined ? {} : { held: op.held }),
+                    },
                   },
                 ]
               : op.op === "settle" && op.entry !== undefined
@@ -3618,6 +3699,7 @@ function apply(ctx: Ctx, event: ZenEvent) {
                         message: op.message,
                         notesSent: op.notesSent,
                         adopted: true as const,
+                        ...(op.expired === true ? { expired: true as const } : {}),
                       },
                     },
                   ]
