@@ -159,13 +159,15 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const mcp = yield* McpServer.McpServer;
+      // Which tools, not their order: registration order follows how the toolkit layers build.
       const alwaysLoad = mcp.tools
         .filter(({ tool }) => tool._meta?.["anthropic/alwaysLoad"] !== undefined)
-        .map(({ tool }) => [tool.name, tool._meta]);
+        .map(({ tool }) => [tool.name, tool._meta])
+        .toSorted(([left], [right]) => String(left).localeCompare(String(right)));
       expect(alwaysLoad).toEqual([
-        ["t3_background_wait", { "anthropic/alwaysLoad": true }],
         ["request_secret", { "anthropic/alwaysLoad": true }],
         ["send_to_user", { "anthropic/alwaysLoad": true }],
+        ["t3_background_wait", { "anthropic/alwaysLoad": true }],
       ]);
     }).pipe(Effect.provide(layerAdvertisedTools)),
 );
