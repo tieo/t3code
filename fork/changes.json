@@ -202,7 +202,7 @@
     },
     {
       "id": "restart-hold-autosend",
-      "summary": "Messages a server restart held go out once the provider history says whether they arrived",
+      "summary": "Messages a server restart held go out once the provider history says whether they arrived (Claude by attempt or turn derived uuids, Codex by client id); one the agent got is not resent and its cut turn continues; usage limit holds keep waiting on the seat; a queue held after a provider failure retries after 1, 5 and 15 minutes",
       "terms": [
         "restart held queue",
         "messages held after restart",

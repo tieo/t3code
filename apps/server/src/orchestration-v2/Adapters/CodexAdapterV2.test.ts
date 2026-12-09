@@ -13267,6 +13267,7 @@ describe("CodexAdapterV2 message delivery", () => {
             nativeThreadRef: { nativeId },
           } as never,
           providerTurnId: null,
+          attemptId: null,
           messageId: MessageId.make(messageId),
           sentAt: DateTime.makeUnsafe("2026-12-09T10:00:00.000Z"),
         });
@@ -13295,6 +13296,7 @@ describe("CodexAdapterV2 message delivery", () => {
             nativeThreadRef: { nativeId: "codex-thread" },
           } as never,
           providerTurnId: null,
+          attemptId: null,
           messageId: MessageId.make("message:read"),
           sentAt: DateTime.makeUnsafe("2026-12-09T10:00:00.000Z"),
         }),
