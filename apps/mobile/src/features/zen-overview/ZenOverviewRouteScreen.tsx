@@ -22,12 +22,14 @@ import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
+import { m } from "../../i18n/messages";
 import { useAppActive } from "../../lib/appState";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { startOpeningEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { buildHomeListFilterMenuItems } from "../home/home-list-filter-menu";
 import { openSettings } from "../settings/settings-navigation";
 import { createItemReporter, SEEN_BATCH_MS, type ItemReport } from "./zenSeen";
 import { ZenOverviewRow } from "./ZenOverviewRow";
@@ -96,7 +98,11 @@ export function ZenOverviewRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const locale = useFormattingLocale();
-  const { overview, filter, unknownMachines, now } = useZenOverview();
+  const { overview, hosts, unknownMachines, now } = useZenOverview();
+  const shownNames = hosts.options
+    .filter((option) => hosts.shown.includes(option.environmentId))
+    .map((option) => option.label)
+    .join(", ");
   const projects = useProjects();
   const appActive = useAppActive();
   const focused = useIsFocused();
@@ -154,14 +160,14 @@ export function ZenOverviewRouteScreen() {
   const header = (
     <View className="gap-2 px-4 pb-1 pt-2">
       <View className="flex-row flex-wrap items-center gap-2">
-        {filter === null ? null : (
+        {hosts.shown.length === 0 ? null : (
           <Chip
             icon="desktopcomputer"
             trailingIcon="xmark"
             selected
-            label={filter.label}
-            accessibilityLabel={gt`Showing ${{ host: filter.label }} only. Shows every host`}
-            onPress={filter.clear}
+            label={shownNames}
+            accessibilityLabel={gt`Showing ${{ host: shownNames }} only. Shows every host`}
+            onPress={() => hosts.show(null)}
           />
         )}
         <View className="flex-1" />
@@ -237,6 +243,27 @@ export function ZenOverviewRouteScreen() {
       <AppBar
         title={gt({ context: "page title, the overview of every session" })`Zen`}
         onBack={() => navigation.goBack()}
+        menus={
+          hosts.options.length < 2 && hosts.shown.length === 0
+            ? []
+            : [
+                {
+                  title: gt`Filter hosts`,
+                  icon: "line.3.horizontal.decrease",
+                  items: buildHomeListFilterMenuItems(
+                    {
+                      environments: hosts.options,
+                      projects: [],
+                      shownEnvironmentIds: hosts.shown,
+                      selectedProjectKey: null,
+                      onEnvironmentChange: hosts.show,
+                      onProjectChange: () => {},
+                    },
+                    m,
+                  ),
+                },
+              ]
+        }
       />
       <LegendList
         renderScrollComponent={NativeScrollView}

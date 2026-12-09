@@ -6,6 +6,7 @@ import {
   type ZenRowItem,
   type ZenSectionId,
 } from "@t3tools/client-runtime/state/zen-overview";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
@@ -26,7 +27,6 @@ import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -45,13 +45,22 @@ import { ZenRow, type ZenRowActions, ZenRowActionsContext } from "./ZenOverviewR
 import {
   hostFilterAtom,
   machineLabelsAtom,
+  showHosts,
   unknownHostsAtom,
   zenOverviewAtom,
 } from "./zenState.ts";
 
+type HostChips = {
+  readonly options: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }>;
+  readonly shown: ReadonlyArray<EnvironmentId>;
+};
+
 type Rows = {
   limit: { readonly limit: ZenLimitPill };
-  host: { readonly label: string };
+  host: { readonly hosts: HostChips };
   notice: { readonly text: string };
   section: { readonly section: ZenSectionId; readonly count: number };
   row: { readonly row: ZenOverviewRow; readonly version: string };
@@ -136,37 +145,55 @@ function LimitRow(props: { readonly limit: ZenLimitPill }) {
 }
 
 /** The thread list's host filter, which the overview shares; the x shows every host again. */
-function HostRow(props: { readonly label: string }) {
+/** The host filter the thread list shares: every host, or the one it is narrowed to. */
+function HostRow(props: { readonly hosts: HostChips }) {
   const theme = useTheme();
   const m = useMessages();
+  const chips = [
+    { id: null, label: m(msg("All environments")), on: props.hosts.shown.length === 0 },
+    ...props.hosts.options.map((option) => ({
+      id: option.environmentId,
+      label: option.label,
+      on: props.hosts.shown.includes(option.environmentId),
+    })),
+  ];
   return (
-    <View layout={{ flexDirection: "row", paddingLeft: 12, paddingTop: 6 }}>
-      <Pressable
-        onPress={() =>
-          void savePreferences({
-            threadListFilters: { ...readPreferences().threadListFilters, environmentId: null },
-          })
-        }
-        layout={{
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 6,
-          height: 28,
-          paddingLeft: 10,
-          paddingRight: 8,
-        }}
-        style={{ background: theme.subtle, cornerRadius: 14 }}
-      >
-        <Icon name="server.rack" size={12} color={theme.icon} />
-        <Text fontSize={12} color={theme.foreground} numberOfLines={1}>
-          {m(
-            msg({ context: "Zen overview: the host the sessions are filtered to" })`Host: ${{
-              host: props.label,
-            }}`,
+    <View
+      layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6, paddingLeft: 12, paddingTop: 6 }}
+    >
+      {chips.map((chip) => (
+        <Pressable
+          key={chip.id ?? "all"}
+          onPress={() => showHosts(chip.id === null ? [] : [chip.id])}
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            height: 28,
+            paddingLeft: 10,
+            paddingRight: 10,
+          }}
+          style={{
+            background: chip.on ? theme.primary : theme.subtle,
+            cornerRadius: 14,
+          }}
+        >
+          {chip.id === null ? null : (
+            <Icon
+              name="server.rack"
+              size={12}
+              color={chip.on ? theme.primaryForeground : theme.icon}
+            />
           )}
-        </Text>
-        <Icon name="xmark" size={11} color={theme.iconMuted} />
-      </Pressable>
+          <Text
+            fontSize={12}
+            color={chip.on ? theme.primaryForeground : theme.foreground}
+            numberOfLines={1}
+          >
+            {chip.label}
+          </Text>
+        </Pressable>
+      ))}
     </View>
   );
 }
@@ -236,7 +263,7 @@ function EmptyRow() {
 
 const renderers: ListRenderers<Rows> = {
   limit: ({ item }) => <LimitRow limit={item.data.limit} />,
-  host: ({ item }) => <HostRow label={item.data.label} />,
+  host: ({ item }) => <HostRow hosts={item.data.hosts} />,
   notice: ({ item }) => <NoticeRow text={item.data.text} />,
   section: ({ item }) => <SectionRow section={item.data.section} count={item.data.count} />,
   row: ({ item }) => <ZenRow row={item.data.row} />,
@@ -310,7 +337,10 @@ export function ZenOverviewScreen() {
         limit: (left, right) =>
           left.data.limit.provider === right.data.limit.provider &&
           left.data.limit.eta === right.data.limit.eta,
-        host: (left, right) => left.data.label === right.data.label,
+        host: (left, right) =>
+          left.data.hosts.shown.join() === right.data.hosts.shown.join() &&
+          left.data.hosts.options.map((option) => option.label).join() ===
+            right.data.hosts.options.map((option) => option.label).join(),
         notice: (left, right) => left.data.text === right.data.text,
         section: (left, right) =>
           left.data.section === right.data.section && left.data.count === right.data.count,
@@ -336,9 +366,9 @@ export function ZenOverviewScreen() {
         key: `limit:${limit.environmentId}:${limit.key}`,
         data: { limit },
       })),
-      ...(hostFilter === null
+      ...(hostFilter.options.length < 2 && hostFilter.shown.length === 0
         ? []
-        : [{ type: "host" as const, key: "host", data: { label: hostFilter.label } }]),
+        : [{ type: "host" as const, key: "host", data: { hosts: hostFilter } }]),
       ...(unknownText === null
         ? []
         : [{ type: "notice" as const, key: "unknown", data: { text: unknownText } }]),

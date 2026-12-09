@@ -13578,7 +13578,6 @@
   "d54e84c825232c67": "Deleted",
   "1f613ac2162219c0": "Limited",
   "8d401bed9ecbd120": ["Limited · resets ", ["at"]],
-  "53be35e807f5d2dc": ["Host: ", ["host"]],
   "daf4d93e69ebbc7a": "No sessions",
   "ef4ca51cb08c1802": ["Not known yet: ", ["machines"]],
   "92770784df888dc9": "Start Zen",
@@ -13643,5 +13642,6 @@
   "b9bc4afd10a7f04c": "Zen",
   "4d76c55c33a91e34": [["count"], " more"],
   "70130c3d39a795b0": "Mark as read",
-  "da21e8a6df0a5531": "Opens the Zen overview"
+  "da21e8a6df0a5531": "Opens the Zen overview",
+  "4793864ee3d4fb8e": "Filter hosts"
 }
