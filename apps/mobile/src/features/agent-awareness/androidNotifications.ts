@@ -17,6 +17,8 @@ interface AndroidAgentNotifications {
     scheme: string,
   ): Promise<void>;
   serverPushUnregister?(instance: string): void;
+  serverPushInstances?(): string[];
+  serverPushSetRenewal?(instance: string, renewUrl: string, token: string): void;
   addListener?(
     event: "onServerPushChange",
     listener: (event: { readonly instance: string }) => void,
