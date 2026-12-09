@@ -2609,7 +2609,11 @@ function sendStep(ctx: Ctx, id: string, commandId: string) {
   if (sending === undefined || sending.entry.commandId !== commandId) return;
   const entry = ctx.s.outbox.entries[id] ?? sending.entry;
   // An end this window took on meanwhile, as from a closed page's hand-off, ends the send too.
-  if (entry.commandId === commandId && entry.settled !== undefined) {
+  const stored = ctx.s.outbox.entries[id];
+  if (
+    (entry.commandId === commandId && entry.settled !== undefined) ||
+    (stored?.commandId !== commandId && ctx.s.outbox.gone[commandId] !== undefined)
+  ) {
     setOutbox(ctx, { sending: without(ctx.s.outbox.sending, id) });
     return;
   }
