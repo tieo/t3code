@@ -141,11 +141,7 @@ export function useComposerResume(input: ComposerResumeInput) {
           ...(modelSelection
             ? {
                 modelSelection,
-                modelPickBasis: sentModelPickBasis(
-                  modelSelection,
-                  draft?.modelPickBasis,
-                  activeThread,
-                ),
+                modelPickBasis: sentModelPickBasis(modelSelection, draft?.modelPickBasis),
               }
             : {}),
           message: {
