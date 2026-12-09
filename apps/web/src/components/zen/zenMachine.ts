@@ -858,9 +858,13 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
   const droppedHere = new Set<string>();
   const replacedHere = new Set<string>();
   const replacedBy = new Map<string, string>();
+  // Commands a later queueing here replaced, even ones this page held only as handed on: a copy
+  // adopted back afterwards is stale.
+  const endedHere = new Set<string>();
   for (const write of state.outbox.writes) {
     for (const [index, op] of write.ops.entries()) {
       if (op.op === "queue") {
+        for (const ended of op.ends ?? []) endedHere.add(ended);
         unstoredQueued.add(op.entry.commandId);
         if (!write.failed || write.hadUncertain === true) maybeStoredQueued.add(op.entry.commandId);
         for (const gone of write.optimistic[index]?.removed ?? []) {
@@ -954,7 +958,8 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
         removedByHandled.has(op.entry.commandId) ||
         takenBackHere.has(op.entry.commandId) ||
         droppedHere.has(op.entry.commandId) ||
-        replacedHere.has(op.entry.commandId)
+        replacedHere.has(op.entry.commandId) ||
+        endedHere.has(op.entry.commandId)
       )
         return [];
       const seen = entries[op.entry.id];
