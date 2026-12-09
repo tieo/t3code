@@ -157,8 +157,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        '    if (then.kind === "taken-back") return then.adopted !== true && onlyHere(outbox, then.id);',
-        '    if (then.kind === "taken-back") return true;',
+        "        then.adopted !== true &&\n        onlyHere(outbox, then.id) &&\n        !takesHanded(op) &&\n        outbox.adopted[then.id] === undefined\n",
+        "        true\n",
       ],
     ],
   },
@@ -610,8 +610,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        '    if (then.kind === "taken-back") return then.adopted !== true && onlyHere(outbox, then.id);',
-        '    if (then.kind === "taken-back") return onlyHere(outbox, then.id);',
+        "        then.adopted !== true &&\n        onlyHere(outbox, then.id) &&\n        !takesHanded",
+        "        onlyHere(outbox, then.id) &&\n        !takesHanded",
       ],
     ],
   },
@@ -632,8 +632,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        "        replacedHere.has(op.entry.commandId)",
-        "        (replacedHere.has(op.entry.commandId) && false)",
+        "        ((replacedHere.has(op.entry.commandId) || endedHere.has(op.entry.commandId)) &&",
+        "        (false &&",
       ],
     ],
   },
@@ -865,7 +865,7 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     name: "R80 the store brings back an entry taken back before it held it",
     rule: "delivered once",
     file: "zenOutbox.ts",
-    edits: [["if (current === undefined && gone[op.commandId] === undefined) {", "if (false) {"]],
+    edits: [["        if (!same && gone[op.commandId] === undefined) {", "        if (false) {"]],
   },
   {
     name: "R81 an entry taken from a hand-off goes out without the store",
@@ -1009,7 +1009,7 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     name: "R98 a take-back of notes handed on ends here while the store refuses it",
     rule: "delivered once",
     file: "zenMachine.ts",
-    edits: [["onlyHere(outbox, then.id) && !takesHanded(op);", "onlyHere(outbox, then.id);"]],
+    edits: [["        !takesHanded(op) &&\n        outbox.adopted", "        outbox.adopted"]],
   },
   {
     name: "R99 a closing page leaves out another window's notes its replacement dropped",
@@ -1116,7 +1116,9 @@ function check(mutation: Mutation, index: number): Promise<Result> {
             ? { outcome: "MISSED", detail: "" }
             : violation !== undefined
               ? { outcome: "caught", detail: violation.slice(0, 300) }
-              : { outcome: "ERROR", detail: (failed ?? error.message).slice(0, 300) },
+              : lines.some((line) => line.includes("keeps changing the store"))
+                ? { outcome: "caught", detail: "a window never settles" }
+                : { outcome: "ERROR", detail: (failed ?? error.message).slice(0, 300) },
         );
       },
     );
