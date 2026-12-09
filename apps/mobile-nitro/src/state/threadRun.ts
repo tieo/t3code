@@ -124,7 +124,7 @@ export function resumeThreadRun(
     modelPickBasis:
       settings.modelSelection === undefined
         ? null
-        : sentModelPickBasis(settings.modelSelection, settings.modelPickBasis, projection.thread),
+        : sentModelPickBasis(settings.modelSelection, settings.modelPickBasis),
     messageId: MessageId.make(randomUUID()),
     createdAt: new Date().toISOString(),
     setRuntimeMode: command(threadEnvironment.setRuntimeMode),
