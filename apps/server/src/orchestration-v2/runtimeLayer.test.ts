@@ -8610,7 +8610,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect.each(["no", "Stop", "Stop retrying"] as const)(
+  it.effect.each(["no", "Stop", "Stop retrying", "restart continuation"] as const)(
     "retries a queue a provider failure held after 1, 5 and 15 minutes (ended by: %s)",
     (endedBy) =>
       Effect.gen(function* () {
@@ -8736,6 +8736,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         let failedRunId = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (run) => run.status === "starting",
         )!.id;
+        if (endedBy === "restart continuation") {
+          // A restart held the queue behind the turn it continues; that turn now fails.
+          const { runs } = yield* orchestrator.getThreadProjection(threadId);
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            events: runs
+              .filter((run) => run.status === "queued")
+              .map((run) => ({
+                id: EventId.make(`${run.id}:restart-hold`),
+                type: "run.updated" as const,
+                threadId,
+                runId: run.id,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  ...run,
+                  queueHeld: true,
+                  queueHoldReason: "restart" as const,
+                  queueHeldAt: now,
+                },
+              })),
+          });
+        }
         for (const [index, minutes] of [1, 5, 15].entries()) {
           const { now, projection } = yield* failAtProvider(failedRunId);
           const retry = yield* outbox.get(`effect:queue.failure-retry:${failedRunId}`);
@@ -8756,7 +8779,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                     DateTime.toEpochMillis(now) + minutes * 60_000),
             ),
           );
-          if (endedBy !== "no") {
+          if (endedBy === "Stop" || endedBy === "Stop retrying") {
             // Either way out keeps the queue held for the user; the scheduled retry sends nothing.
             yield* orchestrator.dispatch(
               endedBy === "Stop"

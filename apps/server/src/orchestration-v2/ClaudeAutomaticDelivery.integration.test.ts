@@ -791,17 +791,22 @@ const unreadSteerOutcomes = [
   "a restart follows a Stop that held the queue",
   "a restart cuts off a prompt Claude recorded",
   "a restart cuts off a prompt Claude never recorded",
+  "a resume comes while history is read for a prompt Claude recorded",
   "Claude cancels the turn itself",
 ] as const;
 
 const promptOutcomes = new Set<(typeof unreadSteerOutcomes)[number]>([
   "a restart cuts off a prompt Claude recorded",
   "a restart cuts off a prompt Claude never recorded",
+  "a resume comes while history is read for a prompt Claude recorded",
 ]);
 
 it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome) =>
   Effect.gen(function* () {
     let historyReads = 0;
+    const resumesDuringRead =
+      outcome === "a resume comes while history is read for a prompt Claude recorded";
+    const historyRead = Deferred.makeUnsafe<void>();
     const cwd = yield* checkpointWorkspace("claude-unread-steer");
     const claudeHome = yield* checkpointWorkspace("claude-unread-steer-home");
     const sdkMessages = yield* Queue.unbounded<SDKMessage>();
@@ -1142,7 +1147,7 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
       };
       transcripts["a restart cuts it off and the first history read hangs"] =
         transcripts["a restart cuts it off after Claude recorded it"]!;
-      if (outcome === "a restart cuts off a prompt Claude recorded") {
+      if (outcome === "a restart cuts off a prompt Claude recorded" || resumesDuringRead) {
         transcripts[outcome] = [
           reply(olderStamp),
           JSON.stringify({
@@ -1230,14 +1235,22 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
       // History reads that time out or miss are tried again after a while, here a short one.
       yield* orchestrator.recoverDelegatedTasks.pipe(
         Effect.provideService(Orchestrator.RestartDeliveryTiming, {
-          checkTimeout: Duration.millis(200),
+          checkTimeout: resumesDuringRead ? Duration.seconds(30) : Duration.millis(200),
           patience: Duration.seconds(5),
           retryDelay: Duration.millis(10),
           flushDelay: Duration.millis(10),
-          startupWait: Duration.seconds(30),
+          startupWait: resumesDuringRead ? Duration.zero : Duration.seconds(30),
         }),
         TestClock.withLive,
       );
+      if (resumesDuringRead) {
+        // Send all while history is still read waits for the answer instead of resending.
+        const resume = yield* orchestrator
+          .dispatch({ type: "queue.resume", commandId: CommandId.make("resume"), threadId })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(historyRead, undefined);
+        yield* Fiber.join(resume);
+      }
       const after = yield* orchestrator.getThreadProjection(threadId);
       const runOf = (messageId: MessageId) =>
         after.runs.find((run) => run.userMessageId === messageId);
@@ -1254,7 +1267,7 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
         ]);
         return;
       }
-      if (outcome === "a restart cuts off a prompt Claude recorded") {
+      if (outcome === "a restart cuts off a prompt Claude recorded" || resumesDuringRead) {
         // Claude took the prompt before the restart, so it is not sent again: its turn continues.
         const before = runOf(MessageId.make("before"));
         assert.equal(before?.status, "cancelled");
@@ -1275,11 +1288,16 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
             ),
           ),
         );
-        // What Claude did not get waits for that continuation.
-        assert.deepEqual(yield* queuedOrder, [
-          [steerId, true],
-          [MessageId.make("after"), true],
-        ]);
+        // What Claude did not get waits for that continuation, or goes out on the resume.
+        assert.deepEqual(
+          yield* queuedOrder,
+          resumesDuringRead
+            ? [[MessageId.make("after"), false]]
+            : [
+                [steerId, true],
+                [MessageId.make("after"), true],
+              ],
+        );
         assert.equal(offers.length, 2);
         return;
       }
@@ -1328,16 +1346,26 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
         ProviderReplayHarness.layerWithRegistry(
           { name: "claude-unread-steer" },
           ProviderAdapterRegistry.layerSingle(
-            outcome === "a restart cuts it off and the first history read hangs"
+            resumesDuringRead
               ? {
                   ...adapter,
-                  // A slow disk says nothing about the steer, so the read is tried again.
                   messageDelivery: (input) =>
-                    historyReads++ === 0
-                      ? Effect.never
-                      : (adapter.messageDelivery?.(input) ?? Effect.succeed("unknown" as const)),
+                    Deferred.await(historyRead).pipe(
+                      Effect.andThen(
+                        adapter.messageDelivery?.(input) ?? Effect.succeed("unknown" as const),
+                      ),
+                    ),
                 }
-              : adapter,
+              : outcome === "a restart cuts it off and the first history read hangs"
+                ? {
+                    ...adapter,
+                    // A slow disk says nothing about the steer, so the read is tried again.
+                    messageDelivery: (input) =>
+                      historyReads++ === 0
+                        ? Effect.never
+                        : (adapter.messageDelivery?.(input) ?? Effect.succeed("unknown" as const)),
+                  }
+                : adapter,
           ),
           { runEffectWorker: false },
         ),
