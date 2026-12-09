@@ -12143,6 +12143,16 @@
   "fb3e47fd490abb12": "Borrar búsqueda de hilos",
   "73c444d8a301d049": "Primero abre un formulario de tarea programada.",
   "82d19e72f239570e": "No hay hilos coincidentes",
+  "7651c5078078e193": "Push desde tus servidores",
+  "99bc9942d9be21fe": "Instala ntfy para recibir alertas",
+  "596595fc5e807b39": [
+    "Permite las notificaciones de ",
+    ["product"],
+    " en los Ajustes del sistema."
+  ],
+  "a133aff6680bdf00": "La app de push no respondió.",
+  "5e615e74773b4bfa": ["La app de push no pudo registrar este teléfono: ", ["reason"]],
+  "e9a8f70dc072fb15": ["Falló el último push: ", ["reason"]],
   "bff2cac3aec08574": "Descargando…",
   "e53efea34895f488": "Actualización lista",
   "e0f68c2e11d6a0a1": "Reiniciando…",

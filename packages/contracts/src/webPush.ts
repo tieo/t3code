@@ -8,32 +8,34 @@ export type WebPushNotificationKind = typeof WebPushNotificationKind.Type;
 
 const Base64Url = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]+$/));
 
-// The browsers' push services. The server posts to no other host, so a client
-// allowed to subscribe cannot make it send requests into its own network.
-const PUSH_SERVICE_HOSTS = [
-  /^fcm\.googleapis\.com$/,
-  /^updates\.push\.services\.mozilla\.com$/,
-  /^(?:[a-z0-9-]+\.)*push\.apple\.com$/,
-  /^(?:[a-z0-9-]+\.)*notify\.windows\.com$/,
-];
+// A push service is a public HTTPS host: the browsers' services or a UnifiedPush server such as
+// ntfy, which Android apps without Google services receive through. Addresses, single-label and
+// private-use names and other ports are refused, so a client allowed to subscribe cannot make the
+// server post into its own network.
+const PRIVATE_NAME =
+  /(?:^|\.)(?:localhost|local|internal|intranet|lan|home|corp|private|home\.arpa)$/;
 
 export function isPushServiceEndpoint(endpoint: string): boolean {
   if (!URL.canParse(endpoint)) return false;
   const url = new URL(endpoint);
+  const host = url.hostname.toLowerCase();
   return (
     url.protocol === "https:" &&
     url.port === "" &&
-    PUSH_SERVICE_HOSTS.some((host) => host.test(url.hostname))
+    url.username === "" &&
+    url.password === "" &&
+    host.includes(".") &&
+    !host.startsWith("[") &&
+    !/^[\d.]+$/.test(host) &&
+    !PRIVATE_NAME.test(host)
   );
 }
 
 export const WebPushSubscribeInput = Schema.Struct({
-  /** The browser's push endpoint, at one of the browsers' push services. */
+  /** The device's push endpoint: a browser's push service or a UnifiedPush server. */
   endpoint: Schema.String.check(
     Schema.isMaxLength(2048),
-    Schema.makeFilter(
-      (endpoint) => isPushServiceEndpoint(endpoint) || "not a browser push service",
-    ),
+    Schema.makeFilter((endpoint) => isPushServiceEndpoint(endpoint) || "not a public push service"),
   ),
   keys: Schema.Struct({
     /** An uncompressed P-256 point: 65 bytes, 87 base64url characters. */
