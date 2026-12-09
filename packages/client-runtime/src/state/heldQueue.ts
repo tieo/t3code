@@ -77,8 +77,12 @@ export function deriveHeldQueueSummaryFromRuns(input: {
   let reason: OrchestrationV2QueueHoldReason | null = null;
   let firstPreview: string | null = null;
   let retryAt: string | null = null;
+  let retries = true;
   for (const entry of input.heldRuns) {
-    if (retryAt === null && entry.run.queueRetryAt !== undefined) {
+    // The retry fires only while every held message waits on the failure.
+    if (entry.run.queueHoldReason !== "failure" || entry.run.queueRetryAt === undefined) {
+      retries = false;
+    } else if (retryAt === null) {
       retryAt = DateTime.formatIso(entry.run.queueRetryAt);
     }
     const heldAt = entry.run.queueHeldAt ?? entry.run.requestedAt;
@@ -100,7 +104,7 @@ export function deriveHeldQueueSummaryFromRuns(input: {
     reason,
     firstPreview,
     usageLimitResetAt: reason === "usageLimit" ? (input.usageLimitResetAt ?? null) : null,
-    retryAt: reason === "failure" ? retryAt : null,
+    retryAt: retries ? retryAt : null,
   };
 }
 
