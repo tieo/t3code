@@ -27,6 +27,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`alerts`,
     msg({ context: "settings search keyword" })`live activity`,
     msg({ context: "settings search keyword" })`agent activity`,
+    "ntfy",
+    "unifiedpush",
   ],
   SettingsAppearance: [
     msg({ context: "settings search keyword" })`theme`,

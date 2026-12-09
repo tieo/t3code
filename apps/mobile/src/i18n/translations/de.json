@@ -11925,6 +11925,16 @@
   "fb3e47fd490abb12": "Thread-Suche leeren",
   "73c444d8a301d049": "Öffne zuerst ein Formular für eine geplante Aufgabe.",
   "82d19e72f239570e": "Keine passenden Threads",
+  "7651c5078078e193": "Push von deinen Servern",
+  "99bc9942d9be21fe": "ntfy für Benachrichtigungen installieren",
+  "596595fc5e807b39": [
+    "Erlaube Benachrichtigungen für ",
+    ["product"],
+    " in den Systemeinstellungen."
+  ],
+  "a133aff6680bdf00": "Die Push-App hat nicht geantwortet.",
+  "5e615e74773b4bfa": ["Die Push-App konnte dieses Telefon nicht registrieren: ", ["reason"]],
+  "e9a8f70dc072fb15": ["Letzter Push fehlgeschlagen: ", ["reason"]],
   "bff2cac3aec08574": "Wird heruntergeladen…",
   "e53efea34895f488": "Update bereit",
   "e0f68c2e11d6a0a1": "Wird neu gestartet…",

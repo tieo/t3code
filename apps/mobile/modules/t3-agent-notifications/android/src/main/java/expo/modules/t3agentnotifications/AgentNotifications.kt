@@ -179,6 +179,35 @@ object AgentNotifications {
     return false
   }
 
+  /** The app is in front with this thread open, so an alert for it would only repeat the screen. */
+  internal fun threadIsOnScreen(path: String): Boolean =
+    path == threadOnScreen &&
+      ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+
+  /** Posts one thread's alert, replacing that thread's previous one. */
+  @Synchronized
+  internal fun postThreadAlert(
+    context: Context,
+    scheme: String,
+    title: String,
+    body: String,
+    group: String,
+    path: String
+  ) {
+    channels(context)
+    postAlert(
+      context,
+      scheme,
+      mapOf(
+        "alert_title" to title,
+        "alert_body" to body,
+        "alert_group" to group,
+        "alert_path" to path
+      ),
+      group
+    )
+  }
+
   private fun postAlert(
     context: Context,
     scheme: String,
