@@ -9,7 +9,7 @@ const { DatabaseSync } = require("node:sqlite");
 
 const script = path.join(__dirname, "t3-restart-when-idle.py");
 
-function makeEnv(statuses, { maxWait = 1500 } = {}) {
+function makeEnv(statuses) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "t3-restart-"));
   const db = path.join(root, "statev2.sqlite");
   const con = new DatabaseSync(db);
@@ -33,7 +33,6 @@ function makeEnv(statuses, { maxWait = 1500 } = {}) {
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
         XDG_RUNTIME_DIR: root,
-        T3_RESTART_MAX_WAIT_S: String(maxWait),
       },
     });
   const mark = path.join(root, "t3code.service-restart-pending");
@@ -49,24 +48,20 @@ test("restarts immediately when idle", () => {
   assert.equal(fs.existsSync(mark), false);
 });
 
-test("waits while busy below the cap, then restarts once the cap passes", () => {
-  const { run, mark, calls } = makeEnv(["running"], { maxWait: 600 });
+test("never restarts while a run is active, however long the new build waits", () => {
+  const { run, mark, calls } = makeEnv(["running"]);
   const first = run();
   assert.equal(first.status, 0, first.stderr);
   assert.equal(calls(), "");
   assert.equal(fs.existsSync(mark), true);
+  assert.match(first.stdout, /waiting for idle with 1 active run/);
 
-  const second = run();
-  assert.equal(second.status, 0, second.stderr);
-  assert.equal(calls(), "");
-
-  const past = new Date(2000, 0, 1);
+  const past = new Date(Date.now() - 24 * 3600_000);
   fs.utimesSync(mark, past, past);
-  const third = run();
-  assert.equal(third.status, 0, third.stderr);
-  assert.match(calls(), /--user restart t3code\.service/);
-  assert.match(third.stdout, /after waiting \d+ min with 1 active run/);
-  assert.equal(fs.existsSync(mark), false);
+  const later = run();
+  assert.equal(later.status, 0, later.stderr);
+  assert.equal(calls(), "");
+  assert.equal(later.stdout, "");
 });
 
 test("restarts when --env value differs even if binary matches, and skips when both match", () => {

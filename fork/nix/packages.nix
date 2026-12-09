@@ -88,6 +88,7 @@ in
       "t3-provider-binaries"
       "t3-instruction-files"
       "t3-mcp-servers"
+      "t3-restart-monitor"
     ]}
     ${lib.concatMapStringsSep "\n" pythonTool [
       "t3-restart-when-idle"

@@ -14,10 +14,17 @@ let
   tool = name: "${cfg.toolsPackage}/bin/${name}";
   uid = toString config.users.users.${cfg.user}.uid;
   serverUnit = "${cfg.serviceName}.service";
-  # The hooks the restart compares: a change to either restarts the server too.
+  # The hooks reach the server through links in /etc, so a new build of one
+  # repoints its link instead of changing the unit: turn end hooks run fresh
+  # each turn, and the server starts a guard anew once its link moves. The
+  # unit, and so the idle restart, sees only whether a hook is set at all.
+  hookLink = name: "/etc/${cfg.serviceName}/${name}";
+  hookLinks =
+    lib.optionalAttrs (cfg.turnEndHooks != null) { "${cfg.serviceName}/turn-end-hooks".source = cfg.turnEndHooks; }
+    // lib.optionalAttrs (cfg.toolCallGuards != null) { "${cfg.serviceName}/tool-call-guards".source = cfg.toolCallGuards; };
   hookEnvironment =
-    lib.optional (cfg.turnEndHooks != null) "T3CODE_TURN_END_HOOKS=${cfg.turnEndHooks}"
-    ++ lib.optional (cfg.toolCallGuards != null) "T3CODE_PRE_TOOL_GUARDS=${cfg.toolCallGuards}";
+    lib.optional (cfg.turnEndHooks != null) "T3CODE_TURN_END_HOOKS=${hookLink "turn-end-hooks"}"
+    ++ lib.optional (cfg.toolCallGuards != null) "T3CODE_PRE_TOOL_GUARDS=${hookLink "tool-call-guards"}";
   relayServiceConfig = {
     User = cfg.user;
     StateDirectory = cfg.relay.stateDirectoryName;
@@ -91,12 +98,12 @@ in
       description = "More environment for the server.";
     };
     turnEndHooks = mkOption {
-      type = types.nullOr types.str;
+      type = types.nullOr types.path;
       default = null;
       description = "Program T3 runs at the end of every provider's turn (T3CODE_TURN_END_HOOKS).";
     };
     toolCallGuards = mkOption {
-      type = types.nullOr types.str;
+      type = types.nullOr types.path;
       default = null;
       description = "Program T3 asks before every provider's tool call (T3CODE_PRE_TOOL_GUARDS).";
     };
@@ -127,6 +134,18 @@ in
         A deploy leaves the running server alone, since a restart ends every
         session's turn; a timer starts the new build once no run is active.
       '';
+    };
+    restartMonitor = {
+      thread = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "t3code";
+        description = ''
+          The T3 thread told, once per event, of a restart that held queued
+          runs or of a deployed build waiting for idle; null only logs the
+          daily counts.
+        '';
+      };
     };
     userMayRestart = mkOption {
       type = types.bool;
@@ -231,6 +250,8 @@ in
         message = "services.t3code.relay.url is needed for relay edges and host connectors.";
       }];
 
+      environment.etc = hookLinks;
+
       environment.systemPackages = lib.mkIf cfg.cli [
         (pkgs.symlinkJoin {
           name = "t3-cli";
@@ -319,6 +340,26 @@ in
       systemd.timers."${cfg.serviceName}-restart-when-idle" = lib.mkIf cfg.restartWhenIdle {
         wantedBy = [ "timers.target" ];
         timerConfig = { OnBootSec = "2min"; OnUnitActiveSec = "1min"; };
+      };
+
+      # Restarts per day and the queues they held, read from the journal and
+      # the event log; tells restartMonitor.thread of new ones.
+      systemd.services."${cfg.serviceName}-restart-monitor" = {
+        description = "Count T3 Code restarts and the queues they held";
+        environment.T3CODE_HOME = stateDir;
+        serviceConfig = {
+          Type = "oneshot";
+          User = cfg.user;
+          SupplementaryGroups = [ "systemd-journal" ];
+          StateDirectory = "${cfg.serviceName}-restart-monitor";
+          ExecStart = "${tool "t3-restart-monitor"} --db ${stateDir}/userdata/statev2.sqlite --unit ${serverUnit} --state /var/lib/${cfg.serviceName}-restart-monitor/state.json --mark /run/${cfg.serviceName}-restart-pending --send ${lib.getExe cfg.t3SendPackage}${lib.optionalString (cfg.restartMonitor.thread != null) " --thread ${lib.escapeShellArg cfg.restartMonitor.thread}"}";
+          Nice = 10;
+          IOSchedulingClass = "idle";
+        };
+      };
+      systemd.timers."${cfg.serviceName}-restart-monitor" = {
+        wantedBy = [ "timers.target" ];
+        timerConfig = { OnBootSec = "5min"; OnUnitActiveSec = "5min"; };
       };
     }
 
