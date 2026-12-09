@@ -1462,20 +1462,27 @@ function editedModelPick(
   };
 }
 
-/** The selection the thread will be on once every queued run (ahead of `before`) has started. */
+/**
+ * The selection the thread will be on once every queued run (ahead of `before`) has started,
+ * each run resolved in order as it will be when it starts: a pick whose basis the thread has left
+ * lapses and leaves the thread where it is.
+ */
 function queueTailModelSelection(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
   before?: RunId,
 ): ModelSelection {
   const queued = queuedRunsInDeliveryOrder(projection);
   const ahead = before === undefined ? -1 : queued.findIndex((run) => run.id === before);
-  return (
-    (ahead < 0 ? queued : queued.slice(0, ahead)).findLast(
-      (run) =>
-        !followsCurrentConversation(
-          projection.messages.find((message) => message.id === run.userMessageId),
-        ),
-    )?.modelSelection ?? effectiveThreadModelSelection(projection.thread)
+  return (ahead < 0 ? queued : queued.slice(0, ahead)).reduce(
+    (thread, run) =>
+      followsCurrentConversation(
+        projection.messages.find((message) => message.id === run.userMessageId),
+      ) ||
+      (run.modelPickBasis !== undefined &&
+        !modelPickHolds(run.modelSelection, run.modelPickBasis, thread))
+        ? thread
+        : run.modelSelection,
+    effectiveThreadModelSelection(projection.thread),
   );
 }
 
@@ -10250,7 +10257,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* completeSourcePlan(now);
       for (const update of queuedThreadUpdates({
         thread: projection.thread,
-        clearsPendingPick: command.modelSelection !== undefined,
+        // A pick with a basis leaves a pending move to the runs ahead; its own run checks it.
+        clearsPendingPick:
+          command.modelSelection !== undefined && command.modelPickBasis === undefined,
         heldBehindLimit: limitedRunToQueueBehind,
         commandId: command.commandId,
         now,

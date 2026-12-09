@@ -29,7 +29,10 @@ import {
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { sentModelPickBasis } from "@t3tools/client-runtime/state/composer-model-pick";
+import {
+  sentModelPickBasis,
+  threadModelSelection,
+} from "@t3tools/client-runtime/state/composer-model-pick";
 import { Atom } from "effect/reactivity";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
@@ -248,7 +251,7 @@ export function sendMessage(
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = settings.modelSelection;
   const modelPick =
-    pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection)
+    pick && !modelSelectionsEqual(pick, threadModelSelection(thread.projection.thread))
       ? {
           modelSelection: pick,
           modelPickBasis: sentModelPickBasis(pick, settings.modelPickBasis),
