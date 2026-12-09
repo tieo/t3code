@@ -2282,7 +2282,7 @@ export const composerDraftUploadSourcesAtom = Atom.make((get): ComposerDraftUplo
 
 type ComposerDraftSettings = Pick<
   ComposerDraft,
-  "modelSelection" | "runtimeMode" | "interactionMode" | "freshContext"
+  "modelSelection" | "modelPickBasis" | "runtimeMode" | "interactionMode" | "freshContext"
 >;
 const EMPTY_DRAFT_SETTINGS: ComposerDraftSettings = {};
 const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
@@ -2290,6 +2290,7 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
     const draft = get(composerDraftAtom(draftKey));
     return {
       modelSelection: draft.modelSelection,
+      modelPickBasis: draft.modelPickBasis,
       runtimeMode: draft.runtimeMode,
       interactionMode: draft.interactionMode,
       freshContext: draft.freshContext,
@@ -2298,6 +2299,7 @@ const composerDraftSettingsAtom = Atom.family((draftKey: string) =>
     Atom.withEquality(
       (a: ComposerDraftSettings, b: ComposerDraftSettings) =>
         a.modelSelection === b.modelSelection &&
+        a.modelPickBasis === b.modelPickBasis &&
         a.runtimeMode === b.runtimeMode &&
         a.interactionMode === b.interactionMode &&
         a.freshContext === b.freshContext,
