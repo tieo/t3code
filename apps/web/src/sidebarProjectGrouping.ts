@@ -220,10 +220,16 @@ export function buildSidebarProjectSnapshots(
 export function buildSidebarProjectPickerEntries(input: {
   groups: ReadonlyArray<SidebarProjectSnapshot>;
   preferredProjectRef: ScopedProjectRef | null;
+  /** The sidebar's host filter: a group with a member on a chosen host targets that member. */
+  hostScope?: ReadonlyArray<EnvironmentId>;
 }) {
+  const hostScope = input.hostScope ?? [];
   const preferredProjectRef = input.preferredProjectRef;
   const entries = input.groups.flatMap((group): SidebarProjectPickerEntry[] => {
-    const members = group.memberProjects.filter(isPickableProjectMember);
+    const pickable = group.memberProjects.filter(isPickableProjectMember);
+    const onChosenHosts = pickable.filter((project) => hostScope.includes(project.environmentId));
+    // A project only on hidden hosts keeps its own target, so it can still be started.
+    const members = onChosenHosts.length > 0 ? onChosenHosts : pickable;
     const isPreferred = preferredProjectRef
       ? group.memberProjectRefs.some(
           (projectRef) =>

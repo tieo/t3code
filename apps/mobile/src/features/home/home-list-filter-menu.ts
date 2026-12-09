@@ -1,34 +1,13 @@
-import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type { EnvironmentId } from "@t3tools/contracts";
-import * as Arr from "effect/Array";
-import * as Order from "effect/Order";
 
 import { msg } from "gt-react-native";
 
 import type { AppBarMenuItem } from "../../components/ui/AppBar.types";
 import { m, type MessageResolver } from "../../i18n/messages";
-import type { WorkspaceEnvironment } from "../../state/workspaceModel";
 
 export interface HomeListFilterMenuEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
-}
-
-export function homeListFilterEnvironments(environments: ReadonlyArray<WorkspaceEnvironment>) {
-  return orderPinnedEnvironmentsFirst(
-    Arr.sort(
-      environments
-        .filter((environment) => environment.isEnabled)
-        .map((environment) => ({
-          environmentId: environment.environmentId,
-          label: environment.environmentLabel,
-          connectionState: environment.connectionState,
-          isPinned: environment.isPinned,
-        })),
-      Order.mapInput(Order.String, (environment: { readonly label: string }) => environment.label),
-    ),
-    (environment) => environment.isPinned,
-  );
 }
 
 export interface HomeListFilterMenuProject {

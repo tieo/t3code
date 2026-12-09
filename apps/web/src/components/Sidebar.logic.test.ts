@@ -1007,4 +1007,16 @@ describe("resolveScopedNewThreadProjectRef", () => {
       }),
     ).toBe(remote);
   });
+
+  // A project on several hosts starts where the host filter points, never on a hidden host.
+  it("starts on a host the filter shows", () => {
+    expect(
+      resolveScopedNewThreadProjectRef({
+        shiftKey: false,
+        scopedProjectGroups: [api],
+        viewed: local,
+        hostScope: ["env-remote"],
+      }),
+    ).toBe(remote);
+  });
 });

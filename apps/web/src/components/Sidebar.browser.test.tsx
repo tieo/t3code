@@ -48,11 +48,12 @@ import {
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useEnvironmentIdentities, useHostFilterOptions } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
+import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
@@ -1074,5 +1075,57 @@ describe("sidebar thread card layout", () => {
     expect(badge).not.toBeNull();
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
+  });
+});
+
+describe("sidebar host filter", () => {
+  it("narrows threads to the chosen hosts and keeps an unreachable host's threads unknown", async () => {
+    using stack = new DisposableStack();
+    const server = EnvironmentId.make("studio");
+    const laptop = EnvironmentId.make("laptop");
+    const serverProject = { ...project("server-app"), environmentId: server };
+    const laptopProject = { ...project("laptop-app"), environmentId: laptop };
+    vi.mocked(useProjects).mockReturnValue([serverProject, laptopProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: server,
+        id: ThreadId.make("server-thread"),
+        projectId: serverProject.id,
+        title: "Server thread",
+      }),
+    ]);
+    vi.mocked(useHostFilterOptions).mockReturnValue([
+      { environmentId: laptop, label: "laptop", connectionState: "offline", isPinned: false },
+      { environmentId: server, label: "studio", connectionState: "connected", isPinned: false },
+    ]);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: server, projectId: serverProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    useUiStateStore.getState().setSidebarHostScopeIds([laptop]);
+    stack.defer(() => useUiStateStore.getState().setSidebarHostScopeIds([]));
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    await expect.element(screen.getByText("threads unknown", { exact: false })).toBeVisible();
+    expect(screen.getByText("Server thread").query()).toBeNull();
+    expect(screen.getByText("No threads", { exact: false }).query()).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show all hosts" }));
+    await expect.element(screen.getByText("Server thread")).toBeVisible();
+
+    await userEvent.click(screen.getByLabelText("Filter threads"));
+    await userEvent.click(page.getByRole("option", { name: "studio", exact: false }));
+    expect(useUiStateStore.getState().sidebarHostScopeIds).toEqual([server]);
+    await expect.element(screen.getByText("Server thread")).toBeVisible();
+    expect(screen.getByText("threads unknown", { exact: false }).query()).toBeNull();
   });
 });

@@ -235,6 +235,8 @@ export function ZenView() {
         }}
         onOpenConnections={() => void navigate({ to: "/settings/connections" })}
         onLeave={leave}
+        hostScope={queue.hostScope}
+        onClearHostScope={queue.clearHostScope}
       />
       {current === null ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
