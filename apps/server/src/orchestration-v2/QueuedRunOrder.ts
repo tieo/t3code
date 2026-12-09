@@ -5,6 +5,8 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
+
 // Stored queue positions only order runs within one of these lanes; nothing keeps them comparable
 // across lanes, so each lane is ordered by itself.
 const LANES = ["completion", "notification", "message"] as const;
@@ -32,20 +34,26 @@ export function queuedRunsInDeliveryOrder(
   const laneByMessageId = new Map(
     projection.messages.map((message) => [message.id, queueLane(message)]),
   );
-  const queued = projection.runs
+  const providerWakeMessageIds = new Set(
+    projection.messages.filter(isBufferedProviderNotification).map((message) => message.id),
+  );
+  const sorted = projection.runs
     .filter((run) => run.status === "queued")
     .toSorted(
       (left, right) =>
         (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
         left.ordinal - right.ordinal,
     );
+  // The provider already runs a turn it started by itself; anything T3 prompts waits behind it there.
+  const providerWakes = sorted.filter((run) => providerWakeMessageIds.has(run.userMessageId));
+  const queued = sorted.filter((run) => !providerWakeMessageIds.has(run.userMessageId));
   const lanes = LANES.map((lane) => ({
     runs: queued.filter((run) => (laneByMessageId.get(run.userMessageId) ?? "message") === lane),
     index: 0,
   }));
   // Each lane keeps its queue order and the lanes interleave by request time, so no kind can
   // hold another back while more of it keeps arriving.
-  const ordered: Array<OrchestrationV2Run> = [];
+  const ordered = providerWakes;
   for (;;) {
     let next:
       | { readonly lane: (typeof lanes)[number]; readonly run: OrchestrationV2Run }
