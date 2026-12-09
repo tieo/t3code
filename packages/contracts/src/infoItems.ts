@@ -27,9 +27,9 @@ export const InfoItemSource = Schema.Literals(["agent", "inferred", "t3"]);
 export type InfoItemSource = typeof InfoItemSource.Type;
 
 /** The longest text an item may carry, in code points: a card shows it whole. */
-export const INFO_ITEM_TEXT_LIMIT = 500;
-export const INFO_ITEM_OPTION_LIMIT = 80;
-export const INFO_ITEM_MAX_OPTIONS = 6;
+const INFO_ITEM_TEXT_LIMIT = 500;
+const INFO_ITEM_OPTION_LIMIT = 80;
+const INFO_ITEM_MAX_OPTIONS = 6;
 const keyPattern = /^[A-Za-z0-9][A-Za-z0-9:._/@-]{0,79}$/;
 
 export const TellUserInput = Schema.Struct({
