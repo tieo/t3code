@@ -670,7 +670,8 @@ function itemSummary(
   resolve: M,
 ): string {
   if (item.type === "notification") return item.summary;
-  if (item.type === "system_notice") return item.message;
+  // A titled notice reads as its title, with the message as the line beneath it.
+  if (item.type === "system_notice") return item.title?.trim() || item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve);
   const title =
     (item.type === "dynamic_tool"
