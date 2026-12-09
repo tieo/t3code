@@ -474,6 +474,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
   const setStreamError = (message: string) =>
     Ref.set(awaitingCompletion, false).pipe(
+      Effect.andThen(markSync("failed")),
       Effect.andThen(
         SubscriptionRef.update(state, (current) => ({
           ...current,

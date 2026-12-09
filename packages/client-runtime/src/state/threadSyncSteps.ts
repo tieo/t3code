@@ -3,9 +3,17 @@ import type { EnvironmentThreadStatus } from "./threadState.ts";
 
 /**
  * What a client measured on its way to a live thread: the connection stages, the thread
- * request, the first items of its catch-up, and a wait before the next connection attempt.
+ * request, the first items of its catch-up, a wait before the next connection attempt, and
+ * the thread subscription failing.
  */
-export type ThreadSyncStep = "route" | "socket" | "config" | "request" | "apply" | "retry";
+export type ThreadSyncStep =
+  | "route"
+  | "socket"
+  | "config"
+  | "request"
+  | "apply"
+  | "retry"
+  | "failed";
 
 export interface ThreadSyncMark {
   readonly step: ThreadSyncStep;
@@ -15,6 +23,12 @@ export interface ThreadSyncMark {
 
 /** One attempt's marks, oldest first. */
 export type ThreadSyncAttempt = ReadonlyArray<ThreadSyncMark>;
+
+export interface ThreadSyncRecord {
+  readonly current: ThreadSyncAttempt;
+  /** The attempt before `current`, kept only when it failed, so its steps stay visible. */
+  readonly previous?: ThreadSyncAttempt;
+}
 
 export type ThreadSyncStepState = "pending" | "active" | "done" | "slow" | "failed";
 
@@ -37,29 +51,49 @@ export type ThreadSyncView =
 /** The host has had this long to answer once nothing came back; past it the wait is the host's. */
 const HOST_SLOW_AFTER_MS = 5_000;
 
-// Which earlier step each step continues; anything else begins a new attempt.
+const ALL_STEPS: ReadonlySet<ThreadSyncStep> = new Set([
+  "route",
+  "socket",
+  "config",
+  "request",
+  "apply",
+  "retry",
+  "failed",
+]);
+
+// Which earlier step each step continues; anything else begins a new attempt. A retry wait
+// and a failure end the attempt they belong to.
 const CONTINUES: Record<ThreadSyncStep, ReadonlySet<ThreadSyncStep>> = {
   route: new Set(),
   socket: new Set(["route"]),
   config: new Set(["route", "socket"]),
   request: new Set(["route", "socket", "config"]),
   apply: new Set(["request"]),
-  retry: new Set(),
+  retry: ALL_STEPS,
+  failed: ALL_STEPS,
+};
+
+const endedInFailure = (attempt: ThreadSyncAttempt) => {
+  const last = attempt.at(-1)?.step;
+  return last === "retry" || last === "failed";
 };
 
 export function recordThreadSyncMark(
-  attempt: ThreadSyncAttempt | undefined,
+  sync: ThreadSyncRecord | undefined,
   step: ThreadSyncStep,
   at: number,
-): ThreadSyncAttempt | undefined {
-  const last = attempt?.at(-1);
-  if (attempt !== undefined && last?.step === step) return attempt;
-  if (attempt !== undefined && last !== undefined && CONTINUES[step].has(last.step)) {
-    return [...attempt, { step, at }];
+): ThreadSyncRecord | undefined {
+  const last = sync?.current.at(-1);
+  if (sync !== undefined && last?.step === step) return sync;
+  if (sync !== undefined && last !== undefined && CONTINUES[step].has(last.step)) {
+    return { ...sync, current: [...sync.current, { step, at }] };
   }
   // Items without a request in this attempt are live updates, not a catch-up.
-  if (step === "apply") return attempt;
-  return [{ step, at }];
+  if (step === "apply") return sync;
+  const current = [{ step, at }];
+  return sync !== undefined && endedInFailure(sync.current)
+    ? { previous: sync.current, current }
+    : { current };
 }
 
 /** The step a connection state marks, or null when it starts none. */
@@ -141,26 +175,57 @@ export interface ThreadSyncTimelineRow {
   readonly state: Exclude<ThreadSyncStepState, "pending">;
 }
 
-/** One row per measured step of the attempt; the open step runs until `now`. */
-export function threadSyncTimeline(
-  attempt: ThreadSyncAttempt | undefined,
-  now: number,
-  kind: ThreadSyncView["kind"],
-): { readonly totalMs: number; readonly rows: ReadonlyArray<ThreadSyncTimelineRow> } {
+export interface ThreadSyncTimelineAttempt {
+  readonly totalMs: number;
+  readonly rows: ReadonlyArray<ThreadSyncTimelineRow>;
+}
+
+function attemptRows(
+  attempt: ThreadSyncAttempt,
+  endAt: number,
+  open: ThreadSyncTimelineRow["state"],
+): ThreadSyncTimelineAttempt {
   const starts: Array<{ readonly step: ThreadSyncTimelineStep; readonly at: number }> = [];
-  for (const mark of attempt ?? []) {
+  let failedAt: number | undefined;
+  for (const mark of attempt) {
+    if (mark.step === "failed") {
+      failedAt = mark.at;
+      break;
+    }
     const step = mark.step === "request" || mark.step === "apply" ? "messages" : mark.step;
     if (starts.at(-1)?.step !== step) starts.push({ step, at: mark.at });
   }
+  const rows = starts.map((start, index): ThreadSyncTimelineRow => {
+    const next = starts[index + 1];
+    const end = next?.at ?? failedAt ?? endAt;
+    const state =
+      next === undefined
+        ? failedAt === undefined
+          ? open
+          : "failed"
+        : next.step === "retry"
+          ? "failed"
+          : "done";
+    return { step: start.step, durationMs: Math.max(0, end - start.at), state };
+  });
+  return { totalMs: starts.length === 0 ? 0 : Math.max(0, endAt - starts[0]!.at), rows };
+}
+
+/**
+ * One row per measured step of the current attempt, the open step running until `now`, and
+ * the failed attempt before it, ending where the current one began.
+ */
+export function threadSyncTimeline(
+  sync: ThreadSyncRecord | undefined,
+  now: number,
+  kind: ThreadSyncView["kind"],
+): ThreadSyncTimelineAttempt & { readonly previous?: ThreadSyncTimelineAttempt } {
   const open: ThreadSyncTimelineRow["state"] =
     kind === "slow" ? "slow" : kind === "failed" ? "failed" : "active";
-  const rows = starts.map((start, index) => {
-    const next = starts[index + 1];
-    return {
-      step: start.step,
-      durationMs: Math.max(0, (next?.at ?? now) - start.at),
-      state: next === undefined ? open : ("done" as const),
-    };
-  });
-  return { totalMs: starts.length === 0 ? 0 : Math.max(0, now - starts[0]!.at), rows };
+  const current = attemptRows(sync?.current ?? [], now, open);
+  const previous = sync?.previous;
+  const currentStart = sync?.current[0]?.at;
+  return previous === undefined || currentStart === undefined
+    ? current
+    : { ...current, previous: attemptRows(previous, currentStart, "done") };
 }

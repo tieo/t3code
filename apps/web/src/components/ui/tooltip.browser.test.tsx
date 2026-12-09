@@ -4,6 +4,7 @@ import { commands, page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
+import { Popover, PopoverPopup, PopoverTrigger } from "./popover";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
 
 function TimelineAction({ shared }: { shared: boolean }) {
@@ -112,3 +113,39 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
   await userEvent.hover(screen.getByRole("button", { name: "Outside" }));
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
 });
+
+it("keeps a hover card from outside an open popover off it, and closes one already showing", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="flex flex-col gap-8 p-4">
+        <SharedTooltipTrigger label="Thread card" render={<button type="button" />}>
+          Thread row
+        </SharedTooltipTrigger>
+        <Popover>
+          <PopoverTrigger render={<button type="button" />}>Sync details</PopoverTrigger>
+          <PopoverPopup>
+            <SharedTooltipTrigger label="Step tooltip" render={<button type="button" />}>
+              Step
+            </SharedTooltipTrigger>
+          </PopoverPopup>
+        </Popover>
+      </div>
+    </SharedTooltipProvider>,
+  );
+
+  await userEvent.hover(screen.getByRole("button", { name: "Thread row" }));
+  await expect.element(page.getByText("Thread card")).toBeVisible();
+  // Opening the popover from the keyboard leaves the pointer resting on the row.
+  screen.getByRole("button", { name: "Sync details" }).element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByText("Step", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Thread card")).not.toBeInTheDocument();
+
+  await userEvent.hover(screen.getByRole("button", { name: "Thread row" }));
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  await expect.element(page.getByText("Thread card")).not.toBeInTheDocument();
+
+  await userEvent.hover(screen.getByRole("button", { name: "Step" }));
+  await expect.element(page.getByText("Step tooltip")).toBeVisible();
+});
+

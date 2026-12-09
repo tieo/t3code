@@ -6,6 +6,7 @@ import {
   threadSyncTimeline,
   threadSyncView,
   type ThreadSyncAttempt,
+  type ThreadSyncRecord,
   type ThreadSyncStep,
 } from "./threadSyncSteps.ts";
 
@@ -17,11 +18,13 @@ const connecting = (stage: Connection["stage"]): Connection => ({
   retryAt: null,
 });
 
-const record = (marks: ReadonlyArray<readonly [ThreadSyncStep, number]>) =>
-  marks.reduce<ThreadSyncAttempt | undefined>(
-    (attempt, [step, at]) => recordThreadSyncMark(attempt, step, at),
+const marks = (steps: ReadonlyArray<readonly [ThreadSyncStep, number]>) =>
+  steps.reduce<ThreadSyncRecord | undefined>(
+    (sync, [step, at]) => recordThreadSyncMark(sync, step, at),
     undefined,
   );
+const record = (steps: ReadonlyArray<readonly [ThreadSyncStep, number]>): ThreadSyncAttempt =>
+  marks(steps)?.current ?? [];
 
 const view = (input: {
   readonly connection: Connection;
@@ -131,50 +134,88 @@ describe("threadSyncView", () => {
 });
 
 describe("recordThreadSyncMark", () => {
-  it("starts a new attempt on a route check, a retry, or a request after items arrived", () => {
+  it("starts a new attempt on a route check or a request after items arrived", () => {
     expect(
-      record([
+      marks([
         ["route", 0],
         ["socket", 1],
         ["route", 2],
       ]),
-    ).toEqual([{ step: "route", at: 2 }]);
+    ).toEqual({ current: [{ step: "route", at: 2 }] });
     expect(
-      record([
-        ["route", 0],
-        ["retry", 5],
-      ]),
-    ).toEqual([{ step: "retry", at: 5 }]);
-    expect(
-      record([
+      marks([
         ["request", 0],
         ["apply", 1],
         ["request", 9],
       ]),
-    ).toEqual([{ step: "request", at: 9 }]);
+    ).toEqual({ current: [{ step: "request", at: 9 }] });
   });
 
-  it("keeps the attempt it was given when the step repeats or items come without a request", () => {
-    const attempt = record([["request", 0]]);
-    expect(recordThreadSyncMark(attempt, "request", 5)).toBe(attempt);
-    const live = record([
+  it("keeps a failed attempt as the previous one when the next begins", () => {
+    expect(
+      marks([
+        ["route", 0],
+        ["socket", 300],
+        ["retry", 2_000],
+        ["route", 6_000],
+      ]),
+    ).toEqual({
+      previous: [
+        { step: "route", at: 0 },
+        { step: "socket", at: 300 },
+        { step: "retry", at: 2_000 },
+      ],
+      current: [{ step: "route", at: 6_000 }],
+    });
+    expect(
+      marks([
+        ["request", 0],
+        ["failed", 4_000],
+        ["request", 4_250],
+      ]),
+    ).toEqual({
+      previous: [
+        { step: "request", at: 0 },
+        { step: "failed", at: 4_000 },
+      ],
+      current: [{ step: "request", at: 4_250 }],
+    });
+  });
+
+  it("drops the previous attempt once an attempt ends without failing", () => {
+    expect(
+      marks([
+        ["request", 0],
+        ["failed", 1],
+        ["request", 2],
+        ["apply", 3],
+        ["request", 9],
+      ]),
+    ).toEqual({ current: [{ step: "request", at: 9 }] });
+  });
+
+  it("keeps the record it was given when the step repeats or items come without a request", () => {
+    const sync = marks([["request", 0]]);
+    expect(recordThreadSyncMark(sync, "request", 5)).toBe(sync);
+    const live = marks([
       ["request", 0],
       ["apply", 1],
     ]);
     expect(recordThreadSyncMark(live, "apply", 50)).toBe(live);
+    expect(recordThreadSyncMark(undefined, "apply", 50)).toBeUndefined();
   });
 });
 
 describe("threadSyncTimeline", () => {
   it("gives each measured step its duration and merges request and apply into messages", () => {
-    const attempt = record([
+    const sync = marks([
       ["route", 0],
       ["socket", 300],
       ["config", 700],
       ["request", 900],
       ["apply", 14_000],
     ]);
-    expect(threadSyncTimeline(attempt, 15_000, "loading")).toEqual({
+    expect(threadSyncTimeline(sync, 15_000, "loading")).toEqual({
       totalMs: 15_000,
       rows: [
         { step: "route", durationMs: 300, state: "done" },
@@ -186,13 +227,53 @@ describe("threadSyncTimeline", () => {
   });
 
   it("marks the open step slow or failed as the row shows it", () => {
-    const attempt = record([["request", 0]]);
-    expect(threadSyncTimeline(attempt, 6_000, "slow").rows).toEqual([
+    const sync = marks([["request", 0]]);
+    expect(threadSyncTimeline(sync, 6_000, "slow").rows).toEqual([
       { step: "messages", durationMs: 6_000, state: "slow" },
     ]);
-    expect(threadSyncTimeline(attempt, 6_000, "failed").rows).toEqual([
+    expect(threadSyncTimeline(sync, 6_000, "failed").rows).toEqual([
       { step: "messages", durationMs: 6_000, state: "failed" },
     ]);
     expect(threadSyncTimeline(undefined, 6_000, "failed")).toEqual({ totalMs: 0, rows: [] });
+  });
+
+  it("shows the failed attempt before the current one, ending at the step that failed", () => {
+    const sync = marks([
+      ["route", 0],
+      ["socket", 300],
+      ["retry", 2_000],
+      ["route", 6_000],
+    ]);
+    expect(threadSyncTimeline(sync, 7_000, "connecting")).toEqual({
+      totalMs: 1_000,
+      rows: [{ step: "route", durationMs: 1_000, state: "active" }],
+      previous: {
+        totalMs: 6_000,
+        rows: [
+          { step: "route", durationMs: 300, state: "done" },
+          { step: "socket", durationMs: 1_700, state: "failed" },
+          { step: "retry", durationMs: 4_000, state: "done" },
+        ],
+      },
+    });
+    const failed = marks([
+      ["request", 0],
+      ["failed", 4_000],
+      ["request", 4_250],
+    ]);
+    expect(threadSyncTimeline(failed, 5_000, "waiting").previous).toEqual({
+      totalMs: 4_250,
+      rows: [{ step: "messages", durationMs: 4_000, state: "failed" }],
+    });
+  });
+
+  it("ends the current attempt at its failure while the thread holds the error", () => {
+    const sync = marks([
+      ["request", 0],
+      ["failed", 3_000],
+    ]);
+    expect(threadSyncTimeline(sync, 9_000, "failed").rows).toEqual([
+      { step: "messages", durationMs: 3_000, state: "failed" },
+    ]);
   });
 });

@@ -4,6 +4,7 @@ import {
   threadSyncTimeline,
   threadSyncView,
   type ThreadSyncStepState,
+  type ThreadSyncTimelineAttempt,
   type ThreadSyncTimelineStep,
   type ThreadSyncView,
 } from "@t3tools/client-runtime/state/thread-sync-steps";
@@ -67,8 +68,71 @@ function useSyncLabels() {
       retry: gt`Retry`,
     } satisfies Record<ThreadSyncTimelineStep, string>,
     title: gt`Sync`,
+    previous: gt`Previous attempt`,
     retry: gt`Retry`,
   };
+}
+
+/** One attempt's measured steps, each with its duration, then a bar split by those durations. */
+function SyncAttempt({
+  title,
+  attempt,
+  labels,
+}: {
+  readonly title: string;
+  readonly attempt: ThreadSyncTimelineAttempt;
+  readonly labels: ReturnType<typeof useSyncLabels>;
+}) {
+  return (
+    <>
+      <div className="flex items-baseline justify-between pb-2">
+        <span className="font-medium text-sm">{title}</span>
+        <span className="text-muted-foreground text-xs tabular-nums">
+          {labels.seconds(attempt.totalMs)}
+        </span>
+      </div>
+      <ol className="flex flex-col gap-1.5">
+        {attempt.rows.map((row) => (
+          <li key={row.step} className="flex items-center gap-2.5 text-sm">
+            <span
+              className={cn(
+                "flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground/6 text-muted-foreground [&_svg]:size-3.5",
+                row.state === "done" && "bg-success/12 text-success-foreground",
+                row.state === "slow" && "bg-warning/14 text-warning-foreground",
+                row.state === "failed" && "bg-destructive/14 text-destructive-foreground",
+              )}
+            >
+              {row.state === "done" ? <CheckIcon /> : STEP_ICON[row.step]}
+            </span>
+            <span className="min-w-0 flex-1 truncate">{labels.step[row.step]}</span>
+            <span
+              className={cn(
+                "font-mono text-muted-foreground text-xs tabular-nums",
+                row.state === "slow" && "text-warning-foreground",
+                row.state === "failed" && "text-destructive-foreground",
+              )}
+            >
+              {labels.seconds(row.durationMs)}
+            </span>
+          </li>
+        ))}
+      </ol>
+      {attempt.totalMs > 0 ? (
+        <div aria-hidden className="mt-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
+          {attempt.rows.map((row) => (
+            <span
+              key={row.step}
+              className={cn(
+                "min-w-0.5",
+                row.state === "done" ? "bg-foreground/40" : STEP_TONE[row.state],
+              )}
+              style={{ flexGrow: row.durationMs }}
+            />
+          ))}
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 /** The thread's sync steps; mounted only while the thread is not live, so the second tick stops with it. */
@@ -92,7 +156,7 @@ export function ThreadSyncSteps({
     status: state.status,
     hasError: Option.isSome(state.error),
     connection,
-    attempt: state.sync,
+    attempt: state.sync?.current,
     now,
   });
   if (view === null) return fallback;
@@ -135,51 +199,16 @@ export function ThreadSyncSteps({
           )}
         </PopoverTrigger>
         <PopoverPopup side="top" align="start" width="sm" aria-label={labels.title}>
-          <div className="flex items-baseline justify-between pb-2">
-            <span className="font-medium text-sm">{labels.title}</span>
-            <span className="text-muted-foreground text-xs tabular-nums">
-              {labels.seconds(timeline.totalMs)}
-            </span>
-          </div>
-          <ol className="flex flex-col gap-1.5">
-            {timeline.rows.map((row) => (
-              <li key={row.step} className="flex items-center gap-2.5 text-sm">
-                <span
-                  className={cn(
-                    "flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground/6 text-muted-foreground [&_svg]:size-3.5",
-                    row.state === "done" && "bg-success/12 text-success-foreground",
-                    row.state === "slow" && "bg-warning/14 text-warning-foreground",
-                    row.state === "failed" && "bg-destructive/14 text-destructive-foreground",
-                  )}
-                >
-                  {row.state === "done" ? <CheckIcon /> : STEP_ICON[row.step]}
-                </span>
-                <span className="min-w-0 flex-1 truncate">{labels.step[row.step]}</span>
-                <span
-                  className={cn(
-                    "font-mono text-muted-foreground text-xs tabular-nums",
-                    row.state === "slow" && "text-warning-foreground",
-                  )}
-                >
-                  {labels.seconds(row.durationMs)}
-                </span>
-              </li>
-            ))}
-          </ol>
-          {timeline.totalMs > 0 ? (
-            <div aria-hidden className="mt-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full">
-              {timeline.rows.map((row) => (
-                <span
-                  key={row.step}
-                  className={cn(
-                    "min-w-0.5",
-                    row.state === "done" ? "bg-foreground/40" : STEP_TONE[row.state],
-                  )}
-                  style={{ flexGrow: row.durationMs }}
-                />
-              ))}
+          {timeline.previous ? (
+            <div className="mb-3 border-b pb-3 opacity-70">
+              <SyncAttempt
+                title={labels.previous}
+                attempt={timeline.previous}
+                labels={labels}
+              />
             </div>
           ) : null}
+          <SyncAttempt title={labels.title} attempt={timeline} labels={labels} />
         </PopoverPopup>
       </Popover>
       {failed ? (

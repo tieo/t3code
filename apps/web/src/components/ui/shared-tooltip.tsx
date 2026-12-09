@@ -15,6 +15,7 @@ import {
 import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
+import { coveredByOpenPopup, subscribePopupOpened } from "./open-popups";
 import {
   trackSafePolygon,
   type SafePolygonLeaveEvent,
@@ -177,6 +178,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
       stopSafePolygon();
       clearTimer();
+      if (coveredByOpenPopup(anchor)) return;
       const active = current.current?.open ? current.current : null;
       const next = {
         ...content,
@@ -197,7 +199,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       timer.current = setTimeout(() => {
         const next = pending.current;
         pending.current = null;
-        if (next) commit(next);
+        if (next && !coveredByOpenPopup(next.anchor)) commit(next);
       }, OPEN_DELAY_MS);
     };
     const hover: SharedTooltipApi["hover"] = (anchor, content, onHover) => {
@@ -351,6 +353,21 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       stopSafePolygon,
     };
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a popup opening is an external event; a tooltip from outside it would cover it
+  useEffect(
+    () =>
+      subscribePopupOpened(() => {
+        const active = current.current;
+        if (pending.current && coveredByOpenPopup(pending.current.anchor)) clearTimer();
+        if (active?.open && coveredByOpenPopup(active.anchor)) {
+          stopSafePolygon();
+          active.positionAnchor?.freeze();
+          commit({ ...active, open: false });
+        }
+      }),
+    [],
+  );
 
   const activeAnchor = state?.open ? state.anchor : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links the active trigger DOM element to the shared tooltip popup via aria-describedby

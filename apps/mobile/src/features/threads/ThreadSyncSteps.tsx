@@ -5,6 +5,7 @@ import {
   threadSyncTimeline,
   threadSyncView,
   type ThreadSyncStepState,
+  type ThreadSyncTimelineAttempt,
   type ThreadSyncTimelineStep,
   type ThreadSyncView,
 } from "@t3tools/client-runtime/state/thread-sync-steps";
@@ -46,7 +47,7 @@ export function useThreadSyncPresentation(
     status: state.status,
     hasError: Option.isSome(state.error),
     connection,
-    attempt: state.sync,
+    attempt: state.sync?.current,
     now,
   });
   return view === null ? null : { view, timeline: threadSyncTimeline(state.sync, now, view.kind) };
@@ -90,6 +91,7 @@ function useSyncLabels() {
       retry: gt`Retry`,
     } satisfies Record<ThreadSyncTimelineStep, string>,
     title: gt`Sync`,
+    previous: gt`Previous attempt`,
     retry: gt`Retry`,
   };
 }
@@ -199,31 +201,24 @@ function RetryRing({ fraction }: { readonly fraction: number }) {
   );
 }
 
-/** The measured steps of this sync attempt. */
-export function ThreadSyncSheet(props: {
-  readonly presentation: ThreadSyncPresentation;
-  readonly onClose: () => void;
-  readonly onRetry: () => void;
+/** One attempt's measured steps, each with its duration, then a bar split by those durations. */
+function SyncAttempt(props: {
+  readonly title: string | null;
+  readonly attempt: ThreadSyncTimelineAttempt;
+  readonly labels: ReturnType<typeof useSyncLabels>;
 }) {
-  const labels = useSyncLabels();
-  const insets = useSafeAreaInsets();
-  const { timeline, view } = props.presentation;
+  const { attempt, labels } = props;
   return (
-    <Sheet title={labels.title} onClose={props.onClose}>
-      <ScrollView
-        contentContainerStyle={{
-          paddingHorizontal: 20,
-          paddingTop: 12,
-          gap: 14,
-          paddingBottom: Math.max(20, insets.bottom),
-        }}
-      >
-        <View className="flex-row justify-end">
+    <>
+        <View className="flex-row items-baseline justify-between">
+          <Text textRole="footnote" className="text-foreground">
+            {props.title ?? ""}
+          </Text>
           <Text textRole="footnote" className="text-foreground-muted" style={TABULAR}>
-            {labels.seconds(timeline.totalMs)}
+            {labels.seconds(attempt.totalMs)}
           </Text>
         </View>
-        {timeline.rows.map((row) => (
+        {attempt.rows.map((row) => (
           <View key={row.step} className="flex-row items-center gap-3">
             <View
               className={cn(
@@ -251,16 +246,22 @@ export function ThreadSyncSheet(props: {
             </Text>
             <Text
               textRole="footnote"
-              className={row.state === "slow" ? "text-warning-foreground" : "text-foreground-muted"}
+              className={
+                row.state === "slow"
+                  ? "text-warning-foreground"
+                  : row.state === "failed"
+                    ? "text-danger-foreground"
+                    : "text-foreground-muted"
+              }
               style={TABULAR}
             >
               {labels.seconds(row.durationMs)}
             </Text>
           </View>
         ))}
-        {timeline.totalMs > 0 ? (
+        {attempt.totalMs > 0 ? (
           <View className="h-2 flex-row gap-0.5 overflow-hidden rounded-full">
-            {timeline.rows.map((row) => (
+            {attempt.rows.map((row) => (
               <View
                 key={row.step}
                 className={row.state === "done" ? "bg-foreground-muted" : STEP_TONE[row.state]}
@@ -269,6 +270,35 @@ export function ThreadSyncSheet(props: {
             ))}
           </View>
         ) : null}
+    </>
+  );
+}
+
+/** The measured steps of this sync attempt, after the failed one before it. */
+export function ThreadSyncSheet(props: {
+  readonly presentation: ThreadSyncPresentation;
+  readonly onClose: () => void;
+  readonly onRetry: () => void;
+}) {
+  const labels = useSyncLabels();
+  const insets = useSafeAreaInsets();
+  const { timeline, view } = props.presentation;
+  return (
+    <Sheet title={labels.title} onClose={props.onClose}>
+      <ScrollView
+        contentContainerStyle={{
+          paddingHorizontal: 20,
+          paddingTop: 12,
+          gap: 14,
+          paddingBottom: Math.max(20, insets.bottom),
+        }}
+      >
+        {timeline.previous ? (
+          <View className="gap-3.5 border-b border-border pb-4 opacity-70">
+            <SyncAttempt title={labels.previous} attempt={timeline.previous} labels={labels} />
+          </View>
+        ) : null}
+        <SyncAttempt title={null} attempt={timeline} labels={labels} />
         {view.kind === "failed" ? <Button label={labels.retry} onPress={props.onRetry} /> : null}
       </ScrollView>
     </Sheet>
