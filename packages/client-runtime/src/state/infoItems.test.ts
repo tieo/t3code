@@ -8,7 +8,9 @@ import {
   loneItems,
   readInfoItems,
   requestInfo,
+  requestsView,
   seenDwellMs,
+  statusChipTitle,
 } from "./infoItems.ts";
 
 const env = "env-1" as EnvironmentId;
@@ -131,14 +133,60 @@ describe("formatEta", () => {
   const now = Date.parse("2026-12-09T12:00:00.000Z");
   it("marks an estimate and shows the day when it is not today", () => {
     const zone = { locale: "en-GB", timeZone: "UTC", now };
-    expect(formatEta({ ...zone, eta: "2026-12-09T19:00:00.000Z", etaKind: "known" })).toBe(
-      "19:00",
-    );
+    expect(formatEta({ ...zone, eta: "2026-12-09T19:00:00.000Z", etaKind: "known" })).toBe("19:00");
     expect(formatEta({ ...zone, eta: "2026-12-09T19:00:00.000Z", etaKind: "estimate" })).toBe(
       "~19:00",
     );
     expect(formatEta({ ...zone, eta: "2026-12-12T08:00:00.000Z", etaKind: "known" })).toBe(
       "12 Dec 08:00",
     );
+  });
+});
+
+describe("statusChipTitle", () => {
+  it("titles a T3 limit by its provider and any other key as words", () => {
+    expect(
+      statusChipTitle({ key: "limit:codex", item: item({ source: "t3", text: "Codex" }) }),
+    ).toEqual({ kind: "limit", provider: "Codex" });
+    expect(statusChipTitle({ key: "deploy:staging", item: item({}) })).toEqual({
+      kind: "key",
+      text: "deploy staging",
+    });
+  });
+});
+
+describe("requestsView", () => {
+  const openItem = (itemId: string, createdAt: string) => ({
+    environmentId: env,
+    itemId: itemId as OpenItemId,
+    askerThreadId: owner,
+    blockedOnThreadId: null,
+    createdAt,
+    lastProgressAt: null,
+  });
+
+  it("puts requests needing the user first and keeps items about a closed request", () => {
+    const older = openItem("open-item:old", "2026-12-09T08:00:00.000Z");
+    const newer = openItem("open-item:new", "2026-12-09T09:00:00.000Z");
+    const asking = openItem("open-item:ask", "2026-12-09T07:00:00.000Z");
+    const view = requestsView({
+      openItems: [newer, older, asking],
+      items: [
+        item({ about: older.itemId, createdAt: "2026-12-09T10:00:00.000Z" }),
+        item({ about: asking.itemId, kind: "decide", options: ["a", "b"] }),
+        item({ about: "open-item:closed" as OpenItemId, text: "Closed one.", state: "seen" }),
+        item({ key: "deploy" }),
+      ],
+      turnEnds: [],
+    });
+    expect(view.needs.map((entry) => entry.key)).toEqual([`request:${env}:open-item:ask`]);
+    expect(view.open.map((entry) => entry.key)).toEqual([
+      `request:${env}:open-item:old`,
+      `request:${env}:open-item:new`,
+    ]);
+    expect(view.results.map((entry) => (entry.kind === "item" ? entry.item.text : null))).toEqual([
+      "Closed one.",
+    ]);
+    expect(view.newResults).toBe(1);
   });
 });

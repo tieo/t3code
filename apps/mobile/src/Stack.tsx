@@ -148,6 +148,8 @@ import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
 import { LinkedViewRouteScreen } from "./features/views/LinkedViewRouteScreen";
 import { WorkflowRunRouteScreen } from "./features/workflows/WorkflowRunRouteScreen";
+import { RequestsRouteScreen } from "./features/requests/RequestsRouteScreen";
+import { RequestStatusSheet } from "./features/requests/RequestStatusSheet";
 import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
@@ -222,6 +224,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   AddProject: msg("Add project"),
   ThreadFiles: msg("Files"),
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
+  Requests: msg({ context: "page title, the user's open requests to agents" })`Requests`,
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
   Connections: msg("Environments"),
@@ -813,6 +816,15 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     WorkflowStep: createNativeStackScreen({
       screen: WorkflowStepSheet,
+      options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.95 }),
+    }),
+    Requests: createNativeStackScreen({
+      screen: RequestsRouteScreen,
+      linking: "requests",
+      options: pageRoute(),
+    }),
+    RequestStatus: createNativeStackScreen({
+      screen: RequestStatusSheet,
       options: sheetRoute({ detent: 0.6, androidMaxDetent: 0.95 }),
     }),
     ThreadBackgroundWork: createNativeStackScreen({
