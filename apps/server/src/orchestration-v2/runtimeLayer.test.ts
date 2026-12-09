@@ -14023,7 +14023,7 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
    */
   const limitedWithQueue = (
     name: string,
-    extra: ReadonlyArray<readonly [string, ModelSelection]> = [],
+    extra: ReadonlyArray<readonly [string, ModelSelection, ModelSelection?]> = [],
     pickWhileRunning?: ModelSelection,
   ) =>
     Effect.gen(function* () {
@@ -14048,6 +14048,7 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
         message: string,
         selection: ModelSelection,
         type: "start_immediately" | "queue_after_active",
+        basis?: ModelSelection,
       ) =>
         orchestrator.dispatch({
           type: "message.dispatch",
@@ -14059,12 +14060,13 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
           createdBy: "user",
           creationSource: "web",
           modelSelection: selection,
+          ...(basis === undefined ? {} : { modelPickBasis: basis }),
           dispatchMode: { type },
         });
       yield* send("limited", modelSelection, "start_immediately");
       yield* send("queued", modelSelection, "queue_after_active");
-      for (const [message, selection] of extra) {
-        yield* send(message, selection, "queue_after_active");
+      for (const [message, selection, basis] of extra) {
+        yield* send(message, selection, "queue_after_active", basis);
       }
       if (pickWhileRunning !== undefined) {
         yield* orchestrator.dispatch({
@@ -14282,6 +14284,30 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
       assert.deepEqual(moved?.modelSelection, switchedSelection);
       assert.deepEqual(after.thread.modelSelection, switchedSelection);
     }),
+  );
+
+  it.effect(
+    "a composer pick queued on the limited seat lapses when its run follows the thread off it",
+    () =>
+      Effect.gen(function* () {
+        const pick = { instanceId: modelSelection.instanceId, model: "gpt-pick" };
+        const { orchestrator, threadId } = yield* limitedWithQueue("pick-follows", [
+          ["picked", pick, modelSelection],
+        ]);
+        yield* orchestrator.dispatch({
+          type: "provider.switch",
+          commandId: CommandId.make(`${threadId}:seat-move`),
+          threadId,
+          modelSelection: switchedSelection,
+          expectedModelSelection: modelSelection,
+        });
+        const picked = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === MessageId.make(`${threadId}:picked`),
+        );
+        assert.deepEqual(picked?.modelSelection, switchedSelection);
+        assert.deepEqual(picked?.ignoredModelPick, pick);
+        assert.isUndefined(picked?.modelPickBasis);
+      }),
   );
 
   it.effect("an automatic switch takes queued runs pinned to the limited selection along", () =>
@@ -14790,5 +14816,49 @@ it.layer(layerTest)("composer pick basis", (it) => {
       assert.deepEqual(run.modelSelection, pickB);
       assert.deepEqual(run.ignoredModelPick, pickA);
     }),
+  );
+
+  it.effect.each([
+    ["applies a pick edited in after the seat move", "seen", true],
+    ["runs a pick edited in over the pre-move model on the moved seat", "stale", false],
+  ] as const)("%s", ([, name, applies]) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* createThread(`edit:${name}`);
+      yield* send(threadId, "active");
+      yield* send(threadId, "queued", { pick: pickA, basis: modelSelection, queue: true });
+      yield* moveSeat(threadId);
+      const { run } = yield* runFor(threadId, "queued");
+      yield* orchestrator.dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make(`${threadId}:edit`),
+        threadId,
+        runId: run.id,
+        text: "edited",
+        modelSelection: pickB,
+        modelPickBasis: applies ? seat : modelSelection,
+      });
+      yield* complete(threadId, "active");
+      const started = (yield* runFor(threadId, "queued")).run;
+      assert.equal(started.status, "starting");
+      assert.deepEqual(started.modelSelection, applies ? pickB : seat);
+      if (applies) assert.isUndefined(started.ignoredModelPick);
+      else assert.deepEqual(started.ignoredModelPick, pickB);
+    }),
+  );
+
+  it.effect(
+    "applies a pick whose basis spells fast mode off where the thread leaves it unset",
+    () =>
+      Effect.gen(function* () {
+        const threadId = yield* createThread("fast-mode-off");
+        yield* send(threadId, "fresh", {
+          pick: pickA,
+          basis: { ...modelSelection, options: [{ id: "fastMode", value: false }] },
+        });
+        const { run } = yield* runFor(threadId, "fresh");
+        assert.deepEqual(run.modelSelection, pickA);
+        assert.isUndefined(run.ignoredModelPick);
+      }),
   );
 });
