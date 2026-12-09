@@ -1,0 +1,86 @@
+// @effect-diagnostics nodeBuiltinImport:off -- A second connection holds the write lock as the server would.
+import * as NodeSqlite from "node:sqlite";
+
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId } from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { CLI_SESSION_TTL, reuseCliSession } from "./cliSession.ts";
+
+const makeLayer = Effect.fn("makeLayer")(function* (baseDir: string) {
+  const paths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {
+    baseDirIsExplicit: true,
+  });
+  yield* ServerConfig.ensureServerDirectories(paths);
+  const config = Layer.effect(
+    ServerConfig.ServerConfig,
+    Effect.map(ServerConfig.ServerConfig, (base) => ({ ...base, ...paths, baseDir })),
+  ).pipe(Layer.provide(ServerConfig.layerTest(baseDir, { prefix: "t3-cli-session-test-" })));
+  const layer = SessionStore.layer.pipe(
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provide(SqlitePersistence.layerFromPath(paths.dbPath)),
+    Layer.provide(
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("cli-session-test")),
+      }),
+    ),
+    Layer.provide(config),
+  );
+  return { layer, dbPath: paths.dbPath };
+});
+
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("reuseCliSession", (it) => {
+  it.effect(
+    "signs a command in with a read while the server holds the write lock, and issues again once revoked or near expiry",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-session-" });
+        const { layer, dbPath } = yield* makeLayer(baseDir);
+        yield* Effect.gen(function* () {
+          const sessions = yield* SessionStore.SessionStore;
+          let issued = 0;
+          const signIn = reuseCliSession({
+            key: "bearer:test",
+            fits: (session) => session.subject === "cli",
+            issue: sessions
+              .issue({ subject: "cli", method: "bearer-access-token", ttl: CLI_SESSION_TTL })
+              .pipe(Effect.tap(() => Effect.sync(() => issued++))),
+          });
+
+          const first = yield* signIn;
+          assert.equal(issued, 1);
+
+          const server = new NodeSqlite.DatabaseSync(dbPath);
+          server.exec("BEGIN IMMEDIATE");
+          const whileLocked = yield* signIn.pipe(
+            Effect.ensuring(Effect.sync(() => (server.exec("ROLLBACK"), server.close()))),
+          );
+          assert.equal(whileLocked, first);
+          assert.equal(issued, 1);
+
+          yield* sessions.revoke((yield* sessions.verify(first)).sessionId);
+          const afterRevoke = yield* signIn;
+          assert.notEqual(afterRevoke, first);
+          assert.equal(issued, 2);
+
+          yield* TestClock.adjust(Duration.hours(13));
+          const nearExpiry = yield* signIn;
+          assert.notEqual(nearExpiry, afterRevoke);
+          assert.equal(issued, 3);
+          assert.equal(yield* signIn, nearExpiry);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+});

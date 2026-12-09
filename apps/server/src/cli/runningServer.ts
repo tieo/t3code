@@ -12,6 +12,7 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { CLI_SESSION_TTL, reuseCliSession } from "./cliSession.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
@@ -40,23 +41,32 @@ export class RunningServerNoReplyError extends Schema.TaggedError<RunningServerN
 
 export type ServerClient = HttpApiClient.ForApi<typeof EnvironmentHttpApi>;
 
-// The scope revokes the session; the TTL bounds it if that never runs.
-const SESSION_TTL = Duration.minutes(2);
 const REQUEST_TIMEOUT = Duration.seconds(30);
+const CLI_SESSION_LABEL = "t3 cli";
 
-/** A client of the server at `origin`, signed in as a short-lived session for the scope. */
+/** A client of the server at `origin`, signed in as the kept CLI session for the scopes. */
 export const serverClient = Effect.fn("RunningServer.serverClient")(function* (
   origin: string,
   scopes: ReadonlyArray<AuthEnvironmentScope>,
 ) {
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-  const session = yield* Effect.acquireRelease(
-    environmentAuth.issueSession({ scopes, subject: "cli", label: "t3 cli", ttl: SESSION_TTL }),
-    ({ sessionId }) => environmentAuth.revokeSession(sessionId).pipe(Effect.ignore({ log: true })),
-  );
+  const wanted = scopes.toSorted();
+  const token = yield* reuseCliSession({
+    key: `bearer:${wanted.join(",")}`,
+    fits: (session) =>
+      session.subject === "cli" &&
+      session.client.label === CLI_SESSION_LABEL &&
+      wanted.every((scope) => session.scopes.includes(scope)),
+    issue: environmentAuth.issueSession({
+      scopes: wanted,
+      subject: "cli",
+      label: CLI_SESSION_LABEL,
+      ttl: CLI_SESSION_TTL,
+    }),
+  });
   return yield* HttpApiClient.make(EnvironmentHttpApi, {
     baseUrl: origin,
-    transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(session.token)),
+    transformClient: HttpClient.mapRequest(HttpClientRequest.bearerToken(token)),
   }).pipe(Effect.provide(FetchHttpClient.layer));
 });
 
@@ -114,9 +124,8 @@ export const changeState = Effect.fn("RunningServer.changeState")(function* <A, 
   if (Option.isNone(running)) return yield* changeLocally(Effect.fail);
   const { origin } = running.value;
   return yield* serverClient(origin, scopes).pipe(
-    Effect.flatMap(viaServer),
-    Effect.timeout(REQUEST_TIMEOUT),
-    Effect.scoped,
+    // Signing in may wait on the database lock; only the request itself is bounded.
+    Effect.flatMap((client) => viaServer(client).pipe(Effect.timeout(REQUEST_TIMEOUT))),
     // A refused connection reached no server, so the lock decides whether one still runs.
     Effect.catchIf(neverConnected, (cause) =>
       changeLocally(() => Effect.fail(new RunningServerUnreachableError({ origin, cause }))),

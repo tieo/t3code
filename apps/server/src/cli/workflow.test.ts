@@ -26,6 +26,12 @@ const sessionLabels: Array<string> = [];
 
 vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../auth/EnvironmentAuth.ts")>();
+  const { ServerSecretStore } = await import("../auth/ServerSecretStore.ts");
+  // Nothing kept, so every command issues a session.
+  const noKeptSession = Layer.mock(ServerSecretStore)({
+    get: () => Effect.succeedNone,
+    set: () => Effect.void,
+  });
   return {
     ...actual,
     layerRuntime: Layer.mock(actual.EnvironmentAuth)({
@@ -42,7 +48,7 @@ vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
           ),
         ),
       revokeSession: () => Effect.succeed(true),
-    }),
+    }).pipe(Layer.merge(noKeptSession)),
   };
 });
 
