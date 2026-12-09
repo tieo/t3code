@@ -71,7 +71,7 @@ const recordSend = Effect.fnUntraced(function* (
         (error) =>
           new OrchestratorMcpFailure({
             code: "orchestration_error",
-            message: `The message was sent as ${sent.messageId}, but its open items were not recorded: ${error.message} Do not send it again.${openItem === undefined ? "" : " Track it with `open_item_create`."}`,
+            message: `The message was sent as ${sent.messageId}, but its open items were not recorded: ${error.message} Do not send it again.${openItem !== undefined && "text" in openItem ? " Track it with `open_item_create`." : ""}`,
           }),
       ),
     );
@@ -322,7 +322,7 @@ const handlers = {
         const remote = yield* RemoteDelegation.RemoteDelegation;
         const followed = yield* remote.followUp(scope, environmentId, input, sent);
         const sender = scope.thread?.threadId;
-        // The other environment's threads never ask here, so only a new item is recorded.
+        // Only the item the send names is recorded, here where this thread asks.
         if (sender === undefined || input.openItem === undefined) return followed;
         return yield* recordSend(sender, input, followed, input.openItem);
       }),
