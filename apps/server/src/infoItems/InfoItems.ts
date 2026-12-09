@@ -823,3 +823,6 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(InfoItems, make);
+
+/** One reference for every place that provides it, so agents, clients and reactors share one instance. */
+export const layerProvided = layer.pipe(Layer.provide(OpenItems.layer));
