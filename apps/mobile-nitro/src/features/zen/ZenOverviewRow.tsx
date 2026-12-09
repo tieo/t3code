@@ -18,13 +18,8 @@ import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { openUrl } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
-import {
-  respondingRequestsAtom,
-  respondToApproval,
-  selectUserInputOption,
-  submitUserInput,
-} from "../../state/threadRequests.ts";
-import { environmentThreadDetails, projectAtomOrNone } from "../../state/threads.ts";
+import { respondFromShell, respondingRequestsAtom } from "../../state/threadRequests.ts";
+import { projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
@@ -462,32 +457,30 @@ function SecretControls(props: { readonly row: ZenOverviewRow }) {
   );
 }
 
-/** An approval through the thread's own approval path: what it runs and the provider's choices. */
+/**
+ * An approval's command and the provider's choices, read from the thread's shell, so a list of
+ * waiting sessions opens no thread's detail.
+ */
 function ApprovalControls(props: { readonly thread: ScopedThreadRef; readonly item: ZenRowItem }) {
   const theme = useTheme();
   const m = useMessages();
   const typography = useAtomValue(appearanceTypographyAtom);
   const canOperate = useOperate(props.thread.environmentId);
-  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(props.thread));
   const responding = useAtomValue(respondingRequestsAtom);
-  const approval =
-    pending?.approvals.find((entry) => entry.requestId === props.item.requestId) ??
-    pending?.approvals[0];
-  if (approval === undefined) return null;
-  const options = approval.options ?? [
+  const { requestId, inlineAnswer: answer } = props.item;
+  // An older server sends no inline answer: the row opens the session instead.
+  if (requestId === undefined || answer?.kind !== "approval") return null;
+  const options = answer.options ?? [
     {
       decision: "decline" as const,
       label: m(msg({ context: "verb, rejects the approval request" })`Decline`),
     },
     { decision: "accept" as const, label: m(msg("Allow once")) },
   ];
-  const disabled =
-    !canOperate ||
-    approval.responseCapability !== "live" ||
-    responding[approval.requestId] === true;
+  const disabled = !canOperate || !answer.live || responding[requestId] === true;
   return (
     <View layout={{ gap: 8 }}>
-      {approval.detail ? (
+      {props.item.text ? (
         <View
           layout={{ paddingLeft: 8, paddingRight: 8, paddingTop: 5, paddingBottom: 5 }}
           style={{ background: theme.codeBackground, cornerRadius: 6 }}
@@ -498,7 +491,7 @@ function ApprovalControls(props: { readonly thread: ScopedThreadRef; readonly it
             numberOfLines={3}
             {...(typography.monoFont === undefined ? {} : { font: typography.monoFont })}
           >
-            {approval.detail}
+            {props.item.text}
           </Text>
         </View>
       ) : null}
@@ -517,7 +510,10 @@ function ApprovalControls(props: { readonly thread: ScopedThreadRef; readonly it
             }
             disabled={disabled}
             onPress={() =>
-              void respondToApproval(props.thread, approval.requestId, option.decision)
+              void respondFromShell(props.thread, requestId, {
+                kind: "approval",
+                decision: option.decision,
+              })
             }
           />
         ))}
@@ -527,22 +523,18 @@ function ApprovalControls(props: { readonly thread: ScopedThreadRef; readonly it
 }
 
 /**
- * A question with one single-choice question answers in place through the thread's own path;
- * anything more opens the session, where the full card is.
+ * A single question with one pick answers in place from the thread's shell; anything more opens
+ * the session, where the full card is.
  */
 function QuestionControls(props: { readonly row: ZenOverviewRow; readonly item: ZenRowItem }) {
   const m = useMessages();
   const actions = useContext(ZenRowActionsContext);
   const thread = props.row.thread;
   const canOperate = useOperate(thread.environmentId);
-  const pending = useAtomValue(environmentThreadDetails.pendingRequestsAtom(thread));
   const responding = useAtomValue(respondingRequestsAtom);
   const [picked, setPicked] = useState<string | null>(null);
-  const request =
-    pending?.userInputs.find((entry) => entry.requestId === props.item.requestId) ??
-    pending?.userInputs[0];
-  const question = request?.questions.length === 1 ? request.questions[0] : undefined;
-  if (request === undefined || question === undefined || question.multiSelect) {
+  const { requestId, inlineAnswer: answer } = props.item;
+  if (requestId === undefined || answer?.kind !== "pick") {
     return (
       <View layout={{ flexDirection: "row" }}>
         <Button
@@ -555,12 +547,12 @@ function QuestionControls(props: { readonly row: ZenOverviewRow; readonly item: 
       </View>
     );
   }
-  const busy = responding[request.requestId] === true;
-  const disabled = !canOperate || request.responseCapability === "not_resumable" || busy;
+  const busy = responding[requestId] === true;
+  const disabled = !canOperate || !answer.live || busy;
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {question.options.map((option, index) => {
-        const value = option.value ?? option.label.trim();
+      {answer.options.map((option, index) => {
+        const value = option.value ?? option.label;
         return picked === value && busy ? (
           <View
             key={value}
@@ -577,8 +569,11 @@ function QuestionControls(props: { readonly row: ZenOverviewRow; readonly item: 
             disabled={disabled}
             onPress={() => {
               setPicked(value);
-              selectUserInputOption(thread, request, question, value);
-              void submitUserInput(thread, request);
+              void respondFromShell(thread, requestId, {
+                kind: "pick",
+                questionId: answer.questionId,
+                value,
+              });
             }}
           />
         );
@@ -592,14 +587,14 @@ function Controls(props: { readonly row: ZenOverviewRow; readonly item: ZenRowIt
   if (!item.open) return null;
   switch (item.type) {
     case "decide":
-      return item.infoItem === undefined ? null : <DecideControls item={item} />;
+      return item.infoItem === undefined ? null : <DecideControls key={item.key} item={item} />;
     case "act":
-      return item.infoItem === undefined ? null : <ActControls item={item} />;
+      return item.infoItem === undefined ? null : <ActControls key={item.key} item={item} />;
     case "secret":
       return item.infoItem === undefined ? (
         <SecretControls row={row} />
       ) : (
-        <LapsedSecretControls item={item} />
+        <LapsedSecretControls key={item.key} item={item} />
       );
     case "approval":
       return <ApprovalControls thread={row.thread} item={item} />;
