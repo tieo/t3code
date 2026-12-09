@@ -9004,16 +9004,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    // An automatic message for the seat and model the thread's last run stopped on, while that
-    // limit's reset is ahead or earlier messages still wait behind it, waits too instead of
-    // failing on the spent seat. A person's own send retries the seat as before.
+    // A message for the seat and model the thread's last run stopped on waits behind that
+    // limit instead of failing on the spent seat, and behind messages it still holds.
     const limitedRunToQueueBehind = yield* Effect.gen(function* () {
       if (
         activeRun !== undefined ||
         worktreeMissingRun !== undefined ||
         steerFollowUpSource !== undefined ||
         (dispatchMode.type !== "queue_after_active" && dispatchMode.type !== "start_immediately") ||
-        (command.createdBy === "user" && command.scheduledTaskId === undefined) ||
         command.usageLimitContinuationOfRunId !== undefined ||
         command.manualContinuationOfRunId !== undefined ||
         command.restartContinuationOfRunId !== undefined ||
@@ -9039,7 +9037,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (run) =>
           run.status === "queued" && run.queueHeld === true && run.queueHoldReason === "usageLimit",
       );
-      return resetAhead || earlierHeld ? { run: latestRun, resetAt: failure.resetAt } : undefined;
+      const sentByPerson = command.createdBy === "user" && command.scheduledTaskId === undefined;
+      // A person retries the seat before its reset; after it, earlier messages still go first.
+      return (sentByPerson ? !resetAhead && earlierHeld : resetAhead || earlierHeld)
+        ? { run: latestRun, resetAt: failure.resetAt }
+        : undefined;
     });
     const queueBehindRun =
       activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? limitedRunToQueueBehind?.run;
@@ -9407,29 +9409,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: run,
       });
-      // Before this hold the message failed where the user saw it; waiting instead must end
-      // at the reset whatever the auto-resume setting, unless a recovery choice already stands.
-      if (
-        limitedRunToQueueBehind !== undefined &&
-        (projection.thread.limitRecovery?.runId !== limitedRunToQueueBehind.run.id ||
-          projection.thread.limitRecovery.resetAt !== limitedRunToQueueBehind.resetAt)
-      ) {
-        yield* emitEvent({
-          type: "thread.metadata-updated",
-          threadId: command.threadId,
-          occurredAt: now,
-          payload: {
-            ...projection.thread,
-            limitRecovery: {
-              runId: limitedRunToQueueBehind.run.id,
-              resetAt: limitedRunToQueueBehind.resetAt,
-              autoResume: true,
-              requestId: command.commandId,
-            },
-            updatedAt: now,
-          },
-        });
-      }
       if (steerFollowUpQueuePosition !== undefined) {
         for (const queued of projection.runs) {
           if (
@@ -9453,14 +9432,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
       yield* completeSourcePlan(now);
+      // Each thread event replaces the whole thread, so later ones build on earlier ones.
+      let queuedThread = projection.thread;
       if (command.modelSelection !== undefined && projection.thread.pendingModelSelection != null) {
+        queuedThread = { ...withoutPendingModelSelection(projection.thread), updatedAt: now };
         yield* emitEvent({
           type: "thread.model-selection-updated",
           threadId: command.threadId,
           providerInstanceId: projection.thread.providerInstanceId,
           occurredAt: now,
+          payload: queuedThread,
+        });
+      }
+      // Before this hold the message failed where the user saw it; waiting instead must end
+      // at the reset whatever the auto-resume setting, unless a recovery choice already stands.
+      if (
+        limitedRunToQueueBehind !== undefined &&
+        (projection.thread.limitRecovery?.runId !== limitedRunToQueueBehind.run.id ||
+          projection.thread.limitRecovery.resetAt !== limitedRunToQueueBehind.resetAt)
+      ) {
+        yield* emitEvent({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: now,
           payload: {
-            ...withoutPendingModelSelection(projection.thread),
+            ...queuedThread,
+            limitRecovery: {
+              runId: limitedRunToQueueBehind.run.id,
+              resetAt: limitedRunToQueueBehind.resetAt,
+              autoResume: true,
+              requestId: command.commandId,
+            },
             updatedAt: now,
           },
         });

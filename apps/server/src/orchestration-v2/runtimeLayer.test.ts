@@ -14291,6 +14291,26 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
     }),
   );
 
+  it.effect("a person's send after the reset queues behind messages the limit still holds", () =>
+    Effect.gen(function* () {
+      const { orchestrator, threadId, send } = yield* limitedWithQueue("user-after-reset");
+      yield* TestClock.adjust("2 hours");
+      yield* send("after-reset", modelSelection, "start_immediately");
+      const runs = (yield* orchestrator.getThreadProjection(threadId)).runs;
+      const queued = runs.find(
+        (candidate) => candidate.userMessageId === MessageId.make(`${threadId}:queued`),
+      );
+      const late = runs.find(
+        (candidate) => candidate.userMessageId === MessageId.make(`${threadId}:after-reset`),
+      );
+      assert.equal(late?.status, "queued");
+      assert.isTrue(
+        (late?.queuePosition ?? late?.ordinal ?? 0) >
+          (queued?.queuePosition ?? queued?.ordinal ?? 0),
+      );
+    }),
+  );
+
   it.effect("a person's send retries the limited seat even when its readings show it spent", () =>
     Effect.gen(function* () {
       const { orchestrator, threadId, send } = yield* limitedWithQueue("user-send");
