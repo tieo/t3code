@@ -3,6 +3,7 @@ import {
   GitCommandError,
   OpenItemsError,
   InfoItemsError,
+  type InfoItemId,
   OrchestrationDispatchCommandError,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -2055,6 +2056,7 @@ export const layerWsRpc = (
       const infoItems = yield* InfoItems.InfoItems;
       const toInfoItemsError = (error: { readonly message: string }) =>
         new InfoItemsError({ message: error.message });
+
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2083,6 +2085,27 @@ export const layerWsRpc = (
           Effect.orDie,
           Effect.map((id) => CommandId.make(`server:${tag}:${id}`)),
         );
+      // The pick reaches the agent as the user's reply, after any turn it is in.
+      const answerInfoItem = Effect.fn("InfoItems.answer")(function* (input: {
+        readonly itemId: InfoItemId;
+        readonly option: string;
+      }) {
+        const { threadId } = yield* infoItems.answer(input.itemId, input.option);
+        if (threadId !== null) {
+          yield* orchestrationEngine.dispatch({
+            type: "message.dispatch",
+            commandId: yield* serverCommandId("info-answer"),
+            threadId,
+            messageId: MessageId.make(`message:info-answer:${input.itemId}`),
+            text: input.option,
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "server",
+          });
+        }
+        return { updated: 1 };
+      });
       const resolvePullRequestSyncKey = (reference: PullRequestRef) =>
         reference.host !== undefined && reference.repository.includes("/")
           ? Effect.succeed(pullRequestSyncKey(reference))
@@ -3192,34 +3215,15 @@ export const layerWsRpc = (
             Effect.mapError(toInfoItemsError),
           ),
         [WS_METHODS.infoItemsAnswer]: (input) =>
-          Effect.gen(function* () {
-            const { threadId } = yield* infoItems.answer(input.itemId, input.option);
-            // The pick reaches the agent as the user's reply, after any turn it is in.
-            if (threadId !== null) {
-              yield* orchestrationEngine.dispatch({
-                type: "message.dispatch",
-                commandId: yield* serverCommandId("info-answer"),
-                threadId,
-                messageId: MessageId.make(`message:info-answer:${input.itemId}`),
-                text: input.option,
-                attachments: [],
-                dispatchMode: { type: "queue_after_active" },
-                createdBy: "user",
-                creationSource: "server",
-              });
-            }
-            return { updated: 1 };
-          }).pipe(Effect.mapError(toInfoItemsError)),
+          answerInfoItem(input).pipe(Effect.mapError(toInfoItemsError)),
         [WS_METHODS.infoItemsNotAResult]: (input) =>
-          infoItems.notAResult(input.itemId).pipe(
-            Effect.as({ updated: 1 }),
-            Effect.mapError(toInfoItemsError),
-          ),
+          infoItems
+            .notAResult(input.itemId)
+            .pipe(Effect.as({ updated: 1 }), Effect.mapError(toInfoItemsError)),
         [WS_METHODS.infoItemsDismissKey]: (input) =>
-          infoItems.endKey(input.key).pipe(
-            Effect.as({ updated: 1 }),
-            Effect.mapError(toInfoItemsError),
-          ),
+          infoItems
+            .endKey(input.key)
+            .pipe(Effect.as({ updated: 1 }), Effect.mapError(toInfoItemsError)),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksUpsert]: (input) => scheduledTasks.upsert(input),

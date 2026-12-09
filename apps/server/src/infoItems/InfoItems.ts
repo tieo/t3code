@@ -31,14 +31,14 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as OpenItems from "../openItems/OpenItems.ts";
 
 /** Clients get the whole live list again on each change, so it is bounded. */
-export const LIVE_INFO_LIMIT = 200;
+const LIVE_INFO_LIMIT = 200;
 /** A seen result without a request stays listed this long, so it does not vanish mid-glance. */
 const SEEN_KEPT_HOURS = 24;
 /** Earlier items of a key a slot shows on click. */
 const EARLIER_LIMIT = 3;
 const ETA_HISTORY_LIMIT = 6;
 /** The quote of a turn's last message a request card shows. */
-export const TURN_END_QUOTE_LENGTH = 400;
+const TURN_END_QUOTE_LENGTH = 400;
 /** Result turns a model's miss rate is read over. */
 const RATE_WINDOW = 100;
 /** Below this many result turns a rate says nothing. */
@@ -90,7 +90,9 @@ const Row = Schema.Struct({
 });
 type Row = typeof Row.Type;
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
-const decodeOptions = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(Schema.String)));
+const decodeOptions = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Array(Schema.String)),
+);
 const decodeEtaHistory = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(InfoItemEtaChange)),
 );
@@ -119,9 +121,7 @@ const toItem = (row: Row): InfoItem => {
     ...(options?._tag === "Some" ? { options: options.value } : {}),
     ...(row.url === null ? {} : { url: row.url }),
     ...(row.eta === null || row.etaKind === null ? {} : { eta: row.eta, etaKind: row.etaKind }),
-    ...(history?._tag === "Some" && history.value.length > 0
-      ? { etaHistory: history.value }
-      : {}),
+    ...(history?._tag === "Some" && history.value.length > 0 ? { etaHistory: history.value } : {}),
     state: stateOf(row),
     createdAt: row.createdAt,
     ...(row.deliveredAt === null ? {} : { deliveredAt: row.deliveredAt }),
@@ -138,7 +138,7 @@ const median = (values: ReadonlyArray<number>) => {
 };
 
 /** How long each finished run of a key took, from its first item to the one that ended it. */
-export function keyRunDurations(
+function keyRunDurations(
   rows: ReadonlyArray<{ readonly createdAt: string; readonly endedAt: string | null }>,
 ): Array<number> {
   const durations: Array<number> = [];
@@ -155,7 +155,7 @@ export function keyRunDurations(
 }
 
 /** Whether inferred items of a model show, given its rate now and since when it stayed low. */
-export function nextShowing(input: {
+function nextShowing(input: {
   readonly showing: boolean;
   readonly resultTurns: number;
   readonly misses: number;
@@ -311,9 +311,7 @@ const make = Effect.gen(function* () {
     ended_at AS "endedAt"
   `;
   const selectRows = (where: ReturnType<typeof sql.and>, tail = sql``) =>
-    sql`SELECT ${columns} FROM info_items WHERE ${where} ${tail}`.pipe(
-      Effect.flatMap(decodeRows),
-    );
+    sql`SELECT ${columns} FROM info_items WHERE ${where} ${tail}`.pipe(Effect.flatMap(decodeRows));
 
   const liveKeyRow = (key: string) =>
     selectRows(sql.and([sql`key = ${key}`, sql`replaced_by IS NULL`, sql`ended_at IS NULL`])).pipe(
@@ -333,100 +331,97 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const tell = Effect.fn("InfoItems.tell")(function* ({
-    threadId,
-    input,
-    knownEta,
-    model,
-    source,
-  }: TellInput) {
-    const at = yield* now;
-    const refusal = tellUserRefusal(input, at);
-    if (refusal !== null) return yield* new InfoItemRefusedError({ reason: refusal });
-    if (input.about !== undefined) {
-      const [item] = yield* openItems
-        .list({ state: "open", earlierNotes: false })
-        .pipe(
+  const tell = Effect.fn("InfoItems.tell")(
+    function* ({ threadId, input, knownEta, model, source }: TellInput) {
+      const at = yield* now;
+      const refusal = tellUserRefusal(input, at);
+      if (refusal !== null) return yield* new InfoItemRefusedError({ reason: refusal });
+      if (input.about !== undefined) {
+        const [item] = yield* openItems.list({ state: "open", earlierNotes: false }).pipe(
           Effect.map((items) => items.filter((candidate) => candidate.itemId === input.about)),
           Effect.mapError(storageError("read the open item for")),
         );
-      if (item === undefined) {
-        return yield* new InfoItemRefusedError({
-          reason: `about ${input.about} is no open item. Check \`open_item_list\`, or leave about out.`,
-        });
-      }
-    }
-    const itemId = InfoItemId.make(`info:${yield* random.uuidV4()}`);
-    const previous = input.key === undefined ? undefined : yield* liveKeyRow(input.key);
-    const given =
-      input.eta === undefined ? undefined : (openItemWaitUntilInstant(input.eta) ?? undefined);
-    // An agent's eta is a guess unless it says a system reported it; T3's own data is known.
-    const eta: { eta: string; etaKind: InfoItemEtaKind } | undefined =
-      given !== undefined
-        ? { eta: given, etaKind: input.etaKind ?? "estimate" }
-        : knownEta !== undefined
-          ? { eta: knownEta, etaKind: "known" }
-          : previous?.eta != null && previous.etaKind !== null
-            ? { eta: previous.eta, etaKind: previous.etaKind }
-            : undefined;
-    const estimated =
-      eta === undefined && input.key !== undefined && previous === undefined && !input.ended
-        ? yield* estimateFromHistory(input.key, at)
-        : undefined;
-    const finalEta = eta ?? (estimated === undefined ? undefined : { eta: estimated, etaKind: "estimate" as const });
-    const earlierHistory =
-      previous?.etaHistoryJson == null
-        ? []
-        : Option.getOrElse(decodeEtaHistory(previous.etaHistoryJson), () => []);
-    const slipped =
-      previous?.eta != null &&
-      previous.etaKind !== null &&
-      finalEta !== undefined &&
-      finalEta.eta !== previous.eta;
-    const etaHistory = slipped
-      ? [...earlierHistory, { eta: previous.eta!, etaKind: previous.etaKind!, at }].slice(
-          -ETA_HISTORY_LIMIT,
-        )
-      : earlierHistory;
-
-    yield* sql.withTransaction(
-      Effect.gen(function* () {
-        if (previous !== undefined) {
-          yield* sql`UPDATE info_items SET replaced_by = ${itemId} WHERE item_id = ${previous.itemId}`;
+        if (item === undefined) {
+          return yield* new InfoItemRefusedError({
+            reason: `about ${input.about} is no open item. Check \`open_item_list\`, or leave about out.`,
+          });
         }
-        yield* sql`INSERT INTO info_items ${sql.insert({
-          item_id: itemId,
-          kind: input.kind,
-          text: input.text,
-          source: source ?? "agent",
-          thread_id: threadId,
-          about_item_id: input.about ?? null,
-          key: input.key ?? null,
-          options_json: input.options === undefined ? null : encodeJson(input.options),
-          url: input.url ?? null,
-          eta: finalEta?.eta ?? null,
-          eta_kind: finalEta?.etaKind ?? null,
-          eta_history_json: etaHistory.length === 0 ? null : encodeJson(etaHistory),
-          model: model ?? null,
-          created_at: at,
-          ended_at: input.ended === true ? at : null,
-        })}`;
-      }),
-    );
-    yield* changed;
-    return {
-      itemId,
-      state: "stored" as const,
-      ...(input.about === undefined ? {} : { answers: input.about }),
-      ...(previous === undefined
-        ? {}
-        : { replaced: { itemId: previous.itemId, state: stateOf(previous) } }),
-      ...(finalEta === undefined ? {} : finalEta),
-    };
-  }, Effect.catchTags({
-    SqlError: (cause) => Effect.fail(storageError("store")(cause)),
-    SchemaError: (cause) => Effect.fail(storageError("store")(cause)),
-  }));
+      }
+      const itemId = InfoItemId.make(`info:${yield* random.uuidV4()}`);
+      const previous = input.key === undefined ? undefined : yield* liveKeyRow(input.key);
+      const given =
+        input.eta === undefined ? undefined : (openItemWaitUntilInstant(input.eta) ?? undefined);
+      // An agent's eta is a guess unless it says a system reported it; T3's own data is known.
+      const eta: { eta: string; etaKind: InfoItemEtaKind } | undefined =
+        given !== undefined
+          ? { eta: given, etaKind: input.etaKind ?? "estimate" }
+          : knownEta !== undefined
+            ? { eta: knownEta, etaKind: "known" }
+            : previous?.eta != null && previous.etaKind !== null
+              ? { eta: previous.eta, etaKind: previous.etaKind }
+              : undefined;
+      const estimated =
+        eta === undefined && input.key !== undefined && previous === undefined && !input.ended
+          ? yield* estimateFromHistory(input.key, at)
+          : undefined;
+      const finalEta =
+        eta ??
+        (estimated === undefined ? undefined : { eta: estimated, etaKind: "estimate" as const });
+      const earlierHistory =
+        previous?.etaHistoryJson == null
+          ? []
+          : Option.getOrElse(decodeEtaHistory(previous.etaHistoryJson), () => []);
+      const slipped =
+        previous?.eta != null &&
+        previous.etaKind !== null &&
+        finalEta !== undefined &&
+        finalEta.eta !== previous.eta;
+      const etaHistory = slipped
+        ? [...earlierHistory, { eta: previous.eta!, etaKind: previous.etaKind!, at }].slice(
+            -ETA_HISTORY_LIMIT,
+          )
+        : earlierHistory;
+
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (previous !== undefined) {
+            yield* sql`UPDATE info_items SET replaced_by = ${itemId} WHERE item_id = ${previous.itemId}`;
+          }
+          yield* sql`INSERT INTO info_items ${sql.insert({
+            item_id: itemId,
+            kind: input.kind,
+            text: input.text,
+            source: source ?? "agent",
+            thread_id: threadId,
+            about_item_id: input.about ?? null,
+            key: input.key ?? null,
+            options_json: input.options === undefined ? null : encodeJson(input.options),
+            url: input.url ?? null,
+            eta: finalEta?.eta ?? null,
+            eta_kind: finalEta?.etaKind ?? null,
+            eta_history_json: etaHistory.length === 0 ? null : encodeJson(etaHistory),
+            model: model ?? null,
+            created_at: at,
+            ended_at: input.ended === true ? at : null,
+          })}`;
+        }),
+      );
+      yield* changed;
+      return {
+        itemId,
+        state: "stored" as const,
+        ...(input.about === undefined ? {} : { answers: input.about }),
+        ...(previous === undefined
+          ? {}
+          : { replaced: { itemId: previous.itemId, state: stateOf(previous) } }),
+        ...(finalEta === undefined ? {} : finalEta),
+      };
+    },
+    Effect.catchTags({
+      SqlError: (cause) => Effect.fail(storageError("store")(cause)),
+      SchemaError: (cause) => Effect.fail(storageError("store")(cause)),
+    }),
+  );
 
   const endKey = Effect.fn("InfoItems.endKey")(
     function* (key: string) {
@@ -465,30 +460,35 @@ const make = Effect.gen(function* () {
   const markSeen = mark("markSeen", "seen_at");
   const markDone = mark("markDone", "done_at");
 
-  const answer = Effect.fn("InfoItems.answer")(function* (itemId: InfoItemId, option: string) {
-    const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`]));
-    if (row === undefined || row.kind !== "decide") {
-      return yield* new InfoItemRefusedError({ reason: `${itemId} is no decision.` });
-    }
-    if (row.doneAt !== null) {
-      return yield* new InfoItemRefusedError({ reason: "This decision was already made." });
-    }
-    const options = row.optionsJson === null ? undefined : decodeOptions(row.optionsJson);
-    if (options?._tag !== "Some" || !options.value.includes(option)) {
-      return yield* new InfoItemRefusedError({ reason: `"${option}" is not one of its options.` });
-    }
-    const at = yield* now;
-    yield* sql`
+  const answer = Effect.fn("InfoItems.answer")(
+    function* (itemId: InfoItemId, option: string) {
+      const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`]));
+      if (row === undefined || row.kind !== "decide") {
+        return yield* new InfoItemRefusedError({ reason: `${itemId} is no decision.` });
+      }
+      if (row.doneAt !== null) {
+        return yield* new InfoItemRefusedError({ reason: "This decision was already made." });
+      }
+      const options = row.optionsJson === null ? undefined : decodeOptions(row.optionsJson);
+      if (options?._tag !== "Some" || !options.value.includes(option)) {
+        return yield* new InfoItemRefusedError({
+          reason: `"${option}" is not one of its options.`,
+        });
+      }
+      const at = yield* now;
+      yield* sql`
       UPDATE info_items SET answer = ${option}, done_at = ${at},
         delivered_at = COALESCE(delivered_at, ${at}), seen_at = COALESCE(seen_at, ${at})
       WHERE item_id = ${itemId}
     `;
-    yield* changed;
-    return { threadId: row.threadId };
-  }, Effect.catchTags({
-    SqlError: (cause) => Effect.fail(storageError("answer")(cause)),
-    SchemaError: (cause) => Effect.fail(storageError("answer")(cause)),
-  }));
+      yield* changed;
+      return { threadId: row.threadId };
+    },
+    Effect.catchTags({
+      SqlError: (cause) => Effect.fail(storageError("answer")(cause)),
+      SchemaError: (cause) => Effect.fail(storageError("answer")(cause)),
+    }),
+  );
 
   const rateRows = Effect.fnUntraced(function* (model?: string) {
     const at = yield* now;
@@ -749,7 +749,10 @@ const make = Effect.gen(function* () {
                 FROM info_items WHERE key IN ${sql.in(keys)} AND replaced_by IS NOT NULL
               ) WHERE n <= ${EARLIER_LIMIT} ORDER BY at DESC
             `;
-      const earlierByKey = new Map<string, Array<{ kind: InfoItem["kind"]; text: string; at: string }>>();
+      const earlierByKey = new Map<
+        string,
+        Array<{ kind: InfoItem["kind"]; text: string; at: string }>
+      >();
       for (const row of earlier) {
         const list = earlierByKey.get(row.key) ?? [];
         list.push({ kind: row.kind, text: row.text, at: row.at });
@@ -791,9 +794,7 @@ const make = Effect.gen(function* () {
         ).pipe(
           Stream.prepend([undefined]),
           Stream.mapEffect(() => listLive()),
-          Stream.changesWith(
-            (left, right) => encodeJson(left) === encodeJson(right),
-          ),
+          Stream.changesWith((left, right) => encodeJson(left) === encodeJson(right)),
         ),
       ),
     ).pipe(

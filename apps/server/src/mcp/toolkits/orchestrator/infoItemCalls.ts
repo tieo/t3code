@@ -24,8 +24,7 @@ export const tellUser = Effect.fn("InfoItems.mcp.tellUser")(function* (input: Te
       : yield* threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
   // A limit's end is a fact T3 reads from the provider, so it beats what the agent leaves out.
   const registry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
-  const providers =
-    registry._tag === "Some" ? yield* registry.value.getProviders : ([] as const);
+  const providers = registry._tag === "Some" ? yield* registry.value.getProviders : ([] as const);
   const knownEta =
     input.eta === undefined
       ? limitResetFor(input.key, providers, DateTime.toEpochMillis(yield* DateTime.now))
