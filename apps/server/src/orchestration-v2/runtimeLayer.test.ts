@@ -15038,6 +15038,24 @@ it.layer(layerTest)("composer pick basis", (it) => {
     }),
   );
 
+  it.effect("applies a pick queued after a seat move behind an earlier pick that lapses", () =>
+    Effect.gen(function* () {
+      const threadId = yield* createThread("lapsed-ahead");
+      yield* send(threadId, "active");
+      yield* send(threadId, "a", { pick: pickA, basis: modelSelection, queue: true });
+      yield* moveSeat(threadId);
+      yield* send(threadId, "b", { pick: pickB, basis: seat, queue: true });
+      yield* complete(threadId, "active");
+      const a = (yield* runFor(threadId, "a")).run;
+      assert.deepEqual(a.modelSelection, seat);
+      assert.deepEqual(a.ignoredModelPick, pickA);
+      yield* complete(threadId, "a");
+      const b = (yield* runFor(threadId, "b")).run;
+      assert.deepEqual(b.modelSelection, pickB);
+      assert.isUndefined(b.ignoredModelPick);
+    }),
+  );
+
   it.effect.each([
     ["applies a pick edited in after the seat move", "seen", true],
     ["runs a pick edited in over the pre-move model on the moved seat", "stale", false],
