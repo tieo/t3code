@@ -23119,6 +23119,7 @@
   "5d80ea274106a67f": "Voltar ao Zen",
   "9b2273a9a2920122": "Não foi possível enviar uma resposta dada offline",
   "3372d09908f4443c": "Não foi possível enviar uma mensagem escrita offline",
+  "0cb7dcee8d3bfa94": "Ficou esperando mais de um dia.",
   "651de4a1f6ea7060": ["desde ", ["time"]],
   "a804c7a7b6a0ddd5": "Só respostas finais",
   "20c621ed2ec3ba9a": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem.",

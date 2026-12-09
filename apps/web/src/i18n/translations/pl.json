@@ -24744,6 +24744,7 @@
   "5d80ea274106a67f": "Wróć do Zen",
   "9b2273a9a2920122": "Nie udało się wysłać odpowiedzi udzielonej offline",
   "3372d09908f4443c": "Nie udało się wysłać wiadomości napisanej offline",
+  "0cb7dcee8d3bfa94": "Czekało dłużej niż dzień.",
   "651de4a1f6ea7060": ["od ", ["time"]],
   "a804c7a7b6a0ddd5": "Tylko ostateczne odpowiedzi",
   "20c621ed2ec3ba9a": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Tylko ostateczne odpowiedzi ukrywa też wiadomości agenta sprzed jego ostatecznej odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze.",

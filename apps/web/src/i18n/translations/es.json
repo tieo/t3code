@@ -23108,6 +23108,7 @@
   "5d80ea274106a67f": "Volver a Zen",
   "9b2273a9a2920122": "No se pudo enviar una respuesta dada sin conexión",
   "3372d09908f4443c": "No se pudo enviar un mensaje escrito sin conexión",
+  "0cb7dcee8d3bfa94": "Esperó más de un día.",
   "651de4a1f6ea7060": ["desde las ", ["time"]],
   "a804c7a7b6a0ddd5": "Solo respuestas finales",
   "20c621ed2ec3ba9a": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran.",

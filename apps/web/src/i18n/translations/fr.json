@@ -23223,6 +23223,7 @@
   "5d80ea274106a67f": "Retour à Zen",
   "9b2273a9a2920122": "Une réponse donnée hors ligne n’a pas pu être envoyée",
   "3372d09908f4443c": "Un message écrit hors ligne n’a pas pu être envoyé",
+  "0cb7dcee8d3bfa94": "Il a attendu plus d’un jour.",
   "651de4a1f6ea7060": ["depuis ", ["time"]],
   "a804c7a7b6a0ddd5": "Réponses finales uniquement",
   "20c621ed2ec3ba9a": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours.",
