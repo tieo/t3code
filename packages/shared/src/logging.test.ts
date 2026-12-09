@@ -78,4 +78,25 @@ effectIt.layer(NodeServices.layer)("rotating file sinks", (it) => {
       expect(texts.join("")).toBe(lines.join(""));
     }),
   );
+
+  it.effect("removes the oldest backups once they pass the byte budget", () =>
+    Effect.gen(function* () {
+      const directory = makeTempDirectory();
+      const filePath = NodePath.join(directory, "trace.ndjson");
+      const sink = yield* makeAsyncRotatingFileSink({
+        filePath,
+        maxBytes: 32,
+        maxFiles: 50,
+        maxBackupBytes: 100,
+      });
+      for (let index = 0; index < 40; index++)
+        yield* sink.write(`${String(index).padStart(30, "0")}\n`);
+
+      const backups = NodeFS.readdirSync(directory).filter((name) => /\.\d+$/.test(name));
+      const sizes = backups.map((name) => NodeFS.statSync(NodePath.join(directory, name)).size);
+      expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(100);
+      // The newest backups are the ones kept.
+      expect(backups.toSorted()).toEqual(["trace.ndjson.1", "trace.ndjson.2", "trace.ndjson.3"]);
+    }),
+  );
 });
