@@ -123,6 +123,7 @@ import {
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -2113,6 +2114,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
+  // Threads whose restart deliveries are still read from provider history. Their held prompts
+  // must not be released before that, or one the provider already got would go out twice.
+  const restartDecisions = new Map<ThreadId, Deferred.Deferred<void>>();
+  const settleRestartDecision = (threadId: ThreadId) =>
+    Effect.suspend(() => {
+      const pending = restartDecisions.get(threadId);
+      restartDecisions.delete(threadId);
+      return pending === undefined ? Effect.void : Deferred.succeed(pending, undefined);
+    });
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
   const runtimeModeCeiling: RuntimeModeCeiling | undefined =
@@ -4264,6 +4274,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  // A run that fails after a decided restart, its continuation above all, ends what the restart
+  // held the queue for. The queue then waits on that failure like any other: held, and retried
+  // when the provider failed, unless the continuation itself starts again.
+  const releaseRestartHoldsPastFailedRun = Effect.fn(
+    "Orchestrator.releaseRestartHoldsPastFailedRun",
+  )(function* (threadId: ThreadId, failedRunId: RunId) {
+    if (restartDecisions.has(threadId)) return;
+    const held = yield* projectionStore.getHeldQueuedRuns(threadId);
+    if (held.length === 0 || held.some((run) => run.queueHoldReason !== "restart")) return;
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+    if (latestExecutedRun(runs)?.id !== failedRunId) return;
+    if (Option.isSome(yield* effectOutbox.get(`effect:restart-continuation:${failedRunId}`))) {
+      return;
+    }
+    const now = yield* DateTime.now;
+    yield* writeSystemEvents(
+      held.map((run) => ({
+        type: "run.updated" as const,
+        threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: withoutQueueHoldMetadata(run, false),
+      })),
+    );
+  });
+
   /**
    * The attempt whose start a restart cut off, for a held run the provider may have taken. A
    * queued run gets its prompt row only once its start begins, so one without it never went out.
@@ -4401,9 +4438,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // The agent got a prompt whose turn the restart cut off, so the reply may never have come:
     // that turn continues, as one the restart interrupted mid-run does, and the queue waits for it.
     const settings = answeredRun === undefined ? null : yield* serverSettings.getSettings;
+    // A put-away thread or a queue waiting on a usage limit starts nothing on its own.
     const continues =
       answeredRun !== undefined &&
       settings !== null &&
+      !limited &&
+      projection.thread.archivedAt === null &&
+      projection.thread.deletedAt === null &&
       resolveProjectSettings(settings, projection.thread.projectId).settings
         .continueThreadsAfterServerUpdate;
     const continuation: Array<PendingOrchestrationEffectV2> =
@@ -4433,16 +4474,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     failedRunId: RunId,
   ) {
     const held = yield* projectionStore.getHeldQueuedRuns(threadId);
-    // Stop or "Stop retrying" took the schedule off the queue; it waits for the user then.
-    if (
-      held.length === 0 ||
-      held.some((run) => run.queueHoldReason !== "failure" || run.queueRetryAt === undefined)
-    )
-      return;
     const { thread, runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
-    if (thread.archivedAt !== null || thread.deletedAt !== null) return;
+    // A newer run decides instead, and a newer failure keeps its own schedule.
     if (latestExecutedRun(runs)?.id !== failedRunId) return;
     const now = yield* DateTime.now;
+    // Stop or "Stop retrying" took the schedule off the queue; it waits for the user then. A
+    // queue that now waits on something else, or a thread put away, drops the stale schedule.
+    if (
+      held.length === 0 ||
+      held.some((run) => run.queueHoldReason !== "failure" || run.queueRetryAt === undefined) ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null
+    ) {
+      const stale = held.filter((run) => run.queueRetryAt !== undefined);
+      if (stale.length === 0) return;
+      return yield* writeSystemEvents(
+        stale.map((run) => ({
+          type: "run.updated" as const,
+          threadId,
+          runId: run.id,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: now,
+          payload: withoutQueueRetry(run),
+        })),
+      );
+    }
     yield* writeSystemEvents(
       held.map((run) => ({
         type: "run.updated" as const,
@@ -4589,7 +4645,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // Unknown is the true answer only when the history cannot be read; then the message is sent
   // again. A read that merely ran out of time is tried again first.
   const readRestartDelivery = Effect.fn("Orchestrator.readRestartDelivery")(
-    function* (check: RestartDeliveryCheck) {
+    function* (
+      check: RestartDeliveryCheck,
+      /** Startup recovery shares one budget across every check, so a hung disk holds no queue long. */
+      sharedGiveUpAtMs?: number,
+    ) {
       const { providerThread } = check;
       if (providerThread === undefined) return "unknown" as const;
       const adapter = yield* providerAdapters.get(providerThread.providerInstanceId);
@@ -4605,7 +4665,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           sentAt: check.sentAt,
         }),
       ).pipe(Effect.timeoutOption(timing.checkTimeout));
-      const giveUpAtMs = (yield* Clock.currentTimeMillis) + Duration.toMillis(timing.patience);
+      const giveUpAtMs =
+        sharedGiveUpAtMs ?? (yield* Clock.currentTimeMillis) + Duration.toMillis(timing.patience);
+      if ((yield* Clock.currentTimeMillis) >= giveUpAtMs) return "unknown" as const;
       let answer = yield* read;
       while (Option.isNone(answer) && (yield* Clock.currentTimeMillis) < giveUpAtMs) {
         yield* Effect.sleep(timing.retryDelay);
@@ -19595,6 +19657,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+    // Releasing a held queue before the restart decision would resend what the provider got;
+    // the sender's pending state shows the wait, which the shared read budget bounds.
+    if (command.type === "queue.resume" || command.type === "queued-run.start") {
+      const deciding = restartDecisions.get(command.threadId);
+      if (deciding !== undefined) yield* Deferred.await(deciding);
+    }
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
@@ -19841,7 +19909,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId,
             (run.status === "completed"
               ? releaseHoldsPastCompletedRun(threadId, run.id)
-              : Effect.void
+              : run.status === "failed"
+                ? releaseRestartHoldsPastFailedRun(threadId, run.id)
+                : Effect.void
             ).pipe(
               Effect.andThen(
                 requeueUnreadSteers(threadId, [run.id]).pipe(
@@ -20179,13 +20249,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
     // Recovery leaves a steer the provider had not read pending, and no run update follows it,
     // and holds prompts whose start it cut off. The newest threads are decided first.
-    const decideRestartDeliveries = Effect.gen(function* () {
-      const threadIds = [
+    const restartThreadIds = yield* Effect.gen(function* () {
+      return [
         ...new Set([
           ...(yield* projectionStore.getRecoveryThreadIds("unread-steers")),
           ...(yield* projectionStore.getRecoveryThreadIds("queued-runs")),
         ]),
       ];
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to inspect restart deliveries during recovery", { cause }).pipe(
+          Effect.as([] as Array<ThreadId>),
+        ),
+      ),
+    );
+    // Registered before any command can run, so a resume waits for its thread's decision.
+    for (const threadId of restartThreadIds) {
+      restartDecisions.set(threadId, yield* Deferred.make<void>());
+    }
+    const decideRestartDeliveries = Effect.gen(function* () {
+      const threadIds = restartThreadIds;
+      const giveUpAtMs =
+        (yield* Clock.currentTimeMillis) +
+        Duration.toMillis((yield* RestartDeliveryTiming).patience);
       const plans = yield* Effect.forEach(
         threadIds,
         (threadId) =>
@@ -20208,7 +20294,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.gen(function* () {
             const deliveries = new Map(
               yield* Effect.forEach(checks, (check) =>
-                readRestartDelivery(check).pipe(
+                readRestartDelivery(check, giveUpAtMs).pipe(
                   Effect.map((delivery) => [check.messageId, delivery] as const),
                 ),
               ),
@@ -20225,6 +20311,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 cause,
               }),
             ),
+            Effect.ensuring(settleRestartDecision(threadId)),
           ),
         { concurrency: RESTART_DELIVERY_CONCURRENCY, discard: true },
       );
@@ -20232,6 +20319,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.catchCause((cause) =>
         Effect.logWarning("Failed to inspect restart deliveries during recovery", { cause }),
       ),
+      Effect.ensuring(Effect.forEach(restartThreadIds, settleRestartDecision, { discard: true })),
     );
     const deciding = yield* decideRestartDeliveries.pipe(
       withoutParentSpan,
