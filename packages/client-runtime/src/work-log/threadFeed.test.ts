@@ -57,6 +57,21 @@ it.each(["info", "warning", "error", undefined] as const)(
   },
 );
 
+it("shows a system notice's title with its message beneath", () => {
+  const item = {
+    ...base("titled-notice", "2026-08-29T00:00:00.000Z", 1),
+    type: "system_notice" as const,
+    level: "info" as const,
+    title: "Retrying automatically",
+    message: "T3 sends the waiting messages again in 1 minute (retry 1 of 3).",
+  };
+  const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+    entry.type === "activity-group" ? entry.activities : [],
+  )[0];
+  expect(activity?.summary).toBe(item.title);
+  expect(activity?.detail).toBe(item.message);
+});
+
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
     attachmentId: "deferred-app-html",

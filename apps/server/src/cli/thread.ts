@@ -1374,6 +1374,33 @@ const threadUnsettleCommand = Command.make("unsettle", {
   ),
 );
 
+const threadStopRetryingCommand = Command.make("stop-retrying", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Keep a thread's queue held after a provider failure instead of sending it again automatically.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.stopRetrying")(function* (tools) {
+          const result = yield* tools.call(
+            "t3_queue",
+            { threadId, action: "stop_retrying" },
+            OrchestrationV2DispatchCommandResult,
+          );
+          yield* flags.json ? printJson(result) : Console.log("Stopped retrying.");
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1383,5 +1410,6 @@ export const threadCommand = Command.make("thread").pipe(
     threadShowCommand,
     threadRenameCommand,
     threadUnsettleCommand,
+    threadStopRetryingCommand,
   ]),
 );
