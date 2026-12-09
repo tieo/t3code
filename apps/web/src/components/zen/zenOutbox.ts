@@ -463,6 +463,9 @@ export function applyZenOutboxOps(
             ? notesOf(current)
             : [];
         const removed = [...remove(current === undefined ? [] : [current.id]), ...remove(others)];
+        // An answer replaced untried never went: a window that gave it reads it as not counted.
+        if (current !== undefined && current.kind === "answer" && canTakeBackZenOutbox(current))
+          gone[`refused:${current.commandId}`] ??= iso(now);
         entries[op.entry.id] = op.entry;
         for (const ended of op.ends ?? [])
           if (!Object.values(entries).some((entry) => entry.commandId === ended))
@@ -479,7 +482,7 @@ export function applyZenOutboxOps(
         break;
       case "take-back":
         // Taken back before any copy of it reached the store, the entry stays out of it.
-        if (current === undefined && gone[op.commandId] === undefined) {
+        if (!same && gone[op.commandId] === undefined) {
           gone[op.commandId] = iso(now);
           record(op, { took: true, removed: [] });
           break;

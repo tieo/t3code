@@ -967,25 +967,83 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     name: "R93 a send still out leaves the view of the page that handed it on",
     rule: "Zen moves on",
     file: "zenMachine.ts",
-    edits: [["      return entry === null ? [] : [{ op: \"queue\", entry: { ...entry, attempts: 1 } }];\n    }),\n  ];", "      return entry === null ? [] : [];\n    }),\n  ];"]],
+    edits: [
+      [
+        '      return entry === null ? [] : [{ op: "queue", entry: { ...entry, attempts: 1 } }];\n    }),\n  ];',
+        "      return entry === null ? [] : [];\n    }),\n  ];",
+      ],
+    ],
   },
   {
     name: "R94 a claim made before an end handed on still sends",
     rule: "delivered once",
     file: "zenMachine.ts",
-    edits: [["  if (entry.commandId === commandId && entry.settled !== undefined) {", "  if (false) {"]],
+    edits: [
+      ["  if (entry.commandId === commandId && entry.settled !== undefined) {", "  if (false) {"],
+    ],
   },
   {
     name: "R95 a refusal here moves notes another page took too",
     rule: "pins reach the agent",
     file: "zenMachine.ts",
-    edits: [["            ctx.s.outbox.handedOn.some((op) => op.entry.commandId === gone.commandId)", "            false"]],
+    edits: [
+      [
+        "            ctx.s.outbox.handedOn.some((op) => op.entry.commandId === gone.commandId)",
+        "            false",
+      ],
+    ],
   },
   {
     name: "R96 pins queue after an answer this page handed on",
     rule: "delivered once",
     file: "zenMachine.ts",
     edits: [["      !handedAway &&\n", ""]],
+  },
+  {
+    name: "R97 a hand-off taken back stays handed on",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [["            !taken.has(op.entry.commandId) ||", "            true ||"]],
+  },
+  {
+    name: "R98 a take-back of notes handed on ends here while the store refuses it",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [["onlyHere(outbox, then.id) && !takesHanded(op);", "onlyHere(outbox, then.id);"]],
+  },
+  {
+    name: "R99 a closing page leaves out another window's answer it replaced",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "          (op.entry.queuedBy === undefined || op.entry.queuedBy === state.windowId))",
+        "          true)",
+      ],
+    ],
+  },
+  {
+    name: "R100 an answer replaced untried reads as maybe landed",
+    rule: "answered elsewhere",
+    file: "zenOutbox.ts",
+    edits: [["          gone[`refused:${current.commandId}`] ??= iso(now);", "          void 0;"]],
+  },
+  {
+    name: "R101 a take-back where the store holds another answer leaves a late copy free",
+    rule: "delivered once",
+    file: "zenOutbox.ts",
+    edits: [
+      [
+        "        if (!same && gone[op.commandId] === undefined) {",
+        "        if (current === undefined && gone[op.commandId] === undefined) {",
+      ],
+    ],
+  },
+  {
+    name: "R102 a closing page hands on no end for an answer it replaced",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [["  return [...ended, ...unstored, ...out];", "  return [...unstored, ...out];"]],
   },
 ];
 
