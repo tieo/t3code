@@ -1,11 +1,4 @@
-// Points T3 Code's default provider instances at the programs a host declares,
-// in the server's settings.json, before the server starts. A host whose PATH
-// finds another program first (the work laptop's `claude` is claude.exe) gets
-// its sessions run by the declared one; everything else in the file stays.
-//
-// Usage: node t3-provider-binaries.cjs <settings.json> <instance>=<binary> ...
-// The instance id is the driver's, as for T3's default instances
-// (claudeAgent, codex).
+// Points T3's default provider instances at the declared programs (README.md).
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
@@ -23,7 +16,9 @@ try {
   // A server that never ran has no settings yet; a broken file is reported
   // and left for the server, which keeps its own defaults over it.
   if (error.code !== "ENOENT") {
-    console.error(`t3-provider-binaries: ${file} is not readable JSON (${error.message}); left as it is`);
+    console.error(
+      `t3-provider-binaries: ${file} is not readable JSON (${error.message}); left as it is`,
+    );
     process.exit(1);
   }
 }

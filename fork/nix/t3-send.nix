@@ -21,8 +21,8 @@ runCommand "t3-send" {
 } ''
   mkdir -p $out/lib/t3
   substitute ${tools}/t3-send.cjs $out/lib/t3/t3-send.cjs \
-    --replace-fail "const DEFAULT_HOST = 'local';" "const DEFAULT_HOST = ${builtins.toJSON defaultHost};" \
-    --replace-fail "const DEFAULT_HOME = '/var/lib/t3-code';" "const DEFAULT_HOME = ${builtins.toJSON defaultHome};"
+    --replace-fail 'const DEFAULT_HOST = "local";' ${lib.escapeShellArg "const DEFAULT_HOST = ${builtins.toJSON defaultHost};"} \
+    --replace-fail 'const DEFAULT_HOME = "/var/lib/t3-code";' ${lib.escapeShellArg "const DEFAULT_HOME = ${builtins.toJSON defaultHome};"}
   makeWrapper ${nodejs_22}/bin/node $out/bin/t3-send \
     --add-flags "--no-warnings $out/lib/t3/t3-send.cjs" \
     --suffix PATH : ${lib.makeBinPath [ openssh ]}:/run/current-system/sw/bin
