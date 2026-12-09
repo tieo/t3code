@@ -13977,7 +13977,6 @@
   "c40ecb7610b9fa1c": "Responder",
   "1f613ac2162219c0": "Limitado",
   "8d401bed9ecbd120": ["Limitado · se restablece ", ["at"]],
-  "53be35e807f5d2dc": ["Host: ", ["host"]],
   "daf4d93e69ebbc7a": "Sin sesiones",
   "ef4ca51cb08c1802": ["Aún desconocido: ", ["machines"]],
   "92770784df888dc9": "Iniciar Zen",
@@ -14051,5 +14050,6 @@
   "fa0b75a41cf02ba4": "Archivada",
   "d54e84c825232c67": "Eliminada",
   "878f426e9cad8be8": "Inicio de sesión caducado",
-  "0308bab3285da649": "Pospuesta"
+  "0308bab3285da649": "Pospuesta",
+  "4793864ee3d4fb8e": "Filtrar hosts"
 }

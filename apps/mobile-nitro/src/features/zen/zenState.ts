@@ -6,7 +6,15 @@ import {
   undelivered,
 } from "@t3tools/client-runtime/state/info-items";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { createZenOverviewDeriver } from "@t3tools/client-runtime/state/zen-overview";
+import {
+  hideHostsBut,
+  hostFilterOptions,
+  savedHostFilter,
+} from "@t3tools/client-runtime/state/host-filter";
+import {
+  createZenOverviewDeriver,
+  zenUnknownHosts,
+} from "@t3tools/client-runtime/state/zen-overview";
 import {
   readZenOpenItems,
   type ZenOpenItem,
@@ -20,7 +28,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { preferencesAtom } from "../../state/preferences.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
@@ -36,29 +44,43 @@ const allMachinesAtom = Atom.make((get) =>
     })),
 );
 
+/** Enabled hosts as the thread list's host filter offers them. */
+const hostOptionsAtom = Atom.make((get) =>
+  hostFilterOptions(get(workspaceConnections.environmentsAtom)),
+);
+
 /**
- * The host the thread list is filtered to, or null for every host. The overview reads the same
- * saved filter, so the hosts it shows are the ones the list shows; a filter naming a host that
- * is no longer enabled reads as no filter, as the list treats it.
+ * The thread list's saved host filter, which the overview shares, so the hosts it shows are the
+ * ones the list shows. `shown` is empty when every host shows.
  */
 export const hostFilterAtom = Atom.make((get) => {
-  const saved = get(preferencesAtom).threadListFilters.environmentId;
-  if (saved === null) return null;
-  const machine = get(allMachinesAtom).find((entry) => entry.environmentId === saved);
-  return machine === undefined
-    ? null
-    : { environmentId: machine.environmentId, label: machine.label };
+  const options = get(hostOptionsAtom);
+  const saved = get(preferencesAtom).threadListFilters;
+  const legacy = saved.hiddenEnvironmentIds === undefined ? saved.environmentId : null;
+  const { shown } = savedHostFilter(
+    { hidden: saved.hiddenEnvironmentIds ?? [], toMigrate: legacy === null ? [] : [legacy] },
+    options,
+  );
+  return { options, shown };
 });
 
-/** The hosts the overview shows: the filtered one, or every enabled host. */
-const shownHostsAtom = Atom.make((get) => {
-  const filter = get(hostFilterAtom);
-  return new Set(
-    get(allMachinesAtom)
-      .map((machine) => machine.environmentId)
-      .filter((id) => filter === null || id === filter.environmentId),
-  );
-});
+/** Shows only these hosts in the thread list and the overview; none shows every host. */
+export function showHosts(shown: ReadonlyArray<EnvironmentId>): void {
+  const filters = readPreferences().threadListFilters;
+  void savePreferences({
+    threadListFilters: {
+      ...filters,
+      environmentId: null,
+      hiddenEnvironmentIds: [
+        ...hideHostsBut(
+          shown,
+          filters.hiddenEnvironmentIds ?? [],
+          appAtomRegistry.get(hostFilterAtom).options,
+        ),
+      ],
+    },
+  });
+}
 
 // Last lists each machine sent, kept across reconnects so nothing reads as gone meanwhile.
 let lastKnownInfo: ReadonlyMap<EnvironmentId, InfoItemsListResult> = new Map();
@@ -114,12 +136,14 @@ const openItemsAtom = Atom.make((get) => {
   return { items: read.items, unknown: read.unknown };
 });
 
-/** Shown hosts whose items have not loaded: unknown, never read as having none. */
+/** Shown hosts whose items have not loaded or that cannot be reached: unknown, never empty. */
 export const unknownHostsAtom = Atom.make((get) => {
-  const hosts = get(shownHostsAtom);
-  return [...new Set([...get(infoItemsAtom).unknown, ...get(openItemsAtom).unknown])].filter((id) =>
-    hosts.has(id),
-  );
+  const { options, shown } = get(hostFilterAtom);
+  return zenUnknownHosts({
+    notLoaded: [...get(infoItemsAtom).unknown, ...get(openItemsAtom).unknown],
+    options,
+    shown,
+  });
 });
 
 /** Each enabled machine's label, for the notice naming machines not loaded yet. */
@@ -134,40 +158,21 @@ const minuteNowAtom = Atom.make((get) => {
   return read();
 });
 
-/** One input of the overview narrowed to the shown hosts, kept while neither changes. */
-function shownList<A extends { readonly environmentId: EnvironmentId }>() {
-  let last: {
-    list: ReadonlyArray<A>;
-    hosts: ReadonlySet<EnvironmentId>;
-    shown: ReadonlyArray<A>;
-  } | null = null;
-  return (list: ReadonlyArray<A>, hosts: ReadonlySet<EnvironmentId>) => {
-    if (last?.list !== list || last.hosts !== hosts) {
-      last = { list, hosts, shown: list.filter((entry) => hosts.has(entry.environmentId)) };
-    }
-    return last.shown;
-  };
-}
-
 const deriveOverview = createZenOverviewDeriver();
-const shownThreads = shownList<Parameters<typeof deriveOverview>[0]["threads"][number]>();
-const shownOpen = shownList<Parameters<typeof deriveOverview>[0]["openItems"][number]>();
-const shownInfo = shownList<ClientInfoItem>();
-const shownTurnEnds = shownList<ClientTurnEnd>();
 
 /**
  * Every session of the filtered hosts in the section its strongest item puts it in, derived once
  * per change of its data, with rows that did not change kept as the same objects.
  */
 export const zenOverviewAtom = Atom.make((get) => {
-  const hosts = get(shownHostsAtom);
   const info = get(infoItemsAtom);
   return deriveOverview({
-    threads: shownThreads(get(environmentThreadShells.threadShellsAtom), hosts),
-    openItems: shownOpen(get(openItemsAtom).items, hosts),
-    infoItems: shownInfo(info.items, hosts),
-    turnEnds: shownTurnEnds(info.turnEnds, hosts),
+    threads: get(environmentThreadShells.threadShellsAtom),
+    openItems: get(openItemsAtom).items,
+    infoItems: info.items,
+    turnEnds: info.turnEnds,
     now: get(minuteNowAtom),
+    shown: get(hostFilterAtom).shown,
   });
 });
 

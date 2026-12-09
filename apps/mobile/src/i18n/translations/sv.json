@@ -13827,7 +13827,6 @@
   "c40ecb7610b9fa1c": "Svara",
   "1f613ac2162219c0": "Begränsad",
   "8d401bed9ecbd120": ["Begränsad · återställs ", ["at"]],
-  "53be35e807f5d2dc": ["Värd: ", ["host"]],
   "daf4d93e69ebbc7a": "Inga sessioner",
   "ef4ca51cb08c1802": ["Ännu okänt: ", ["machines"]],
   "92770784df888dc9": "Starta Zen",
@@ -13901,5 +13900,6 @@
   "fa0b75a41cf02ba4": "Arkiverad",
   "d54e84c825232c67": "Borttagen",
   "878f426e9cad8be8": "Inloggningen gick ut",
-  "0308bab3285da649": "Snoozad"
+  "0308bab3285da649": "Snoozad",
+  "4793864ee3d4fb8e": "Filtrera värdar"
 }

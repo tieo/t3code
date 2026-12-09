@@ -13762,7 +13762,6 @@
   "c40ecb7610b9fa1c": "Answer",
   "1f613ac2162219c0": "Limited",
   "8d401bed9ecbd120": ["Limited · resets ", ["at"]],
-  "53be35e807f5d2dc": ["Host: ", ["host"]],
   "daf4d93e69ebbc7a": "No sessions",
   "ef4ca51cb08c1802": ["Not known yet: ", ["machines"]],
   "92770784df888dc9": "Start Zen",
@@ -13836,5 +13835,6 @@
   "fa0b75a41cf02ba4": "Archived",
   "d54e84c825232c67": "Deleted",
   "878f426e9cad8be8": "Sign-in lapsed",
-  "0308bab3285da649": "Snoozed"
+  "0308bab3285da649": "Snoozed",
+  "4793864ee3d4fb8e": "Filter hosts"
 }
