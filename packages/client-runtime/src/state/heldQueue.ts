@@ -170,6 +170,33 @@ function defaultFormatClock(iso: string): string {
   return `${hours}:${minutes}`;
 }
 
+/**
+ * A limited thread's status, with the time its limit resets when that is known and still ahead
+ * (see `limitResetAhead`): the time it can continue, and with auto-resume armed the time it does.
+ */
+export function limitedThreadStatusLabel(input: {
+  readonly resetAheadAt: string | null | undefined;
+  readonly formatClock?: ((iso: string) => string) | undefined;
+  readonly resolve?: M | undefined;
+}): string {
+  const resolve = input.resolve ?? mFallback;
+  const clock = input.resetAheadAt
+    ? (input.formatClock ?? defaultFormatClock)(input.resetAheadAt)
+    : "";
+  return clock
+    ? resolve(
+        msg({
+          context: "thread status: usage limited until the time its limit resets",
+        })`Limited · ${{ time: clock }}`,
+      )
+    : resolve(msg({ context: "thread status: usage limited" })`Limited`);
+}
+
+/** Whether a limited thread's reset is still ahead; a row subscribes to this, not the clock. */
+export function limitResetAhead(resetAt: string | null | undefined, nowMs: number): boolean {
+  return resetAt ? Date.parse(resetAt) > nowMs : false;
+}
+
 export function resolveHeldQueuePresentation(input: {
   readonly summary: HeldQueueSummary;
   readonly isSending?: boolean | undefined;
