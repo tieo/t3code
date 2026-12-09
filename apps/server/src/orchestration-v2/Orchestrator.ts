@@ -479,6 +479,11 @@ export interface OrchestratorV2Shape {
     OrchestratorV2Error
   >;
   readonly restartContinuationPending: (run: OrchestrationV2Run) => Effect.Effect<boolean>;
+  /** Releases a queue a provider failure held and starts it, unless it moved on since. */
+  readonly retryFailureHold: (
+    threadId: ThreadId,
+    failedRunId: RunId,
+  ) => Effect.Effect<void, OrchestratorProjectionError>;
   /** Declined continuations emit no thread event; this still wakes waiters. */
   readonly awaitRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
   readonly dispatch: (
@@ -1055,6 +1060,44 @@ function legacyPullRequestLink(
     },
     existing?.watch,
   );
+}
+
+// A queue a provider failure held is retried this long after each failed run, then held.
+const FAILURE_RETRY_DELAYS_MINUTES = [1, 5, 15] as const;
+const failureRetryNotice = (retry: number) => ({
+  title: "Retrying automatically",
+  message: `T3 sends the waiting messages again in ${FAILURE_RETRY_DELAYS_MINUTES[retry - 1]} ${
+    FAILURE_RETRY_DELAYS_MINUTES[retry - 1] === 1 ? "minute" : "minutes"
+  } (retry ${retry} of ${FAILURE_RETRY_DELAYS_MINUTES.length}).`,
+});
+const FAILURE_RETRIES_EXHAUSTED_NOTICE = {
+  title: "Automatic retries stopped",
+  message: `The provider failed again after ${FAILURE_RETRY_DELAYS_MINUTES.length} retries, so the waiting messages stay held until you send them.`,
+} as const;
+
+/** Runs that failed at one provider in a row, newest first, counting the one just ended. */
+function trailingProviderFailures(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  providerInstanceId: ProviderInstanceId,
+): number {
+  const executed = projection.runs
+    .filter(
+      (run) => run.status !== "queued" && !(run.status === "cancelled" && run.startedAt === null),
+    )
+    .toSorted((left, right) => right.ordinal - left.ordinal);
+  let count = 0;
+  for (const run of executed) {
+    if (run.status !== "failed" || run.providerInstanceId !== providerInstanceId) break;
+    const failureClass = latestRootProviderFailure(run, projection.turnItems)?.class;
+    if (
+      failureClass === undefined ||
+      failureClass === "validation_error" ||
+      failureClass === "usage_limit"
+    )
+      break;
+    count += 1;
+  }
+  return count;
 }
 
 // Provider history reads run before the effect worker starts: each holds a thread lock, and all
@@ -3060,10 +3103,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           !worktreeMissing && !instanceDisabled && failureClass === "usage_limit"
             ? "usageLimit"
             : "failure";
+        const heldNow = projection.runs.filter(
+          (run) => run.status === "queued" && !wakes.some((wake) => wake.id === run.id),
+        );
+        // A provider failure is often brief: the queue retries on its own a few times first.
+        // The command read keeps only recent runs; the count needs every failed one before.
+        const retry =
+          providerFailed && holdReason === "failure" && failedRun !== null && heldNow.length > 0
+            ? trailingProviderFailures(
+                yield* projectionStore.getThreadRecords(threadId, ["runs", "turnItems"], {
+                  turnItemTypes: ["error"],
+                  turnItemStatuses: ["failed"],
+                }),
+                failedRun.providerInstanceId,
+              )
+            : 0;
+        const retryDelay = FAILURE_RETRY_DELAYS_MINUTES[retry - 1];
+        const retryNotice =
+          retry === 0
+            ? undefined
+            : retryDelay === undefined
+              ? FAILURE_RETRIES_EXHAUSTED_NOTICE
+              : failureRetryNotice(retry);
         yield* writeSystemEvents(
-          projection.runs
-            .filter((run) => run.status === "queued" && !wakes.some((wake) => wake.id === run.id))
-            .map((run) => ({
+          [
+            ...heldNow.map((run) => ({
               type: "run.updated" as const,
               threadId,
               runId: run.id,
@@ -3077,6 +3141,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   : {}),
               },
             })),
+            ...(retryNotice === undefined || failedRun === null
+              ? []
+              : [
+                  {
+                    type: "turn-item.updated" as const,
+                    threadId,
+                    runId: failedRun.id,
+                    ...(failedRun.rootNodeId === null ? {} : { nodeId: failedRun.rootNodeId }),
+                    providerInstanceId: failedRun.providerInstanceId,
+                    occurredAt: now,
+                    payload: {
+                      id: idAllocator.derive.runSignalTurnItem({
+                        runId: failedRun.id,
+                        signal: "failure-retry",
+                      }),
+                      threadId,
+                      runId: failedRun.id,
+                      nodeId: failedRun.rootNodeId,
+                      providerThreadId: failedRun.providerThreadId,
+                      providerTurnId: null,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal: yield* nextTurnItemOrdinal(projection),
+                      type: "system_notice" as const,
+                      status: "completed" as const,
+                      level: retryDelay === undefined ? ("warning" as const) : ("info" as const),
+                      title: retryNotice.title,
+                      message: retryNotice.message,
+                      startedAt: now,
+                      completedAt: now,
+                      updatedAt: now,
+                    },
+                  },
+                ]),
+          ],
+          retryDelay === undefined || failedRun === null
+            ? []
+            : [
+                {
+                  id: `effect:queue.failure-retry:${failedRun.id}`,
+                  commandId: CommandId.make(`command:system:failure-retry:${failedRun.id}`),
+                  threadId,
+                  availableAt: DateTime.add(now, { minutes: retryDelay }),
+                  request: { type: "queue.failure-retry", failedRunId: failedRun.id },
+                },
+              ],
         );
         return wakes.length > 0 ? ("retry" as const) : ("none" as const);
       }
@@ -4159,6 +4269,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* writeSystemEvents(events);
     yield* applyPendingModelSelection(threadId);
     yield* startNextQueuedRun(threadId, { latestRunEnded: true });
+  });
+
+  // The retry the failure hold scheduled; a Stop, a send or a newer run since then decides instead.
+  const retryFailureHold = Effect.fn("Orchestrator.retryFailureHold")(function* (
+    threadId: ThreadId,
+    failedRunId: RunId,
+  ) {
+    const held = yield* projectionStore.getHeldQueuedRuns(threadId);
+    if (held.length === 0 || held.some((run) => run.queueHoldReason !== "failure")) return;
+    const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+    if (latestExecutedRun(runs)?.id !== failedRunId) return;
+    const now = yield* DateTime.now;
+    yield* writeSystemEvents(
+      held.map((run) => ({
+        type: "run.updated" as const,
+        threadId,
+        runId: run.id,
+        providerInstanceId: run.providerInstanceId,
+        occurredAt: now,
+        payload: withoutQueueHoldMetadata(run, false),
+      })),
+    );
+    yield* applyPendingModelSelection(threadId);
+    yield* startNextQueuedRun(threadId);
   });
 
   // A steer still pending after its run ended was never read: the provider marks one it read
@@ -15483,11 +15617,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         continue;
       }
-      // Stop outranks a restart hold, which would otherwise release once the restart is over.
+      // Stop outranks restart and failure holds, which would otherwise release on their own.
       if (
         run.queueHeld === true &&
         run.queueHoldReason !== "usageLimit" &&
-        run.queueHoldReason !== "restart"
+        run.queueHoldReason !== "restart" &&
+        run.queueHoldReason !== "failure"
       )
         continue;
       yield* emitEvent({
@@ -19812,6 +19947,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cancelDelegatedTask,
     delegatedTaskResultPending,
     interruptRunFollowingRestart,
+    retryFailureHold: Effect.fn("OrchestratorV2.retryFailureHold")(
+      function (threadId, failedRunId) {
+        return threadDispatch
+          .withLock(threadId, retryFailureHold(threadId, failedRunId))
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      },
+    ),
     restartContinuationPending: Effect.fn("OrchestratorV2.restartContinuationPending")(
       function (run) {
         return awaitsRestartContinuation(run).pipe(Effect.orElseSucceed(() => false));

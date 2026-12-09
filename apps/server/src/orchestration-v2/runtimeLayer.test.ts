@@ -32,6 +32,7 @@ import {
   type ModelSelection,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2RuntimeRequest,
   ProjectId,
@@ -8606,6 +8607,187 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.equal(shell?.heldQueue?.reason, "usageLimit");
         assert.equal(shell?.heldQueue?.count, 1);
         assert.isNotNull(shell?.heldQueue?.usageLimitResetAt);
+      }),
+  );
+
+  it.effect.each([false, true])(
+    "retries a queue a provider failure held after 1, 5 and 15 minutes (stopped: %s)",
+    (stopped) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        // What the worker runs for the scheduled effect once it is due.
+        const runRetry = (effect: Option.Option<EffectOutbox.OrchestrationEffectV2>) => {
+          const request = Option.getOrThrow(effect).request;
+          assert.equal(request.type, "queue.failure-retry");
+          return request.type === "queue.failure-retry"
+            ? orchestrator.retryFailureHold(threadId, request.failedRunId)
+            : Effect.void;
+        };
+        const threadId = ThreadId.make(`runtime-layer-failure-retry-${stopped}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make(`${threadId}:project`),
+          title: "Failure retry",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        for (const index of [0, 1, 2, 3, 4]) {
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`${threadId}:message:${index}`),
+            threadId,
+            messageId: MessageId.make(`${threadId}:message:${index}`),
+            text: `Message ${index}`,
+            attachments: [],
+            modelSelection,
+            dispatchMode: { type: index === 0 ? "start_immediately" : "queue_after_active" },
+          });
+        }
+        const noticedRunIds = yield* Queue.unbounded<RunId | null>();
+        const startedRunIds = yield* Queue.unbounded<RunId>();
+        const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+        yield* eventSink.stream({ threadId, afterSequence }).pipe(
+          Stream.runForEach((stored) =>
+            stored.event.type === "run.updated" && stored.event.payload.status === "starting"
+              ? Queue.offer(startedRunIds, stored.event.payload.id)
+              : stored.event.type === "turn-item.updated" &&
+                  stored.event.payload.type === "system_notice"
+                ? Queue.offer(noticedRunIds, stored.event.runId ?? null)
+                : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+        yield* Effect.yieldNow;
+        // The provider fails the turn; every waiting message is held behind it.
+        const failAtProvider = Effect.fn("failAtProvider")(function* (runId: RunId) {
+          const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (candidate) => candidate.id === runId,
+          )!;
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            events: [
+              {
+                id: EventId.make(`${runId}:error`),
+                type: "turn-item.updated",
+                threadId,
+                runId,
+                nodeId: run.rootNodeId!,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`${runId}:error`),
+                  type: "error",
+                  threadId,
+                  runId,
+                  nodeId: run.rootNodeId,
+                  providerThreadId: run.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: run.ordinal * 100 + 50,
+                  status: "failed",
+                  title: "Provider failure",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  failure: {
+                    class: "provider_error",
+                    message: "Provider failed.",
+                    code: "provider_failed",
+                    retryable: null,
+                  },
+                },
+              },
+              {
+                id: EventId.make(`${runId}:failed`),
+                type: "run.updated",
+                threadId,
+                runId,
+                nodeId: run.rootNodeId!,
+                providerInstanceId: run.providerInstanceId,
+                occurredAt: now,
+                payload: { ...run, status: "failed", completedAt: now },
+              },
+            ],
+          });
+          // The hold and its retry notice land in one write.
+          while ((yield* Queue.take(noticedRunIds)) !== runId) {}
+          return { now, projection: yield* orchestrator.getThreadProjection(threadId) };
+        });
+        const noticeTitles = (
+          projection: OrchestrationV2ThreadProjection,
+          runId: RunId,
+        ): ReadonlyArray<string | null> =>
+          projection.turnItems.flatMap((item) =>
+            item.type === "system_notice" && item.runId === runId ? [item.title] : [],
+          );
+
+        let failedRunId = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.status === "starting",
+        )!.id;
+        for (const [index, minutes] of [1, 5, 15].entries()) {
+          const { now, projection } = yield* failAtProvider(failedRunId);
+          const retry = yield* outbox.get(`effect:queue.failure-retry:${failedRunId}`);
+          assert.isTrue(Option.isSome(retry), `retry ${index + 1} is scheduled`);
+          assert.equal(
+            DateTime.toEpochMillis(DateTime.makeUnsafe(Option.getOrThrow(retry).availableAt)) -
+              DateTime.toEpochMillis(now),
+            minutes * 60_000,
+          );
+          assert.deepEqual(noticeTitles(projection, failedRunId), ["Retrying automatically"]);
+          assert.isTrue(
+            projection.runs.every(
+              (run) => run.status !== "queued" || run.queueHoldReason === "failure",
+            ),
+          );
+          if (stopped) {
+            // Stop outranks the scheduled retry: the queue stays held for the user.
+            yield* orchestrator.dispatch({
+              type: "thread.stop",
+              commandId: CommandId.make(`${threadId}:stop`),
+              threadId,
+            });
+            yield* runRetry(retry);
+            const after = yield* orchestrator.getThreadProjection(threadId);
+            assert.isTrue(
+              after.runs.every(
+                (run) =>
+                  run.status !== "queued" ||
+                  (run.queueHeld === true && run.queueHoldReason === "stop"),
+              ),
+            );
+            assert.lengthOf(
+              after.runs.filter((run) => run.status === "starting"),
+              0,
+            );
+            return;
+          }
+          yield* runRetry(retry);
+          failedRunId = yield* Queue.take(startedRunIds);
+        }
+        // The third retry failed too: no more retries, and the queue waits for the user.
+        const { projection } = yield* failAtProvider(failedRunId);
+        assert.isTrue(
+          Option.isNone(yield* outbox.get(`effect:queue.failure-retry:${failedRunId}`)),
+        );
+        assert.deepEqual(noticeTitles(projection, failedRunId), ["Automatic retries stopped"]);
+        assert.deepEqual(
+          projection.runs
+            .filter((run) => run.status === "queued")
+            .map((run) => [run.queueHeld, run.queueHoldReason]),
+          [[true, "failure"]],
+        );
       }),
   );
 
