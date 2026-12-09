@@ -466,7 +466,7 @@ export const layerProduction = Layer.mergeAll(
   layerThreadWorkspaceServiceProvided,
   // The same reference as the orchestrator toolkit's, so agents and clients share one instance.
   OpenItems.layer,
-  InfoItems.layer.pipe(Layer.provide(OpenItems.layer)),
+  InfoItems.layerProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
   GuestShareService.layer.pipe(
