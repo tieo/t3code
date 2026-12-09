@@ -15,6 +15,8 @@ it("takes subscriptions only at public HTTPS push services", () => {
   }
   for (const endpoint of [
     "https://localhost/push",
+    "https://localhost./push",
+    "https://printer.local./push",
     "https://nas/push",
     "https://nas.internal/push",
     "https://printer.local/push",
