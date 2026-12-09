@@ -9760,79 +9760,6 @@
   "d78c97e23a46c529": "Outbox",
   "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
   "44a9964ceb0148c6": "Stop retrying",
-  "fa13dc15ab16de43": "Stored",
-  "b466cad4f0d84f5f": "Delivered",
-  "5bfc02477761f093": "Seen",
-  "376e673fd3250155": "Done",
-  "8bcb2174415df170": "Result",
-  "43bff0db7b8188ad": "Read from the turn's last message",
-  "1df72cca4b06e547": "Remove it and count it as a wrong guess",
-  "2ee78d381231aabe": "Decide",
-  "e28620d739dabd57": "To do",
-  "08453bb6c95c8932": "Mark it done",
-  "938df2905471023a": "Open the link",
-  "8bcddaea4218af28": "Turn ended without a result",
-  "fa8fbe85a49a6291": "Inferred",
-  "4642f3ad4bdd462e": "Not a result",
-  "ca8ee344191f0540": "Open",
-  "9126a9a42269252a": "Dismiss",
-  "6054c81543820e09": "Done",
-  "856f2d451f5f1dd6": [
-    "Not known now: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8a875ee7655c5b72": "Sessions on these machines are not known now",
-  "cd31776ba029da94": "No sessions",
-  "99d1652dc32c0403": "Question",
-  "076f205ed8ed452f": "Approval",
-  "0130af441187f104": "Sign-in",
-  "88d629aca421d578": "Decide",
-  "9f359dc72cc8616d": "Act",
-  "bb404c7e246dc823": "Result",
-  "ebbab98a8c13c822": "Failed",
-  "acb93f0d8d6d7516": "Owed",
-  "cd6129da09d37d21": "Status",
-  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
-  "5a6956410556ef90": "Ask the session for this sign-in again",
-  "c2b1437c053b9d83": "Remove this sign-in from the list",
-  "ad5781cf4a94d9da": "Open the session to sign in",
-  "025c0ebb66369e5b": "Open its Zen card",
-  "e59977032c03910b": ["Open the Zen card of ", ["title"]],
-  "ab5a75e63c6f407b": ["Open the thread ", ["title"]],
-  "643893098e74e726": ["Also: ", ["type"]],
-  "6361001563eb5637": "Working",
-  "4d35979b6dd2a3e0": [
-    "Working ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "468e6f767f2e88cc": [
-    "Waiting ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "34279c082e7c3c95": "Sign-in lapsed",
-  "7fd1425c8c7d3613": [
-    "Owed ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "e6d6f6e4427b3919": "Retry",
-  "19fcf30526ccdcc8": "Dismiss",
-  "143c9a405da8dfe6": "Open",
-  "fd0d345eb535ebd3": "Archived",
-  "a62292fbe99b745f": "Deleted",
-  "452126fb87d7384d": "Open the page to finish this on your phone",
-  "3d7bbc303ccd2dd1": "More actions",
   "1990c65e90d13e8c": "Cancel editing held message",
   "7236ab9e385220dc": ["Send this message now (", ["shortcut"], ")"],
   "a0ae4d9241a014f7": "Send this message now",
@@ -12685,6 +12612,26 @@
   "c82c2e3732669c2f": "Attached files can total up to 10 MB per message.",
   "b8fa79bd3694a4d5": "This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP.",
   "4ac4425e9c5460e8": "Could not load this item.",
+  "fa13dc15ab16de43": "Stored",
+  "b466cad4f0d84f5f": "Delivered",
+  "5bfc02477761f093": "Seen",
+  "376e673fd3250155": "Done",
+  "8bcb2174415df170": "Result",
+  "43bff0db7b8188ad": "Read from the turn's last message",
+  "1df72cca4b06e547": "Remove it and count it as a wrong guess",
+  "2ee78d381231aabe": "Decide",
+  "e28620d739dabd57": "To do",
+  "452126fb87d7384d": "Open the page to finish this on your phone",
+  "3d7bbc303ccd2dd1": "More actions",
+  "08453bb6c95c8932": "Mark it done",
+  "938df2905471023a": "Open the link",
+  "8bcddaea4218af28": "Turn ended without a result",
+  "6bc7d41e095831d3": "Show all",
+  "fa8fbe85a49a6291": "Inferred",
+  "4642f3ad4bdd462e": "Not a result",
+  "ca8ee344191f0540": "Open",
+  "9126a9a42269252a": "Dismiss",
+  "6054c81543820e09": "Done",
   "bbb158c9f8808458": "The comment could not be posted",
   "c0a2d58ea50122a3": "The tracker refused it.",
   "687d9e0b04e5d23e": "Add a comment",
@@ -17793,6 +17740,7 @@
   "111dbc8f88feacff": "No languages match.",
   "003aa9115365f752": "Sort by",
   "736406a96ddadcd8": "Downloaded only",
+  "5e298163efa2b042": ["Dropped ", ["item"], "."],
   "fb12178a63351b29": "Models, in order",
   "e67fe0f46b00a2a3": "Add model",
   "532be2b293453f94": "Drag to reorder",
@@ -19231,6 +19179,7 @@
   "0b9bf3c26e587da8": "Resume after usage limits",
   "f969738f6417c716": "Snooze until limits reset",
   "00c20f2da77fb89d": "Move to an account with room",
+  "35cc9279ff5a7ffd": "Continue on the next model in the list",
   "cc6f39703431565f": "Wait for usage limit reset",
   "dafeeedb44ded75d": "Instruction files",
   "d5110e041bd41b25": "Snooze options",
@@ -19365,6 +19314,7 @@
   "537b13fd9a0e132a": "Automatically resume threads when their usage limits reset. You can cancel auto-resume in each thread.",
   "a2311e0445c5d648": "Snooze threads until their usage limits reset. Enable auto-resume to continue the agent after the reset.",
   "2d663c444a719aa0": "Move a thread that hit its usage limit to another account of the same group with room, and continue it there.",
+  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
   "7619830c967a5ff0": "A thread whose usage limit resets within this many minutes waits for the reset instead of moving to another account. 0 always moves.",
   "23e26312c16a23a1": "Reset usage limit wait to default",
   "9147c1c42f796e0d": "Minutes to wait for a usage limit reset",
@@ -19643,7 +19593,6 @@
   "30a8d66b59ba19f7": "Bottom",
   "52b80da5057a0ac8": "Hidden",
   "0802d64f4f238b65": "Use the arrow keys to move this item: left and right within its line, up and down to another line.",
-  "5e298163efa2b042": ["Dropped ", ["item"], "."],
   "cb332e8a6e430232": ["Move ", ["item"]],
   "195f45e34fcbb18e": "Icon only",
   "410063bc7b926619": "Icon and name",
@@ -21236,6 +21185,7 @@
   "79cc709a153be9b7": "usage quota rate limit reset wake recover continue",
   "97159b8f9c3349a4": "usage quota rate limit reset recover continue",
   "b23a66a116d450a0": "usage quota rate limit move seat account switch continue",
+  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue",
   "28bc55d489ac5548": "agent rules AGENTS.md CLAUDE.md system prompt context file path",
   "d58a346825ae90a5": "usage quota rate limit reset wait minutes move seat account",
   "cac7d70a0cd22347": "hide fold running monitoring threads inbox sidebar shelf",
@@ -22589,7 +22539,6 @@
   "1513a15edb785f58": "Back to run",
   "a9daa49a2cea608e": "Back to question",
   "b46c8cabe10d10dc": "What the run did",
-  "6bc7d41e095831d3": "Show all",
   "fab2b840662befd1": "back to the decision",
   "10adc9b6e0f77f91": "back to the run",
   "63b70a451c08e1aa": "back to the list",
@@ -22967,12 +22916,81 @@
   "f036d2d614fc72f3": ", waiting to send",
   "9a962ce0ad8f5908": ["Open the Zen overview: ", ["count"], " need you or are new"],
   "c2869005535a86fc": "Open the Zen overview",
+  "4793864ee3d4fb8e": "Filter hosts",
   "5f4e6e86d7f659a2": "Needs you",
   "1158620590ecc010": "New results",
   "725969e56df2f477": "Owed you",
   "4f5ccc08dfda4778": "Running",
   "b2c11d23bb58a396": "Quiet",
   "5d80ea274106a67f": "Back to Zen",
+  "b22f1f463fc275b0": "Leave Zen",
+  "5d288770212fa750": "Back to Zen (Esc)",
+  "dd875531932531d4": "Leave Zen (Esc)",
+  "9c1ac0d02cba33f9": "Go through what needs you and new results, one card at a time",
+  "b72df9d5d3b24446": ["Start Zen with ", ["count"], " waiting"],
+  "7f564ea5db9d43ef": "Limited",
+  "c30ddbfb0a21359b": [
+    "Limited · resets ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "92c0f72bf16f8a3d": "Zen",
+  "856f2d451f5f1dd6": [
+    "Not known now: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8a875ee7655c5b72": "Sessions on these machines are not known now",
+  "cd31776ba029da94": "No sessions",
+  "99d1652dc32c0403": "Question",
+  "076f205ed8ed452f": "Approval",
+  "0130af441187f104": "Sign-in",
+  "88d629aca421d578": "Decide",
+  "9f359dc72cc8616d": "Act",
+  "bb404c7e246dc823": "Result",
+  "ebbab98a8c13c822": "Failed",
+  "acb93f0d8d6d7516": "Owed",
+  "cd6129da09d37d21": "Status",
+  "4ef72bb00af44e73": "Provider process is gone. Interrupt or restart the run to respond.",
+  "5a6956410556ef90": "Ask the session for this sign-in again",
+  "c2b1437c053b9d83": "Remove this sign-in from the list",
+  "ad5781cf4a94d9da": "Open the session to sign in",
+  "025c0ebb66369e5b": "Open its Zen card",
+  "e59977032c03910b": ["Open the Zen card of ", ["title"]],
+  "ab5a75e63c6f407b": ["Open the thread ", ["title"]],
+  "643893098e74e726": ["Also: ", ["type"]],
+  "6361001563eb5637": "Working",
+  "4d35979b6dd2a3e0": [
+    "Working ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "468e6f767f2e88cc": [
+    "Waiting ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "34279c082e7c3c95": "Sign-in lapsed",
+  "7fd1425c8c7d3613": [
+    "Owed ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e6d6f6e4427b3919": "Retry",
+  "19fcf30526ccdcc8": "Dismiss",
+  "143c9a405da8dfe6": "Open",
+  "fd0d345eb535ebd3": "Archived",
+  "a62292fbe99b745f": "Deleted",
   "54533b78caa7c068": ["Answer to question ", ["number"]],
   "7eb32a000c9db3a6": "Send all answers",
   "745122de72bd2b7f": "Send the answers to the thread",
@@ -23006,20 +23024,6 @@
   ],
   "f8de8a4d83ba3292": "Waiting items",
   "5ad17e619ed4e704": ["Go to ", ["item"]],
-  "b22f1f463fc275b0": "Leave Zen",
-  "5d288770212fa750": "Back to Zen (Esc)",
-  "dd875531932531d4": "Leave Zen (Esc)",
-  "9c1ac0d02cba33f9": "Go through what needs you and new results, one card at a time",
-  "b72df9d5d3b24446": ["Start Zen with ", ["count"], " waiting"],
-  "7f564ea5db9d43ef": "Limited",
-  "c30ddbfb0a21359b": [
-    "Limited · resets ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "Previous item",
   "1bc21c4e81de4496": "Previous item (←)",
   "49c03292943f1a4c": "Next item",
@@ -23190,12 +23194,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "4793864ee3d4fb8e": "Filter hosts",
-  "2a75a0477e58f02c": ["Projects: ", ["projects"]],
-  "a39800db88f2d5c6": ["Project settings for ", ["project"]],
-  "f08aa67ab199dc6a": ["Show all ", ["count"], " waiting"],
-  "35cc9279ff5a7ffd": "Continue on the next model in the list",
-  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
-  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue"
+  "f105ebba00bd4f07": "Could not start a review guide"
 }

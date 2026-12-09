@@ -10896,79 +10896,6 @@
   "d78c97e23a46c529": "Skrzynka nadawcza",
   "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
   "44a9964ceb0148c6": "Stop retrying",
-  "fa13dc15ab16de43": "Zapisano",
-  "b466cad4f0d84f5f": "Dostarczono",
-  "5bfc02477761f093": "Widziano",
-  "376e673fd3250155": "Gotowe",
-  "8bcb2174415df170": "Wynik",
-  "43bff0db7b8188ad": "Odczytano z ostatniej wiadomości tury",
-  "1df72cca4b06e547": "Usuń i policz jako błędne rozpoznanie",
-  "2ee78d381231aabe": "Decyzja",
-  "e28620d739dabd57": "Do zrobienia",
-  "08453bb6c95c8932": "Oznacz jako gotowe",
-  "938df2905471023a": "Otwórz link",
-  "8bcddaea4218af28": "Tura zakończyła się bez wyniku",
-  "fa8fbe85a49a6291": "Wywnioskowane",
-  "4642f3ad4bdd462e": "To nie wynik",
-  "ca8ee344191f0540": "Otwórz",
-  "9126a9a42269252a": "Odrzuć",
-  "6054c81543820e09": "Gotowe",
-  "856f2d451f5f1dd6": [
-    "Brak danych: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8a875ee7655c5b72": "Sesje na tych maszynach są teraz nieznane",
-  "cd31776ba029da94": "Brak sesji",
-  "99d1652dc32c0403": "Pytanie",
-  "076f205ed8ed452f": "Zatwierdzenie",
-  "0130af441187f104": "Logowanie",
-  "88d629aca421d578": "Decyzja",
-  "9f359dc72cc8616d": "Działanie",
-  "bb404c7e246dc823": "Wynik",
-  "ebbab98a8c13c822": "Błąd",
-  "acb93f0d8d6d7516": "Zalega",
-  "cd6129da09d37d21": "Status",
-  "4ef72bb00af44e73": "Proces dostawcy zniknął. Przerwij lub uruchom ponownie przebieg, aby odpowiedzieć.",
-  "5a6956410556ef90": "Poproś sesję ponownie o to logowanie",
-  "c2b1437c053b9d83": "Usuń to logowanie z listy",
-  "ad5781cf4a94d9da": "Otwórz sesję, aby się zalogować",
-  "025c0ebb66369e5b": "Otwórz jej kartę Zen",
-  "e59977032c03910b": ["Otwórz kartę Zen: ", ["title"]],
-  "ab5a75e63c6f407b": ["Otwórz wątek ", ["title"]],
-  "643893098e74e726": ["Także: ", ["type"]],
-  "6361001563eb5637": "Pracuje",
-  "4d35979b6dd2a3e0": [
-    "Pracuje ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "468e6f767f2e88cc": [
-    "Oczekuje ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "34279c082e7c3c95": "Logowanie wygasło",
-  "7fd1425c8c7d3613": [
-    "Zalega ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "e6d6f6e4427b3919": "Ponów",
-  "19fcf30526ccdcc8": "Odrzuć",
-  "143c9a405da8dfe6": "Otwórz",
-  "fd0d345eb535ebd3": "Zarchiwizowana",
-  "a62292fbe99b745f": "Usunięta",
-  "452126fb87d7384d": "Otwórz stronę, aby dokończyć to na telefonie",
-  "3d7bbc303ccd2dd1": "Więcej działań",
   "1990c65e90d13e8c": "Anuluj edycję wstrzymanej wiadomości",
   "7236ab9e385220dc": ["Wyślij tę wiadomość teraz (", ["shortcut"], ")"],
   "a0ae4d9241a014f7": "Wyślij tę wiadomość teraz",
@@ -13963,6 +13890,26 @@
   "c82c2e3732669c2f": "Załączone pliki mogą łącznie mieć do 10 MB na wiadomość.",
   "b8fa79bd3694a4d5": "Tego pliku nie można załączyć. Obrazy muszą być w formacie PNG, JPEG, GIF lub WebP.",
   "4ac4425e9c5460e8": "Nie udało się wczytać tego elementu.",
+  "fa13dc15ab16de43": "Zapisano",
+  "b466cad4f0d84f5f": "Dostarczono",
+  "5bfc02477761f093": "Widziano",
+  "376e673fd3250155": "Gotowe",
+  "8bcb2174415df170": "Wynik",
+  "43bff0db7b8188ad": "Odczytano z ostatniej wiadomości tury",
+  "1df72cca4b06e547": "Usuń i policz jako błędne rozpoznanie",
+  "2ee78d381231aabe": "Decyzja",
+  "e28620d739dabd57": "Do zrobienia",
+  "452126fb87d7384d": "Otwórz stronę, aby dokończyć to na telefonie",
+  "3d7bbc303ccd2dd1": "Więcej działań",
+  "08453bb6c95c8932": "Oznacz jako gotowe",
+  "938df2905471023a": "Otwórz link",
+  "8bcddaea4218af28": "Tura zakończyła się bez wyniku",
+  "6bc7d41e095831d3": "Pokaż wszystkie",
+  "fa8fbe85a49a6291": "Wywnioskowane",
+  "4642f3ad4bdd462e": "To nie wynik",
+  "ca8ee344191f0540": "Otwórz",
+  "9126a9a42269252a": "Odrzuć",
+  "6054c81543820e09": "Gotowe",
   "bbb158c9f8808458": "Nie udało się opublikować komentarza",
   "c0a2d58ea50122a3": "Tracker go odrzucił.",
   "687d9e0b04e5d23e": "Dodaj komentarz",
@@ -19435,6 +19382,7 @@
   "111dbc8f88feacff": "Brak pasujących języków.",
   "003aa9115365f752": "Sortuj według",
   "736406a96ddadcd8": "Tylko pobrane",
+  "5e298163efa2b042": ["Upuszczono: ", ["item"], "."],
   "fb12178a63351b29": "Models, in order",
   "e67fe0f46b00a2a3": "Add model",
   "532be2b293453f94": "Drag to reorder",
@@ -20899,6 +20847,7 @@
   "0b9bf3c26e587da8": "Wznawianie po limitach użycia",
   "f969738f6417c716": "Uśpij do resetu limitów",
   "00c20f2da77fb89d": "Move to an account with room",
+  "35cc9279ff5a7ffd": "Continue on the next model in the list",
   "cc6f39703431565f": "Wait for usage limit reset",
   "dafeeedb44ded75d": "Pliki z instrukcjami",
   "d5110e041bd41b25": "Opcje uśpienia",
@@ -21033,6 +20982,7 @@
   "537b13fd9a0e132a": "Automatycznie wznawiaj wątki po zresetowaniu ich limitów użycia. Automatyczne wznawianie możesz anulować w każdym wątku.",
   "a2311e0445c5d648": "Usypiaj wątki do zresetowania ich limitów użycia. Włącz automatyczne wznawianie, aby kontynuować agenta po resecie.",
   "2d663c444a719aa0": "Move a thread that hit its usage limit to another account of the same group with room, and continue it there.",
+  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
   "7619830c967a5ff0": "A thread whose usage limit resets within this many minutes waits for the reset instead of moving to another account. 0 always moves.",
   "23e26312c16a23a1": "Reset usage limit wait to default",
   "9147c1c42f796e0d": "Minutes to wait for a usage limit reset",
@@ -21312,7 +21262,6 @@
   "30a8d66b59ba19f7": "Dół",
   "52b80da5057a0ac8": "Ukryte",
   "0802d64f4f238b65": "Użyj strzałek, aby przenieść ten element: w lewo i w prawo w obrębie linii, w górę i w dół do innej linii.",
-  "5e298163efa2b042": ["Upuszczono: ", ["item"], "."],
   "cb332e8a6e430232": ["Przenieś: ", ["item"]],
   "195f45e34fcbb18e": "Tylko ikona",
   "410063bc7b926619": "Ikona i nazwa",
@@ -22997,6 +22946,7 @@
   "79cc709a153be9b7": "użycie limit limit zapytań reset obudź odzyskaj kontynuuj",
   "97159b8f9c3349a4": "użycie limit limit zapytań reset odzyskaj kontynuuj",
   "b23a66a116d450a0": "usage quota rate limit move seat account switch continue",
+  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue",
   "28bc55d489ac5548": "agent reguły AGENTS.md CLAUDE.md prompt systemowy kontekst plik ścieżka",
   "d58a346825ae90a5": "usage quota rate limit reset wait minutes move seat account",
   "cac7d70a0cd22347": "ukryj zwiń uruchomione monitorowane wątki skrzynka panel boczny półka",
@@ -24505,7 +24455,6 @@
   "1513a15edb785f58": "Wróć do uruchomienia",
   "a9daa49a2cea608e": "Wróć do pytania",
   "b46c8cabe10d10dc": "Co zrobiło uruchomienie",
-  "6bc7d41e095831d3": "Pokaż wszystkie",
   "fab2b840662befd1": "wróć do decyzji",
   "10adc9b6e0f77f91": "wróć do uruchomienia",
   "63b70a451c08e1aa": "wróć do listy",
@@ -24887,12 +24836,81 @@
   "f036d2d614fc72f3": ", czeka na wysłanie",
   "9a962ce0ad8f5908": ["Otwórz przegląd Zen. Potrzebują Ciebie lub są nowe: ", ["count"]],
   "c2869005535a86fc": "Otwórz przegląd Zen",
+  "4793864ee3d4fb8e": "Filtruj hosty",
   "5f4e6e86d7f659a2": "Potrzebuje Ciebie",
   "1158620590ecc010": "Nowe wyniki",
   "725969e56df2f477": "Zalegają Ci",
   "4f5ccc08dfda4778": "Działają",
   "b2c11d23bb58a396": "Spokojne",
   "5d80ea274106a67f": "Wróć do Zen",
+  "b22f1f463fc275b0": "Opuść Zen",
+  "5d288770212fa750": "Wróć do Zen (Esc)",
+  "dd875531932531d4": "Opuść Zen (Esc)",
+  "9c1ac0d02cba33f9": "Przejrzyj, co wymaga Ciebie, i nowe wyniki, kartę po karcie",
+  "b72df9d5d3b24446": ["Uruchom Zen. Oczekujących: ", ["count"]],
+  "7f564ea5db9d43ef": "Ograniczone",
+  "c30ddbfb0a21359b": [
+    "Ograniczone · reset ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "92c0f72bf16f8a3d": "Zen",
+  "856f2d451f5f1dd6": [
+    "Brak danych: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8a875ee7655c5b72": "Sesje na tych maszynach są teraz nieznane",
+  "cd31776ba029da94": "Brak sesji",
+  "99d1652dc32c0403": "Pytanie",
+  "076f205ed8ed452f": "Zatwierdzenie",
+  "0130af441187f104": "Logowanie",
+  "88d629aca421d578": "Decyzja",
+  "9f359dc72cc8616d": "Działanie",
+  "bb404c7e246dc823": "Wynik",
+  "ebbab98a8c13c822": "Błąd",
+  "acb93f0d8d6d7516": "Zalega",
+  "cd6129da09d37d21": "Status",
+  "4ef72bb00af44e73": "Proces dostawcy zniknął. Przerwij lub uruchom ponownie przebieg, aby odpowiedzieć.",
+  "5a6956410556ef90": "Poproś sesję ponownie o to logowanie",
+  "c2b1437c053b9d83": "Usuń to logowanie z listy",
+  "ad5781cf4a94d9da": "Otwórz sesję, aby się zalogować",
+  "025c0ebb66369e5b": "Otwórz jej kartę Zen",
+  "e59977032c03910b": ["Otwórz kartę Zen: ", ["title"]],
+  "ab5a75e63c6f407b": ["Otwórz wątek ", ["title"]],
+  "643893098e74e726": ["Także: ", ["type"]],
+  "6361001563eb5637": "Pracuje",
+  "4d35979b6dd2a3e0": [
+    "Pracuje ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "468e6f767f2e88cc": [
+    "Oczekuje ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "34279c082e7c3c95": "Logowanie wygasło",
+  "7fd1425c8c7d3613": [
+    "Zalega ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e6d6f6e4427b3919": "Ponów",
+  "19fcf30526ccdcc8": "Odrzuć",
+  "143c9a405da8dfe6": "Otwórz",
+  "fd0d345eb535ebd3": "Zarchiwizowana",
+  "a62292fbe99b745f": "Usunięta",
   "54533b78caa7c068": ["Odpowiedź na pytanie ", ["number"]],
   "7eb32a000c9db3a6": "Wyślij wszystkie odpowiedzi",
   "745122de72bd2b7f": "Wyślij odpowiedzi do wątku",
@@ -24928,20 +24946,6 @@
   ],
   "f8de8a4d83ba3292": "Oczekujące elementy",
   "5ad17e619ed4e704": ["Przejdź do: ", ["item"]],
-  "b22f1f463fc275b0": "Opuść Zen",
-  "5d288770212fa750": "Wróć do Zen (Esc)",
-  "dd875531932531d4": "Opuść Zen (Esc)",
-  "9c1ac0d02cba33f9": "Przejrzyj, co wymaga Ciebie, i nowe wyniki, kartę po karcie",
-  "b72df9d5d3b24446": ["Uruchom Zen. Oczekujących: ", ["count"]],
-  "7f564ea5db9d43ef": "Ograniczone",
-  "c30ddbfb0a21359b": [
-    "Ograniczone · reset ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "Poprzedni element",
   "1bc21c4e81de4496": "Poprzedni element (←)",
   "49c03292943f1a4c": "Następny element",
@@ -25122,12 +25126,5 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
-  "4793864ee3d4fb8e": "Filtruj hosty",
-  "2a75a0477e58f02c": ["Projekty: ", ["projects"]],
-  "a39800db88f2d5c6": ["Ustawienia projektu dla ", ["project"]],
-  "f08aa67ab199dc6a": ["Pokaż wszystkie oczekujące (", ["count"], ")"],
-  "35cc9279ff5a7ffd": "Continue on the next model in the list",
-  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
-  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
 }

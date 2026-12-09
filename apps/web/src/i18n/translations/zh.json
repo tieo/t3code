@@ -9094,79 +9094,6 @@
   "d78c97e23a46c529": "发件箱",
   "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
   "44a9964ceb0148c6": "Stop retrying",
-  "fa13dc15ab16de43": "已存储",
-  "b466cad4f0d84f5f": "已送达",
-  "5bfc02477761f093": "已查看",
-  "376e673fd3250155": "完成",
-  "8bcb2174415df170": "结果",
-  "43bff0db7b8188ad": "读取自本轮的最后一条消息",
-  "1df72cca4b06e547": "移除并计为误判",
-  "2ee78d381231aabe": "决定",
-  "e28620d739dabd57": "待办",
-  "08453bb6c95c8932": "标记为完成",
-  "938df2905471023a": "打开链接",
-  "8bcddaea4218af28": "本轮结束，没有结果",
-  "fa8fbe85a49a6291": "推断",
-  "4642f3ad4bdd462e": "不是结果",
-  "ca8ee344191f0540": "打开",
-  "9126a9a42269252a": "忽略",
-  "6054c81543820e09": "完成",
-  "856f2d451f5f1dd6": [
-    "当前未知：",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8a875ee7655c5b72": "这些机器上的会话当前未知",
-  "cd31776ba029da94": "没有会话",
-  "99d1652dc32c0403": "问题",
-  "076f205ed8ed452f": "批准",
-  "0130af441187f104": "登录",
-  "88d629aca421d578": "决定",
-  "9f359dc72cc8616d": "操作",
-  "bb404c7e246dc823": "结果",
-  "ebbab98a8c13c822": "失败",
-  "acb93f0d8d6d7516": "待回复",
-  "cd6129da09d37d21": "状态",
-  "4ef72bb00af44e73": "提供商进程已消失。请中断或重启运行后再回复。",
-  "5a6956410556ef90": "让会话再次请求此登录",
-  "c2b1437c053b9d83": "从列表中移除此登录",
-  "ad5781cf4a94d9da": "打开会话以登录",
-  "025c0ebb66369e5b": "打开它的 Zen 卡片",
-  "e59977032c03910b": ["打开 ", ["title"], " 的 Zen 卡片"],
-  "ab5a75e63c6f407b": ["打开会话 ", ["title"]],
-  "643893098e74e726": ["另有：", ["type"]],
-  "6361001563eb5637": "工作中",
-  "4d35979b6dd2a3e0": [
-    "工作中 ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "468e6f767f2e88cc": [
-    "等待中 ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "34279c082e7c3c95": "登录已过期",
-  "7fd1425c8c7d3613": [
-    "待回复 ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "e6d6f6e4427b3919": "重试",
-  "19fcf30526ccdcc8": "忽略",
-  "143c9a405da8dfe6": "打开",
-  "fd0d345eb535ebd3": "已归档",
-  "a62292fbe99b745f": "已删除",
-  "452126fb87d7384d": "打开页面，在手机上完成此事",
-  "3d7bbc303ccd2dd1": "更多操作",
   "1990c65e90d13e8c": "取消编辑暂留消息",
   "7236ab9e385220dc": ["立即发送此消息 (", ["shortcut"], ")"],
   "a0ae4d9241a014f7": "立即发送此消息",
@@ -11915,6 +11842,26 @@
   "c82c2e3732669c2f": "每条消息的附件总大小不能超过 10 MB。",
   "b8fa79bd3694a4d5": "无法附加此文件。图片必须是 PNG、JPEG、GIF 或 WebP 格式。",
   "4ac4425e9c5460e8": "无法加载此项。",
+  "fa13dc15ab16de43": "已存储",
+  "b466cad4f0d84f5f": "已送达",
+  "5bfc02477761f093": "已查看",
+  "376e673fd3250155": "完成",
+  "8bcb2174415df170": "结果",
+  "43bff0db7b8188ad": "读取自本轮的最后一条消息",
+  "1df72cca4b06e547": "移除并计为误判",
+  "2ee78d381231aabe": "决定",
+  "e28620d739dabd57": "待办",
+  "452126fb87d7384d": "打开页面，在手机上完成此事",
+  "3d7bbc303ccd2dd1": "更多操作",
+  "08453bb6c95c8932": "标记为完成",
+  "938df2905471023a": "打开链接",
+  "8bcddaea4218af28": "本轮结束，没有结果",
+  "6bc7d41e095831d3": "全部显示",
+  "fa8fbe85a49a6291": "推断",
+  "4642f3ad4bdd462e": "不是结果",
+  "ca8ee344191f0540": "打开",
+  "9126a9a42269252a": "忽略",
+  "6054c81543820e09": "完成",
   "bbb158c9f8808458": "无法发布评论",
   "c0a2d58ea50122a3": "跟踪器拒绝了操作。",
   "687d9e0b04e5d23e": "添加评论",
@@ -16742,6 +16689,7 @@
   "111dbc8f88feacff": "没有匹配的语言。",
   "003aa9115365f752": "排序方式",
   "736406a96ddadcd8": "仅已下载",
+  "5e298163efa2b042": ["已放下", ["item"], "。"],
   "fb12178a63351b29": "Models, in order",
   "e67fe0f46b00a2a3": "Add model",
   "532be2b293453f94": "Drag to reorder",
@@ -18121,6 +18069,7 @@
   "0b9bf3c26e587da8": "用量限制解除后继续",
   "f969738f6417c716": "推迟到用量限制重置后处理",
   "00c20f2da77fb89d": "Move to an account with room",
+  "35cc9279ff5a7ffd": "Continue on the next model in the list",
   "cc6f39703431565f": "Wait for usage limit reset",
   "dafeeedb44ded75d": "指令文件",
   "d5110e041bd41b25": "稍后处理选项",
@@ -18255,6 +18204,7 @@
   "537b13fd9a0e132a": "用量限制重置后自动继续会话。你可以在每个会话中取消自动继续。",
   "a2311e0445c5d648": "将会话推迟到用量限制重置后处理。开启自动继续后，智能体会在重置后接着工作。",
   "2d663c444a719aa0": "Move a thread that hit its usage limit to another account of the same group with room, and continue it there.",
+  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
   "7619830c967a5ff0": "A thread whose usage limit resets within this many minutes waits for the reset instead of moving to another account. 0 always moves.",
   "23e26312c16a23a1": "Reset usage limit wait to default",
   "9147c1c42f796e0d": "Minutes to wait for a usage limit reset",
@@ -18531,7 +18481,6 @@
   "30a8d66b59ba19f7": "底部",
   "52b80da5057a0ac8": "已隐藏",
   "0802d64f4f238b65": "使用方向键移动此项目：左右在同一行内移动，上下移到另一行。",
-  "5e298163efa2b042": ["已放下", ["item"], "。"],
   "cb332e8a6e430232": ["移动", ["item"]],
   "195f45e34fcbb18e": "仅图标",
   "410063bc7b926619": "图标和名称",
@@ -20094,6 +20043,7 @@
   "79cc709a153be9b7": "用量 配额 速率限制 重置 唤醒 恢复 继续",
   "97159b8f9c3349a4": "用量 配额 速率限制 重置 恢复 继续",
   "b23a66a116d450a0": "usage quota rate limit move seat account switch continue",
+  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue",
   "28bc55d489ac5548": "智能体 规则 AGENTS.md CLAUDE.md 系统提示 上下文 文件 路径",
   "d58a346825ae90a5": "usage quota rate limit reset wait minutes move seat account",
   "cac7d70a0cd22347": "隐藏 收起 运行中 监控中 会话 收件箱 侧边栏 分组",
@@ -21337,7 +21287,6 @@
   "1513a15edb785f58": "返回运行",
   "a9daa49a2cea608e": "返回问题",
   "b46c8cabe10d10dc": "运行做了什么",
-  "6bc7d41e095831d3": "全部显示",
   "fab2b840662befd1": "返回决策",
   "10adc9b6e0f77f91": "返回运行",
   "63b70a451c08e1aa": "返回列表",
@@ -21705,12 +21654,82 @@
   "f036d2d614fc72f3": "，等待发送",
   "9a962ce0ad8f5908": ["打开 Zen 概览。需要你处理或有新结果：", ["count"]],
   "c2869005535a86fc": "打开 Zen 概览",
+  "4793864ee3d4fb8e": "筛选主机",
   "5f4e6e86d7f659a2": "等你处理",
   "1158620590ecc010": "新结果",
   "725969e56df2f477": "欠你的",
   "4f5ccc08dfda4778": "运行中",
   "b2c11d23bb58a396": "安静",
   "5d80ea274106a67f": "返回 Zen",
+  "b22f1f463fc275b0": "退出 Zen",
+  "5d288770212fa750": "返回 Zen (Esc)",
+  "dd875531932531d4": "退出 Zen (Esc)",
+  "9c1ac0d02cba33f9": "逐张查看需要你处理的事项和新结果",
+  "b72df9d5d3b24446": ["启动 Zen，等待中：", ["count"]],
+  "7f564ea5db9d43ef": "受限",
+  "c30ddbfb0a21359b": [
+    "受限 · ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 重置"
+  ],
+  "92c0f72bf16f8a3d": "Zen",
+  "856f2d451f5f1dd6": [
+    "当前未知：",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8a875ee7655c5b72": "这些机器上的会话当前未知",
+  "cd31776ba029da94": "没有会话",
+  "99d1652dc32c0403": "问题",
+  "076f205ed8ed452f": "批准",
+  "0130af441187f104": "登录",
+  "88d629aca421d578": "决定",
+  "9f359dc72cc8616d": "操作",
+  "bb404c7e246dc823": "结果",
+  "ebbab98a8c13c822": "失败",
+  "acb93f0d8d6d7516": "待回复",
+  "cd6129da09d37d21": "状态",
+  "4ef72bb00af44e73": "提供商进程已消失。请中断或重启运行后再回复。",
+  "5a6956410556ef90": "让会话再次请求此登录",
+  "c2b1437c053b9d83": "从列表中移除此登录",
+  "ad5781cf4a94d9da": "打开会话以登录",
+  "025c0ebb66369e5b": "打开它的 Zen 卡片",
+  "e59977032c03910b": ["打开 ", ["title"], " 的 Zen 卡片"],
+  "ab5a75e63c6f407b": ["打开会话 ", ["title"]],
+  "643893098e74e726": ["另有：", ["type"]],
+  "6361001563eb5637": "工作中",
+  "4d35979b6dd2a3e0": [
+    "工作中 ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "468e6f767f2e88cc": [
+    "等待中 ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "34279c082e7c3c95": "登录已过期",
+  "7fd1425c8c7d3613": [
+    "待回复 ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e6d6f6e4427b3919": "重试",
+  "19fcf30526ccdcc8": "忽略",
+  "143c9a405da8dfe6": "打开",
+  "fd0d345eb535ebd3": "已归档",
+  "a62292fbe99b745f": "已删除",
   "54533b78caa7c068": ["问题 ", ["number"], " 的回答"],
   "7eb32a000c9db3a6": "发送全部回答",
   "745122de72bd2b7f": "将回答发送到对话",
@@ -21741,21 +21760,6 @@
   ],
   "f8de8a4d83ba3292": "待处理项",
   "5ad17e619ed4e704": ["前往 ", ["item"]],
-  "b22f1f463fc275b0": "退出 Zen",
-  "5d288770212fa750": "返回 Zen (Esc)",
-  "dd875531932531d4": "退出 Zen (Esc)",
-  "9c1ac0d02cba33f9": "逐张查看需要你处理的事项和新结果",
-  "b72df9d5d3b24446": ["启动 Zen，等待中：", ["count"]],
-  "7f564ea5db9d43ef": "受限",
-  "c30ddbfb0a21359b": [
-    "受限 · ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 重置"
-  ],
-  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "上一项",
   "1bc21c4e81de4496": "上一项 (←)",
   "49c03292943f1a4c": "下一项",
@@ -21916,12 +21920,5 @@
   "8a7fde7c3ead39fc": "审查导览已就绪",
   "6d7f7e9d1c304fbf": "审查导览生成失败",
   "3c0251c48f1b09b1": "打开导览",
-  "f105ebba00bd4f07": "无法开始生成审查导览",
-  "4793864ee3d4fb8e": "筛选主机",
-  "2a75a0477e58f02c": ["项目：", ["projects"]],
-  "a39800db88f2d5c6": [["project"], " 的项目设置"],
-  "f08aa67ab199dc6a": ["显示全部 ", ["count"], " 项待处理"],
-  "35cc9279ff5a7ffd": "Continue on the next model in the list",
-  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
-  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue"
+  "f105ebba00bd4f07": "无法开始生成审查导览"
 }

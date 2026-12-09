@@ -10013,79 +10013,6 @@
   "d78c97e23a46c529": "Postausgang",
   "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
   "44a9964ceb0148c6": "Stop retrying",
-  "fa13dc15ab16de43": "Gespeichert",
-  "b466cad4f0d84f5f": "Zugestellt",
-  "5bfc02477761f093": "Gesehen",
-  "376e673fd3250155": "Erledigt",
-  "8bcb2174415df170": "Ergebnis",
-  "43bff0db7b8188ad": "Aus der letzten Nachricht der Runde gelesen",
-  "1df72cca4b06e547": "Entfernen und als Fehleinschätzung zählen",
-  "2ee78d381231aabe": "Entscheiden",
-  "e28620d739dabd57": "Zu erledigen",
-  "08453bb6c95c8932": "Als erledigt markieren",
-  "938df2905471023a": "Link öffnen",
-  "8bcddaea4218af28": "Runde ohne Ergebnis beendet",
-  "fa8fbe85a49a6291": "Abgeleitet",
-  "4642f3ad4bdd462e": "Kein Ergebnis",
-  "ca8ee344191f0540": "Öffnen",
-  "9126a9a42269252a": "Verwerfen",
-  "6054c81543820e09": "Erledigt",
-  "856f2d451f5f1dd6": [
-    "Derzeit unbekannt: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8a875ee7655c5b72": "Sessions auf diesen Rechnern sind derzeit unbekannt",
-  "cd31776ba029da94": "Keine Sessions",
-  "99d1652dc32c0403": "Frage",
-  "076f205ed8ed452f": "Genehmigung",
-  "0130af441187f104": "Anmeldung",
-  "88d629aca421d578": "Entscheiden",
-  "9f359dc72cc8616d": "Handeln",
-  "bb404c7e246dc823": "Ergebnis",
-  "ebbab98a8c13c822": "Fehlgeschlagen",
-  "acb93f0d8d6d7516": "Ausstehend",
-  "cd6129da09d37d21": "Status",
-  "4ef72bb00af44e73": "Der Anbieterprozess ist beendet. Unterbrich den Run oder starte ihn neu, um zu antworten.",
-  "5a6956410556ef90": "Die Session erneut nach dieser Anmeldung fragen",
-  "c2b1437c053b9d83": "Diese Anmeldung aus der Liste entfernen",
-  "ad5781cf4a94d9da": "Session öffnen, um dich anzumelden",
-  "025c0ebb66369e5b": "Zen-Karte öffnen",
-  "e59977032c03910b": ["Zen-Karte öffnen: ", ["title"]],
-  "ab5a75e63c6f407b": ["Thread öffnen: ", ["title"]],
-  "643893098e74e726": ["Außerdem: ", ["type"]],
-  "6361001563eb5637": "Arbeitet",
-  "4d35979b6dd2a3e0": [
-    "Arbeitet seit ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "468e6f767f2e88cc": [
-    "Wartet seit ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "34279c082e7c3c95": "Anmeldung abgelaufen",
-  "7fd1425c8c7d3613": [
-    "Ausstehend seit ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "e6d6f6e4427b3919": "Erneut versuchen",
-  "19fcf30526ccdcc8": "Verwerfen",
-  "143c9a405da8dfe6": "Öffnen",
-  "fd0d345eb535ebd3": "Archiviert",
-  "a62292fbe99b745f": "Gelöscht",
-  "452126fb87d7384d": "Seite öffnen, um das am Handy abzuschließen",
-  "3d7bbc303ccd2dd1": "Weitere Aktionen",
   "1990c65e90d13e8c": "Bearbeiten der angehaltenen Nachricht abbrechen",
   "7236ab9e385220dc": ["Diese Nachricht jetzt senden (", ["shortcut"], ")"],
   "a0ae4d9241a014f7": "Diese Nachricht jetzt senden",
@@ -13015,6 +12942,26 @@
   "c82c2e3732669c2f": "Angehängte Dateien dürfen insgesamt bis zu 10 MB pro Nachricht groß sein.",
   "b8fa79bd3694a4d5": "Diese Datei kann nicht angehängt werden. Bilder müssen PNG, JPEG, GIF oder WebP sein.",
   "4ac4425e9c5460e8": "Dieses Element konnte nicht geladen werden.",
+  "fa13dc15ab16de43": "Gespeichert",
+  "b466cad4f0d84f5f": "Zugestellt",
+  "5bfc02477761f093": "Gesehen",
+  "376e673fd3250155": "Erledigt",
+  "8bcb2174415df170": "Ergebnis",
+  "43bff0db7b8188ad": "Aus der letzten Nachricht der Runde gelesen",
+  "1df72cca4b06e547": "Entfernen und als Fehleinschätzung zählen",
+  "2ee78d381231aabe": "Entscheiden",
+  "e28620d739dabd57": "Zu erledigen",
+  "452126fb87d7384d": "Seite öffnen, um das am Handy abzuschließen",
+  "3d7bbc303ccd2dd1": "Weitere Aktionen",
+  "08453bb6c95c8932": "Als erledigt markieren",
+  "938df2905471023a": "Link öffnen",
+  "8bcddaea4218af28": "Runde ohne Ergebnis beendet",
+  "6bc7d41e095831d3": "Alle anzeigen",
+  "fa8fbe85a49a6291": "Abgeleitet",
+  "4642f3ad4bdd462e": "Kein Ergebnis",
+  "ca8ee344191f0540": "Öffnen",
+  "9126a9a42269252a": "Verwerfen",
+  "6054c81543820e09": "Erledigt",
   "bbb158c9f8808458": "Der Kommentar konnte nicht gepostet werden",
   "c0a2d58ea50122a3": "Der Tracker hat es abgelehnt.",
   "687d9e0b04e5d23e": "Kommentar hinzufügen",
@@ -18094,6 +18041,7 @@
   "111dbc8f88feacff": "Keine passenden Sprachen.",
   "003aa9115365f752": "Sortieren nach",
   "736406a96ddadcd8": "Nur heruntergeladene",
+  "5e298163efa2b042": [["item"], " abgelegt."],
   "fb12178a63351b29": "Models, in order",
   "e67fe0f46b00a2a3": "Add model",
   "532be2b293453f94": "Drag to reorder",
@@ -19527,6 +19475,7 @@
   "0b9bf3c26e587da8": "Nach Nutzungslimits fortsetzen",
   "f969738f6417c716": "Bis zum Zurücksetzen der Limits zurückstellen",
   "00c20f2da77fb89d": "Zu einem Konto mit freiem Kontingent wechseln",
+  "35cc9279ff5a7ffd": "Continue on the next model in the list",
   "cc6f39703431565f": "Auf Reset des Nutzungslimits warten",
   "dafeeedb44ded75d": "Anweisungsdateien",
   "d5110e041bd41b25": "Optionen zum Zurückstellen",
@@ -19661,6 +19610,7 @@
   "537b13fd9a0e132a": "Threads automatisch fortsetzen, wenn ihre Nutzungslimits zurückgesetzt werden. Du kannst das automatische Fortsetzen in jedem Thread abbrechen.",
   "a2311e0445c5d648": "Threads zurückstellen, bis ihre Nutzungslimits zurückgesetzt werden. Aktiviere automatisches Fortsetzen, damit der Agent nach dem Zurücksetzen weiterarbeitet.",
   "2d663c444a719aa0": "Einen Thread, der sein Nutzungslimit erreicht hat, zu einem anderen Konto derselben Gruppe mit freiem Kontingent verschieben und dort fortsetzen.",
+  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
   "7619830c967a5ff0": "Ein Thread, dessen Nutzungslimit innerhalb so vieler Minuten zurückgesetzt wird, wartet auf den Reset, statt zu einem anderen Konto zu wechseln. 0 wechselt immer.",
   "23e26312c16a23a1": "Wartezeit für Nutzungslimits auf Standard zurücksetzen",
   "9147c1c42f796e0d": "Minuten, die auf den Reset eines Nutzungslimits gewartet wird",
@@ -19939,7 +19889,6 @@
   "30a8d66b59ba19f7": "Unten",
   "52b80da5057a0ac8": "Ausgeblendet",
   "0802d64f4f238b65": "Verschiebe dieses Element mit den Pfeiltasten: links und rechts innerhalb der Zeile, hoch und runter in eine andere Zeile.",
-  "5e298163efa2b042": [["item"], " abgelegt."],
   "cb332e8a6e430232": [["item"], " verschieben"],
   "195f45e34fcbb18e": "Nur Symbol",
   "410063bc7b926619": "Symbol und Name",
@@ -21576,6 +21525,7 @@
   "79cc709a153be9b7": "nutzung kontingent rate limit zurücksetzen aufwecken wiederherstellen fortsetzen",
   "97159b8f9c3349a4": "nutzung kontingent rate limit zurücksetzen wiederherstellen fortsetzen",
   "b23a66a116d450a0": "nutzung kontingent limit verschieben konto wechseln fortsetzen",
+  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue",
   "28bc55d489ac5548": "Agent Regeln AGENTS.md CLAUDE.md Systemprompt Kontext Datei Pfad",
   "d58a346825ae90a5": "nutzung kontingent limit reset warten minuten wechseln konto",
   "cac7d70a0cd22347": "ausblenden einklappen laufende überwachende threads posteingang seitenleiste in arbeit ablage",
@@ -22959,7 +22909,6 @@
   "1513a15edb785f58": "Zurück zum Lauf",
   "a9daa49a2cea608e": "Zurück zur Frage",
   "b46c8cabe10d10dc": "Was der Lauf getan hat",
-  "6bc7d41e095831d3": "Alle anzeigen",
   "fab2b840662befd1": "zurück zur Entscheidung",
   "10adc9b6e0f77f91": "zurück zum Lauf",
   "63b70a451c08e1aa": "zurück zur Liste",
@@ -23340,12 +23289,82 @@
   "f036d2d614fc72f3": ", wartet auf Senden",
   "9a962ce0ad8f5908": ["Zen-Übersicht öffnen: ", ["count"], " brauchen dich oder sind neu"],
   "c2869005535a86fc": "Zen-Übersicht öffnen",
+  "4793864ee3d4fb8e": "Hosts filtern",
   "5f4e6e86d7f659a2": "Braucht dich",
   "1158620590ecc010": "Neue Ergebnisse",
   "725969e56df2f477": "Steht noch aus",
   "4f5ccc08dfda4778": "Läuft",
   "b2c11d23bb58a396": "Ruhig",
   "5d80ea274106a67f": "Zurück zu Zen",
+  "b22f1f463fc275b0": "Zen verlassen",
+  "5d288770212fa750": "Zurück zu Zen (Esc)",
+  "dd875531932531d4": "Zen verlassen (Esc)",
+  "9c1ac0d02cba33f9": "Geh durch, was dich braucht, und neue Ergebnisse, Karte für Karte",
+  "b72df9d5d3b24446": ["Zen starten, ", ["count"], " warten"],
+  "7f564ea5db9d43ef": "Limitiert",
+  "c30ddbfb0a21359b": [
+    "Limitiert · wird ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " zurückgesetzt"
+  ],
+  "92c0f72bf16f8a3d": "Zen",
+  "856f2d451f5f1dd6": [
+    "Derzeit unbekannt: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8a875ee7655c5b72": "Sessions auf diesen Rechnern sind derzeit unbekannt",
+  "cd31776ba029da94": "Keine Sessions",
+  "99d1652dc32c0403": "Frage",
+  "076f205ed8ed452f": "Genehmigung",
+  "0130af441187f104": "Anmeldung",
+  "88d629aca421d578": "Entscheiden",
+  "9f359dc72cc8616d": "Handeln",
+  "bb404c7e246dc823": "Ergebnis",
+  "ebbab98a8c13c822": "Fehlgeschlagen",
+  "acb93f0d8d6d7516": "Ausstehend",
+  "cd6129da09d37d21": "Status",
+  "4ef72bb00af44e73": "Der Anbieterprozess ist beendet. Unterbrich den Run oder starte ihn neu, um zu antworten.",
+  "5a6956410556ef90": "Die Session erneut nach dieser Anmeldung fragen",
+  "c2b1437c053b9d83": "Diese Anmeldung aus der Liste entfernen",
+  "ad5781cf4a94d9da": "Session öffnen, um dich anzumelden",
+  "025c0ebb66369e5b": "Zen-Karte öffnen",
+  "e59977032c03910b": ["Zen-Karte öffnen: ", ["title"]],
+  "ab5a75e63c6f407b": ["Thread öffnen: ", ["title"]],
+  "643893098e74e726": ["Außerdem: ", ["type"]],
+  "6361001563eb5637": "Arbeitet",
+  "4d35979b6dd2a3e0": [
+    "Arbeitet seit ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "468e6f767f2e88cc": [
+    "Wartet seit ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "34279c082e7c3c95": "Anmeldung abgelaufen",
+  "7fd1425c8c7d3613": [
+    "Ausstehend seit ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e6d6f6e4427b3919": "Erneut versuchen",
+  "19fcf30526ccdcc8": "Verwerfen",
+  "143c9a405da8dfe6": "Öffnen",
+  "fd0d345eb535ebd3": "Archiviert",
+  "a62292fbe99b745f": "Gelöscht",
   "54533b78caa7c068": ["Antwort auf Frage ", ["number"]],
   "7eb32a000c9db3a6": "Alle Antworten senden",
   "745122de72bd2b7f": "Antworten an den Thread senden",
@@ -23378,21 +23397,6 @@
   ],
   "f8de8a4d83ba3292": "Wartende Elemente",
   "5ad17e619ed4e704": ["Zu ", ["item"], " wechseln"],
-  "b22f1f463fc275b0": "Zen verlassen",
-  "5d288770212fa750": "Zurück zu Zen (Esc)",
-  "dd875531932531d4": "Zen verlassen (Esc)",
-  "9c1ac0d02cba33f9": "Geh durch, was dich braucht, und neue Ergebnisse, Karte für Karte",
-  "b72df9d5d3b24446": ["Zen starten, ", ["count"], " warten"],
-  "7f564ea5db9d43ef": "Limitiert",
-  "c30ddbfb0a21359b": [
-    "Limitiert · wird ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " zurückgesetzt"
-  ],
-  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "Vorheriges Element",
   "1bc21c4e81de4496": "Vorheriges Element (←)",
   "49c03292943f1a4c": "Nächstes Element",
@@ -23562,12 +23566,5 @@
   "8a7fde7c3ead39fc": "Review-Leitfaden bereit",
   "6d7f7e9d1c304fbf": "Review-Leitfaden fehlgeschlagen",
   "3c0251c48f1b09b1": "Leitfaden öffnen",
-  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden",
-  "4793864ee3d4fb8e": "Hosts filtern",
-  "2a75a0477e58f02c": ["Projekte: ", ["projects"]],
-  "a39800db88f2d5c6": ["Projekteinstellungen für ", ["project"]],
-  "f08aa67ab199dc6a": ["Alle ", ["count"], " Wartenden anzeigen"],
-  "35cc9279ff5a7ffd": "Continue on the next model in the list",
-  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
-  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue"
+  "f105ebba00bd4f07": "Review-Leitfaden konnte nicht gestartet werden"
 }
