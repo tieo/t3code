@@ -388,7 +388,13 @@ describe("new thread model chain", () => {
           seat("agy-b", antigravity, 10, ["gemini-neon"]),
         ],
         personal,
-        [{ driver: antigravity, model: "gemini-neon", instanceId: ProviderInstanceId.make("agy-a") }],
+        [
+          {
+            driver: antigravity,
+            model: "gemini-neon",
+            instanceId: ProviderInstanceId.make("agy-a"),
+          },
+        ],
       ),
     ).toEqual({ instanceId: ProviderInstanceId.make("agy-a"), model: "gemini-neon" });
   });

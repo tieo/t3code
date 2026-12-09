@@ -3,6 +3,7 @@ import type {
   ServerProvider,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
+import { SEAT_READINGS_FRESH_MS } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -39,9 +40,6 @@ function seatSpentFor(provider: ServerProvider, model: string, nowMs: number): b
       (window.resetsAt === undefined || !(Date.parse(window.resetsAt) <= nowMs)),
   );
 }
-
-/** Readings older than this may predate a reset, a cap raise, a redeemed credit or a new sign-in. */
-const SEAT_READINGS_FRESH_MS = 15 * 60_000;
 
 type SeatLimitReading =
   | { readonly _tag: "spent"; readonly resetAt: string; readonly seatName: string }
