@@ -43,6 +43,7 @@ import {
   zenOutboxHeldUntil,
   zenOutboxNextStep,
   zenOutboxWaits,
+  ZEN_OUTBOX_EXPIRE_MS,
 } from "./zenOutbox";
 
 const ENV = "env";
@@ -7055,6 +7056,57 @@ const REGRESSIONS: ReadonlyArray<{
       "time passes",
     ],
   },
+  {
+    name: "R11: a pick given again after a reload, both handed to the other window",
+    rule: "elsewhere",
+    threads: 2,
+    script: [
+      "new request#184292",
+      "new request#10094",
+      "new request#110785",
+      "new request#171601",
+      "new request#216485",
+      "new request#209299",
+      "w0 hears t1#10249",
+      "new request#60441",
+      "w0 hears t2",
+      "w0 hears detail t1",
+      "offline",
+      "store open fails#20918",
+      "w0 picks A in r2#26782",
+      "w1 duplicated#7749",
+      "w0 goes back and forward#7303",
+      "online#1781",
+      "w0 reloads#15411",
+      "w0 hears t1",
+      "offline#9337",
+      "w0 hears detail t1#140653",
+      "w0 number key#20178",
+      "w0 goes back and forward#14145",
+      "w0 hears t2",
+    ],
+  },
+  {
+    name: "R11: notes taken back after the other window took their hand-off, then a reload",
+    rule: "pins",
+    threads: 3,
+    script: [
+      "a reply arrives on t1#11184",
+      "w0 hears t1#56055",
+      "store open fails#4276",
+      "w0 pins#684",
+      "offline#95866",
+      "new request",
+      "w0 sends the dock#12254",
+      "w0 hears t1#29552",
+      "w1 hears t1#18788",
+      "w0 goes back and forward#5957",
+      "w0 hears detail t1#31856",
+      "w0 takes back c3#8644",
+      "w0 reloads#4949",
+      "new request",
+    ],
+  },
 ];
 
 describe("Zen model regressions", () => {
@@ -8343,6 +8395,73 @@ describe("Zen Round 11 invariants", () => {
     w2 = b.step(w2, { type: "queue", items: queue, threads });
     expect(zenRefusals(w2, queue[0]!.key)).toEqual([]);
     expect(Object.values(b.db.entries).some((entry) => entry.kind === "refused")).toBe(false);
+  });
+
+  it("a reply that waited more than a day unsent shows as not sent and never goes out", () => {
+    const b = browser();
+    const { queue, threads } = makeReplyItems(1);
+    let w1 = b.open("w1", false);
+    w1 = b.step(w1, { type: "queue", items: queue, threads });
+    w1 = b.step(w1, { type: "dock-text", text: "typed-late" });
+    w1 = b.step(w1, { type: "dock-send" });
+    w1 = b.pass(w1, ZEN_OUTBOX_EXPIRE_MS + 60_000);
+    w1 = b.step(w1, { type: "connected", environmentIds: new Set([ENV]), ready: new Set([ENV]) });
+    w1 = b.pass(w1, 60_000);
+    expect(b.sends).toEqual([]);
+    expect(b.composer).toEqual(["typed-late"]);
+    expect(zenRefusals(w1, queue[0]!.key).map((refusal) => refusal.expired)).toEqual([true]);
+  });
+
+  it("a reply that waited less than a day goes out once its machine is reached", () => {
+    const b = browser();
+    const { queue, threads } = makeReplyItems(1);
+    let w1 = b.open("w1", false);
+    w1 = b.step(w1, { type: "queue", items: queue, threads });
+    w1 = b.step(w1, { type: "dock-text", text: "typed-soon" });
+    w1 = b.step(w1, { type: "dock-send" });
+    w1 = b.pass(w1, ZEN_OUTBOX_EXPIRE_MS - 60 * 60_000);
+    w1 = b.step(w1, { type: "connected", environmentIds: new Set([ENV]), ready: new Set([ENV]) });
+    expect(b.sends.map((send) => send.step.kind)).toEqual(["message"]);
+    expect(b.composer).toEqual([]);
+  });
+
+  it("a Done an old page handed on long ago shows as not done on its card, unsent", () => {
+    const b = browser();
+    const { queue, threads } = makeReplyItems(2);
+    let w1 = b.open("w1", false);
+    w1 = b.step(w1, { type: "queue", items: queue, threads });
+    b.db.failing = true;
+    w1 = b.step(w1, { type: "done" });
+    b.db.failing = false;
+    // The page closed with its Done not yet stored; its hand-off is read the next day.
+    const handed = zenHandOff(w1);
+    expect(handed.length).toBeGreaterThan(0);
+    b.pass(w1, ZEN_OUTBOX_EXPIRE_MS + 60_000);
+    let w2 = b.open("w2", true);
+    w2 = b.step(w2, { type: "queue", items: queue, threads });
+    w2 = b.step(w2, { type: "adopt", ops: handed });
+    w2 = b.pass(w2, 60_000);
+    expect(b.sends).toEqual([]);
+    expect(zenRefusals(w2, queue[0]!.key).map((refusal) => [refusal.action, refusal.expired])).toEqual([
+      ["done", true],
+    ]);
+  });
+
+  it("an entry another window started sending does not expire under it", () => {
+    const b = browser();
+    const { queue, threads } = makeReplyItems(1);
+    let w1 = b.open("w1", false);
+    w1 = b.step(w1, { type: "queue", items: queue, threads });
+    w1 = b.step(w1, { type: "dock-text", text: "typed-claimed" });
+    w1 = b.step(w1, { type: "dock-send" });
+    w1 = b.pass(w1, ZEN_OUTBOX_EXPIRE_MS - 60_000);
+    // A second window claims and sends it just before it would expire.
+    let w2 = b.open("w2", true);
+    expect(b.sends).toHaveLength(1);
+    w1 = b.pass(w1, 2 * 60_000);
+    w2 = b.step(w2, { type: "sent", id: b.sends[0]!.id, result: okResult });
+    expect(Object.values(b.db.entries).filter((entry) => entry.settled?.expired)).toEqual([]);
+    expect(b.composer).toEqual([]);
   });
 });
 
