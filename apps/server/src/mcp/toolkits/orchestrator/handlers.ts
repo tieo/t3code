@@ -11,9 +11,11 @@ import {
   openItemFailureCode,
   progressItem,
 } from "./openItemCalls.ts";
+import { tellUser } from "./infoItemCalls.ts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
+import * as InfoItems from "../../../infoItems/InfoItems.ts";
 import * as OpenItems from "../../../openItems/OpenItems.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
@@ -202,9 +204,23 @@ const handlers = {
       const items = yield* openItems
         .list({ state: state ?? "open", threadId, limit })
         .pipe(Effect.mapError(openItemFailure));
-      return { items };
+      // Whether the user saw an answer reads here, so a read never has to wake the agent.
+      const infos = yield* InfoItems.InfoItems;
+      const told = yield* infos.statesAbout(items.map((item) => item.itemId)).pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+        ),
+      );
+      return {
+        items: items.map((item) => {
+          const states = told.get(item.itemId);
+          return states === undefined ? item : { ...item, told: states };
+        }),
+      };
     }),
   ),
+  tell_user: McpToolAccess.writes(tellUser, { linkedCallers: "allowed" }),
   request_secret: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
