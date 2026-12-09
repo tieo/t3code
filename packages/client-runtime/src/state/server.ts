@@ -2194,6 +2194,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:open-items:live",
       tag: WS_METHODS.openItemsSubscribe,
     }),
+    infoItemsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:info-items:live",
+      tag: WS_METHODS.infoItemsSubscribe,
+    }),
     // A cold transcript scan is measured in seconds, so persist settled daily summaries
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
@@ -2573,6 +2577,30 @@ export function createServerEnvironmentAtoms<R, E>(
     reopenOpenItem: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:open-items:reopen",
       tag: WS_METHODS.openItemsReopen,
+    }),
+    markInfoItemsDelivered: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:info-items:delivered",
+      tag: WS_METHODS.infoItemsMarkDelivered,
+    }),
+    markInfoItemsSeen: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:info-items:seen",
+      tag: WS_METHODS.infoItemsMarkSeen,
+    }),
+    markInfoItemsDone: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:info-items:done",
+      tag: WS_METHODS.infoItemsMarkDone,
+    }),
+    answerInfoItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:info-items:answer",
+      tag: WS_METHODS.infoItemsAnswer,
+    }),
+    markInfoItemNotAResult: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:info-items:not-a-result",
+      tag: WS_METHODS.infoItemsNotAResult,
+    }),
+    dismissInfoKey: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:info-items:dismiss-key",
+      tag: WS_METHODS.infoItemsDismissKey,
     }),
     rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:rotate-webhook-token",
