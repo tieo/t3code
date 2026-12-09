@@ -247,7 +247,7 @@ export function InfoNeed({
         />
         <p className="m-0 whitespace-pre-wrap wrap-anywhere">{item.text}</p>
       </div>
-      <InfoNeedActions item={item} className="ps-6.5" />
+      <InfoNeedActions key={item.itemId} item={item} className="ps-6.5" />
     </div>
   );
 }
