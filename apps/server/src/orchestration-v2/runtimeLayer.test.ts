@@ -2380,12 +2380,180 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           dispatchMode: { type: "queue_after_active" },
         });
 
+        // A message sent now lines up behind the wake, not ahead of the capture.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:later`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:later`),
+          text: "And this one.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+
         const after = yield* orchestrator.getThreadProjection(threadId);
         const statusOf = (messageId: string) =>
           after.runs.find((candidate) => candidate.userMessageId === messageId)?.status;
         assert.equal(statusOf(`${threadId}:wake`), "starting");
         assert.equal(statusOf(`${threadId}:queued`), "queued");
+        assert.equal(statusOf(`${threadId}:later`), "queued");
+        const capture = yield* outbox.get(`effect:checkpoint.capture:${run.id}`);
+        assert.equal(Option.getOrThrow(capture).status, "pending");
       }),
+  );
+
+  // regression: a wake on a usage-limited seat sorted first, never started, and held the queue
+  it.effect("starts a provider's wake queued for a usage-limited seat", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-wake-on-limited-seat");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make("runtime-wake-on-limited-seat-project"),
+        title: "Wake on a limited seat",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      const send = (name: string, selection: typeof modelSelection, start: boolean) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:${name}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:${name}`),
+          text: name,
+          attachments: [],
+          modelSelection: selection,
+          dispatchMode: { type: start ? "start_immediately" : "queue_after_active" },
+        });
+      yield* send("limited", modelSelection, true);
+      // Runs on another seat once the first one hits its limit.
+      yield* send("elsewhere", { instanceId: alternateInstanceId, model: "gpt-5.3" }, false);
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-turn.start"],
+        reason: "provider start not under test",
+      });
+      const runByMessage = Effect.fnUntraced(function* (name: string) {
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        return runs.find((candidate) => candidate.userMessageId === `${threadId}:${name}`)!;
+      });
+      const awaitStarted = (name: string) =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.userMessageId === `${threadId}:${name}` &&
+              event.payload.status !== "queued",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      const limited = yield* runByMessage("limited");
+      const now = yield* DateTime.now;
+      const elsewhereStarted = yield* awaitStarted("elsewhere");
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:error`),
+            type: "turn-item.updated",
+            threadId,
+            runId: limited.id,
+            nodeId: limited.rootNodeId!,
+            providerInstanceId: limited.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${threadId}:error`),
+              type: "error",
+              threadId,
+              runId: limited.id,
+              nodeId: limited.rootNodeId!,
+              providerThreadId: limited.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 2,
+              status: "failed",
+              title: "Usage limit",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "usage_limit",
+                message: "Usage limit reached",
+                code: "usage_limit",
+                retryable: null,
+                resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+              },
+            },
+          },
+          {
+            id: EventId.make(`${threadId}:failed`),
+            type: "run.updated",
+            threadId,
+            runId: limited.id,
+            providerInstanceId: limited.providerInstanceId,
+            occurredAt: now,
+            payload: { ...limited, status: "failed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* Fiber.join(elsewhereStarted);
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["provider-turn.start"],
+        reason: "provider start not under test",
+      });
+      // The limited seat's process wakes while the other seat's turn runs.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "provider",
+        commandId: CommandId.make(`${threadId}:wake`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:wake`),
+        text: "Background task completed.",
+        notification: {
+          source: { kind: "background_task" },
+          outcome: "updated",
+          summary: "Background activity updated",
+        },
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+      });
+      assert.equal((yield* runByMessage("wake")).status, "queued");
+      const wakeStarted = yield* awaitStarted("wake");
+      const elsewhere = yield* runByMessage("elsewhere");
+      const ended = yield* DateTime.now;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:elsewhere-done`),
+            type: "run.updated",
+            threadId,
+            runId: elsewhere.id,
+            providerInstanceId: elsewhere.providerInstanceId,
+            occurredAt: ended,
+            payload: { ...elsewhere, status: "completed", startedAt: ended, completedAt: ended },
+          },
+        ],
+      });
+      yield* Fiber.join(wakeStarted);
+    }),
   );
 
   // regression: one coordinator's busy lock held up every other coordinator's question wake
