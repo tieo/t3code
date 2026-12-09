@@ -28,7 +28,9 @@ export interface PersistedUiState {
   defaultAdvertisedEndpointKey?: string | null;
   sidebarProjectScopeKey?: string | null;
   sidebarProjectScopeKeys?: string[];
+  /** Hosts the sidebar shows, saved before the filter kept hidden hosts instead. */
   sidebarHostScopeIds?: string[];
+  sidebarHiddenHostIds?: string[];
   pullRequestMergeMethod?: string;
 }
 
@@ -36,7 +38,9 @@ export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
   projectOrder: string[];
   sidebarProjectScopeKeys: string[];
-  sidebarHostScopeIds: string[];
+  sidebarHiddenHostIds: string[];
+  /** A saved choice of hosts to show, turned into hidden hosts once the known hosts load. */
+  sidebarHostScopeIdsToMigrate: string[];
 }
 
 export interface UiThreadState {
@@ -58,7 +62,8 @@ const initialState: UiState = {
   projectExpandedById: {},
   projectOrder: [],
   sidebarProjectScopeKeys: [],
-  sidebarHostScopeIds: [],
+  sidebarHiddenHostIds: [],
+  sidebarHostScopeIdsToMigrate: [],
   threadLastVisitedAtById: {},
   defaultAdvertisedEndpointKey: null,
   pullRequestMergeMethod: "merge",
@@ -147,7 +152,11 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
     sidebarProjectScopeKeys: sanitizeStringArray(
       parsed.sidebarProjectScopeKeys ?? [parsed.sidebarProjectScopeKey],
     ),
-    sidebarHostScopeIds: sanitizeStringArray(parsed.sidebarHostScopeIds),
+    sidebarHiddenHostIds: sanitizeStringArray(parsed.sidebarHiddenHostIds),
+    sidebarHostScopeIdsToMigrate:
+      parsed.sidebarHiddenHostIds === undefined
+        ? sanitizeStringArray(parsed.sidebarHostScopeIds)
+        : [],
     pullRequestMergeMethod: isPullRequestMergeMethod(parsed.pullRequestMergeMethod)
       ? parsed.pullRequestMergeMethod
       : initialState.pullRequestMergeMethod,
@@ -194,7 +203,9 @@ export function persistState(state: UiState): void {
           state.sidebarProjectScopeKeys.length === 1
             ? (state.sidebarProjectScopeKeys[0] ?? null)
             : null,
-        sidebarHostScopeIds: state.sidebarHostScopeIds,
+        sidebarHiddenHostIds: state.sidebarHiddenHostIds,
+        // Kept until migrated, so a reload before the hosts load loses nothing.
+        sidebarHostScopeIds: state.sidebarHostScopeIdsToMigrate,
         pullRequestMergeMethod: state.pullRequestMergeMethod,
       } satisfies PersistedUiState),
     );
@@ -282,15 +293,16 @@ function setSidebarProjectScopeKeys(state: UiState, projectKeys: readonly string
   };
 }
 
-function setSidebarHostScopeIds(state: UiState, environmentIds: readonly string[]): UiState {
+function setSidebarHiddenHostIds(state: UiState, environmentIds: readonly string[]): UiState {
   const nextIds = sanitizeStringArray(environmentIds);
   if (
-    nextIds.length === state.sidebarHostScopeIds.length &&
-    nextIds.every((id, index) => id === state.sidebarHostScopeIds[index])
+    state.sidebarHostScopeIdsToMigrate.length === 0 &&
+    nextIds.length === state.sidebarHiddenHostIds.length &&
+    nextIds.every((id, index) => id === state.sidebarHiddenHostIds[index])
   ) {
     return state;
   }
-  return { ...state, sidebarHostScopeIds: nextIds };
+  return { ...state, sidebarHiddenHostIds: nextIds, sidebarHostScopeIdsToMigrate: [] };
 }
 
 function setPullRequestMergeMethod(state: UiState, method: PullRequestMergeMethod): UiState {
@@ -381,7 +393,7 @@ interface UiStateStore extends UiState {
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
   setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
-  setSidebarHostScopeIds: (environmentIds: readonly string[]) => void;
+  setSidebarHiddenHostIds: (environmentIds: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
   reorderProjects: (
@@ -401,8 +413,8 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
   setSidebarProjectScopeKeys: (projectKeys) =>
     set((state) => setSidebarProjectScopeKeys(state, projectKeys)),
-  setSidebarHostScopeIds: (environmentIds) =>
-    set((state) => setSidebarHostScopeIds(state, environmentIds)),
+  setSidebarHiddenHostIds: (environmentIds) =>
+    set((state) => setSidebarHiddenHostIds(state, environmentIds)),
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),

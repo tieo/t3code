@@ -32,18 +32,45 @@ export function hostFilterOptions(
 }
 
 /**
- * The chosen hosts that still exist, in the options' order; empty means every host. The stored
- * choice is left alone, so a host that returns comes back chosen.
+ * The hosts a thread list shows, in the options' order, from the hosts the user hid; empty means
+ * every host. Storing what is hidden lets a host added later appear on its own. A hidden id that
+ * matches no listed host stays stored, so a host that returns comes back hidden.
  */
 export function resolveHostFilter(
-  chosen: ReadonlyArray<string>,
+  hidden: ReadonlyArray<string>,
   options: ReadonlyArray<HostFilterOption>,
 ): ReadonlyArray<EnvironmentId> {
-  if (chosen.length === 0) return [];
-  const chosenIds = new Set(chosen);
-  return options
-    .filter((option) => chosenIds.has(option.environmentId))
+  if (hidden.length === 0) return [];
+  const hiddenIds = new Set(hidden);
+  const shown = options.filter((option) => !hiddenIds.has(option.environmentId));
+  // Nothing hidden among the listed hosts, or nothing left to show, both read as every host.
+  return shown.length === options.length || shown.length === 0
+    ? []
+    : shown.map((option) => option.environmentId);
+}
+
+/** The hidden hosts that leave only `shown` of the listed hosts; empty `shown` clears the filter. */
+export function hideHostsBut(
+  shown: ReadonlyArray<EnvironmentId>,
+  hidden: ReadonlyArray<string>,
+  options: ReadonlyArray<HostFilterOption>,
+): ReadonlyArray<string> {
+  if (shown.length === 0) return [];
+  const listed = new Set<string>(options.map((option) => option.environmentId));
+  const unlisted = hidden.filter((id) => !listed.has(id));
+  const hiddenListed = options
+    .filter((option) => !shown.includes(option.environmentId))
     .map((option) => option.environmentId);
+  return hiddenListed.length === 0 ? [] : [...unlisted, ...hiddenListed];
+}
+
+/** A filter saved as the hosts to show, turned into the hosts to hide among those known now. */
+export function hiddenFromChosen<Id extends string>(
+  chosen: ReadonlyArray<string>,
+  knownIds: ReadonlyArray<Id>,
+): ReadonlyArray<Id> {
+  if (chosen.length === 0) return [];
+  return knownIds.filter((id) => !chosen.includes(id));
 }
 
 export function toggleHostFilter(
@@ -60,6 +87,36 @@ export function hostFilterAdmits(
   environmentId: EnvironmentId,
 ): boolean {
   return chosen.length === 0 || chosen.includes(environmentId);
+}
+
+/**
+ * A saved host filter as every client reads it: the hidden hosts, or a choice of hosts to show
+ * saved before hidden hosts were kept. `migrated` is the hidden list that choice becomes once the
+ * hosts have loaded; the client saves it and clears the old choice.
+ */
+export function savedHostFilter(
+  saved: { readonly hidden: ReadonlyArray<string>; readonly toMigrate: ReadonlyArray<string> },
+  options: ReadonlyArray<HostFilterOption>,
+): {
+  readonly shown: ReadonlyArray<EnvironmentId>;
+  readonly migrated: ReadonlyArray<EnvironmentId> | null;
+} {
+  if (saved.toMigrate.length === 0) {
+    return { shown: resolveHostFilter(saved.hidden, options), migrated: null };
+  }
+  const ids = options.map((option) => option.environmentId);
+  return {
+    shown: ids.filter((id) => saved.toMigrate.includes(id)),
+    migrated: ids.length === 0 ? null : hiddenFromChosen(saved.toMigrate, ids),
+  };
+}
+
+/** Whether a project with members on these hosts has any on a shown host. */
+export function hostFilterShowsProject(
+  memberEnvironmentIds: ReadonlyArray<EnvironmentId>,
+  shown: ReadonlyArray<EnvironmentId>,
+): boolean {
+  return shown.length === 0 || memberEnvironmentIds.some((id) => shown.includes(id));
 }
 
 export function isHostReachable(connectionState: EnvironmentConnectionPhase): boolean {

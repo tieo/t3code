@@ -140,7 +140,8 @@ interface HomeScreenProps {
     HomeListFilterMenuEnvironment & Pick<WorkspaceEnvironment, "connectionState">
   >;
   readonly searchQuery: string;
-  readonly selectedEnvironmentId: EnvironmentId | null;
+  /** The hosts the list shows; empty shows every host. */
+  readonly shownEnvironmentIds: ReadonlyArray<EnvironmentId>;
   readonly selectedProjectKey: string | null;
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
@@ -265,18 +266,14 @@ export function HomeScreen(props: HomeScreenProps) {
     24,
     workspace?.bottomClearance ?? 0,
   );
-  const searchEnvironmentIds =
-    props.selectedEnvironmentId === null
-      ? props.environments
-          .filter((environment) => environment.connectionState === "connected")
-          .map((environment) => environment.environmentId)
-      : props.environments.some(
-            (environment) =>
-              environment.environmentId === props.selectedEnvironmentId &&
-              environment.connectionState === "connected",
-          )
-        ? [props.selectedEnvironmentId]
-        : [];
+  const searchEnvironmentIds = props.environments
+    .filter(
+      (environment) =>
+        environment.connectionState === "connected" &&
+        (props.shownEnvironmentIds.length === 0 ||
+          props.shownEnvironmentIds.includes(environment.environmentId)),
+    )
+    .map((environment) => environment.environmentId);
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current !== methods) {
       openSwipeableRef.current?.close();
@@ -349,18 +346,19 @@ export function HomeScreen(props: HomeScreenProps) {
     onScrollBeginDrag: handleScrollBeginDrag,
   });
 
-  const { projects, selectedEnvironmentId, projectGroupingMode } = props;
+  const { projects, shownEnvironmentIds, projectGroupingMode } = props;
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
         {
           projects,
-          environmentId: selectedEnvironmentId,
+          environmentId: null,
+          environmentIds: shownEnvironmentIds,
           projectGroupingMode,
         },
         m,
       ),
-    [projects, selectedEnvironmentId, projectGroupingMode, m],
+    [projects, shownEnvironmentIds, projectGroupingMode, m],
   );
   const projectIconFallbacksByKey = useMemo(
     () => homeProjectIconFallbacksByKey(projectScopes),
@@ -424,7 +422,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const [settledVisibleCount, setSettledVisibleCount] = useState(
     THREAD_LIST_V2_SETTLED_INITIAL_COUNT,
   );
-  const settledResetKey = `${props.selectedEnvironmentId ?? "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}`;
+  const settledResetKey = `${props.shownEnvironmentIds.join(",") || "all"}:${v2ProjectScopeKey ?? "all"}:${props.searchQuery.trim()}`;
   const [lastSettledResetKey, setLastSettledResetKey] = useState(settledResetKey);
   if (lastSettledResetKey !== settledResetKey) {
     setLastSettledResetKey(settledResetKey);
@@ -487,7 +485,7 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListV2({
     threads: props.threads,
     pendingTasks: props.pendingTasks,
-    environmentId: props.selectedEnvironmentId,
+    environmentIds: props.shownEnvironmentIds.length === 0 ? null : props.shownEnvironmentIds,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
@@ -560,7 +558,7 @@ export function HomeScreen(props: HomeScreenProps) {
       pendingOrder === null &&
       activeNewTask === null &&
       shelfPreferencesLoaded,
-    props.selectedEnvironmentId,
+    props.shownEnvironmentIds.join(",") || null,
     v2ScopedProjectGroup?.key ?? null,
     () => listRef.current?.getState(),
   );
@@ -813,9 +811,11 @@ export function HomeScreen(props: HomeScreenProps) {
     return hasRowsToLayOut ? holdLaunchSplashForHomeRows() : undefined;
   }, [hasRowsToLayOut]);
   const selectedEnvironmentLabel =
-    props.selectedEnvironmentId === null
+    props.shownEnvironmentIds.length === 0
       ? null
-      : (environmentLabelsById.get(props.selectedEnvironmentId) ?? "this environment");
+      : props.shownEnvironmentIds
+          .map((id) => environmentLabelsById.get(id) ?? "this environment")
+          .join(", ");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
 
   if (!hasAnyThreads) {
@@ -886,7 +886,7 @@ export function HomeScreen(props: HomeScreenProps) {
             key: scope.key,
             label: scope.title,
           }))}
-          selectedEnvironmentId={props.selectedEnvironmentId}
+          shownEnvironmentIds={props.shownEnvironmentIds}
           selectedProjectKey={props.selectedProjectKey}
           onEnvironmentChange={props.onEnvironmentChange}
           onProjectChange={props.onProjectChange}

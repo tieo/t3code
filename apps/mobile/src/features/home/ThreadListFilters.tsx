@@ -11,7 +11,8 @@ import type {
 export function ThreadListFilters(props: {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
-  readonly selectedEnvironmentId: EnvironmentId | null;
+  /** The hosts the list shows; empty shows every host. */
+  readonly shownEnvironmentIds: ReadonlyArray<EnvironmentId>;
   readonly selectedProjectKey: string | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
@@ -19,8 +20,8 @@ export function ThreadListFilters(props: {
   readonly gutter: number;
 }) {
   const gt = useGT();
-  const selectedEnvironment = props.environments.find(
-    (environment) => environment.environmentId === props.selectedEnvironmentId,
+  const shownEnvironments = props.environments.filter((environment) =>
+    props.shownEnvironmentIds.includes(environment.environmentId),
   );
   const selectedProject = props.projects.find(
     (project) => project.key === props.selectedProjectKey,
@@ -33,22 +34,25 @@ export function ThreadListFilters(props: {
       contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
     >
       <ListFilterMenu
-        label={selectedEnvironment?.label ?? gt`All environments`}
+        label={
+          shownEnvironments.length === 0
+            ? gt`All environments`
+            : shownEnvironments.map((environment) => environment.label).join(", ")
+        }
         accessibilityLabel={gt`Filter threads by environment`}
-        active={selectedEnvironment !== undefined}
+        active={shownEnvironments.length > 0}
         actions={[
           {
             id: "all",
             title: gt`All environments`,
-            state: props.selectedEnvironmentId === null ? "on" : "off",
+            state: props.shownEnvironmentIds.length === 0 ? "on" : "off",
           },
           ...props.environments.map((environment) => ({
             id: JSON.stringify(environment.environmentId),
             title: environment.label,
-            state:
-              environment.environmentId === props.selectedEnvironmentId
-                ? ("on" as const)
-                : ("off" as const),
+            state: props.shownEnvironmentIds.includes(environment.environmentId)
+              ? ("on" as const)
+              : ("off" as const),
           })),
         ]}
         onSelect={(id) => {
@@ -87,7 +91,7 @@ export function ThreadListFilters(props: {
           }
         }}
       />
-      {props.selectedEnvironmentId !== null || props.selectedProjectKey !== null ? (
+      {props.shownEnvironmentIds.length > 0 || props.selectedProjectKey !== null ? (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Reset thread filters`}

@@ -127,28 +127,28 @@ export function HomeRouteScreen() {
   const pendingTasks = usePendingNewTasks();
   const { openPendingTask, confirmDeletePendingTask } =
     usePendingTaskListActions(selectThreadRoute);
-  const environments = hostFilterOptions(workspaceEnvironments);
-  const availableEnvironmentIds = useMemo(
-    () => new Set(environments.map((environment) => environment.environmentId)),
-    [environments],
+  const environments = useMemo(
+    () => hostFilterOptions(workspaceEnvironments),
+    [workspaceEnvironments],
   );
   const {
     options: listOptions,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
-  } = useHomeListOptions(availableEnvironmentIds);
-  const selectedEnvironmentId = listOptions.selectedEnvironmentId;
+  } = useHomeListOptions(environments);
+  const { shownEnvironmentIds } = listOptions;
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
         {
           projects,
-          environmentId: selectedEnvironmentId,
+          environmentId: null,
+          environmentIds: shownEnvironmentIds,
           projectGroupingMode: listOptions.projectGroupingMode,
         },
         m,
       ),
-    [listOptions.projectGroupingMode, projects, selectedEnvironmentId, m],
+    [listOptions.projectGroupingMode, projects, shownEnvironmentIds, m],
   );
   const projectFilterOptions = useMemo(
     () =>
@@ -191,12 +191,12 @@ export function HomeRouteScreen() {
             accessibilityLabel: gt`Search threads`,
           }}
           filter={{
-            customized: selectedEnvironmentId !== null || selectedProjectKey !== null,
+            customized: shownEnvironmentIds.length > 0 || selectedProjectKey !== null,
             items: buildHomeListFilterMenuItems(
               {
                 environments,
                 projects: projectFilterOptions,
-                selectedEnvironmentId,
+                shownEnvironmentIds,
                 selectedProjectKey,
                 onEnvironmentChange: setSelectedEnvironmentId,
                 onProjectChange: setSelectedProjectKey,
@@ -246,7 +246,7 @@ export function HomeRouteScreen() {
           projects={projects}
           projectSortOrder={listOptions.projectSortOrder}
           searchQuery={searchQuery}
-          selectedEnvironmentId={selectedEnvironmentId}
+          shownEnvironmentIds={shownEnvironmentIds}
           selectedProjectKey={selectedProjectKey}
           threads={threads}
           visible={visible}

@@ -1065,6 +1065,13 @@ describe("sidebar host filter", () => {
         projectId: serverProject.id,
         title: "Server thread",
       }),
+      // Its project is not loaded (deleted, or its snapshot still on the way).
+      makeThreadFixture({
+        environmentId: server,
+        id: ThreadId.make("server-orphan"),
+        projectId: ProjectId.make("not-loaded"),
+        title: "Orphan thread",
+      }),
     ]);
     vi.mocked(useHostFilterOptions).mockReturnValue([
       { environmentId: laptop, label: "laptop", connectionState: "offline", isPinned: false },
@@ -1079,8 +1086,8 @@ describe("sidebar host filter", () => {
       routeDraftId: null,
       routeThreadRef: null,
     });
-    useUiStateStore.getState().setSidebarHostScopeIds([laptop]);
-    stack.defer(() => useUiStateStore.getState().setSidebarHostScopeIds([]));
+    useUiStateStore.getState().setSidebarHiddenHostIds([server]);
+    stack.defer(() => useUiStateStore.getState().setSidebarHiddenHostIds([]));
     await using screen = await render(
       <SidebarProvider>
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
@@ -1096,8 +1103,68 @@ describe("sidebar host filter", () => {
 
     await userEvent.click(screen.getByLabelText("Filter threads"));
     await userEvent.click(page.getByRole("option", { name: "studio", exact: false }));
-    expect(useUiStateStore.getState().sidebarHostScopeIds).toEqual([server]);
+    expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([laptop]);
     await expect.element(screen.getByText("Server thread")).toBeVisible();
+    await expect.element(screen.getByText("Orphan thread")).toBeVisible();
     expect(screen.getByText("threads unknown", { exact: false }).query()).toBeNull();
+  });
+
+  it("keeps an open thread the filter hides listed and marked, without changing the filter", async () => {
+    using stack = new DisposableStack();
+    const server = EnvironmentId.make("studio");
+    const laptop = EnvironmentId.make("laptop");
+    const serverProject = { ...project("server-app"), environmentId: server };
+    const laptopProject = { ...project("laptop-app"), environmentId: laptop };
+    const open = makeThreadFixture({
+      environmentId: laptop,
+      id: ThreadId.make("laptop-thread"),
+      projectId: laptopProject.id,
+      title: "Laptop thread",
+    });
+    const routeThreadRef: ScopedThreadRef = { environmentId: laptop, threadId: open.id };
+    vi.mocked(useProjects).mockReturnValue([serverProject, laptopProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: server,
+        id: ThreadId.make("server-thread"),
+        projectId: serverProject.id,
+        title: "Server thread",
+      }),
+      open,
+    ]);
+    const desktop = EnvironmentId.make("desktop");
+    vi.mocked(useHostFilterOptions).mockReturnValue([
+      { environmentId: desktop, label: "desktop", connectionState: "connected", isPinned: false },
+      { environmentId: laptop, label: "laptop", connectionState: "connected", isPinned: false },
+      { environmentId: server, label: "studio", connectionState: "connected", isPinned: false },
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({ kind: "server", threadRef: routeThreadRef });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: server, projectId: serverProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef,
+    });
+    useUiStateStore.getState().setSidebarHiddenHostIds([laptop, desktop]);
+    stack.defer(() => useUiStateStore.getState().setSidebarHiddenHostIds([]));
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: "laptop:laptop-thread" }} />
+      </SidebarProvider>,
+      { router: "/laptop/laptop-thread" },
+    );
+
+    await expect.element(screen.getByText("Laptop thread")).toBeVisible();
+    const marker = screen.getByLabelText("Add laptop to the filter");
+    await expect.element(marker).toBeVisible();
+    expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([laptop, desktop]);
+    await expect.element(screen.getByText("Server thread")).toBeVisible();
+
+    // The marker lifts only what hides the thread: its host, not the whole filter.
+    await userEvent.click(marker);
+    expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([desktop]);
   });
 });

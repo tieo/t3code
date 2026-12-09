@@ -808,6 +808,51 @@ describe("filterVisibleThreadListThreads", () => {
       "thread-left",
     ]);
   });
+
+  it("narrows to hosts by the thread's own host, whatever projects are known", () => {
+    const shown = EnvironmentId.make("environment-shown");
+    const hidden = EnvironmentId.make("environment-hidden");
+    const thread = (environmentId: EnvironmentId, id: string, projectId: string) => ({
+      environmentId,
+      id: ThreadId.make(id),
+      projectId,
+      archivedAt: null,
+      lineage: {
+        rootThreadId: ThreadId.make(id),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+    });
+    const threads = [
+      thread(shown, "thread-unknown-project", "project-not-loaded"),
+      thread(hidden, "thread-hidden", "project"),
+    ];
+    expect(
+      filterVisibleThreadListThreads(threads, { environmentIds: [shown] }).map((entry) => entry.id),
+    ).toEqual(["thread-unknown-project"]);
+  });
+
+  it("keeps the open thread listed when a filter hides it", () => {
+    const here = EnvironmentId.make("environment-here");
+    const open = {
+      environmentId: here,
+      id: ThreadId.make("thread-open"),
+      projectId: "project-other",
+      archivedAt: null,
+      lineage: {
+        rootThreadId: ThreadId.make("thread-open"),
+        parentThreadId: null,
+        relationshipToParent: null,
+      },
+    };
+    expect(
+      filterVisibleThreadListThreads([open], {
+        environmentIds: [EnvironmentId.make("environment-elsewhere")],
+        scopedProjectKeys: new Set(["environment-here:project"]),
+        keepThreadKey: "environment-here:thread-open",
+      }).map((entry) => entry.id),
+    ).toEqual(["thread-open"]);
+  });
 });
 
 describe("runningSubagentCount", () => {

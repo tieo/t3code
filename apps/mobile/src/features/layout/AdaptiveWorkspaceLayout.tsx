@@ -1,3 +1,4 @@
+import { hostFilterOptions, resolveHostFilter } from "@t3tools/client-runtime/state/host-filter";
 import { useGT } from "gt-react-native";
 import {
   WorkspaceColumnsRendererContext,
@@ -638,9 +639,21 @@ function AdaptiveWorkspaceLayoutContent(
     const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
     const listFilters = saved?.threadListFilters;
     const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
-    const listEnvironmentId = newTaskListEnvironmentId(listFilters?.environmentId, environments);
+    const shownEnvironmentIds = resolveHostFilter(
+      listFilters?.hiddenEnvironmentIds ?? [],
+      hostFilterOptions(environments),
+    );
+    const listEnvironmentId = newTaskListEnvironmentId(
+      shownEnvironmentIds.length === 1 ? shownEnvironmentIds[0] : listFilters?.environmentId,
+      environments,
+    );
     const filteredScope = resolveHomeProjectFilterScope(
-      buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGroupingMode }),
+      buildHomeProjectScopes({
+        projects,
+        environmentId: listEnvironmentId,
+        environmentIds: shownEnvironmentIds,
+        projectGroupingMode,
+      }),
       projects,
       { selectedProjectKey: listFilters?.projectKey ?? null, projectGroupingMode },
     );
