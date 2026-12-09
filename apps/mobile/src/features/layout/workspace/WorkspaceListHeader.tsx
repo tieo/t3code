@@ -7,6 +7,7 @@ import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardComma
 import { getConnectionAwareBrandHeaderOptions } from "./brand-header-options";
 import { createWorkspaceListHeaderItems } from "./workspace-list-header-items";
 import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
+import { openRequests } from "../../requests/requests-navigation";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -66,6 +67,7 @@ function SidebarColumnHeader(
       ],
     },
     onOpenSettings: props.onOpenSettings,
+    onOpenRequests: openRequests,
     resolve: m,
   });
 

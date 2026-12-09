@@ -24,6 +24,7 @@ import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 import { useOpenPullRequestReference } from "../../pull-requests/useOpenPullRequestReference";
+import { openRequests } from "../../requests/requests-navigation";
 
 const SEARCH_LABELS = {
   threads: msg("Search threads"),
@@ -247,6 +248,9 @@ export function WorkspaceToolbar(props: {
           {selectedTab === "threads" && searchHistory.menu
             ? createNativeHeaderMenu(searchHistory.menu)
             : null}
+          {selectedTab === "threads" ? (
+            <Toolbar.Button accessibilityLabel={gt`Requests`} icon="tray" onPress={openRequests} />
+          ) : null}
           {nativeToolbarCompose ? composeButton : null}
           {headerComposeButton}
           {NATIVE_LIQUID_GLASS_SUPPORTED ? null : (
