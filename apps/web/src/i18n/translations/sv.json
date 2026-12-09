@@ -9870,79 +9870,6 @@
   "d78c97e23a46c529": "Utkorg",
   "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
   "44a9964ceb0148c6": "Stop retrying",
-  "fa13dc15ab16de43": "Sparad",
-  "b466cad4f0d84f5f": "Levererad",
-  "5bfc02477761f093": "Sedd",
-  "376e673fd3250155": "Klar",
-  "8bcb2174415df170": "Resultat",
-  "43bff0db7b8188ad": "Läst från turens sista meddelande",
-  "1df72cca4b06e547": "Ta bort och räkna som en felgissning",
-  "2ee78d381231aabe": "Besluta",
-  "e28620d739dabd57": "Att göra",
-  "08453bb6c95c8932": "Markera som klar",
-  "938df2905471023a": "Öppna länken",
-  "8bcddaea4218af28": "Turen slutade utan resultat",
-  "fa8fbe85a49a6291": "Härlett",
-  "4642f3ad4bdd462e": "Inte ett resultat",
-  "ca8ee344191f0540": "Öppna",
-  "9126a9a42269252a": "Avfärda",
-  "6054c81543820e09": "Klar",
-  "856f2d451f5f1dd6": [
-    "Okänt just nu: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8a875ee7655c5b72": "Sessionerna på dessa maskiner är okända just nu",
-  "cd31776ba029da94": "Inga sessioner",
-  "99d1652dc32c0403": "Fråga",
-  "076f205ed8ed452f": "Godkännande",
-  "0130af441187f104": "Inloggning",
-  "88d629aca421d578": "Besluta",
-  "9f359dc72cc8616d": "Åtgärd",
-  "bb404c7e246dc823": "Resultat",
-  "ebbab98a8c13c822": "Misslyckades",
-  "acb93f0d8d6d7516": "Skyldigt",
-  "cd6129da09d37d21": "Status",
-  "4ef72bb00af44e73": "Leverantörsprocessen är borta. Avbryt eller starta om körningen för att svara.",
-  "5a6956410556ef90": "Be sessionen om den här inloggningen igen",
-  "c2b1437c053b9d83": "Ta bort den här inloggningen från listan",
-  "ad5781cf4a94d9da": "Öppna sessionen för att logga in",
-  "025c0ebb66369e5b": "Öppna dess Zen-kort",
-  "e59977032c03910b": ["Öppna Zen-kortet för ", ["title"]],
-  "ab5a75e63c6f407b": ["Öppna tråden ", ["title"]],
-  "643893098e74e726": ["Även: ", ["type"]],
-  "6361001563eb5637": "Arbetar",
-  "4d35979b6dd2a3e0": [
-    "Arbetar ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "468e6f767f2e88cc": [
-    "Väntar ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "34279c082e7c3c95": "Inloggningen gick ut",
-  "7fd1425c8c7d3613": [
-    "Skyldigt ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "e6d6f6e4427b3919": "Försök igen",
-  "19fcf30526ccdcc8": "Avfärda",
-  "143c9a405da8dfe6": "Öppna",
-  "fd0d345eb535ebd3": "Arkiverad",
-  "a62292fbe99b745f": "Borttagen",
-  "452126fb87d7384d": "Öppna sidan för att slutföra detta på telefonen",
-  "3d7bbc303ccd2dd1": "Fler åtgärder",
   "1990c65e90d13e8c": "Avbryt redigering av pausat meddelande",
   "7236ab9e385220dc": ["Skicka detta meddelande nu (", ["shortcut"], ")"],
   "a0ae4d9241a014f7": "Skicka detta meddelande nu",
@@ -12830,6 +12757,26 @@
   "c82c2e3732669c2f": "Bifogade filer får vara högst 10 MB totalt per meddelande.",
   "b8fa79bd3694a4d5": "Den här filen kan inte bifogas. Bilder måste vara PNG, JPEG, GIF eller WebP.",
   "4ac4425e9c5460e8": "Kunde inte läsa in det här objektet.",
+  "fa13dc15ab16de43": "Sparad",
+  "b466cad4f0d84f5f": "Levererad",
+  "5bfc02477761f093": "Sedd",
+  "376e673fd3250155": "Klar",
+  "8bcb2174415df170": "Resultat",
+  "43bff0db7b8188ad": "Läst från turens sista meddelande",
+  "1df72cca4b06e547": "Ta bort och räkna som en felgissning",
+  "2ee78d381231aabe": "Besluta",
+  "e28620d739dabd57": "Att göra",
+  "452126fb87d7384d": "Öppna sidan för att slutföra detta på telefonen",
+  "3d7bbc303ccd2dd1": "Fler åtgärder",
+  "08453bb6c95c8932": "Markera som klar",
+  "938df2905471023a": "Öppna länken",
+  "8bcddaea4218af28": "Turen slutade utan resultat",
+  "6bc7d41e095831d3": "Visa alla",
+  "fa8fbe85a49a6291": "Härlett",
+  "4642f3ad4bdd462e": "Inte ett resultat",
+  "ca8ee344191f0540": "Öppna",
+  "9126a9a42269252a": "Avfärda",
+  "6054c81543820e09": "Klar",
   "bbb158c9f8808458": "Kommentaren kunde inte publiceras",
   "c0a2d58ea50122a3": "Ärendehanteraren nekade.",
   "687d9e0b04e5d23e": "Lägg till en kommentar",
@@ -17905,6 +17852,7 @@
   "111dbc8f88feacff": "Inga språk matchar.",
   "003aa9115365f752": "Sortera efter",
   "736406a96ddadcd8": "Endast nedladdade",
+  "5e298163efa2b042": [["item"], " har släppts."],
   "fb12178a63351b29": "Models, in order",
   "e67fe0f46b00a2a3": "Add model",
   "532be2b293453f94": "Drag to reorder",
@@ -19342,6 +19290,7 @@
   "0b9bf3c26e587da8": "Återuppta efter användningsgränser",
   "f969738f6417c716": "Snooza tills gränserna återställs",
   "00c20f2da77fb89d": "Move to an account with room",
+  "35cc9279ff5a7ffd": "Continue on the next model in the list",
   "cc6f39703431565f": "Wait for usage limit reset",
   "dafeeedb44ded75d": "Instruktionsfiler",
   "d5110e041bd41b25": "Snooze-alternativ",
@@ -19476,6 +19425,7 @@
   "537b13fd9a0e132a": "Återuppta trådar automatiskt när deras användningsgränser återställs. Du kan avbryta automatisk återupptagning i varje tråd.",
   "a2311e0445c5d648": "Snooza trådar tills deras användningsgränser återställs. Aktivera automatisk återupptagning för att fortsätta agenten efter återställningen.",
   "2d663c444a719aa0": "Move a thread that hit its usage limit to another account of the same group with room, and continue it there.",
+  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
   "7619830c967a5ff0": "A thread whose usage limit resets within this many minutes waits for the reset instead of moving to another account. 0 always moves.",
   "23e26312c16a23a1": "Reset usage limit wait to default",
   "9147c1c42f796e0d": "Minutes to wait for a usage limit reset",
@@ -19754,7 +19704,6 @@
   "30a8d66b59ba19f7": "Nederst",
   "52b80da5057a0ac8": "Dolt",
   "0802d64f4f238b65": "Flytta objektet med piltangenterna: vänster och höger inom raden, upp och ner till en annan rad.",
-  "5e298163efa2b042": [["item"], " har släppts."],
   "cb332e8a6e430232": ["Flytta ", ["item"]],
   "195f45e34fcbb18e": "Endast ikon",
   "410063bc7b926619": "Ikon och namn",
@@ -21383,6 +21332,7 @@
   "79cc709a153be9b7": "användning kvot hastighetsbegränsning återställning vakna återhämta fortsätt",
   "97159b8f9c3349a4": "användning kvot hastighetsbegränsning återställning återhämta fortsätt",
   "b23a66a116d450a0": "usage quota rate limit move seat account switch continue",
+  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue",
   "28bc55d489ac5548": "agent regler AGENTS.md CLAUDE.md systemprompt kontext fil sökväg",
   "d58a346825ae90a5": "usage quota rate limit reset wait minutes move seat account",
   "cac7d70a0cd22347": "dölj fäll ihop pågående bevakning trådar inkorg sidofält hylla",
@@ -22722,7 +22672,6 @@
   "1513a15edb785f58": "Tillbaka till körningen",
   "a9daa49a2cea608e": "Tillbaka till frågan",
   "b46c8cabe10d10dc": "Vad körningen gjorde",
-  "6bc7d41e095831d3": "Visa alla",
   "fab2b840662befd1": "tillbaka till beslutet",
   "10adc9b6e0f77f91": "tillbaka till körningen",
   "63b70a451c08e1aa": "tillbaka till listan",
@@ -23104,12 +23053,81 @@
   "f036d2d614fc72f3": ", väntar på att skickas",
   "9a962ce0ad8f5908": ["Öppna Zen-översikten. Behöver dig eller är nya: ", ["count"]],
   "c2869005535a86fc": "Öppna Zen-översikten",
+  "4793864ee3d4fb8e": "Filtrera värdar",
   "5f4e6e86d7f659a2": "Behöver dig",
   "1158620590ecc010": "Nya resultat",
   "725969e56df2f477": "Skyldiga dig",
   "4f5ccc08dfda4778": "Pågår",
   "b2c11d23bb58a396": "Tysta",
   "5d80ea274106a67f": "Tillbaka till Zen",
+  "b22f1f463fc275b0": "Lämna Zen",
+  "5d288770212fa750": "Tillbaka till Zen (Esc)",
+  "dd875531932531d4": "Lämna Zen (Esc)",
+  "9c1ac0d02cba33f9": "Gå igenom det som behöver dig och nya resultat, ett kort i taget",
+  "b72df9d5d3b24446": ["Starta Zen. Väntar: ", ["count"]],
+  "7f564ea5db9d43ef": "Begränsad",
+  "c30ddbfb0a21359b": [
+    "Begränsad · återställs ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "92c0f72bf16f8a3d": "Zen",
+  "856f2d451f5f1dd6": [
+    "Okänt just nu: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8a875ee7655c5b72": "Sessionerna på dessa maskiner är okända just nu",
+  "cd31776ba029da94": "Inga sessioner",
+  "99d1652dc32c0403": "Fråga",
+  "076f205ed8ed452f": "Godkännande",
+  "0130af441187f104": "Inloggning",
+  "88d629aca421d578": "Besluta",
+  "9f359dc72cc8616d": "Åtgärd",
+  "bb404c7e246dc823": "Resultat",
+  "ebbab98a8c13c822": "Misslyckades",
+  "acb93f0d8d6d7516": "Skyldigt",
+  "cd6129da09d37d21": "Status",
+  "4ef72bb00af44e73": "Leverantörsprocessen är borta. Avbryt eller starta om körningen för att svara.",
+  "5a6956410556ef90": "Be sessionen om den här inloggningen igen",
+  "c2b1437c053b9d83": "Ta bort den här inloggningen från listan",
+  "ad5781cf4a94d9da": "Öppna sessionen för att logga in",
+  "025c0ebb66369e5b": "Öppna dess Zen-kort",
+  "e59977032c03910b": ["Öppna Zen-kortet för ", ["title"]],
+  "ab5a75e63c6f407b": ["Öppna tråden ", ["title"]],
+  "643893098e74e726": ["Även: ", ["type"]],
+  "6361001563eb5637": "Arbetar",
+  "4d35979b6dd2a3e0": [
+    "Arbetar ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "468e6f767f2e88cc": [
+    "Väntar ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "34279c082e7c3c95": "Inloggningen gick ut",
+  "7fd1425c8c7d3613": [
+    "Skyldigt ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "e6d6f6e4427b3919": "Försök igen",
+  "19fcf30526ccdcc8": "Avfärda",
+  "143c9a405da8dfe6": "Öppna",
+  "fd0d345eb535ebd3": "Arkiverad",
+  "a62292fbe99b745f": "Borttagen",
   "54533b78caa7c068": ["Svar på fråga ", ["number"]],
   "7eb32a000c9db3a6": "Skicka alla svar",
   "745122de72bd2b7f": "Skicka svaren till tråden",
@@ -23143,20 +23161,6 @@
   ],
   "f8de8a4d83ba3292": "Väntande objekt",
   "5ad17e619ed4e704": ["Gå till ", ["item"]],
-  "b22f1f463fc275b0": "Lämna Zen",
-  "5d288770212fa750": "Tillbaka till Zen (Esc)",
-  "dd875531932531d4": "Lämna Zen (Esc)",
-  "9c1ac0d02cba33f9": "Gå igenom det som behöver dig och nya resultat, ett kort i taget",
-  "b72df9d5d3b24446": ["Starta Zen. Väntar: ", ["count"]],
-  "7f564ea5db9d43ef": "Begränsad",
-  "c30ddbfb0a21359b": [
-    "Begränsad · återställs ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "Föregående objekt",
   "1bc21c4e81de4496": "Föregående objekt (←)",
   "49c03292943f1a4c": "Nästa objekt",
@@ -23327,12 +23331,5 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
-  "4793864ee3d4fb8e": "Filtrera värdar",
-  "2a75a0477e58f02c": ["Projekt: ", ["projects"]],
-  "a39800db88f2d5c6": ["Projektinställningar för ", ["project"]],
-  "f08aa67ab199dc6a": ["Visa alla ", ["count"], " som väntar"],
-  "35cc9279ff5a7ffd": "Continue on the next model in the list",
-  "55911b615b1d4d6c": "A thread that hit its usage limit continues on the next model in Models, in order, that has room.",
-  "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
 }
