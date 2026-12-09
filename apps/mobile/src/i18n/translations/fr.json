@@ -11951,6 +11951,16 @@
   "fb3e47fd490abb12": "Effacer la recherche de fils",
   "73c444d8a301d049": "Ouvrez d’abord un formulaire de tâche planifiée.",
   "82d19e72f239570e": "Aucun fil correspondant",
+  "7651c5078078e193": "Push depuis vos serveurs",
+  "99bc9942d9be21fe": "Installez ntfy pour recevoir les alertes",
+  "596595fc5e807b39": [
+    "Autorisez les notifications pour ",
+    ["product"],
+    " dans les réglages du système."
+  ],
+  "a133aff6680bdf00": "L’app de push n’a pas répondu.",
+  "5e615e74773b4bfa": ["L’app de push n’a pas pu enregistrer ce téléphone : ", ["reason"]],
+  "e9a8f70dc072fb15": ["Échec du dernier push : ", ["reason"]],
   "bff2cac3aec08574": "Téléchargement…",
   "e53efea34895f488": "Mise à jour prête",
   "e0f68c2e11d6a0a1": "Redémarrage…",
