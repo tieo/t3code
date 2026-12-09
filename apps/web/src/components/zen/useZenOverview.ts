@@ -1,41 +1,17 @@
-import type { ClientInfoItem, ClientTurnEnd } from "@t3tools/client-runtime/state/info-items";
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { deriveZenOverview, type ZenOverview } from "@t3tools/client-runtime/state/zen-overview";
-import type { ZenOpenItem } from "@t3tools/client-runtime/state/zen-queue";
+import {
+  createZenOverviewDeriver,
+  type ZenOverview,
+} from "@t3tools/client-runtime/state/zen-overview";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { useEnvironments } from "~/state/environments";
 import { useVisibleThreadShells } from "~/state/entities";
 import { useInfoItems } from "../infoItems/useInfoItems";
 import { useOpenRequests, useZenNow } from "./useZenQueue";
-import { stabilizeOverview } from "./zenOverview.logic";
-
-interface Inputs {
-  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly openItems: ReadonlyArray<ZenOpenItem>;
-  readonly infoItems: ReadonlyArray<ClientInfoItem>;
-  readonly turnEnds: ReadonlyArray<ClientTurnEnd>;
-  readonly now: string;
-}
 
 // The sidebar badge, Zen's bar and the overview read the same overview: derive it once per change
 // of its inputs, and keep unchanged rows as the same objects.
-let last: { readonly inputs: Inputs; readonly overview: ZenOverview } | null = null;
-function overviewOf(inputs: Inputs): ZenOverview {
-  if (
-    last !== null &&
-    last.inputs.threads === inputs.threads &&
-    last.inputs.openItems === inputs.openItems &&
-    last.inputs.infoItems === inputs.infoItems &&
-    last.inputs.turnEnds === inputs.turnEnds &&
-    last.inputs.now === inputs.now
-  ) {
-    return last.overview;
-  }
-  const overview = stabilizeOverview(last?.overview ?? null, deriveZenOverview(inputs));
-  last = { inputs, overview };
-  return overview;
-}
+const overviewOf = createZenOverviewDeriver();
 
 const filtered = (overview: ZenOverview, shown: ReadonlySet<EnvironmentId>): ZenOverview => {
   const sections = overview.sections.map((section) => ({
