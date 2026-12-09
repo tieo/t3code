@@ -1290,6 +1290,31 @@ describe("composerDraftStore modelSelection", () => {
     await useComposerDraftStore.persist.clearStorage();
   });
 
+  it("keeps a pick made while offline after a reload when nothing moved the thread", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const pick = modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5");
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "continue");
+    store.setModelSelection(threadRef, pick, { explicit: true });
+    await vi.advanceTimersByTimeAsync(300);
+    // Reloading restores the drafts from storage alone.
+    await useComposerDraftStore.persist.rehydrate();
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelPickBasis).toBeUndefined();
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({
+      [CLAUDE_AGENT_INSTANCE]: pick,
+    });
+
+    const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
+    h.update({ status: "running" });
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({
+      [CLAUDE_AGENT_INSTANCE]: pick,
+    });
+    await useComposerDraftStore.persist.clearStorage();
+  });
+
   it("keeps a newer pick when the thread reaches a model this client sent", () => {
     const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
     const store = useComposerDraftStore.getState();
