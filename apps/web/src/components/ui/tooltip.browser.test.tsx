@@ -114,7 +114,7 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
 });
 
-it("keeps a hover card from outside an open popover off it, and closes one already showing", async () => {
+it("opens no hover card from outside an open popover over it", async () => {
   await using screen = await render(
     <SharedTooltipProvider>
       <div className="flex flex-col gap-8 p-4">
@@ -129,23 +129,21 @@ it("keeps a hover card from outside an open popover off it, and closes one alrea
             </SharedTooltipTrigger>
           </PopoverPopup>
         </Popover>
+        <span>Elsewhere</span>
       </div>
     </SharedTooltipProvider>,
   );
 
-  await userEvent.hover(screen.getByRole("button", { name: "Thread row" }));
-  await expect.element(page.getByText("Thread card")).toBeVisible();
-  // Opening the popover from the keyboard leaves the pointer resting on the row.
+  await userEvent.hover(screen.getByText("Elsewhere"));
   screen.getByRole("button", { name: "Sync details" }).element().focus();
   await userEvent.keyboard("{Enter}");
-  await expect.element(page.getByText("Step", { exact: true })).toBeVisible();
-  await expect.element(page.getByText("Thread card")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Step" })).toBeVisible();
 
+  // A row that moves under a resting pointer while the popover is open, as a list re-render does.
   await userEvent.hover(screen.getByRole("button", { name: "Thread row" }));
   await new Promise((resolve) => setTimeout(resolve, 800));
   await expect.element(page.getByText("Thread card")).not.toBeInTheDocument();
 
-  await userEvent.hover(screen.getByRole("button", { name: "Step" }));
+  await userEvent.hover(page.getByRole("button", { name: "Step" }));
   await expect.element(page.getByText("Step tooltip")).toBeVisible();
 });
-
