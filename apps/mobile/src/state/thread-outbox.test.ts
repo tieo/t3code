@@ -83,6 +83,7 @@ import {
   resolveThreadOutboxFailureAction,
   resolveQueuedThreadSettings,
   queuedTurnModelSelection,
+  queuedMessagePickBasis,
   shouldRetryThreadOutboxDelivery,
   type QueuedThreadMessage,
 } from "./thread-outbox-model";
@@ -283,6 +284,29 @@ describe("thread outbox", () => {
         thread,
       ),
     ).toEqual(pick);
+  });
+
+  it("keeps a later held pick once an earlier held message moved the thread to its own pick", () => {
+    const shown = { instanceId: ProviderInstanceId.make("antigravity"), model: "claude-opus-5-5" };
+    const first = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-5-5" };
+    const second = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    const earlier = {
+      ...queuedMessage({ messageId: "first", createdAt: "2026-12-08T22:44:00.000Z" }),
+      modelSelection: first,
+      modelPickBasis: shown,
+    };
+    const later = {
+      ...queuedMessage({ messageId: "second", createdAt: "2026-12-08T22:45:00.000Z" }),
+      modelSelection: second,
+      modelPickBasis: queuedMessagePickBasis([earlier], shown),
+    };
+    const thread = {
+      modelSelection: first,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+    } as const;
+
+    expect(resolveQueuedThreadSettings(later, thread).modelSelection).toEqual(second);
   });
 
   it("keeps atom state aligned with durable writes and removals", async () => {

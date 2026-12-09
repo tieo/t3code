@@ -576,8 +576,6 @@ const ComposerDraftSchema = Schema.Struct({
   modelPickBasis: Schema.optional(
     Schema.Struct({ pick: ModelSelectionSchema, thread: ModelSelectionSchema }),
   ),
-  /** The pick was made before a live snapshot recorded its basis; it restores without one. */
-  modelPickUnanchored: Schema.optional(Schema.Literal(true)),
   runtimeMode: Schema.optional(RuntimeModeSchema),
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
@@ -841,17 +839,12 @@ export function decodePersistedComposerState(value: unknown): {
         .filter(([, draft]) => !isEmptyDraft(draft) || (draft.importedShareIds?.length ?? 0) > 0)
         // Queued-edit sessions are memory-only; persisted drafts would outlive their run association and become unreachable.
         .filter(([key]) => !isQueuedEditDraftKey(key))
-        .map(([key, stored]) => {
-          const { modelPickUnanchored, ...draft } = stored as ComposerDraft & {
-            readonly modelPickUnanchored?: true;
-          };
-          return [
-            key,
-            draft.modelSelection && !draft.modelPickBasis && modelPickUnanchored !== true
-              ? { ...draft, modelPickBasis: restoredComposerModelPickBasis(draft.modelSelection) }
-              : draft,
-          ];
-        }),
+        .map(([key, draft]) => [
+          key,
+          draft.modelSelection && !draft.modelPickBasis
+            ? { ...draft, modelPickBasis: restoredComposerModelPickBasis(draft.modelSelection) }
+            : draft,
+        ]),
     ),
     stickyModelSelection: parsed.stickyModelSelection ?? null,
     modelOptionMemory: parsed.modelOptionMemory ?? {},
@@ -909,20 +902,6 @@ async function loadPersistedComposerState(): Promise<
   }
 }
 
-/** The drafts as stored; a pick no live snapshot has anchored yet is marked so. */
-export function persistedComposerDrafts(drafts: Record<string, ComposerDraft>) {
-  return Object.fromEntries(
-    Object.entries(drafts)
-      .filter(([, draft]) => !isEmptyDraft(draft))
-      .map(([key, draft]) => [
-        key,
-        draft.modelSelection && !draft.modelPickBasis
-          ? { ...draft, modelPickUnanchored: true as const }
-          : draft,
-      ]),
-  );
-}
-
 async function writePersistedComposerState(
   drafts: Record<string, ComposerDraft>,
   stickyModelSelection: ModelSelection | null,
@@ -932,7 +911,9 @@ async function writePersistedComposerState(
   try {
     const file = await getComposerDraftsFile();
     operation = "encode";
-    const nonEmptyDrafts = persistedComposerDrafts(drafts);
+    const nonEmptyDrafts = Object.fromEntries(
+      Object.entries(drafts).filter(([, draft]) => !isEmptyDraft(draft)),
+    );
     const document = {
       schemaVersion: COMPOSER_DRAFTS_SCHEMA_VERSION,
       drafts: nonEmptyDrafts,
