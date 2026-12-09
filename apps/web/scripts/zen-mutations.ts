@@ -940,6 +940,29 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
       ],
     ],
   },
+  {
+    name: "R90 a handed on reply lets its closing flag go when the item changes",
+    rule: "Zen moves on",
+    file: "zenMachine.ts",
+    edits: [["flag.handed?.[commandId] === true && waiting.has(commandId)", "false"]],
+  },
+  {
+    name: "R91 another window's notes follow this window's replacement answer",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "        if (target !== baseOp.afterCommand && queuedByOf.get(target) !== baseOp.entry.queuedBy)\n          return [baseOp];\n",
+        "",
+      ],
+    ],
+  },
+  {
+    name: "R92 a refused replacement of a stored entry stays out of what a page hands on",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [["!(gaveAway(op.entry.id) || given)", "!gaveAway(op.entry.id)"]],
+  },
 ];
 
 const web = NodePath.join(import.meta.dirname, "..");
