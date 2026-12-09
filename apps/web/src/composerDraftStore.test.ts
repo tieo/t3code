@@ -1349,6 +1349,23 @@ describe("composerDraftStore modelSelection", () => {
     expect(draft?.modelSelectionByProvider).toEqual({});
   });
 
+  it("forgets a plainly sent model once the thread shows it, so a later return to it is foreign", () => {
+    const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(threadRef, "next");
+    const sent = h.model();
+    h.sendOwn(sent);
+    h.update({
+      modelSelection: { instanceId: ProviderInstanceId.make("seat-second"), model: "x" },
+    });
+    const pick = modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5");
+    store.setModelSelection(threadRef, pick, { explicit: true });
+    h.flush();
+
+    h.update({ modelSelection: sent });
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
+  });
+
   it("keeps a pick made after the server changed the thread's model", () => {
     const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId);
     h.update({

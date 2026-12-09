@@ -138,6 +138,40 @@ function resolveProviderInteractionMode(
     : interactionMode;
 }
 
+function queuedMessagePickBasis(
+  message: Pick<QueuedThreadMessage, "modelPickBasis">,
+  pick: ModelSelectionType,
+) {
+  // A message saved without a basis predates it, so it counts as picked over its own model.
+  return { pick, thread: message.modelPickBasis ?? pick };
+}
+
+/**
+ * The model a queued message still switches the thread to: its pick, unless the thread already
+ * runs it or something else moved the thread off the model the pick was made over.
+ */
+export function queuedMessagePick(
+  message: Pick<QueuedThreadMessage, "modelSelection" | "modelPickBasis">,
+  threadModel: ModelSelectionType,
+): ModelSelectionType | undefined {
+  const pick = message.modelSelection;
+  if (pick === undefined) return undefined;
+  return reconcileComposerModelPick(pick, queuedMessagePickBasis(message, pick), threadModel)
+    ._tag === "release"
+    ? undefined
+    : pick;
+}
+
+/** The composer settings a queued message brings back when it returns to the draft. */
+export function queuedMessageDraftPick(
+  message: Pick<QueuedThreadMessage, "modelSelection" | "modelPickBasis">,
+) {
+  const pick = message.modelSelection;
+  return pick === undefined
+    ? {}
+    : { modelSelection: pick, modelPickBasis: queuedMessagePickBasis(message, pick) };
+}
+
 export function resolveQueuedThreadSettings(
   message: QueuedThreadMessage,
   thread: ThreadSettingsSnapshot,
@@ -147,18 +181,10 @@ export function resolveQueuedThreadSettings(
     }
   > = [],
 ): ThreadSettingsSnapshot {
-  // Something else moving the thread after the message was written wins over its captured pick.
-  const pick =
-    message.modelSelection !== undefined &&
-    message.modelPickBasis !== undefined &&
-    reconcileComposerModelPick(
-      message.modelSelection,
-      { pick: message.modelSelection, thread: message.modelPickBasis },
-      thread.modelSelection,
-    )._tag === "release"
-      ? undefined
-      : message.modelSelection;
-  const modelSelection = withImplicitFastModeSelection(pick ?? thread.modelSelection, providers);
+  const modelSelection = withImplicitFastModeSelection(
+    queuedMessagePick(message, thread.modelSelection) ?? thread.modelSelection,
+    providers,
+  );
   const provider = providers.find(
     (candidate) => candidate.instanceId === modelSelection.instanceId,
   );
@@ -170,6 +196,20 @@ export function resolveQueuedThreadSettings(
       message.interactionMode ?? thread.interactionMode,
     ),
   };
+}
+
+/**
+ * The model a delivered turn carries: the message's pick while it still applies, else none, so
+ * the run takes the thread's model when it starts, also after a seat move.
+ */
+export function queuedTurnModelSelection(
+  message: QueuedThreadMessage,
+  thread: ThreadSettingsSnapshot,
+  providers: Parameters<typeof resolveQueuedThreadSettings>[2] = [],
+): ModelSelectionType | undefined {
+  return queuedMessagePick(message, thread.modelSelection) === undefined
+    ? undefined
+    : resolveQueuedThreadSettings(message, thread, providers).modelSelection;
 }
 
 export function modelSelectionsEqual(left: ModelSelectionType, right: ModelSelectionType): boolean {
