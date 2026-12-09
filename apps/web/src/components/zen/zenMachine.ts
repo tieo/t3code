@@ -2963,7 +2963,13 @@ function storeFailed(ctx: Ctx, writeId: number, uncertain = false) {
     // Only a take-back or settle of a queueing the store refused too ends here; one handed on from
     // a closed page may meet its entry in the store or a stale copy in another window, so it waits.
     if (then.kind === "taken-back")
-      return then.adopted !== true && onlyHere(outbox, then.id) && !takesHanded(op);
+      // One taken from a hand-off may sit in another page too, as the one that handed it on.
+      return (
+        then.adopted !== true &&
+        onlyHere(outbox, then.id) &&
+        !takesHanded(op) &&
+        outbox.adopted[then.id] === undefined
+      );
     if (then.kind === "settled") return then.adopted !== true && onlyHere(outbox, then.entry.id);
     const entry = outbox.entries[then.id];
     return entry !== undefined && ownOnlyHere(ctx.s, entry);
