@@ -1,0 +1,513 @@
+import {
+  EnvironmentId,
+  type InfoItemId,
+  OpenItemId,
+  ProjectId,
+  RuntimeRequestId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { describe, expect, it } from "vite-plus/test";
+
+import type { ClientInfoItem } from "./infoItems.ts";
+import {
+  deriveZenOverview,
+  type ZenOverview,
+  type ZenOverviewThread,
+  zenEtaHistory,
+} from "./zenOverview.ts";
+import type { ZenOpenItem } from "./zenQueue.ts";
+
+// The mock's world: 14:20 on 9 Dec, the sessions of mock-zen-overview.html.
+const env = EnvironmentId.make("environment-1");
+const NOW = "2026-12-09T14:20:00.000Z";
+const at = (time: string, day = "2026-12-09") => `${day}T${time}:00.000Z`;
+const project = ProjectId.make("project-t3code");
+
+function thread(id: string, patch: Partial<ZenOverviewThread> = {}): ZenOverviewThread {
+  return {
+    environmentId: env,
+    id: ThreadId.make(id),
+    projectId: project,
+    title: id,
+    lineage: { relationshipToParent: null } as ZenOverviewThread["lineage"],
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    snoozedUntil: null,
+    snoozedAt: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    pendingUserInputAt: null,
+    pendingSubagentRequest: null,
+    pendingGuestMessageCount: 0,
+    latestUserAuthoredMessageAt: null,
+    latestUserMessageAt: null,
+    lastVisitedAt: at("14:19"),
+    latestRun: null,
+    runtime: null,
+    updatedAt: at("09:00"),
+    ...patch,
+  };
+}
+
+const request = (kind: "user_input" | "command_approval", createdAt: string, extra = {}) => ({
+  source: {
+    pendingRuntimeRequest: {
+      id: RuntimeRequestId.make(`request-${createdAt}`),
+      kind: kind as never,
+      createdAt: DateTime.makeUnsafe(createdAt),
+      ...extra,
+    },
+  },
+});
+
+const working = (since: string): Partial<ZenOverviewThread> => ({
+  runtime: {
+    status: "running",
+    activeRunId: "run-active" as never,
+    activityStartedAt: since,
+    providerInstanceId: "codex" as never,
+    providerName: null,
+    lastError: null,
+    updatedAt: since,
+  },
+});
+
+const finished = (completedAt: string, lastVisitedAt: string): Partial<ZenOverviewThread> => ({
+  lastVisitedAt,
+  latestRun: {
+    runId: "run" as never,
+    status: "completed",
+    requestedAt: null,
+    startedAt: null,
+    completedAt,
+    assistantMessageId: null,
+  },
+});
+
+let nextId = 0;
+const info = (threadId: string | null, patch: Partial<ClientInfoItem>): ClientInfoItem => ({
+  environmentId: env,
+  itemId: `info:${(nextId += 1)}` as InfoItemId,
+  kind: "result",
+  text: "Done.",
+  source: "agent",
+  threadId: threadId === null ? null : ThreadId.make(threadId),
+  state: "delivered",
+  createdAt: at("12:00"),
+  ...patch,
+});
+
+const owed = (owner: string, patch: Partial<ZenOpenItem> = {}): ZenOpenItem => ({
+  environmentId: env,
+  itemId: OpenItemId.make(`open-item:${owner}`),
+  text: `request of ${owner}`,
+  askerThreadId: ThreadId.make("asker"),
+  blockedOnThreadId: ThreadId.make(owner),
+  createdAt: at("08:12"),
+  lastProgressAt: null,
+  lastNote: null,
+  waitUntil: null,
+  waitingFor: null,
+  ...patch,
+});
+
+/** The fourteen sessions of the mock's main list, as T3 holds them. */
+function mockWorld() {
+  const threads = [
+    thread("refund"),
+    thread("release", {
+      hasPendingApprovals: true,
+      ...request("command_approval", at("14:11"), { prompt: "Run a command" }),
+    }),
+    thread("zen11", {
+      hasPendingUserInput: true,
+      pendingUserInputAt: at("14:02"),
+      ...request("user_input", at("14:02"), { prompt: "Which card opens first when Zen starts?" }),
+    }),
+    thread("franke"),
+    thread("cpu"),
+    thread("model"),
+    thread("cron"),
+    thread("sync"),
+    thread("deploy"),
+    thread("signin", working(at("14:16"))),
+    thread("t3last", finished(at("14:08"), at("14:00"))),
+    thread("hex", { updatedAt: at("13:18") }),
+    thread("rule", { updatedAt: at("09:18") }),
+    thread("fool", { updatedAt: at("07:45") }),
+  ];
+  const infoItems = [
+    info("refund", {
+      kind: "status",
+      key: "status:refund",
+      text: "Neuland signs in to claude.ai with Google for the refund quote.",
+      eta: at("14:24"),
+      etaKind: "estimate",
+      createdAt: at("14:15"),
+    }),
+    info("franke", {
+      kind: "decide",
+      text: "Franke box: the 258 EUR offer is gone; cheapest orderable is 269.00 EUR.",
+      options: ["Wait until 16 Dec", "Order at 269.00"],
+      createdAt: at("02:53"),
+    }),
+    info("cpu", { kind: "result", text: "Cause found.", createdAt: at("14:18") }),
+    info("model", { kind: "failure", text: "Both builders died.", createdAt: at("10:47") }),
+    info("deploy", {
+      kind: "status",
+      key: "status:deploy",
+      text: "Deploy of staging queued.",
+      eta: at("14:31"),
+      etaKind: "known",
+      createdAt: at("14:12"),
+    }),
+    info("hex", { state: "seen", seenAt: at("13:20"), createdAt: at("13:18") }),
+    info("rule", { state: "seen", seenAt: at("09:30"), createdAt: at("09:18") }),
+    info("fool", { state: "seen", seenAt: at("08:00"), createdAt: at("07:45") }),
+    info(null, {
+      kind: "failure",
+      key: "limit:codex",
+      source: "t3",
+      text: "Codex",
+      eta: at("00:00", "2026-12-12"),
+      etaKind: "known",
+    }),
+  ];
+  const openItems = [
+    owed("cron", {
+      text: "are we doing cron jobs with llms now?",
+      lastNote: "Replacing it with a timer.",
+    }),
+    owed("sync", {
+      createdAt: at("02:52"),
+      text: "display how long it will take",
+      lastProgressAt: at("12:00"),
+      lastNote: "Mock ready.",
+      waitUntil: at("17:00"),
+    }),
+  ];
+  return { threads, infoItems, openItems };
+}
+
+const derive = (world: ReturnType<typeof mockWorld>, now = NOW) =>
+  deriveZenOverview({ ...world, turnEnds: [], now });
+
+const table = (overview: ZenOverview) =>
+  overview.sections.flatMap((section) =>
+    section.rows.map((row) => [section.id, row.thread.threadId, row.top?.type ?? null]),
+  );
+
+describe("deriveZenOverview", () => {
+  it("Z1: sorts the mock's sessions into need, res, owed, run and quiet", () => {
+    const overview = derive(mockWorld());
+    expect(overview.sections.map((section) => section.id)).toEqual([
+      "need",
+      "res",
+      "owed",
+      "run",
+      "quiet",
+    ]);
+    expect(table(overview)).toEqual([
+      // Needs you: the longest waiting first.
+      ["need", "franke", "decide"],
+      ["need", "zen11", "question"],
+      ["need", "release", "approval"],
+      // New results: the newest first.
+      ["res", "cpu", "result"],
+      ["res", "model", "failure"],
+      // Owed you: the oldest first.
+      ["owed", "sync", "owed"],
+      ["owed", "cron", "owed"],
+      // Running: the soonest end first, then work with no end.
+      ["run", "refund", "status"],
+      ["run", "deploy", "status"],
+      ["run", "signin", null],
+      // Quiet: the latest first.
+      ["quiet", "t3last", null],
+      ["quiet", "hex", "result"],
+      ["quiet", "rule", "result"],
+      ["quiet", "fool", "result"],
+    ]);
+    expect(overview.start).toBe(5);
+  });
+
+  it("Z1: each row carries what its cell shows", () => {
+    const rows = derive(mockWorld()).sections.flatMap((section) => section.rows);
+    const row = (id: string) => rows.find((candidate) => candidate.thread.threadId === id)!;
+
+    expect(row("franke").top).toMatchObject({
+      type: "decide",
+      open: true,
+      tick: "delivered",
+      options: ["Wait until 16 Dec", "Order at 269.00"],
+    });
+    expect(row("release").top).toMatchObject({
+      type: "approval",
+      text: "Run a command",
+      tick: null,
+      requestId: "request-2026-12-09T14:11:00.000Z",
+    });
+    expect(row("refund").top).toMatchObject({ eta: at("14:24"), etaKind: "estimate" });
+    expect(row("refund").top?.overdueMinutes).toBeUndefined();
+    expect(row("cron").top).toMatchObject({
+      text: "are we doing cron jobs with llms now?",
+      progress: "Replacing it with a timer.",
+      owedMinutes: 368,
+      stale: false,
+    });
+    expect(row("cron").top?.eta).toBeUndefined();
+    expect(row("sync").top).toMatchObject({ eta: at("17:00"), etaKind: "estimate" });
+    expect(row("signin").activity).toEqual({ kind: "working", since: at("14:16") });
+    expect(row("t3last").activity).toEqual({ kind: "waiting", since: at("14:08") });
+    expect(row("hex").top).toMatchObject({ tick: "seen", seenAt: at("13:20") });
+    expect(row("hex").title).toBe("hex");
+    expect(row("hex").projectId).toBe(project);
+  });
+
+  it("shows a provider limit as the one global pill, in no session", () => {
+    const overview = derive(mockWorld());
+    expect(overview.limits.map((limit) => [limit.provider, limit.eta, limit.etaKind])).toEqual([
+      ["Codex", at("00:00", "2026-12-12"), "known"],
+    ]);
+    expect(overview.global).toEqual([]);
+  });
+
+  it("Z3: an act from the sign-in puts the session in need, its status a mark", () => {
+    const world = mockWorld();
+    world.infoItems.push(
+      info("refund", {
+        kind: "act",
+        text: "Google asks you to confirm the sign-in on your phone.",
+        url: "https://accounts.google.com/",
+        createdAt: at("14:22"),
+      }),
+    );
+    const refund = derive(world)
+      .sections.find((section) => section.id === "need")!
+      .rows.find((row) => row.thread.threadId === "refund")!;
+    expect(refund.top).toMatchObject({ type: "act", url: "https://accounts.google.com/" });
+    expect(refund.marks).toEqual(["status"]);
+  });
+
+  it("Z4: once the act is done the session runs on its status", () => {
+    const world = mockWorld();
+    world.infoItems.push(
+      info("refund", { kind: "act", url: "https://accounts.google.com/", state: "done" }),
+    );
+    expect(table(derive(world))).toContainEqual(["run", "refund", "status"]);
+  });
+
+  it("Z5: a status past the session's own eta is overdue by its minutes and runs first", () => {
+    const world = mockWorld();
+    world.infoItems[0] = info("refund", {
+      kind: "status",
+      text: "Tile-drag reader deploying.",
+      eta: at("13:00"),
+      etaKind: "estimate",
+      createdAt: at("12:29"),
+    });
+    world.infoItems.push(
+      info("deploy-early", { kind: "status", eta: at("13:30"), etaKind: "estimate" }),
+    );
+    world.threads.push(thread("deploy-early"));
+    const run = derive(world).sections.find((section) => section.id === "run")!;
+    expect(run.rows.map((row) => [row.thread.threadId, row.top?.overdueMinutes])).toEqual([
+      ["refund", 80],
+      ["deploy-early", 50],
+      ["deploy", undefined],
+      ["signin", undefined],
+    ]);
+  });
+
+  it("a known end T3 read from a system never reads as overdue", () => {
+    const world = mockWorld();
+    world.infoItems.push(
+      info("model", {
+        kind: "status",
+        source: "t3",
+        eta: at("13:00"),
+        etaKind: "known",
+      }),
+    );
+    const model = derive(world)
+      .sections.flatMap((section) => section.rows)
+      .find((row) => row.thread.threadId === "model")!;
+    expect(model.items.find((item) => item.type === "status")?.overdueMinutes).toBeUndefined();
+  });
+
+  it("Z8: a seen result moves to quiet, keeping when it was seen", () => {
+    const world = mockWorld();
+    world.infoItems[2] = info("cpu", {
+      state: "seen",
+      seenAt: at("14:19"),
+      createdAt: at("14:18"),
+    });
+    const overview = derive(world);
+    expect(table(overview)).toContainEqual(["quiet", "cpu", "result"]);
+    expect(overview.start).toBe(4);
+  });
+
+  it("Z10: an answered decision leaves need; the to-do it became is owed", () => {
+    const world = mockWorld();
+    world.infoItems[1] = info("franke", {
+      kind: "decide",
+      options: ["Wait until 16 Dec", "Order at 269.00"],
+      state: "done",
+      answer: "Wait until 16 Dec",
+    });
+    world.openItems.push(
+      owed("franke", {
+        text: "get the franke box",
+        createdAt: at("14:21"),
+        lastNote: "Waiting for an offer at or under 260 EUR.",
+        waitUntil: at("00:00", "2026-12-16"),
+      }),
+    );
+    const overview = derive(world, at("14:21"));
+    const franke = overview.sections
+      .flatMap((section) => section.rows)
+      .find((row) => row.thread.threadId === "franke")!;
+    expect(franke.section).toBe("owed");
+    expect(franke.top).toMatchObject({ type: "owed", text: "get the franke box" });
+    expect(franke.marks).toEqual([]);
+  });
+
+  it("an owed item a day without progress is stale; one past its waitUntil is overdue", () => {
+    const world = mockWorld();
+    world.openItems[0] = owed("cron", { createdAt: at("10:00", "2026-12-08") });
+    world.openItems[1] = owed("sync", { waitUntil: at("13:50") });
+    const rows = derive(world).sections.find((section) => section.id === "owed")!.rows;
+    expect(
+      rows.map((row) => [row.thread.threadId, row.top?.stale, row.top?.overdueMinutes]),
+    ).toEqual([
+      ["sync", false, 30],
+      ["cron", true, undefined],
+    ]);
+  });
+
+  it("a sign-in that lapsed waits in need with its page; a live one reads from the shell", () => {
+    const world = mockWorld();
+    world.infoItems.push(
+      info("hex", {
+        kind: "secret",
+        source: "t3",
+        text: "Google password",
+        url: "https://accounts.example.com/",
+        createdAt: at("14:00"),
+      }),
+    );
+    world.threads.push(
+      thread("live-secret", {
+        hasPendingUserInput: true,
+        pendingUserInputAt: at("14:10"),
+        ...request("user_input", at("14:10"), { userOnly: true }),
+      }),
+    );
+    const need = derive(world).sections.find((section) => section.id === "need")!.rows;
+    expect(need.map((row) => [row.thread.threadId, row.top?.type, row.top?.url])).toContainEqual([
+      "hex",
+      "secret",
+      "https://accounts.example.com/",
+    ]);
+    expect(need.find((row) => row.thread.threadId === "hex")?.marks).toEqual(["result"]);
+    expect(need.find((row) => row.thread.threadId === "live-secret")?.top?.type).toBe("secret");
+  });
+
+  it("a snoozed session stays quiet and out of the start count", () => {
+    const world = mockWorld();
+    world.threads[2] = { ...world.threads[2]!, snoozedUntil: at("18:00"), snoozedAt: at("14:05") };
+    const overview = derive(world);
+    expect(table(overview)).toContainEqual(["quiet", "zen11", "question"]);
+    expect(overview.start).toBe(4);
+  });
+
+  it("keeps an owed request whose session it does not know, and leaves out archived ones", () => {
+    const world = mockWorld();
+    world.openItems.push(owed("elsewhere"));
+    world.threads[6] = { ...world.threads[6]!, archivedAt: at("13:00") };
+    const rows = derive(world).sections.flatMap((section) => section.rows);
+    expect(rows.find((row) => row.thread.threadId === "elsewhere")).toMatchObject({
+      section: "owed",
+      title: null,
+      projectId: null,
+    });
+    expect(rows.find((row) => row.thread.threadId === "cron")).toBeUndefined();
+  });
+
+  it("Z2: forty sessions each get exactly one row", () => {
+    const world = mockWorld();
+    for (let index = 0; index < 26; index += 1) {
+      const id = `more-${index}`;
+      const time = `${String(13 - Math.floor(index / 2)).padStart(2, "0")}:${index % 2 ? "00" : "30"}`;
+      world.threads.push(
+        index % 5 === 0 ? thread(id, working(at(time))) : thread(id, { updatedAt: at(time) }),
+      );
+    }
+    const overview = derive(world);
+    const rows = overview.sections.flatMap((section) => section.rows);
+    expect(rows).toHaveLength(40);
+    expect(new Set(rows.map((row) => row.key)).size).toBe(40);
+    expect(overview.sections.map((section) => [section.id, section.rows.length])).toEqual([
+      ["need", 3],
+      ["res", 2],
+      ["owed", 2],
+      ["run", 9],
+      ["quiet", 24],
+    ]);
+    const quiet = overview.sections.find((section) => section.id === "quiet")!.rows;
+    const since = quiet.map((row) => row.activity.since ?? "");
+    expect(since).toEqual([...since].sort().reverse());
+  });
+});
+
+describe("zenEtaHistory", () => {
+  it("D2: reads each earlier status with its eta as met or missed", () => {
+    const status = info("refund", {
+      kind: "status",
+      text: "Tile-drag reader deploying.",
+      eta: at("13:00"),
+      etaKind: "estimate",
+      createdAt: at("12:29"),
+      earlier: [
+        {
+          kind: "status",
+          text: "Building the line solver.",
+          at: at("11:40"),
+          eta: at("12:30"),
+          etaKind: "estimate",
+        },
+        {
+          kind: "status",
+          text: "Refund flows run live.",
+          at: at("10:15"),
+          eta: at("11:30"),
+          etaKind: "estimate",
+        },
+        { kind: "status", text: "Reading the quote page.", at: at("09:50") },
+      ],
+    });
+    expect(
+      zenEtaHistory(status, Date.parse(NOW)).map((entry) => [
+        entry.text,
+        entry.outcome,
+        entry.endedAt,
+        entry.lateMinutes,
+      ]),
+    ).toEqual([
+      ["Tile-drag reader deploying.", "missed", null, 80],
+      ["Building the line solver.", "met", at("12:29"), null],
+      // Replaced at 11:40, ten minutes past its eta.
+      ["Refund flows run live.", "missed", at("11:40"), 10],
+      ["Reading the quote page.", "none", at("10:15"), null],
+    ]);
+  });
+
+  it("an eta still ahead is open", () => {
+    const status = info("deploy", { kind: "status", eta: at("14:31"), etaKind: "known" });
+    expect(zenEtaHistory(status, Date.parse(NOW))).toMatchObject([
+      { outcome: "open", eta: at("14:31"), etaKind: "known", endedAt: null },
+    ]);
+  });
+});

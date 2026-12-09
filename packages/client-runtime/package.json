@@ -588,6 +588,10 @@
       "types": "./src/state/infoItems.ts",
       "default": "./src/state/infoItems.ts"
     },
+    "./state/zen-overview": {
+      "types": "./src/state/zenOverview.ts",
+      "default": "./src/state/zenOverview.ts"
+    },
     "./state/zen-queue": {
       "types": "./src/state/zenQueue.ts",
       "default": "./src/state/zenQueue.ts"

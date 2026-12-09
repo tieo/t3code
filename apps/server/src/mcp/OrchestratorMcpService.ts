@@ -157,6 +157,7 @@ import {
   threadNotFound,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
+import * as InfoItems from "../infoItems/InfoItems.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -1641,6 +1642,8 @@ const make = Effect.gen(function* () {
     return selection;
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
+  // Optional so hosts without the info store still serve request_secret.
+  const infoItems = yield* Effect.serviceOption(InfoItems.InfoItems);
 
   const requireCapability = (scope: McpInvocationScope) =>
     scope.capabilities.has("orchestration")
@@ -3093,6 +3096,25 @@ const make = Effect.gen(function* () {
             );
       yield* Effect.annotateCurrentSpan({ "secret_request.status": status });
       yield* Metrics.increment(Metrics.secretRequestsTotal, { status });
+      // A card that closed with no answer while nobody steered the run stays for the user as the
+      // thread's sign-in item; an answered one ends the item an earlier card left.
+      const lapsed =
+        status === "timed_out" || (Option.isSome(answered) && answered.value.kind === "cancelled");
+      if (Option.isSome(infoItems) && (lapsed || status === "saved" || status === "declined")) {
+        yield* (
+          lapsed
+            ? infoItems.value.recordLapsedSecret({
+                threadId,
+                label: input.label,
+                url: input.url,
+              })
+            : infoItems.value.endLapsedSecrets(threadId)
+        ).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Could not keep the lapsed sign-in item", { error: error.message }),
+          ),
+        );
+      }
       if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
       if (delivery === "file") {
         const saved = yield* secretRequests

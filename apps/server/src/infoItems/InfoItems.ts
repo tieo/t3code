@@ -16,6 +16,7 @@ import {
   ThreadId,
   type TellUserInput,
   tellUserRefusal,
+  isWebUrl,
   openItemWaitUntilInstant,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -54,6 +55,12 @@ const HIDE_BELOW = 0.05;
 const HIDE_AFTER_DAYS = 7;
 /** Earlier runs of a key needed before T3 estimates how long the next one takes. */
 const DURATION_HISTORY_MIN = 2;
+
+/** The kinds that answer an open item. */
+type AboutKind = Exclude<InfoItemKind, "status" | "secret">;
+
+/** A session's one status lives under its own key, so a newer status replaces the older. */
+const statusKey = (threadId: ThreadId) => `status:${threadId}`;
 
 export class InfoItemRefusedError extends Schema.TaggedError<InfoItemRefusedError>()(
   "InfoItemRefusedError",
@@ -243,7 +250,7 @@ export class InfoItems extends Context.Service<
     ) => Effect.Effect<
       ReadonlyMap<
         OpenItemId,
-        ReadonlyArray<{ itemId: InfoItemId; kind: InfoItem["kind"]; state: InfoItemState }>
+        ReadonlyArray<{ itemId: InfoItemId; kind: AboutKind; state: InfoItemState }>
       >,
       InfoItemsStorageError
     >;
@@ -273,6 +280,27 @@ export class InfoItems extends Context.Service<
     ) => Effect.Effect<{ readonly model: string } | null, InfoItemsStorageError>;
     /** Slots past their eta not alerted yet; each is returned once. */
     readonly takeOverdue: () => Effect.Effect<ReadonlyArray<InfoItem>, InfoItemsStorageError>;
+    /**
+     * Open items past their waitUntil, each returned once per waitUntil value; the alerted value
+     * is stored, so a restart does not alert again.
+     */
+    readonly takeOwedOverdue: () => Effect.Effect<
+      ReadonlyArray<{
+        readonly itemId: OpenItemId;
+        readonly text: string;
+        readonly ownerThreadId: ThreadId;
+        readonly waitUntil: string;
+      }>,
+      InfoItemsStorageError
+    >;
+    /** A sign-in card that closed unanswered: kept as the thread's one secret item. */
+    readonly recordLapsedSecret: (input: {
+      readonly threadId: ThreadId;
+      readonly label: string;
+      readonly url?: string | undefined;
+    }) => Effect.Effect<void, InfoItemsStorageError>;
+    /** The thread's next sign-in was answered: its lapsed one is done. */
+    readonly endLapsedSecrets: (threadId: ThreadId) => Effect.Effect<void, InfoItemsStorageError>;
     readonly missRates: () => Effect.Effect<ReadonlyArray<InfoMissRate>, InfoItemsStorageError>;
     /** Whether a slot for this limit should be written: none yet, or its reset moved. */
     readonly limitSlotNeeded: (
@@ -326,6 +354,9 @@ const make = Effect.gen(function* () {
     sql`CREATE INDEX IF NOT EXISTS info_felt_misses_idx ON info_felt_misses(model, at)`,
     sql`CREATE TABLE IF NOT EXISTS info_models (
       model TEXT PRIMARY KEY, showing INTEGER NOT NULL, since TEXT, low_since TEXT
+    )`,
+    sql`CREATE TABLE IF NOT EXISTS info_owed_alerts (
+      item_id TEXT PRIMARY KEY, wait_until TEXT NOT NULL
     )`,
   ]).pipe(Effect.mapError(storageError("create the tables for")));
   const itemColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_items)`;
@@ -389,6 +420,13 @@ const make = Effect.gen(function* () {
       const at = yield* now;
       const refusal = tellUserRefusal(input, at);
       if (refusal !== null) return yield* new InfoItemRefusedError({ reason: refusal });
+      const isStatus = input.kind === "status";
+      if (isStatus && threadId === null) {
+        return yield* new InfoItemRefusedError({
+          reason: "status is a session's state: call tell_user from that session's thread.",
+        });
+      }
+      const key = isStatus && threadId !== null ? statusKey(threadId) : input.key;
       if (input.about !== undefined) {
         const [item] = yield* openItems.list({ state: "open", earlierNotes: false }).pipe(
           Effect.map((items) => items.filter((candidate) => candidate.itemId === input.about)),
@@ -407,7 +445,7 @@ const make = Effect.gen(function* () {
       // still leave one live slot.
       const { previous, eta } = yield* sql.withTransaction(
         Effect.gen(function* () {
-          const previous = input.key === undefined ? undefined : yield* liveKeyRow(input.key);
+          const previous = key === undefined ? undefined : yield* liveKeyRow(key);
           // An agent's eta is a guess unless it says a system reported it; T3's own data is
           // known. A step without one has none: an older eta may not fit the new step.
           const stated: Eta | undefined =
@@ -416,12 +454,14 @@ const make = Effect.gen(function* () {
               : knownEta !== undefined
                 ? { eta: knownEta, etaKind: "known", source: "t3" }
                 : undefined;
+          // A session's statuses are different work each time, so their lengths predict nothing.
           const estimated =
             stated === undefined &&
-            input.key !== undefined &&
+            key !== undefined &&
+            !isStatus &&
             previous === undefined &&
             !input.ended
-              ? yield* estimateFromHistory(input.key, at)
+              ? yield* estimateFromHistory(key, at)
               : undefined;
           const eta: Eta | undefined =
             stated ??
@@ -452,7 +492,7 @@ const make = Effect.gen(function* () {
             source: source ?? "agent",
             thread_id: threadId,
             about_item_id: input.about ?? null,
-            key: input.key ?? null,
+            key: key ?? null,
             options_json: input.options === undefined ? null : encodeJson(input.options),
             url: input.url ?? null,
             eta: eta?.eta ?? null,
@@ -763,11 +803,81 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("read overdue")),
   );
 
+  const takeOwedOverdue = Effect.fn("InfoItems.takeOwedOverdue")(
+    function* () {
+      const at = yield* now;
+      // Claimed in one statement, so two sweeps never alert the same wait twice.
+      return yield* sql<{
+        readonly itemId: OpenItemId;
+        readonly text: string;
+        readonly ownerThreadId: ThreadId;
+        readonly waitUntil: string;
+      }>`
+        WITH due AS (
+          SELECT o.item_id, o.wait_until FROM open_items o
+          WHERE o.closed_at IS NULL AND o.wait_until IS NOT NULL AND o.wait_until < ${at}
+            AND NOT EXISTS (SELECT 1 FROM info_owed_alerts a
+              WHERE a.item_id = o.item_id AND a.wait_until = o.wait_until)
+        )
+        INSERT INTO info_owed_alerts (item_id, wait_until) SELECT item_id, wait_until FROM due WHERE true
+        ON CONFLICT(item_id) DO UPDATE SET wait_until = excluded.wait_until
+        RETURNING item_id AS "itemId",
+          (SELECT text FROM open_items WHERE item_id = info_owed_alerts.item_id) AS "text",
+          (SELECT COALESCE(blocked_on_thread_id, asker_thread_id) FROM open_items
+            WHERE item_id = info_owed_alerts.item_id) AS "ownerThreadId",
+          wait_until AS "waitUntil"
+      `;
+    },
+    Effect.mapError(storageError("read overdue open items in")),
+  );
+
+  const recordLapsedSecret = Effect.fn("InfoItems.recordLapsedSecret")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly label: string;
+      readonly url?: string | undefined;
+    }) {
+      const at = yield* now;
+      const itemId = InfoItemId.make(`info:${yield* random.uuidV4()}`);
+      // One lapsed sign-in per thread: asking again and lapsing again replaces the card.
+      yield* sql.withTransaction(
+        Effect.all([
+          sql`UPDATE info_items SET done_at = ${at}
+            WHERE thread_id = ${input.threadId} AND kind = 'secret' AND done_at IS NULL`,
+          sql`INSERT INTO info_items ${sql.insert({
+            item_id: itemId,
+            kind: "secret",
+            text: Array.from(input.label).slice(0, 500).join(""),
+            source: "t3",
+            thread_id: input.threadId,
+            url: input.url !== undefined && isWebUrl(input.url) ? input.url : null,
+            created_at: at,
+          })}`,
+        ]),
+      );
+      yield* changed;
+    },
+    Effect.mapError(storageError("record a lapsed sign-in in")),
+  );
+
+  const endLapsedSecrets = Effect.fn("InfoItems.endLapsedSecrets")(
+    function* (threadId: ThreadId) {
+      const at = yield* now;
+      const rows = yield* sql`
+        UPDATE info_items SET done_at = ${at}, seen_at = COALESCE(seen_at, ${at}),
+          delivered_at = COALESCE(delivered_at, ${at})
+        WHERE thread_id = ${threadId} AND kind = 'secret' AND done_at IS NULL RETURNING item_id
+      `;
+      if (rows.length > 0) yield* changed;
+    },
+    Effect.mapError(storageError("end lapsed sign-ins in")),
+  );
+
   const statesAbout = Effect.fn("InfoItems.statesAbout")(
     function* (itemIds: ReadonlyArray<OpenItemId>) {
       const byItem = new Map<
         OpenItemId,
-        Array<{ itemId: InfoItemId; kind: InfoItem["kind"]; state: InfoItemState }>
+        Array<{ itemId: InfoItemId; kind: AboutKind; state: InfoItemState }>
       >();
       if (itemIds.length === 0) return byItem;
       const rows = yield* selectRows(
@@ -775,7 +885,7 @@ const make = Effect.gen(function* () {
         sql`ORDER BY created_at DESC, rowid DESC`,
       );
       for (const row of rows) {
-        if (row.about === null) continue;
+        if (row.about === null || row.kind === "status" || row.kind === "secret") continue;
         const list = byItem.get(row.about) ?? [];
         list.push({ itemId: row.itemId, kind: row.kind, state: stateOf(row) });
         byItem.set(row.about, list);
@@ -799,7 +909,7 @@ const make = Effect.gen(function* () {
             (key IS NOT NULL AND ended_at IS NULL)
             OR (about_item_id IS NOT NULL AND about_item_id IN
               (SELECT item_id FROM open_items WHERE closed_at IS NULL))
-            OR (key IS NULL AND about_item_id IS NULL AND kind IN ('decide', 'act')
+            OR (key IS NULL AND about_item_id IS NULL AND kind IN ('decide', 'act', 'secret')
               AND done_at IS NULL)
             OR (key IS NULL AND about_item_id IS NULL AND kind IN ('result', 'failure')
               AND done_at IS NULL AND (seen_at IS NULL OR seen_at >= ${seenKept}))
@@ -818,20 +928,26 @@ const make = Effect.gen(function* () {
               readonly kind: InfoItem["kind"];
               readonly text: string;
               readonly at: string;
+              readonly eta: string | null;
+              readonly etaKind: InfoItemEtaKind | null;
             }>`
-              SELECT key, kind, text, at FROM (
-                SELECT key, kind, text, created_at AS at, replaced_by,
+              SELECT key, kind, text, at, eta, eta_kind AS "etaKind" FROM (
+                SELECT key, kind, text, created_at AS at, eta, eta_kind, replaced_by,
                   ROW_NUMBER() OVER (PARTITION BY key ORDER BY created_at DESC, rowid DESC) AS n
                 FROM info_items WHERE key IN ${sql.in(keys)} AND replaced_by IS NOT NULL
               ) WHERE n <= ${EARLIER_LIMIT} ORDER BY at DESC
             `;
-      const earlierByKey = new Map<
-        string,
-        Array<{ kind: InfoItem["kind"]; text: string; at: string }>
-      >();
+      const earlierByKey = new Map<string, Array<NonNullable<InfoItem["earlier"]>[number]>>();
       for (const row of earlier) {
         const list = earlierByKey.get(row.key) ?? [];
-        list.push({ kind: row.kind, text: row.text, at: row.at });
+        list.push({
+          kind: row.kind,
+          text: row.text,
+          at: row.at,
+          ...(row.eta === null || row.etaKind === null
+            ? {}
+            : { eta: row.eta, etaKind: row.etaKind }),
+        });
         earlierByKey.set(row.key, list);
       }
       const items = rows.map((row) => {
@@ -983,6 +1099,9 @@ const make = Effect.gen(function* () {
     recordFeltMiss,
     previousTurnUntold,
     takeOverdue,
+    takeOwedOverdue,
+    recordLapsedSecret,
+    endLapsedSecrets,
     missRates,
     limitSlotNeeded,
     prune,
