@@ -7,6 +7,7 @@ import {
   type RunId,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import { sentModelPickBasis } from "@t3tools/client-runtime/state/composer-model-pick";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   isAtomCommandInterrupted,
@@ -117,9 +118,8 @@ export function useComposerResume(input: ComposerResumeInput) {
       // Read before the first await: the composer follows the route, so after the user switches
       // threads it holds the other thread's model. Without a pick the run continues on the
       // thread's own model, also after a seat move.
-      const modelSelection = hasExplicitComposerModelSelection(
-        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget),
-      )
+      const draft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
+      const modelSelection = hasExplicitComposerModelSelection(draft)
         ? composerRef.current?.getSendContext().selectedModelSelection
         : undefined;
       const createdAt = new Date().toISOString();
@@ -138,7 +138,16 @@ export function useComposerResume(input: ComposerResumeInput) {
         input: {
           threadId,
           manualContinuationOfRunId: resumableRunId,
-          ...(modelSelection ? { modelSelection } : {}),
+          ...(modelSelection
+            ? {
+                modelSelection,
+                modelPickBasis: sentModelPickBasis(
+                  modelSelection,
+                  draft?.modelPickBasis,
+                  activeThread,
+                ),
+              }
+            : {}),
           message: {
             messageId: newMessageId(),
             role: "user",

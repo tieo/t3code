@@ -156,16 +156,9 @@ export function reconcileComposerModelPick(
   pick: ModelSelection,
   basis: ComposerModelPickBasis | null | undefined,
   thread: ModelSelection,
-  /** Models this client itself sent to the thread; reaching one is no change from elsewhere. */
-  ownSelections: ReadonlyArray<ModelSelection> = [],
 ): ComposerModelPickReconciliation {
   if (draftModelPickMatchesThread(pick, thread)) return { _tag: "release" };
-  if (
-    !basis ||
-    !draftModelPickMatchesThread(basis.pick, pick) ||
-    (!draftModelPickMatchesThread(basis.thread, thread) &&
-      ownSelections.some((selection) => draftModelPickMatchesThread(selection, thread)))
-  ) {
+  if (!basis || !draftModelPickMatchesThread(basis.pick, pick)) {
     return { _tag: "record", basis: { pick, thread } };
   }
   return draftModelPickMatchesThread(basis.thread, thread) ? { _tag: "keep" } : { _tag: "release" };

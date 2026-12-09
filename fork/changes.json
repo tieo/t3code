@@ -196,11 +196,13 @@
     },
     {
       "id": "composer-follows-seat-move",
-      "summary": "The server applies a sent composer model pick only while the thread is still on the model the sender saw, so a usage-limit seat move, another client or an agent wins; the model picker marks a model whose instance's usage readings show no room, on web, desktop and both mobile clients",
+      "summary": "A sent model pick carries the thread model it was picked over, and the server applies it only while the thread is still on that model, so a usage-limit seat move, another client or an agent changing the model since wins and the run follows the thread (recorded on the run); the composer drops such a pick, and the model picker marks a model whose instance's usage readings show no room, on web, desktop and both mobile clients",
       "terms": [
         "stale composer model pick",
         "modelPickBasis",
         "pick switches thread back",
+        "ignoredModelPick",
+        "seat move composer",
         "model picker usage limit",
         "limited seat"
       ],
