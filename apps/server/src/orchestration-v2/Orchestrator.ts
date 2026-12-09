@@ -452,6 +452,10 @@ export interface OrchestratorV2DispatchResult {
 
 export interface OrchestratorV2Shape {
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
+  /** Starts the idle threads' runs that waited for a turn past their wake time. */
+  readonly startDueWaitingRuns: (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<void, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
     threadId: ThreadId,
@@ -1138,9 +1142,21 @@ function worktreeSetupPending(
 
 function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  waitingDueBy?: DateTime.Utc,
 ): OrchestrationV2Run | undefined {
   return queuedRunsInDeliveryOrder(projection).find(
-    (run) => run.queueHeld !== true || run.queueHoldReason === "usageLimit",
+    (run) =>
+      (run.queueHeld !== true || run.queueHoldReason === "usageLimit") &&
+      (waitingDueBy === undefined || waitingRunIsDue(run, waitingDueBy)),
+  );
+}
+
+/** A run waiting for the thread's next turn starts one itself only at its wake time. */
+function waitingRunIsDue(run: OrchestrationV2Run, now: DateTime.Utc): boolean {
+  return (
+    run.waitsForTurn !== true ||
+    (run.waitsForTurnUntil !== undefined &&
+      DateTime.toEpochMillis(run.waitsForTurnUntil) <= DateTime.toEpochMillis(now))
   );
 }
 
@@ -2731,9 +2747,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
         readonly latestRunEnded?: boolean;
         readonly userStarted?: boolean;
+        /** Nothing else starts a turn: runs waiting for one start only once due by then. */
+        readonly waitingDueBy?: DateTime.Utc;
       },
     ) {
-      if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
+      const waitingDueBy = options?.waitingDueBy;
+      if (
+        !(yield* projectionStore.canStartQueuedRun(
+          threadId,
+          waitingDueBy === undefined ? undefined : { waitingDueBy },
+        ))
+      )
+        return;
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
@@ -2756,7 +2781,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       let storedQueuedRun =
         options?.queuedRunId === undefined
-          ? nextQueuedRun(projection)
+          ? nextQueuedRun(projection, waitingDueBy)
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
@@ -2768,7 +2793,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
         projection = yield* readCommandProjection(threadId, recentRuns);
-        storedQueuedRun = nextQueuedRun(projection);
+        storedQueuedRun = nextQueuedRun(projection, waitingDueBy);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
       const currentWake =
@@ -3733,7 +3758,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     startNextQueuedRunOnce(...args).pipe(
       Effect.flatMap((outcome) =>
         outcome === "retry"
-          ? startNextQueuedRunOnce(args[0]).pipe(Effect.map((next) => next === "started"))
+          ? startNextQueuedRunOnce(
+              args[0],
+              args[1]?.waitingDueBy === undefined
+                ? undefined
+                : { waitingDueBy: args[1].waitingDueBy },
+            ).pipe(Effect.map((next) => next === "started"))
           : Effect.succeed(outcome === "started"),
       ),
     );
@@ -4042,11 +4072,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const resumeQueuedRuns = Effect.gen(function* () {
     const threadIds = yield* projectionStore.getRecoveryThreadIds("queued-runs");
+    const now = yield* DateTime.now;
     let resumed = 0;
     for (const threadId of threadIds) {
       const resumedThread = yield* Effect.gen(function* () {
-        if (!(yield* projectionStore.canStartQueuedRun(threadId))) return false;
-        return yield* threadDispatch.withLock(threadId, startNextQueuedRun(threadId));
+        if (!(yield* projectionStore.canStartQueuedRun(threadId, { waitingDueBy: now })))
+          return false;
+        return yield* threadDispatch.withLock(
+          threadId,
+          startNextQueuedRun(threadId, { waitingDueBy: now }),
+        );
       }).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("Failed to resume queued V2 run after recovery", {
@@ -4070,6 +4105,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
     ),
   );
+
+  const startDueWaitingRuns: OrchestratorV2Shape["startDueWaitingRuns"] = Effect.fn(
+    "Orchestrator.startDueWaitingRuns",
+  )(function* (threadIds) {
+    const now = yield* DateTime.now;
+    for (const threadId of threadIds) {
+      yield* threadDispatch
+        .withLock(threadId, startNextQueuedRun(threadId, { waitingDueBy: now }))
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Failed to start a run that waited for a turn", {
+              threadId,
+              cause,
+            }),
+          ),
+        );
+    }
+  });
 
   const dispatchDelegatedTaskCompletionDeliveryResolution = Effect.fn(
     "Orchestrator.dispatchDelegatedTaskCompletionDeliveryResolution",
@@ -8856,12 +8909,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    const queueBehindRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource;
+    const busyRun = activeRun ?? worktreeMissingRun ?? steerFollowUpSource;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
+    // On an idle thread a send that waits for the next turn queues behind the last one instead
+    // of starting a turn; a thread that never ran has no context to keep warm and starts.
+    const lastRunToWaitBehind =
+      busyRun === undefined &&
+      command.waitForTurn !== undefined &&
+      dispatchMode.type === "queue_after_active"
+        ? latestExecutedRun(projection.runs)
+        : null;
+    const waitBehindRun =
+      lastRunToWaitBehind?.providerThreadId == null ? undefined : lastRunToWaitBehind;
+    const queueBehindRun = busyRun ?? waitBehindRun;
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
@@ -9097,6 +9161,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeAttemptId: attemptId,
         status: "queued",
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
+        ...(waitBehindRun === undefined
+          ? {}
+          : {
+              waitsForTurn: true as const,
+              ...(command.waitForTurn?.until === undefined
+                ? {}
+                : { waitsForTurnUntil: DateTime.makeUnsafe(command.waitForTurn.until) }),
+            }),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         ...queuedHoldFields,
         queuePosition:
@@ -18106,7 +18178,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               }
             }),
           ),
-          Effect.andThen(startNextQueuedRun(command.threadId, { latestRunEnded: true })),
+          Effect.andThen(
+            Effect.gen(function* () {
+              // A send that waits for the next turn is no turn of its own.
+              const waitingDueBy =
+                command.waitForTurn === undefined ? undefined : yield* DateTime.now;
+              return yield* startNextQueuedRun(command.threadId, {
+                latestRunEnded: true,
+                ...(waitingDueBy === undefined ? {} : { waitingDueBy }),
+              });
+            }),
+          ),
         ),
       );
     }
@@ -18308,10 +18390,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined)
     ) {
       yield* applyPendingModelSelection(command.threadId);
+      // A raised mode ceiling releases blocked runs; it is no turn for waiting ones to join.
+      const waitingDueBy =
+        command.type === "thread.runtime-mode.set" ? yield* DateTime.now : undefined;
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
           userStarted: command.type !== "thread.runtime-mode.set",
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
+          ...(waitingDueBy === undefined ? {} : { waitingDueBy }),
         }),
       );
     }
@@ -19197,6 +19283,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   return OrchestratorV2.of({
     resumeQueuedRuns,
+    startDueWaitingRuns,
     recoverDelegatedTasks,
     recoverDelegatedTask,
     cancelDelegatedTask,

@@ -920,6 +920,9 @@ export const OrchestrationV2Run = Schema.Struct({
   queueHeldAt: Schema.optional(Schema.DateTimeUtc),
   /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
+  /** Queued on an idle thread to ride along its next turn; never starts one itself before `waitsForTurnUntil`. */
+  waitsForTurn: Schema.optional(Schema.Literal(true)),
+  waitsForTurnUntil: Schema.optional(Schema.DateTimeUtc),
   steerWhenReadyRunId: Schema.optional(RunId),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
@@ -3019,6 +3022,7 @@ export const OrchestrationV2RunJson = OrchestrationV2Run.mapFields((fields) => (
   completedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   workStartedAt: Schema.optional(Schema.DateTimeUtcFromString),
   queueHeldAt: Schema.optional(Schema.DateTimeUtcFromString),
+  waitsForTurnUntil: Schema.optional(Schema.DateTimeUtcFromString),
 }));
 export type OrchestrationV2RunJson = typeof OrchestrationV2RunJson.Type;
 
@@ -4000,6 +4004,8 @@ export const OrchestrationV2Command = Schema.Union([
     usageLimitRecoveryRequestId: Schema.optional(CommandId),
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     explicitQueue: Schema.optional(Schema.Literal(true)),
+    /** On an idle thread, wait for its next turn instead of starting one; `until` starts one then. */
+    waitForTurn: Schema.optional(Schema.Struct({ until: Schema.optional(IsoDateTime) })),
     delegatedCompletion: Schema.optional(
       Schema.Struct({
         parentRunId: RunId,

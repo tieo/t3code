@@ -575,7 +575,12 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
-  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+  mode: Schema.optional(Schema.Literals(["auto", "queue", "next", "steer", "restart"])),
+  wakeAfterMinutes: Schema.optional(
+    PositiveInt.annotate({
+      description: "With `mode:'next'`: start a turn if none has started after this many minutes.",
+    }),
+  ),
   freshContext: Schema.optional(
     Schema.Boolean.annotate({
       description:

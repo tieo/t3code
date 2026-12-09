@@ -3448,3 +3448,155 @@ it.effect("pending model selection deferred for background work applies once wor
     ),
   );
 });
+
+const seedIdleThread = (name: string) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make(`thread:${name}`);
+    const providerThreadId = ProviderThreadId.make(`provider-thread:${name}`);
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${name}`),
+      threadId,
+      projectId: ProjectId.make(`project:${name}`),
+      title: name,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make(`${name}:provider-thread`),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: providerThreadId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        providerSessionId: null,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: null,
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make(`${name}:run`),
+      type: "run.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: RunId.make(`run:${name}:1`),
+        threadId,
+        ordinal: 1,
+        providerInstanceId: instanceId,
+        modelSelection,
+        providerThreadId,
+        userMessageId: MessageId.make(`message:${name}:1`),
+        rootNodeId: NodeId.make(`node:${name}:1`),
+        activeAttemptId: RunAttemptId.make(`attempt:${name}:1`),
+        status: "completed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: null,
+      },
+    });
+    return threadId;
+  });
+
+const sendIdle = (threadId: ThreadId, name: string, waitForTurn?: { until?: string }) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const messageId = MessageId.make(`message:${name}`);
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`command:${name}`),
+      threadId,
+      messageId,
+      text: name,
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      explicitQueue: true,
+      ...(waitForTurn === undefined ? {} : { waitForTurn }),
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    return messageId;
+  });
+
+const runStatus = (threadId: ThreadId, messageId: MessageId) =>
+  ProjectionStore.ProjectionStoreV2.use((projections) =>
+    projections.getThreadProjection(threadId),
+  ).pipe(
+    Effect.map(
+      (projection) => projection.runs.find((run) => run.userMessageId === messageId)?.status,
+    ),
+  );
+
+it.effect(
+  "a send that waits for the next turn leaves an idle thread idle until a turn starts",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const queuedThread = yield* seedIdleThread("queue-idle");
+      // A plain queued send wakes the idle thread.
+      assert.equal(
+        yield* runStatus(queuedThread, yield* sendIdle(queuedThread, "queue-idle:send")),
+        "starting",
+      );
+
+      const threadId = yield* seedIdleThread("next-idle");
+      const waiting = yield* sendIdle(threadId, "next-idle:waiting", {});
+      assert.equal(yield* runStatus(threadId, waiting), "queued");
+      yield* orchestrator.resumeQueuedRuns;
+      yield* orchestrator.startDueWaitingRuns([threadId]);
+      assert.equal(yield* runStatus(threadId, waiting), "queued");
+      // A second waiting send is no turn either.
+      const alsoWaiting = yield* sendIdle(threadId, "next-idle:also-waiting", {});
+      assert.equal(yield* runStatus(threadId, waiting), "queued");
+      assert.equal(yield* runStatus(threadId, alsoWaiting), "queued");
+
+      // A turn started for another reason takes the waiting messages first.
+      const other = yield* sendIdle(threadId, "next-idle:other");
+      assert.equal(yield* runStatus(threadId, waiting), "starting");
+      assert.equal(yield* runStatus(threadId, alsoWaiting), "queued");
+      assert.equal(yield* runStatus(threadId, other), "queued");
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a send that waits for the next turn starts one itself at its wake time", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* seedIdleThread("next-wake");
+    const until = DateTime.add(yield* DateTime.now, { minutes: 5 });
+    const waiting = yield* sendIdle(threadId, "next-wake:waiting", {
+      until: DateTime.formatIso(until),
+    });
+    assert.deepEqual(yield* projections.getWaitingRunWakes(), [
+      { threadId, wakeAtMs: DateTime.toEpochMillis(until) },
+    ]);
+    yield* orchestrator.startDueWaitingRuns([threadId]);
+    assert.equal(yield* runStatus(threadId, waiting), "queued");
+
+    yield* TestClock.adjust("5 minutes");
+    yield* orchestrator.startDueWaitingRuns([threadId]);
+    assert.equal(yield* runStatus(threadId, waiting), "starting");
+    assert.deepEqual(yield* projections.getWaitingRunWakes(), []);
+  }).pipe(Effect.provide(layerTest)),
+);

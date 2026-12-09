@@ -1,5 +1,6 @@
 import {
   NonNegativeInt,
+  PositiveInt,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
@@ -1133,12 +1134,25 @@ const threadSendCommand = Command.make("send", {
   environment: environmentFlag,
   thread: threadArgument,
   message: messageArgument,
+  mode: Flag.Literals("mode", ["auto", "queue", "next", "steer", "restart"]).pipe(
+    Flag.withDescription(
+      "queue: a new turn, started at once on an idle thread. next: never wakes an idle thread; it runs when the thread's next turn starts for another reason, or after --wake-after. auto: start, steer or queue. steer: join the running turn. restart: interrupt and restart it.",
+    ),
+    Flag.withDefault("queue"),
+  ),
+  wakeAfter: Flag.Int("wake-after").pipe(
+    Flag.withSchema(PositiveInt),
+    Flag.withDescription(
+      "With --mode next: start a turn if none has started after this many minutes.",
+    ),
+    Flag.optional,
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted.",
+    "Send a message to a thread. By default a busy thread gets it as its next turn; nothing is interrupted.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1152,7 +1166,15 @@ const threadSendCommand = Command.make("send", {
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
           const sent = yield* tools.call(
             "t3_thread_send",
-            { threadId, message, mode: "queue", ...output },
+            {
+              threadId,
+              message,
+              mode: flags.mode,
+              ...(Option.isSome(flags.wakeAfter)
+                ? { wakeAfterMinutes: flags.wakeAfter.value }
+                : {}),
+              ...output,
+            },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {

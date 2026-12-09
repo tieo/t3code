@@ -1014,9 +1014,16 @@ export interface ProjectionStoreV2Shape {
     },
     ProjectionStoreV2Error
   >;
+  /** With `waitingDueBy`, a run waiting for the next turn counts only once its wake time passed. */
   readonly canStartQueuedRun: (
     threadId: ThreadId,
+    options?: { readonly waitingDueBy?: DateTime.Utc },
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /** Queued runs waiting for a turn that start one themselves at their wake time. */
+  readonly getWaitingRunWakes: () => Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly wakeAtMs: number }>,
+    ProjectionStoreV2Error
+  >;
   readonly getHeldQueuedRuns: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2Run>, ProjectionStoreV2Error>;
@@ -8194,11 +8201,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
-    const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (threadId) =>
+    const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (threadId, options) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
             yield* requireThread(threadId);
+            const dueBy =
+              options?.waitingDueBy === undefined ? null : DateTime.formatIso(options.waitingDueBy);
             const rows = yield* sql<{ readonly ready: number }>`
           SELECT 1 AS ready FROM orchestration_v2_projection_threads AS thread
           WHERE thread.thread_id = ${threadId} AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
@@ -8207,6 +8216,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND (
                   json_extract(payload_json, '$.queueHeld') IS NOT 1
                   OR json_extract(payload_json, '$.queueHoldReason') = 'usageLimit'
+                )
+                AND (
+                  ${dueBy} IS NULL
+                  OR json_extract(payload_json, '$.waitsForTurn') IS NOT 1
+                  OR julianday(json_extract(payload_json, '$.waitsForTurnUntil')) <= julianday(${dueBy})
                 ))
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}
@@ -8215,6 +8229,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }),
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
+
+    const getWaitingRunWakes: ProjectionStoreV2Shape["getWaitingRunWakes"] = () =>
+      sql<{ readonly thread_id: string; readonly wake_ms: number }>`
+        SELECT thread_id,
+          (julianday(json_extract(payload_json, '$.waitsForTurnUntil')) - 2440587.5) * 86400000 AS wake_ms
+        FROM orchestration_v2_projection_runs
+        WHERE status = 'queued'
+          AND json_extract(payload_json, '$.waitsForTurn') IS 1
+          AND json_extract(payload_json, '$.waitsForTurnUntil') IS NOT NULL
+      `.pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            threadId: ThreadId.make(row.thread_id),
+            wakeAtMs: Math.round(row.wake_ms),
+          })),
+        ),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
 
     const getHeldQueuedRuns: ProjectionStoreV2Shape["getHeldQueuedRuns"] = (threadId) =>
       sql<PayloadRow>`
@@ -12473,6 +12505,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRun: readOnReader(getRun),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
+      getWaitingRunWakes: readOnReader(getWaitingRunWakes),
       getPendingNativeUserInputs: readOnReader(getPendingNativeUserInputs),
       hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),
       hasRunInterruptRequest: readOnReader(hasRunInterruptRequest),

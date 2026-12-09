@@ -174,6 +174,17 @@
         "paused queue"
       ],
       "upstream": []
+    },
+    {
+      "id": "send-next-turn",
+      "summary": "t3_thread_send and t3 thread send take mode next: a message rides an idle thread's next turn instead of waking it, with an optional wake time; t3 thread send takes --mode",
+      "terms": [
+        "send without waking",
+        "queue for next turn",
+        "thread send mode",
+        "idle thread wake"
+      ],
+      "upstream": []
     }
   ]
 }

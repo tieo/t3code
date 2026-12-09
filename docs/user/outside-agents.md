@@ -55,3 +55,4 @@ t3 thread unsettle "$id"
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
+- `t3 thread send` queues a new turn by default, which starts an idle thread at once. A script that reports something the thread can take up later passes `--mode next`: the message waits until the thread's next turn starts for another reason, so an idle thread is not woken. `--wake-after <minutes>` starts a turn once that time passes. `--mode auto`, `steer` and `restart` join or restart a running turn.

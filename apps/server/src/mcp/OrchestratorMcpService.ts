@@ -3964,6 +3964,9 @@ const make = Effect.gen(function* () {
       yield* assertTargetWithinLimits(limits, target.thread);
 
       const mode = input.mode ?? "auto";
+      if (input.wakeAfterMinutes !== undefined && mode !== "next") {
+        return yield* failure("invalid_request", "`wakeAfterMinutes` applies only to mode `next`.");
+      }
       const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
         scope,
@@ -3988,6 +3991,9 @@ const make = Effect.gen(function* () {
           text: input.message,
           attachments: [],
           mode,
+          ...(input.wakeAfterMinutes === undefined
+            ? {}
+            : { wakeAfterMinutes: input.wakeAfterMinutes }),
           ...(input.freshContext ? { freshContext: true } : {}),
           ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
           createdBy: "agent",
