@@ -106,6 +106,7 @@ import { isPlaceholderThreadTitle } from "./placeholderThreadTitle.ts";
 import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullRequestWatch.ts";
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
+import * as SeatUsageReadings from "./SeatUsageReadings.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
@@ -1869,6 +1870,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSessions = yield* ProviderSessionManagerV2;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const seatUsage = yield* SeatUsageReadings.SeatUsageReadings;
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -2826,12 +2828,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         modelSelection,
         providerInstanceId: modelSelection.instanceId,
       };
+      // A user's release lifts a limit later runs passed, unless the run is pinned to a seat
+      // whose readings still show its model spent: then it waits for the reset like an
+      // automatic start.
+      const heldLikeAutomatic =
+        options?.userStarted !== true ||
+        (!followsCurrentConversation(queuedMessage) &&
+          (yield* seatUsage.spent(modelSelection.instanceId, modelSelection.model)));
       // A limited provider would fail and consume every waiting message.
       if (
         usageLimitHoldsQueue(
           projection,
           queuedRun.providerInstanceId,
-          options?.userStarted === true ? undefined : yield* DateTime.now,
+          heldLikeAutomatic ? yield* DateTime.now : undefined,
         )
       ) {
         const now = yield* DateTime.now;
@@ -4889,6 +4898,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (
+      command.type === "provider.switch" &&
+      command.expectedModelSelection !== undefined &&
+      (thread.pendingModelSelection != null ||
+        !modelSelectionsEqual(thread.modelSelection, command.expectedModelSelection))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} changed model since this switch was planned.`,
+      });
+    }
+    if (
       command.type === "thread.pull-request.watch" &&
       command.watching &&
       isProviderNativeSubagentThread(thread)
@@ -5322,6 +5343,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ) {
               deferModelSelection = true;
             }
+          }
+          // A planned switch for an idle thread never waits as a pending selection for later turns.
+          if (
+            deferModelSelection &&
+            command.type === "provider.switch" &&
+            command.expectedModelSelection !== undefined
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: `Thread ${command.threadId} started a run since this switch was planned.`,
+            });
           }
           return plan;
         })
@@ -6271,6 +6304,71 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
+
+    // Queued runs pinned to the selection the thread leaves follow it: an automatic switch
+    // takes every one along, another change those a usage limit holds or that would start on
+    // the seat whose limit the thread is leaving, so a release never starts them there. Runs
+    // pinned elsewhere keep their seat.
+    if (command.type === "provider.switch" || command.type === "thread.model-selection.set") {
+      const automatic =
+        command.type === "provider.switch" ? command.expectedModelSelection : undefined;
+      const left = automatic ?? effectiveThreadModelSelection(thread);
+      const sameModel = (selection: ModelSelection) =>
+        selection.instanceId === left.instanceId && selection.model === left.model;
+      const { runs } = sameModel(command.modelSelection)
+        ? { runs: [] }
+        : yield* loadProjectionForCommand(command, ["runs"], {
+            runStatuses: ["queued"],
+            includeLatestExecutedRun: true,
+          });
+      const latest = latestExecutedRun(runs);
+      const leavesLimit =
+        automatic === undefined &&
+        latest?.status === "failed" &&
+        latest.providerInstanceId === left.instanceId &&
+        runs.some((run) => run.status === "queued" && sameModel(run.modelSelection)) &&
+        usageLimitHoldsQueue(
+          {
+            ...(yield* loadProjectionForCommand(command, ["turnItems", "providerSessions"], {
+              turnItemTypes: ["error"],
+              turnItemStatuses: ["failed"],
+              turnItemRunId: latest.id,
+            })),
+            runs,
+          },
+          left.instanceId,
+        );
+      const pinnedCandidates = runs.filter(
+        (run) =>
+          run.status === "queued" &&
+          sameModel(run.modelSelection) &&
+          (automatic !== undefined || leavesLimit || run.queueHoldReason === "usageLimit"),
+      );
+      if (pinnedCandidates.length > 0) {
+        const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+          messageIds: pinnedCandidates.map((run) => run.userMessageId),
+        });
+        for (const run of pinnedCandidates) {
+          const message = messages.find((candidate) => candidate.id === run.userMessageId);
+          if (followsCurrentConversation(message)) continue;
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            providerInstanceId: command.modelSelection.instanceId,
+            occurredAt: now,
+            payload: {
+              ...run,
+              providerInstanceId: command.modelSelection.instanceId,
+              modelSelection: command.modelSelection,
+            },
+          });
+        }
+      }
+    }
 
     if (
       command.type === "thread.model-selection.set" &&
@@ -18413,6 +18511,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
         }),
       );
+    }
+    // A new selection can release runs a usage limit held. An automatic switch is followed by
+    // its own continue, which starts the queue once it ends.
+    if (
+      command.type === "thread.model-selection.set" ||
+      (command.type === "provider.switch" && command.expectedModelSelection === undefined)
+    ) {
+      yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
     }
     if (
       command.type === "notification.delivery.accept" ||
