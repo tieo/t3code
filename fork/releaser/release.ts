@@ -14,6 +14,10 @@ const REPO_URL = `https://github.com/${REPO}.git`;
 const RESULT_PREFIX = "FORK_RELEASE_RESULT ";
 const TOOL_FILES = ["release.ts", "Containerfile"];
 const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+// The threads the build reserves through heavy-queue and is pinned to. Every tool in it sizes
+// its parallelism from the CPUs it may run on; sized to the whole busy host from the low
+// priority batch slice, browser tests starved past their timeouts.
+const BUILD_CPUS = 8;
 
 interface BuildResult {
   readonly tag: string;
@@ -281,10 +285,9 @@ function build(values: Map<string, string | true>): void {
   for (const dir of ["pnpm-store", "cargo-registry", "cargo-git"]) {
     NodeFS.mkdirSync(NodePath.join(cache, dir), { recursive: true });
   }
-  // keep-id runs the build as this user, not root, like the runner's own user: root
-  // writes through file modes, so tests of read-only installs would see them writable.
-  // HOME lies under the mounted root, since this user's home is not in the image.
-  // The whole root is mounted at its own path so the worktree's .git link resolves.
+  // keep-id builds as this user like the runner's: root writes through file modes, so
+  // tests of read-only installs would see them writable. HOME is not in the image.
+  // The root is mounted at its own path so the worktree's .git link resolves.
   // --cgroups=disabled keeps the build inside heavy-queue's unit and its memory cap.
   const home = NodePath.join(root, "home");
   NodeFS.mkdirSync(home, { recursive: true });
@@ -306,6 +309,10 @@ function build(values: Map<string, string | true>): void {
     "--workdir",
     worktree,
     image,
+    // Inside the container: podman does not hand the host's CPU affinity to it.
+    "taskset",
+    "--cpu-list",
+    `0-${BUILD_CPUS - 1}`,
     "node",
     "/tool/release.ts",
     "steps",
@@ -377,6 +384,8 @@ async function release(values: Map<string, string | true>): Promise<void> {
         "fork-release",
         "--mem",
         mem,
+        "--cpu",
+        String(BUILD_CPUS),
         "--label",
         `fork-release-${sha.slice(0, 7)}`,
         "--",
