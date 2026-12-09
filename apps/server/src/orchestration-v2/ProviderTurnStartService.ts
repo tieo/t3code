@@ -133,12 +133,6 @@ const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["stat
   "rolled_back",
 ]);
 
-function seatOutMessage(instanceId: string, resetAt: string | null): string {
-  return resetAt === null
-    ? `The ${instanceId} seat is out of usage.`
-    : `The ${instanceId} seat is out of usage until ${resetAt}.`;
-}
-
 function abandonedProviderTurns(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
   run: Pick<OrchestrationV2Run, "ordinal">,
@@ -1285,12 +1279,16 @@ export const layer: Layer.Layer<
             .getThreadRecords(threadId, ["checkpoints"], { checkpointIds: [checkpointId] })
             .pipe(Effect.orElseSucceed(() => ({ checkpoints: [] }))),
       );
-      // A seat its readings show spent fails the turn anyway, after a session start that can
-      // take minutes, so the run stops on the limit before opening one.
-      const seatLimit = yield* seatUsage.spentUntil(
-        run.modelSelection.instanceId,
-        run.modelSelection.model,
-      );
+      // A seat fresh readings prove spent fails the turn anyway, after a session start that can
+      // take minutes, so an automatic send stops on the limit before opening one. A person's
+      // send, and the continuation at the reset, try the seat.
+      const triesSeat =
+        (providerMessage.createdBy === "user" && providerMessage.scheduledTaskId === undefined) ||
+        run.usageLimitContinuationOfRunId !== undefined ||
+        run.manualContinuationOfRunId !== undefined;
+      const seatLimit = triesSeat
+        ? undefined
+        : yield* seatUsage.spentUntil(run.modelSelection.instanceId, run.modelSelection.model);
       if (seatLimit !== undefined) {
         yield* settleRunBeforeStart({
           run,
@@ -1307,7 +1305,7 @@ export const layer: Layer.Layer<
             title: "Usage limit reached",
             failure: makeProviderFailure({
               class: "usage_limit",
-              message: seatOutMessage(run.modelSelection.instanceId, seatLimit.resetAt),
+              message: `${seatLimit.seatName} is out of usage until ${seatLimit.resetAt}.`,
               retryable: true,
               resetAt: seatLimit.resetAt,
             }),

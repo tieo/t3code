@@ -9004,15 +9004,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    // A message for a seat that stopped on its usage limit with a reset still ahead waits behind
-    // the limit, as queued runs do, instead of failing on the spent seat. A user's own send
-    // retries unless the seat's readings still show it spent.
+    // An automatic message for the seat and model the thread's last run stopped on, while that
+    // limit's reset is ahead or earlier messages still wait behind it, waits too instead of
+    // failing on the spent seat. A person's own send retries the seat as before.
     const limitedRunToQueueBehind = yield* Effect.gen(function* () {
       if (
         activeRun !== undefined ||
         worktreeMissingRun !== undefined ||
         steerFollowUpSource !== undefined ||
         (dispatchMode.type !== "queue_after_active" && dispatchMode.type !== "start_immediately") ||
+        (command.createdBy === "user" && command.scheduledTaskId === undefined) ||
         command.usageLimitContinuationOfRunId !== undefined ||
         command.manualContinuationOfRunId !== undefined ||
         command.restartContinuationOfRunId !== undefined ||
@@ -9025,23 +9026,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.modelSelection ??
         projection.thread.pendingModelSelection ??
         projection.thread.modelSelection;
-      if (latestRun.providerInstanceId !== selection.instanceId) return undefined;
+      if (
+        latestRun.modelSelection.instanceId !== selection.instanceId ||
+        latestRun.modelSelection.model !== selection.model
+      ) {
+        return undefined;
+      }
       const failure = latestRootProviderFailure(latestRun, projection.turnItems);
       if (failure?.class !== "usage_limit" || failure.resetAt == null) return undefined;
-      if (Date.parse(failure.resetAt) <= DateTime.toEpochMillis(yield* DateTime.now)) {
-        return undefined;
-      }
-      const sentByUser =
-        command.createdBy === "user" &&
-        (command.creationSource === "web" || command.creationSource === "mobile") &&
-        command.scheduledTaskId === undefined;
-      if (sentByUser && !(yield* seatUsage.spent(selection.instanceId, selection.model))) {
-        return undefined;
-      }
-      return latestRun;
+      const resetAhead = Date.parse(failure.resetAt) > DateTime.toEpochMillis(yield* DateTime.now);
+      const earlierHeld = projection.runs.some(
+        (run) =>
+          run.status === "queued" && run.queueHeld === true && run.queueHoldReason === "usageLimit",
+      );
+      return resetAhead || earlierHeld ? { run: latestRun, resetAt: failure.resetAt } : undefined;
     });
     const queueBehindRun =
-      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? limitedRunToQueueBehind;
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? limitedRunToQueueBehind?.run;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -9406,6 +9407,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: run,
       });
+      // Before this hold the message failed where the user saw it; waiting instead must end
+      // at the reset whatever the auto-resume setting, unless a recovery choice already stands.
+      if (
+        limitedRunToQueueBehind !== undefined &&
+        (projection.thread.limitRecovery?.runId !== limitedRunToQueueBehind.run.id ||
+          projection.thread.limitRecovery.resetAt !== limitedRunToQueueBehind.resetAt)
+      ) {
+        yield* emitEvent({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: now,
+          payload: {
+            ...projection.thread,
+            limitRecovery: {
+              runId: limitedRunToQueueBehind.run.id,
+              resetAt: limitedRunToQueueBehind.resetAt,
+              autoResume: true,
+              requestId: command.commandId,
+            },
+            updatedAt: now,
+          },
+        });
+      }
       if (steerFollowUpQueuePosition !== undefined) {
         for (const queued of projection.runs) {
           if (
