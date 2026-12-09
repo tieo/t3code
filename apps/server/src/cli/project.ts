@@ -258,7 +258,7 @@ const makeProjectCliRuntimeLayer = (layerProjectService: typeof RuntimeLayer.lay
       ),
     ),
     // Built after acquireServerOwnership; layerCliConfig would contend with this process's own lock.
-    Layer.provideMerge(SqlitePersistence.layerConfig),
+    Layer.provideMerge(SqlitePersistence.layerCliOwnerConfig),
   );
 
 const normalizeWorkspaceRootForProjectCommand = Effect.fn(

@@ -3,6 +3,7 @@ import { policyCommand } from "./cli/policy.ts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Argument, Command } from "effect/cli";
@@ -17,6 +18,7 @@ import { appCommand } from "./cli/app.ts";
 import { browserCommand } from "./cli/browser.ts";
 import { pairCommand } from "./cli/pair.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
+import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { extendConnectionAttemptTimeout, keepOutboundFetchOnHttp1 } from "./outboundHttp.ts";
 import { sharedServerCommandFlags } from "./cli/config.ts";
 import { projectCommand } from "./cli/project.ts";
@@ -143,7 +145,17 @@ export function runCli() {
     Effect.catchDefect(() => Effect.succeed(true)),
     Effect.flatMap((proceed) =>
       proceed
-        ? Command.run(cli, { version: packageJson.version })
+        ? Command.run(cli, { version: packageJson.version }).pipe(
+            Effect.catchIf(SqlitePersistence.isLockTimeout, () =>
+              Console.error(SqlitePersistence.CLI_LOCK_TIMEOUT_MESSAGE).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    process.exitCode = 1;
+                  }),
+                ),
+              ),
+            ),
+          )
         : Effect.sync(() => {
             process.exitCode = 130;
           }),
