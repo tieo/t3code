@@ -397,7 +397,7 @@ function Controls({
     );
   }
   if ((item.type === "decide" || item.type === "act") && item.infoItem !== undefined) {
-    return <InfoNeedActions item={item.infoItem} />;
+    return <InfoNeedActions key={item.infoItem.itemId} item={item.infoItem} />;
   }
   return null;
 }

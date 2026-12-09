@@ -131,6 +131,34 @@ export function respondToApproval(
 }
 
 /**
+ * A list row's answer, made from the thread's shell: the caller read the request's liveness from
+ * its inline answer, so no thread's detail opens for it.
+ */
+export function respondFromShell(
+  ref: ThreadRef,
+  requestId: RuntimeRequestId,
+  answer:
+    | { readonly kind: "approval"; readonly decision: ProviderApprovalDecision }
+    | { readonly kind: "pick"; readonly questionId: string; readonly value: string },
+) {
+  return whileResponding(requestId, () =>
+    answer.kind === "approval"
+      ? runAtomCommand(appAtomRegistry, threadEnvironment.respondToApproval, {
+          environmentId: ref.environmentId,
+          input: { threadId: ref.threadId, requestId, decision: answer.decision },
+        })
+      : runAtomCommand(appAtomRegistry, threadEnvironment.respondToUserInput, {
+          environmentId: ref.environmentId,
+          input: {
+            threadId: ref.threadId,
+            requestId,
+            answers: { [answer.questionId]: answer.value },
+          },
+        }),
+  );
+}
+
+/**
  * apps/mobile's send while approvals wait: the text is the first approval's decline feedback
  * when it takes feedback (resolves "responded"), else every approval is declined first and the
  * message steers the agent (resolves whether it may send).
