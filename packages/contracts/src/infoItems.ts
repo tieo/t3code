@@ -73,6 +73,10 @@ export type TellUserInput = typeof TellUserInput.Type;
 
 const codePoints = (value: string) => Array.from(value).length;
 
+/** Whether a link is a web page a client may open on a tap; private addresses included. */
+export const isWebUrl = (value: string): boolean =>
+  URL.canParse(value) && ["http:", "https:"].includes(new URL(value).protocol);
+
 /**
  * Why a `tell_user` call is refused, or null when it is well formed. Checks that span fields live
  * here rather than in the schema, so an agent gets one sentence it can act on.
@@ -100,8 +104,10 @@ export function tellUserRefusal(input: TellUserInput, now: string): string | nul
   if (input.kind === "act" && input.url === undefined) {
     return "act needs url: the page where the user does it.";
   }
-  if (input.url !== undefined && !URL.canParse(input.url)) {
-    return "url is not an absolute URL.";
+  if (input.url !== undefined) {
+    if (!URL.canParse(input.url)) return "url is not an absolute URL.";
+    // A client opens it on a tap, so only web pages: no tel:, intent: or app deep links.
+    if (!isWebUrl(input.url)) return "url must start with http:// or https://.";
   }
   if (input.key !== undefined && !keyPattern.test(input.key)) {
     return "key is letters, digits and : . _ / @ -, up to 80, like `deploy:staging`.";
@@ -179,6 +185,39 @@ export const InfoItemsListResult = Schema.Struct({
 });
 export type InfoItemsListResult = typeof InfoItemsListResult.Type;
 
+/**
+ * What a client's live stream carries: the whole list once, then only what changed, so a new
+ * item costs one item on the wire, not the list. A reconnect starts with a snapshot again.
+ */
+export const InfoItemsLiveEvent = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("snapshot"),
+    items: Schema.Array(InfoItem),
+    turnEnds: Schema.Array(InfoTurnEnd),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("delta"),
+    upserted: Schema.Array(InfoItem),
+    removed: Schema.Array(InfoItemId),
+    /** The whole turn-end list when it changed; absent when it did not. */
+    turnEnds: Schema.optional(Schema.Array(InfoTurnEnd)),
+  }),
+]);
+export type InfoItemsLiveEvent = typeof InfoItemsLiveEvent.Type;
+
+/** Folds a live event into the list a client holds. */
+export function applyInfoItemsEvent(
+  current: InfoItemsListResult | undefined,
+  event: InfoItemsLiveEvent,
+): InfoItemsListResult {
+  if (event.kind === "snapshot") return { items: event.items, turnEnds: event.turnEnds };
+  const base = current ?? { items: [], turnEnds: [] };
+  const replaced = new Set([...event.removed, ...event.upserted.map((item) => item.itemId)]);
+  return {
+    items: [...event.upserted, ...base.items.filter((item) => !replaced.has(item.itemId))],
+    turnEnds: event.turnEnds ?? base.turnEnds,
+  };
+}
 export const InfoItemsSubscribeInput = Schema.Struct({});
 export type InfoItemsSubscribeInput = typeof InfoItemsSubscribeInput.Type;
 

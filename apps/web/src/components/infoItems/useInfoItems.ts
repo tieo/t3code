@@ -1,18 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   readInfoItems,
-  undelivered,
   type ClientInfoItem,
   type ClientTurnEnd,
   type InfoItemsMachineResult,
 } from "@t3tools/client-runtime/state/info-items";
-import type { EnvironmentId, InfoItemId, InfoItemsListResult } from "@t3tools/contracts";
+import type { EnvironmentId, InfoItemsListResult } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useEffect, useEffectEvent } from "react";
 
 import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environments";
 import { serverEnvironment } from "~/state/server";
-import { useAtomCommand } from "~/state/use-atom-command";
 
 export interface InfoItemsState {
   readonly items: ReadonlyArray<ClientInfoItem>;
@@ -81,41 +78,4 @@ export function useInfoItems(): InfoItemsState {
         .join("\n"),
     ),
   );
-}
-
-// Items this window already told the server it received, so each goes once per window.
-const deliveredSent = new Set<string>();
-const MARK_BATCH = 200;
-
-/** Tells each machine which of its items this client received. Mounted once, in the root. */
-export function InfoItemsDelivery() {
-  const { items } = useInfoItems();
-  const markDelivered = useAtomCommand(serverEnvironment.markInfoItemsDelivered, {
-    reportFailure: false,
-  });
-  const deliver = useEffectEvent((received: ReadonlyArray<ClientInfoItem>) => {
-    const byMachine = new Map<EnvironmentId, InfoItemId[]>();
-    for (const item of undelivered(received)) {
-      const sentKey = `${item.environmentId}\n${item.itemId}`;
-      if (deliveredSent.has(sentKey)) continue;
-      deliveredSent.add(sentKey);
-      const ids = byMachine.get(item.environmentId) ?? [];
-      ids.push(item.itemId);
-      byMachine.set(item.environmentId, ids);
-    }
-    for (const [environmentId, ids] of byMachine) {
-      for (let start = 0; start < ids.length; start += MARK_BATCH) {
-        const itemIds = ids.slice(start, start + MARK_BATCH);
-        void markDelivered({ environmentId, input: { itemIds } }).then((result) => {
-          if (result._tag !== "Failure") return;
-          // A later list tries these again.
-          for (const itemId of itemIds) deliveredSent.delete(`${environmentId}\n${itemId}`);
-          console.warn("Could not mark info items delivered", { environmentId, itemIds });
-        });
-      }
-    }
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tells the server which items this client received
-  useEffect(() => deliver(items), [items]);
-  return null;
 }
