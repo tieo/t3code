@@ -106,6 +106,7 @@ export type SettingsLinkScreen =
         | "OverflowPullRequests"
         | "OverflowIssues"
         | "OverflowUsage"
+        | "OverflowRequests"
       >;
     };
 
