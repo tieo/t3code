@@ -30,6 +30,7 @@ const SCENARIO_BUCKET_MAP: ReadonlyArray<
   ["command-output-stream", "active-streaming-ws"],
   ["ws-control-and-activity-tx", "active-streaming-ws"],
   ["info-items-live", "active-streaming-ws"],
+  ["zen-badge-idle", "active-streaming-ws"],
   ["shell-resume-check", "reconnect-resume"],
   ["resume-idle-thread", "reconnect-resume"],
   ["resume-short-turn", "reconnect-resume"],
@@ -75,11 +76,11 @@ describe("WireTransferBenchmarkReport", () => {
     const remote = report.modes.remote;
     expect(remote.buckets).toHaveLength(WIRE_BENCHMARK_BUCKETS.length);
     const activeBucket = remote.buckets.find((b) => b.id === "active-streaming-ws")!;
-    // 5 scenarios * 125 B raw * weight 6 = 3750 B weighted
-    expect(activeBucket.raw.totalWireBytes).toBe(625);
-    expect(activeBucket.weighted.totalWireBytes).toBe(3_750);
-    expect(activeBucket.weighted.rxWireBytes).toBe(3_000);
-    expect(activeBucket.weighted.txWireBytes).toBe(750);
+    // 6 scenarios * 125 B raw * weight 6 = 4500 B weighted
+    expect(activeBucket.raw.totalWireBytes).toBe(750);
+    expect(activeBucket.weighted.totalWireBytes).toBe(4_500);
+    expect(activeBucket.weighted.rxWireBytes).toBe(3_600);
+    expect(activeBucket.weighted.txWireBytes).toBe(900);
 
     const expectedCompositeWire = remote.buckets.reduce(
       (sum, bucket) => sum + bucket.weighted.totalWireBytes,

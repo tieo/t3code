@@ -1,6 +1,7 @@
 import type {
   InfoItem,
   InfoItemEtaKind,
+  InfoItemStep,
   ProjectId,
   RuntimeRequestId,
   ScopedThreadRef,
@@ -52,6 +53,8 @@ export interface ZenRowItem {
   readonly open: boolean;
   readonly options?: ReadonlyArray<string>;
   readonly url?: string;
+  /** phone: the user acts on their phone and the session ends the item; it has no Done. */
+  readonly step?: InfoItemStep;
   /** The request to answer, for a question, approval or live sign-in card. */
   readonly requestId?: RuntimeRequestId;
   readonly infoItem?: ClientInfoItem;
@@ -157,6 +160,7 @@ function fromInfo(item: ClientInfoItem, now: number): ZenRowItem {
     open: NEED_TYPES.has(item.kind) && item.state !== "done",
     ...(item.options === undefined ? {} : { options: item.options }),
     ...(item.url === undefined ? {} : { url: item.url }),
+    ...(item.step === undefined ? {} : { step: item.step }),
     infoItem: item,
     ...(item.eta === undefined || item.etaKind === undefined
       ? {}
@@ -407,6 +411,37 @@ export function deriveZenOverview(input: {
       .filter((section) => section.id === "need" || section.id === "res")
       .reduce((count, section) => count + section.rows.length, 0),
   };
+}
+
+/**
+ * What a session's thread pins above its composer: decisions and actions still waiting on the
+ * user, oldest first, then results and failures not read yet, newest first. `keep` holds items
+ * read while the thread is open, so they stay until it closes.
+ */
+export function zenThreadPins(input: {
+  readonly items: ReadonlyArray<ClientInfoItem>;
+  readonly thread: ScopedThreadRef;
+  readonly keep: ReadonlySet<string>;
+  readonly now: string;
+}): ReadonlyArray<ZenRowItem> {
+  const now = Date.parse(input.now);
+  const own = input.items.filter(
+    (item) =>
+      item.environmentId === input.thread.environmentId &&
+      item.threadId === input.thread.threadId &&
+      item.state !== "done",
+  );
+  const needs = own
+    .filter((item) => item.kind === "decide" || item.kind === "act")
+    .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  const results = own
+    .filter(
+      (item) =>
+        (item.kind === "result" || item.kind === "failure") &&
+        (item.state !== "seen" || input.keep.has(item.itemId)),
+    )
+    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  return [...needs, ...results].map((item) => fromInfo(item, now));
 }
 
 export interface ZenEtaHistoryEntry {

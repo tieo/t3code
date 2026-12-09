@@ -14,13 +14,13 @@ Zen shows everything that waits on you, one item at a time, from every machine y
 
 The overview shows every session at once, each in one place, sorted by what it needs from you:
 
-- **Needs you**: a question, an approval, a decision with its choices, something only you can do (with a link), or a sign-in that lapsed before you answered it. Decisions and approvals can be answered right in the row.
+- **Needs you**: a question, an approval, a decision with its choices, something only you can do (with a link), or a sign-in that lapsed before you answered it. Decisions and approvals can be answered right in the row. A step you finish on your phone, such as typing a code into a page an agent made for you, has one **Open** button and leaves by itself once the agent moves on.
 - **New results**: a result or failure you have not seen yet. Once you have read it, it moves to **Quiet** when you leave the overview.
 - **Owed you**: what you asked for and an agent still owes you, in your words, with its last progress and when the agent expects to be done. An item without progress for a day is marked.
 - **Running**: the session's current status and when it expects to finish.
 - **Quiet**: everything else.
 
-Open it from the button at the top of the thread list (its number counts what needs you and new results) or from the bar of a Zen card. Click or tap a row to go to that session's card. Click a time to see how it moved: when each step was expected and whether it held.
+Open it from the button at the top of the thread list (its number counts what needs you and new results) or from the bar of a Zen card. Click or tap a row to go to that session's card; in the mobile app a row opens the thread, which keeps the session's open decisions, actions and unread results above the composer, with the same buttons. Click a time to see how it moved: when each step was expected and whether it held.
 
 A time with `~` is the agent's estimate; a plain time is one T3 Code or the provider knows, such as a usage limit's reset. A time that has passed turns into a warning, and the agent is asked once to update it. Usage limits show at the top, for every session.
 
