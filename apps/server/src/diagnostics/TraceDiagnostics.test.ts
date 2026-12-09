@@ -1,10 +1,12 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeZlib from "node:zlib";
+
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 
 import * as TraceDiagnostics from "./TraceDiagnostics.ts";
 
@@ -140,7 +142,7 @@ describe("TraceDiagnostics", () => {
     }),
   );
 
-  it.effect("streams rotated files into the same result as reading them whole", () =>
+  it.effect("reads gzipped and plain rotated files into the same result as their lines", () =>
     Effect.gen(function* () {
       const files = new Map([
         [
@@ -198,9 +200,12 @@ describe("TraceDiagnostics", () => {
       const encoder = new TextEncoder();
 
       const diagnostics = yield* readTraces({
-        stream: (path) =>
-          Stream.fromIterable(
-            Array.from(encoder.encode(files.get(path)), (byte) => Uint8Array.of(byte)),
+        // The sink gzips each backup as it rotates out; the active file stays plain.
+        readFile: (path) =>
+          Effect.succeed(
+            path === traceFilePath
+              ? encoder.encode(files.get(path))
+              : NodeZlib.gzipSync(encoder.encode(files.get(path))),
           ),
       });
 
