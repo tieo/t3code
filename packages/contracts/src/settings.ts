@@ -117,10 +117,12 @@ const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
 
 export const MAX_LIMIT_WAIT_FOR_RESET_MINUTES = 24 * 60;
 /**
- * One step of the model chain: a provider driver and a model, never an account. The account is
- * chosen where the model is used, so adding or removing accounts never breaks the chain.
+ * One step of the model chain: a model on the seat it was picked from. New threads start on that
+ * seat; a limited thread walking the chain takes the entry's driver and model on a seat of its own
+ * group, so personal and work seats never take each other's threads.
  */
 export const ModelChainEntry = Schema.Struct({
+  instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,
   model: TrimmedNonEmptyString,
   options: Schema.optionalKey(ProviderOptionSelections),
@@ -1599,6 +1601,10 @@ export const ServerSettings = Schema.Struct({
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** A thread stopped by a usage limit continues on another enabled seat of its driver with room. */
   moveLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** A thread stopped by a usage limit continues on the next model of `modelChain` with room. */
+  continueLimitedThreadsDownModelChain: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
   /** A limited thread whose reset is this close waits on its own seat instead of moving; 0 never waits. */
   limitWaitForResetMinutes: LimitWaitForResetMinutes.pipe(
     Schema.withDecodingDefault(Effect.succeed(60)),
@@ -2319,6 +2325,7 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   moveLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  continueLimitedThreadsDownModelChain: Schema.optionalKey(Schema.Boolean),
   limitWaitForResetMinutes: Schema.optionalKey(LimitWaitForResetMinutes),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),

@@ -4,9 +4,16 @@ import {
   type ModelChainEntry,
   type ModelSelection,
   type OrchestrationV2Command,
+  type ProviderInstanceId,
   type ServerProvider,
-  type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
+import { chainEntryNamesModel } from "@t3tools/shared/modelChain";
+import {
+  pickBySeatRoom,
+  type SeatModelRoom,
+  seatModelRoom,
+  usageWindowMeters,
+} from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -23,6 +30,7 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -88,108 +96,33 @@ export function limitRecoveryCommand(
   };
 }
 
-const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
-  session: 0,
-  weekly: 1,
-  monthly: 2,
-  other: 3,
-};
-
-function shortestWindowFirst(a: ServerProviderUsageWindow, b: ServerProviderUsageWindow) {
-  const aMins = a.windowDurationMins ?? Number.POSITIVE_INFINITY;
-  const bMins = b.windowDurationMins ?? Number.POSITIVE_INFINITY;
-  if (aMins !== bMins) return aMins - bMins;
-  return WINDOW_KIND_ORDER[a.kind] - WINDOW_KIND_ORDER[b.kind];
-}
-
-/**
- * Whether `window` may meter `model`. Empty modelIds name no model the provider can tell
- * apart, such as an aggregate of per-model spend, so they may meter any of them.
- */
-function windowMeters(window: ServerProviderUsageWindow, model: string): boolean {
-  return (
-    (window.modelIds === undefined ||
-      window.modelIds.length === 0 ||
-      window.modelIds.includes(model)) &&
-    (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? ""))
-  );
-}
-
-/**
- * Percent left in the shortest window that applies to `model`, or null when the readings
- * show no room or cannot tell: missing, unavailable, without windows, or any window full.
- */
-function seatRoom(provider: ServerProvider, model: string): number | null {
-  const limits = provider.usageLimits;
-  if (
-    limits === undefined ||
-    limits.unavailable !== undefined ||
-    limits.needsUsageAccess === true ||
-    limits.zeroSpendCap === true
-  )
-    return null;
-  const windows = limits.windows.filter((window) => windowMeters(window, model));
-  if (windows.length === 0 || windows.some((window) => window.usedPercent >= 100)) return null;
-  const shortest = windows.toSorted(shortestWindowFirst)[0]!;
-  return 100 - shortest.usedPercent;
-}
-
-function seatModel(provider: ServerProvider, selection: ModelSelection): ModelSelection | null {
-  const same = provider.models.find(
-    (model) => model.slug === selection.model || model.aliases?.includes(selection.model),
-  );
-  if (same !== undefined)
-    return {
-      instanceId: provider.instanceId,
-      model: same.slug,
-      ...(selection.options === undefined ? {} : { options: selection.options }),
-    };
-  const fallback = provider.models.find((model) => model.isDefault) ?? provider.models[0];
-  return fallback === undefined ? null : { instanceId: provider.instanceId, model: fallback.slug };
-}
-
-/**
- * A seat the user picked for a limited thread takes it unless its readings show it full;
- * a seat that reports no readings cannot say, and the user chose it.
- */
-function pickedSeatOpen(provider: ServerProvider, model: string): boolean {
-  const limits = provider.usageLimits;
-  if (limits === undefined) return true;
-  if (limits.zeroSpendCap === true) return false;
-  return !limits.windows.some(
-    (window) =>
-      (window.modelIds === undefined || window.modelIds.includes(model)) &&
-      window.usedPercent >= 100,
-  );
-}
-
 const seatReady = (provider: ServerProvider) =>
   provider.enabled &&
   (provider.status === "ready" || provider.status === "warning") &&
   provider.availability !== "unavailable";
+
+const FULL: SeatModelRoom = { _tag: "full" };
 
 export interface LimitedThreadRule {
   /** `moveLimitedThreads`: the server may move a thread to another seat of its group. */
   readonly move: boolean;
   /** A reset this close stays on its own seat; 0 never waits. */
   readonly waitForResetMs: number;
-  /** `modelChain`: models a limited thread walks when no seat of its own model has room. */
+  /** `modelChain` while `continueLimitedThreadsDownModelChain` is on, else empty. */
   readonly chain?: ReadonlyArray<ModelChainEntry>;
 }
 
 /**
- * Percent left for `model` on `provider`, or null. A window that also meters a model the thread
- * is limited on there counts as full: its reading may predate the limit. A limited model no
- * window names may be metered by any of them.
+ * What `provider` can give `model` for this thread. A window that also meters a model the
+ * thread is limited on there counts as full: its reading may predate the limit. A limited model
+ * no window names may be metered by any of them.
  */
 function roomBesideLimits(
   provider: ServerProvider,
   model: string,
   context: ProjectionStore.ProjectionSeatMoveContext,
   nowMs: number,
-): number | null {
-  const room = seatRoom(provider, model);
-  if (room === null) return null;
+): SeatModelRoom {
   const limitedModels = context.limitedInstances.flatMap((entry) =>
     entry.instanceId === provider.instanceId && Date.parse(entry.resetAt) > nowMs
       ? [entry.model]
@@ -199,80 +132,105 @@ function roomBesideLimits(
   const windows = provider.usageLimits?.windows ?? [];
   const shared = limitedModels.some((limitedModel) => {
     if (limitedModel === undefined) return true;
-    const metering = windows.filter((window) => windowMeters(window, limitedModel));
-    return metering.length === 0 || metering.some((window) => windowMeters(window, model));
+    const metering = windows.filter((window) => usageWindowMeters(window, limitedModel));
+    return metering.length === 0 || metering.some((window) => usageWindowMeters(window, model));
   });
-  return shared ? null : room;
+  return shared ? FULL : seatModelRoom(provider, model, nowMs);
 }
 
-/** The entry's model on `provider` with the room it reports there, or null. */
-function chainEntryOnSeat(
-  provider: ServerProvider,
-  entry: ModelChainEntry,
+interface SeatCandidate {
+  readonly instanceId: ProviderInstanceId;
+  readonly selection: ModelSelection;
+  readonly room: SeatModelRoom;
+}
+
+/** Seats of the thread's group that run `entry`'s driver and list its model, with their room. */
+function entryCandidates(
+  entry: Pick<ModelChainEntry, "driver" | "model" | "options">,
   context: ProjectionStore.ProjectionSeatMoveContext,
+  providers: ReadonlyArray<ServerProvider>,
   nowMs: number,
-): { readonly selection: ModelSelection; readonly room: number } | null {
-  if (provider.driver !== entry.driver || !seatReady(provider)) return null;
-  const model = provider.models.find(
-    (candidate) => candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
-  );
-  if (model === undefined) return null;
-  const room = roomBesideLimits(provider, model.slug, context, nowMs);
-  return room === null
-    ? null
-    : {
+  inGroup: (instanceId: string) => boolean,
+): ReadonlyArray<SeatCandidate> {
+  return providers.flatMap((provider) => {
+    if (provider.driver !== entry.driver || !inGroup(provider.instanceId) || !seatReady(provider))
+      return [];
+    const model = provider.models.find(
+      (candidate) => candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
+    );
+    if (model === undefined) return [];
+    return [
+      {
+        instanceId: provider.instanceId,
         selection: {
           instanceId: provider.instanceId,
           model: model.slug,
           ...(entry.options === undefined ? {} : { options: entry.options }),
         },
-        room,
-      };
+        room: roomBesideLimits(provider, model.slug, context, nowMs),
+      },
+    ];
+  });
 }
 
 /**
- * The first entry after the thread's own model (from the top when the chain lacks it) with a seat
- * of the thread's group that reports room for its model, on the seat with the most room.
+ * Where a limited thread goes: with seat moves on, its own model on another seat of its group,
+ * then each chain entry after its model (from the top when the chain lacks it) on a seat of its
+ * group, picked by the rule new threads use: known room first, unknown after, full never.
+ * Accounts of different groups (personal, work) never take each other's threads, and a seat
+ * without a group only takes threads of other seats without one.
  */
-function chainTarget(
-  chain: ReadonlyArray<ModelChainEntry>,
+function limitedThreadTarget(
   context: ProjectionStore.ProjectionSeatMoveContext,
   providers: ReadonlyArray<ServerProvider>,
   nowMs: number,
   seatGroups: ReadonlyMap<string, string>,
-): ModelSelection | null {
+  rule: LimitedThreadRule,
+  chain: ReadonlyArray<ModelChainEntry>,
+): { readonly selection: ModelSelection; readonly sameModel: boolean } | null {
   const current = context.currentModelSelection;
   const seat = providers.find((provider) => provider.instanceId === current.instanceId);
+  if (seat === undefined) return null;
   const currentModel =
-    seat?.models.find(
+    seat.models.find(
       (model) => model.slug === current.model || model.aliases?.includes(current.model),
     )?.slug ?? current.model;
-  const isCurrent = (entry: ModelChainEntry) =>
-    entry.driver === seat?.driver &&
-    (entry.model === currentModel || entry.model === current.model);
-  // Accounts of different groups (personal, work) never take each other's threads.
   const group = seatGroups.get(context.failedInstanceId);
-  for (const entry of chain.slice(chain.findIndex(isCurrent) + 1)) {
-    if (isCurrent(entry)) continue;
-    const pick = providers
-      .flatMap((provider) => {
-        if (seatGroups.get(provider.instanceId) !== group) return [];
-        const target = chainEntryOnSeat(provider, entry, context, nowMs);
-        return target === null ? [] : [target];
-      })
-      .toSorted(
-        (a, b) => b.room - a.room || a.selection.instanceId.localeCompare(b.selection.instanceId),
-      )[0];
-    if (pick !== undefined) return pick.selection;
-  }
-  return null;
+  const inGroup = (instanceId: string) => seatGroups.get(instanceId) === group;
+  const limitedOn = (instanceId: string) =>
+    instanceId === context.failedInstanceId ||
+    context.limitedInstances.some(
+      (entry) => entry.instanceId === instanceId && Date.parse(entry.resetAt) > nowMs,
+    );
+  const isCurrent = (entry: ModelChainEntry) =>
+    chainEntryNamesModel(entry, seat.driver, currentModel) ||
+    chainEntryNamesModel(entry, seat.driver, current.model);
+  const own =
+    rule.move && group !== undefined
+      ? [{ driver: seat.driver, model: current.model, options: current.options, sameModel: true }]
+      : [];
+  const later = chain
+    .slice(chain.findIndex(isCurrent) + 1)
+    .filter((entry) => !isCurrent(entry))
+    .map((entry) => ({ ...entry, sameModel: false }));
+  const pick = pickBySeatRoom([...own, ...later], (entry) =>
+    entryCandidates(entry, context, providers, nowMs, inGroup).filter(
+      // The model it hit its limit on, on that seat, is no move.
+      (candidate) =>
+        !(
+          limitedOn(candidate.instanceId) &&
+          (entry.sameModel || candidate.selection.model === currentModel)
+        ),
+    ),
+  );
+  if (pick === null) return null;
+  return { selection: pick.candidate.selection, sameModel: pick.entry.sameModel };
 }
 
 /**
  * Commands for a usage-limited thread, or null while it waits for its reset. A seat the user
- * picked takes it at once; otherwise a reset within the wait window keeps it on its seat and
- * a later one moves it, with seat moves on, to a seat of its driver and group with room, or
- * failing that to the next model of the chain with a seat of its group with room.
+ * picked takes it at once unless its readings show it full; otherwise a reset within the wait
+ * window keeps it on its seat and a later one moves it by {@link limitedThreadTarget}.
  */
 export function seatMoveCommands(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -302,83 +260,48 @@ export function seatMoveCommands(
   );
   limited.add(context.failedInstanceId);
   const current = context.currentModelSelection;
+  const currentSeat = providers.find((provider) => provider.instanceId === current.instanceId);
   if (current.instanceId !== context.failedInstanceId) {
     // The thread already left the failed seat (the user, or an earlier sweep whose continue
     // did not land): continue there once it can take the thread, never move it again.
-    const seat = providers.find((provider) => provider.instanceId === current.instanceId);
     if (
-      seat === undefined ||
-      !seatReady(seat) ||
-      limited.has(seat.instanceId) ||
-      !pickedSeatOpen(seat, current.model)
+      currentSeat === undefined ||
+      !seatReady(currentSeat) ||
+      limited.has(currentSeat.instanceId) ||
+      seatModelRoom(currentSeat, current.model, nowMs)._tag === "full"
     )
       return null;
     return [continueCommand(thread.id, thread.latestRunId)];
   }
-  // The thread changed model on the failed seat (the user, or a fallback whose continue did
-  // not land): continue once that model has room of its own there.
+  // The thread changed model on the failed seat: continue once that model can run there.
   const modelChanged = context.failedModel !== undefined && current.model !== context.failedModel;
-  if (modelChanged) {
-    const seat = providers.find((provider) => provider.instanceId === current.instanceId);
-    if (
-      seat !== undefined &&
-      seatReady(seat) &&
-      roomBesideLimits(seat, current.model, context, nowMs) !== null
-    )
-      return [continueCommand(thread.id, thread.latestRunId)];
-  }
+  if (
+    modelChanged &&
+    currentSeat !== undefined &&
+    seatReady(currentSeat) &&
+    roomBesideLimits(currentSeat, current.model, context, nowMs)._tag !== "full"
+  )
+    return [continueCommand(thread.id, thread.latestRunId)];
   if (resetMs - nowMs <= rule.waitForResetMs) return null;
-  // A model the user picked is never swapped for another model of the chain.
-  const chain = modelChanged ? [] : (rule.chain ?? []);
-  const moved = rule.move ? seatMoveTarget(context, providers, seatGroups, limited) : null;
-  const target = moved ?? chainTarget(chain, context, providers, nowMs, seatGroups);
+  // A model the user picked is never swapped for another model of the chain; one the chain
+  // picked walks on.
+  const chain = modelChanged && context.movedByServer !== true ? [] : (rule.chain ?? []);
+  const target = limitedThreadTarget(context, providers, nowMs, seatGroups, rule, chain);
   if (target === null) return null;
   return [
     {
       type: "provider.switch",
       commandId: CommandId.make(
-        moved === null
-          ? `limit-chain:${thread.id}:${thread.latestRunId}:${target.instanceId}:${target.model}`
-          : `seat-move:${thread.id}:${thread.latestRunId}:${target.instanceId}`,
+        target.sameModel
+          ? `${ProjectionStore.SEAT_MOVE_COMMAND_PREFIX}${thread.id}:${thread.latestRunId}:${target.selection.instanceId}`
+          : `${ProjectionStore.LIMIT_CHAIN_COMMAND_PREFIX}${thread.id}:${thread.latestRunId}:${target.selection.instanceId}:${target.selection.model}`,
       ),
       threadId: thread.id,
-      modelSelection: target,
+      modelSelection: target.selection,
       expectedModelSelection: current,
     },
     continueCommand(thread.id, thread.latestRunId),
   ];
-}
-
-/** Another seat of the failed seat's driver and group with room for the current model. */
-function seatMoveTarget(
-  context: ProjectionStore.ProjectionSeatMoveContext,
-  providers: ReadonlyArray<ServerProvider>,
-  seatGroups: ReadonlyMap<string, string>,
-  limited: ReadonlySet<string>,
-): ModelSelection | null {
-  const current = context.currentModelSelection;
-  const source = providers.find((provider) => provider.instanceId === context.failedInstanceId);
-  if (source === undefined) return null;
-  // Accounts of different groups (personal, work) never take each other's threads.
-  const group = seatGroups.get(context.failedInstanceId);
-  if (group === undefined) return null;
-  const targets = providers.flatMap((provider) => {
-    if (
-      provider.driver !== source.driver ||
-      seatGroups.get(provider.instanceId) !== group ||
-      !seatReady(provider) ||
-      limited.has(provider.instanceId)
-    )
-      return [];
-    const selection = seatModel(provider, current);
-    if (selection === null) return [];
-    const room = seatRoom(provider, selection.model);
-    return room === null ? [] : [{ selection, room }];
-  });
-  const pick = targets.toSorted(
-    (a, b) => b.room - a.room || a.selection.instanceId.localeCompare(b.selection.instanceId),
-  )[0];
-  return pick?.selection ?? null;
 }
 
 /** Epoch ms of the next reset of a spent window on a seat of a chain model's driver. */
@@ -489,7 +412,8 @@ const makeSweep = Effect.gen(function* () {
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
-    const chain = preferences.modelChain;
+    // Walking the chain moves running work across models and providers, so it is its own setting.
+    const chain = preferences.continueLimitedThreadsDownModelChain ? preferences.modelChain : [];
     // A chain of one model has nowhere else to go.
     const walksChain = chain.length > 1;
     const candidates = yield* projections.getLimitRecoveryCandidates({

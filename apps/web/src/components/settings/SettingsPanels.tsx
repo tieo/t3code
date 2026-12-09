@@ -579,6 +579,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.moveLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.moveLimitedThreads
       ? [gt`Move to an account with room`]
       : []),
+    ...(settings.continueLimitedThreadsDownModelChain !==
+    DEFAULT_UNIFIED_SETTINGS.continueLimitedThreadsDownModelChain
+      ? [gt`Continue on the next model in the list`]
+      : []),
     ...(settings.limitWaitForResetMinutes !== DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes
       ? [gt`Wait for usage limit reset`]
       : []),
@@ -774,6 +778,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       moveLimitedThreads: DEFAULT_UNIFIED_SETTINGS.moveLimitedThreads,
+      continueLimitedThreadsDownModelChain:
+        DEFAULT_UNIFIED_SETTINGS.continueLimitedThreadsDownModelChain,
       limitWaitForResetMinutes: DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes,
       modelChain: DEFAULT_UNIFIED_SETTINGS.modelChain,
       agentInstructionFiles: DEFAULT_UNIFIED_SETTINGS.agentInstructionFiles,
@@ -2135,6 +2141,22 @@ export function ThreadsSettingsPanel() {
                 updateSettings({ moveLimitedThreads: Boolean(checked) })
               }
               aria-label={gt`Move to an account with room`}
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
+          {...setting("continue-limited-threads-down-model-chain")}
+          description={gt`A thread that hit its usage limit continues on the next model in Models, in order, that has room.`}
+          settingKeys={["continueLimitedThreadsDownModelChain"]}
+          control={
+            <ScopedSwitch
+              settingKeys={["continueLimitedThreadsDownModelChain"]}
+              checked={settings.continueLimitedThreadsDownModelChain}
+              onCheckedChange={(checked) =>
+                updateSettings({ continueLimitedThreadsDownModelChain: Boolean(checked) })
+              }
+              aria-label={gt`Continue on the next model in the list`}
             />
           }
         />

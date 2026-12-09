@@ -37,7 +37,7 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { SETTINGS_PICKER_TRIGGER_CLASSNAME } from "./settingsLayout";
 
-const entryKey = (entry: ModelChainEntry) => `${entry.driver}\u0000${entry.model}`;
+const entryKey = (entry: ModelChainEntry) => `${entry.instanceId}\u0000${entry.model}`;
 
 /** The entry's model as its seats list it, falling back to the stored slug. */
 function chainEntryModel(entry: ModelChainEntry, seats: ReadonlyArray<ProviderInstanceEntry>) {
@@ -70,6 +70,8 @@ export function ModelChainList(props: {
   readonly environmentId: EnvironmentId | null;
   readonly modelOptionsByInstance: ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>>;
   readonly getModelDisabledReason: (instanceId: ProviderInstanceId, model: string) => string | null;
+  /** A seat's group: a limited thread only moves to seats of its own group. */
+  readonly groupOf: (instanceId: ProviderInstanceId) => string | undefined;
   readonly onChange: (chain: ReadonlyArray<ModelChainEntry>) => void;
   readonly onOpenSeat: (instanceId: ProviderInstanceId) => void;
 }) {
@@ -124,7 +126,12 @@ export function ModelChainList(props: {
                 key={entryKey(entry)}
                 entry={entry}
                 rank={index + 1}
-                seats={props.entries.filter((seat) => seat.driverKind === entry.driver)}
+                seat={props.entries.find((seat) => seat.instanceId === entry.instanceId)}
+                seats={props.entries.filter(
+                  (seat) =>
+                    seat.driverKind === entry.driver &&
+                    props.groupOf(seat.instanceId) === props.groupOf(entry.instanceId),
+                )}
                 onRemove={() =>
                   props.onChange(props.chain.filter((other) => !sameModelChainEntry(other, entry)))
                 }
@@ -140,11 +147,10 @@ export function ModelChainList(props: {
             environmentId={props.environmentId}
             activeInstanceId={addable.instanceId}
             model={addable.models[0]!.slug}
-            selectedModels={props.chain.flatMap((entry) =>
-              props.entries
-                .filter((seat) => seat.driverKind === entry.driver)
-                .map((seat) => ({ instanceId: seat.instanceId, model: entry.model })),
-            )}
+            selectedModels={props.chain.map((entry) => ({
+              instanceId: entry.instanceId,
+              model: entry.model,
+            }))}
             lockedProvider={null}
             instanceEntries={props.entries}
             modelOptionsByInstance={props.modelOptionsByInstance}
@@ -155,7 +161,10 @@ export function ModelChainList(props: {
               const seat = props.entries.find((entry) => entry.instanceId === instanceId);
               if (seat === undefined) return;
               props.onChange(
-                dedupeModelChain([...props.chain, { driver: seat.driverKind, model }]),
+                dedupeModelChain([
+                  ...props.chain,
+                  { instanceId, driver: seat.driverKind, model },
+                ]),
               );
             }}
           />
@@ -168,6 +177,9 @@ export function ModelChainList(props: {
 function ModelChainRow(props: {
   readonly entry: ModelChainEntry;
   readonly rank: number;
+  /** The seat the entry was picked from; new threads start there. */
+  readonly seat: ProviderInstanceEntry | undefined;
+  /** Seats of the entry's driver in its seat's group, any of which a limited thread may take. */
   readonly seats: ReadonlyArray<ProviderInstanceEntry>;
   readonly onRemove: () => void;
   readonly onOpenSeat: (instanceId: ProviderInstanceId) => void;
@@ -185,6 +197,7 @@ function ModelChainRow(props: {
   const model = chainEntryModel(props.entry, props.seats);
   const modelName = model?.name ?? props.entry.model;
   const providerName = PROVIDER_DISPLAY_NAMES[props.entry.driver] ?? props.entry.driver;
+  const seatName = props.seat?.displayName ?? providerName;
   const usage = props.seats.map((seat) => ({
     seat,
     used: seatUsedPercent(seat, model?.slug ?? props.entry.model),
@@ -225,7 +238,7 @@ function ModelChainRow(props: {
         />
         <span className="flex min-w-0 flex-col">
           <span className="truncate text-sm font-medium text-foreground">{modelName}</span>
-          <span className="truncate text-xs text-muted-foreground">{providerName}</span>
+          <span className="truncate text-xs text-muted-foreground">{seatName}</span>
         </span>
       </span>
       <span className="col-start-3 row-start-2 flex flex-wrap items-center gap-1 @lg/model-chain:col-start-4 @lg/model-chain:row-start-1">
