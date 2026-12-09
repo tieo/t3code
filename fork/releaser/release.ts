@@ -1,0 +1,444 @@
+// Builds and publishes a fork release like .github/workflows/fork-release.yml
+// (same gates, archive, checksums and tag) without GitHub Actions, in an Ubuntu
+// 24.04 container on a heavy host; fork/README.md has usage. Modes: none (publish,
+// where gh is signed in), build (heavy host), steps (inside the container).
+import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
+
+const REPO = "tieo/t3code";
+const REPO_URL = `https://github.com/${REPO}.git`;
+const RESULT_PREFIX = "FORK_RELEASE_RESULT ";
+const TOOL_FILES = ["release.ts", "Containerfile"];
+const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
+
+interface BuildResult {
+  readonly tag: string;
+  readonly sha: string;
+  readonly version: string;
+  readonly outDir: string;
+  readonly files: ReadonlyArray<string>;
+}
+
+function log(message: string): void {
+  console.log(`[fork-release ${new Date().toISOString().slice(11, 19)}] ${message}`);
+}
+
+function run(
+  command: string,
+  args: ReadonlyArray<string>,
+  options: { cwd?: string; env?: NodeJS.ProcessEnv } = {},
+): void {
+  const result = NodeChildProcess.spawnSync(command, args, { stdio: "inherit", ...options });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(`${command} ${args.join(" ")} exited with ${result.status ?? result.signal}`);
+  }
+}
+
+function read(command: string, args: ReadonlyArray<string>, cwd?: string): string {
+  return NodeChildProcess.execFileSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    maxBuffer: 64 * 1024 * 1024,
+  }).trim();
+}
+
+/** Runs a command to completion without blocking the event loop, so two can run side by side. */
+function runAsync(
+  command: string,
+  args: ReadonlyArray<string>,
+  options: { cwd?: string; env?: NodeJS.ProcessEnv },
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = NodeChildProcess.spawn(command, args, { stdio: "inherit", ...options });
+    child.on("error", reject);
+    child.on("exit", (code, signal) =>
+      code === 0
+        ? resolve()
+        : reject(new Error(`${command} ${args.join(" ")} exited with ${code ?? signal}`)),
+    );
+  });
+}
+
+function flags(argv: ReadonlyArray<string>): Map<string, string | true> {
+  const out = new Map<string, string | true>();
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (!arg.startsWith("--")) throw new Error(`Unexpected argument ${arg}`);
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith("--")) out.set(arg.slice(2), true);
+    else {
+      out.set(arg.slice(2), next);
+      i++;
+    }
+  }
+  return out;
+}
+
+function stringFlag(values: Map<string, string | true>, name: string, fallback?: string): string {
+  const value = values.get(name);
+  if (typeof value === "string") return value;
+  if (fallback !== undefined) return fallback;
+  throw new Error(`--${name} is required`);
+}
+
+function sha256(file: string): string {
+  return NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(file)).digest("hex");
+}
+
+function elapsed(start: number): string {
+  const s = Math.round((Date.now() - start) / 1000);
+  return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
+}
+
+async function steps(values: Map<string, string | true>): Promise<void> {
+  const base = stringFlag(values, "base");
+  const version = stringFlag(values, "version");
+  const brand = stringFlag(values, "brand");
+  const outDir = stringFlag(values, "out");
+  const testConcurrency = stringFlag(values, "test-concurrency", "8");
+  const cwd = process.cwd();
+  const publicConfig = Object.fromEntries(
+    NodeFS.readFileSync(NodePath.join(cwd, ".env.example"), "utf8")
+      .split("\n")
+      .filter((line) => /^T3CODE_[A-Z_]+=/.test(line))
+      .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
+  );
+  const env = {
+    ...process.env,
+    ...publicConfig,
+    CI: "true",
+    PATH: `${NodePath.join(cwd, "node_modules/.bin")}:${process.env.PATH ?? ""}`,
+  };
+  const step = (name: string, command: string, args: ReadonlyArray<string>, extra = {}) => {
+    const start = Date.now();
+    log(`${name}...`);
+    run(command, args, { cwd, env: { ...env, ...extra } });
+    log(`${name} done in ${elapsed(start)}`);
+  };
+
+  step("Install dependencies", "pnpm", [
+    "install",
+    "--frozen-lockfile",
+    "--store-dir",
+    stringFlag(values, "store"),
+  ]);
+  step("Check our changes against the base", "vp", ["run", "check:changed", base]);
+
+  // The server suite and the Rust build share nothing, so they run side by side;
+  // the release build below rewrites package versions and must wait for the tests.
+  const monitorDir = NodePath.join(NodeOS.tmpdir(), "cli-resource-monitor");
+  const parallelStart = Date.now();
+  log("Server tests and resource monitor build...");
+  await Promise.all([
+    runAsync("vp", ["run", "test:cached", "--", "--concurrency", testConcurrency, "apps/server"], {
+      cwd,
+      env,
+    }),
+    runAsync(
+      "cargo",
+      [
+        "build",
+        "--locked",
+        "--release",
+        "--manifest-path",
+        "native/resource-monitor/Cargo.toml",
+        "--target",
+        "x86_64-unknown-linux-gnu",
+      ],
+      { cwd, env },
+    ),
+  ]);
+  log(`Server tests and resource monitor build done in ${elapsed(parallelStart)}`);
+  NodeFS.mkdirSync(NodePath.join(monitorDir, "linux-x64"), { recursive: true });
+  NodeFS.copyFileSync(
+    NodePath.join(
+      cwd,
+      "native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor",
+    ),
+    NodePath.join(monitorDir, "linux-x64/t3-resource-monitor"),
+  );
+
+  step("Align package versions", "node", ["scripts/update-release-package-versions.ts", version]);
+  step("Build server and web client", "vp", ["run", "--filter", "t3", "build"]);
+  // Upstream's release hands the client between jobs through upload-artifact,
+  // which drops hidden folders, so stock archives have no client/.well-known.
+  NodeFS.rmSync(NodePath.join(cwd, "apps/server/dist/client/.well-known"), {
+    recursive: true,
+    force: true,
+  });
+  step("Apply web client branding", "node", [
+    "scripts/apply-web-brand-assets.ts",
+    brand,
+    "apps/server/dist/client",
+  ]);
+  step(
+    "Build CLI single-executable",
+    "node",
+    ["apps/server/scripts/cli.ts", "build-exe", "--verbose"],
+    { T3CODE_TELEMETRY_CHANNEL: "dev" },
+  );
+  NodeFS.rmSync(outDir, { recursive: true, force: true });
+  step("Build CLI archive", "node", [
+    "scripts/build-cli-archive.ts",
+    "--platform",
+    "linux",
+    "--arch",
+    "x64",
+    "--version",
+    version,
+    "--resource-monitor-dir",
+    monitorDir,
+    "--output-dir",
+    outDir,
+  ]);
+  const archives = NodeFS.readdirSync(outDir);
+  if (archives.length !== 1) throw new Error(`Expected one archive, found ${archives.join(", ")}`);
+  step("Smoke-test CLI archive", "node", [
+    "scripts/smoke-cli-archive.ts",
+    "--archive",
+    NodePath.join(outDir, archives[0]!),
+    "--expect-version",
+    version,
+  ]);
+  NodeFS.writeFileSync(
+    NodePath.join(outDir, "SHA256SUMS"),
+    archives.map((name) => `${sha256(NodePath.join(outDir, name))}  ${name}\n`).join(""),
+  );
+}
+
+function build(values: Map<string, string | true>): void {
+  const sha = stringFlag(values, "sha");
+  const testConcurrency = stringFlag(values, "test-concurrency", "8");
+  const root = NodePath.join(NodeOS.homedir(), "scratch/fork-release");
+  const repo = NodePath.join(root, "repo");
+  const cache = NodePath.join(root, "cache");
+  const start = Date.now();
+
+  if (!NodeFS.existsSync(repo)) {
+    run("git", ["clone", "--filter=blob:none", "--no-checkout", REPO_URL, repo]);
+  }
+  // Tags too: the base is the upstream release tag main is rebased onto.
+  run("git", ["-C", repo, "fetch", "--force", "--tags", "--quiet", "origin", "main", sha]);
+
+  const worktree = NodePath.join(root, "builds", `${sha.slice(0, 12)}-${Date.now()}`);
+  run("git", ["-C", repo, "worktree", "add", "--no-checkout", "--detach", worktree, sha]);
+  run("git", ["-C", worktree, "sparse-checkout", "set", "--no-cone", "/*", "!/.repos/"]);
+  run("git", ["-C", worktree, "reset", "--hard", "--quiet", sha]);
+
+  const git = (...args: ReadonlyArray<string>) => read("git", ["-C", worktree, ...args]);
+  const base = git(
+    "describe",
+    "--tags",
+    "--abbrev=0",
+    "--match",
+    "v[0-9]*.[0-9]*.[0-9]*",
+    "--exclude",
+    "*-preview*",
+    "HEAD",
+  );
+  const version = base.slice(1);
+  const tag = `fork-${base}-${git("rev-parse", "--short=7", "HEAD")}`;
+  const brand = base.includes("-nightly.") ? "nightly" : "production";
+  log(`${sha} is ${tag} (base ${base}, brand ${brand})`);
+
+  const pkg = JSON.parse(NodeFS.readFileSync(NodePath.join(worktree, "package.json"), "utf8"));
+  const webPkg = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(worktree, "apps/web/package.json"), "utf8"),
+  );
+  const buildArgs = {
+    NODE_VERSION: String(pkg.engines.node),
+    PNPM_VERSION: String(pkg.packageManager).replace(/^pnpm@/, ""),
+    PLAYWRIGHT_VERSION: String(webPkg.devDependencies.playwright),
+  };
+  const containerfile = NodePath.join(HERE, "Containerfile");
+  const imageHash = NodeCrypto.createHash("sha256")
+    .update(NodeFS.readFileSync(containerfile))
+    .update(JSON.stringify(buildArgs))
+    .digest("hex")
+    .slice(0, 16);
+  const image = `localhost/fork-release-build:${imageHash}`;
+  const hasImage = NodeChildProcess.spawnSync("podman", ["image", "exists", image]).status === 0;
+  if (!hasImage) {
+    log(`Building image ${image}...`);
+    run("podman", [
+      "build",
+      "--file",
+      containerfile,
+      "--tag",
+      image,
+      ...Object.entries(buildArgs).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]),
+      HERE,
+    ]);
+  }
+
+  const outDir = NodePath.join(root, "out", tag);
+  for (const dir of ["pnpm-store", "cargo-registry", "cargo-git"]) {
+    NodeFS.mkdirSync(NodePath.join(cache, dir), { recursive: true });
+  }
+  // The container's root is this user, so everything it writes stays ours. The
+  // whole root is mounted at its own path so the worktree's .git link resolves.
+  // --cgroups=disabled keeps the build inside heavy-queue's unit and its memory cap.
+  run("podman", [
+    "run",
+    "--rm",
+    "--cgroups=disabled",
+    "--volume",
+    `${root}:${root}`,
+    "--volume",
+    `${HERE}:/tool:ro`,
+    "--volume",
+    `${NodePath.join(cache, "cargo-registry")}:/opt/cargo/registry`,
+    "--volume",
+    `${NodePath.join(cache, "cargo-git")}:/opt/cargo/git`,
+    "--workdir",
+    worktree,
+    image,
+    "node",
+    "/tool/release.ts",
+    "steps",
+    "--base",
+    base,
+    "--version",
+    version,
+    "--brand",
+    brand,
+    "--out",
+    outDir,
+    "--test-concurrency",
+    testConcurrency,
+    // Under the mounted root, so pnpm hard-links from the store instead of copying across mounts.
+    "--store",
+    NodePath.join(cache, "pnpm-store"),
+  ]);
+
+  run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
+  const result: BuildResult = {
+    tag,
+    sha,
+    version,
+    outDir,
+    files: NodeFS.readdirSync(outDir),
+  };
+  log(`Built ${tag} in ${elapsed(start)}`);
+  console.log(RESULT_PREFIX + JSON.stringify(result));
+}
+
+function heavyHostNode(host: string): string {
+  const nodes = read("ssh", [host, "ls -d /nix/store/*-nodejs-*/bin/node"])
+    .split("\n")
+    .map((path) => ({ path, version: /-nodejs-(?:slim-)?(\d+)\.(\d+)\.(\d+)/.exec(path) }))
+    .filter((n) => n.version !== null)
+    .map((n) => ({ path: n.path, v: n.version!.slice(1).map(Number) }))
+    .filter((n) => n.v[0]! >= 24)
+    .toSorted((a, b) => b.v[0]! - a.v[0]! || b.v[1]! - a.v[1]! || b.v[2]! - a.v[2]!);
+  if (nodes.length === 0) throw new Error(`No Node.js 24 or newer in ${host}'s Nix store`);
+  return nodes[0]!.path;
+}
+
+async function release(values: Map<string, string | true>): Promise<void> {
+  const host = stringFlag(values, "host", "build-host");
+  const rev = stringFlag(values, "rev", "main");
+  const mem = stringFlag(values, "mem", "8");
+  const dryRun = values.get("dry-run") === true;
+  const start = Date.now();
+
+  const sha = /^[0-9a-f]{40}$/.test(rev)
+    ? rev
+    : read("git", ["ls-remote", REPO_URL, `refs/heads/${rev}`]).split(/\s/)[0];
+  if (!sha) throw new Error(`${rev} not found on ${REPO}`);
+  log(`Releasing ${sha} on ${host}${dryRun ? " (dry run)" : ""}`);
+
+  const toolDir = "scratch/fork-release/tool";
+  run("ssh", [host, `mkdir -p ${toolDir}`]);
+  run("scp", ["-q", ...TOOL_FILES.map((f) => NodePath.join(HERE, f)), `${host}:${toolDir}/`]);
+
+  const node = heavyHostNode(host);
+  const output = await new Promise<string>((resolve, reject) => {
+    const child = NodeChildProcess.spawn(
+      "ssh",
+      [
+        host,
+        "heavy-queue",
+        "run",
+        "--agent",
+        "fork-release",
+        "--mem",
+        mem,
+        "--label",
+        `fork-release-${sha.slice(0, 7)}`,
+        "--",
+        node,
+        `${toolDir}/release.ts`,
+        "build",
+        "--sha",
+        sha,
+      ],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    let text = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      text += chunk.toString();
+      process.stdout.write(chunk);
+    });
+    child.on("error", reject);
+    child.on("exit", (code) =>
+      code === 0 ? resolve(text) : reject(new Error(`Build on ${host} exited with ${code}`)),
+    );
+  });
+  const line = output.split("\n").find((l) => l.startsWith(RESULT_PREFIX));
+  if (!line) throw new Error(`Build on ${host} reported no result`);
+  const result: BuildResult = JSON.parse(line.slice(RESULT_PREFIX.length));
+
+  const local = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
+  try {
+    run("scp", ["-q", ...result.files.map((f) => `${host}:${result.outDir}/${f}`), `${local}/`]);
+    const sums = NodeFS.readFileSync(NodePath.join(local, "SHA256SUMS"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => l.split(/\s+/) as [string, string]);
+    if (sums.length === 0) throw new Error("SHA256SUMS lists nothing");
+    for (const [hash, name] of sums) {
+      if (sha256(NodePath.join(local, name)) !== hash)
+        throw new Error(`${name} does not match SHA256SUMS`);
+    }
+    log(`Verified ${sums.map(([, n]) => n).join(", ")}`);
+    if (dryRun) {
+      log(`Dry run: ${result.tag} built in ${elapsed(start)}, not published`);
+      return;
+    }
+    run("gh", [
+      "release",
+      "create",
+      result.tag,
+      ...result.files.map((f) => NodePath.join(local, f)),
+      "--repo",
+      REPO,
+      "--target",
+      result.sha,
+      "--title",
+      result.tag,
+      "--notes",
+      "",
+      "--latest",
+    ]);
+    log(`Published ${result.tag} in ${elapsed(start)}`);
+  } finally {
+    NodeFS.rmSync(local, { recursive: true, force: true });
+  }
+}
+
+const [mode, ...rest] = process.argv.slice(2);
+try {
+  if (mode === "steps") await steps(flags(rest));
+  else if (mode === "build") build(flags(rest));
+  else await release(flags(mode === undefined ? [] : [mode, ...rest]));
+} catch (error) {
+  console.error(`[fork-release] ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}

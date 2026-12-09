@@ -1,0 +1,31 @@
+# The build environment of fork-release.yml's ubuntu-24.04 runner, for building
+# a release without GitHub Actions (fork/releaser/release.ts). The archive must be
+# built on Ubuntu: the single executable is the host's Node binary, and
+# build-cli-archive.ts copies libatomic out of its Ubuntu package.
+FROM docker.io/library/ubuntu:24.04
+
+ARG NODE_VERSION
+ARG PNPM_VERSION
+ARG PLAYWRIGHT_VERSION
+
+RUN apt-get update \
+  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    ca-certificates curl git xz-utils build-essential python3 libatomic1 patchelf jq unzip \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
+  | tar -xJ -C /usr/local --strip-components=1
+
+RUN mkdir -p /opt/pnpm \
+  && curl -fsSL "https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/pnpm-linux-x64.tar.gz" \
+  | tar -xz -C /opt/pnpm \
+  && ln -s /opt/pnpm/pnpm /usr/local/bin/pnpm
+
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN curl -fsSL https://sh.rustup.rs \
+  | sh -s -- -y --profile minimal --default-toolchain stable --target x86_64-unknown-linux-gnu
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN mkdir /tmp/pw && cd /tmp/pw \
+  && pnpm --config.store-dir=/tmp/pw/store dlx "playwright@${PLAYWRIGHT_VERSION}" install --with-deps --only-shell chromium \
+  && rm -rf /tmp/pw /var/lib/apt/lists/*
