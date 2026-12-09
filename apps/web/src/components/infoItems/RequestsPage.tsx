@@ -80,17 +80,18 @@ export function RequestsPage() {
     return (result?.seenAt ?? "") >= openedAt;
   };
   const onlyNew = filter === "new";
-  const needs = onlyNew ? view.needs.filter(isNew) : view.needs;
+  const needs = view.needs;
   const openEntries = onlyNew ? view.open.filter(isNew) : view.open;
   const newResults = view.results.filter(isNew);
   const earlier = view.results.filter((entry) => !isNew(entry));
-  const newCount = [...view.needs, ...view.open, ...view.results].filter(isNew).length;
+  // Decisions and actions count under Needs you, so New results counts results only.
+  const newCount = [...view.open, ...view.results].filter(isNew).length;
   const allCount = view.needs.length + view.open.length + view.results.length;
 
   const unknownNames = [...new Set([...info.unknown, ...open.unknown])].map(
     (id) => environments.find((environment) => environment.environmentId === id)?.label ?? id,
   );
-  const showNeeds = needs.length > 0;
+  const showNeeds = filter !== "new" && needs.length > 0;
   const showOpen = filter !== "needs" && openEntries.length > 0;
   const showNew = filter !== "needs" && newResults.length > 0;
   const showEarlier = filter === "all" && earlier.length > 0;
@@ -169,7 +170,11 @@ export function RequestsPage() {
             </Section>
           ) : null}
           {showNew ? (
-            <Section icon={<FlagIcon />} title={<T>New results</T>} count={newResults.length}>
+            <Section
+              icon={<FlagIcon />}
+              title={<T context="section of results about no request">Other results</T>}
+              count={newResults.length}
+            >
               {newResults.map((entry) => (
                 <EntryCard key={entry.key} entry={entry} />
               ))}
