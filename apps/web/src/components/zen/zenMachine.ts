@@ -965,8 +965,10 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
         removedByHandled.has(op.entry.commandId) ||
         takenBackHere.has(op.entry.commandId) ||
         droppedHere.has(op.entry.commandId) ||
-        replacedHere.has(op.entry.commandId) ||
-        endedHere.has(op.entry.commandId)
+        // Another window's entry a change here replaced still goes, so the store runs that change
+        // and the window that takes it on moves the notes the replacement drops.
+        ((replacedHere.has(op.entry.commandId) || endedHere.has(op.entry.commandId)) &&
+          (op.entry.queuedBy === undefined || op.entry.queuedBy === state.windowId))
       )
         return [];
       const seen = entries[op.entry.id];
@@ -1042,7 +1044,23 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
     const entry = sentMessageEntry(state, command);
     return entry === null ? [] : [{ op: "queue", entry: { ...entry, attempts: 1 } }];
   });
-  return [...unstored, ...out];
+  // An answer of its own this page replaced stays out of the store even where a stale copy of an
+  // earlier hand-off still carries it.
+  const ended = [
+    ...new Map(
+      state.outbox.writes
+        .flatMap((write) => write.ops)
+        .flatMap((op) =>
+          op.op === "queue" &&
+          op.entry.kind === "answer" &&
+          (replacedHere.has(op.entry.commandId) || endedHere.has(op.entry.commandId)) &&
+          (op.entry.queuedBy === undefined || op.entry.queuedBy === state.windowId)
+            ? [[op.entry.commandId, op.entry.id] as const]
+            : [],
+        ),
+    ),
+  ].map(([commandId, id]): ZenOutboxOp => ({ op: "take-back", id, commandId }));
+  return [...ended, ...unstored, ...out];
 }
 
 /**
@@ -2935,11 +2953,16 @@ function storeFailed(ctx: Ctx, writeId: number, uncertain = false) {
   // A claim goes on without the store only for an entry this window queued and alone holds.
   // A queueing waits for the store's word, which can still refuse it, as notes whose answer went.
   // A write that timed out may still have committed, so its follow-ups wait for its retry receipt.
-  const goesNow = ({ follow: then }: { readonly follow: ZenThen }) => {
+  // What this page handed on another page may store and send, so a change that takes it out waits.
+  const handed = new Set(outbox.handedOn.map((op) => op.entry.commandId as string));
+  const takesHanded = (op: number) =>
+    (write.optimistic[op]?.removed ?? []).some((gone) => handed.has(gone.commandId));
+  const goesNow = ({ op, follow: then }: { readonly op: number; readonly follow: ZenThen }) => {
     if (isUncertain || then.kind === "queued") return false;
     // Only a take-back or settle of a queueing the store refused too ends here; one handed on from
     // a closed page may meet its entry in the store or a stale copy in another window, so it waits.
-    if (then.kind === "taken-back") return then.adopted !== true && onlyHere(outbox, then.id);
+    if (then.kind === "taken-back")
+      return then.adopted !== true && onlyHere(outbox, then.id) && !takesHanded(op);
     if (then.kind === "settled") return then.adopted !== true && onlyHere(outbox, then.entry.id);
     const entry = outbox.entries[then.id];
     return entry !== undefined && ownOnlyHere(ctx.s, entry);
@@ -3753,6 +3776,10 @@ function apply(ctx: Ctx, event: ZenEvent) {
       if (ops.length === 0) return;
       // Even one this window queued before it went into the back-forward cache: another page
       // may hold the same hand-off, so it waits for the store.
+      // What it handed on and takes back now is its own again.
+      const taken = new Set(
+        ops.flatMap((op) => (op.op === "queue" ? [op.entry.commandId as string] : [])),
+      );
       setOutbox(ctx, {
         adopted: {
           ...s.outbox.adopted,
@@ -3760,6 +3787,16 @@ function apply(ctx: Ctx, event: ZenEvent) {
             ops.flatMap((op) => (op.op === "queue" ? [[op.entry.id, op.entry.commandId]] : [])),
           ),
         },
+        // A take-back of one still on its way gives back what that copy holds.
+        handedOn: s.outbox.handedOn.filter(
+          (op) =>
+            !taken.has(op.entry.commandId) ||
+            s.outbox.writes.some((write) =>
+              write.ops.some(
+                (pending) => pending.op === "take-back" && pending.commandId === op.entry.commandId,
+              ),
+            ),
+        ),
       });
       writeOutbox(
         ctx,
