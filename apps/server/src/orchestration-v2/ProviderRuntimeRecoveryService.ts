@@ -602,8 +602,8 @@ export const make = Effect.gen(function* () {
             ...run,
             status: "queued",
             queueHeld: true,
-            ...(run.queueHeld !== true ||
-            (retryableRuns.length > 0 && run.queueHoldReason === "usageLimit")
+            // A usage limit keeps its hold: the seat it waits on decides when the queue goes.
+            ...(run.queueHeld !== true
               ? { queueHoldReason: "restart" as const, queueHeldAt: run.queueHeldAt ?? now }
               : {}),
             ...(retryableRuns.length === 0 ? {} : { queuePosition: index + 1 }),

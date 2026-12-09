@@ -1630,16 +1630,33 @@ const claudeConfigDirOf = (
   homeDirectory: string,
 ) => path.resolve(environment.CLAUDE_CONFIG_DIR ?? path.join(homeDirectory, ".claude"));
 
+const claudeNativeTurnId = (attemptId: string) => `turn:${attemptId}`;
+
 /**
- * A steer's prompt uuid, derived so a restarted server can find it in the transcript. The turn
+ * A prompt or steer's uuid, derived so a restarted server can find it in the transcript. The turn
  * id keeps it fresh per offer: Claude skips a prompt whose uuid it already recorded.
  */
-function claudeSteerUuid(providerTurnId: string, messageId: string): string {
+function claudeMessageUuid(providerTurnId: string, messageId: string): string {
   const hex = NodeCrypto.createHash("sha256")
     .update(`t3-steer\u0000${providerTurnId}\u0000${messageId}`)
     .digest("hex");
   const variant = ((Number.parseInt(hex[16]!, 16) & 0x3) | 0x8).toString(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/** The uuid of the prompt that started a run attempt's turn. */
+export function claudeAttemptPromptUuid(
+  idAllocator: IdAllocator.IdAllocatorV2["Service"],
+  attemptId: string,
+  messageId: string,
+): string {
+  return claudeMessageUuid(
+    idAllocator.derive.providerTurn({
+      driver: CLAUDE_PROVIDER,
+      nativeTurnId: claudeNativeTurnId(attemptId),
+    }),
+    messageId,
+  );
 }
 
 /** A steer taken mid-turn is recorded as a queued_command attachment, one that ran next as a prompt. */
@@ -6628,7 +6645,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const toolCallPolicy = Option.getOrUndefined(yield* Effect.serviceOption(ToolCallPolicy));
-  const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
+  const { attachmentsDir, fileSystem, path, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
   ).pipe(
@@ -6876,8 +6893,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     messageDelivery: Effect.fn("ClaudeAdapterV2.messageDelivery")(
       function* (input: ProviderAdapter.ProviderAdapterV2MessageDeliveryInput) {
         const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId;
-        // Only steers carry a uuid derived from T3's ids; a prompt's uuid is random.
-        if (nativeThreadId == null || input.providerTurnId === null) return "unknown" as const;
+        // A steer names the turn it was offered to; a prompt, the attempt whose turn it started.
+        const promptUuid =
+          input.providerTurnId !== null
+            ? claudeMessageUuid(input.providerTurnId, input.messageId)
+            : input.attemptId !== null
+              ? claudeAttemptPromptUuid(idAllocator, input.attemptId, input.messageId)
+              : null;
+        if (nativeThreadId == null || promptUuid === null) return "unknown" as const;
         const transcript = yield* locateClaudeTranscriptIn(
           fileSystem,
           path,
@@ -6885,7 +6908,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           nativeThreadId,
         );
         if (transcript === undefined) return "unknown" as const;
-        const promptUuid = claudeSteerUuid(input.providerTurnId, input.messageId);
         return yield* findMessageInHistoryTail({
           path: transcript,
           sentAtMs: DateTime.toEpochMillis(input.sentAt),
@@ -15396,25 +15418,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             modelCatalog = yield* loadModelCatalog;
             const startedAt = yield* DateTime.now;
             const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread);
-            const nativeTurnId = `turn:${turnInput.attemptId}`;
-            // Use fresh uuids: native sessions can outlive this database, and Claude skips previously recorded prompts.
-            const promptUuid = isClaudeProviderContinuationTurn(turnInput)
-              ? null
-              : yield* random.uuidV4().pipe(
-                  Effect.filterOrFail(isClaudePromptUuid),
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderAdapter.ProviderAdapterProtocolError({
-                        driver: CLAUDE_PROVIDER,
-                        detail: "Failed to allocate a Claude prompt uuid.",
-                        payload: cause,
-                      }),
-                  ),
-                );
+            const nativeTurnId = claudeNativeTurnId(turnInput.attemptId);
             const providerTurnId = idAllocator.derive.providerTurn({
               driver: CLAUDE_PROVIDER,
               nativeTurnId,
             });
+            // Fresh per attempt, since Claude skips a prompt whose uuid it already recorded, and
+            // derived so a restarted server can find it in the transcript.
+            const promptUuid = isClaudeProviderContinuationTurn(turnInput)
+              ? null
+              : (claudeMessageUuid(providerTurnId, turnInput.message.messageId) as NonNullable<
+                  SDKUserMessage["uuid"]
+                >);
             const providerTurnOrdinal = turnInput.providerTurnOrdinal;
             const currentTurn = yield* Ref.get(activeTurn);
             if (currentTurn !== null) {
@@ -16128,7 +16143,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               }
             }
             // Claude echoes this uuid once it accepts the steer.
-            const steerUuid = claudeSteerUuid(
+            const steerUuid = claudeMessageUuid(
               turnInput.providerTurnId,
               turnInput.message.messageId,
             ) as NonNullable<SDKUserMessage["uuid"]>;
