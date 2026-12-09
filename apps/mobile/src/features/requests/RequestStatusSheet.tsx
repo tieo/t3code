@@ -33,6 +33,8 @@ const KIND_ICONS: Record<InfoItemKind, AppSymbolName> = {
   failure: "exclamationmark.triangle",
   decide: "signpost.right",
   act: "signpost.right",
+  status: "clock",
+  secret: "person.crop.circle",
 };
 
 function HistoryRow(props: {

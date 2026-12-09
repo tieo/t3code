@@ -291,7 +291,7 @@ const OpenItemListTool = Tool.make("open_item_list", {
 
 const TellUserTool = Tool.make("tell_user", {
   description:
-    "Tell the user what they need from this turn, once, where they look. `result`: work finished. `failure`: it did not work. `decide`: a choice only they make, with `options` (recommended first). `act`: something only they can do, with `url`. `about`: the open item it answers. `key`: a state that changes (a deploy, a limit), one slot per key; a newer call replaces it, `ended:true` clears it, `eta` says when it ends. No call for progress, acks or waiting.",
+    "Tell the user what they need from this turn, once, where they look. `result`: work finished. `failure`: it did not work. `decide`: a choice only they make, with `options` (recommended first). `act`: something only they can do, with `url`. `status`: what this session is doing while it runs on (a deploy, a build), with `eta`; your next status replaces it, `ended:true` clears it. `about`: the open item it answers. No call for acks or progress steps.",
   parameters: TellUserInput,
   success: TellUserResult,
   failure: OrchestratorMcpFailure,
