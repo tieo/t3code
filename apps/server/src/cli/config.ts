@@ -99,8 +99,10 @@ export const traceFileConfig = Config.String("T3CODE_TRACE_FILE").pipe(
   Config.option,
   Config.map(Option.getOrUndefined),
 );
+// A busy server writes about 50 MB of spans an hour; rotated files are gzipped to about a
+// seventh, so 200 of them keep a day and more in about 300 MB.
 export const traceMaxFilesConfig = Config.Int("T3CODE_TRACE_MAX_FILES").pipe(
-  Config.withDefault(10),
+  Config.withDefault(200),
 );
 
 const EnvServerConfig = Config.all({

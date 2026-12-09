@@ -3699,7 +3699,7 @@ export const layerWsRpc = (
         [WS_METHODS.serverGetTraceDiagnostics]: (_input) =>
           TraceDiagnostics.readTraceDiagnostics({
             traceFilePath: config.serverTracePath,
-            maxFiles: config.traceMaxFiles,
+            maxFiles: Math.min(config.traceMaxFiles, TraceDiagnostics.RECENT_TRACE_FILES),
           }),
         [WS_METHODS.serverGetProcessDiagnostics]: (_input) => processDiagnostics.read,
         [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
