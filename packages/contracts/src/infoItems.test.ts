@@ -1,0 +1,84 @@
+import { describe, expect, it } from "@effect/vitest";
+
+import { type TellUserInput, tellUserRefusal } from "./infoItems.ts";
+
+const now = "2026-12-09T12:00:00.000Z";
+
+describe("tellUserRefusal", () => {
+  it.each<[string, TellUserInput, string | null]>([
+    ["a plain result", { kind: "result", text: "Shipped." }, null],
+    [
+      "a decision with options",
+      { kind: "decide", text: "Ship now?", options: ["Now", "Later"] },
+      null,
+    ],
+    [
+      "an action with its page",
+      { kind: "act", text: "Sign in once.", url: "https://example.com/sign-in" },
+      null,
+    ],
+    [
+      "a keyed state with a guessed end",
+      { kind: "result", key: "deploy:host-a", text: "Building", eta: "2026-12-09T19:00:00Z" },
+      null,
+    ],
+    [
+      "a decision without options",
+      { kind: "decide", text: "Ship now?" },
+      'decide needs options: ["first = recommended", …], 2 to 6.',
+    ],
+    [
+      "a decision with one option",
+      { kind: "decide", text: "Ship now?", options: ["Now"] },
+      'decide needs options: ["first = recommended", …], 2 to 6.',
+    ],
+    [
+      "the same option twice",
+      { kind: "decide", text: "Ship now?", options: ["Now", "Now "] },
+      "two options are the same.",
+    ],
+    [
+      "options on a result",
+      { kind: "result", text: "Done.", options: ["a", "b"] },
+      "only decide takes options.",
+    ],
+    [
+      "an action without its page",
+      { kind: "act", text: "Sign in." },
+      "act needs url: the page where the user does it.",
+    ],
+    ["a relative url", { kind: "act", text: "Sign in.", url: "/login" }, "url is not an absolute URL."],
+    [
+      "an over-long result",
+      { kind: "result", text: "x".repeat(501) },
+      "text is 501 characters; keep it to 500, the part the user needs, and link the rest with `url`.",
+    ],
+    [
+      "a key with spaces",
+      { kind: "result", key: "my deploy", text: "Building" },
+      "key is letters, digits and : . _ / @ -, up to 80, like `deploy:staging`.",
+    ],
+    [
+      "ended without a key",
+      { kind: "result", text: "Over.", ended: true },
+      "ended needs the key it ends.",
+    ],
+    [
+      "an eta kind without an eta",
+      { kind: "result", key: "k", text: "a", etaKind: "known" },
+      "etaKind needs eta.",
+    ],
+    [
+      "an eta in the past",
+      { kind: "result", key: "k", text: "a", eta: "2026-12-09T11:00:00Z" },
+      "eta is in the past.",
+    ],
+    [
+      "an eta that is no time",
+      { kind: "result", key: "k", text: "a", eta: "tonight" },
+      "eta is not an ISO time like 2026-12-09T19:00:00Z.",
+    ],
+  ])("%s", (_name, input, expected) => {
+    expect(tellUserRefusal(input, now)).toBe(expected);
+  });
+});
