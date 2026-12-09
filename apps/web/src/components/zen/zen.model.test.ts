@@ -8523,9 +8523,9 @@ describe("Zen Round 11 invariants", () => {
     w2 = b.step(w2, { type: "adopt", ops: handed });
     w2 = b.pass(w2, 60_000);
     expect(b.sends).toEqual([]);
-    expect(zenRefusals(w2, queue[0]!.key).map((refusal) => [refusal.action, refusal.expired])).toEqual([
-      ["done", true],
-    ]);
+    expect(
+      zenRefusals(w2, queue[0]!.key).map((refusal) => [refusal.action, refusal.expired]),
+    ).toEqual([["done", true]]);
   });
 
   it("an entry another window started sending does not expire under it", () => {
