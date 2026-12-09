@@ -383,6 +383,8 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
   modelPickBasis: Schema.optionalKey(PersistedModelPickBasis),
+  /** The pick was made before a live snapshot recorded its basis; it restores without one. */
+  modelPickUnanchored: Schema.optionalKey(Schema.Literal(true)),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: Schema.optionalKey(ProviderInteractionMode),
 });
@@ -2350,6 +2352,7 @@ function normalizePersistedDraftsByThreadId(
     let activeProvider: ProviderInstanceId | null = null;
     let modelSelectionExplicit: true | undefined = undefined;
     let modelPickBasis: ComposerModelPickBasis | undefined = undefined;
+    let modelPickUnanchored = false;
 
     if (
       draftCandidate.modelSelectionByProvider &&
@@ -2360,6 +2363,7 @@ function normalizePersistedDraftsByThreadId(
       );
       activeProvider = normalizeProviderInstanceId(draftCandidate.activeProvider);
       modelSelectionExplicit = draftCandidate.modelSelectionExplicit === true ? true : undefined;
+      modelPickUnanchored = draftCandidate.modelPickUnanchored === true;
       modelPickBasis = isPersistedModelPickBasis(draftCandidate.modelPickBasis)
         ? draftCandidate.modelPickBasis
         : undefined;
@@ -2441,7 +2445,9 @@ function normalizePersistedDraftsByThreadId(
             ...(modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
             ...(modelPickBasis
               ? { modelPickBasis: modelPickBasis as DeepMutable<ComposerModelPickBasis> }
-              : {}),
+              : modelPickUnanchored
+                ? { modelPickUnanchored: true as const }
+                : {}),
           }
         : {}),
       ...(runtimeMode ? { runtimeMode } : {}),
@@ -2485,6 +2491,7 @@ function stripLegacyModelSeedsFromEmptyDraftSessions(
         modelSelectionByProvider: _modelSelectionByProvider,
         modelSelectionExplicit: _modelSelectionExplicit,
         modelPickBasis: _modelPickBasis,
+        modelPickUnanchored: _modelPickUnanchored,
         ...retained
       } = draft;
       return retained.runtimeMode || retained.interactionMode ? [[threadKey, retained]] : [];
@@ -2614,7 +2621,9 @@ export function partializeComposerDraftStoreState(
             ...(draft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
             ...(draft.modelPickBasis
               ? { modelPickBasis: draft.modelPickBasis as DeepMutable<ComposerModelPickBasis> }
-              : {}),
+              : draft.activeProvider && draft.modelSelectionByProvider[draft.activeProvider]
+                ? { modelPickUnanchored: true as const }
+                : {}),
           }
         : {}),
       ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
@@ -2903,7 +2912,7 @@ function toHydratedThreadDraft(
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
     ...(persistedDraft.modelPickBasis
       ? { modelPickBasis: persistedDraft.modelPickBasis }
-      : restoredPick
+      : restoredPick && persistedDraft.modelPickUnanchored !== true
         ? { modelPickBasis: restoredComposerModelPickBasis(restoredPick) }
         : {}),
     runtimeMode: persistedDraft.runtimeMode ?? null,
