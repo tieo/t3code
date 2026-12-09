@@ -276,6 +276,12 @@ import {
 } from "./CommandPaletteThreadItems";
 import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
 import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
+import { hostFilterAdmits } from "@t3tools/client-runtime/state/host-filter";
+import { useHostScope } from "../hooks/useHostScope";
+import {
+  HOST_FILTER_GROUP,
+  useCommandPaletteHostFilterItem,
+} from "./CommandPaletteHostFilterItems";
 import {
   PORT_FORWARD_GROUP_PREFIX,
   useCommandPalettePortForwardItem,
@@ -645,6 +651,11 @@ function OpenCommandPaletteDialog(props: {
     useQuietThreadProjection(activeThreadRefForSubagents)?.projection ?? null;
   const activeDescendantSubagentShells = useDescendantSubagentShells(activeThreadRefForSubagents);
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
+  const hostFilterItem = useCommandPaletteHostFilterItem();
+  const hostScope = useHostScope();
+  const hostScopeLabels = hostScope.options.flatMap((option) =>
+    hostScope.chosen.includes(option.environmentId) ? [option.label] : [],
+  );
   const portForwardItem = useCommandPalettePortForwardItem({
     activeThread: activeThread ?? null,
     query: deferredQuery,
@@ -770,6 +781,7 @@ function OpenCommandPaletteDialog(props: {
   const projectPickerEntries = buildSidebarProjectPickerEntries({
     groups: pickableProjectGroups(projectGroups),
     preferredProjectRef: contextualProjectRef,
+    hostScope: hostScope.chosen,
   });
   const pickerProjects = projectPickerEntries.map(({ group, targetProject }) => ({
     ...targetProject,
@@ -1114,6 +1126,7 @@ function OpenCommandPaletteDialog(props: {
           const group = projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
           const contextualProjectIsEligible =
             contextualProjectRef !== null &&
+            hostFilterAdmits(hostScope.chosen, contextualProjectRef.environmentId) &&
             group?.memberProjects.some(
               (member) =>
                 member.environmentId === contextualProjectRef.environmentId &&
@@ -1976,6 +1989,7 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push(changeThemeItem);
   actionItems.push(changeAppearanceItem);
+  if (hostFilterItem) actionItems.push(hostFilterItem);
 
   actionItems.push(themeEditorItem);
 
@@ -2202,7 +2216,9 @@ function OpenCommandPaletteDialog(props: {
                 ? changeThemeItem.groups
                 : currentView?.groups[0]?.value === "appearance"
                   ? changeAppearanceItem.groups
-                  : (currentView?.groups ?? rootGroups);
+                  : currentView?.groups[0]?.value === HOST_FILTER_GROUP && hostFilterItem
+                    ? hostFilterItem.groups
+                    : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
@@ -2246,6 +2262,9 @@ function OpenCommandPaletteDialog(props: {
             )
           : allThreadItems,
       threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
+      ...(hostScopeLabels.length === 0 || isLinkedThreadSearch
+        ? {}
+        : { threadsLabel: gt`Threads on ${{ hosts: hostScopeLabels.join(", ") }}` }),
       now: searchNow,
     },
     messages,

@@ -8,6 +8,8 @@ export type ThreadActionMenuId =
   | "find"
   | "popout"
   | "new-thread-on-branch"
+  | "filter-by-project"
+  | "filter-by-host"
   | "turn-into-project"
   | "project-settings"
   | "pin"
@@ -115,6 +117,15 @@ export interface ThreadActionMenuState {
   /** The groups this thread can join. */
   readonly groups?: ReadonlyArray<ThreadGroup>;
   readonly branch: string | null;
+  readonly projectFilter?: {
+    readonly label: string;
+    readonly isActive: boolean;
+  } | null;
+  /** Offered when threads come from more than one host. */
+  readonly hostFilter?: {
+    readonly label: string;
+    readonly isActive: boolean;
+  } | null;
   readonly isPinned: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
@@ -640,6 +651,28 @@ export function buildThreadActionMenuItems(
             icon: "monitor-up",
             // A move waits for nothing: the server refuses one while a turn runs.
             disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.projectFilter
+      ? [
+          {
+            id: "filter-by-project" as const,
+            label: state.projectFilter.isActive
+              ? resolve(msg("Show all projects"))
+              : resolve(msg`Filter by ${{ project: state.projectFilter.label }}`),
+            icon: "folder-tree",
+          },
+        ]
+      : []),
+    ...(state.hostFilter
+      ? [
+          {
+            id: "filter-by-host" as const,
+            label: state.hostFilter.isActive
+              ? resolve(msg("Show all hosts"))
+              : resolve(msg`Filter by ${{ host: state.hostFilter.label }}`),
+            icon: "server",
           },
         ]
       : []),

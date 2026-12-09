@@ -1,7 +1,5 @@
-import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import { hostFilterOptions } from "@t3tools/client-runtime/state/host-filter";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
-import * as Arr from "effect/Array";
-import * as Order from "effect/Order";
 
 import { msg } from "gt-react-native";
 
@@ -20,23 +18,10 @@ export function homeListFilterEnvironments(
   environments: ReadonlyArray<WorkspaceEnvironment>,
   machineByEnvironmentId: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>,
 ) {
-  return orderPinnedEnvironmentsFirst(
-    Arr.sort(
-      environments
-        .filter((environment) => environment.isEnabled)
-        .map((environment) => ({
-          environmentId: environment.environmentId,
-          label: environment.environmentLabel,
-          icon: ENVIRONMENT_MACHINE_SYMBOLS[
-            machineByEnvironmentId.get(environment.environmentId) ?? "server"
-          ],
-          connectionState: environment.connectionState,
-          isPinned: environment.isPinned,
-        })),
-      Order.mapInput(Order.String, (environment: { readonly label: string }) => environment.label),
-    ),
-    (environment) => environment.isPinned,
-  );
+  return hostFilterOptions(environments).map((option) => ({
+    ...option,
+    icon: ENVIRONMENT_MACHINE_SYMBOLS[machineByEnvironmentId.get(option.environmentId) ?? "server"],
+  }));
 }
 
 export interface HomeListFilterMenuProject {
