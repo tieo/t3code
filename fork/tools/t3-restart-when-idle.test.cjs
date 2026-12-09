@@ -64,6 +64,23 @@ test("never restarts while a run is active, however long the new build waits", (
   assert.equal(later.stdout, "");
 });
 
+test("with --restart-after, a busy server restarts once the build has waited that long", () => {
+  const { run, mark, calls } = makeEnv(["running"]);
+  assert.equal(run(undefined, ["--restart-after", "30"]).status, 0);
+  assert.equal(calls(), "");
+  const early = new Date(Date.now() - 20 * 60_000);
+  fs.utimesSync(mark, early, early);
+  assert.equal(run(undefined, ["--restart-after", "30"]).stdout, "");
+  assert.equal(calls(), "");
+  const late = new Date(Date.now() - 31 * 60_000);
+  fs.utimesSync(mark, late, late);
+  const restarted = run(undefined, ["--restart-after", "30"]);
+  assert.equal(restarted.status, 0, restarted.stderr);
+  assert.match(calls(), /--user restart t3code\.service/);
+  assert.match(restarted.stdout, /after waiting 31 min with 1 active run/);
+  assert.equal(fs.existsSync(mark), false);
+});
+
 test("restarts when --env value differs even if binary matches, and skips when both match", () => {
   const { run, calls } = makeEnv(["completed"]);
   const curBin = fs.readFileSync(`/proc/${process.pid}/cmdline`, "utf8").split("\0")[0];
