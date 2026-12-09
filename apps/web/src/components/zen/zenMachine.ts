@@ -2575,6 +2575,11 @@ function sendStep(ctx: Ctx, id: string, commandId: string) {
   const sending = ctx.s.outbox.sending[id];
   if (sending === undefined || sending.entry.commandId !== commandId) return;
   const entry = ctx.s.outbox.entries[id] ?? sending.entry;
+  // An end this window took on meanwhile, as from a closed page's hand-off, ends the send too.
+  if (entry.commandId === commandId && entry.settled !== undefined) {
+    setOutbox(ctx, { sending: without(ctx.s.outbox.sending, id) });
+    return;
+  }
   const sendId = `${id}#${sending.step}#${ctx.io.newId()}`;
   setOutbox(ctx, {
     sending: { ...ctx.s.outbox.sending, [id]: { ...sending, entry, sendId, at: ctx.io.now } },
@@ -2746,7 +2751,15 @@ function settledHere(
       }
       // Refused, as when the question was answered elsewhere: it can never go out, nor can the
       // notes after it. Typed text and notes move to the thread's message box.
-      const notes = removed.filter((gone) => gone.id !== entry.id);
+      // Notes this page handed on before it wrote them here are the page that took them's.
+      const notes = removed.filter(
+        (gone) =>
+          gone.id !== entry.id &&
+          !(
+            ctx.s.outbox.stored[gone.id]?.commandId !== gone.commandId &&
+            ctx.s.outbox.handedOn.some((op) => op.entry.commandId === gone.commandId)
+          ),
+      );
       const kept = keepText(ctx, [entry, ...notes]);
       dropClosingOf(ctx, entry.commandId);
       ctx.effects.push({
@@ -3042,6 +3055,11 @@ function handedOff(ctx: Ctx) {
         return [seen?.commandId === op.entry.commandId ? { ...op, entry: seen } : op];
       }),
     ),
+    // A send still out from here went on as an entry tried once, as the hand-off carries it.
+    ...handed.flatMap((command): ReadonlyArray<Extract<ZenOutboxOp, { op: "queue" }>> => {
+      const entry = sentMessageEntry(s, command);
+      return entry === null ? [] : [{ op: "queue", entry: { ...entry, attempts: 1 } }];
+    }),
   ];
   setOutbox(ctx, {
     ...viewOf(
@@ -3589,7 +3607,16 @@ function placePins(ctx: Ctx) {
     // An answer on its way from here takes the pins after it once it lands.
     if (states.some(([commandId]) => ctx.s.commands[commandId]?.kind === "answer")) continue;
     const entry = outboxAnswer(ctx.s, set.thread, set.requestId);
-    if (entry !== undefined && states.some(([commandId]) => commandId === entry.commandId)) {
+    // An answer this page handed on goes from the page that took it, which cannot take these pins.
+    const handedAway =
+      entry !== undefined &&
+      ctx.s.outbox.stored[entry.id]?.commandId !== entry.commandId &&
+      ctx.s.outbox.handedOn.some((op) => op.entry.commandId === entry.commandId);
+    if (
+      entry !== undefined &&
+      !handedAway &&
+      states.some(([commandId]) => commandId === entry.commandId)
+    ) {
       queueNotes(ctx, key, entry.id, entry.itemKey, entry.item ?? null);
       continue;
     }

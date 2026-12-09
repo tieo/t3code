@@ -963,6 +963,30 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [["!(gaveAway(op.entry.id) || given)", "!gaveAway(op.entry.id)"]],
   },
+  {
+    name: "R93 a send still out leaves the view of the page that handed it on",
+    rule: "Zen moves on",
+    file: "zenMachine.ts",
+    edits: [["      return entry === null ? [] : [{ op: \"queue\", entry: { ...entry, attempts: 1 } }];\n    }),\n  ];", "      return entry === null ? [] : [];\n    }),\n  ];"]],
+  },
+  {
+    name: "R94 a claim made before an end handed on still sends",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [["  if (entry.commandId === commandId && entry.settled !== undefined) {", "  if (false) {"]],
+  },
+  {
+    name: "R95 a refusal here moves notes another page took too",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [["            ctx.s.outbox.handedOn.some((op) => op.entry.commandId === gone.commandId)", "            false"]],
+  },
+  {
+    name: "R96 pins queue after an answer this page handed on",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [["      !handedAway &&\n", ""]],
+  },
 ];
 
 const web = NodePath.join(import.meta.dirname, "..");
