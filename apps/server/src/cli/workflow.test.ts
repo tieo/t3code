@@ -31,6 +31,7 @@ vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const noKeptSession = Layer.mock(ServerSecretStore)({
     get: () => Effect.succeedNone,
     set: () => Effect.void,
+    create: () => Effect.void,
   });
   return {
     ...actual,
@@ -104,7 +105,12 @@ const runCli = (
       Effect.flip,
       Effect.orElseSucceed(() => undefined),
     );
-    return { error, calls, errors: yield* TestConsole.errorLines };
+    return {
+      error,
+      calls,
+      errors: yield* TestConsole.errorLines,
+      sessions: _session.mock.calls.map(([options]) => options),
+    };
   }).pipe(
     Effect.scoped,
     // Not this process's own: a test run inside an agent's thread would answer as that thread.
@@ -150,5 +156,35 @@ it.effect("cancel sends --reason, and steers nothing when the run cannot take it
       );
       assert.include(errors, said);
     }
+  }),
+);
+
+it.effect("signal answers as the calling thread on the one session it keeps for signals", () =>
+  Effect.gen(function* () {
+    sessionLabels.length = 0;
+    const answer = (title: string) =>
+      runCli(
+        ["signal", '{"choice":"Merge"}', "--run", "run-1", "--wait", "merge"],
+        (tool) =>
+          Effect.succeed({
+            structuredContent:
+              tool === "t3_thread_read" ? { thread: { title } } : { delivery: "delivered" },
+          }),
+        { T3CODE_THREAD_ID: "thread-1" },
+      );
+    const first = yield* answer("Review pr-1");
+    const second = yield* answer("Fix flaky test");
+    assert.isUndefined(first.error);
+    assert.isUndefined(second.error);
+
+    // A session per title would write a row, and keep a file, for every thread that answers.
+    assert.deepStrictEqual(
+      new Set(sessionLabels),
+      new Set(["t3 thread cli", "t3 workflow signal"]),
+    );
+    assert.deepStrictEqual(
+      [first, second].map(({ sessions }) => sessions.at(-1)?.headers),
+      [{ "t3-client-label": "Review%20pr-1" }, { "t3-client-label": "Fix%20flaky%20test" }],
+    );
   }),
 );
