@@ -624,9 +624,8 @@ describe("seatMoveCommands", () => {
         provider("claude-new", [window(10)]),
       ];
       assert.equal(
-        switchTarget(
-          walk(providers, { groups: new Map([...seats, ["claude-new", "personal"]]) }),
-        )?.instanceId,
+        switchTarget(walk(providers, { groups: new Map([...seats, ["claude-new", "personal"]]) }))
+          ?.instanceId,
         "claude-new",
       );
     });
@@ -634,7 +633,11 @@ describe("seatMoveCommands", () => {
     it("takes only the seat an entry is pinned to", () => {
       const pinned = [
         chain[0]!,
-        { driver: claudeAgent, model: "claude-opus", instanceId: ProviderInstanceId.make("claude-a") },
+        {
+          driver: claudeAgent,
+          model: "claude-opus",
+          instanceId: ProviderInstanceId.make("claude-a"),
+        },
       ];
       const providers = [
         agySeat("agy-a", [gemini(100), claude(100)]),

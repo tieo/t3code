@@ -131,7 +131,9 @@ export function seatModelRoom(seat: ServerProvider, model: string, nowMs: number
   const metering = limits.windows.filter((window) => usageWindowMeters(window, model));
   if (
     metering.length === 0 ||
-    metering.some((window) => window.resetsAt !== undefined && !(Date.parse(window.resetsAt) > nowMs))
+    metering.some(
+      (window) => window.resetsAt !== undefined && !(Date.parse(window.resetsAt) > nowMs),
+    )
   )
     return UNKNOWN_ROOM;
   return {
@@ -145,7 +147,10 @@ export function seatModelRoom(seat: ServerProvider, model: string, nowMs: number
  * seat whose readings show room, on its seat with the most room; failing that the first entry with
  * a seat whose readings cannot tell; never a seat whose readings show it full.
  */
-export function pickBySeatRoom<Entry, Candidate extends { readonly room: SeatModelRoom; readonly instanceId: string }>(
+export function pickBySeatRoom<
+  Entry,
+  Candidate extends { readonly room: SeatModelRoom; readonly instanceId: string },
+>(
   entries: ReadonlyArray<Entry>,
   candidatesOf: (entry: Entry) => ReadonlyArray<Candidate>,
 ): { readonly entry: Entry; readonly candidate: Candidate } | null {
