@@ -4,11 +4,17 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
   RunAttemptId,
   RunId,
 } from "@t3tools/contracts";
 
-import { unsentManualContinuationSource } from "./orchestrationV2ManualContinuation.ts";
+import * as DateTime from "effect/DateTime";
+
+import {
+  unsentManualContinuationSource,
+  usageLimitRefusedContinuationSource,
+} from "./orchestrationV2ManualContinuation.ts";
 
 // The source only reads id/manualContinuationOfRunId on runs, runId+attemptOrdinal+reason+id
 // on attempts, and runAttemptId on turns, so the fixtures carry just those fields.
@@ -90,5 +96,56 @@ describe("unsentManualContinuationSource", () => {
         projection([source], [a1], [dropped]),
       ),
     ).toBe(source);
+  });
+});
+
+describe("usageLimitRefusedContinuationSource", () => {
+  const failed = (id: string, manualContinuationOfRunId?: string) =>
+    ({
+      id,
+      manualContinuationOfRunId,
+      status: "failed",
+      rootNodeId: `node-${id}`,
+    }) as unknown as OrchestrationV2Run;
+  const failure = (runId: string, failureClass: string) =>
+    ({
+      type: "error",
+      status: "failed",
+      runId,
+      nodeId: `node-${runId}`,
+      ordinal: 1,
+      id: `error-${runId}`,
+      updatedAt: DateTime.makeUnsafe("2026-12-09T12:00:00Z"),
+      failure: { class: failureClass },
+    }) as unknown as OrchestrationV2TurnItem;
+  const limited = (
+    runs: OrchestrationV2Run[],
+    turnItems: OrchestrationV2TurnItem[],
+    continuation = run("next", runs.at(-1)!.id),
+  ) => usageLimitRefusedContinuationSource(continuation, { runs, turnItems });
+
+  it("names the run whose message a usage limit refused", () => {
+    const source = failed("src");
+    expect(limited([source], [failure("src", "usage_limit")])).toBe(source);
+  });
+
+  it("walks back to the first message through continuations the limit also refused", () => {
+    const root = failed("root");
+    expect(
+      limited(
+        [root, failed("mid", "root")],
+        [failure("root", "usage_limit"), failure("mid", "usage_limit")],
+      ),
+    ).toBe(root);
+  });
+
+  it("names nothing for a run that failed for another reason, or one before it", () => {
+    expect(limited([failed("src")], [failure("src", "provider_error")])).toBeUndefined();
+    expect(
+      limited(
+        [failed("root"), failed("mid", "root")],
+        [failure("root", "provider_error"), failure("mid", "usage_limit")],
+      ),
+    ).toBeUndefined();
   });
 });
