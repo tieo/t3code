@@ -256,6 +256,7 @@ const FLEX_SHRINK = { flexShrink: 1 } as const;
 const ICON_SLOT = { width: 20 } as const;
 const ICON_SLOT_TOP = { width: 20, paddingTop: 3 } as const;
 const CHEVRON_SLOT = { width: 16, alignItems: "center" } as const;
+const NOTICE_LINE = { marginLeft: 26, paddingBottom: 4 } as const;
 const USER_OUTER_LAYOUT = {
   paddingLeft: 56,
   paddingRight: 16,
@@ -1091,6 +1092,8 @@ const WorkRow = memo(function WorkRow(props: {
   // A sign-in notice opens its sheet instead; signed in, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn;
   const canExpand = row.canExpand && notifiedThreadId === undefined && !opensMcpSignIn;
+  const noticeLine =
+    item.type === "system_notice" && row.detail && row.detail !== label ? row.detail : null;
   const header = (
     <Pressable
       onPress={() => {
@@ -1180,6 +1183,11 @@ const WorkRow = memo(function WorkRow(props: {
       ) : (
         header
       )}
+      {noticeLine ? (
+        <Text fontSize={14} color={theme.muted} layout={NOTICE_LINE}>
+          {noticeLine}
+        </Text>
+      ) : null}
       {!expanded ? null : row.fetchesDetail ? (
         <FetchedWorkRowDetail row={row} />
       ) : (

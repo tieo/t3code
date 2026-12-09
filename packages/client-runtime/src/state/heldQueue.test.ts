@@ -71,6 +71,22 @@ describe("heldQueue selectors", () => {
     expect(result.unheldQueuedRuns).toEqual([normal, legacyUnheld]);
   });
 
+  it("names when a provider failure hold is sent again on its own", () => {
+    const summary = deriveHeldQueueSummaryFromRuns({
+      heldRuns: [
+        {
+          run: makeRun("r1", 1, {
+            queueHeld: true,
+            queueHoldReason: "failure",
+            queueRetryAt: DateTime.makeUnsafe("2026-12-08T02:01:00.000Z"),
+          }),
+          text: "waiting",
+        },
+      ],
+    });
+    expect(summary?.retryAt).toBe("2026-12-08T02:01:00.000Z");
+  });
+
   it("derives summary with earliest queueHeldAt, first preview, and legacy unknown reason", () => {
     const legacy = deriveHeldQueueSummaryFromRuns({
       heldRuns: [
@@ -96,6 +112,7 @@ describe("heldQueue selectors", () => {
       reason: null,
       firstPreview: "first line message",
       usageLimitResetAt: null,
+      retryAt: null,
     });
 
     const presentation = resolveHeldQueuePresentation({

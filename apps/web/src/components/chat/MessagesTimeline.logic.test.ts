@@ -148,6 +148,42 @@ describe("deriveMessagesTimelineRows", () => {
     },
   );
 
+  it("labels a titled notice with its title and keeps its message as the line beneath", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const source: OrchestrationV2ProjectedTurnItem = {
+      ...fixture.visibleTurnItems[0]!,
+      sourceItemId: TurnItemId.make("retry-notice"),
+      item: {
+        id: TurnItemId.make("retry-notice"),
+        threadId: fixture.threadId,
+        runId: fixture.runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        startedAt: DateTime.makeUnsafe(fixture.time(1)),
+        completedAt: DateTime.makeUnsafe(fixture.time(1)),
+        updatedAt: DateTime.makeUnsafe(fixture.time(1)),
+        type: "system_notice",
+        level: "info",
+        title: "Retrying automatically",
+        message: "T3 sends the waiting messages again in 1 minute (retry 1 of 3).",
+        status: "completed",
+      },
+    };
+    const [notice] = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [source],
+      optimisticMessages: [],
+    });
+    if (notice?.kind !== "work") throw new Error("Expected a notice work entry");
+    expect(workEntryDisplayLabel(notice.entry, undefined)).toBe("Retrying automatically");
+    expect(notice.entry.detail).toBe(
+      "T3 sends the waiting messages again in 1 minute (retry 1 of 3).",
+    );
+  });
+
   it.each(["running", "completed", "superseded"] as const)(
     "keeps system notices visible as non-failing warnings through %s work",
     (state) => {
