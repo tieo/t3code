@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as OpenItems from "../openItems/OpenItems.ts";
@@ -20,6 +21,20 @@ const layer = InfoItems.layer.pipe(
   Layer.provideMerge(OpenItems.layer),
   Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
 );
+
+/** What a sweep alerts: listed, then claimed as its alert went out. */
+const takeOverdue = Effect.gen(function* () {
+  const infos = yield* InfoItems.InfoItems;
+  const { slots } = yield* infos.overdue();
+  yield* infos.claimOverdue({ slots: slots.map((item) => item.itemId), owed: [] });
+  return slots;
+});
+const takeOwedOverdue = Effect.gen(function* () {
+  const infos = yield* InfoItems.InfoItems;
+  const { owed } = yield* infos.overdue();
+  yield* infos.claimOverdue({ slots: [], owed });
+  return owed;
+});
 
 const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 const inMinutes = (minutes: number) =>
@@ -184,16 +199,67 @@ it.layer(layer)("InfoItems", (it) => {
         input: { kind: "result", key: "seat:work", text: "Resets", eta: yield* inMinutes(5) },
         model: "model-a",
       });
-      assert.deepStrictEqual(yield* infos.takeOverdue(), []);
+      assert.deepStrictEqual(yield* takeOverdue, []);
       yield* TestClock.adjust("6 minutes");
-      const overdue = yield* infos.takeOverdue();
+      // Listing claims nothing: an alert that could not go out is listed again next sweep.
+      const listed = (yield* infos.overdue()).slots.filter((item) => item.key === "seat:work");
+      assert.strictEqual(listed.length, 1);
+      assert.strictEqual(
+        (yield* infos.missRates()).find((row) => row.model === "model-a")?.feltMissesToday ?? 0,
+        0,
+      );
+      const overdue = yield* takeOverdue;
       assert.deepStrictEqual(
         overdue.map((item) => [item.key, item.threadId]),
         [["seat:work", worker]],
       );
-      assert.deepStrictEqual(yield* infos.takeOverdue(), []);
+      assert.deepStrictEqual(yield* takeOverdue, []);
       const rate = (yield* infos.missRates()).find((row) => row.model === "model-a");
       assert.strictEqual(rate?.feltMissesToday, 1);
+    }),
+  );
+
+  it.effect("a wait already overdue when overdue alerts began never alerts or counts", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const openItems = yield* OpenItems.OpenItems;
+      const infos = yield* InfoItems.InfoItems;
+      const owner = ThreadId.make("thread-before-baseline");
+      const slot = yield* infos.tell({
+        threadId: owner,
+        input: { kind: "result", key: "old:slot", text: "Old", eta: yield* inMinutes(5) },
+        model: "model-old",
+      });
+      const request = yield* openItems.create({
+        text: "an old request",
+        kind: "request",
+        askerThreadId: asker,
+        blockedOnThreadId: owner,
+      });
+      yield* openItems.progress({
+        itemId: request.itemId,
+        note: "On it",
+        byThreadId: owner,
+        waitUntil: yield* inMinutes(5),
+      });
+      // Both waits passed before the baseline the store recorded when it first ran.
+      const before = "1969-12-31T00:00:00.000Z";
+      yield* sql`UPDATE info_items SET eta = ${before} WHERE item_id = ${slot.itemId}`;
+      yield* sql`UPDATE open_items SET wait_until = ${before} WHERE item_id = ${request.itemId}`;
+      yield* TestClock.adjust("10 minutes");
+      const { slots, owed } = yield* infos.overdue();
+      assert.deepStrictEqual(
+        slots.filter((item) => item.threadId === owner),
+        [],
+      );
+      assert.deepStrictEqual(
+        owed.filter((item) => item.ownerThreadId === owner),
+        [],
+      );
+      assert.strictEqual(
+        (yield* infos.missRates()).find((row) => row.model === "model-old")?.feltMissesToday ?? 0,
+        0,
+      );
     }),
   );
 
@@ -306,14 +372,14 @@ it.layer(layer)("InfoItems", (it) => {
           model: "model-d",
         });
         yield* TestClock.adjust("6 minutes");
-        assert.strictEqual((yield* infos.takeOverdue()).length, 1);
+        assert.strictEqual((yield* takeOverdue).length, 1);
         yield* infos.tell({
           threadId: worker,
           input: { kind: "result", key: "crawl:once", text: "Still crawling" },
           model: "model-d",
         });
         yield* TestClock.adjust("2 minutes");
-        assert.deepStrictEqual(yield* infos.takeOverdue(), []);
+        assert.deepStrictEqual(yield* takeOverdue, []);
         const rate = (yield* infos.missRates()).find((row) => row.model === "model-d");
         assert.strictEqual(rate?.feltMissesToday, 1);
       }),
@@ -342,7 +408,7 @@ it.layer(layer)("InfoItems", (it) => {
       });
       assert.strictEqual(told.etaKind, "estimate");
       yield* TestClock.adjust("30 minutes");
-      assert.deepStrictEqual(yield* infos.takeOverdue(), []);
+      assert.deepStrictEqual(yield* takeOverdue, []);
       const rate = (yield* infos.missRates()).find((row) => row.model === "model-e");
       assert.strictEqual(rate?.feltMissesToday ?? 0, 0);
     }),
@@ -502,73 +568,110 @@ it.layer(layer)("InfoItems", (it) => {
     }),
   );
 
-  it.effect("a phone step stays until its session ends it or tells its next act or status", () =>
-    Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
-      const session = ThreadId.make("thread-phone");
-      const other = ThreadId.make("thread-phone-other");
-      const phoneStepsOf = (threadId: ThreadId) =>
-        infos
-          .listLive()
-          .pipe(
-            Effect.map((live) =>
-              live.items.filter((item) => item.step === "phone" && item.threadId === threadId),
-            ),
-          );
-      const askPhone = (threadId: ThreadId, key?: string) =>
-        infos.tell({
-          threadId,
+  it.effect(
+    "a phone step stays until its session ends it, moves on, archives or passes its eta",
+    () =>
+      Effect.gen(function* () {
+        const infos = yield* InfoItems.InfoItems;
+        const session = ThreadId.make("thread-phone");
+        const other = ThreadId.make("thread-phone-other");
+        const phoneStepsOf = (threadId: ThreadId) =>
+          infos
+            .listLive()
+            .pipe(
+              Effect.map((live) =>
+                live.items.filter((item) => item.step === "phone" && item.threadId === threadId),
+              ),
+            );
+        const askPhone = (threadId: ThreadId, key?: string) =>
+          infos.tell({
+            threadId,
+            input: {
+              kind: "act",
+              text: "Type the code from the text message.",
+              url: "https://forms.example/p/1",
+              step: "phone",
+              ...(key === undefined ? {} : { key }),
+            },
+          });
+
+        yield* askPhone(session, "sign-in:bank");
+        yield* askPhone(other);
+        assert.deepStrictEqual(
+          (yield* phoneStepsOf(session)).map((item) => [item.kind, item.step, item.state]),
+          [["act", "phone", "stored"]],
+        );
+        // A result of another session leaves it.
+        yield* infos.tell({ threadId: worker, input: { kind: "result", text: "Elsewhere." } });
+        assert.strictEqual((yield* phoneStepsOf(session)).length, 1);
+        // The caller ends it with its key.
+        yield* infos.tell({
+          threadId: session,
           input: {
             kind: "act",
-            text: "Type the code from the text message.",
+            key: "sign-in:bank",
+            text: "Signed in.",
             url: "https://forms.example/p/1",
-            step: "phone",
-            ...(key === undefined ? {} : { key }),
+            ended: true,
           },
         });
+        assert.deepStrictEqual(yield* phoneStepsOf(session), []);
 
-      yield* askPhone(session, "sign-in:bank");
-      yield* askPhone(other);
-      assert.deepStrictEqual(
-        (yield* phoneStepsOf(session)).map((item) => [item.kind, item.step, item.state]),
-        [["act", "phone", "stored"]],
-      );
-      // A result tells nothing about the phone, so the step stays.
-      yield* infos.tell({ threadId: session, input: { kind: "result", text: "Form filled." } });
-      assert.strictEqual((yield* phoneStepsOf(session)).length, 1);
-      // The caller ends it with its key.
-      yield* infos.tell({
-        threadId: session,
-        input: {
-          kind: "act",
-          key: "sign-in:bank",
-          text: "Signed in.",
-          url: "https://forms.example/p/1",
-          ended: true,
-        },
-      });
-      assert.deepStrictEqual(yield* phoneStepsOf(session), []);
+        // Or the session moves on: its next status ends the step, another session's stays.
+        yield* askPhone(session);
+        yield* infos.tell({ threadId: session, input: { kind: "status", text: "Paying" } });
+        assert.deepStrictEqual(yield* phoneStepsOf(session), []);
+        assert.strictEqual((yield* phoneStepsOf(other)).length, 1);
 
-      // Or the session moves on: its next status ends the step, another session's stays.
-      yield* askPhone(session);
-      yield* infos.tell({ threadId: session, input: { kind: "status", text: "Paying" } });
-      assert.deepStrictEqual(yield* phoneStepsOf(session), []);
-      assert.strictEqual((yield* phoneStepsOf(other)).length, 1);
+        // A new act replaces it the same way.
+        yield* askPhone(session);
+        yield* infos.tell({
+          threadId: session,
+          input: { kind: "act", text: "Approve the payment.", url: "https://pay.example/" },
+        });
+        const acts = (yield* infos.listLive()).items.filter(
+          (item) => item.kind === "act" && item.threadId === session,
+        );
+        assert.deepStrictEqual(
+          acts.map((item) => [item.text, item.step]),
+          [["Approve the payment.", undefined]],
+        );
 
-      // A new act replaces it the same way.
-      yield* askPhone(session);
-      yield* infos.tell({
-        threadId: session,
-        input: { kind: "act", text: "Approve the payment.", url: "https://pay.example/" },
-      });
-      const acts = (yield* infos.listLive()).items.filter(
-        (item) => item.kind === "act" && item.threadId === session,
-      );
-      assert.deepStrictEqual(
-        acts.map((item) => [item.text, item.step]),
-        [["Approve the payment.", undefined]],
-      );
-    }),
+        // The session's next result or failure ends it: it moved on past the phone.
+        for (const kind of ["result", "failure"] as const) {
+          yield* askPhone(session);
+          yield* infos.tell({ threadId: session, input: { kind, text: "Form sent." } });
+          assert.deepStrictEqual(yield* phoneStepsOf(session), []);
+        }
+
+        // A step with an eta ends once it passes, and alerts nobody.
+        yield* infos.tell({
+          threadId: session,
+          input: {
+            kind: "act",
+            key: "sign-in:eta",
+            text: "Approve in the bank app.",
+            url: "https://forms.example/p/2",
+            step: "phone",
+            eta: yield* inMinutes(5),
+          },
+        });
+        yield* infos.endPastPhoneSteps();
+        assert.strictEqual((yield* phoneStepsOf(session)).length, 1);
+        yield* TestClock.adjust("6 minutes");
+        yield* infos.endPastPhoneSteps();
+        assert.deepStrictEqual(yield* phoneStepsOf(session), []);
+        assert.deepStrictEqual(
+          (yield* infos.overdue()).slots.filter((item) => item.threadId === session),
+          [],
+        );
+
+        // Archiving or deleting the session ends it.
+        yield* askPhone(session);
+        yield* infos.endThread(session);
+        assert.deepStrictEqual(yield* phoneStepsOf(session), []);
+        assert.strictEqual((yield* phoneStepsOf(other)).length, 1);
+      }),
   );
 
   it.effect("a status past its own eta alerts its session once", () =>
@@ -581,13 +684,13 @@ it.layer(layer)("InfoItems", (it) => {
         model: "model-status",
       });
       yield* TestClock.adjust("6 minutes");
-      const overdue = (yield* infos.takeOverdue()).filter((item) => item.threadId === session);
+      const overdue = (yield* takeOverdue).filter((item) => item.threadId === session);
       assert.deepStrictEqual(
         overdue.map((item) => item.kind),
         ["status"],
       );
       assert.deepStrictEqual(
-        (yield* infos.takeOverdue()).filter((item) => item.threadId === session),
+        (yield* takeOverdue).filter((item) => item.threadId === session),
         [],
       );
     }),
@@ -628,13 +731,26 @@ it.layer(layer)("InfoItems", (it) => {
         const [again] = yield* secretsOf(session);
         yield* infos.markDone([again!.itemId]);
         assert.deepStrictEqual(yield* secretsOf(session), []);
+
+        // Retry names the session and what it asks for; a finished item retries nothing.
+        yield* infos.recordLapsedSecret({ threadId: session, label: "Router key" });
+        const [retried] = yield* secretsOf(session);
+        assert.deepStrictEqual(yield* infos.secretToRetry(retried!.itemId), {
+          threadId: session,
+          label: "Router key",
+        });
+        const refused = yield* infos.secretToRetry(again!.itemId).pipe(Effect.flip);
+        assert.strictEqual(refused._tag, "InfoItemRefusedError");
+
+        // Archiving or deleting the session ends it.
+        yield* infos.endThread(session);
+        assert.deepStrictEqual(yield* secretsOf(session), []);
       }),
   );
 
   it.effect("an open item past its waitUntil alerts its owner once per waitUntil", () =>
     Effect.gen(function* () {
       const openItems = yield* OpenItems.OpenItems;
-      const infos = yield* InfoItems.InfoItems;
       const owner = ThreadId.make("thread-owed");
       const request = yield* openItems.create({
         text: "display how long it will take",
@@ -642,7 +758,7 @@ it.layer(layer)("InfoItems", (it) => {
         askerThreadId: asker,
         blockedOnThreadId: owner,
       });
-      const mine = Effect.map(infos.takeOwedOverdue(), (items) =>
+      const mine = Effect.map(takeOwedOverdue, (items) =>
         items.filter((item) => item.itemId === request.itemId),
       );
       const waitUntil = yield* inMinutes(10);
