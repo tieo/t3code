@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   type Project,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   SecretRef,
   type ServerSettingsPatch,
@@ -263,6 +264,38 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
                     [id]: { mcpServers: { linear, [name]: server! } },
                   },
                 };
+              }),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
+it.effect("t3_environment_preferences_update sets the model order and reads it back", () => {
+  const modelChain = [
+    { driver: ProviderDriverKind.make("antigravity"), model: "gemini-4-neon" },
+    { driver: ProviderDriverKind.make("claudeAgent"), model: "claude-opus-5-5" },
+  ];
+  let saved: ServerSettingsPatch | undefined;
+  return Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("t3_environment_preferences_update", { modelChain })
+      .pipe(Stream.unwrap, Stream.runCollect);
+
+    expect(saved?.modelChain).toEqual(modelChain);
+    expect(result.at(-1)?.result).toMatchObject({ modelChain });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            updateSettings: (patch) =>
+              Effect.sync(() => {
+                saved = patch;
+                return { ...DEFAULT_SERVER_SETTINGS, modelChain: patch.modelChain ?? [] };
               }),
           }),
         ),
