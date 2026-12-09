@@ -239,17 +239,6 @@ describe("reconcileComposerModelPick", () => {
     );
   });
 
-  it("anchors anew when the thread reaches a model this client sent", () => {
-    const sent = selection("claudeAgent", "claude-sonnet-5-5");
-    expect(reconcileComposerModelPick(pick, picked, sent, [sent])).toEqual({
-      _tag: "record",
-      basis: { pick, thread: sent },
-    });
-    expect(reconcileComposerModelPick(pick, picked, selection("seat-second"), [sent])._tag).toBe(
-      "release",
-    );
-  });
-
   it("records anew for a pick made after the thread moved", () => {
     const later = selection("claudeAgent", "claude-sonnet-5-5");
     expect(reconcileComposerModelPick(later, picked, selection("seat-second"))).toEqual({

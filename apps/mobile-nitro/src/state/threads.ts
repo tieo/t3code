@@ -29,7 +29,7 @@ import {
 } from "@t3tools/contracts";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { rememberOwnThreadModelSelection } from "@t3tools/client-runtime/state/composer-model-pick";
+import { sentModelPickBasis } from "@t3tools/client-runtime/state/composer-model-pick";
 import { Atom } from "effect/reactivity";
 
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
@@ -206,9 +206,7 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
     input: { threadId: ref.threadId, modelSelection: pick },
   }).then((result) => {
     // Released on the reply, so a later pick from another client shows.
-    if (result._tag !== "Success") return;
-    rememberOwnThreadModelSelection(appAtomRegistry, ref, pick);
-    releaseComposerModelPick(ref, pick);
+    if (result._tag === "Success") releaseComposerModelPick(ref, pick);
   });
 }
 
@@ -249,8 +247,17 @@ export function sendMessage(
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = settings.modelSelection;
-  const modelSelection =
-    pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
+  const modelPick =
+    pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection)
+      ? {
+          modelSelection: pick,
+          modelPickBasis: sentModelPickBasis(
+            pick,
+            settings.modelPickBasis,
+            thread.projection.thread,
+          ),
+        }
+      : undefined;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
@@ -277,7 +284,7 @@ export function sendMessage(
             attachments: [],
             idleCompaction: "onReturn",
           },
-          ...(modelSelection ? { modelSelection } : {}),
+          ...modelPick,
           runtimeMode,
           interactionMode,
           dispatchMode: "queue",
@@ -299,7 +306,7 @@ export function sendMessage(
           attachments: input.attachments ?? [],
           ...(input.context === undefined ? {} : { context: input.context }),
         },
-        ...(modelSelection ? { modelSelection } : {}),
+        ...modelPick,
         runtimeMode,
         interactionMode,
         dispatchMode,
@@ -311,11 +318,7 @@ export function sendMessage(
       ? send()
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   ).then((result) => {
-    if (result._tag === "Success" && pick !== undefined) {
-      // The thread reaching this model later, even from a queued turn, is this composer's doing.
-      if (modelSelection) rememberOwnThreadModelSelection(appAtomRegistry, input, modelSelection);
-      releaseComposerModelPick(input, pick);
-    }
+    if (result._tag === "Success" && pick !== undefined) releaseComposerModelPick(input, pick);
     return result;
   });
 }
