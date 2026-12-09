@@ -777,6 +777,92 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
       ],
     ],
   },
+  {
+    name: "R70 a page back from the back-forward cache finishes what another page took from it",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [['    case "handed-off":\n      handedOff(ctx);\n      return;', '    case "handed-off":\n      return;']],
+  },
+  {
+    name: "R72 a page back from the back-forward cache retries the failed changes it handed on",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        '(op.op === "claim" || op.op === "release") && !gaveAway(op.id) ? [index] : [],',
+        "[index],",
+      ],
+    ],
+  },
+  {
+    name: "R73 a page back from the back-forward cache goes on sending an entry another page took",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "sending: Object.fromEntries(Object.entries(outbox.sending).filter(([id]) => !gaveAway(id))),",
+        "sending: outbox.sending,",
+      ],
+    ],
+  },
+  {
+    name: "R74 a page back from the back-forward cache settles replies another page took",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "Object.entries(s.commands).filter(([, command]) => !handed.includes(command)),",
+        "Object.entries(s.commands),",
+      ],
+    ],
+  },
+  {
+    name: "R75 a page back from the back-forward cache forgets what another page took from it",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [["    ...outbox.handedOn,\n    ...outbox.writes.flatMap", "    ...outbox.handedOn.filter(() => false),\n    ...[].flatMap"]],
+  },
+  {
+    name: "R76 a closing page does not hand on dropping a stored refusal",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        'if (op.op === "drop") return droppedHere.has(op.commandId) ? [] : [op];',
+        'if (op.op === "drop") return [];',
+      ],
+    ],
+  },
+  {
+    name: "R77 a page taking a hand-off ignores the drops in it",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [['            op.op === "drop" ||\n', ""]],
+  },
+  {
+    name: "R78 a queueing does not say what it replaced here",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [["? { ...op, ends: removed.map((gone) => gone.commandId) }", "? op"]],
+  },
+  {
+    name: "R79 the store brings back an answer replaced where it never held it",
+    rule: "delivered once",
+    file: "zenOutbox.ts",
+    edits: [["for (const ended of op.ends ?? [])", "for (const ended of [] as string[])"]],
+  },
+  {
+    name: "R80 the store brings back an entry taken back before it held it",
+    rule: "delivered once",
+    file: "zenOutbox.ts",
+    edits: [["if (current === undefined && gone[op.commandId] === undefined) {", "if (false) {"]],
+  },
+  {
+    name: "R81 an entry taken from a hand-off goes out without the store",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [["    s.outbox.adopted[entry.id] !== entry.commandId &&\n", ""]],
+  },
 ];
 
 const web = NodePath.join(import.meta.dirname, "..");
@@ -821,7 +907,7 @@ function check(mutation: Mutation, index: number): Promise<Result> {
   if (mutation.rule !== "")
     args.push(
       "-t",
-      `${mutation.rule}|Zen model regressions|Zen Round 9 invariants|Zen Round 10 invariants`,
+      `${mutation.rule}|Zen model regressions|Zen Round \\d+ invariants`,
     );
   return new Promise((resolve) => {
     NodeChildProcess.execFile(
