@@ -173,6 +173,11 @@ export interface ZenClosing {
   readonly commands: Readonly<Record<string, boolean>>;
   /** The item as the user saw it at each command; any change since means the server moved on. */
   readonly revisions: Readonly<Record<string, string>>;
+  /**
+   * Commands sent while connected that this page handed on from the back-forward cache: as a send
+   * still out here, each holds the flag until its entry ends.
+   */
+  readonly handed?: Readonly<Record<string, true>>;
 }
 
 type ZenCommand = (
@@ -861,12 +866,14 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
   // Commands a later queueing here replaced, even ones this page held only as handed on: a copy
   // adopted back afterwards is stale.
   const endedHere = new Set<string>();
+  const queuedByOf = new Map<string, string | undefined>();
   for (const write of state.outbox.writes) {
     for (const [index, op] of write.ops.entries()) {
       if (op.op === "queue") {
         for (const ended of op.ends ?? []) endedHere.add(ended);
         unstoredQueued.add(op.entry.commandId);
         if (!write.failed || write.hadUncertain === true) maybeStoredQueued.add(op.entry.commandId);
+        queuedByOf.set(op.entry.commandId, op.entry.queuedBy);
         for (const gone of write.optimistic[index]?.removed ?? []) {
           replacedBy.set(gone.commandId, op.entry.commandId);
           if (unstoredQueued.has(gone.commandId)) replacedHere.add(gone.commandId);
@@ -987,6 +994,10 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
         baseOp.entry.after !== undefined
       ) {
         const target = finalCommand(baseOp.afterCommand);
+        // Notes go with a replacement only when the same window gave both; another's leave with
+        // the answer they were made for.
+        if (target !== baseOp.afterCommand && queuedByOf.get(target) !== baseOp.entry.queuedBy)
+          return [baseOp];
         if (settledOk.has(target)) {
           const { afterCommand: _afterCommand, ...opRest } = baseOp;
           const { after: _after, ...entryRest } = baseOp.entry;
@@ -2990,19 +3001,43 @@ function handedOff(ctx: Ctx) {
         from: command.advance,
       };
   }
+  const handedIds = new Set(
+    Object.entries(s.commands).flatMap(([commandId, command]) =>
+      handed.includes(command) ? [commandId] : [],
+    ),
+  );
   patch(ctx, {
     commands: Object.fromEntries(
       Object.entries(s.commands).filter(([, command]) => !handed.includes(command)),
     ),
     dock,
     leaving,
+    closing: Object.fromEntries(
+      Object.entries(s.closing).map(([key, flag]) => {
+        const ids = Object.keys(flag.commands).filter((commandId) => handedIds.has(commandId));
+        if (ids.length === 0) return [key, flag];
+        return [
+          key,
+          {
+            ...flag,
+            handed: { ...flag.handed, ...Object.fromEntries(ids.map((id) => [id, true])) },
+          },
+        ];
+      }),
+    ),
   });
   // Each as this window last saw it, so one it already tried stays tried.
   const handedOn = [
     ...outbox.handedOn,
     ...outbox.writes.flatMap((write) =>
       write.ops.flatMap((op): ReadonlyArray<Extract<ZenOutboxOp, { op: "queue" }>> => {
-        if (op.op !== "queue" || !gaveAway(op.entry.id)) return [];
+        // Any queueing the store refused went with the hand-off, one that replaces a stored entry too.
+        const given =
+          write.failed &&
+          write.hadUncertain !== true &&
+          outbox.stored[op.op === "queue" ? op.entry.id : ""]?.commandId !==
+            (op.op === "queue" ? op.entry.commandId : "");
+        if (op.op !== "queue" || !(gaveAway(op.entry.id) || given)) return [];
         const seen = outbox.entries[op.entry.id];
         return [seen?.commandId === op.entry.commandId ? { ...op, entry: seen } : op];
       }),
@@ -3056,12 +3091,14 @@ function retryStore(ctx: Ctx) {
   const optimistic: ZenOutboxOpResult[] = [];
   const settledOk = new Set<string>();
   const replacedBy = new Map<string, string>();
+  const queuedByOf = new Map<string, string | undefined>();
   for (const write of failed) {
     for (const [index, op] of write.ops.entries()) {
-      if (op.op === "queue")
+      if (op.op === "queue") {
+        queuedByOf.set(op.entry.commandId, op.entry.queuedBy);
         for (const gone of write.optimistic[index]?.removed ?? [])
           replacedBy.set(gone.commandId, op.entry.commandId);
-      else if (op.op === "settle" && op.outcome === "ok") settledOk.add(op.commandId);
+      } else if (op.op === "settle" && op.outcome === "ok") settledOk.add(op.commandId);
     }
   }
   const finalCommand = (commandId: string) => {
@@ -3082,7 +3119,9 @@ function retryStore(ctx: Ctx) {
         op.afterCommand !== undefined &&
         op.entry.kind === "message" &&
         op.entry.after !== undefined &&
-        settledOk.has(finalCommand(op.afterCommand))
+        settledOk.has(finalCommand(op.afterCommand)) &&
+        (finalCommand(op.afterCommand) === op.afterCommand ||
+          queuedByOf.get(finalCommand(op.afterCommand)) === op.entry.queuedBy)
       ) {
         const { afterCommand: _afterCommand, ...opRest } = op;
         const { after: _after, ...entryRest } = op.entry;
@@ -3361,10 +3400,19 @@ function pruneClosing(ctx: Ctx) {
   const queuedIds = new Set(
     Object.values(ctx.s.outbox.entries).map((entry) => entry.commandId as string),
   );
+  const waiting = new Set(
+    Object.values(ctx.s.outbox.entries).flatMap((entry) =>
+      entry.settled === undefined ? [entry.commandId as string] : [],
+    ),
+  );
   const closing = Object.fromEntries(
     Object.entries(ctx.s.closing).filter(([key, flag]) => {
       const commands = Object.entries(flag.commands);
       if (commands.some(([commandId]) => ctx.s.commands[commandId] !== undefined)) return true;
+      if (
+        commands.some(([commandId]) => flag.handed?.[commandId] === true && waiting.has(commandId))
+      )
+        return true;
       // A reply given offline settles once its entry left the outbox, whichever window sent it.
       const settled = commands.every(([commandId, landed]) => landed || !queuedIds.has(commandId));
       const item = live.get(key);
