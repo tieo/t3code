@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "../errors/translatable.ts";
 import {
   IssueTrackerConnectionError,
   MAX_ISSUE_TRACKER_ADDITIONAL_SCOPES,
@@ -89,7 +90,7 @@ const isConnectionError = Schema.is(IssueTrackerConnectionError);
 /** Why connecting failed, in the tracker's own words rather than the error's "<kind> connection failed:" prefix. */
 export function issueTrackerConnectFailure(error: unknown): string | null {
   if (isConnectionError(error)) return error.detail;
-  return error instanceof Error ? error.message : null;
+  return thrownErrorMessage(error);
 }
 
 /** Every project's binding, whichever account it was made with. */

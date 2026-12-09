@@ -672,6 +672,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     const fail = (error: unknown) => {
       element.pause();
       reportPictureInPicture(
+        // oxlint-disable-next-line t3code/no-raw-error-text -- Runs inside the preview page, which cannot import client-runtime.
         error instanceof Error ? error.message : configuration.labels.pictureInPictureUnavailable,
       );
     };

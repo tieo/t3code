@@ -1,5 +1,5 @@
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
@@ -785,7 +785,7 @@ export function useThreadComposerState(input: {
             const error = squashAtomCommandFailure(started);
             Dialog.alert(
               m(msg("Side chat not started")),
-              error instanceof Error ? error.message : m(msg("Could not start a side chat.")),
+              thrownErrorMessage(error) ?? m(msg("Could not start a side chat.")),
             );
           }
         }

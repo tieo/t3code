@@ -17,7 +17,7 @@ import {
   type RelayAgentActivitySnapshotResponse,
   type RelayLiveActivityRegistrationRequest,
 } from "@t3tools/contracts/relay";
-import { findErrorTraceId } from "@t3tools/client-runtime/errors";
+import { findErrorTraceId, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ManagedRelay } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
@@ -606,7 +606,7 @@ function logRegistrationError(context: string, error: unknown): void {
     return;
   }
   console.warn(`[agent-awareness] ${context}`, {
-    message: error instanceof Error ? error.message : String(error),
+    message: thrownErrorMessage(error) ?? String(error),
     traceId: findErrorTraceId(error),
     error,
   });

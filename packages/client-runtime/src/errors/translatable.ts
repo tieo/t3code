@@ -83,6 +83,13 @@ export function thrownErrorMessage(error: unknown, resolve: M = mFallback): stri
   return text === undefined ? error.message : resolveMarkedText(text, resolve);
 }
 
+/** What to show for anything thrown: `thrownErrorMessage`, a thrown string, or "Try again.". */
+export function errorText(error: unknown, resolve: M = mFallback): string {
+  const message = thrownErrorMessage(error, resolve);
+  if (message !== null && message.trim().length > 0) return message;
+  return typeof error === "string" && error.trim().length > 0 ? error : resolve(msg("Try again."));
+}
+
 /** Carries another error's message, and its marked text when it has one, into `detail`. */
 export function detailFromError(error: { readonly message: string }): {
   readonly detail: string;

@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { MarkedText, translatableMessage } from "../errors/translatable.ts";
+import { MarkedText, translatableMessage, thrownErrorMessage } from "../errors/translatable.ts";
 import {
   WS_METHODS,
   PullRequestActivity,
@@ -1846,7 +1846,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         catch: (cause) =>
           new PullRequestOperationError({
             operation: "runAction",
-            detail: cause instanceof Error ? cause.message : "Could not choose a merge method.",
+            detail: thrownErrorMessage(cause) ?? "Could not choose a merge method.",
           }),
       });
       // Without a head the caller showed, pin to the one this read judged mergeable.

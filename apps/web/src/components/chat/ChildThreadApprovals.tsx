@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, type ScopedThreadRef } from "@t3tools/contracts";
 import type { ChildThreadApproval } from "@t3tools/client-runtime/state/thread-requests";
@@ -73,11 +74,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
             });
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);
-              setError(
-                failure instanceof Error
-                  ? failure.message
-                  : gt`Failed to submit approval decision.`,
-              );
+              setError(thrownErrorMessage(failure) ?? gt`Failed to submit approval decision.`);
             }
             setResponding(false);
             return result;

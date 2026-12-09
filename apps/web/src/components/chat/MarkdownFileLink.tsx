@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useNativeFileDrag } from "../../useNativeFileDrag";
 import { useFileMetadata } from "../../hooks/useFileMetadata";
 import { useAssetUrlState } from "../../assets/assetUrls";
@@ -103,7 +104,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           stackedThreadToast({
             type: "error",
             title: gt`Unable to open file`,
-            description: error instanceof Error ? error.message : gt`An error occurred.`,
+            description: thrownErrorMessage(error) ?? gt`An error occurred.`,
           }),
         );
       } catch (cause) {
@@ -115,7 +116,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           stackedThreadToast({
             type: "error",
             title: gt`Unable to open file`,
-            description: cause instanceof Error ? cause.message : gt`An error occurred.`,
+            description: thrownErrorMessage(cause) ?? gt`An error occurred.`,
           }),
         );
       }
@@ -153,7 +154,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           stackedThreadToast({
             type: "error",
             title: gt`Unable to open file in browser`,
-            description: error instanceof Error ? error.message : gt`An error occurred.`,
+            description: thrownErrorMessage(error) ?? gt`An error occurred.`,
           }),
         );
       } catch (cause) {
@@ -165,7 +166,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           stackedThreadToast({
             type: "error",
             title: gt`Unable to open file in browser`,
-            description: cause instanceof Error ? cause.message : gt`An error occurred.`,
+            description: thrownErrorMessage(cause) ?? gt`An error occurred.`,
           }),
         );
       }
@@ -191,7 +192,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           stackedThreadToast({
             type: "error",
             title: gt`Unable to reveal file`,
-            description: error instanceof Error ? error.message : gt`An error occurred.`,
+            description: thrownErrorMessage(error) ?? gt`An error occurred.`,
           }),
         );
       } catch (cause) {
@@ -203,7 +204,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           stackedThreadToast({
             type: "error",
             title: gt`Unable to reveal file`,
-            description: cause instanceof Error ? cause.message : gt`An error occurred.`,
+            description: thrownErrorMessage(cause) ?? gt`An error occurred.`,
           }),
         );
       }
@@ -243,7 +244,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         stackedThreadToast({
           type: "error",
           title: failureTitle,
-          description: error instanceof Error ? error.message : gt`An error occurred.`,
+          description: thrownErrorMessage(error) ?? gt`An error occurred.`,
         }),
       );
     });

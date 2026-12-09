@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "./errors/translatable.ts";
 import {
   SPEECH_SYNTHESIS_MAX_TEXT,
   speechSpeedAppliedByProvider,
@@ -551,8 +552,7 @@ export function createReadAloudController(
       publish({
         id,
         status: "error",
-        error:
-          error instanceof Error ? error.message : resolve(msg("Could not read this response.")),
+        error: thrownErrorMessage(error) ?? resolve(msg("Could not read this response.")),
       });
     }
   };

@@ -1,3 +1,4 @@
+import { errorText } from "@t3tools/client-runtime/errors";
 import {
   cancelEnvironmentSpeechModelDownload,
   downloadEnvironmentSpeechModel,
@@ -431,7 +432,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
           toastManager.add({
             type: "error",
             title: m(msg("Could not start voice input")),
-            description: error instanceof Error ? error.message : String(error),
+            description: errorText(error, m),
           });
         }
         return null;
@@ -507,7 +508,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     } catch (error) {
       setSetup((current) => ({
         ...current,
-        error: error instanceof Error ? error.message : String(error),
+        error: errorText(error, m),
       }));
     }
   });

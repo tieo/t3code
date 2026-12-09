@@ -35,6 +35,7 @@ const CHUNK_LOAD_ERROR_PREFIXES = [
 ];
 
 export function isChunkLoadError(error: unknown): boolean {
+  // oxlint-disable-next-line t3code/no-raw-error-text -- Matches browser loader text, never shown.
   const message = error instanceof Error ? error.message : undefined;
   return (
     message !== undefined && CHUNK_LOAD_ERROR_PREFIXES.some((prefix) => message.startsWith(prefix))

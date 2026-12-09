@@ -1,3 +1,4 @@
+import { errorText } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react";
 import {
   ClientCapabilities,
@@ -188,7 +189,7 @@ export function currentClientMetadata() {
 }
 
 function sshPreparationError(cause: unknown) {
-  const message = cause instanceof Error ? cause.message : String(cause);
+  const message = errorText(cause);
   if (message.toLowerCase().includes("cancel")) {
     return new ConnectionBlockedError({
       reason: "authentication",

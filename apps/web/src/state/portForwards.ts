@@ -1,3 +1,4 @@
+import { errorText } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   allowsPreviewTunnel,
@@ -145,7 +146,7 @@ export function forwardPort(environmentId: EnvironmentId, remotePort: number) {
   if (!bridge) return Promise.reject(new Error(m(msg("Port forwarding needs the desktop app."))));
   return bridge.forwardPort(environmentId, remotePort).catch((error: unknown) => {
     // Electron flattens main-process errors into "Error invoking remote method '…': Tag: text".
-    const raw = error instanceof Error ? error.message : String(error);
+    const raw = errorText(error);
     throw new Error(
       raw.includes("LoopbackTunnelSameMachineError")
         ? m(

@@ -1,5 +1,5 @@
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useSidebarWorkspaceTabs } from "../layout/workspace/useSystemWorkspaceTabBar";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
@@ -786,10 +786,7 @@ function ThreadDetailBody(
     try {
       await props.onSendCommand(command);
     } catch (error) {
-      Dialog.alert(
-        gt`Could not update goal`,
-        error instanceof Error ? error.message : gt`Try again.`,
-      );
+      Dialog.alert(gt`Could not update goal`, thrownErrorMessage(error) ?? gt`Try again.`);
     }
     setGoalCommandPending(false);
   };

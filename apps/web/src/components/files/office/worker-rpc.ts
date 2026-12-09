@@ -3,6 +3,7 @@
 // two ends of that worker's protocol: typed calls by method name, a key that lets a newer call replace a queued one
 // (as the markdown worker's queue does), transferable payloads, and a worker that fails every pending call when it dies.
 
+import { errorText } from "@t3tools/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import { isPreviewError, PreviewError, type PreviewFailure } from "../previewFailure";
 
@@ -258,7 +259,7 @@ export function serveWorker<M extends Methods>(handlers: {
               superseded: false,
               ...(isPreviewError(cause)
                 ? { code: cause.code, message: cause.code }
-                : { message: cause instanceof Error ? cause.message : String(cause) }),
+                : { message: errorText(cause) }),
             });
           },
         );

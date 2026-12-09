@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
 import {
@@ -45,7 +46,7 @@ function AdoptMovedThread(props: {
     const failure = squashAtomCommandFailure(result);
     Dialog.alert(
       gt`Could not make it a normal thread`,
-      failure instanceof Error ? failure.message : gt`Try again.`,
+      thrownErrorMessage(failure) ?? gt`Try again.`,
     );
   };
   return (
@@ -138,10 +139,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     setCancelling(false);
     if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
     const failure = squashAtomCommandFailure(result);
-    Dialog.alert(
-      gt`Could not cancel the move`,
-      failure instanceof Error ? failure.message : gt`Try again.`,
-    );
+    Dialog.alert(gt`Could not cancel the move`, thrownErrorMessage(failure) ?? gt`Try again.`);
   };
 
   const openThere = () => {

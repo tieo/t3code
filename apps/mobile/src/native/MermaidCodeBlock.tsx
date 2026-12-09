@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import * as Hash from "effect/Hash";
 import { File, Paths } from "expo-file-system";
 import * as Haptics from "expo-haptics";
@@ -91,7 +92,7 @@ async function renderDiagram(source: string): Promise<Diagram> {
     return {
       status: "error",
       reason: "render",
-      message: error instanceof Error ? error.message : null,
+      message: thrownErrorMessage(error),
     };
   }
 }

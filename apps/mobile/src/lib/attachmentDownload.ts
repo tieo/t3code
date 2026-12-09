@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ChatFileAttachment } from "@t3tools/contracts";
 import type { Directory } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
@@ -182,7 +183,7 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
 }
 
 export function nativeViewerErrorMessage(cause: unknown): string {
-  const text = cause instanceof Error ? cause.message : String(cause);
+  const text = thrownErrorMessage(cause) ?? String(cause);
   return /ActivityNotFound|cannot be previewed/i.test(text)
     ? m(msg("No app on this device can show this format. Save or share it to open it elsewhere."))
     : m(msg("The file could not be opened. Check the connection and try again."));

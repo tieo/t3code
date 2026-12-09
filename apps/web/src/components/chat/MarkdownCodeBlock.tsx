@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT } from "gt-react";
 import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { toHtml } from "hast-util-to-html";
@@ -345,7 +346,7 @@ function UncachedShikiCodeBlock({
       } catch (error) {
         console.warn(
           `Code highlighting failed for language "${language}", falling back to plain text.`,
-          error instanceof Error ? error.message : error,
+          thrownErrorMessage(error) ?? error,
         );
         return preserveLines
           ? highlightCodeToHast(highlighter, code, "text", themeName)

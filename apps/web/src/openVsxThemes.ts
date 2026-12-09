@@ -1,3 +1,4 @@
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { sha256 } from "@noble/hashes/sha2";
 import JSZip from "jszip";
 import { parse, type ParseError } from "jsonc-parser";
@@ -851,7 +852,7 @@ export async function importOpenVsxThemeExtension(
       });
     } catch (cause) {
       signal?.throwIfAborted();
-      failures.push(cause instanceof Error ? cause.message : "theme could not be read");
+      failures.push(thrownErrorMessage(cause) ?? "theme could not be read");
     }
   }
   if (failures.length > 0) {

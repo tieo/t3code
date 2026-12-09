@@ -1,5 +1,10 @@
 import { msg } from "gt-i18n";
-import { MarkedText, messageFromError, translatableMessage } from "../errors/translatable.ts";
+import {
+  MarkedText,
+  messageFromError,
+  translatableMessage,
+  errorDisplayMessage,
+} from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { hostKeyThumbprint, hostRequestCode } from "@t3tools/shared/hostRequest";
@@ -357,11 +362,11 @@ export function createManagedRelayQueryManager(
             options?.onQueryEvent?.({ ...input, phase: "success" });
             return;
           }
-          const error = Cause.squash(exit.cause);
+          const error = squashCause(exit.cause);
           options?.onQueryEvent?.({
             ...input,
             phase: "failure",
-            message: error instanceof Error ? error.message : String(error),
+            message: errorDisplayMessage(error) ?? String(error),
             traceId: findErrorTraceId(error),
           });
         }),

@@ -351,6 +351,14 @@ export default defineConfig({
         rules: { "t3code/no-sparkles-icon": "error" },
       },
       {
+        files: ["apps/web/src/**", "apps/mobile/src/**", "packages/client-runtime/src/**"],
+        excludeFiles: [
+          "**/*.{test,spec}.{ts,tsx}",
+          "packages/client-runtime/src/errors/interrupts.ts",
+        ],
+        rules: { "t3code/no-raw-error-text": "error" },
+      },
+      {
         files: ["apps/web/**/*.test.{ts,tsx}"],
         rules: { "t3code/require-disposable-render": "error" },
       },
