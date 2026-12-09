@@ -1602,7 +1602,7 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 ).pipe(
   Layer.provide(OrchestratorMcpService.layer),
   Layer.provide(ThreadMetadataMcpService.layer),
-  Layer.provide(InfoItems.layer),
+  Layer.provide(InfoItems.layerProvided),
   Layer.provide(OpenItems.layer),
 );
 
