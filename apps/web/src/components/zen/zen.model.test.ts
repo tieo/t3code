@@ -12,7 +12,9 @@ import { zenAnswerHides, zenCardEnd, zenRequestMark } from "./zen.logic";
 import { resolveTabDrafts } from "./zenDraftStore";
 import {
   zenCanTakeBack,
+  zenCanUndo,
   zenHandOff,
+  zenItemActions,
   zenCardView,
   zenMachine,
   zenReduce,
@@ -7859,6 +7861,103 @@ describe("Zen Round 10 invariants", () => {
     // Closing page must not hand off the dismissed refusal.
     const handed = zenHandOff(w1);
     expect(handed.filter((op) => op.op === "queue" && op.entry.kind === "refused")).toEqual([]);
+  });
+});
+
+describe("Zen without offline queueing", () => {
+  const setup = (online: boolean, request: "question" | null) => {
+    const world = fresh(1);
+    world.threads.get("t1")!.runMs = world.clock;
+    if (request !== null)
+      world.requests.push({
+        id: "r1",
+        thread: "t1",
+        kind: request,
+        questions: 1,
+        freeText: false,
+        capability: "live",
+        createdMs: world.clock,
+        status: "pending",
+        by: null,
+      });
+    hearShell(world, world.windows[0], "t1");
+    let nextId = 1;
+    const effects: ZenEffect[] = [];
+    const step = (m: ZenMachine, event: ZenEvent) => {
+      const out = zenReduce(m, event, { now: START, newId: () => `c${nextId++}` });
+      effects.push(...out.effects);
+      return out.state;
+    };
+    const reached = new Set(online ? [ENV] : []);
+    let m = zenMachine("w1", { offline: false });
+    m = step(m, { type: "stored", write: null, entries: {}, gone: {}, receipts: {} });
+    m = step(m, { type: "connected", environmentIds: reached, ready: reached });
+    m = step(m, {
+      type: "queue",
+      items: heardQueue(world, world.windows[0]),
+      threads: threadInfo(world.windows[0], world),
+    });
+    if (request !== null)
+      m = step(m, {
+        type: "detail",
+        thread: { environmentId: ENV, threadId: "t1" } as never,
+        pending: asPending(world, "t1"),
+        outcomes: new Map(),
+      });
+    effects.length = 0;
+    return { m, step, effects };
+  };
+  const leaves = (effects: ReadonlyArray<ZenEffect>) =>
+    effects.filter((effect) => effect.type === "send" || effect.type === "store");
+
+  it("keeps a reply typed while the machine is unreachable in the dock, unsent", () => {
+    let { m, step, effects } = setup(false, null);
+    m = step(m, { type: "dock-text", text: "typed-gate-1" });
+    m = step(m, { type: "dock-send" });
+    expect(leaves(effects)).toEqual([]);
+    expect(Object.values(m.dock)).toContain("typed-gate-1");
+  });
+
+  it("takes no answer while the machine is unreachable", () => {
+    let { m, step, effects } = setup(false, "question");
+    m = step(m, { type: "key", digit: 1 });
+    expect(leaves(effects)).toEqual([]);
+    expect(Object.values(m.outbox.entries)).toEqual([]);
+  });
+
+  it("offers no Done, Keep or Remind while the machine is unreachable", () => {
+    let { m, step, effects } = setup(false, null);
+    expect(zenItemActions(m, m.view.current!)).toEqual({ done: false, keep: false, remind: false });
+    m = step(m, { type: "done" });
+    expect(leaves(effects)).toEqual([]);
+  });
+
+  it("answers, replies and offers Done while the machine is reachable", () => {
+    let { m, step, effects } = setup(true, null);
+    expect(zenItemActions(m, m.view.current!).done).toBe(true);
+    m = step(m, { type: "dock-text", text: "typed-gate-2" });
+    m = step(m, { type: "dock-send" });
+    expect(effects.some((effect) => effect.type === "send")).toBe(true);
+  });
+
+  it("offers no undo of a Done once the machine is unreachable", () => {
+    let { m, step, effects } = setup(true, null);
+    const item = m.view.current!;
+    m = {
+      ...m,
+      undo: {
+        id: 1,
+        action: "done",
+        revert: { item, unpin: false, unsnooze: false, unread: true, openItems: [] },
+        itemKey: item.key,
+      },
+    };
+    expect(zenCanUndo(m)).toBe(true);
+    m = step(m, { type: "connected", environmentIds: new Set(), ready: new Set() });
+    expect(zenCanUndo(m)).toBe(false);
+    m = step(m, { type: "undo" });
+    expect(leaves(effects)).toEqual([]);
+    expect(m.undo).not.toBeNull();
   });
 });
 

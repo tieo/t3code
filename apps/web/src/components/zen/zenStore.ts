@@ -21,9 +21,16 @@ interface ZenState {
 // them out, and takes back only what it queued.
 const WINDOW_ID: string = randomUUID();
 
+/**
+ * Whether what the user gives while a machine is unreachable waits on this device, and a closing
+ * page hands what it has not stored to the next. Off, Zen offers nothing while a machine is
+ * unreachable.
+ */
+export const ZEN_OFFLINE = false;
+
 /** Module state, so a trip to a thread and back finds Zen as it was left. */
 export const useZenStore = create<ZenState>(() => ({
-  machine: zenMachine(WINDOW_ID),
+  machine: zenMachine(WINDOW_ID, { offline: ZEN_OFFLINE }),
   parts: {},
   focusPin: null,
 }));
