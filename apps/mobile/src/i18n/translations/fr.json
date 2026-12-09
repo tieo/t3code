@@ -14053,7 +14053,6 @@
   "c40ecb7610b9fa1c": "Répondre",
   "1f613ac2162219c0": "Limité",
   "8d401bed9ecbd120": ["Limité · réinitialisation ", ["at"]],
-  "53be35e807f5d2dc": ["Hôte : ", ["host"]],
   "daf4d93e69ebbc7a": "Aucune session",
   "ef4ca51cb08c1802": ["Pas encore connu : ", ["machines"]],
   "92770784df888dc9": "Démarrer Zen",
@@ -14127,5 +14126,6 @@
   "fa0b75a41cf02ba4": "Archivée",
   "d54e84c825232c67": "Supprimée",
   "878f426e9cad8be8": "Connexion expirée",
-  "0308bab3285da649": "En pause"
+  "0308bab3285da649": "En pause",
+  "4793864ee3d4fb8e": "Filtrer les hôtes"
 }

@@ -1,4 +1,5 @@
 import type {
+  EnvironmentId,
   InfoItem,
   InfoItemEtaKind,
   InfoItemStep,
@@ -9,6 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { hostFilterAdmits, isHostReachable, type HostFilterOption } from "./hostFilter.ts";
 import type { ClientInfoItem, ClientTurnEnd } from "./infoItems.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -554,30 +556,104 @@ export function stabilizeZenOverview(previous: ZenOverview | null, next: ZenOver
   };
 }
 
-type ZenOverviewInput = Parameters<typeof deriveZenOverview>[0];
+type ZenOverviewInput = Parameters<typeof deriveZenOverview>[0] & {
+  /** The hosts the host filter shows; empty shows every host. */
+  readonly shown: ReadonlyArray<EnvironmentId>;
+};
+
+/** The overview of the shown hosts only; the same object when every row is on a shown host. */
+function zenOverviewForHosts(
+  overview: ZenOverview,
+  shown: ReadonlyArray<EnvironmentId>,
+): ZenOverview {
+  const admits = (environmentId: EnvironmentId) => hostFilterAdmits(shown, environmentId);
+  if (
+    overview.sections.every((section) =>
+      section.rows.every((row) => admits(row.thread.environmentId)),
+    ) &&
+    overview.limits.every((limit) => admits(limit.environmentId)) &&
+    overview.global.every((item) => admits(item.environmentId))
+  ) {
+    return overview;
+  }
+  const sections = overview.sections.map((section) => ({
+    ...section,
+    rows: section.rows.filter((row) => admits(row.thread.environmentId)),
+  }));
+  return {
+    sections,
+    limits: overview.limits.filter((limit) => admits(limit.environmentId)),
+    global: overview.global.filter((item) => admits(item.environmentId)),
+    start: sections
+      .filter((section) => section.id === "need" || section.id === "res")
+      .reduce((count, section) => count + section.rows.length, 0),
+  };
+}
 
 /**
- * Derives the overview once per change of its inputs (each compared by identity) and keeps what
- * did not change as the same objects. Every reader of one client shares one deriver, so a badge
- * and the overview never derive it twice.
+ * Derives the overview once per change of its inputs (each compared by identity, the shown hosts
+ * by value) and keeps what did not change as the same objects. Every reader of one client shares
+ * one deriver, so a badge and the overview never derive it twice.
  */
 export function createZenOverviewDeriver(): (input: ZenOverviewInput) => ZenOverview {
-  let last: { readonly input: ZenOverviewInput; readonly overview: ZenOverview } | null = null;
+  let derived: {
+    readonly input: ZenOverviewInput;
+    readonly overview: ZenOverview;
+  } | null = null;
+  let narrowed: {
+    readonly from: ZenOverview;
+    readonly shown: string;
+    readonly overview: ZenOverview;
+  } | null = null;
   return (input) => {
     if (
-      last !== null &&
-      last.input.threads === input.threads &&
-      last.input.openItems === input.openItems &&
-      last.input.infoItems === input.infoItems &&
-      last.input.turnEnds === input.turnEnds &&
-      last.input.now === input.now
+      derived === null ||
+      derived.input.threads !== input.threads ||
+      derived.input.openItems !== input.openItems ||
+      derived.input.infoItems !== input.infoItems ||
+      derived.input.turnEnds !== input.turnEnds ||
+      derived.input.now !== input.now
     ) {
-      return last.overview;
+      derived = {
+        input,
+        overview: stabilizeZenOverview(derived?.overview ?? null, deriveZenOverview(input)),
+      };
     }
-    const overview = stabilizeZenOverview(last?.overview ?? null, deriveZenOverview(input));
-    last = { input, overview };
-    return overview;
+    const shown = input.shown.join("\n");
+    if (narrowed === null || narrowed.from !== derived.overview || narrowed.shown !== shown) {
+      const overview = zenOverviewForHosts(derived.overview, input.shown);
+      narrowed = {
+        from: derived.overview,
+        shown,
+        overview:
+          narrowed !== null && overview !== derived.overview
+            ? stabilizeZenOverview(narrowed.overview, overview)
+            : overview,
+      };
+    }
+    return narrowed.overview;
   };
+}
+
+/**
+ * Hosts the overview shows whose sessions it cannot know now, in the host list's order: their
+ * items have not loaded, or the host cannot be reached. A hidden host is never listed.
+ */
+export function zenUnknownHosts(input: {
+  readonly notLoaded: ReadonlyArray<EnvironmentId>;
+  readonly options: ReadonlyArray<HostFilterOption>;
+  readonly shown: ReadonlyArray<EnvironmentId>;
+}): ReadonlyArray<EnvironmentId> {
+  const notLoaded = new Set(input.notLoaded);
+  const listed = new Set(input.options.map((option) => option.environmentId));
+  return [
+    ...input.options
+      .filter(
+        (option) => notLoaded.has(option.environmentId) || !isHostReachable(option.connectionState),
+      )
+      .map((option) => option.environmentId),
+    ...input.notLoaded.filter((id) => !listed.has(id)),
+  ].filter((id) => hostFilterAdmits(input.shown, id));
 }
 
 /**
