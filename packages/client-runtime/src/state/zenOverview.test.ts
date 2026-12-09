@@ -15,6 +15,7 @@ import {
   type ZenOverview,
   type ZenOverviewThread,
   zenEtaHistory,
+  zenOwedEtaHistory,
   zenThreadPins,
 } from "./zenOverview.ts";
 import type { ZenOpenItem } from "./zenQueue.ts";
@@ -514,6 +515,39 @@ describe("zenEtaHistory", () => {
     const status = info("deploy", { kind: "status", eta: at("14:31"), etaKind: "known" });
     expect(zenEtaHistory(status, Date.parse(NOW))).toMatchObject([
       { outcome: "open", eta: at("14:31"), etaKind: "known", endedAt: null },
+    ]);
+  });
+});
+
+describe("zenOwedEtaHistory", () => {
+  it("reads each replaced wait of an owed request as met or missed by when it was replaced", () => {
+    const item = owed("release", {
+      lastProgressAt: at("13:50"),
+      lastNote: "Deploying.",
+      waitUntil: at("15:00"),
+      waitHistory: [
+        { eta: at("13:00"), statedAt: at("12:00"), replacedAt: at("13:50"), note: "Tests run." },
+        { eta: at("12:30"), statedAt: at("10:00"), replacedAt: at("12:00"), note: "Building." },
+      ],
+    });
+    expect(
+      zenOwedEtaHistory(item, Date.parse(NOW)).map((entry) => [
+        entry.text,
+        entry.at,
+        entry.outcome,
+        entry.endedAt,
+        entry.lateMinutes,
+      ]),
+    ).toEqual([
+      ["Deploying.", at("13:50"), "open", null, null],
+      ["Tests run.", at("12:00"), "missed", at("13:50"), 50],
+      ["Building.", at("10:00"), "met", at("12:00"), null],
+    ]);
+  });
+
+  it("a request that never waited on a time shows only its last word", () => {
+    expect(zenOwedEtaHistory(owed("quiet"), Date.parse(NOW))).toMatchObject([
+      { text: "request of quiet", at: at("08:12"), outcome: "none", endedAt: null },
     ]);
   });
 });
