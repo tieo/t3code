@@ -2,6 +2,7 @@ import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
+  InboxIcon,
   SettingsIcon,
   WavesIcon,
 } from "lucide-react";
@@ -281,6 +282,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
+  const handleRequestsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/requests" });
+  };
+
   const handleZenClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/zen" });
@@ -330,6 +336,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<InboxIcon />}
+            label={gt({ context: "sidebar link to the user's requests to agents" })`Requests`}
+            onClick={handleRequestsClick}
+          />
           {!hiddenEntries.includes("zen") ? (
             <SidebarUtilityItem icon={<WavesIcon />} label={gt`Zen`} onClick={handleZenClick} />
           ) : null}
