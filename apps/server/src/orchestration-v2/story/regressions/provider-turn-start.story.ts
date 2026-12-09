@@ -34,6 +34,31 @@ const assertStartupFailure = (thread: ThreadId, title: string) =>
   });
 
 describe("Regressions: Provider turn startup", () => {
+  it.effect("records a usage limit reported during session open without retrying", () => {
+    const thread = Thread.ref("session-open-usage-limit");
+    const usageLimit = {
+      message: "You have used all of this month's credits.",
+      resetAt: "2099-12-14T00:00:00.000Z",
+    };
+    return scripted(
+      Story.when(Thread.create(thread)),
+      Story.when(Thread.send(thread, "Start my work")),
+      Story.call(Provider.openSession, { threadId: thread }),
+      Story.fail(
+        Provider.openSession,
+        ({ driver, providerSessionId }) =>
+          new ProviderAdapter.ProviderAdapterOpenSessionError({ driver, providerSessionId, usageLimit }),
+      ),
+      Story.advance("2 seconds"),
+      Story.runs(thread, ["failed"]),
+      Story.projection(thread, ({ runs, turnItems }) => {
+        assert.isNull(runs[0]?.startedAt);
+        const error = turnItems.findLast((item) => item.type === "error");
+        assert.deepInclude(error?.failure, { class: "usage_limit", ...usageLimit });
+      }),
+    );
+  });
+
   it.effect(
     "[#16367] fails immediately without retrying when opening a session requires sign-in",
     () => {
