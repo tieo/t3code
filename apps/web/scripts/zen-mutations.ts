@@ -1051,6 +1051,14 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
       ],
     ],
   },
+  {
+    name: "R104 a take-back the store never held leaves the notes it took back free",
+    rule: "pins reach the agent",
+    file: "zenOutbox.ts",
+    edits: [
+      ["          for (const held of op.held ?? []) gone[held.commandId] ??= iso(now);\n", ""],
+    ],
+  },
 ];
 
 const web = NodePath.join(import.meta.dirname, "..");
