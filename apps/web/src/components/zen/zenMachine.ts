@@ -1585,9 +1585,23 @@ function takeBack(ctx: Ctx, id: string): boolean {
             revision: flag[1].revisions[entry.commandId] ?? "",
           },
         };
+  // What it takes back with it, so the store ends those too when it never held them.
+  const held =
+    applyZenOutboxOps(
+      ctx.s.outbox.entries,
+      [{ op: "take-back", id, commandId: entry.commandId }],
+      ctx.io.now,
+    ).results[0]?.removed ?? [];
   const [result] = writeOutbox(
     ctx,
-    [{ op: "take-back", id, commandId: entry.commandId }],
+    [
+      {
+        op: "take-back",
+        id,
+        commandId: entry.commandId,
+        ...(held.length > 0 ? { held } : {}),
+      },
+    ],
     [{ op: 0, follow: { kind: "taken-back", id, ...closed } }],
   );
   // What it closed waits again at once; its pins come back once the store took it back.
