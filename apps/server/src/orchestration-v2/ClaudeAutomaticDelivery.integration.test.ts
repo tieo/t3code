@@ -13,10 +13,12 @@ import {
   type RunId,
   ScheduledTaskUpsertInput,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -28,6 +30,7 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -37,6 +40,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ClaudeAdapterV2 from "./Adapters/ClaudeAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -783,13 +787,21 @@ const unreadSteerOutcomes = [
   "a restart cuts it off after Claude recorded it",
   "a restart cuts it off before Claude recorded it",
   "a restart cuts it off and Claude has no transcript",
+  "a restart cuts it off and the first history read hangs",
   "a restart follows a Stop that held the queue",
-  "a restart cuts off a queued prompt the provider got",
+  "a restart cuts off a prompt Claude recorded",
+  "a restart cuts off a prompt Claude never recorded",
   "Claude cancels the turn itself",
 ] as const;
 
+const promptOutcomes = new Set<(typeof unreadSteerOutcomes)[number]>([
+  "a restart cuts off a prompt Claude recorded",
+  "a restart cuts off a prompt Claude never recorded",
+]);
+
 it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome) =>
   Effect.gen(function* () {
+    let historyReads = 0;
     const cwd = yield* checkpointWorkspace("claude-unread-steer");
     const claudeHome = yield* checkpointWorkspace("claude-unread-steer-home");
     const sdkMessages = yield* Queue.unbounded<SDKMessage>();
@@ -1100,6 +1112,12 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
         timestamp: olderStamp,
         content: "Conversation compacted",
       });
+      // The restart cut off the start of the queued prompt that had moved up behind the parent.
+      const cutPrompt = promptOutcomes.has(outcome)
+        ? (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+            (run) => run.userMessageId === MessageId.make("before"),
+          )
+        : undefined;
       const transcripts: Partial<Record<(typeof unreadSteerOutcomes)[number], Array<string>>> = {
         "a restart cuts it off after Claude recorded it": [
           reply(olderStamp),
@@ -1120,7 +1138,25 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
           lateToolResult,
         ],
         "a restart follows a Stop that held the queue": [reply(olderStamp)],
+        "a restart cuts off a prompt Claude never recorded": [reply(olderStamp)],
       };
+      transcripts["a restart cuts it off and the first history read hangs"] =
+        transcripts["a restart cuts it off after Claude recorded it"]!;
+      if (outcome === "a restart cuts off a prompt Claude recorded") {
+        transcripts[outcome] = [
+          reply(olderStamp),
+          JSON.stringify({
+            type: "user",
+            uuid: ClaudeAdapterV2.claudeAttemptPromptUuid(
+              yield* IdAllocator.IdAllocatorV2,
+              cutPrompt!.activeAttemptId!,
+              "before",
+            ),
+            timestamp: recordedAt,
+            message: { role: "user", content: "Message before" },
+          }),
+        ];
+      }
       const transcript = transcripts[outcome];
       if (transcript !== undefined) {
         yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
@@ -1135,24 +1171,73 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
       const stoppedFirst = outcome === "a restart follows a Stop that held the queue";
       yield* (yield* EventSink.EventSinkV2).write({
         commandId: CommandId.make("command:runtime-reconcile:startup:unread-steer"),
-        events: projection.runs.map((run, index) => ({
-          id: EventId.make(`recovered-run-${index}`),
-          type: "run.updated" as const,
-          threadId,
-          runId: run.id,
-          occurredAt: now,
-          payload:
-            run.id === parent.id
-              ? { ...run, status: "cancelled" as const, completedAt: now }
-              : {
-                  ...run,
-                  queueHeld: true,
-                  queueHoldReason: stoppedFirst ? ("stop" as const) : ("restart" as const),
-                  queueHeldAt: now,
+        events: [
+          // Its start had written the prompt row, as recovery leaves it for a prompt to retry.
+          ...(cutPrompt === undefined
+            ? []
+            : [
+                {
+                  id: EventId.make("recovered-cut-prompt"),
+                  type: "turn-item.updated" as const,
+                  threadId,
+                  runId: cutPrompt.id,
+                  nodeId: cutPrompt.rootNodeId!,
+                  providerInstanceId: cutPrompt.providerInstanceId,
+                  occurredAt: now,
+                  payload: {
+                    id: TurnItemId.make("turn-item:restart-cut:before"),
+                    threadId,
+                    runId: cutPrompt.id,
+                    nodeId: cutPrompt.rootNodeId,
+                    providerThreadId: parent.providerThreadId,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: cutPrompt.ordinal * 100,
+                    status: "pending" as const,
+                    title: null,
+                    type: "user_message" as const,
+                    messageId: MessageId.make("before"),
+                    text: "Message before",
+                    attachments: [],
+                    createdBy: "user" as const,
+                    creationSource: "web" as const,
+                    inputIntent: "queued_turn" as const,
+                    startedAt: null,
+                    completedAt: null,
+                    updatedAt: now,
+                  },
                 },
-        })),
+              ]),
+          ...projection.runs.map((run, index) => ({
+            id: EventId.make(`recovered-run-${index}`),
+            type: "run.updated" as const,
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload:
+              run.id === parent.id
+                ? { ...run, status: "cancelled" as const, completedAt: now }
+                : {
+                    ...run,
+                    queueHeld: true,
+                    queueHoldReason: stoppedFirst ? ("stop" as const) : ("restart" as const),
+                    queueHeldAt: now,
+                  },
+          })),
+        ],
       });
-      yield* orchestrator.recoverDelegatedTasks;
+      // History reads that time out or miss are tried again after a while, here a short one.
+      yield* orchestrator.recoverDelegatedTasks.pipe(
+        Effect.provideService(Orchestrator.RestartDeliveryTiming, {
+          checkTimeout: Duration.millis(200),
+          patience: Duration.seconds(5),
+          retryDelay: Duration.millis(10),
+          flushDelay: Duration.millis(10),
+          startupWait: Duration.seconds(30),
+        }),
+        TestClock.withLive,
+      );
       const after = yield* orchestrator.getThreadProjection(threadId);
       const runOf = (messageId: MessageId) =>
         after.runs.find((run) => run.userMessageId === messageId);
@@ -1169,8 +1254,8 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
         ]);
         return;
       }
-      if (outcome === "a restart cuts off a queued prompt the provider got") {
-        // The provider took the earlier prompt before the restart, so it is not sent again.
+      if (outcome === "a restart cuts off a prompt Claude recorded") {
+        // Claude took the prompt before the restart, so it is not sent again: its turn continues.
         const before = runOf(MessageId.make("before"));
         assert.equal(before?.status, "cancelled");
         assert.equal(
@@ -1183,13 +1268,33 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
           noticesOf(before?.id).map((notice) => notice.title),
           ["Message reached the agent before the restart"],
         );
-        assert.notEqual(runOf(steerId)?.status, "queued");
-        assert.deepEqual(yield* queuedOrder, [[MessageId.make("after"), false]]);
+        assert.isTrue(
+          Option.isSome(
+            yield* (yield* EffectOutbox.EffectOutboxV2).get(
+              `effect:restart-continuation:${before!.id}`,
+            ),
+          ),
+        );
+        // What Claude did not get waits for that continuation.
+        assert.deepEqual(yield* queuedOrder, [
+          [steerId, true],
+          [MessageId.make("after"), true],
+        ]);
+        assert.equal(offers.length, 2);
+        return;
+      }
+      if (outcome === "a restart cuts off a prompt Claude never recorded") {
+        // Claude never recorded it, so it starts again in its place.
+        assert.notEqual(runOf(MessageId.make("before"))?.status, "queued");
+        assert.deepEqual(noticesOf(runOf(MessageId.make("before"))?.id), []);
         return;
       }
       // Released in order: the earlier message starts, the rest wait their turn unheld.
       assert.notEqual(runOf(MessageId.make("before"))?.status, "queued");
-      if (outcome === "a restart cuts it off after Claude recorded it") {
+      if (
+        outcome === "a restart cuts it off after Claude recorded it" ||
+        outcome === "a restart cuts it off and the first history read hangs"
+      ) {
         assert.deepEqual(yield* queuedOrder, [[MessageId.make("after"), false]]);
         assert.isUndefined(runOf(steerId));
         assert.equal(
@@ -1223,13 +1328,13 @@ it.effect.each(unreadSteerOutcomes)("handles an unread steer when %s", (outcome)
         ProviderReplayHarness.layerWithRegistry(
           { name: "claude-unread-steer" },
           ProviderAdapterRegistry.layerSingle(
-            outcome === "a restart cuts off a queued prompt the provider got"
+            outcome === "a restart cuts it off and the first history read hangs"
               ? {
                   ...adapter,
-                  // As Codex answers from the client id it records on a prompt.
+                  // A slow disk says nothing about the steer, so the read is tried again.
                   messageDelivery: (input) =>
-                    input.providerTurnId === null && input.messageId === MessageId.make("before")
-                      ? Effect.succeed("delivered" as const)
+                    historyReads++ === 0
+                      ? Effect.never
                       : (adapter.messageDelivery?.(input) ?? Effect.succeed("unknown" as const)),
                 }
               : adapter,
