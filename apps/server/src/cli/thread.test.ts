@@ -44,6 +44,7 @@ vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
   const noKeptSession = Layer.mock(ServerSecretStore)({
     get: () => Effect.succeedNone,
     set: () => Effect.void,
+    create: () => Effect.void,
   });
   return {
     ...actual,
