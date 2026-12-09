@@ -244,6 +244,10 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 };
 
 /** What a seat move reads beside the readings: where the run failed and where else the thread is limited. */
+/** Command ids of the usage-limit worker's switches, so a later sweep knows a move was its own. */
+export const SEAT_MOVE_COMMAND_PREFIX = "seat-move:";
+export const LIMIT_CHAIN_COMMAND_PREFIX = "limit-chain:";
+
 export interface ProjectionSeatMoveContext {
   readonly failedInstanceId: ProviderInstanceId;
   /** The model the failed run used, when its run records one. */
@@ -255,6 +259,8 @@ export interface ProjectionSeatMoveContext {
     readonly resetAt: string;
     readonly model?: string;
   }>;
+  /** The thread's latest model or seat change was a usage-limit move of the server, not a pick. */
+  readonly movedByServer?: boolean;
 }
 
 /**
@@ -6486,11 +6492,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 },
               ],
         );
+        const lastChange = yield* sql<{ readonly command_id: string | null }>`
+          SELECT command_id FROM orchestration_v2_events
+          WHERE thread_id = ${input.threadId}
+            AND event_type IN ('thread.provider-switched', 'thread.model-selection-updated')
+          ORDER BY sequence DESC
+          LIMIT 1
+        `;
+        const lastCommandId = lastChange[0]?.command_id ?? "";
         return {
           failedInstanceId: ProviderInstanceId.make(row.failed_instance_id),
           ...(row.failed_model === null ? {} : { failedModel: row.failed_model }),
           currentModelSelection: thread.modelSelection,
           limitedInstances,
+          movedByServer:
+            lastCommandId.startsWith(SEAT_MOVE_COMMAND_PREFIX) ||
+            lastCommandId.startsWith(LIMIT_CHAIN_COMMAND_PREFIX),
         } satisfies ProjectionSeatMoveContext;
       },
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),

@@ -1,6 +1,5 @@
 import {
   ProviderDriverKind,
-  ProviderInstanceId,
   type ModelChainEntry,
   type ModelSelection,
   type ServerSettings,
@@ -17,23 +16,25 @@ function instanceDriver(
   return instances[instanceId]?.driver ?? ProviderDriverKind.make(instanceId);
 }
 
-function modelChainEntryOf(
+export function modelChainEntryOf(
   selection: ModelSelection,
   instances: ProviderInstances,
 ): ModelChainEntry {
   return {
+    instanceId: selection.instanceId,
     driver: instanceDriver(instances, selection.instanceId),
     model: selection.model,
     ...(selection.options === undefined ? {} : { options: selection.options }),
   };
 }
 
+/** The same entry: one model on one seat. */
 export const sameModelChainEntry = (
-  a: Pick<ModelChainEntry, "driver" | "model">,
-  b: Pick<ModelChainEntry, "driver" | "model">,
-) => a.driver === b.driver && a.model === b.model;
+  a: Pick<ModelChainEntry, "instanceId" | "model">,
+  b: Pick<ModelChainEntry, "instanceId" | "model">,
+) => a.instanceId === b.instanceId && a.model === b.model;
 
-/** The chain without repeats of an earlier entry's driver and model. */
+/** The chain without repeats of an earlier entry's seat and model. */
 export function dedupeModelChain(
   order: ReadonlyArray<ModelChainEntry>,
 ): ReadonlyArray<ModelChainEntry> {
@@ -42,40 +43,25 @@ export function dedupeModelChain(
   );
 }
 
-/**
- * A selection for `entry` on a concrete instance, for code that reads one selection: `preferred`
- * keeps its instance while it runs the entry's driver, else the driver's first configured enabled
- * instance, else its default instance.
- */
-function modelChainEntrySelection(
-  entry: ModelChainEntry,
-  instances: ProviderInstances,
-  preferred: ModelSelection | null,
-): ModelSelection {
-  const configured = Object.entries(instances).find(
-    ([, instance]) => instance.driver === entry.driver && instance.enabled !== false,
-  )?.[0];
-  const instanceId =
-    preferred !== null && instanceDriver(instances, preferred.instanceId) === entry.driver
-      ? preferred.instanceId
-      : ProviderInstanceId.make(configured ?? entry.driver);
-  return {
-    instanceId,
-    model: entry.model,
-    ...(entry.options === undefined ? {} : { options: entry.options }),
-  };
+function modelChainEntrySelection(entry: ModelChainEntry | undefined): ModelSelection | null {
+  return entry === undefined
+    ? null
+    : {
+        instanceId: entry.instanceId,
+        model: entry.model,
+        ...(entry.options === undefined ? {} : { options: entry.options }),
+      };
 }
 
-/** The default and fallback models as the first entries of a chain. */
-function modelChainFromSelections(
-  selections: ReadonlyArray<ModelSelection | null>,
-  instances: ProviderInstances,
-): ReadonlyArray<ModelChainEntry> {
-  return dedupeModelChain(
-    selections.flatMap((selection) =>
-      selection === null ? [] : [modelChainEntryOf(selection, instances)],
-    ),
-  );
+/** `defaultModelSelection` and `fallbackModelSelection` mirror the chain's first two entries. */
+function withMirrors(settings: ServerSettings, chain: ReadonlyArray<ModelChainEntry>) {
+  return {
+    ...settings,
+    modelChain: chain,
+    modelChainMigrated: true,
+    defaultModelSelection: modelChainEntrySelection(chain[0]),
+    fallbackModelSelection: modelChainEntrySelection(chain[1]),
+  };
 }
 
 /** Builds the chain from the default and fallback models once, for settings saved before it. */
@@ -86,62 +72,50 @@ export function migrateModelChain(settings: ServerSettings): ServerSettings {
     modelChain:
       settings.modelChain.length > 0
         ? settings.modelChain
-        : modelChainFromSelections(
-            [settings.defaultModelSelection, settings.fallbackModelSelection],
-            settings.providerInstances,
+        : dedupeModelChain(
+            [settings.defaultModelSelection, settings.fallbackModelSelection].flatMap(
+              (selection) =>
+                selection === null
+                  ? []
+                  : [modelChainEntryOf(selection, settings.providerInstances)],
+            ),
           ),
     modelChainMigrated: true,
   };
 }
 
 /**
- * Keeps the chain and its mirrors in step after a patch: a new chain sets the default and fallback
- * models, and a client that writes those (an older one) changes the chain's first two entries.
+ * Keeps the chain and its mirrors in step after a patch. A new chain sets the mirrors. An older
+ * client that writes the default model puts it on top and pushes the old first entry down, one
+ * that writes a fallback model puts it second, and one that clears either leaves the chain as is.
  */
 export function syncModelChain(
-  current: ServerSettings,
+  _current: ServerSettings,
   next: ServerSettings,
   patch: ServerSettingsPatch,
 ): ServerSettings {
-  const instances = next.providerInstances;
   if (patch.modelChain !== undefined) {
-    const order = dedupeModelChain(patch.modelChain);
-    const [first, second] = order;
-    return {
-      ...next,
-      modelChain: order,
-      modelChainMigrated: true,
-      defaultModelSelection:
-        first === undefined
-          ? null
-          : modelChainEntrySelection(first, instances, current.defaultModelSelection),
-      fallbackModelSelection:
-        second === undefined
-          ? null
-          : modelChainEntrySelection(second, instances, current.fallbackModelSelection),
-    };
+    return withMirrors(next, dedupeModelChain(patch.modelChain));
   }
   if (patch.defaultModelSelection === undefined && patch.fallbackModelSelection === undefined) {
     return next;
   }
-  const [currentFirst, currentSecond, ...rest] = current.modelChain;
-  const first =
-    patch.defaultModelSelection !== undefined
-      ? patch.defaultModelSelection === null
-        ? undefined
-        : modelChainEntryOf(patch.defaultModelSelection, instances)
-      : currentFirst;
-  const second =
-    patch.fallbackModelSelection !== undefined
-      ? patch.fallbackModelSelection === null
-        ? undefined
-        : modelChainEntryOf(patch.fallbackModelSelection, instances)
-      : currentSecond;
-  return {
-    ...next,
-    modelChain: dedupeModelChain(
-      [first, second, ...rest].flatMap((entry) => (entry === undefined ? [] : [entry])),
-    ),
-    modelChainMigrated: true,
-  };
+  const instances = next.providerInstances;
+  let chain = next.modelChain;
+  if (patch.fallbackModelSelection != null) {
+    const entry = modelChainEntryOf(patch.fallbackModelSelection, instances);
+    const rest = chain.filter((other) => !sameModelChainEntry(other, entry));
+    chain = [...rest.slice(0, 1), entry, ...rest.slice(1)];
+  }
+  if (patch.defaultModelSelection != null) {
+    chain = [modelChainEntryOf(patch.defaultModelSelection, instances), ...chain];
+  }
+  return withMirrors(next, dedupeModelChain(chain));
 }
+
+/** Whether `entry` names `driver`'s `model`, on any seat: the chain walk takes it on the thread's group. */
+export const chainEntryNamesModel = (
+  entry: Pick<ModelChainEntry, "driver" | "model">,
+  driver: string,
+  model: string,
+) => entry.driver === driver && entry.model === model;

@@ -214,8 +214,8 @@ describe("seatMoveCommands", () => {
     assert.isNull(seatMoveCommands(thread, context(), providers, nowMs, groups, moveOn));
   });
 
-  it("treats unknown readings as no room", () => {
-    for (const unknown of [
+  it("takes a seat whose readings cannot tell only when no seat's readings show room", () => {
+    const unknowns = [
       provider("claude-b", null),
       provider("claude-b", []),
       provider("claude-b", [window(10)], {
@@ -225,15 +225,39 @@ describe("seatMoveCommands", () => {
           unavailable: { reason: "probeFailed" },
         },
       }),
-    ]) {
-      assert.isNull(seatMoveCommands(thread, context(), [source, unknown], nowMs, groups, moveOn));
+      // Readings older than 15 minutes may predate a reset or a cap raise.
+      provider("claude-b", [window(10)], {
+        usageLimits: { checkedAt: "2026-10-19T11:00:00.000Z", windows: [window(10)] },
+      }),
+      // Readings taken before a window reset that has since passed.
+      provider("claude-b", [window(10, { resetsAt: "2026-10-19T11:58:00.000Z" })]),
+    ];
+    for (const unknown of unknowns) {
+      assert.equal(
+        switchTarget(seatMoveCommands(thread, context(), [source, unknown], nowMs, groups, moveOn))
+          ?.instanceId,
+        "claude-b",
+      );
+      assert.equal(
+        switchTarget(
+          seatMoveCommands(
+            thread,
+            context(),
+            [source, unknown, provider("claude-c", [window(95)])],
+            nowMs,
+            groups,
+            moveOn,
+          ),
+        )?.instanceId,
+        "claude-c",
+      );
     }
   });
 
-  it("picks the instance with the most room in its shortest window, same model", () => {
+  it("picks the instance with the most room in its fullest window, same model", () => {
     const providers = [
       source,
-      // Little used weekly, but its shortest window is nearly full.
+      // Little used weekly, but its session window is nearly full.
       provider("claude-b", [window(90), window(5, { kind: "weekly", windowDurationMins: 10080 })]),
       provider("claude-c", [window(30), window(80, { kind: "weekly", windowDurationMins: 10080 })]),
     ];
@@ -480,9 +504,14 @@ describe("seatMoveCommands", () => {
     const claudeAgent = ProviderDriverKind.make("claudeAgent");
     // The user's chain: Gemini and Claude on Antigravity, then Claude on a Claude account.
     const chain = [
-      { driver: antigravity, model: "gemini-neon" },
-      { driver: antigravity, model: "claude-opus" },
-      { driver: claudeAgent, model: "claude-opus", options: [{ id: "effort", value: "high" }] },
+      { instanceId: agy, driver: antigravity, model: "gemini-neon" },
+      { instanceId: agy, driver: antigravity, model: "claude-opus" },
+      {
+        instanceId: ProviderInstanceId.make("claude-a"),
+        driver: claudeAgent,
+        model: "claude-opus",
+        options: [{ id: "effort", value: "high" }],
+      },
     ];
     const chainOn = { move: false, waitForResetMs: HOUR_MS, chain };
     const toClaude = { instanceId: agy, model: "claude-opus" };
@@ -646,42 +675,67 @@ describe("seatMoveCommands", () => {
       );
     });
 
-    it("waits on a seat whose readings cannot show room, or that is not ready", () => {
+    it("waits on a seat that is not ready or lacks the model, takes one whose readings cannot tell", () => {
       const agyOut = agySeat("agy-a", [gemini(100), claude(100)]);
-      for (const unknown of [
-        provider("claude-b", null),
-        provider("claude-b", []),
-        provider("claude-b", [window(10)], {
-          usageLimits: {
-            checkedAt: "2026-10-19T11:59:00.000Z",
-            windows: [window(10)],
-            unavailable: { reason: "probeFailed" },
-          },
-        }),
+      for (const blocked of [
         provider("claude-b", [window(10)], { enabled: false }),
         provider("claude-b", [window(10)], { status: "error" }),
         provider("claude-b", [window(10)], {
           models: [{ slug: "claude-haiku", name: "Haiku", isCustom: false, capabilities: null }],
         }),
       ]) {
-        assert.isNull(walk([agyOut, unknown]));
+        assert.isNull(walk([agyOut, blocked]));
       }
+      assert.equal(
+        switchTarget(walk([agyOut, provider("claude-b", null)]))?.instanceId,
+        "claude-b",
+      );
       // A quota shared with the limited model may be spent past its reading.
       assert.isNull(walk([agySeat("agy-a", [gemini(100), window(20)])]));
     });
 
-    it("continues once the thread sits on the chain's next model, never swaps a model the user picked", () => {
+    it("walks on from a model the chain moved it to whose continue did not land", () => {
+      // The chain put it on Claude of Antigravity, whose quota filled before it continued.
+      const movedOn = context({
+        ...onGemini,
+        currentModelSelection: toClaude,
+        movedByServer: true,
+      });
+      const providers = [
+        agySeat("agy-a", [gemini(100), claude(100)]),
+        provider("claude-b", [window(40)]),
+      ];
+      assert.equal(switchTarget(walk(providers, { context: movedOn }))?.instanceId, "claude-b");
+      // The same state after the user's own pick waits for that model.
+      assert.isNull(walk(providers, { context: { ...movedOn, movedByServer: false } }));
+    });
+
+    it("moves a thread started on a model its parent chose only within its group", () => {
+      // A delegated child on Antigravity; the work Claude seat has the most room.
+      const providers = [
+        agySeat("agy-a", [gemini(100), claude(100)]),
+        provider("claude-a", [window(70)]),
+        provider("claude-work", [window(0)]),
+      ];
+      assert.equal(switchTarget(walk(providers))?.instanceId, "claude-a");
+    });
+
+    it("continues once the thread sits on the chain's next model or one the user picked", () => {
       const providers = [agySeat("agy-a", [gemini(100), claude(20)])];
       const onClaude = context({ ...onGemini, currentModelSelection: toClaude });
       assert.deepStrictEqual(
         walk(providers, { context: onClaude })?.map((command) => command.type),
         ["message.dispatch"],
       );
+      // A model the user picked whose readings cannot tell continues as a picked seat does.
       const pickedOther = context({
         ...onGemini,
         currentModelSelection: { instanceId: agy, model: "gemini-carbon" },
       });
-      assert.isNull(walk(providers, { context: pickedOther }));
+      assert.deepStrictEqual(
+        walk(providers, { context: pickedOther })?.map((command) => command.type),
+        ["message.dispatch"],
+      );
     });
   });
 
@@ -748,17 +802,17 @@ it.effect("a sweep with moveLimitedThreads off never reads seats and arms as bef
   }),
 );
 
-it.effect("a sweep with seat moves off walks a chain of more than one model", () =>
+it.effect("a sweep walks a chain of more than one model only with its own setting on", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(nowMs);
     const thread = failedThread(HOUR_MS, -3 * HOUR_MS);
     const agy = ProviderInstanceId.make("agy-a");
     const antigravity = ProviderDriverKind.make("antigravity");
     const chain = [
-      { driver: antigravity, model: "gemini-neon" },
-      { driver: antigravity, model: "claude-opus" },
+      { instanceId: agy, driver: antigravity, model: "gemini-neon" },
+      { instanceId: agy, driver: antigravity, model: "claude-opus" },
     ];
-    const run = (modelChain: typeof chain) =>
+    const run = (modelChain: typeof chain, continueLimitedThreadsDownModelChain = true) =>
       Effect.gen(function* () {
         const dispatched: Array<unknown> = [];
         const moveFlags: Array<boolean | undefined> = [];
@@ -836,6 +890,7 @@ it.effect("a sweep with seat moves off walks a chain of more than one model", ()
                   moveLimitedThreads: false,
                   limitWaitForResetMinutes: 60,
                   modelChain,
+                  continueLimitedThreadsDownModelChain,
                   providerInstances: {},
                 } as never),
                 streamChanges: Stream.never,
@@ -849,6 +904,10 @@ it.effect("a sweep with seat moves off walks a chain of more than one model", ()
     const off = yield* run(chain.slice(0, 1));
     assert.deepStrictEqual(off.dispatched, []);
     assert.deepStrictEqual(off.moveFlags, [false]);
+    // A chain alone, as migration builds from a default and a fallback model, moves nothing.
+    const settingOff = yield* run(chain, false);
+    assert.deepStrictEqual(settingOff.dispatched, []);
+    assert.deepStrictEqual(settingOff.moveFlags, [false]);
     const on = yield* run(chain);
     assert.deepStrictEqual(on.moveFlags, [true]);
     assert.deepStrictEqual(on.dispatched, [
