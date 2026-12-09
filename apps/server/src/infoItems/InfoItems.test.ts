@@ -1,0 +1,293 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { assert, it } from "@effect/vitest";
+import { ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as OpenItems from "../openItems/OpenItems.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as InfoItems from "./InfoItems.ts";
+
+const asker = ThreadId.make("thread-asker");
+const worker = ThreadId.make("thread-worker");
+
+const layer = InfoItems.layer.pipe(
+  Layer.provideMerge(OpenItems.layer),
+  Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+);
+
+const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+const inMinutes = (minutes: number) =>
+  DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
+
+it.layer(layer)("InfoItems", (it) => {
+  it.effect("a result lands on its request and goes stored, delivered, seen", () =>
+    Effect.gen(function* () {
+      const openItems = yield* OpenItems.OpenItems;
+      const infos = yield* InfoItems.InfoItems;
+      const request = yield* openItems.create({
+        text: "find what the server was doing",
+        kind: "request",
+        askerThreadId: asker,
+        blockedOnThreadId: worker,
+      });
+      const told = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", text: "Cause found.", about: request.itemId },
+      });
+      assert.strictEqual(told.state, "stored");
+      assert.strictEqual(told.answers, request.itemId);
+
+      yield* infos.markDelivered([told.itemId]);
+      const delivered = (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId);
+      assert.strictEqual(delivered?.state, "delivered");
+      assert.strictEqual(delivered?.about, request.itemId);
+
+      yield* infos.markSeen([told.itemId]);
+      // Seen once is seen on every client: the state lives on the server.
+      const seen = (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId);
+      assert.strictEqual(seen?.state, "seen");
+      // A later delivery never moves it back.
+      yield* infos.markDelivered([told.itemId]);
+      const states = yield* infos.statesAbout([request.itemId]);
+      assert.deepStrictEqual(
+        states.get(request.itemId)?.map((state) => state.state),
+        ["seen"],
+      );
+    }),
+  );
+
+  it.effect("refuses a result about an item that is closed or unknown", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const refused = yield* infos
+        .tell({
+          threadId: worker,
+          input: { kind: "result", text: "Done.", about: "open-item:missing" as never },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "InfoItemRefusedError");
+    }),
+  );
+
+  it.effect("one slot per key: a newer item replaces the older and keeps its eta history", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const first = yield* infos.tell({
+        threadId: worker,
+        input: {
+          kind: "result",
+          key: "deploy:host-a",
+          text: "Release building",
+          eta: yield* inMinutes(60),
+        },
+      });
+      yield* TestClock.adjust("10 minutes");
+      const slipped = yield* inMinutes(120);
+      const second = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", key: "deploy:host-a", text: "Tests running", eta: slipped },
+      });
+      assert.deepStrictEqual(second.replaced, { itemId: first.itemId, state: "stored" });
+
+      const live = (yield* infos.listLive()).items.filter((item) => item.key === "deploy:host-a");
+      assert.strictEqual(live.length, 1);
+      assert.strictEqual(live[0]?.text, "Tests running");
+      assert.strictEqual(live[0]?.eta, slipped);
+      assert.strictEqual(live[0]?.etaKind, "estimate");
+      assert.deepStrictEqual(
+        live[0]?.etaHistory?.map((change) => change.etaKind),
+        ["estimate"],
+      );
+      assert.deepStrictEqual(
+        live[0]?.earlier?.map((earlier) => earlier.text),
+        ["Release building"],
+      );
+
+      // A step without an eta keeps the one the state already had.
+      yield* TestClock.adjust("1 minute");
+      yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", key: "deploy:host-a", text: "Uploading" },
+      });
+      const kept = (yield* infos.listLive()).items.find((item) => item.key === "deploy:host-a");
+      assert.strictEqual(kept?.eta, slipped);
+
+      yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", key: "deploy:host-a", text: "Live", ended: true },
+      });
+      const after = (yield* infos.listLive()).items.filter((item) => item.key === "deploy:host-a");
+      assert.deepStrictEqual(after, []);
+    }),
+  );
+
+  it.effect("a state T3 knows the end of takes that end, marked known", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const resetsAt = yield* inMinutes(300);
+      const told = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "failure", key: "limit:codex", text: "Codex usage limit" },
+        knownEta: resetsAt,
+      });
+      assert.strictEqual(told.eta, resetsAt);
+      assert.strictEqual(told.etaKind, "known");
+
+      // An agent's own guess never reads as known.
+      const guessed = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", key: "crawl", text: "Crawling", eta: resetsAt },
+      });
+      assert.strictEqual(guessed.etaKind, "estimate");
+    }),
+  );
+
+  it.effect("estimates the end of a keyed state from how long it took before", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      for (const minutes of [20, 40]) {
+        yield* infos.tell({ threadId: worker, input: { kind: "result", key: "build", text: "Go" } });
+        yield* TestClock.adjust(`${minutes} minutes`);
+        yield* infos.tell({
+          threadId: worker,
+          input: { kind: "result", key: "build", text: "Built", ended: true },
+        });
+      }
+      const started = yield* nowIso;
+      const told = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", key: "build", text: "Go" },
+      });
+      assert.strictEqual(told.etaKind, "estimate");
+      // The median of 20 and 40 minutes.
+      assert.strictEqual(
+        told.eta,
+        DateTime.formatIso(DateTime.add(DateTime.makeUnsafe(started), { minutes: 30 })),
+      );
+    }),
+  );
+
+  it.effect("a slot past its eta is overdue once, and that is a felt miss", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", key: "seat:work", text: "Resets", eta: yield* inMinutes(5) },
+        model: "model-a",
+      });
+      assert.deepStrictEqual(yield* infos.takeOverdue(), []);
+      yield* TestClock.adjust("6 minutes");
+      const overdue = yield* infos.takeOverdue();
+      assert.deepStrictEqual(
+        overdue.map((item) => [item.key, item.threadId]),
+        [["seat:work", worker]],
+      );
+      assert.deepStrictEqual(yield* infos.takeOverdue(), []);
+      const rate = (yield* infos.missRates()).find((row) => row.model === "model-a");
+      assert.strictEqual(rate?.feltMissesToday, 1);
+    }),
+  );
+
+  it.effect("a turn that ends without telling shows on the requests its thread owns", () =>
+    Effect.gen(function* () {
+      const openItems = yield* OpenItems.OpenItems;
+      const infos = yield* InfoItems.InfoItems;
+      const owner = ThreadId.make("thread-owner");
+      yield* openItems.create({
+        text: "release the fork",
+        kind: "request",
+        askerThreadId: asker,
+        blockedOnThreadId: owner,
+      });
+      yield* infos.recordTurnEnd({
+        runId: "run-1",
+        threadId: owner,
+        model: "model-b",
+        told: false,
+        lastMessage: "Fixed on main.",
+      });
+      const ended = (yield* infos.listLive()).turnEnds.find((end) => end.threadId === owner);
+      assert.strictEqual(ended?.lastMessage, "Fixed on main.");
+
+      yield* infos.recordTurnEnd({
+        runId: "run-2",
+        threadId: owner,
+        model: "model-b",
+        told: true,
+        lastMessage: "Released.",
+      });
+      assert.isUndefined(
+        (yield* infos.listLive()).turnEnds.find((end) => end.threadId === owner),
+      );
+    }),
+  );
+
+  it.effect("inferred items show only for a model whose misses crossed the line", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const thread = ThreadId.make("thread-model-c");
+      const turn = (index: number, told: boolean) =>
+        infos.recordTurnEnd({
+          runId: `run-c-${index}`,
+          threadId: thread,
+          model: "model-c",
+          told,
+          lastMessage: "Done.",
+        });
+      for (let index = 0; index < 9; index += 1) yield* turn(index, true);
+      yield* turn(9, false);
+      const inferred = yield* infos.recordLabel({
+        runId: "run-c-9",
+        label: "miss",
+        inferred: { kind: "result", text: "Done." },
+      });
+      // One miss in ten is not over 10 %: shadow only.
+      const hidden = (yield* infos.listLive()).items.find((item) => item.source === "inferred");
+      assert.isUndefined(hidden);
+      assert.strictEqual(
+        (yield* infos.missRates()).find((row) => row.model === "model-c")?.showing,
+        false,
+      );
+
+      yield* turn(10, false);
+      yield* infos.recordLabel({
+        runId: "run-c-10",
+        label: "miss",
+        inferred: { kind: "result", text: "Shipped." },
+      });
+      const rate = (yield* infos.missRates()).find((row) => row.model === "model-c");
+      assert.strictEqual(rate?.showing, true);
+      assert.strictEqual(rate?.misses, 2);
+      const shown = (yield* infos.listLive()).items.filter((item) => item.source === "inferred");
+      assert.strictEqual(shown.length, 2);
+
+      // "Not a result" hides it and counts against the check.
+      yield* infos.notAResult(inferred!.itemId);
+      const after = yield* infos.missRates();
+      assert.strictEqual(after.find((row) => row.model === "model-c")?.falsePositives, 1);
+      assert.strictEqual(after.find((row) => row.model === "model-c")?.misses, 1);
+      assert.isUndefined(
+        (yield* infos.listLive()).items.find((item) => item.itemId === inferred!.itemId),
+      );
+    }),
+  );
+
+  it.effect("a decision is done once answered, with the option kept", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const told = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "decide", text: "Ship now?", options: ["Now", "With the release"] },
+      });
+      const answered = yield* infos.answer(told.itemId, "With the release");
+      assert.strictEqual(answered.threadId, worker);
+      const live = (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId);
+      assert.isUndefined(live);
+      const refused = yield* infos.answer(told.itemId, "Maybe").pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "InfoItemRefusedError");
+    }),
+  );
+});
