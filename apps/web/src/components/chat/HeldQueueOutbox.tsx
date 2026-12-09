@@ -48,7 +48,9 @@ import {
   InboxIcon,
   MessagesSquareIcon,
   PencilIcon,
+  RefreshCwIcon,
   RotateCcwIcon,
+  TimerOffIcon,
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
@@ -193,6 +195,8 @@ interface HeldQueueOutboxViewProps {
   readonly onEditOne: (item: HeldQueueOutboxItem) => void;
   readonly onCancelEdit: () => void;
   readonly onRemoveOne: (runId: RunId) => void;
+  /** Turns off the automatic retry the summary's `retryAt` names; the messages stay held. */
+  readonly onStopRetrying?: () => void;
   readonly onOpenThread?: ((threadId: ThreadId, environmentId?: EnvironmentId) => void) | undefined;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
   readonly detached?: boolean | undefined;
@@ -220,6 +224,7 @@ function HeldQueueOutboxView({
   onEditOne,
   onCancelEdit,
   onRemoveOne,
+  onStopRetrying,
   onOpenThread,
   onImageExpand,
   detached = false,
@@ -301,10 +306,41 @@ function HeldQueueOutboxView({
                   </span>
                 </>
               ) : null}
+              {summary.retryAt ? (
+                <>
+                  <span aria-hidden className="shrink-0 text-muted-foreground/35">
+                    ·
+                  </span>
+                  <SharedTooltipTrigger
+                    render={
+                      <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground tabular-nums whitespace-nowrap" />
+                    }
+                    label={gt`Sends again automatically at ${{ time: formatClock(summary.retryAt) }}`}
+                  >
+                    <RefreshCwIcon aria-hidden className="size-3 shrink-0" />
+                    <span>{formatClock(summary.retryAt)}</span>
+                  </SharedTooltipTrigger>
+                </>
+              ) : null}
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
+            {summary.retryAt && onStopRetrying ? (
+              <Button
+                size="xs"
+                variant="ghost-muted"
+                disabled={!canOperateThread || isBusy}
+                onClick={onStopRetrying}
+              >
+                <TimerOffIcon aria-hidden />
+                <span>
+                  <T context="verb, turn off the automatic retry of held outbox messages">
+                    Stop retrying
+                  </T>
+                </span>
+              </Button>
+            ) : null}
             {presentation.showSecondarySend ? (
               <Button
                 size="xs"
@@ -663,6 +699,7 @@ export function HeldQueueOutbox(props: {
 
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue);
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const stopRetry = useAtomCommand(threadEnvironment.stopThreadQueueRetry);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const inFlightRef = useRef(false);
   const sendingResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -843,6 +880,29 @@ export function HeldQueueOutbox(props: {
     });
   };
 
+  const handleStopRetrying = async () => {
+    if (!canOperateThread || inFlightRef.current) return;
+    const activeKey = threadKey;
+    inFlightRef.current = true;
+    const result = await stopRetry({
+      environmentId: props.environmentId,
+      input: { threadId: props.threadId },
+    }).finally(() => {
+      if (mountedThreadKeyRef.current === activeKey) inFlightRef.current = false;
+    });
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not stop retrying")),
+        description:
+          error instanceof Error
+            ? (thrownErrorMessage(error, m) ?? error.message)
+            : m(msg("An error occurred.")),
+      });
+    }
+  };
+
   const items: Array<HeldQueueOutboxItem> = heldRuns.map((entry) => {
     const presentation = entry.message ? resolveUserMessagePresentation(entry.message) : null;
     const attribution = presentation?.attribution ?? null;
@@ -920,6 +980,7 @@ export function HeldQueueOutbox(props: {
       }}
       onCancelEdit={props.onCancelEdit}
       onRemoveOne={(runId) => void handleRemoveOne(runId)}
+      onStopRetrying={() => void handleStopRetrying()}
       onOpenThread={props.onOpenThread}
       onImageExpand={props.onImageExpand}
     />
