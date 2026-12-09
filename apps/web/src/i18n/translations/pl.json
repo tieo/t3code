@@ -10909,6 +10909,7 @@
   "fa8fbe85a49a6291": "Wywnioskowane",
   "4642f3ad4bdd462e": "To nie wynik",
   "ca8ee344191f0540": "Otwórz",
+  "9126a9a42269252a": "Odrzuć",
   "6054c81543820e09": "Gotowe",
   "856f2d451f5f1dd6": [
     "Brak danych: ",
@@ -10929,6 +10930,8 @@
   "acb93f0d8d6d7516": "Zalega",
   "cd6129da09d37d21": "Status",
   "4ef72bb00af44e73": "Proces dostawcy zniknął. Przerwij lub uruchom ponownie przebieg, aby odpowiedzieć.",
+  "5a6956410556ef90": "Poproś sesję ponownie o to logowanie",
+  "c2b1437c053b9d83": "Usuń to logowanie z listy",
   "ad5781cf4a94d9da": "Otwórz sesję, aby się zalogować",
   "025c0ebb66369e5b": "Otwórz jej kartę Zen",
   "e59977032c03910b": ["Otwórz kartę Zen: ", ["title"]],
@@ -10949,6 +10952,7 @@
       "v": "v"
     }
   ],
+  "34279c082e7c3c95": "Logowanie wygasło",
   "7fd1425c8c7d3613": [
     "Zalega ",
     {
@@ -10956,8 +10960,13 @@
       "v": "v"
     }
   ],
+  "e6d6f6e4427b3919": "Ponów",
+  "19fcf30526ccdcc8": "Odrzuć",
   "143c9a405da8dfe6": "Otwórz",
+  "fd0d345eb535ebd3": "Zarchiwizowana",
+  "a62292fbe99b745f": "Usunięta",
   "452126fb87d7384d": "Otwórz stronę, aby dokończyć to na telefonie",
+  "3d7bbc303ccd2dd1": "Więcej działań",
   "1990c65e90d13e8c": "Anuluj edycję wstrzymanej wiadomości",
   "7236ab9e385220dc": ["Wyślij tę wiadomość teraz (", ["shortcut"], ")"],
   "a0ae4d9241a014f7": "Wyślij tę wiadomość teraz",

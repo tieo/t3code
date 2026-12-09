@@ -215,7 +215,11 @@ function StateCell(props: {
       <Cell icon={ZEN_TYPE_ICONS[top.type]} tone="warning">
         <View className="flex-row items-center gap-1">
           <Text textRole="label" className="text-warning-foreground">
-            {typeLabel(top.type)}
+            {top.type === "secret" && top.infoItem !== undefined
+              ? gt({
+                  context: "a sign-in request closed before the user answered it",
+                })`Sign-in lapsed`
+              : typeLabel(top.type)}
           </Text>
           {top.tick === null ? null : <Tick tick={top.tick} />}
         </View>
@@ -280,6 +284,21 @@ function SeenMeter(props: { readonly fill: SharedValue<number> }) {
   return (
     <View className="absolute inset-x-3 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-subtle">
       <Animated.View className="h-full rounded-full bg-primary" style={style} />
+    </View>
+  );
+}
+
+/** The subagent that holds the row's item, named under it. */
+function SubagentLine(props: { readonly item: ZenRowItem | null }) {
+  const gt = useGT();
+  const subagent = props.item?.subagent;
+  if (subagent === undefined) return null;
+  return (
+    <View className="flex-row items-center gap-1.5">
+      <SymbolView name="person.2" size={12} tintColorClassName="accent-icon-muted" />
+      <Text textRole="label" numberOfLines={1} className="flex-1 text-foreground-muted">
+        {subagent.title ?? gt`Subagent`}
+      </Text>
     </View>
   );
 }
@@ -371,10 +390,13 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
   const dim =
     top !== null && (top.type === "result" || top.type === "failure") && top.tick === "seen";
   const title = row.title ?? gt`Unknown session`;
+  // An archived or deleted session has nothing to open; only what it owes stays.
+  const ended = row.sessionEnded;
   return (
     <Pressable
-      accessibilityRole="button"
-      accessibilityHint={gt`Opens the session`}
+      accessibilityRole={ended === null ? "button" : "none"}
+      {...(ended === null ? { accessibilityHint: gt`Opens the session` } : {})}
+      disabled={ended !== null}
       onPress={props.onOpen}
       className={cn(
         "relative mx-2 gap-1 rounded-xl py-2.5 pl-4 pr-3 active:bg-subtle",
@@ -402,6 +424,18 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
         >
           {title}
         </Text>
+        {ended === null ? null : (
+          <Cell icon="archivebox">
+            {ended === "archived"
+              ? gt({ context: "the session that owes this was archived" })`Archived`
+              : gt({ context: "the session that owes this was deleted" })`Deleted`}
+          </Cell>
+        )}
+        {row.snoozed ? (
+          <View accessible accessibilityLabel={gt`Snoozed`}>
+            <SymbolView name="alarm" size={13} tintColorClassName="accent-icon-muted" />
+          </View>
+        ) : null}
         {row.marks.map((type, index) => (
           <SymbolView
             // oxlint-disable-next-line react/no-array-index-key -- marks repeat a type and never reorder within a render
@@ -416,6 +450,7 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
         <StateCell row={row} now={props.now} onOpenEta={props.onOpenEta} />
       </View>
       <RowBody row={row} />
+      <SubagentLine item={top} />
       {top === null ? null : <ZenRowControls item={top} thread={row.thread} />}
       {active ? <SeenMeter fill={fill} /> : null}
     </Pressable>

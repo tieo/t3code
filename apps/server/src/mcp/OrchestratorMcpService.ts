@@ -3025,11 +3025,15 @@ const make = Effect.gen(function* () {
                 if (item.secretStatus !== "cancelled") {
                   return { kind: "answered" as const, status: item.secretStatus };
                 }
-                return current !== undefined &&
-                  !ThreadManagementService.isTerminalRunStatus(current.status) &&
-                  current.rootNodeId === nodeId
+                if (
+                  current === undefined ||
+                  ThreadManagementService.isTerminalRunStatus(current.status)
+                ) {
+                  return { kind: "cancelled" as const };
+                }
+                return current.rootNodeId === nodeId
                   ? { kind: "cancelled_in_run" as const }
-                  : { kind: "cancelled" as const };
+                  : { kind: "superseded" as const };
               }
               if (
                 current === undefined ||
@@ -3043,7 +3047,7 @@ const make = Effect.gen(function* () {
               // and the call must stop blocking the agent's turn.
               if (current.rootNodeId !== nodeId) {
                 yield* record("cancelled");
-                return { kind: "cancelled" as const };
+                return { kind: "superseded" as const };
               }
               yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
             }
@@ -3089,6 +3093,7 @@ const make = Effect.gen(function* () {
       yield* Metrics.increment(Metrics.secretRequestsTotal, { status });
       // A card that closed with no answer while nobody steered the run stays for the user as the
       // thread's sign-in item; an answered one ends the item an earlier card left.
+      // A steering restart means the user is right there, so nothing is kept for later.
       const lapsed =
         status === "timed_out" || (Option.isSome(answered) && answered.value.kind === "cancelled");
       if (Option.isSome(infoItems) && (lapsed || status === "saved" || status === "declined")) {

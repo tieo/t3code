@@ -17,9 +17,11 @@ import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { Menu } from "../../components/ui/Menu";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -112,17 +114,42 @@ function ActControls(props: { readonly item: ZenRowItem }) {
     if (reportFailure(gt`Could not mark it done`, result)) setPending(false);
   };
   const url = props.item.url;
-  // The session ends a phone step once the user has acted, so it has no Done.
+  // The session ends a phone step once the user has acted, so it has no Done; one the session
+  // never ends can still be dismissed from its menu.
   if (props.item.step === "phone") {
-    return url === undefined || !isWebUrl(url) ? null : (
-      <View className="flex-row flex-wrap gap-2 pt-1.5">
-        <Button
-          size="compact"
-          tone="primary"
-          icon="iphone"
-          label={gt({ context: "verb, opens the page where the user acts" })`Open`}
-          onPress={() => void tryOpenExternalUrl(url)}
-        />
+    return (
+      <View className="flex-row flex-wrap items-center gap-2 pt-1.5">
+        {url === undefined || !isWebUrl(url) ? null : (
+          <Button
+            size="compact"
+            tone="primary"
+            icon="iphone"
+            label={gt({ context: "verb, opens the page where the user acts" })`Open`}
+            onPress={() => void tryOpenExternalUrl(url)}
+          />
+        )}
+        <Menu
+          title={gt`Phone step`}
+          actions={[
+            {
+              id: "dismiss",
+              title: gt({ context: "verb, removes a phone step from the list" })`Dismiss`,
+              attributes: { disabled: pending },
+            },
+          ]}
+          onPressAction={({ nativeEvent }) => {
+            if (nativeEvent.event === "dismiss") void markDone();
+          }}
+        >
+          <View
+            accessible
+            accessibilityRole="button"
+            accessibilityLabel={gt`More actions`}
+            className="min-h-[36px] min-w-[36px] items-center justify-center rounded-md"
+          >
+            <SymbolView name="ellipsis" size={18} tintColorClassName="accent-icon-muted" />
+          </View>
+        </Menu>
       </View>
     );
   }
@@ -145,6 +172,46 @@ function ActControls(props: { readonly item: ZenRowItem }) {
         onPress={() => void markDone()}
       />
     </View>
+  );
+}
+
+/** A sign-in that closed unanswered: ask the session for it again, or let it go. */
+function LapsedSecretControls(props: { readonly item: ZenRowItem }) {
+  const gt = useGT();
+  const info = props.item.infoItem!;
+  const canAct = useEnvironmentScope(info.environmentId, AuthOrchestrationOperateScope);
+  const retry = useAtomCommand(serverEnvironment.retryInfoSecret, {
+    label: "info item retry sign-in",
+    reportFailure: false,
+  });
+  const done = useAtomCommand(serverEnvironment.markInfoItemsDone, {
+    label: "info item dismiss",
+    reportFailure: false,
+  });
+  return (
+    <OptionButtons
+      disabled={!canAct}
+      options={[
+        {
+          key: "dismiss",
+          label: gt({ context: "verb, removes a lapsed sign-in" })`Dismiss`,
+        },
+        {
+          key: "retry",
+          label: gt({ context: "verb, asks the session for a lapsed sign-in again" })`Retry`,
+        },
+      ]}
+      onChoose={async (key) => {
+        const result =
+          key === "retry"
+            ? await retry({ environmentId: info.environmentId, input: { itemId: info.itemId } })
+            : await done({ environmentId: info.environmentId, input: { itemIds: [info.itemId] } });
+        return !reportFailure(
+          key === "retry" ? gt`Could not ask for the sign-in again` : gt`Could not dismiss it`,
+          result,
+        );
+      }}
+    />
   );
 }
 
@@ -243,7 +310,7 @@ function QuestionControls(props: { readonly item: ZenRowItem; readonly thread: S
   );
 }
 
-/** What a row's open item lets the user do in place; sign-ins open the session instead. */
+/** What a row's open item lets the user do in place; live sign-ins open the session instead. */
 export function ZenRowControls(props: {
   readonly item: ZenRowItem;
   readonly thread: ScopedThreadRef;
@@ -259,6 +326,8 @@ export function ZenRowControls(props: {
       return <ApprovalControls item={item} thread={props.thread} />;
     case "question":
       return <QuestionControls item={item} thread={props.thread} />;
+    case "secret":
+      return item.infoItem === undefined ? null : <LapsedSecretControls item={item} />;
     default:
       return null;
   }

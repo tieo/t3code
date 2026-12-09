@@ -2,7 +2,6 @@ import type {
   ZenEtaHistoryEntry,
   ZenOverview,
   ZenOverviewRow,
-  ZenRowItem,
 } from "@t3tools/client-runtime/state/zen-overview";
 import { msg } from "gt-react";
 
@@ -87,91 +86,6 @@ export function keepSeenResults(overview: ZenOverview, openedAt: string): ZenOve
     start: withKept
       .filter((section) => section.id === "need" || section.id === "res")
       .reduce((count, section) => count + section.rows.length, 0),
-  };
-}
-
-function sameItem(left: ZenRowItem, right: ZenRowItem): boolean {
-  return (
-    left.key === right.key &&
-    left.type === right.type &&
-    left.text === right.text &&
-    left.at === right.at &&
-    left.tick === right.tick &&
-    left.open === right.open &&
-    left.url === right.url &&
-    left.requestId === right.requestId &&
-    left.eta === right.eta &&
-    left.etaKind === right.etaKind &&
-    left.overdueMinutes === right.overdueMinutes &&
-    left.seenAt === right.seenAt &&
-    left.progress === right.progress &&
-    left.owedMinutes === right.owedMinutes &&
-    left.stale === right.stale &&
-    (left.options ?? []).join("\n") === (right.options ?? []).join("\n") &&
-    (left.infoItem?.earlier?.length ?? 0) === (right.infoItem?.earlier?.length ?? 0)
-  );
-}
-
-function sameRow(left: ZenOverviewRow, right: ZenOverviewRow): boolean {
-  return (
-    left.key === right.key &&
-    left.section === right.section &&
-    left.title === right.title &&
-    left.projectId === right.projectId &&
-    left.snoozed === right.snoozed &&
-    left.activity.kind === right.activity.kind &&
-    left.activity.since === right.activity.since &&
-    left.turnEnd?.endedAt === right.turnEnd?.endedAt &&
-    left.marks.join() === right.marks.join() &&
-    left.items.length === right.items.length &&
-    left.items.every((item, index) => sameItem(item, right.items[index]!))
-  );
-}
-
-/**
- * The next overview with every row that did not change kept as the same object, so a delta that
- * touches one session re-renders one row.
- */
-export function stabilizeOverview(previous: ZenOverview | null, next: ZenOverview): ZenOverview {
-  if (previous === null) return next;
-  const rows = new Map(
-    previous.sections.flatMap((section) => section.rows.map((row) => [row.key, row] as const)),
-  );
-  let changed = previous.start !== next.start;
-  const sections = next.sections.map((section, index) => {
-    const before = previous.sections[index];
-    const kept = section.rows.map((row) => {
-      const old = rows.get(row.key);
-      return old !== undefined && sameRow(old, row) ? old : row;
-    });
-    const same =
-      before !== undefined &&
-      before.id === section.id &&
-      before.rows.length === kept.length &&
-      before.rows.every((row, rowIndex) => row === kept[rowIndex]);
-    if (!same) changed = true;
-    return same ? before : { ...section, rows: kept };
-  });
-  const sameLimits =
-    previous.limits.length === next.limits.length &&
-    previous.limits.every(
-      (limit, index) =>
-        limit.key === next.limits[index]!.key &&
-        limit.eta === next.limits[index]!.eta &&
-        limit.provider === next.limits[index]!.provider,
-    );
-  const sameGlobal =
-    previous.global.length === next.global.length &&
-    previous.global.every(
-      (item, index) =>
-        item.itemId === next.global[index]!.itemId && item.state === next.global[index]!.state,
-    );
-  if (!changed && sameLimits && sameGlobal) return previous;
-  return {
-    sections,
-    limits: sameLimits ? previous.limits : next.limits,
-    global: sameGlobal ? previous.global : next.global,
-    start: next.start,
   };
 }
 

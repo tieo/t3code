@@ -29,6 +29,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { appearanceTypographyAtom } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
+import { EllipsisMenu } from "../settings/EllipsisMenu.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -155,7 +156,19 @@ function StateCell(props: { readonly row: ZenOverviewRow }) {
     return (
       <View layout={CELL_LAYOUT}>
         <Icon name={TYPE_ICON[top.type]} size={13} color={theme.warningForeground} />
-        <CellText color={theme.warningForeground} text={typeLabel(top.type, m)} />
+        <CellText
+          color={theme.warningForeground}
+          text={
+            top.type === "secret" && top.infoItem !== undefined
+              ? m(
+                  msg({
+                    context:
+                      "Zen overview row: a sign-in request closed before the user answered it",
+                  })`Sign-in lapsed`,
+                )
+              : typeLabel(top.type, m)
+          }
+        />
         <Tick tick={top.tick} />
       </View>
     );
@@ -317,16 +330,45 @@ export function ActControls(props: { readonly item: ZenRowItem }) {
   const canOperate = useOperate(info.environmentId);
   const [doneSent, setDoneSent] = useState(false);
   const url = props.item.url;
-  // The session ends a phone step once the user has acted, so it has no Done.
+  const markDone = (failure: string) => {
+    setDoneSent(true);
+    void runAtomCommand(appAtomRegistry, serverEnvironment.markInfoItemsDone, {
+      environmentId: info.environmentId,
+      input: { itemIds: [info.itemId] },
+    }).then((result) => {
+      if (result._tag === "Failure") {
+        setDoneSent(false);
+        void showAlert(failure, "");
+      }
+    });
+  };
+  // The session ends a phone step once the user has acted, so it has no Done; one the session
+  // never ends can still be dismissed from its menu.
   if (props.item.step === "phone") {
-    return url === undefined || !isWebUrl(url) ? null : (
-      <View layout={{ flexDirection: "row" }}>
-        <Button
-          compact
-          tone="primary"
-          icon="iphone"
-          label={m(msg({ context: "button, opens the page where the user acts" })`Open`)}
-          onPress={() => openUrl(url)}
+    return (
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+        {url === undefined || !isWebUrl(url) ? null : (
+          <Button
+            compact
+            tone="primary"
+            icon="iphone"
+            label={m(msg({ context: "button, opens the page where the user acts" })`Open`)}
+            onPress={() => openUrl(url)}
+          />
+        )}
+        <EllipsisMenu
+          accessibilityTitle={m(msg("More actions"))}
+          disabled={!canOperate || doneSent}
+          items={[
+            {
+              id: "dismiss",
+              title: m(msg({ context: "verb, removes a phone step from the list" })`Dismiss`),
+              systemImage: "xmark",
+            },
+          ]}
+          onSelect={(id) => {
+            if (id === "dismiss") markDone(m(msg("Could not dismiss it")));
+          }}
         />
       </View>
     );
@@ -347,18 +389,57 @@ export function ActControls(props: { readonly item: ZenRowItem }) {
         icon="checkmark"
         label={m(msg({ context: "button, marks an action the user did as done" })`Done`)}
         disabled={!canOperate || doneSent}
-        onPress={() => {
-          setDoneSent(true);
-          void runAtomCommand(appAtomRegistry, serverEnvironment.markInfoItemsDone, {
+        onPress={() => markDone(m(msg("Could not mark it done")))}
+      />
+    </View>
+  );
+}
+
+/** A sign-in that closed unanswered: ask the session for it again, or let it go. */
+function LapsedSecretControls(props: { readonly item: ZenRowItem }) {
+  const m = useMessages();
+  const info = props.item.infoItem!;
+  const canOperate = useOperate(info.environmentId);
+  const [sent, setSent] = useState<"retry" | "dismiss" | null>(null);
+  const run = (which: "retry" | "dismiss") => {
+    setSent(which);
+    const request =
+      which === "retry"
+        ? runAtomCommand(appAtomRegistry, serverEnvironment.retryInfoSecret, {
+            environmentId: info.environmentId,
+            input: { itemId: info.itemId },
+          })
+        : runAtomCommand(appAtomRegistry, serverEnvironment.markInfoItemsDone, {
             environmentId: info.environmentId,
             input: { itemIds: [info.itemId] },
-          }).then((result) => {
-            if (result._tag === "Failure") {
-              setDoneSent(false);
-              void showAlert(m(msg("Could not mark it done")), "");
-            }
           });
-        }}
+    void request.then((result) => {
+      if (result._tag === "Failure") {
+        setSent(null);
+        void showAlert(
+          which === "retry"
+            ? m(msg("Could not ask for the sign-in again"))
+            : m(msg("Could not dismiss it")),
+          "",
+        );
+      }
+    });
+  };
+  return (
+    <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+      <Button
+        compact
+        label={m(msg({ context: "verb, removes a lapsed sign-in" })`Dismiss`)}
+        disabled={!canOperate || sent !== null}
+        onPress={() => run("dismiss")}
+      />
+      <Button
+        compact
+        tone="primary"
+        icon="arrow.clockwise"
+        label={m(msg({ context: "verb, asks the session for a lapsed sign-in again" })`Retry`)}
+        disabled={!canOperate || sent !== null}
+        onPress={() => run("retry")}
       />
     </View>
   );
@@ -515,7 +596,11 @@ function Controls(props: { readonly row: ZenOverviewRow; readonly item: ZenRowIt
     case "act":
       return item.infoItem === undefined ? null : <ActControls item={item} />;
     case "secret":
-      return <SecretControls row={row} />;
+      return item.infoItem === undefined ? (
+        <SecretControls row={row} />
+      ) : (
+        <LapsedSecretControls item={item} />
+      );
     case "approval":
       return <ApprovalControls thread={row.thread} item={item} />;
     case "question":
@@ -602,6 +687,11 @@ export function ZenRow(props: { readonly row: ZenOverviewRow }) {
           : theme.done
         : null;
   const title = row.title || m(msg("Untitled thread"));
+  // An archived or deleted session has nothing to open; only what it owes stays.
+  const ended = row.sessionEnded;
+  const openThread = () => {
+    if (ended === null) actions.openThread(row);
+  };
   return (
     <View
       ref={cardRef}
@@ -628,7 +718,7 @@ export function ZenRow(props: { readonly row: ZenOverviewRow }) {
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, minHeight: 22 }}>
           <Pressable
-            onPress={() => actions.openThread(row)}
+            onPress={openThread}
             layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}
           >
             {project === null ? (
@@ -652,6 +742,20 @@ export function ZenRow(props: { readonly row: ZenOverviewRow }) {
             >
               {title}
             </Text>
+            {ended === null ? null : (
+              <View layout={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
+                <Icon name="archivebox" size={12} color={theme.iconMuted} />
+                <CellText
+                  color={theme.secondary}
+                  text={
+                    ended === "archived"
+                      ? m(msg({ context: "the session that owes this was archived" })`Archived`)
+                      : m(msg({ context: "the session that owes this was deleted" })`Deleted`)
+                  }
+                />
+              </View>
+            )}
+            {row.snoozed ? <Icon name="alarm" size={12} color={theme.iconMuted} /> : null}
             {[...new Set(row.marks)].map((mark) => (
               <Icon key={mark} name={TYPE_ICON[mark]} size={12} color={theme.iconMuted} />
             ))}
@@ -659,9 +763,17 @@ export function ZenRow(props: { readonly row: ZenOverviewRow }) {
           </Pressable>
           <StateCell row={row} />
         </View>
-        <Pressable onPress={() => actions.openThread(row)}>
+        <Pressable onPress={openThread}>
           <Body row={row} />
         </Pressable>
+        {top?.subagent === undefined ? null : (
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Icon name="person.2" size={12} color={theme.iconMuted} />
+            <Text fontSize={12.5} color={theme.secondary} numberOfLines={1} layout={{ flex: 1 }}>
+              {top.subagent.title ?? m(msg("Subagent"))}
+            </Text>
+          </View>
+        )}
         {top === null ? null : <Controls row={row} item={top} />}
         {unread.length > 0 ? (
           <View

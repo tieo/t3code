@@ -6,12 +6,16 @@ import {
   type ClientTurnEnd,
   type InfoItemsMachineResult,
 } from "@t3tools/client-runtime/state/info-items";
-import { deriveZenOverview } from "@t3tools/client-runtime/state/zen-overview";
+import {
+  createZenOverviewDeriver,
+  type ZenOverview,
+} from "@t3tools/client-runtime/state/zen-overview";
 import {
   readZenOpenItems,
   type ZenOpenItem,
   zenOpenItemFromWire,
 } from "@t3tools/client-runtime/state/zen-queue";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -20,8 +24,8 @@ import {
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useEffectEvent, useSyncExternalStore } from "react";
 
-import { useThreadShells } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
+import { environmentThreadShells } from "../../state/threads";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkspaceEnvironments } from "../../state/workspace";
@@ -137,6 +141,49 @@ export function useZenNow(): number {
   return useSyncExternalStore(subscribeTick, () => now);
 }
 
+const zenNowAtom = Atom.make((get) => {
+  get.addFinalizer(subscribeTick(() => get.setSelf(now)));
+  return now;
+});
+
+type MachineEntry = { readonly environmentId: EnvironmentId; readonly connectionState: string };
+
+/** The key `zenSourcesAtom` reads a set of machines by. */
+const machinesKey = (environments: ReadonlyArray<MachineEntry>) =>
+  environments
+    .map(
+      ({ environmentId, connectionState }) =>
+        `${environmentId}:${connectionState === "connected" ? 1 : 0}`,
+    )
+    .sort()
+    .join("\n");
+
+/**
+ * The overview of the machines a key names, derived once per change of its data: the badge and
+ * the overview share it, and rows that did not change stay the same objects.
+ */
+const zenOverviewAtom = Atom.family((key: string) => {
+  const derive = createZenOverviewDeriver();
+  const inView = new Set(key.split("\n").map((entry) => entry.slice(0, entry.lastIndexOf(":"))));
+  let shells: ReadonlyArray<EnvironmentThreadShell> | null = null;
+  let threads: ReadonlyArray<EnvironmentThreadShell> = [];
+  return Atom.make((get): ZenOverview => {
+    const data = get(zenSourcesAtom(key));
+    const all = get(environmentThreadShells.threadShellsAtom);
+    if (all !== shells) {
+      shells = all;
+      threads = all.filter((shell) => inView.has(shell.environmentId));
+    }
+    return derive({
+      threads,
+      openItems: data.openItems,
+      infoItems: data.items,
+      turnEnds: data.turnEnds,
+      now: new Date(get(zenNowAtom)).toISOString(),
+    });
+  });
+});
+
 /**
  * The machines the overview reads: the ones the thread list's host filter shows, so the overview
  * and the list agree on which hosts are in view. The filter is a single host or every host.
@@ -152,6 +199,7 @@ function useZenMachines() {
       : environments.filter((environment) => environment.environmentId === picked);
   return {
     environments: shown,
+    all: environments,
     filter:
       picked === null
         ? null
@@ -198,35 +246,20 @@ function useReportDelivered(items: ReadonlyArray<ClientInfoItem>) {
  * and the machines whose items are not known yet.
  */
 export function useZenOverview() {
-  const { environments, filter } = useZenMachines();
-  const data = useAtomValue(
-    zenSourcesAtom(
-      environments
-        .map(
-          ({ environmentId, connectionState }) =>
-            `${environmentId}:${connectionState === "connected" ? 1 : 0}`,
-        )
-        .sort()
-        .join("\n"),
-    ),
-  );
-  useReportDelivered(data.items);
-  const shells = useThreadShells();
+  const { environments, all, filter } = useZenMachines();
+  const key = machinesKey(environments);
+  const data = useAtomValue(zenSourcesAtom(key));
+  // Delivered is about this device receiving the items, so hidden hosts report too.
+  const received = useAtomValue(zenSourcesAtom(machinesKey(all)));
+  useReportDelivered(received.items);
+  const overview = useAtomValue(zenOverviewAtom(key));
   const current = useZenNow();
-  const inView = new Set(environments.map((environment) => environment.environmentId));
   const labels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label]),
   );
   const unreachable = environments
     .filter((environment) => environment.connectionState !== "connected")
     .map((environment) => environment.environmentId);
-  const overview = deriveZenOverview({
-    threads: shells.filter((shell) => inView.has(shell.environmentId)),
-    openItems: data.openItems,
-    infoItems: data.items,
-    turnEnds: data.turnEnds,
-    now: new Date(current).toISOString(),
-  });
   return {
     overview,
     items: data.items,

@@ -732,6 +732,7 @@ export const WS_METHODS = {
   infoItemsMarkDone: "infoItems.markDone",
   infoItemsAnswer: "infoItems.answer",
   infoItemsNotAResult: "infoItems.notAResult",
+  infoItemsRetrySecret: "infoItems.retrySecret",
   infoItemsDismissKey: "infoItems.dismissKey",
   scheduledTasksSubscribe: "scheduledTasks.subscribe",
   scheduledTasksUpsert: "scheduledTasks.upsert",
@@ -2723,6 +2724,12 @@ const WsInfoItemsNotAResultRpc = Rpc.make(WS_METHODS.infoItemsNotAResult, {
   error: infoItemsError,
 });
 
+const WsInfoItemsRetrySecretRpc = Rpc.make(WS_METHODS.infoItemsRetrySecret, {
+  payload: InfoItemsItemInput,
+  success: InfoItemsAck,
+  error: infoItemsError,
+});
+
 const WsInfoItemsDismissKeyRpc = Rpc.make(WS_METHODS.infoItemsDismissKey, {
   payload: Schema.Struct({ key: Schema.String }),
   success: InfoItemsAck,
@@ -2935,6 +2942,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsInfoItemsMarkDoneRpc,
   WsInfoItemsAnswerRpc,
   WsInfoItemsNotAResultRpc,
+  WsInfoItemsRetrySecretRpc,
   WsInfoItemsDismissKeyRpc,
   WsScheduledTasksSubscribeRpc,
   WsScheduledTasksUpsertRpc,
