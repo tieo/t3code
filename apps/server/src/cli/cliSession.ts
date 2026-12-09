@@ -27,8 +27,8 @@ const secretName = (key: string) =>
 
 /**
  * The kept token for `key` while it is live, fits and has `MIN_REMAINING` left; else a new one
- * from `issue`, kept in its place, and the replaced session revoked. Of two commands issuing at
- * once, the one whose token was not kept revokes its own and uses the kept one.
+ * from `issue`, kept in its place. A replaced session stays valid for whoever still uses it.
+ * A command that finds another's token kept first uses it and revokes its own, never handed out.
  */
 export const reuseCliSession = Effect.fn("cli.reuseCliSession")(function* <E, R, E2, R2>(input: {
   readonly key: string;
@@ -42,11 +42,7 @@ export const reuseCliSession = Effect.fn("cli.reuseCliSession")(function* <E, R,
 }) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const name = secretName(input.key);
-  const readKept = secrets.get(name).pipe(
-    Effect.map(Option.map((bytes) => decoder.decode(bytes))),
-    Effect.tapError((cause) => Effect.logWarning("Could not read the kept CLI session", { cause })),
-    Effect.orElseSucceed(Option.none<string>),
-  );
+  const readKept = secrets.get(name).pipe(Effect.map(Option.map((bytes) => decoder.decode(bytes))));
   // Only a token the server no longer accepts is replaced; any other failure, a database lock
   // included, is the command's error.
   const check = (token: string) =>
@@ -54,54 +50,59 @@ export const reuseCliSession = Effect.fn("cli.reuseCliSession")(function* <E, R,
       Effect.asSome,
       Effect.catchIf(SessionStore.isSessionCredentialInvalidError, () => Effect.succeedNone),
     );
-  const isUsable = Effect.fn("cli.reuseCliSession.isUsable")(function* (
-    session: SessionStore.VerifiedSession,
-  ) {
+  const usable = Effect.fn("cli.reuseCliSession.usable")(function* (token: Option.Option<string>) {
+    if (Option.isNone(token)) return Option.none<string>();
+    const session = yield* check(token.value);
+    if (Option.isNone(session)) return Option.none<string>();
     const now = yield* DateTime.now;
-    return (
-      input.fits(session) &&
-      session.expiresAt !== undefined &&
-      session.expiresAt.epochMilliseconds - now.epochMilliseconds >=
+    return input.fits(session.value) &&
+      session.value.expiresAt !== undefined &&
+      session.value.expiresAt.epochMilliseconds - now.epochMilliseconds >=
         Duration.toMillis(MIN_REMAINING)
-    );
+      ? Option.some(session.value.token)
+      : Option.none<string>();
   });
-  const revokeQuietly = (sessionId: AuthSessionId) =>
-    input
-      .revoke(sessionId)
-      .pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not revoke a replaced CLI session", { cause }),
-        ),
-      );
 
   const kept = yield* readKept;
-  const replaced = Option.isSome(kept) ? yield* check(kept.value) : Option.none();
-  if (Option.isSome(replaced) && (yield* isUsable(replaced.value))) return replaced.value.token;
+  const reused = yield* usable(kept);
+  if (Option.isSome(reused)) return reused.value;
 
   const issued = yield* input.issue;
+  // Another command may have kept a token while this one was issuing.
+  const takeTheirs = Effect.fn("cli.reuseCliSession.takeTheirs")(function* (
+    stored: Option.Option<string>,
+  ) {
+    if (Option.isNone(stored) || stored.value === issued.token) return Option.none<string>();
+    const theirs = yield* usable(stored);
+    if (Option.isSome(theirs)) {
+      yield* input
+        .revoke(issued.sessionId)
+        .pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not revoke an unused CLI session", { cause }),
+          ),
+        );
+    }
+    return theirs;
+  });
+  const before = yield* readKept;
+  if (Option.getOrUndefined(before) !== Option.getOrUndefined(kept)) {
+    const theirs = yield* takeTheirs(before);
+    if (Option.isSome(theirs)) return theirs.value;
+  }
   const encoded = encoder.encode(issued.token);
-  yield* (Option.isNone(kept) ? secrets.create(name, encoded) : secrets.set(name, encoded)).pipe(
+  const keepWarning = (cause: unknown) =>
+    Effect.logWarning("Could not keep the CLI session for the next command", { cause });
+  yield* (Option.isNone(before) ? secrets.create(name, encoded) : secrets.set(name, encoded)).pipe(
     Effect.catch((cause) =>
-      ServerSecretStore.isSecretAlreadyExistsError(cause)
-        ? Effect.void
-        : Effect.logWarning("Could not keep the CLI session for the next command", { cause }),
+      ServerSecretStore.isSecretAlreadyExistsError(cause) ? Effect.void : keepWarning(cause),
     ),
   );
-  const stored = yield* readKept;
-  if (Option.isSome(stored) && stored.value !== issued.token) {
-    const theirs = yield* check(stored.value);
-    if (Option.isSome(theirs) && (yield* isUsable(theirs.value))) {
-      yield* revokeQuietly(issued.sessionId);
-      return theirs.value.token;
-    }
-    yield* secrets
-      .set(name, encoded)
-      .pipe(
-        Effect.catch((cause) =>
-          Effect.logWarning("Could not keep the CLI session for the next command", { cause }),
-        ),
-      );
+  const after = yield* readKept;
+  const theirs = yield* takeTheirs(after);
+  if (Option.isSome(theirs)) return theirs.value;
+  if (Option.isSome(after) && after.value !== issued.token) {
+    yield* secrets.set(name, encoded).pipe(Effect.catch(keepWarning));
   }
-  if (Option.isSome(replaced)) yield* revokeQuietly(replaced.value.sessionId);
   return issued.token;
 });
