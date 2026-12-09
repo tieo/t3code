@@ -259,6 +259,7 @@ import {
   SidebarActiveFilters,
   SidebarFilterMenu,
   SidebarUnreachableHost,
+  setSidebarFilterMenuOpen,
 } from "./sidebar/SidebarFilterMenu";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
@@ -1109,7 +1110,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
   const hostScope = useHostScope();
   const setPersistedHostScopeIds = hostScope.setChosen;
-  const [filterMenuOpen, setFilterMenuOpen] = useState(false);
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const allProjectConfigsReady = useAtomValue(environmentProjects.projectConfigsReadyAtom);
   // Hold dropped rows until server placement is confirmed; block another pickup from replacing the hold.
@@ -1366,7 +1366,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ) => {
       event.preventDefault();
       event.stopPropagation();
-      setFilterMenuOpen(false);
+      setSidebarFilterMenuOpen(false);
       openProjectSettings(projectGroup);
     },
   );
@@ -3738,8 +3738,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       : null
                   }
                   onProjectContextMenu={handleProjectSettings}
-                  open={filterMenuOpen}
-                  onOpenChange={setFilterMenuOpen}
                 />
               }
               onNewThread={handleNewThreadClick}
@@ -3772,7 +3770,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onClearHosts={() => setHostScopeIds([])}
               onClearProjects={() => setProjectScopeKeys([])}
               onClearAll={clearThreadFilter}
-              onOpen={() => setFilterMenuOpen(true)}
+              onOpen={() => setSidebarFilterMenuOpen(true)}
             />
           </SidebarGroup>
         }
