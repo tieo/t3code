@@ -46,7 +46,7 @@ const listCommand = Command.make("list", {
         );
         if (flags.json) return yield* printJson(items);
         for (const item of items) {
-          const wait = [item.waitUntil, item.waitingFor].filter((part) => part !== null);
+          const wait = [item.waitUntil, item.waitingFor].filter((part) => part !== undefined);
           yield* Console.log(
             `${item.itemId}  ${item.lastProgressAt ?? item.createdAt}  ${item.askerThreadId} -> ${item.blockedOnThreadId ?? "no owner"}  ${item.text.slice(0, 80)}${wait.length === 0 ? "" : `  [waits: ${wait.join(", ")}]`}`,
           );
