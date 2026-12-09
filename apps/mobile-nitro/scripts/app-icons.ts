@@ -26,6 +26,8 @@ const TABLER_GLYPHS: Record<string, string> = {
   "git.commit": "IconGitCommit",
   "git.issue": "IconCircleDot",
   robot: "IconRobot",
+  // SF Symbols has no double check mark; info items show delivered and seen with it.
+  "checkmark.double": "IconChecks",
 };
 
 type SvgNode = readonly [string, Record<string, string>];
@@ -146,16 +148,22 @@ writeGlyph("browser.app", "browser-app", strokeSvg(BROWSER_APP, 1.9));
 
 // Extra SF Symbols used in apps/mobile-nitro that aren't in apps/mobile's AppSymbol.android.tsx.
 const ANDROID_EXTRA_SYMBOLS: ReadonlyArray<readonly [string, string]> = [
+  ["arrow.turn.down.right", "IconCornerDownRight"],
   ["atom", "IconAtom"],
+  ["bolt", "IconBolt"],
   ["book", "IconBook"],
   ["briefcase.fill", "IconBriefcase"],
   ["bubble.left.and.text.bubble.right", "IconMessages"],
   ["checkmark.shield", "IconShieldCheck"],
   ["chevron.up.chevron.down", "IconSelector"],
+  ["clock.badge.exclamationmark", "IconClockExclamation"],
   ["cpu", "IconCpu"],
   ["doc.richtext", "IconFileDescription"],
+  ["doc.text.magnifyingglass", "IconFileSearch"],
   ["exclamationmark", "IconExclamationMark"],
   ["exclamationmark.triangle.fill", "IconAlertTriangleFilled"],
+  ["flag", "IconFlag"],
+  ["hand.thumbsdown", "IconThumbDown"],
   ["key", "IconKey"],
   ["lock", "IconLock"],
   ["lock.fill", "IconLockFilled"],
@@ -166,10 +174,13 @@ const ANDROID_EXTRA_SYMBOLS: ReadonlyArray<readonly [string, string]> = [
   ["play.fill", "IconPlayerPlayFilled"],
   ["rectangle.portrait.and.arrow.right", "IconLogout"],
   ["shuffle", "IconArrowsShuffle"],
+  ["signpost.right", "IconSignRight"],
   ["smallcircle.filled.circle", "IconCircleDotFilled"],
   ["square.stack.3d.up", "IconStack2"],
   ["text.badge.plus", "IconMessagePlus"],
+  ["tray.full", "IconInbox"],
   ["waveform", "IconWaveSine"],
+  ["waveform.path.ecg", "IconActivity"],
   ["xmark.circle", "IconCircleX"],
 ];
 
