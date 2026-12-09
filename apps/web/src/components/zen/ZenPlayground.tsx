@@ -58,7 +58,7 @@ const LONG_LABEL =
 const LONG_EFFECT =
   "Nothing is imported again; the 212 duplicates go to the trash for 30 days and the totals match the bank statement at once.";
 const WORDS =
-  "The hosted notification service caps every account at **250 messages a day**. On busy nights the deploy queue, the CI watch and the sessions together send about 400, so everything past the cap is dropped without a trace.";
+  "The hosted notification service caps every account at **250 messages a day**. At month end the invoice reminders, the receipts and the weekly reports together send about 400, so everything past the cap is dropped without a trace.";
 const LONG_WORDS = Array.from(
   { length: 160 },
   (_, index) =>
@@ -432,11 +432,11 @@ export function ZenPlayground() {
         <Case title="An open request: what was asked and the last progress">
           <div className="flex flex-col gap-3">
             <ZenYouAsked
-              text="Order the oak spoon set, at most 40 € with shipping."
+              text="Rename the invoice exports to the new numbering scheme before Friday."
               at={MINUTES_AGO(180).toISOString()}
             />
             <ZenProgress
-              note="Found the set at 34 € plus 4.95 € shipping; it waits for your go before paying."
+              note="Renamed 1,180 of 1,284 exports; the rest wait for the archive to unlock."
               at={MINUTES_AGO(20).toISOString()}
             />
             <ZenProgress note={null} at={null} />
