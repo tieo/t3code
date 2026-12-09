@@ -17,6 +17,7 @@ import { ZenItem } from "./ZenItem";
 import { ZenQueueSheet, type ZenQueueGroup } from "./ZenQueueSheet";
 import { ZenTopBar, type ZenSegment } from "./ZenTopBar";
 import { useZenNow, useZenQueue, type ZenQueueState } from "./useZenQueue";
+import { useZenOverview } from "./useZenOverview";
 import { zenThreadKey } from "./zen.logic";
 import { zenCanUndo, zenKeyTarget } from "./zenMachine";
 import { dispatchZen, useZenStore } from "./zenStore";
@@ -50,6 +51,10 @@ export function ZenView() {
   const gt = useGT();
   const navigate = useNavigate();
   const queue = useZenQueue();
+  const sessionCount = useZenOverview().overview.sections.reduce(
+    (count, section) => count + section.rows.length,
+    0,
+  );
   const phone = useMediaQuery("max-sm");
   const view = useZenStore((state) => state.machine.view);
   const lastUndo = useZenStore((state) => state.machine.undo);
@@ -229,10 +234,8 @@ export function ZenView() {
         onSelect={go}
         onPrevious={() => step(-1)}
         onNext={() => step(1)}
-        onOpenList={() => {
-          setListFocus(null);
-          setListOpen(true);
-        }}
+        sessionCount={sessionCount}
+        onOpenOverview={() => void navigate({ to: "/zen/overview" })}
         onOpenConnections={() => void navigate({ to: "/settings/connections" })}
         onLeave={leave}
         hostScope={queue.hostScope}
