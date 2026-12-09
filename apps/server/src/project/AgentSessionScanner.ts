@@ -108,6 +108,12 @@ const GIT_FILE_READ_CONCURRENCY = 16;
 const BLOCKED_GIT_FILE_RETRY_MS = 5 * 60 * 1000;
 const MAX_BLOCKED_GIT_FILE_PATHS = 1024;
 
+/** Where WSL mounts the Windows drives, one folder per drive letter. */
+export const WslDrivesRoot = Context.Reference<string>(
+  "t3/project/AgentSessionScanner/WslDrivesRoot",
+  { defaultValue: () => "/mnt" },
+);
+
 const TranscriptContentBlock = Schema.Struct({
   type: Schema.optional(Schema.String),
   text: Schema.optional(Schema.String),
@@ -1085,6 +1091,7 @@ export const make = Effect.gen(function* () {
     !!wslDistro ||
     (platform === "linux" &&
       (yield* HostProcess.KernelRelease).toLowerCase().includes("microsoft"));
+  const wslDrivesRoot = (yield* WslDrivesRoot).replace(/\/+$/, "");
   // In WSL, Windows agents (claude.exe) record this distro's folders by their UNC path and
   // Windows folders by drive letter; both name a folder this server reaches. Without the
   // distro's name any distro's UNC path is taken, and a folder this distro lacks is skipped.
@@ -1097,7 +1104,7 @@ export const make = Effect.gen(function* () {
     }
     const drive = /^([a-zA-Z]):[\\/](.*)$/.exec(trimmed);
     if (drive !== null) {
-      return `/mnt/${drive[1]!.toLowerCase()}/${drive[2]!.replaceAll("\\", "/")}`;
+      return `${wslDrivesRoot}/${drive[1]!.toLowerCase()}/${drive[2]!.replaceAll("\\", "/")}`;
     }
     return null;
   };
@@ -1130,6 +1137,23 @@ export const make = Effect.gen(function* () {
 
   const listDirectory = (directory: string) =>
     fileSystem.readDirectory(directory).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+
+  // Claude Code and Codex for Windows keep their sessions in the Windows profile, not in WSL's
+  // home, so in WSL every profile on a mounted drive that holds the agent's folder is read too.
+  const windowsProfileHomes = Effect.fnUntraced(function* (agentFolder: ".claude" | ".codex") {
+    if (!isWsl) return [];
+    const homes: Array<string> = [];
+    for (const drive of yield* listDirectory(wslDrivesRoot)) {
+      if (!/^[a-z]$/i.test(drive)) continue;
+      const usersDir = path.join(wslDrivesRoot, drive, "Users");
+      for (const user of yield* listDirectory(usersDir)) {
+        const home = path.join(usersDir, user, agentFolder);
+        const info = yield* fileSystem.stat(home).pipe(Effect.option);
+        if (Option.isSome(info) && info.value.type === "Directory") homes.push(home);
+      }
+    }
+    return homes;
+  });
 
   const statOption = (target: string) =>
     fileSystem.stat(target).pipe(Effect.asSome, Effect.orElseSucceed(Option.none));
@@ -2117,6 +2141,17 @@ export const make = Effect.gen(function* () {
         if (seenHomes.has(homeKey)) continue;
         seenHomes.add(homeKey);
         homes.push({ homePath, providerInstanceId: instanceId });
+      }
+      const defaultInstance = instances[0];
+      if (defaultInstance !== undefined && source !== "pi") {
+        for (const homePath of yield* windowsProfileHomes(
+          source === "claudeAgent" ? ".claude" : ".codex",
+        )) {
+          const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
+          if (seenHomes.has(homeKey)) continue;
+          seenHomes.add(homeKey);
+          homes.push({ homePath, providerInstanceId: defaultInstance.instanceId });
+        }
       }
 
       const transcriptCandidates: Array<TranscriptCandidate> = [];

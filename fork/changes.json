@@ -235,6 +235,17 @@
         "https://github.com/pingdotgg/t3code/pull/12561",
         "https://github.com/pingdotgg/t3code/pull/16212"
       ]
+    },
+    {
+      "id": "wsl-windows-agent-sessions",
+      "summary": "Session import in WSL reads the sessions Claude Code and Codex for Windows keep in the Windows profile, and their Windows cwds",
+      "terms": [
+        "wsl session import",
+        "claude.exe sessions wsl",
+        "windows profile .claude",
+        "import windows sessions"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/50574"]
     }
   ]
 }
