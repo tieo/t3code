@@ -8429,7 +8429,43 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           reason: null,
           firstPreview: null,
           usageLimitResetAt: null,
+          retryAt: null,
         });
+      }
+      // A provider failure hold names when the queue goes out again on its own.
+      const retryAt = DateTime.add(later, { minutes: 1 });
+      yield* projectionStore.apply({
+        id: EventId.make("event:clock:newer:failure-retry"),
+        type: "run.updated",
+        threadId,
+        occurredAt: later,
+        payload: {
+          ...run,
+          id: RunId.make("run:clock:newer"),
+          ordinal: 2,
+          status: "queued",
+          queueHeld: true,
+          queueHoldReason: "failure",
+          queueHeldAt: later,
+          queueRetryAt: retryAt,
+          requestedAt: later,
+          startedAt: null,
+          completedAt: null,
+        },
+      });
+      const retryProjection = yield* projectionStore.getThreadProjection(threadId);
+      for (const retryShell of [
+        (yield* projectionStore.getShellSnapshot()).threads.find((row) => row.id === threadId)!,
+        (yield* projectionStore.getThreadShell(threadId))!,
+        ProjectionStore.threadShellFromProjection(retryProjection),
+      ]) {
+        assert.equal(retryShell.heldQueue?.reason, "failure");
+        assert.equal(
+          retryShell.heldQueue?.retryAt == null
+            ? null
+            : DateTime.toEpochMillis(retryShell.heldQueue.retryAt),
+          DateTime.toEpochMillis(retryAt),
+        );
       }
 
       yield* projectionStore.apply({

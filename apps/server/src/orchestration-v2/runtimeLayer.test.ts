@@ -8610,9 +8610,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect.each([false, true])(
-    "retries a queue a provider failure held after 1, 5 and 15 minutes (stopped: %s)",
-    (stopped) =>
+  it.effect.each(["no", "Stop", "Stop retrying"] as const)(
+    "retries a queue a provider failure held after 1, 5 and 15 minutes (ended by: %s)",
+    (endedBy) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
@@ -8625,7 +8625,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             ? orchestrator.retryFailureHold(threadId, request.failedRunId)
             : Effect.void;
         };
-        const threadId = ThreadId.make(`runtime-layer-failure-retry-${stopped}`);
+        const threadId = ThreadId.make(`runtime-layer-failure-retry-${endedBy.replace(" ", "-")}`);
         yield* orchestrator.dispatch({
           type: "thread.create",
           createdBy: "user",
@@ -8748,23 +8748,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           assert.deepEqual(noticeTitles(projection, failedRunId), ["Retrying automatically"]);
           assert.isTrue(
             projection.runs.every(
-              (run) => run.status !== "queued" || run.queueHoldReason === "failure",
+              (run) =>
+                run.status !== "queued" ||
+                (run.queueHoldReason === "failure" &&
+                  run.queueRetryAt !== undefined &&
+                  DateTime.toEpochMillis(run.queueRetryAt) ===
+                    DateTime.toEpochMillis(now) + minutes * 60_000),
             ),
           );
-          if (stopped) {
-            // Stop outranks the scheduled retry: the queue stays held for the user.
-            yield* orchestrator.dispatch({
-              type: "thread.stop",
-              commandId: CommandId.make(`${threadId}:stop`),
-              threadId,
-            });
+          if (endedBy !== "no") {
+            // Either way out keeps the queue held for the user; the scheduled retry sends nothing.
+            yield* orchestrator.dispatch(
+              endedBy === "Stop"
+                ? { type: "thread.stop", commandId: CommandId.make(`${threadId}:stop`), threadId }
+                : {
+                    type: "queue.retry.cancel",
+                    commandId: CommandId.make(`${threadId}:stop-retrying`),
+                    threadId,
+                  },
+            );
             yield* runRetry(retry);
             const after = yield* orchestrator.getThreadProjection(threadId);
             assert.isTrue(
               after.runs.every(
                 (run) =>
                   run.status !== "queued" ||
-                  (run.queueHeld === true && run.queueHoldReason === "stop"),
+                  (run.queueHeld === true &&
+                    run.queueRetryAt === undefined &&
+                    run.queueHoldReason === (endedBy === "Stop" ? "stop" : "failure")),
               ),
             );
             assert.lengthOf(

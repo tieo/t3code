@@ -22336,5 +22336,8 @@
   "dbbe834606bfabba": "スヌーズできませんでした",
   "ed3e38074ae85052": "元に戻せませんでした",
   "88df08fb65007acc": "回答は反映されませんでした",
-  "afeb5b2ccdb36f24": "判断は反映されませんでした"
+  "afeb5b2ccdb36f24": "判断は反映されませんでした",
+  "3b79e1d7cbbf94c4": "Could not stop retrying",
+  "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
+  "6805c87ace4898db": "Stop retrying"
 }

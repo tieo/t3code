@@ -46,6 +46,7 @@ import {
   promoteQueuedRun,
   resumeThreadQueue,
   retryWorkspacePreparation,
+  stopThreadQueueRetry,
   linkThreadPullRequest,
   linkThreadIssue,
   respondToThreadApproval,
@@ -507,6 +508,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     resumeThreadQueue: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:resume-queue",
       execute: resumeThreadQueue,
+      scheduler,
+      concurrency,
+    }),
+    stopThreadQueueRetry: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:stop-queue-retry",
+      execute: stopThreadQueueRetry,
       scheduler,
       concurrency,
     }),

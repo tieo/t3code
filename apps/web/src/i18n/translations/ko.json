@@ -22169,5 +22169,8 @@
   "dbbe834606bfabba": "다시 알림이 설정되지 않음",
   "ed3e38074ae85052": "실행 취소하지 못했습니다",
   "88df08fb65007acc": "답변이 반영되지 않음",
-  "afeb5b2ccdb36f24": "결정이 반영되지 않음"
+  "afeb5b2ccdb36f24": "결정이 반영되지 않음",
+  "3b79e1d7cbbf94c4": "Could not stop retrying",
+  "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
+  "6805c87ace4898db": "Stop retrying"
 }

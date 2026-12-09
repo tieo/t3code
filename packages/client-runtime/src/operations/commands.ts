@@ -1268,6 +1268,18 @@ export const resumeThreadQueue = Effect.fn("EnvironmentCommands.resumeThreadQueu
   );
 });
 
+export const stopThreadQueueRetry = Effect.fn("EnvironmentCommands.stopThreadQueueRetry")(
+  function* (input: ThreadCommandInput) {
+    return yield* resendAfterSocketLoss(
+      dispatch({
+        type: "queue.retry.cancel",
+        commandId: yield* allocateCommandId(input),
+        threadId: input.threadId,
+      }),
+    );
+  },
+);
+
 export const promoteQueuedRun = Effect.fn("EnvironmentCommands.promoteQueuedRun")(function* (
   input: PromoteQueuedRunInput,
 ) {

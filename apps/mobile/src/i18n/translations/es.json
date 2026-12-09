@@ -13751,5 +13751,8 @@
   "20c621ed2ec3ba9a": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran.",
   "e438445fb55e1387": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran.",
   "2c05ecfa22bfcc81": [["host"], " no confirmó la decisión en 60 segundos."],
-  "411b20b3ebef8867": [["host"], " no confirmó la respuesta en 60 segundos."]
+  "411b20b3ebef8867": [["host"], " no confirmó la respuesta en 60 segundos."],
+  "3b79e1d7cbbf94c4": "Could not stop retrying",
+  "44a9964ceb0148c6": "Stop retrying",
+  "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]]
 }

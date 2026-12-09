@@ -76,7 +76,11 @@ export function deriveHeldQueueSummaryFromRuns(input: {
   let earliestMs = Number.POSITIVE_INFINITY;
   let reason: OrchestrationV2QueueHoldReason | null = null;
   let firstPreview: string | null = null;
+  let retryAt: string | null = null;
   for (const entry of input.heldRuns) {
+    if (retryAt === null && entry.run.queueRetryAt !== undefined) {
+      retryAt = DateTime.formatIso(entry.run.queueRetryAt);
+    }
     const heldAt = entry.run.queueHeldAt ?? entry.run.requestedAt;
     const ms = DateTime.toEpochMillis(heldAt);
     if (ms < earliestMs) {
@@ -96,6 +100,7 @@ export function deriveHeldQueueSummaryFromRuns(input: {
     reason,
     firstPreview,
     usageLimitResetAt: reason === "usageLimit" ? (input.usageLimitResetAt ?? null) : null,
+    retryAt: reason === "failure" ? retryAt : null,
   };
 }
 

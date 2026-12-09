@@ -21785,5 +21785,8 @@
   "dbbe834606bfabba": "未延后",
   "ed3e38074ae85052": "无法撤销",
   "88df08fb65007acc": "回答未被采纳",
-  "afeb5b2ccdb36f24": "决定未被采纳"
+  "afeb5b2ccdb36f24": "决定未被采纳",
+  "3b79e1d7cbbf94c4": "Could not stop retrying",
+  "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
+  "6805c87ace4898db": "Stop retrying"
 }
