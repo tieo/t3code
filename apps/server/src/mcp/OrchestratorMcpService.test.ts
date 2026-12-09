@@ -70,6 +70,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as InfoItems from "../infoItems/InfoItems.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -1586,7 +1587,12 @@ describe("OrchestratorMcpService provider resolution", () => {
         const pending = yield* Deferred.make<void>();
         const returned = yield* Deferred.make<void>();
         const statuses = yield* Ref.make<ReadonlyArray<string>>([]);
+        const lapsed = yield* Ref.make<ReadonlyArray<string>>([]);
         const dependencies = Layer.mergeAll(
+          Layer.mock(InfoItems.InfoItems)({
+            recordLapsedSecret: (input) =>
+              Ref.update(lapsed, (labels) => [...labels, `${input.threadId}:${input.label}`]),
+          }),
           NodeServices.layer,
           NodeCrypto.layer,
           Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -1626,6 +1632,8 @@ describe("OrchestratorMcpService provider resolution", () => {
           yield* TestClock.adjust(Duration.millis(1));
           assert.include(yield* Fiber.join(waiting), { status: "timed_out" });
           assert.deepEqual(yield* Ref.get(statuses), ["pending", "cancelled"]);
+          // The unanswered card stays for the user as a sign-in item of its thread.
+          assert.deepEqual(yield* Ref.get(lapsed), [`${parentThreadId}:Token`]);
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
       }),
   );

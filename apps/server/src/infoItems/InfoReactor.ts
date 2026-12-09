@@ -47,6 +47,7 @@ import {
 } from "./shadowCheck.ts";
 
 const OVERDUE_MESSAGE_PREFIX = "message:info-overdue:";
+const OWED_OVERDUE_MESSAGE_PREFIX = "message:info-owed-overdue:";
 const SWEEP_EVERY = "1 minute";
 const PRUNE_EVERY = "1 hour";
 
@@ -180,12 +181,42 @@ const make = Effect.gen(function* () {
   const alertOverdue = Effect.fnUntraced(function* () {
     for (const item of yield* infos.takeOverdue()) {
       if (item.threadId === null || item.key === undefined) continue;
+      const text =
+        item.kind === "status"
+          ? `[T3 Code, not the user] Your status ("${item.text}") passed its eta ${item.eta}. Call tell_user with kind status: a new eta, or ended:true when it is over.`
+          : `[T3 Code, not the user] Your status \`${item.key}\` ("${item.text}") passed its eta ${item.eta}. Call tell_user with that key: a new eta, or ended:true when it is over.`;
       yield* engine.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`server:info-overdue:${item.itemId}`),
         threadId: item.threadId as ThreadId,
         messageId: MessageId.make(`${OVERDUE_MESSAGE_PREFIX}${item.itemId}`),
-        text: `[T3 Code, not the user] Your status \`${item.key}\` ("${item.text}") passed its eta ${item.eta}. Call tell_user with that key: a new eta, or ended:true when it is over.`,
+        text,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    }
+  });
+
+  /**
+   * Alerts the owner of each open item past its waitUntil, once per waitUntil, so it records
+   * progress with a new one or closes the item; the user felt that miss, so it counts against
+   * the owner's model.
+   */
+  const alertOwedOverdue = Effect.fnUntraced(function* () {
+    for (const item of yield* infos.takeOwedOverdue()) {
+      const shell = yield* projections
+        .getThreadShell(item.ownerThreadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (shell === null || shell.archivedAt !== null) continue;
+      yield* infos.recordFeltMiss(shell.modelSelection.model, "owed-overdue");
+      yield* engine.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:info-owed-overdue:${item.itemId}:${item.waitUntil}`),
+        threadId: item.ownerThreadId,
+        messageId: MessageId.make(`${OWED_OVERDUE_MESSAGE_PREFIX}${item.itemId}:${item.waitUntil}`),
+        text: `[T3 Code, not the user] The user's request ${item.itemId} ("${item.text.slice(0, 200)}") passed its waitUntil ${item.waitUntil}. Call open_item_progress with a new waitUntil, or open_item_close when it is done.`,
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
         createdBy: "agent",
@@ -241,6 +272,7 @@ const make = Effect.gen(function* () {
     yield* forkParked(
       Effect.gen(function* () {
         yield* alertOverdue();
+        yield* alertOwedOverdue();
         yield* syncLimits(yield* registry.getProviders);
       }).pipe(
         Effect.catchCause((cause) => Effect.logWarning("info sweep failed", { cause })),
