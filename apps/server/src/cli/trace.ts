@@ -12,9 +12,16 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 
 import * as ServerConfig from "../config.ts";
-import { streamTraceFileLines, toRotatedTracePaths } from "../diagnostics/TraceDiagnostics.ts";
+import {
+  RECENT_TRACE_FILES,
+  streamTraceFileLines,
+  toRotatedTracePaths,
+  type TraceFileReadError,
+} from "../diagnostics/TraceDiagnostics.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import { baseDirFlag, DurationFromString, traceFileConfig, traceMaxFilesConfig } from "./config.ts";
+
+const TRACE_END_NANOS = /"endTimeUnixNano":"(\d+)"/;
 
 const decodeTraceSpanLine = Schema.decodeUnknownOption(
   Schema.fromJsonString(
@@ -208,10 +215,25 @@ const traceSummaryCommand = Command.make("summary", {
         ? { nowMs: yield* Clock.currentTimeMillis, duration: flags.since.value }
         : undefined;
       const summarizer = makeTraceSpanSummary(window);
-      const reads = yield* Effect.forEach(
-        toRotatedTracePaths(traceFilePath, yield* traceMaxFilesConfig),
-        (path) => streamTraceFileLines(fs, path, summarizer.addLine).pipe(Effect.result),
-      );
+      // The server keeps a day or more of gzipped files. Without a window only the newest
+      // files are read; with one, files are read newest first until one starts before it.
+      const sinceMs =
+        window === undefined ? undefined : window.nowMs - Duration.toMillis(window.duration);
+      const newestFirst = toRotatedTracePaths(traceFilePath, yield* traceMaxFilesConfig)
+        .toReversed()
+        .slice(0, sinceMs === undefined ? RECENT_TRACE_FILES : undefined);
+      const reads: Array<Result.Result<boolean, TraceFileReadError>> = [];
+      for (const path of newestFirst) {
+        let oldestEndMs = Number.POSITIVE_INFINITY;
+        const read = yield* streamTraceFileLines(fs, path, (line) => {
+          summarizer.addLine(line);
+          const end = TRACE_END_NANOS.exec(line)?.[1];
+          if (end !== undefined)
+            oldestEndMs = Math.min(oldestEndMs, Number(BigInt(end) / 1_000_000n));
+        }).pipe(Effect.result);
+        reads.push(read);
+        if (sinceMs !== undefined && oldestEndMs < sinceMs) break;
+      }
       const summary = summarizer.finish();
       const failures = reads.filter(Result.isFailure);
       const firstFailure = failures[0];

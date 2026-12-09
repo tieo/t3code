@@ -33,6 +33,7 @@ import {
   readLatestMessages,
   resolveProject,
   threadCommand,
+  ThreadToolFailedError,
   type ThreadTools,
   waitForRun,
   withEnvironment,
@@ -545,78 +546,86 @@ it.effect("show reads the end of a long thread, not its whole history", () =>
   }),
 );
 
-/** Serves newest-first activity pages the way the server does, one item a minute. */
-const activityTools = (types: ReadonlyArray<{ readonly runId: RunId; readonly type: string }>) => {
-  // 2026-01-01T00:00:00Z
-  const start = DateTime.makeUnsafe(1_767_225_600_000);
-  const at = (position: number) => DateTime.formatIso(DateTime.add(start, { minutes: position }));
+/**
+ * Serves t3_thread_read like the server: forward pages from `afterPosition`, and with `runId`
+ * that run's newest items. A server without the run filter refuses `runId` the way Effect's MCP
+ * server words an unknown argument.
+ */
+const activityTools = (
+  types: ReadonlyArray<{ readonly runId: RunId; readonly type: string }>,
+  options: { readonly runFilter: boolean } = { runFilter: true },
+) => {
   const items = types.map((item, position) => ({
     ...item,
     position,
     itemId: `item-${position}`,
-    text: item.type,
+    text: `${item.type} of ${item.runId}`,
     textTruncated: false,
-    updatedAt: at(position),
   }));
-  const failedRun = { runId, ordinal: 2, status: "failed", requestedAt: at(items.length - 5) };
-  let pages = 0;
-  const call = ((_tool: string, input: unknown) => {
-    pages++;
+  let reads = 0;
+  const call = ((tool: string, input: unknown) => {
+    reads++;
     const args = input as {
       readonly afterPosition?: number;
-      readonly beforePosition?: number;
+      readonly runId?: RunId;
       readonly limit: number;
     };
-    if (args.afterPosition !== undefined && args.beforePosition === undefined) {
-      const page = items.slice(args.afterPosition + 1, args.afterPosition + 1 + args.limit);
+    if (args.runId !== undefined) {
+      if (!options.runFilter) {
+        return Effect.fail(
+          new ThreadToolFailedError({
+            tool,
+            detail: `The server refused the arguments: Invalid parameters for tool 't3_thread_read': Unknown argument "runId". Accepted arguments: threadId`,
+          }),
+        );
+      }
+      const own = items.filter((item) => item.runId === args.runId);
       return Effect.succeed({
         thread: { itemCount: items.length },
-        recentRuns: [failedRun],
-        items: page,
-        nextPosition: page.at(-1)?.position ?? null,
-        hasMore: (page.at(-1)?.position ?? items.length) < items.length - 1,
+        recentRuns: [],
+        items: own.slice(Math.max(0, own.length - args.limit)),
+        nextPosition: null,
+        hasMore: false,
       });
     }
-    const end = args.beforePosition ?? items.length;
-    const page = items.slice(Math.max(0, end - args.limit), end);
+    const after = args.afterPosition ?? -1;
+    const page = items.slice(after + 1, after + 1 + args.limit);
     return Effect.succeed({
       thread: { itemCount: items.length },
-      recentRuns: [failedRun],
+      recentRuns: [],
       items: page,
       nextPosition: page.at(-1)?.position ?? null,
-      hasMore: false,
-      earlierPosition: (page[0]?.position ?? 0) > 0 ? page[0]!.position : null,
+      hasMore: (page.at(-1)?.position ?? items.length) < items.length - 1,
     });
   }) as ThreadTools["call"];
-  return { tools: { call } satisfies ThreadTools, pages: () => pages };
+  return { tools: { call } satisfies ThreadTools, reads: () => reads };
 };
 
-it.effect("a failed run's error is read from the end of a long thread", () =>
+it.effect("a failed run's error is read from that run alone, not the thread's history", () =>
   Effect.gen(function* () {
     const earlier = RunId.make("run-0");
     const history = Array.from({ length: 20_000 }, () => ({ runId: earlier, type: "tool_call" }));
-    const thread = {
-      threadId,
-      status: "failed",
-      latestRunId: runId,
-    } as const;
-
-    const failed = activityTools([
+    const thread = { threadId, status: "failed", latestRunId: runId } as const;
+    const timeline = [
       ...history,
       { runId, type: "tool_call" },
       { runId, type: "error" },
+      // A long turn of the earlier run sorts among this run's items.
+      { runId: earlier, type: "error" },
       ...Array.from({ length: 3 }, () => ({ runId, type: "tool_call" })),
-    ]);
-    assert.strictEqual(yield* latestRunError(failed.tools, thread), "error");
-    assert.isAtMost(failed.pages(), 2);
+    ];
 
-    // A run without an error item stops at the run's start, not the thread's.
-    const silent = activityTools([
-      ...history,
-      ...Array.from({ length: 5 }, () => ({ runId, type: "tool_call" })),
-    ]);
+    const filtered = activityTools(timeline);
+    assert.strictEqual(yield* latestRunError(filtered.tools, thread), `error of ${runId}`);
+    assert.strictEqual(filtered.reads(), 1);
+
+    const silent = activityTools([...history, { runId, type: "tool_call" }]);
     assert.isNull(yield* latestRunError(silent.tools, thread));
-    assert.isAtMost(silent.pages(), 2);
+    assert.strictEqual(silent.reads(), 1);
+
+    // A server without the run filter is read whole, as before.
+    const older = activityTools(timeline, { runFilter: false });
+    assert.strictEqual(yield* latestRunError(older.tools, thread), `error of ${runId}`);
   }),
 );
 

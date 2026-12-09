@@ -421,13 +421,17 @@ const URL_CREDENTIAL_PARAMS = /(^|[?&"\s])(wsTicket|dpop)=[^&#"\\\s]*/g;
 const redactUrlCredentials = (text: string) =>
   text.replace(URL_CREDENTIAL_PARAMS, "$1$2=<redacted>");
 
+/** Disk for rotated trace files, compressed or not: about 250 compressed files of 10 MB spans. */
+const TRACE_BACKUP_BYTES = 320 * 1024 * 1024;
+
 export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: TraceSinkOptions) {
   const sink = yield* makeAsyncRotatingFileSink({
     filePath: options.filePath,
     maxBytes: options.maxBytes,
     maxFiles: options.maxFiles,
-    // Trace JSON compresses about 7x, so the same disk holds a day of history instead of hours.
+    // Trace JSON compresses about 8x, so the same disk holds a day of history instead of hours.
     compressBackups: true,
+    maxBackupBytes: Math.max(options.maxBytes, TRACE_BACKUP_BYTES),
   }).pipe(Effect.orDie);
 
   let buffer: Array<{ readonly text: string; readonly bytes: number }> = [];
