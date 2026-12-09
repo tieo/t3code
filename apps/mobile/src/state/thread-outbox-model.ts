@@ -138,7 +138,7 @@ function resolveProviderInteractionMode(
     : interactionMode;
 }
 
-function queuedMessagePickBasis(
+function storedPickBasis(
   message: Pick<QueuedThreadMessage, "modelPickBasis">,
   pick: ModelSelectionType,
 ) {
@@ -156,10 +156,25 @@ export function queuedMessagePick(
 ): ModelSelectionType | undefined {
   const pick = message.modelSelection;
   if (pick === undefined) return undefined;
-  return reconcileComposerModelPick(pick, queuedMessagePickBasis(message, pick), threadModel)
-    ._tag === "release"
+  return reconcileComposerModelPick(pick, storedPickBasis(message, pick), threadModel)._tag ===
+    "release"
     ? undefined
     : pick;
+}
+
+/**
+ * The thread model a new message's pick is made over: the last earlier held message's pick in
+ * that thread, which moves the thread before this one is delivered, else the model the composer
+ * showed.
+ */
+export function queuedMessagePickBasis(
+  earlierHeld: ReadonlyArray<Pick<QueuedThreadMessage, "modelSelection">>,
+  shownThreadModel: ModelSelectionType,
+): ModelSelectionType {
+  return (
+    earlierHeld.findLast((message) => message.modelSelection !== undefined)?.modelSelection ??
+    shownThreadModel
+  );
 }
 
 /** The composer settings a queued message brings back when it returns to the draft. */
@@ -169,7 +184,7 @@ export function queuedMessageDraftPick(
   const pick = message.modelSelection;
   return pick === undefined
     ? {}
-    : { modelSelection: pick, modelPickBasis: queuedMessagePickBasis(message, pick) };
+    : { modelSelection: pick, modelPickBasis: storedPickBasis(message, pick) };
 }
 
 export function resolveQueuedThreadSettings(
