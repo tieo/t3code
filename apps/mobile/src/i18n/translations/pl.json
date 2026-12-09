@@ -15175,5 +15175,7 @@
   "d54e84c825232c67": "Usunięta",
   "878f426e9cad8be8": "Logowanie wygasło",
   "0308bab3285da649": "Uśpiona",
-  "4793864ee3d4fb8e": "Filtruj hosty"
+  "4793864ee3d4fb8e": "Filtruj hosty",
+  "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
+  "4e2cda7e59c8b279": "Limited"
 }

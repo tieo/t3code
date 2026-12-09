@@ -14092,5 +14092,7 @@
   "d54e84c825232c67": "Eliminada",
   "878f426e9cad8be8": "Inicio de sesión caducado",
   "0308bab3285da649": "Pospuesta",
-  "4793864ee3d4fb8e": "Filtrar hosts"
+  "4793864ee3d4fb8e": "Filtrar hosts",
+  "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
+  "4e2cda7e59c8b279": "Limited"
 }

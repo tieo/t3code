@@ -14076,5 +14076,7 @@
   "d54e84c825232c67": "Excluída",
   "878f426e9cad8be8": "Login expirado",
   "0308bab3285da649": "Adiada",
-  "4793864ee3d4fb8e": "Filtrar hosts"
+  "4793864ee3d4fb8e": "Filtrar hosts",
+  "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
+  "4e2cda7e59c8b279": "Limited"
 }

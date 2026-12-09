@@ -14137,5 +14137,7 @@
   "d54e84c825232c67": "Supprimée",
   "878f426e9cad8be8": "Connexion expirée",
   "0308bab3285da649": "En pause",
-  "4793864ee3d4fb8e": "Filtrer les hôtes"
+  "4793864ee3d4fb8e": "Filtrer les hôtes",
+  "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
+  "4e2cda7e59c8b279": "Limited"
 }
