@@ -167,6 +167,18 @@ export const OrchestrationV2LinkedSender = Schema.Struct({
 export type OrchestrationV2LinkedSender = typeof OrchestrationV2LinkedSender.Type;
 
 /**
+ * Marks a message the user sent as a follow-up to a Zen card: the run whose digest the card
+ * showed, the decide item when the card asked one, and what the card was about (its title, or
+ * the question's ask), which the provider is told. A follow-up never answers a decision.
+ */
+export const OrchestrationV2ZenFollowUp = Schema.Struct({
+  runId: RunId,
+  itemId: Schema.optional(TrimmedNonEmptyString),
+  about: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
+});
+export type OrchestrationV2ZenFollowUp = typeof OrchestrationV2ZenFollowUp.Type;
+
+/**
  * The workflow run a thread is an agent step of, with the step's name. `environmentId` is where
  * the run lives, which is another environment for a step that runs through a link.
  */
@@ -1640,6 +1652,7 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   followsThreadSelection: Schema.optional(Schema.Literal(true)),
   senderThreadId: Schema.optional(ThreadId),
   linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+  zenFollowUp: Schema.optional(OrchestrationV2ZenFollowUp),
   idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
   /**
    * The message is the script a provider-native workflow run executes, not prose. Clients show
@@ -4033,6 +4046,7 @@ export const OrchestrationV2Command = Schema.Union([
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
+    zenFollowUp: Schema.optional(OrchestrationV2ZenFollowUp),
     idleCompaction: Schema.optional(OrchestrationV2IdleCompaction),
     /** Start a new provider session without the thread's earlier context. Never steers. */
     freshContext: Schema.optional(Schema.Boolean),

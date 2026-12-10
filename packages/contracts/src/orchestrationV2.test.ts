@@ -24,6 +24,7 @@ import {
   OrchestrationV2ShellStreamItem,
   OrchestrationV2SubscribeThreadInput,
   OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ConversationMessage,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
   withMessageSenderNote,
@@ -641,6 +642,29 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("a Zen follow-up on the message", () => {
+  it("keeps the marker through the stored message, and bounds what the card was about", () => {
+    const decode = Schema.decodeUnknownSync(OrchestrationV2ConversationMessage);
+    const base = {
+      id: MessageId.make("m-follow"),
+      threadId: ThreadId.make("t"),
+      runId: null,
+      nodeId: null,
+      role: "user",
+      createdBy: "user",
+      creationSource: "web",
+      text: "why?",
+      attachments: [],
+      streaming: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const marker = { runId: "run-card", itemId: "info:1", about: "Tab order?" };
+    expect(decode({ ...base, zenFollowUp: marker }).zenFollowUp).toEqual(marker);
+    expect(() => decode({ ...base, zenFollowUp: { ...marker, about: "x".repeat(201) } })).toThrow();
   });
 });
 

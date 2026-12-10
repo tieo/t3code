@@ -15,6 +15,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   RuntimeRequestId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ThreadId,
@@ -3572,6 +3573,37 @@ it.effect("stops the running turn when a goal clear ends the goal driving it", (
         started: ["first", "/goal clear"],
         stopRequested: true,
       });
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("a Zen follow-up marker reaches the stored message and the queued turn", () =>
+  Effect.gen(function* () {
+    const name = "zen-follow-up-marker";
+    const { layer, startFirstTurn } = yield* nextTurnSelectionHarness(name);
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const marker = { runId: RunId.make("run:card"), itemId: "info:1", about: "Tab order?" };
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("follow-up"),
+        threadId,
+        messageId: MessageId.make("message:follow-up"),
+        text: "why?",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+        zenFollowUp: marker,
+      });
+      yield* worker.drain();
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        projection.messages.find((message) => message.id === "message:follow-up")?.zenFollowUp,
+        marker,
+      );
     }).pipe(Effect.provide(layer));
   }),
 );
