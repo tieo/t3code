@@ -6398,7 +6398,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
             AND (
               julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
-              -- A delegate the provider refused past the reset it reported retries for a while.
+              -- A delegate the provider refused past the reported reset retries for a while.
               OR (
                 json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                 AND julianday(${DateTime.formatIso(options.now)}) - julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= 2
@@ -6423,13 +6423,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND (
                   ${booleanInt(options.autoResume)}
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
-                  -- A delegate's parent hears that it holds until its reset; a refused reset retries.
+                  -- A delegate holds its task for up to a day past the reset; the worker ends it then.
                   OR (
                     json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                    AND (
-                      julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
-                      OR julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
-                    )
+                    AND julianday(${DateTime.formatIso(options.now)}) - julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= 2
                   )
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.

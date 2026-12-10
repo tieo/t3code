@@ -9,26 +9,50 @@ export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
  */
 const DELEGATE_STALE_RESET_RETRY_MS = 15 * 60 * 1000;
 
+export type DelegateLimitHold =
+  /** The task stays open; T3 looks at it again at `recheckAt`. */
+  | { readonly holds: true; readonly recheckAt: number }
+  /** The task ends; `reason` says why when it ends on the hold rather than on Stop or a choice. */
+  | { readonly holds: false; readonly reason: string | undefined };
+
 /**
- * Whether a delegate's task stays open after its latest run ended on a usage limit: it resumes at
- * the reset, or holds until resumed by hand while the auto-resume setting is off, or retries a
- * refusal that came past the reported reset for a day. Stop, settle or turning the resume off
- * for that run ends it, as does a failure that names no reset.
+ * Whether a delegate's task stays open after its latest run ended on a usage limit. Before the
+ * reset it waits. After it, it holds while a resume is armed, or by hand while auto-resume is off,
+ * and a refusal past the reported reset retries; all of it for at most a day past the reset.
+ * Stop, settle or turning the resume off ends it, as does a failure that names no reset.
  */
-export function delegateLimitHolds(input: {
+export function delegateLimitHold(input: {
   readonly runId: RunId;
   readonly endedMs: number;
   readonly resetAt: string | null | undefined;
   readonly limitRecovery: OrchestrationV2AppThread["limitRecovery"];
+  /** `autoResumeLimitedThreads`. */
+  readonly autoResume: boolean;
   readonly nowMs: number;
-}): boolean {
-  if (input.resetAt == null) return false;
+}): DelegateLimitHold {
+  if (input.resetAt == null) return { holds: false, reason: undefined };
   const resetMs = Date.parse(input.resetAt);
-  if (!Number.isFinite(resetMs)) return false;
+  if (!Number.isFinite(resetMs)) return { holds: false, reason: undefined };
   const recovery = input.limitRecovery;
-  if (recovery?.runId === input.runId && recovery.resetAt === input.resetAt && !recovery.autoResume)
-    return false;
-  return resetMs > input.endedMs || input.nowMs - resetMs <= MAX_OVERDUE_ARM_MS;
+  const armed = recovery?.runId === input.runId && recovery.resetAt === input.resetAt;
+  if (armed && !recovery.autoResume) return { holds: false, reason: undefined };
+  const deadline = resetMs + MAX_OVERDUE_ARM_MS;
+  if (input.nowMs > deadline)
+    return {
+      holds: false,
+      reason: `It held for a day past its usage-limit reset at ${input.resetAt} and nobody resumed it, so T3 ended it.`,
+    };
+  if (resetMs <= input.endedMs)
+    return {
+      holds: true,
+      recheckAt: Math.min(delegateRefusedRetryAt(input.endedMs), deadline),
+    };
+  if (resetMs > input.nowMs) return { holds: true, recheckAt: resetMs };
+  if (armed || !input.autoResume) return { holds: true, recheckAt: deadline };
+  return {
+    holds: false,
+    reason: `T3 could not resume it at its usage-limit reset at ${input.resetAt}, so it ended it.`,
+  };
 }
 
 /** When a delegate the provider refused past the reset it reported tries again. */
