@@ -1,7 +1,10 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  limitRecoveryOwnsSnooze,
+  limitRecoveryTone,
+} from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -76,6 +79,7 @@ export function UsageLimitRecoveryCard(props: {
   )
     return null;
   const resumesUpcoming = canSchedule && scheduled && !displayPassed;
+  const quiet = limitRecoveryTone(resumesUpcoming) === "quiet";
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt ? formatResetDate(shownAt) : null;
   const resetText =
@@ -170,7 +174,7 @@ export function UsageLimitRecoveryCard(props: {
       layout={{ flexDirection: "row", gap: 8, padding: 12, borderWidth: 1 }}
       style={{
         background: theme.screen,
-        borderColor: `${theme.warningForeground}40`,
+        borderColor: quiet ? theme.border : `${theme.warningForeground}40`,
         cornerRadius: 12,
       }}
     >
@@ -185,7 +189,7 @@ export function UsageLimitRecoveryCard(props: {
             {m(msg("ChatGPT usage limit reached"))}
           </Text>
         ) : null}
-        <Text fontSize={14} color={chatGptLimit ? theme.muted : theme.warningForeground}>
+        <Text fontSize={14} color={chatGptLimit || quiet ? theme.muted : theme.warningForeground}>
           {message}
         </Text>
         {chatGptLimit || canSchedule ? (

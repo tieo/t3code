@@ -669,6 +669,11 @@ export function withoutUsageLimitNoticeRows<
   return rows.some(hidden) ? rows.filter((row) => !hidden(row)) : rows;
 }
 
+/** A limit that resumes by itself is drawn quiet; one that needs the user keeps the warning colour. */
+export function limitRecoveryTone(resumesByItself: boolean): "quiet" | "warning" {
+  return resumesByItself ? "quiet" : "warning";
+}
+
 /** Whether a usage-limit recovery holds the thread's snooze, so its notice offers Wake now. */
 export function limitRecoveryOwnsSnooze(input: {
   readonly runId: RunId | null | undefined;

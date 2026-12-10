@@ -87,7 +87,6 @@ export function ComposerControlsBar(props: {
   modelPickerOpen: boolean;
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
-  highlightModelPicker?: boolean;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
 }) {
   const {
@@ -133,7 +132,6 @@ export function ComposerControlsBar(props: {
     modelPickerOpen,
     onModelPickerOpenChange,
     modelPickerIconClassName,
-    highlightModelPicker = false,
     getModelDisabledReason,
   } = props;
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
@@ -222,7 +220,6 @@ export function ComposerControlsBar(props: {
         "group/model-trigger",
         MODEL_TRIGGER_STATES,
         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
-        highlightModelPicker && "text-warning-foreground!",
       )}
       triggerSuffix={effort.suffix}
       triggerDetail={effort.detail}

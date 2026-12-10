@@ -2,7 +2,10 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  limitRecoveryOwnsSnooze,
+  limitRecoveryTone,
+} from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId } from "@t3tools/contracts";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -68,6 +71,7 @@ export function UsageLimitRecoveryCard({
     return null;
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
+  const quiet = limitRecoveryTone(resumesUpcoming) === "quiet";
   const shownAt = resumesUpcoming ? displayAt : resetAt;
   const resetDate = shownAt
     ? new Date(shownAt).toLocaleString(undefined, {
@@ -151,7 +155,7 @@ export function UsageLimitRecoveryCard({
   return (
     <View
       accessibilityRole={chatGptLimit ? "alert" : undefined}
-      className="mx-3 mb-2 flex-row gap-2 rounded-xl border border-warning-foreground/25 bg-screen p-3"
+      className={`mx-3 mb-2 flex-row gap-2 rounded-xl border bg-screen p-3 ${quiet ? "border-border" : "border-warning-foreground/25"}`}
     >
       {chatGptLimit ? (
         <View className="pt-0.5">
@@ -166,7 +170,9 @@ export function UsageLimitRecoveryCard({
         ) : null}
         <Text
           className={
-            chatGptLimit ? "text-sm text-foreground-muted" : "text-sm text-warning-foreground"
+            chatGptLimit || quiet
+              ? "text-sm text-foreground-muted"
+              : "text-sm text-warning-foreground"
           }
         >
           {workspaceLimit
