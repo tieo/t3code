@@ -98,6 +98,10 @@ export interface ZenOverviewRow {
   readonly sessionEnded: "archived" | "deleted" | null;
   /** The session's latest turn ended telling the user nothing. */
   readonly turnEnd: ClientTurnEnd | null;
+  /** Set while a usage limit holds the session and it continues by itself at this time. */
+  readonly resumesAt: string | null;
+  /** The session's last change, for ordering projects on the board. */
+  readonly updatedAt: string | null;
 }
 
 /** A provider usage limit: the one kind of item that belongs to no session. */
@@ -124,7 +128,7 @@ export interface ZenOverview {
 }
 
 export type ZenOverviewThread = ZenQueueThread &
-  Pick<EnvironmentThreadShell, "projectId" | "title">;
+  Pick<EnvironmentThreadShell, "projectId" | "title" | "limitRecovery">;
 
 const MINUTE = 60_000;
 const STALE_MINUTES = 24 * 60;
@@ -445,6 +449,11 @@ export function deriveZenOverview(input: {
       snoozed,
       sessionEnded,
       turnEnd: turnEnds.get(key) ?? null,
+      resumesAt:
+        sessionEnded === null && thread?.limitRecovery?.autoResume === true
+          ? thread.limitRecovery.resetAt
+          : null,
+      updatedAt: thread?.updatedAt ?? null,
     });
   }
   const ordered = ZEN_SECTION_ORDER.map((id) => ({
@@ -498,6 +507,8 @@ function sameRow(left: ZenOverviewRow, right: ZenOverviewRow): boolean {
     left.title === right.title &&
     left.projectId === right.projectId &&
     left.snoozed === right.snoozed &&
+    left.resumesAt === right.resumesAt &&
+    left.updatedAt === right.updatedAt &&
     left.sessionEnded === right.sessionEnded &&
     left.activity.kind === right.activity.kind &&
     left.activity.since === right.activity.since &&

@@ -44,6 +44,8 @@ const row = (section: ZenOverviewRow["section"], items: ZenRowItem[]): ZenOvervi
   snoozed: false,
   sessionEnded: null,
   turnEnd: null,
+  resumesAt: null,
+  updatedAt: null,
 });
 const overview = (sectionRow: ZenOverviewRow): ZenOverview => ({
   sections: (["need", "res", "owed", "run", "quiet"] as const).map((id) => ({
