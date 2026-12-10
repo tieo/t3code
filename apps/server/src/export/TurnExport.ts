@@ -128,7 +128,12 @@ const chunksOf = <A>(items: ReadonlyArray<A>, size: number): ReadonlyArray<Reado
     items.slice(index * size, (index + 1) * size),
   );
 
-type Entry = { readonly seq: number; readonly kind: string; readonly id: string; readonly at: string };
+type Entry = {
+  readonly seq: number;
+  readonly kind: string;
+  readonly id: string;
+  readonly at: string;
+};
 type Row = { readonly key: string; readonly payload: string };
 
 const groupBy = <R extends { readonly key: string }>(rows: ReadonlyArray<R>) => {
@@ -210,7 +215,10 @@ export const exportTurns = (input: {
                 (yield* sql<Row>`
                   SELECT message_id AS key, payload_json AS payload
                   FROM orchestration_v2_projection_messages
-                  WHERE message_id IN ${sql.in(starterIds)}`).map((row) => [row.key, parse(row.payload)]),
+                  WHERE message_id IN ${sql.in(starterIds)}`).map((row) => [
+                  row.key,
+                  parse(row.payload),
+                ]),
               );
         const nativeTurns =
           runIds.length === 0
@@ -302,7 +310,9 @@ export const exportTurns = (input: {
                 SELECT thread_id AS "threadId", payload_json AS payload
                 FROM orchestration_v2_projection_provider_threads
                 WHERE thread_id IN ${sql.in([...driverThreads])}`;
-        const natives = groupBy(nativeRows.map((row) => ({ key: row.threadId, payload: row.payload })));
+        const natives = groupBy(
+          nativeRows.map((row) => ({ key: row.threadId, payload: row.payload })),
+        );
         const nativeThreadIds = (threadId: string) =>
           (natives.get(threadId) ?? [])
             .map((row) => obj(parse(row.payload).nativeThreadRef))
