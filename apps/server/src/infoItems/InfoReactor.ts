@@ -168,12 +168,12 @@ const make = Effect.gen(function* () {
   const checkStates = new Map<string, CheckState>();
   // The result check and the card digest each keep their own breaker: a digest that times out must
   // not pause the result check, which the user sees as a slot.
+  // The breaker belongs to the seat the call runs on, which for a digest may be a borrowed one.
   const guarded = Effect.fnUntraced(function* <A, E>(
     kind: "check" | "digest",
+    instance: string,
     call: Effect.Effect<A, E>,
   ) {
-    const { textGenerationModelSelection } = yield* settings.getSettings;
-    const instance = textGenerationModelSelection.instanceId;
     const breaker = `${kind}:${instance}`;
     const at = DateTime.formatIso(yield* DateTime.now);
     const state = checkStates.get(breaker) ?? initialCheckState;
@@ -210,8 +210,14 @@ const make = Effect.gen(function* () {
       ? { outcome: "ok" as const, value: outcome.value }
       : { outcome: "failed" as const };
   });
-  const guardedCheck = (runId: string, reply: string) =>
-    guarded("check", shadowCheck(runId, reply));
+  const guardedCheck = Effect.fnUntraced(function* (runId: string, reply: string) {
+    const { textGenerationModelSelection } = yield* settings.getSettings;
+    return yield* guarded(
+      "check",
+      textGenerationModelSelection.instanceId,
+      shadowCheck(runId, reply),
+    );
+  });
 
   /**
    * The card digest of a completed run: his last typed messages and the agent's unread ones go to
@@ -284,18 +290,16 @@ const make = Effect.gen(function* () {
         : yield* infos.openDecision(threadId, DateTime.formatIso(lastTyped.createdAt));
     // What the card's context and each question's "for" read besides the unread messages.
     const firstUnreadAt = DateTime.toEpochMillis(unread[0]!.createdAt);
-    const shell = yield* projections.getThreadShell(threadId).pipe(
-      Effect.orElseSucceed(() => null),
-    );
+    const shell = yield* projections
+      .getThreadShell(threadId)
+      .pipe(Effect.orElseSucceed(() => null));
     const project =
       shell === null
         ? Option.none()
         : yield* projects
             .get(shell.projectId, { includeDeleted: true })
             .pipe(Effect.orElseSucceed(() => Option.none()));
-    const requests = yield* infos
-      .openRequests(threadId, 4)
-      .pipe(Effect.orElseSucceed(() => []));
+    const requests = yield* infos.openRequests(threadId, 4).pipe(Effect.orElseSucceed(() => []));
     const { messages: recent } = yield* projections.getThreadRecords(threadId, ["messages"], {
       recentMessageLimit: DIGEST_EARLIER_WINDOW,
     });
@@ -321,14 +325,18 @@ const make = Effect.gen(function* () {
       seenMinutesBefore:
         lastTyped === undefined
           ? null
-          : Math.max(0, Math.round((firstUnreadAt - DateTime.toEpochMillis(lastTyped.createdAt)) / 60_000)),
+          : Math.max(
+              0,
+              Math.round((firstUnreadAt - DateTime.toEpochMillis(lastTyped.createdAt)) / 60_000),
+            ),
     };
     const carried = yield* infos.earlierDigest(threadId, {
       before: endedAt,
       since: lastTyped === undefined ? null : DateTime.formatIso(lastTyped.createdAt),
     });
     const input = buildDigestInput({
-      carried: carried === null ? undefined : { title: carried.title, headlines: carried.headlines },
+      carried:
+        carried === null ? undefined : { title: carried.title, headlines: carried.headlines },
       session,
       typed: typed.map((message) => ({
         messageId: message.id,
@@ -401,7 +409,7 @@ const make = Effect.gen(function* () {
       }
       return { model, parsed };
     }).pipe(Effect.scoped, Effect.timeout(DIGEST_TIMEOUT));
-    const ran = yield* guarded("digest", call);
+    const ran = yield* guarded("digest", modelSelection.instanceId, call);
     // The provider is paused after failures: the digest stays pending and the sweep makes it once
     // the pause ends, so a card never shows unknown for a pause.
     if (ran.outcome === "skipped") return;

@@ -123,6 +123,8 @@ const layerFor = (
   );
   return InfoReactor.layer.pipe(
     Layer.provideMerge(stores),
+    // Shared with the test body, which changes the configured seat mid-run.
+    Layer.provideMerge(ServerSettings.layerTest(options.settings)),
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({}),
@@ -192,7 +194,6 @@ const layerFor = (
               Effect.map((transcription) => ({ transcription, ranOn: { model: "haiku-test" } })),
             )) as never,
         }),
-        ServerSettings.layerTest(options.settings),
         NodeServices.layer,
       ),
     ),
@@ -518,7 +519,7 @@ it.effect(
           const prompt = prompts.at(-1) ?? "";
           assert.include(prompt, "Only this is new.");
           // The first turn's text stays in the earlier talk; it is never a block again.
-        assert.notMatch(prompt, /<B\d+ [^>]*>[^<]*The tab row moved into the list\./);
+          assert.notMatch(prompt, /<B\d+ [^>]*>[^<]*The tab row moved into the list\./);
           // The first card's headline is carried as context, in its own tag, apart from the conversation.
           assert.include(prompt, "<earlier_card>Both changes are in.</earlier_card>");
           const digest = yield* digestOf(infos);
@@ -532,29 +533,85 @@ it.effect(
   },
 );
 
-it.effect("the input carries the session, his open requests, the earlier talk and when he last wrote", () => {
-  prompts.length = 0;
-  const earlierTalk = [
-    { ...replyOf("run-0", 10_000), id: "m-old-agent", text: "Earlier agent text.\n\nWith more." },
-    ...messages,
-  ];
-  return scenario(
-    () => Effect.succeed(answerWith(null)),
-    ({ complete, openRequest }) =>
-      Effect.gen(function* () {
-        yield* openRequest("cheap 2 TB NVMe for the NAS");
-        yield* complete;
-        const prompt = prompts.at(-1) ?? "";
-        assert.include(prompt, '<session project="Darts shop" title="Slide log cleanup"/>');
-        assert.match(prompt, /<his_request at="[^"]+">cheap 2 TB NVMe for the NAS<\/his_request>/);
-        assert.include(prompt, "<earlier>\nagent: Earlier agent text.");
-        assert.include(prompt, "user: Two rows");
-        // His typed message was at 60 s and the unread reply at 120 s.
-        assert.include(prompt, '<last_seen minutes_before="1"/>');
-      }),
-    earlierTalk,
-  );
-});
+it.effect(
+  "the input carries the session, his open requests, the earlier talk and when he last wrote",
+  () => {
+    prompts.length = 0;
+    const earlierTalk = [
+      { ...replyOf("run-0", 10_000), id: "m-old-agent", text: "Earlier agent text.\n\nWith more." },
+      ...messages,
+    ];
+    return scenario(
+      () => Effect.succeed(answerWith(null)),
+      ({ complete, openRequest }) =>
+        Effect.gen(function* () {
+          yield* openRequest("cheap 2 TB NVMe for the NAS");
+          yield* complete;
+          const prompt = prompts.at(-1) ?? "";
+          assert.include(prompt, '<session project="Darts shop" title="Slide log cleanup"/>');
+          assert.match(
+            prompt,
+            /<his_request at="[^"]+">cheap 2 TB NVMe for the NAS<\/his_request>/,
+          );
+          assert.include(prompt, "<earlier>\nagent: Earlier agent text.");
+          assert.include(prompt, "user: Two rows");
+          // His typed message was at 60 s and the unread reply at 120 s.
+          assert.include(prompt, '<last_seen minutes_before="1"/>');
+        }),
+      earlierTalk,
+    );
+  },
+);
+
+it.effect(
+  "the breaker follows the seat that ran: another configured seat borrowing it stays paused",
+  () => {
+    let calls = 0;
+    const claude = {
+      instanceId: "claudeAgent",
+      enabled: true,
+      installed: true,
+      driver: "claudeAgent",
+    };
+    return scenario<void, InfoItems.InfoItemsStorageError>(
+      () => Effect.sync(() => (calls += 1)).pipe(Effect.andThen(Effect.fail(new SignedOut()))),
+      ({ infos, complete, endRun }) =>
+        Effect.gen(function* () {
+          // Muse has no light model: the digest runs on claude and fails, pausing claude.
+          yield* complete;
+          assert.strictEqual(calls, 1);
+          // Another thread's turn on a different configured seat (Pi) would borrow claude too.
+          const settings = yield* ServerSettings.ServerSettingsService;
+          yield* settings.updateSettings({
+            providerInstances: { pi: { driver: "pi", enabled: true, config: {} } },
+            textGenerationModelSelection: { instanceId: "pi", model: "pi-heavy" },
+          } as never);
+          yield* endRun("run-pi", 3_000_000);
+          // Paused seat: no second call, whichever seat is configured.
+          assert.strictEqual(calls, 1);
+        }),
+      [...messages, replyOf("run-pi", 250_000)],
+      {
+        providers: [
+          {
+            ...claude,
+            status: "ready",
+            auth: { status: "authenticated" },
+            models: [],
+            slashCommands: [],
+            skills: [],
+            version: null,
+            checkedAt: "2026-12-10T07:59:00.000Z",
+          },
+        ],
+        settings: {
+          providerInstances: { muse: { driver: "muse", enabled: true, config: {} } },
+          textGenerationModelSelection: { instanceId: "muse", model: "muse-heavy" },
+        } as never,
+      },
+    );
+  },
+);
 
 it.effect("a failing provider fails the digest and does not pause the result check", () =>
   scenario(
