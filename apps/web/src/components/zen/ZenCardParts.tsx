@@ -450,3 +450,28 @@ export function ZenRunFailureLine({
     </div>
   );
 }
+
+/** The follow-up he asked on a card, waiting; the answer replaces it in the same place. */
+export function ZenAskedBlock({
+  project,
+  text,
+  at,
+}: {
+  project: string | null;
+  text: string;
+  at: string;
+}) {
+  const gt = useGT();
+  const now = useZenNow();
+  return (
+    <div data-zen-asked="" className="flex flex-col gap-1 text-sm text-muted-foreground">
+      <p className="m-0">
+        {gt`You asked ${{ project: project ?? gt`the session` }} at ${{ time: zenCardTime(at, Date.parse(now), undefined) }}: ${{ text }}`}
+      </p>
+      <p className="m-0 flex items-center gap-2">
+        <LoaderIcon className="size-3.5 shrink-0" aria-hidden />
+        {gt`Asked, waiting for the answer`}
+      </p>
+    </div>
+  );
+}

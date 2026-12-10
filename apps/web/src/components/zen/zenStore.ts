@@ -32,6 +32,10 @@ export interface ZenStoreState {
   readonly focusPin: string | null;
   /** The open question of a request with several, by request id; unset means the first unanswered. */
   readonly activeQuestion: Readonly<Record<string, number>>;
+  /** The follow-up he is writing on a card: its item and the words he selected, if any. */
+  readonly followUp: { readonly itemKey: string; readonly quote: string | null } | null;
+  /** The follow-up he asked on a card, by item key, until its answer lands. */
+  readonly asked: Readonly<Record<string, { readonly text: string; readonly at: string }>>;
   /** The choices he made on a digest's questions, by item key, and the question he is on. */
   readonly digestPicks: Readonly<
     Record<string, { readonly picks: Readonly<Record<string, string>>; readonly active: number }>
@@ -66,6 +70,8 @@ export const useZenStore = create<ZenStoreState>(() => ({
   machine: zenMachine(WINDOW_ID, { offline: ZEN_OFFLINE }),
   focusPin: null,
   activeQuestion: {},
+  followUp: null,
+  asked: {},
   digestPicks: {},
   given: {},
   sent: {},
@@ -178,4 +184,18 @@ export function setZenDigestActive(itemKey: string, active: number) {
       [itemKey]: { picks: state.digestPicks[itemKey]?.picks ?? {}, active },
     },
   }));
+}
+
+/** Opens a follow-up on the card; the words he had selected are quoted in it. */
+export function enterZenFollowUp(itemKey: string, quote: string | null) {
+  useZenStore.setState({ followUp: { itemKey, quote } });
+}
+
+export function leaveZenFollowUp() {
+  useZenStore.setState({ followUp: null });
+}
+
+/** Notes the follow-up he asked, so the card shows it waiting. The card itself does not change. */
+export function markZenAsked(itemKey: string, text: string, at: string) {
+  useZenStore.setState((state) => ({ asked: { ...state.asked, [itemKey]: { text, at } } }));
 }

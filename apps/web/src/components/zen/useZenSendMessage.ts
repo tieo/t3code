@@ -2,6 +2,7 @@ import {
   CommandId,
   DEFAULT_RUNTIME_MODE,
   MessageId,
+  type OrchestrationV2ZenFollowUp,
   type ProviderInteractionMode,
   type RuntimeMode,
   type ScopedThreadRef,
@@ -36,6 +37,8 @@ export function useZenSendMessage() {
     readonly timing: ZenSendTiming;
     /** For a new thread: the ids it starts under, kept across a retry of the same draft. */
     readonly ids?: ZenStartIds | null;
+    /** Set for a follow-up asked from a Zen card: the card it is about. */
+    readonly zenFollowUp?: OrchestrationV2ZenFollowUp;
   }): Promise<boolean> => {
     const { thread, newIn } = input;
     const createdAt = new Date().toISOString();
@@ -88,7 +91,10 @@ export function useZenSendMessage() {
       input: {
         commandId: CommandId.make(randomUUID()),
         threadId: thread.threadId,
-        message,
+        message:
+          input.zenFollowUp === undefined
+            ? message
+            : { ...message, zenFollowUp: input.zenFollowUp },
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
         dispatchMode: "auto",

@@ -186,3 +186,34 @@ describe("the bar and dock of a decision card", () => {
     expect(zenDoneOffered(false, 0)).toBe(false);
   });
 });
+
+describe("the answer to a follow-up", () => {
+  it("shows the earlier card above the answer", async () => {
+    const answer = {
+      ...digestOf("Because it is a used drive", [
+        { ...other("answer", "Used drives sell for less"), kind: "answer" },
+      ]),
+      followUpOf: {
+        runId: "run-card",
+        title: "SSD offer and the dartboard order",
+        headlines: ["Median sold 201 EUR", "Offer 185 EUR, about 40 % worn"],
+      },
+    } as unknown as ThreadDigest;
+    await using screen = await render(
+      <ZenDigestContent
+        view={zenDigestView(answer, () => null)!}
+        questions={[]}
+        item={item("follow-1")}
+        online
+        phone={false}
+        threadRef={threadRef}
+        onOpenFull={() => {}}
+      />,
+    );
+    const text = screen.container.textContent ?? "";
+    const earlier = text.indexOf("SSD offer and the dartboard order");
+    expect(earlier).toBeGreaterThanOrEqual(0);
+    expect(text).toContain("Median sold 201 EUR");
+    expect(text.indexOf("Because it is a used drive")).toBeGreaterThan(earlier);
+  });
+});

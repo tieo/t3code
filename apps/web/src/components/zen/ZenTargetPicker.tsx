@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { AtSignIcon, CheckIcon, XIcon } from "lucide-react";
+import { AtSignIcon, CheckIcon, MessageCircleQuestionIcon, XIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -157,6 +157,28 @@ export function ZenSessionPeek({
           ))}
         </ul>
       ) : null}
+    </div>
+  );
+}
+
+/** The session a follow-up is asked of; one control, not a suggestion. A click leaves the follow-up. */
+export function ZenAskChip({ project, onLeave }: { project: string | null; onLeave: () => void }) {
+  const gt = useGT();
+  return (
+    <div data-zen-ask-chip="" className="flex items-center gap-1.5">
+      <span className="inline-flex min-w-0 items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-sm text-foreground">
+        <MessageCircleQuestionIcon className="size-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{gt`Ask ${{ project: project ?? gt`the session` }}`}</span>
+      </span>
+      <Button
+        size="icon-sm"
+        variant="ghost-muted"
+        aria-label={gt`Leave the follow-up`}
+        title={gt`Leave the follow-up (Esc)`}
+        onClick={onLeave}
+      >
+        <XIcon />
+      </Button>
     </div>
   );
 }

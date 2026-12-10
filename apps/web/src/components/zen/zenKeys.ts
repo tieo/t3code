@@ -21,7 +21,8 @@ export type ZenKeyAction =
   | { readonly type: "move"; readonly to: number }
   | { readonly type: "step"; readonly direction: 1 | -1 }
   | { readonly type: "back" }
-  | { readonly type: "board" };
+  | { readonly type: "board" }
+  | { readonly type: "follow-up" };
 
 /** What a key does on the card at rest, outside every field. Null is no action, on purpose. */
 export function zenKeyAction(key: string, context: ZenKeyContext): ZenKeyAction | null {
@@ -49,6 +50,8 @@ export function zenKeyAction(key: string, context: ZenKeyContext): ZenKeyAction 
       // On a later question Back returns to the one before it, with his answer shown.
       if (active > 0 && questions.length > 1) return { type: "move", to: active - 1 };
       return context.canGoBack ? { type: "back" } : null;
+    case "?":
+      return { type: "follow-up" };
     case "Escape":
       return { type: "board" };
     default:

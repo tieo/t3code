@@ -57,6 +57,8 @@ export function zenDigestReply(
 }
 
 export interface ZenDigestView {
+  /** The card this answer is about, shown above it; null unless it answers a follow-up. */
+  readonly followUpOf: NonNullable<ThreadDigest["followUpOf"]> | null;
   /** What a card without a question is for, quiet above its title; null when none. */
   readonly context: string | null;
   /** The card's title: what it decides or the one thing to know. */
@@ -88,6 +90,7 @@ export function zenDigestView(
     lead.answers === null ? undefined : digest.asks.find((entry) => entry.id === lead.answers);
   const text = ask === undefined ? null : userText(ask.messageId);
   return {
+    followUpOf: digest.followUpOf ?? null,
     context: digest.context?.trim() ? digest.context.trim() : null,
     title: digest.title ?? lead.headline,
     lead,

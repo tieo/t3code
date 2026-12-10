@@ -45,7 +45,12 @@ export function ZenDigestContent({
         threadRef={threadRef}
       />
     );
-  return <ZenDigestBody phone={phone} view={view} threadRef={threadRef} onOpenFull={onOpenFull} />;
+  return (
+    <>
+      {view.followUpOf === null ? null : <ZenEarlierCard earlier={view.followUpOf} />}
+      <ZenDigestBody phone={phone} view={view} threadRef={threadRef} onOpenFull={onOpenFull} />
+    </>
+  );
 }
 
 /** The questions of a digest as the card shows them; a pick sends its label as his reply. */
@@ -85,5 +90,21 @@ export function ZenDigestDecisionItem({
       onCustomAnswer={() => {}}
       onSend={() => zenSendDigestDecision(item, questions, picks)}
     />
+  );
+}
+
+/** The card a follow-up was asked from, quiet above its answer: its title and its headlines. */
+function ZenEarlierCard({ earlier }: { earlier: NonNullable<ZenDigestView["followUpOf"]> }) {
+  return (
+    <div data-zen-earlier="" className="flex flex-col gap-1 text-sm text-muted-foreground">
+      {earlier.title === undefined ? null : (
+        <p className="m-0 text-foreground/80">{earlier.title}</p>
+      )}
+      {earlier.headlines.map((headline) => (
+        <p key={headline} className="m-0">
+          {headline}
+        </p>
+      ))}
+    </div>
   );
 }

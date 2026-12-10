@@ -17,8 +17,14 @@ import type {
   ThreadDigestStatus,
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
-import { CircleAlertIcon, ClockIcon, LoaderCircleIcon, XIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  CircleAlertIcon,
+  ClockIcon,
+  LoaderCircleIcon,
+  MessageCircleQuestionIcon,
+  XIcon,
+} from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   useClientSettings,
@@ -36,6 +42,7 @@ import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { ZenApproval } from "./ZenApproval";
 import {
+  ZenAskedBlock,
   ZenCardHeader,
   ZenDoneButton,
   ZenMoreMenu,
@@ -48,7 +55,7 @@ import { ZenEnded, ZenProgress, ZenWaiting, ZenWords, ZenYouAsked } from "./ZenI
 import { ZenMockPane } from "./ZenMockPane";
 import { ZenQuestions, zenAnswerLabel, zenChoiceLabels } from "./ZenQuestions";
 import { ZenStage } from "./ZenStage";
-import { ZenSessionPeek, ZenTargetChip, ZenTargetPicker } from "./ZenTargetPicker";
+import { ZenAskChip, ZenSessionPeek, ZenTargetChip, ZenTargetPicker } from "./ZenTargetPicker";
 import { zenSessionSummary } from "./zenSessionPeek";
 import {
   readLatestTurn,
@@ -60,6 +67,8 @@ import {
 } from "./zen.logic";
 import { zenDigestQuestions, zenDigestView } from "./zenDigest.logic";
 import { zenCardWords } from "./zenPlainText";
+import { zenFollowUpMarker } from "./zenFollowUp";
+import { useInfoItems } from "../infoItems/useInfoItems";
 import { zenRunFailureCard } from "./zenRunFailure";
 import { zenDoneOffered } from "./zenDigestDecision";
 import {
@@ -87,7 +96,10 @@ import { useOpenRequests, useZenNow } from "./useZenQueue";
 import { useZenSendMessage, type ZenSendTiming } from "./useZenSendMessage";
 import {
   dispatchZen,
+  enterZenFollowUp,
   giveZenSent,
+  leaveZenFollowUp,
+  markZenAsked,
   setZenActiveQuestion,
   setZenFocusPin,
   useZenStore,
@@ -224,6 +236,7 @@ export function ZenItem(props: ZenItemProps) {
   // The open question's options sit in the dock; every question section shows its ask in the card.
   const dockQuestion =
     card.active?.kind === "question" && card.active.ended === null ? card.active : null;
+  const askedHere = useZenStore((state) => state.asked[item.key]);
   const runFailure = zenRunFailureCard(item.digest);
   const digestQuestions = sections.length === 0 ? zenDigestQuestions(item.digest) : [];
   const questionLive =
@@ -272,6 +285,13 @@ export function ZenItem(props: ZenItemProps) {
           itemId={firstMessageId}
           status={item.digest?.status ?? null}
           onOpenFull={() => setShowFull(true)}
+        />
+      ) : null}
+      {askedHere !== undefined && item.digest?.followUpOf === undefined ? (
+        <ZenAskedBlock
+          project={props.project?.title ?? null}
+          text={askedHere.text}
+          at={askedHere.at}
         />
       ) : null}
       {showFull && runFailure?.rawMessage ? (
@@ -936,6 +956,20 @@ function ZenItemDock({
   const [highlighted, setHighlighted] = useState(0);
   const [reopened, setReopened] = useState(false);
   const targetDraft = useRef(createZenTargetDraft());
+  const followUp = useZenStore((state) => state.followUp);
+  const following = followUp !== null && followUp.itemKey === item.key;
+  const infoItems = useInfoItems().items;
+  const [followUpFailed, setFollowUpFailed] = useState(false);
+  const projectTitle =
+    projects.get(`${threadRef.environmentId}:${thread?.projectId}`)?.title ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- entering a follow-up moves the page's focus into the reply, which only the DOM can do
+  useEffect(() => {
+    if (!following) return;
+    textareaRef.current?.focus();
+    if (followUp.quote !== null && followUp.quote.length > 0)
+      setText(`\u201c${followUp.quote}\u201d `);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- only entering the follow-up focuses the reply; typing in it is not an entry
+  }, [following]);
   const [sentToTarget, setSentToTarget] = useState<"idle" | "sending" | "sent" | "failed">("idle");
 
   const freeQuestion = userInput !== null ? (userInput.questions[0] ?? null) : null;
@@ -1029,7 +1063,48 @@ function ZenItemDock({
     }
     setSentToTarget(result.took ? "sent" : "failed");
   };
+  const submitFollowUp = async () => {
+    const value = text.trim();
+    const runId = item.digest?.runId ?? thread?.latestRun?.runId;
+    if (value.length === 0 || thread === null || runId === undefined) return;
+    const decide = infoItems.find(
+      (entry) =>
+        entry.kind === "decide" &&
+        entry.state !== "done" &&
+        entry.threadId === threadRef.threadId &&
+        entry.environmentId === threadRef.environmentId,
+    );
+    const digestQuestions = zenDigestQuestions(item.digest);
+    const active = useZenStore.getState().digestPicks[item.key]?.active ?? 0;
+    setFollowUpFailed(false);
+    const took = await sendMessage({
+      thread: threadRef,
+      newIn: null,
+      text: value,
+      runtimeMode: thread.runtimeMode,
+      interactionMode: thread.interactionMode,
+      timing: "after",
+      zenFollowUp: zenFollowUpMarker({
+        runId,
+        decideItemId: decide?.about ?? null,
+        title: item.digest?.title ?? thread.title,
+        ask: digestQuestions[active]?.ask ?? null,
+      }),
+    });
+    if (!took) {
+      setFollowUpFailed(true);
+      return;
+    }
+    // The card stays as it is; only the question he asked shows on it, waiting.
+    markZenAsked(item.key, value, new Date().toISOString());
+    setText("");
+    leaveZenFollowUp();
+  };
   const submit = () => {
+    if (following && target === null && !picking) {
+      void submitFollowUp();
+      return;
+    }
     if (picking) {
       const chosen = matches[highlighted];
       if (chosen !== undefined) pick(chosen);
@@ -1061,6 +1136,8 @@ function ZenItemDock({
       onChange={(next) => {
         setHighlighted(0);
         setText(next);
+        // Emptying the field leaves the follow-up.
+        if (following && next === "" && text !== "") leaveZenFollowUp();
       }}
       onSubmit={submit}
       onKeyDown={(event) => {
@@ -1078,6 +1155,12 @@ function ZenItemDock({
             closePicker();
             return true;
           }
+        } else if (following && target === null && event.key === "Escape") {
+          event.preventDefault();
+          setText("");
+          leaveZenFollowUp();
+          event.currentTarget.blur();
+          return true;
         } else if (target !== null && event.key === "Escape") {
           event.preventDefault();
           setTarget(null);
@@ -1086,7 +1169,17 @@ function ZenItemDock({
         return false;
       }}
       above={
-        picking ? (
+        following && target === null && !picking ? (
+          <div className="flex flex-col gap-1.5">
+            <ZenAskChip project={projectTitle} onLeave={leaveZenFollowUp} />
+            {followUpFailed ? (
+              <p role="alert" className="m-0 text-sm text-destructive">
+                {gt`Message not sent`}
+              </p>
+            ) : null}
+            {questions}
+          </div>
+        ) : picking ? (
           <ZenTargetPicker matches={matches} highlighted={highlighted} onPick={pick} />
         ) : target !== null ? (
           <div className="flex flex-col gap-1.5">
@@ -1117,13 +1210,15 @@ function ZenItemDock({
       }
       actions={target === null && !picking ? done : null}
       placeholder={
-        target !== null
-          ? gt`Message to ${{ session: target.title }}`
-          : mode === "feedback"
-            ? gt`Tell the agent what to do instead`
-            : requestStaysOpen || mode === "answer"
-              ? gt`Your answer`
-              : gt`Reply to the thread`
+        following && target === null
+          ? gt`Ask ${{ project: projectTitle ?? gt`the session` }}`
+          : target !== null
+            ? gt`Message to ${{ session: target.title }}`
+            : mode === "feedback"
+              ? gt`Tell the agent what to do instead`
+              : requestStaysOpen || mode === "answer"
+                ? gt`Your answer`
+                : gt`Reply to the thread`
       }
       label={requestStaysOpen || mode !== "reply" ? gt`Your answer` : gt`Reply to the thread`}
       submitLabel={
@@ -1138,7 +1233,21 @@ function ZenItemDock({
       disabled={blocked}
       pending={zenDockPending(machine, dockKey) || queuedFixed || sentToTarget === "sending"}
       waiting={!online && machine.offline}
-      voice={<TextFieldSpeechControls speech={speech} disabled={disabled || !online} />}
+      voice={
+        <>
+          <Button
+            size="icon"
+            variant="ghost-muted"
+            aria-label={gt`Ask a follow-up`}
+            title={gt`Ask a follow-up (?)`}
+            disabled={disabled || !online}
+            onClick={() => enterZenFollowUp(item.key, null)}
+          >
+            <MessageCircleQuestionIcon />
+          </Button>
+          <TextFieldSpeechControls speech={speech} disabled={disabled || !online} />
+        </>
+      }
     />
   );
 }

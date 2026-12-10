@@ -27,7 +27,9 @@ import { zenQuestionNav, type ZenQuestionNav } from "./zenQuestionNav";
 import { zenDigestQuestions } from "./zenDigest.logic";
 import {
   dispatchZen,
+  enterZenFollowUp,
   giveZenSent,
+  leaveZenFollowUp,
   setZenActiveQuestion,
   setZenDigestActive,
   setZenViewingSent,
@@ -180,6 +182,11 @@ export function ZenView() {
       }
       return;
     }
+    if (key === "Escape" && useZenStore.getState().followUp !== null) {
+      event.preventDefault();
+      leaveZenFollowUp();
+      return;
+    }
     if (key === "Escape" && mockState.full) {
       event.preventDefault();
       setMock({ ...mockState, full: false });
@@ -313,6 +320,12 @@ export function ZenView() {
       case "board":
         board();
         return;
+      case "follow-up": {
+        // Words he selected on the card are quoted in the follow-up.
+        const quote = (window.getSelection()?.toString() ?? "").trim().slice(0, 200);
+        enterZenFollowUp(current.key, quote.length === 0 ? null : quote);
+        return;
+      }
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Zen's keys work anywhere on the page while it is open
