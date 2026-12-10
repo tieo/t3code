@@ -247,6 +247,7 @@ export function ZenBoardRow({
   onOpenCard,
   onOpenProject,
   onOpenThread,
+  onWriteTo,
 }: {
   row: Row;
   name: string;
@@ -256,6 +257,8 @@ export function ZenBoardRow({
   onOpenCard: (row: Row) => void;
   onOpenProject: (row: Row) => void;
   onOpenThread: (thread: ScopedThreadRef) => void;
+  /** A session picked in the sessions list: the card's reply goes to it. */
+  onWriteTo: (thread: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
   const askLabel = useAskLabel();
@@ -429,7 +432,7 @@ export function ZenBoardRow({
               ) : null}
             </SharedTooltipTrigger>
             <PopoverPopup width="md" align="start">
-              <SessionList sessions={row.sessions} onOpen={onOpenThread} />
+              <SessionList sessions={row.sessions} onOpen={onWriteTo} />
             </PopoverPopup>
           </Popover>
         )}

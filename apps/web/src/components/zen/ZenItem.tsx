@@ -73,7 +73,7 @@ import {
 import { zenNextQuestion } from "./zenKeys";
 import type { ZenOutboxEntry } from "./zenOutbox";
 import { createZenTargetDraft, zenSubmitToTarget } from "./zenTargetSend";
-import { zenTargetMatches, type ZenTarget } from "./zenTargets";
+import { zenTargetMatches, zenTargetOfSession, type ZenTarget } from "./zenTargets";
 import { useZenNow } from "./useZenQueue";
 import { useZenSendMessage, type ZenSendTiming } from "./useZenSendMessage";
 import {
@@ -908,7 +908,18 @@ function ZenItemDock({
     offerSetup: true,
   });
   const sendMessage = useZenSendMessage();
-  const [target, setTarget] = useState<ZenTarget | null>(null);
+  const asked = useZenStore((state) => state.atTarget);
+  const askedShell =
+    asked === null ? undefined : threads.get(`${asked.environmentId}:${asked.threadId}`);
+  // A session the board picked is the card's target until he clears or changes it.
+  const [target, setTarget] = useState<ZenTarget | null>(() =>
+    askedShell === undefined
+      ? null
+      : zenTargetOfSession(
+          askedShell,
+          projects.get(`${askedShell.environmentId}:${askedShell.projectId}`)?.title ?? null,
+        ),
+  );
   const [timing, setTiming] = useState<ZenSendTiming>("after");
   const [highlighted, setHighlighted] = useState(0);
   const [reopened, setReopened] = useState(false);

@@ -76,6 +76,7 @@ export function ZenBoard(props: {
   fromZen: boolean;
   onOpenCard: (row: Row) => void;
   onOpenThread: (thread: ScopedThreadRef) => void;
+  onWriteTo: (thread: ScopedThreadRef) => void;
   onResume: () => void;
   onLeave: () => void;
   onOpenUsage: () => void;
@@ -265,6 +266,7 @@ export function ZenBoard(props: {
                     onOpenCard={onOpenCard}
                     onOpenProject={(opened) => setSheetKey(opened.key)}
                     onOpenThread={onOpenThread}
+                    onWriteTo={props.onWriteTo}
                   />
                 ))
               )}
@@ -277,6 +279,7 @@ export function ZenBoard(props: {
         name={sheetRow === null ? "" : projectName(sheetRow)}
         onClose={() => setSheetKey(null)}
         onOpenThread={onOpenThread}
+        onWriteTo={props.onWriteTo}
       />
     </div>
   );

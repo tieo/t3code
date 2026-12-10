@@ -1,7 +1,13 @@
 import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 import { describe, expect, it } from "vite-plus/test";
 
-import { giveZenSent, setZenDigestPick, setZenViewingSent, useZenStore } from "./zenStore";
+import {
+  giveZenSent,
+  setZenAtTarget,
+  setZenDigestPick,
+  setZenViewingSent,
+  useZenStore,
+} from "./zenStore";
 
 const itemOf = (key: string) =>
   ({ key, thread: { environmentId: "e", threadId: `thread-${key}` } }) as unknown as ZenItem;
@@ -82,5 +88,24 @@ describe("the choices on a digest's questions", () => {
       q2: "Maybe",
       q3: "No",
     });
+  });
+});
+
+describe("the session the board asked to write to", () => {
+  const ref = { environmentId: "e", threadId: "t" } as never;
+  const view = (key: string | null) =>
+    useZenStore.setState((state) => ({
+      machine: {
+        ...state.machine,
+        view: { ...state.machine.view, current: key === null ? null : ({ key } as never) },
+      },
+    }));
+
+  it("waits on the card it was asked for and goes when another card is shown", () => {
+    view("A");
+    setZenAtTarget(ref);
+    expect(useZenStore.getState().atTarget).toBe(ref);
+    view("B");
+    expect(useZenStore.getState().atTarget).toBeNull();
   });
 });

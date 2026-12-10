@@ -142,6 +142,7 @@ if (root) {
             fromZen
             onOpenCard={() => {}}
             onOpenThread={() => {}}
+            onWriteTo={() => {}}
             onResume={() => {}}
             onLeave={() => {}}
             onOpenUsage={() => {}}

@@ -1,7 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { zenTargetMatches, type ZenTarget } from "./zenTargets";
+import { zenTargetMatches, zenTargetOfSession, type ZenTarget } from "./zenTargets";
 
 const target = (title: string, project: string | null): ZenTarget => ({
   ref: { environmentId: "e", threadId: title } as unknown as ScopedThreadRef,
@@ -43,5 +43,27 @@ describe("zenTargetMatches", () => {
       "Hexkeys slide log",
       "New thread in Hexkeys",
     ]);
+  });
+});
+
+describe("zenTargetOfSession", () => {
+  it("names a session as the card writes to it: its title, project and state", () => {
+    expect(
+      zenTargetOfSession(
+        {
+          environmentId: "e",
+          id: "t1",
+          title: "Cost model",
+          latestRun: { status: "running" },
+        } as never,
+        "PowerPrompt",
+      ),
+    ).toEqual({
+      ref: { environmentId: "e", threadId: "t1" },
+      newIn: null,
+      title: "Cost model",
+      project: "PowerPrompt",
+      state: "running",
+    });
   });
 });

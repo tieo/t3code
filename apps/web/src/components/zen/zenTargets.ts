@@ -1,3 +1,4 @@
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ModelSelection, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 
 /** A session the reply can be written to with @. */
@@ -44,4 +45,18 @@ export function zenTargetMatches(
     ...ordered.filter((target) => target.newIn === null).slice(0, MAX_SESSIONS),
     ...ordered.filter((target) => target.newIn !== null).slice(0, MAX_NEW),
   ];
+}
+
+/** A session as the card's @ reply names it. */
+export function zenTargetOfSession(
+  shell: Pick<EnvironmentThreadShell, "environmentId" | "id" | "title" | "latestRun">,
+  project: string | null,
+): ZenTarget {
+  return {
+    ref: { environmentId: shell.environmentId, threadId: shell.id },
+    newIn: null,
+    title: shell.title,
+    project,
+    state: shell.latestRun?.status ?? null,
+  };
 }

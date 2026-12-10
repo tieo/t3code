@@ -48,6 +48,7 @@ function setup() {
     onLeave: vi.fn(),
     onResume: vi.fn(),
     onOpenThread: vi.fn(),
+    onWriteTo: vi.fn(),
     onOpenUsage: vi.fn(),
   };
   const ui = (

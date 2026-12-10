@@ -11,11 +11,13 @@ export function ZenBoardProjectSheet({
   name,
   onClose,
   onOpenThread,
+  onWriteTo,
 }: {
   row: Row | null;
   name: string;
   onClose: () => void;
   onOpenThread: (thread: ScopedThreadRef) => void;
+  onWriteTo: (thread: ScopedThreadRef) => void;
 }) {
   return (
     <Sheet open={row !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
@@ -42,7 +44,7 @@ export function ZenBoardProjectSheet({
                 <h3 className="m-0 px-2 text-xs font-medium text-muted-foreground">
                   <T context="sheet section, the sessions of a project">Sessions</T>
                 </h3>
-                <SessionList sessions={row.sessions} onOpen={onOpenThread} />
+                <SessionList sessions={row.sessions} onOpen={onWriteTo} />
               </section>
             )}
             {row.requests.length === 0 ? null : (

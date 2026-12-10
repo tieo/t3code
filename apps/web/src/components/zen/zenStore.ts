@@ -1,4 +1,5 @@
 import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { create } from "zustand";
 
 import { randomUUID } from "~/lib/utils";
@@ -38,6 +39,8 @@ export interface ZenStoreState {
   readonly lastSent: string | null;
   /** The sent card is in view in place of the queue's. */
   readonly viewingSent: boolean;
+  /** A session the board asked the card in view to write to; goes when another card is shown. */
+  readonly atTarget: ScopedThreadRef | null;
   /** When the card in view last changed, in epoch milliseconds. */
   readonly shownAt: number;
 }
@@ -63,12 +66,13 @@ export const useZenStore = create<ZenStoreState>(() => ({
   sent: {},
   lastSent: null,
   viewingSent: false,
+  atTarget: null,
   shownAt: 0,
 }));
 
 useZenStore.subscribe((state, previous) => {
   if (state.machine.view.current?.key !== previous.machine.view.current?.key)
-    useZenStore.setState({ shownAt: Date.now() });
+    useZenStore.setState({ shownAt: Date.now(), atTarget: null });
 });
 
 // The machine confirms an answer by recording its undo under the item it was given on; that
@@ -128,6 +132,11 @@ export function setZenActiveQuestion(requestId: string, index: number) {
 /** Notes the answer being given, so the card can come back as sent once the machine confirms it. */
 export function giveZenSent(card: ZenSentCard) {
   useZenStore.setState((state) => ({ given: { ...state.given, [card.item.key]: card } }));
+}
+
+/** Asks the card in view to open its @ reply to this session. */
+export function setZenAtTarget(atTarget: ScopedThreadRef | null) {
+  useZenStore.setState({ atTarget });
 }
 
 export function setZenViewingSent(viewingSent: boolean) {
