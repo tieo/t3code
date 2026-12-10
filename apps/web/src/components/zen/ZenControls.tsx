@@ -149,7 +149,10 @@ export function ZenUndoBar({
   return (
     <div
       role="status"
-      className="pointer-events-auto flex items-center gap-3 rounded-xl border border-border bg-popover py-1.5 ps-4 pe-1.5 text-sm text-foreground shadow-lg/10"
+      className={cn(
+        "pointer-events-auto flex items-center gap-3 rounded-xl border border-border bg-popover text-sm text-foreground shadow-lg/10",
+        onUndo ? "py-1.5 ps-4 pe-1.5" : "px-4 py-2.5",
+      )}
     >
       <span>{m(UNDO_SUMMARY[action])}</span>
       {onUndo ? (
