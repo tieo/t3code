@@ -114,6 +114,7 @@ import {
 import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
@@ -139,6 +140,7 @@ import {
 import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
+import type { VoiceUnavailableReason } from "../voice/voiceUnavailable.ts";
 import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
@@ -282,6 +284,54 @@ function SendButton(props: {
             onPress={() => props.onSend()}
           />
         ) : null
+      }
+    />
+  );
+}
+
+const openVoiceSettings = () => openAppLink({ kind: "settings", screen: { name: "Voice" } });
+
+/**
+ * The microphone while dictation cannot record. A tap opens Voice settings; its menu, which a
+ * screen reader also announces, says why.
+ */
+function UnavailableMicButton(props: {
+  readonly reason: VoiceUnavailableReason;
+  readonly large: boolean;
+}) {
+  const m = useMessages();
+  const busy = props.reason === "busy";
+  const reason = m(
+    busy
+      ? msg("Voice input is recording in another draft.")
+      : props.reason === "destination-unreachable"
+        ? msg("The chosen environment cannot be reached.")
+        : msg("This device cannot transcribe."),
+  );
+  return (
+    <RoundButton
+      icon="mic.slash"
+      onPress={openVoiceSettings}
+      filled={false}
+      large={props.large}
+      enabled={!busy}
+      menu={
+        busy ? null : (
+          <MenuOverlay
+            accessibilityTitle={reason}
+            items={[
+              {
+                id: "voice-settings",
+                title: m(msg("Open voice settings")),
+                subtitle: reason,
+                group: "",
+                on: false,
+              },
+            ]}
+            onSelect={openVoiceSettings}
+            onPress={openVoiceSettings}
+          />
+        )
       }
     />
   );
@@ -1071,7 +1121,6 @@ export function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      {/* apps/mobile hides dictation where no transcriber is available. */}
       {dictation.isAvailable ? (
         <RoundButton
           icon="mic"
@@ -1079,6 +1128,8 @@ export function Composer(props: {
           filled={false}
           large={usesLargeControls}
         />
+      ) : dictation.unavailableReason ? (
+        <UnavailableMicButton reason={dictation.unavailableReason} large={usesLargeControls} />
       ) : null}
       {showStop ? (
         <RoundButton

@@ -66,11 +66,15 @@ export const localVoiceTranscriberAtom = makePermissionStatusAtom<
   read: () => getLocalVoiceTranscriber().catch(() => null),
 }).pipe(Atom.keepAlive);
 
-const voiceInputAvailableAtom = Atom.make((get) => {
+/** Why dictation cannot record; each one keeps the composer microphone, leading to Voice settings. */
+export type VoiceUnavailableReason = "destination-unreachable" | "device-unsupported" | "busy";
+
+const voiceInputUnavailableAtom = Atom.make((get): VoiceUnavailableReason | "checking" | null => {
   const route = get(voiceRouteAtom);
-  if (route) return route.transcriber !== null;
+  if (route) return route.transcriber === null ? "destination-unreachable" : null;
   const transcriber = get(localVoiceTranscriberAtom);
-  return transcriber !== null && transcriber !== "checking";
+  if (transcriber === "checking") return "checking";
+  return transcriber === null ? "device-unsupported" : null;
 });
 
 /**
@@ -175,11 +179,13 @@ export const voiceInputAtom = Atom.make((get) => {
 
 export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
-  const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
+  const unavailable = useAtomValue(voiceInputUnavailableAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const showcase = getNativeShowcaseScene() !== null;
   return {
     ...snapshot,
-    isAvailable: isTranscriberAvailable || getNativeShowcaseScene() !== null,
+    isAvailable: unavailable === null || showcase,
+    unavailableReason: showcase || unavailable === "checking" ? null : unavailable,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,
