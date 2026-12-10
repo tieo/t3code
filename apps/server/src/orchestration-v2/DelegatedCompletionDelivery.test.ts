@@ -3369,6 +3369,33 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         });
         yield* orchestrator.recoverDelegatedTasks;
         assert.equal((yield* parentTask)?.status, "completed");
+        // A limit notice that arrives after the task ended is obsolete and never reaches the parent.
+        const lateId = MessageId.make("message:delegated-task-limit:limit-resume-child-late");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("server:delegated-task-limit:limit-resume-child-late"),
+          threadId: parentThreadId,
+          messageId: lateId,
+          text: "Delegated task waits for its usage limit.",
+          notification: {
+            source: {
+              kind: "delegated_task",
+              taskIds: [child.taskId],
+              childThreadId: child.childThreadId,
+            },
+            outcome: "updated",
+            summary: "Delegated task waits for its usage limit to reset",
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        assert.isFalse(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).messages.some(
+            (message) => message.id === lateId,
+          ),
+        );
       }),
     );
   },

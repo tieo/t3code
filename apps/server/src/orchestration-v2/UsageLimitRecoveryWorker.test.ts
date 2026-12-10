@@ -27,6 +27,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
+import { delegateLimitHold } from "./DelegatedLimitWait.ts";
 import { limitRecoveryCommand, seatMoveCommands } from "./UsageLimitRecoveryWorker.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
@@ -1075,11 +1076,15 @@ const delegateSweep = (input: {
   readonly thread: ProjectionStore.ProjectionLimitRecoveryCandidate;
   readonly autoResume: boolean;
   readonly providers?: ReadonlyArray<ServerProvider>;
+  /** The parent runs a turn a waiting notice can reach; true unless said otherwise. */
+  readonly parentRunning?: boolean;
+  readonly seatMoveContext?: ProjectionStore.ProjectionSeatMoveContext;
 }) =>
   Effect.gen(function* () {
     const armed: Array<{ readonly commandId: string; readonly autoResume: boolean | undefined }> =
       [];
     const dispatched: Array<OrchestrationV2ServerCommand> = [];
+    const ended: Array<string> = [];
     const layer = UsageLimitRecoveryWorker.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -1090,14 +1095,27 @@ const delegateSweep = (input: {
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getLimitRecoveryCandidates: () => Effect.succeed([input.thread]),
             getLimitRecoveryWakeAt: () => Effect.succeed(null),
-            getThreadRecords: () =>
-              Effect.succeed({
-                thread: {
-                  lineage: { parentThreadId: ThreadId.make("thread:parent") },
-                  forkedFrom: { type: "node", nodeId: "node:task" },
-                },
-                runs: [{ id: input.thread.latestRunId, providerInstanceId: "seat-a" }],
-              } as never),
+            getSeatMoveContext: () => Effect.succeed(input.seatMoveContext ?? null),
+            getThreadRecords: (threadId: string) =>
+              Effect.succeed(
+                (threadId === "thread:parent"
+                  ? {
+                      thread: { id: threadId },
+                      runs:
+                        input.parentRunning === false
+                          ? []
+                          : [{ id: "run:parent", status: "running" }],
+                      messages: [],
+                      subagents: [{ id: "node:task", result: null }],
+                    }
+                  : {
+                      thread: {
+                        lineage: { parentThreadId: ThreadId.make("thread:parent") },
+                        forkedFrom: { type: "node", nodeId: "node:task" },
+                      },
+                      runs: [{ id: input.thread.latestRunId, providerInstanceId: "seat-a" }],
+                    }) as never,
+              ),
           }),
           Layer.mock(ThreadManagement.ThreadManagementService)({
             dispatch: (command) =>
@@ -1111,6 +1129,10 @@ const delegateSweep = (input: {
               Effect.sync(() => {
                 armed.push({ commandId: arm.commandId, autoResume: arm.limitRecovery.autoResume });
               }) as never,
+            recoverDelegatedTask: (threadId) =>
+              Effect.sync(() => {
+                ended.push(threadId);
+              }),
           }),
           Layer.mock(ProviderRegistry.ProviderRegistry)({
             getProviders: Effect.succeed(input.providers ?? []),
@@ -1120,7 +1142,7 @@ const delegateSweep = (input: {
             getSettings: Effect.succeed({
               autoResumeLimitedThreads: input.autoResume,
               snoozeLimitedThreads: false,
-              moveLimitedThreads: false,
+              moveLimitedThreads: input.seatMoveContext !== undefined,
               limitWaitForResetMinutes: 60,
               providerInstances: {},
             } as never),
@@ -1130,7 +1152,7 @@ const delegateSweep = (input: {
       ),
     );
     yield* Layer.build(layer).pipe(Effect.scoped);
-    return { armed, dispatched };
+    return { armed, dispatched, ended };
   });
 
 const parentNotices = (dispatched: ReadonlyArray<OrchestrationV2ServerCommand>) =>
@@ -1227,5 +1249,131 @@ it.effect("a thread that is no delegate still needs the auto-resume setting", ()
     });
     assert.deepStrictEqual(armed, []);
     assert.deepStrictEqual(dispatched, []);
+  }),
+);
+
+describe("delegateLimitHold", () => {
+  const runId = RunId.make("run:limited");
+  const resetAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
+  const hold = (overrides: Partial<Parameters<typeof delegateLimitHold>[0]>) =>
+    delegateLimitHold({
+      runId,
+      endedMs: nowMs - HOUR_MS,
+      resetAt,
+      limitRecovery: null,
+      autoResume: false,
+      nowMs,
+      ...overrides,
+    });
+
+  it("waits for the reset, then holds by hand for a day with auto-resume off", () => {
+    assert.isTrue(hold({ nowMs: nowMs - HOUR_MS }).holds);
+    assert.isTrue(hold({ nowMs: nowMs + 23 * HOUR_MS }).holds);
+    const ended = hold({ nowMs: nowMs + 25 * HOUR_MS });
+    assert.isFalse(ended.holds);
+    assert(!ended.holds);
+    assert.include(ended.reason, "nobody resumed it");
+  });
+
+  it("ends at the reset when auto-resume is on but nothing was armed", () => {
+    const armedRecovery = { runId, resetAt, autoResume: true, snooze: false };
+    assert.isTrue(
+      hold({ autoResume: true, limitRecovery: armedRecovery, nowMs: nowMs + HOUR_MS }).holds,
+    );
+    const unarmed = hold({ autoResume: true, nowMs: nowMs + HOUR_MS });
+    assert(!unarmed.holds);
+    assert.include(unarmed.reason, "could not resume it");
+    const armedLong = hold({
+      autoResume: true,
+      limitRecovery: armedRecovery,
+      nowMs: nowMs + 25 * HOUR_MS,
+    });
+    assert(!armedLong.holds);
+    assert.isDefined(armedLong.reason);
+  });
+
+  it("ends without a reason of its own once Stop turned the resume off", () => {
+    const stopped = hold({ limitRecovery: { runId, resetAt, autoResume: false, snooze: false } });
+    assert(!stopped.holds);
+    assert.isUndefined(stopped.reason);
+  });
+});
+
+it.effect("a delegate held past a day after its reset has its task ended", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const thread = { ...failedThread(26 * HOUR_MS, 25 * HOUR_MS), delegate: true };
+    const { ended, dispatched } = yield* delegateSweep({ thread, autoResume: false });
+    assert.deepStrictEqual(ended, [thread.id]);
+    assert.deepStrictEqual(parentNotices(dispatched), []);
+  }),
+);
+
+it.effect("a waiting notice reaches a running parent as a steer and never wakes an idle one", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const thread = { ...failedThread(HOUR_MS, -2 * HOUR_MS), delegate: true };
+    const idle = yield* delegateSweep({ thread, autoResume: false, parentRunning: false });
+    assert.deepStrictEqual(parentNotices(idle.dispatched), []);
+    const running = yield* delegateSweep({ thread, autoResume: false });
+    const [notice] = running.dispatched.filter(
+      (command) => command.type === "message.dispatch" && command.threadId === "thread:parent",
+    );
+    assert(notice?.type === "message.dispatch");
+    assert.deepStrictEqual(notice.dispatchMode, {
+      type: "steer_active",
+      targetRunId: RunId.make("run:parent"),
+    });
+    assert.include(notice.messageId, ":hold");
+  }),
+);
+
+it.effect("each plan of a delegate's notice has its own id", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const resumed = yield* delegateSweep({
+      thread: { ...failedThread(HOUR_MS, -2 * HOUR_MS), delegate: true },
+      autoResume: true,
+    });
+    const refused = yield* delegateSweep({
+      thread: { ...failedThread(5 * 60_000, HOUR_MS), delegate: true },
+      autoResume: true,
+    });
+    const ids = [...resumed.dispatched, ...refused.dispatched].flatMap((command) =>
+      command.type === "message.dispatch" && command.threadId === "thread:parent"
+        ? [command.messageId.split(":").at(-1)]
+        : [],
+    );
+    assert.deepStrictEqual(ids, ["resume_at_reset", "retry"]);
+  }),
+);
+
+it.effect("a delegate that already sits on another seat continues without a moved notice", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const picked = ProviderInstanceId.make("seat-b");
+    const thread = { ...failedThread(HOUR_MS, -2 * HOUR_MS), delegate: true };
+    const { dispatched } = yield* delegateSweep({
+      thread,
+      autoResume: true,
+      seatMoveContext: {
+        failedInstanceId: ProviderInstanceId.make("seat-a"),
+        currentModelSelection: { instanceId: picked, model: "gpt-5" },
+        limitedInstances: [],
+      } as unknown as ProjectionStore.ProjectionSeatMoveContext,
+      providers: [
+        {
+          instanceId: picked,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          status: "ready",
+          models: [],
+        } as unknown as ServerProvider,
+      ],
+    });
+    assert.deepStrictEqual(
+      dispatched.map((command) => command.commandId),
+      [`seat-move-resume:${thread.id}:${thread.latestRunId}`],
+    );
   }),
 );
