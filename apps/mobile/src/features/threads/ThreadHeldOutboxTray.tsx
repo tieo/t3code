@@ -69,8 +69,8 @@ export function heldQueueReasonSymbol(icon: HeldQueueReasonIcon): AppSymbolName 
       return "stop.circle";
     case "triangle-alert":
       return "exclamationmark.triangle";
-    case "gauge":
-      return "gauge.with.needle";
+    case "clock":
+      return "clock";
     case "loader":
       return "arrow.clockwise";
     case "inbox":
@@ -89,14 +89,14 @@ export function heldQueueToneClasses(tone: HeldQueueTone) {
         pillText: "text-screen",
         badgeBg: "bg-danger-foreground/15",
       };
-    case "info":
+    case "quiet":
       return {
-        surface: "border-update-foreground/40 bg-update",
-        text: "text-update-foreground",
-        iconTint: "accent-update-foreground",
-        pill: "bg-update-foreground",
+        surface: "border-border bg-card",
+        text: "text-foreground-muted",
+        iconTint: "accent-foreground-muted",
+        pill: "bg-foreground-muted",
         pillText: "text-screen",
-        badgeBg: "bg-update-foreground/15",
+        badgeBg: "bg-foreground-muted/15",
       };
     case "warning":
       return {
