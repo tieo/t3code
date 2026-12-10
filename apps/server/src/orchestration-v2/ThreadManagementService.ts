@@ -57,6 +57,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { limitedSendSelection } from "@t3tools/shared/usageLimits";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -75,6 +76,7 @@ import { projectTurnItemForDetail } from "./WireProjection.ts";
 import { cancelledBeforeStart, latestRestartContinuation } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
@@ -648,6 +650,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -849,10 +852,43 @@ const make = Effect.gen(function* () {
     }
   };
 
-  const dispatch: ThreadManagementServiceShape["dispatch"] = (command) =>
-    ensureCommandTranscripts(command).pipe(
-      Effect.andThen(assertDispatchTargetEnabled(command)),
-      Effect.andThen(orchestrator.dispatch(command)),
+  // A message to a thread whose model reads full goes where the usage-limit move would take it.
+  const routeLimitedSend = (command: OrchestrationV2ServerCommand) =>
+    command.type !== "message.dispatch" ||
+    command.manualContinuationOfRunId !== undefined ||
+    Option.isNone(providerRegistry)
+      ? Effect.succeed(command)
+      : Effect.gen(function* () {
+          const settings = yield* serverSettings.getSettings;
+          if (!settings.continueLimitedThreadsDownModelChain) return command;
+          const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
+          const target = limitedSendSelection({
+            current: thread.pendingModelSelection ?? thread.modelSelection,
+            requested: command.modelSelection,
+            modelChain: settings.modelChain,
+            providers: yield* providerRegistry.value.getProviders,
+            now: DateTime.toEpochMillis(yield* DateTime.now),
+            settings,
+            projectId: thread.projectId,
+          });
+          return target === null ? command : { ...command, modelSelection: target };
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.limited-send.route-failed", {
+              threadId: command.threadId,
+              cause,
+            }).pipe(Effect.as(command)),
+          ),
+        );
+
+  const dispatch: ThreadManagementServiceShape["dispatch"] = (input) =>
+    routeLimitedSend(input).pipe(
+      Effect.flatMap((command) =>
+        ensureCommandTranscripts(command).pipe(
+          Effect.andThen(assertDispatchTargetEnabled(command)),
+          Effect.andThen(orchestrator.dispatch(command)),
+        ),
+      ),
     );
 
   const getProjectThreadRecords: ThreadManagementServiceShape["getProjectThreadRecords"] = (
