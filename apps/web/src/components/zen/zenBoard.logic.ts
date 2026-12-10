@@ -1,4 +1,8 @@
-import type { ZenBoard, ZenBoardRow, ZenBoardSectionId } from "@t3tools/client-runtime/state/zen-board";
+import type {
+  ZenBoard,
+  ZenBoardRow,
+  ZenBoardSectionId,
+} from "@t3tools/client-runtime/state/zen-board";
 
 /** The tabs of the board's header: every project, or the ones in one section. */
 export type ZenBoardTab = "all" | "need" | "new" | "working";
@@ -12,8 +16,7 @@ const TAB_SECTION: Record<Exclude<ZenBoardTab, "all">, ZenBoardSectionId> = {
 /** The sections a tab shows, in order; empty ones are left out. */
 export function zenBoardVisible(board: ZenBoard, tab: ZenBoardTab): ZenBoard["sections"] {
   return board.sections.filter(
-    (section) =>
-      section.rows.length > 0 && (tab === "all" || section.id === TAB_SECTION[tab]),
+    (section) => section.rows.length > 0 && (tab === "all" || section.id === TAB_SECTION[tab]),
   );
 }
 

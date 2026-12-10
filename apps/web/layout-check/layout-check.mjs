@@ -1,50 +1,65 @@
-// Layout check of a web app's screens: opens each path at a phone, a usual and a wide window in light and dark, and
-// fails when the page scrolls sideways, readable text is cut off, an element pokes out of its card, two regions that
-// have nothing to do with each other overlap, or, held 15 s, a task takes over 300 ms or the page keeps growing.
-// Screenshots of every state go to the out folder, to be looked at as well.
-//
-//   node layout-check.mjs <config.mjs> [out dir]
-//   node layout-check.mjs --selftest            fails its bad page and passes its good one, or exits 1
-//
-// The config module exports default {
-//   start: async () => ({ url, stop }),   serves the app with a very full fixture; stop() ends what it started
-//   paths: ["/", "/items/1", ...],         every screen to check
-//   waitFor: ".app",                       a selector present once a screen has rendered
-//   cards: ".card",                        containers no child may poke out of
-//   regions: [[".side", ".main"]],         pairs of regions that must not overlap
-//   siblings: [".main > *"],               groups of stacked blocks that must not overlap each other
-//   cutAllowed: ".row .name",              text whose ellipsis is chosen truncation
-//   hold: "/items/1",                      the screen held 15 s (default: the first path)
-//   before: async (page, path) => {},      an action per screen before it is checked (open a menu, scroll a list)
-// }
+// Opens each path at 390, 1100 and 1680 wide, light and dark, and reports faults as words: sideways scroll, cut text,
+// elements poking out of a card, overlapping regions; held 15 s, tasks over 300 ms or a page that keeps growing.
+// Usage: node layout-check.mjs <config.mjs> [out dir] | --selftest. The config's fields are read in `check`.
 // Playwright comes from NODE_PATH (the playwright-test package's lib/node_modules on these hosts).
-import { createServer } from "node:http";
-import { mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-import { createRequire } from "node:module";
+import * as NodeHttp from "node:http";
+const { createServer } = NodeHttp;
+import * as NodeFS from "node:fs";
+const { mkdirSync } = NodeFS;
+import * as NodePath from "node:path";
+const { join, resolve } = NodePath;
+import * as NodeURL from "node:url";
+const { pathToFileURL } = NodeURL;
+import * as NodeModule from "node:module";
+const { createRequire } = NodeModule;
 
 // require, unlike import, reads NODE_PATH, which is how these hosts provide Playwright.
 const { chromium } = createRequire(import.meta.url)("@playwright/test");
 
-const SIZES = [[390, 844], [1100, 800], [1680, 1000]];
+const SIZES = [
+  [390, 844],
+  [1100, 800],
+  [1680, 1000],
+];
 
 // Runs in the page; every fault as words.
 function faults(cfg) {
   const out = [];
-  const vis = (e) => { if (!e) return false; const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none"; };
+  const vis = (e) => {
+    if (!e) return false;
+    const r = e.getBoundingClientRect();
+    const s = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none";
+  };
   // Screen-reader-only text is clipped to 1 px by design; it is not cut readable text.
-  const srOnly = (e) => { const s = getComputedStyle(e), r = e.getBoundingClientRect(); return (s.position === "absolute" || s.position === "fixed") && r.width <= 1 && r.height <= 1 || /rect\(0(px)?,? 0(px)?,? 0(px)?,? 0(px)?\)/.test(s.clip) || /inset\(50%\)/.test(s.clipPath); };
+  const srOnly = (e) => {
+    const s = getComputedStyle(e),
+      r = e.getBoundingClientRect();
+    return (
+      ((s.position === "absolute" || s.position === "fixed") && r.width <= 1 && r.height <= 1) ||
+      /rect\(0(px)?,? 0(px)?,? 0(px)?,? 0(px)?\)/.test(s.clip) ||
+      /inset\(50%\)/.test(s.clipPath)
+    );
+  };
   const name = (e) => (e.textContent || e.tagName).trim().replace(/\s+/g, " ").slice(0, 40);
-  const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+  const hit = (a, b) =>
+    a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
   // Visible box clipped by every overflow-clipping ancestor that applies to the element's positioning.
   const clipsOverflow = (v) => v === "hidden" || v === "clip" || v === "scroll" || v === "auto";
-  const isFixedCB = (s) => s.transform !== "none" || s.perspective !== "none" || s.filter !== "none" || (s.backdropFilter && s.backdropFilter !== "none") || /\b(paint|layout|strict|content)\b/.test(s.contain || "");
+  const isFixedCB = (s) =>
+    s.transform !== "none" ||
+    s.perspective !== "none" ||
+    s.filter !== "none" ||
+    (s.backdropFilter && s.backdropFilter !== "none") ||
+    /\b(paint|layout|strict|content)\b/.test(s.contain || "");
   const htmlStyle = getComputedStyle(document.documentElement);
   const bodyClips = clipsOverflow(htmlStyle.overflowX) || clipsOverflow(htmlStyle.overflowY);
   const visibleRect = (e) => {
     const r = e.getBoundingClientRect();
-    let left = r.left, top = r.top, right = r.right, bottom = r.bottom;
+    let left = r.left,
+      top = r.top,
+      right = r.right,
+      bottom = r.bottom;
     let pos = getComputedStyle(e).position;
     for (let p = e.parentElement; p && p !== document.documentElement; p = p.parentElement) {
       const ps = getComputedStyle(p);
@@ -58,7 +73,8 @@ function faults(cfg) {
         pos = ps.position;
       }
       if ((p === document.body && !bodyClips) || ps.display === "inline") continue;
-      const cx = clipsOverflow(ps.overflowX), cy = clipsOverflow(ps.overflowY);
+      const cx = clipsOverflow(ps.overflowX),
+        cy = clipsOverflow(ps.overflowY);
       if (!cx && !cy) continue;
       const pr = p.getBoundingClientRect();
       if (cx) {
@@ -75,36 +91,60 @@ function faults(cfg) {
     }
     return { left, top, right, bottom };
   };
-  if (document.documentElement.scrollWidth > innerWidth + 1) out.push(`page scrolls sideways: ${document.documentElement.scrollWidth} > ${innerWidth}`);
+  if (document.documentElement.scrollWidth > innerWidth + 1)
+    out.push(`page scrolls sideways: ${document.documentElement.scrollWidth} > ${innerWidth}`);
   for (const e of document.querySelectorAll("body *")) {
     if (!vis(e) || e.children.length || !e.textContent.trim() || srOnly(e)) continue;
     const s = getComputedStyle(e);
-    const clips = s.overflow === "hidden" || s.overflowX === "hidden" || s.overflow === "clip" || s.overflowX === "clip";
-    if (clips && e.scrollWidth > e.clientWidth + 1 && !(s.textOverflow === "ellipsis" && cfg.cutAllowed && e.closest(cfg.cutAllowed))) out.push(`text cut: "${name(e)}"`);
+    const clips =
+      s.overflow === "hidden" ||
+      s.overflowX === "hidden" ||
+      s.overflow === "clip" ||
+      s.overflowX === "clip";
+    if (
+      clips &&
+      e.scrollWidth > e.clientWidth + 1 &&
+      !(s.textOverflow === "ellipsis" && cfg.cutAllowed && e.closest(cfg.cutAllowed))
+    )
+      out.push(`text cut: "${name(e)}"`);
   }
   // A control that does not clip still lets its label run past its edge.
   for (const e of document.querySelectorAll("button, a, [role=button]")) {
-    if (vis(e) && e.scrollWidth > e.clientWidth + 1 && !(cfg.cutAllowed && e.closest(cfg.cutAllowed))) out.push(`spills out of its control: "${name(e)}"`);
+    if (
+      vis(e) &&
+      e.scrollWidth > e.clientWidth + 1 &&
+      !(cfg.cutAllowed && e.closest(cfg.cutAllowed))
+    )
+      out.push(`spills out of its control: "${name(e)}"`);
   }
-  if (cfg.cards) for (const card of document.querySelectorAll(cfg.cards)) {
-    if (!vis(card)) continue;
-    const c = card.getBoundingClientRect();
-    for (const e of card.querySelectorAll("*")) {
-      if (!vis(e)) continue;
-      const r = e.getBoundingClientRect();
-      if (r.right > c.right + 1 || r.left < c.left - 1) out.push(`pokes out of its ${cfg.cards}: "${name(e)}"`);
+  if (cfg.cards)
+    for (const card of document.querySelectorAll(cfg.cards)) {
+      if (!vis(card)) continue;
+      const c = card.getBoundingClientRect();
+      for (const e of card.querySelectorAll("*")) {
+        if (!vis(e)) continue;
+        const r = e.getBoundingClientRect();
+        if (r.right > c.right + 1 || r.left < c.left - 1)
+          out.push(`pokes out of its ${cfg.cards}: "${name(e)}"`);
+      }
     }
-  }
   for (const [a, b] of cfg.regions ?? []) {
-    const x = document.querySelector(a), y = document.querySelector(b);
+    const x = document.querySelector(a),
+      y = document.querySelector(b);
     if (!vis(x) || !vis(y)) continue;
-    const rx = visibleRect(x), ry = visibleRect(y);
+    const rx = visibleRect(x),
+      ry = visibleRect(y);
     if (rx && ry && hit(rx, ry)) out.push(`${a} and ${b} overlap`);
   }
   for (const sel of cfg.siblings ?? []) {
-    const kids = [...document.querySelectorAll(sel)].filter(vis).map((e) => [e, visibleRect(e)]).filter(([, r]) => r);
-    for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++)
-      if (hit(kids[i][1], kids[j][1])) out.push(`overlap in ${sel}: "${name(kids[i][0])}" / "${name(kids[j][0])}"`);
+    const kids = [...document.querySelectorAll(sel)]
+      .filter(vis)
+      .map((e) => [e, visibleRect(e)])
+      .filter(([, r]) => r);
+    for (let i = 0; i < kids.length; i++)
+      for (let j = i + 1; j < kids.length; j++)
+        if (hit(kids[i][1], kids[j][1]))
+          out.push(`overlap in ${sel}: "${name(kids[i][0])}" / "${name(kids[j][0])}"`);
   }
   return [...new Set(out)];
 }
@@ -112,33 +152,56 @@ function faults(cfg) {
 export async function check(cfg, outDir) {
   mkdirSync(outDir, { recursive: true });
   const { url, stop } = await cfg.start();
-  const plain = { cards: cfg.cards, regions: cfg.regions, siblings: cfg.siblings, cutAllowed: cfg.cutAllowed };
+  const plain = {
+    cards: cfg.cards,
+    regions: cfg.regions,
+    siblings: cfg.siblings,
+    cutAllowed: cfg.cutAllowed,
+  };
   const found = [];
   const browser = await chromium.launch();
   try {
-    for (const scheme of ["light", "dark"]) for (const [w, h] of SIZES) {
-      const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, deviceScaleFactor: 1 });
-      const p = await ctx.newPage();
-      p.on("console", (m) => { if (m.type() === "error") found.push(`${scheme}-${w}: console error: ${m.text()}`); });
-      for (const path of cfg.paths) {
-        await p.goto(url + path);
-        if (cfg.waitFor) await p.waitForSelector(cfg.waitFor, { state: "attached" });
-        if (cfg.before) await cfg.before(p, path);
-        const shot = `${scheme}-${w}-${path.replace(/[^\w-]+/g, "_") || "root"}`;
-        await p.screenshot({ path: join(outDir, `${shot}.png`), fullPage: w === 390 });
-        for (const f of await p.evaluate(faults, plain)) found.push(`${shot}: ${f}`);
+    for (const scheme of ["light", "dark"])
+      for (const [w, h] of SIZES) {
+        const ctx = await browser.newContext({
+          viewport: { width: w, height: h },
+          colorScheme: scheme,
+          deviceScaleFactor: 1,
+        });
+        const p = await ctx.newPage();
+        p.on("console", (m) => {
+          if (m.type() === "error") found.push(`${scheme}-${w}: console error: ${m.text()}`);
+        });
+        for (const path of cfg.paths) {
+          await p.goto(url + path);
+          if (cfg.waitFor) await p.waitForSelector(cfg.waitFor, { state: "attached" });
+          if (cfg.before) await cfg.before(p, path);
+          const shot = `${scheme}-${w}-${path.replace(/[^\w-]+/g, "_") || "root"}`;
+          await p.screenshot({ path: join(outDir, `${shot}.png`), fullPage: w === 390 });
+          for (const f of await p.evaluate(faults, plain)) found.push(`${shot}: ${f}`);
+        }
+        await ctx.close();
       }
-      await ctx.close();
-    }
-    const p = await (await browser.newContext({ viewport: { width: 1100, height: 800 } })).newPage();
+    const p = await (
+      await browser.newContext({ viewport: { width: 1100, height: 800 } })
+    ).newPage();
     await p.goto(url + (cfg.hold ?? cfg.paths[0]));
     if (cfg.waitFor) await p.waitForSelector(cfg.waitFor, { state: "attached" });
-    await p.evaluate(() => { window.__long = []; new PerformanceObserver((l) => window.__long.push(...l.getEntries().map((e) => e.duration))).observe({ type: "longtask", buffered: true }); });
+    await p.evaluate(() => {
+      window.__long = [];
+      new PerformanceObserver((l) =>
+        window.__long.push(...l.getEntries().map((e) => e.duration)),
+      ).observe({ type: "longtask", buffered: true });
+    });
     const nodes = [];
-    for (let i = 0; i < 5; i++) { await p.waitForTimeout(3000); nodes.push(await p.evaluate(() => document.getElementsByTagName("*").length)); }
+    for (let i = 0; i < 5; i++) {
+      await p.waitForTimeout(3000);
+      nodes.push(await p.evaluate(() => document.getElementsByTagName("*").length));
+    }
     const long = await p.evaluate(() => window.__long.filter((d) => d > 300).map(Math.round));
     if (long.length) found.push(`held 15 s: tasks over 300 ms: ${long.join(", ")} ms`);
-    if (nodes.every((n, i) => i === 0 || n > nodes[i - 1])) found.push(`held 15 s: the page grew every round: ${nodes.join(" > ")} elements`);
+    if (nodes.every((n, i) => i === 0 || n > nodes[i - 1]))
+      found.push(`held 15 s: the page grew every round: ${nodes.join(" > ")} elements`);
   } finally {
     await browser.close();
     await stop();
@@ -166,25 +229,56 @@ const SELFTEST = {
 };
 
 async function selftest(outDir) {
-  const run = async (html) => check({
-    start: async () => {
-      const server = createServer((_, res) => res.writeHead(200, { "content-type": "text/html" }).end(html)).listen(0, "127.0.0.1");
-      await new Promise((r) => server.once("listening", r));
-      return { url: `http://127.0.0.1:${server.address().port}`, stop: () => new Promise((r) => server.close(r)) };
-    },
-    paths: ["/"], waitFor: ".app", cards: ".card", regions: [[".side", ".main"], ["header", "article"], ["header", ".above"], [".esc-hdr", ".esc-pop"]],
-  }, outDir);
-  const bad = await run(SELFTEST.bad), good = await run(SELFTEST.good);
-  const want = ["scrolls sideways", "text cut", "spills out", "pokes out", ".side and .main overlap", ".esc-hdr and .esc-pop overlap", "grew"];
+  const run = async (html) =>
+    check(
+      {
+        start: async () => {
+          const server = createServer((_, res) =>
+            res.writeHead(200, { "content-type": "text/html" }).end(html),
+          ).listen(0, "127.0.0.1");
+          await new Promise((r) => server.once("listening", r));
+          return {
+            url: `http://127.0.0.1:${server.address().port}`,
+            stop: () => new Promise((r) => server.close(r)),
+          };
+        },
+        paths: ["/"],
+        waitFor: ".app",
+        cards: ".card",
+        regions: [
+          [".side", ".main"],
+          ["header", "article"],
+          ["header", ".above"],
+          [".esc-hdr", ".esc-pop"],
+        ],
+      },
+      outDir,
+    );
+  const bad = await run(SELFTEST.bad),
+    good = await run(SELFTEST.good);
+  const want = [
+    "scrolls sideways",
+    "text cut",
+    "spills out",
+    "pokes out",
+    ".side and .main overlap",
+    ".esc-hdr and .esc-pop overlap",
+    "grew",
+  ];
   const missed = want.filter((w) => !bad.some((f) => f.includes(w)));
-  console.log(`bad page: ${bad.length} faults${missed.length ? `, missed: ${missed.join(", ")}` : ""}\ngood page: ${good.length} faults${good.length ? `\n  ${good.join("\n  ")}` : ""}`);
+  console.log(
+    `bad page: ${bad.length} faults${missed.length ? `, missed: ${missed.join(", ")}` : ""}\ngood page: ${good.length} faults${good.length ? `\n  ${good.join("\n  ")}` : ""}`,
+  );
   return !missed.length && !good.length;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [arg, out = "layout-out"] = process.argv.slice(2);
   if (arg === "--selftest") process.exit((await selftest(out)) ? 0 : 1);
-  if (!arg) { console.error("usage: node layout-check.mjs <config.mjs> [out dir] | --selftest"); process.exit(2); }
+  if (!arg) {
+    console.error("usage: node layout-check.mjs <config.mjs> [out dir] | --selftest");
+    process.exit(2);
+  }
   const found = await check((await import(pathToFileURL(resolve(arg)).href)).default, out);
   console.log(found.length ? found.join("\n") + `\n${found.length} faults` : "no faults");
   process.exit(found.length ? 1 : 0);

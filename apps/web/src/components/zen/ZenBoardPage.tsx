@@ -45,9 +45,7 @@ export function ZenBoardPage() {
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(thread) });
   const openCard = (row: ZenBoardRow) => {
     const card =
-      row.card === null
-        ? undefined
-        : queueItems.find((item) => item.key === row.card?.key);
+      row.card === null ? undefined : queueItems.find((item) => item.key === row.card?.key);
     if (card === undefined) {
       if (row.latest !== null) openThread(row.latest);
       return;
@@ -62,7 +60,9 @@ export function ZenBoardPage() {
       : (board.sections
           .flatMap((section) => section.rows)
           .find((row) =>
-            row.sessions.some((session) => zenThreadKey(session.thread) === zenThreadKey(left.thread)),
+            row.sessions.some(
+              (session) => zenThreadKey(session.thread) === zenThreadKey(left.thread),
+            ),
           )?.key ?? null);
 
   return (

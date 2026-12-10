@@ -89,7 +89,8 @@ export function ZenBoard(props: {
   const [sheetKey, setSheetKey] = useState<string | null>(null);
   const sections = zenBoardVisible(board, tab);
   const keyRows = zenBoardKeyRows(sections);
-  const sheetRow = board.sections.flatMap((s) => s.rows).find((row) => row.key === sheetKey) ?? null;
+  const sheetRow =
+    board.sections.flatMap((s) => s.rows).find((row) => row.key === sheetKey) ?? null;
   const counts: Record<ZenBoardTab, number> = {
     all: board.counts.all,
     need: board.counts.need,
@@ -153,7 +154,7 @@ export function ZenBoard(props: {
         >
           <XIcon />
         </Button>
-        <h1 className="m-0 me-2 text-[15px] font-semibold">
+        <h1 className="m-0 me-2 text-base font-semibold">
           <T context="title of the Zen board">Projects</T>
         </h1>
         <div role="tablist" className="flex flex-wrap gap-0.5 [-webkit-app-region:no-drag]">
@@ -165,7 +166,7 @@ export function ZenBoard(props: {
               aria-selected={tab === id}
               onClick={() => setTab(id)}
               className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                 tab === id
                   ? "bg-foreground/10 text-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -223,7 +224,7 @@ export function ZenBoard(props: {
                       key={row.key}
                       type="button"
                       onClick={() => setSheetKey(row.key)}
-                      className="inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border py-0.5 ps-1 pe-2 text-start text-[12.5px] text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                      className="inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border py-0.5 ps-1 pe-2 text-start text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     >
                       <ZenMonogram name={projectName(row)} />
                       <span className="min-w-0 wrap-anywhere">{projectName(row)}</span>

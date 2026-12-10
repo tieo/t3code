@@ -1,5 +1,4 @@
 // Development only: the Zen board with the fullest data it has to hold, for layout-check.mjs.
-/* oxlint-disable t3code/no-untranslated-copy -- sample data for developers, never shown to users */
 import type {
   ZenBoard as Board,
   ZenBoardRow,
@@ -30,13 +29,22 @@ const NAMES = [
   "Codeguard",
   "PowerPrompt",
 ];
-const nameOf = (index: number) => `${NAMES[index % NAMES.length]!}${index < NAMES.length ? "" : ` ${index}`}`;
+const nameOf = (index: number) =>
+  `${NAMES[index % NAMES.length]!}${index < NAMES.length ? "" : ` ${index}`}`;
 
 const names = new Map<string, string>();
 let requests = 51;
 const rows: ZenBoardRow[] = Array.from({ length: 60 }, (_, index): ZenBoardRow => {
   const section: ZenBoardSectionId =
-    index === 0 ? "answered" : index < 9 ? "need" : index < 19 ? "new" : index < 34 ? "working" : "quiet";
+    index === 0
+      ? "answered"
+      : index < 9
+        ? "need"
+        : index < 19
+          ? "new"
+          : index < 34
+            ? "working"
+            : "quiet";
   const key = `${env}:project-${index}`;
   names.set(key, nameOf(index));
   const thread = { environmentId: env, threadId: ThreadId.make(`thread-${index}`) };
@@ -79,7 +87,8 @@ const rows: ZenBoardRow[] = Array.from({ length: 60 }, (_, index): ZenBoardRow =
       index === 2 || index === 4
         ? [{ thread, title: "Laptop: pull dotfiles and switch", resumesAt: iso(-5) }]
         : [],
-    answered: section === "answered" ? { thread, at: iso(0.1), text: "Fine, widen the mandate" } : null,
+    answered:
+      section === "answered" ? { thread, at: iso(0.1), text: "Fine, widen the mandate" } : null,
   };
 });
 const sections = (["answered", "need", "new", "working", "quiet"] as const).map((id) => ({

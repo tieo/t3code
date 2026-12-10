@@ -1,9 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  zenOverviewCloseTarget,
-  zenOverviewSearchFromUrl,
-} from "./zenOverview.logic";
+import { zenOverviewCloseTarget, zenOverviewSearchFromUrl } from "./zenOverview.logic";
 
 describe("zenOverviewCloseTarget", () => {
   it.each([

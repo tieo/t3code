@@ -35,7 +35,7 @@ export function ZenMonogram({ name, className }: { name: string; className?: str
     <span
       aria-hidden
       className={cn(
-        "inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-foreground/10 text-[10px] leading-none font-semibold text-muted-foreground",
+        "inline-flex size-5 shrink-0 items-center justify-center rounded-md bg-foreground/10 text-3xs leading-none font-semibold text-muted-foreground",
         className,
       )}
     >
@@ -101,7 +101,7 @@ function useSessionLabel() {
 }
 
 const listButton =
-  "flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset";
+  "flex w-full min-w-0 cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 text-start text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-inset";
 
 /** A project's sessions with their state; a pick opens that session. */
 export function SessionList({
@@ -121,9 +121,7 @@ export function SessionList({
             <button type="button" className={listButton} onClick={() => onOpen(session.thread)}>
               <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 wrap-anywhere">{session.title ?? "-"}</span>
-              <span className="shrink-0 text-xs text-muted-foreground">
-                {label(session.state)}
-              </span>
+              <span className="shrink-0 text-xs text-muted-foreground">{label(session.state)}</span>
             </button>
           </li>
         );
@@ -191,7 +189,7 @@ export function LimitLine({
         <button
           type="button"
           onClick={() => onOpen(line.thread)}
-          className="flex min-w-0 cursor-pointer items-start gap-1.5 rounded-sm text-start text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 cursor-pointer items-start gap-1.5 rounded-sm text-start text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         />
       }
     >
@@ -206,7 +204,7 @@ export function LimitLine({
 }
 
 const cellButton =
-  "min-w-0 cursor-pointer rounded-md text-start outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
+  "min-w-0 cursor-pointer rounded-md text-start outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
 /**
  * One project: rank, project, what it says (and what is asked), sessions, requests and the time of
@@ -297,13 +295,13 @@ export function ZenBoardRow({
       data-zen-board-row={row.key}
       data-selected={selected ? "" : undefined}
       className={cn(
-        "grid grid-cols-[22px_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-1 rounded-[10px] px-1.5 py-2.5 text-sm hover:bg-foreground/5 @[600px]:grid-cols-[28px_190px_minmax(0,1fr)_150px_160px_88px] @[600px]:gap-x-4 @[600px]:px-3",
+        "grid [contain-intrinsic-size:auto_4rem] [content-visibility:auto] grid-cols-[22px_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-1 rounded-lg px-1.5 py-2.5 text-sm hover:bg-foreground/5 @[600px]:grid-cols-[28px_190px_minmax(0,1fr)_150px_160px_88px] @[600px]:gap-x-4 @[600px]:px-3",
         selected && "bg-foreground/[0.07]",
       )}
     >
       <span
         className={cn(
-          "col-start-1 row-start-1 text-end text-xs leading-5 font-semibold tabular-nums @[600px]:col-auto @[600px]:row-auto @[600px]:text-[12.5px]",
+          "col-start-1 row-start-1 text-end text-xs leading-5 font-semibold tabular-nums @[600px]:col-auto @[600px]:row-auto @[600px]:text-xs",
           needs ? "text-warning-foreground" : "text-muted-foreground",
         )}
       >
@@ -323,7 +321,7 @@ export function ZenBoardRow({
             onClick={() => onOpenProject(row)}
             className={cn(
               cellButton,
-              "col-start-2 row-start-1 flex items-center gap-2 text-[13.5px] leading-5 font-semibold text-foreground @[600px]:col-auto @[600px]:row-auto",
+              "col-start-2 row-start-1 flex items-center gap-2 text-sm leading-5 font-semibold text-foreground @[600px]:col-auto @[600px]:row-auto",
             )}
           />
         }
@@ -339,12 +337,12 @@ export function ZenBoardRow({
               type="button"
               disabled={!open}
               onClick={() => onOpenCard(row)}
-              className={cn(cellButton, "flex flex-col gap-0.5 text-[13.5px] leading-5")}
+              className={cn(cellButton, "flex flex-col gap-0.5 text-sm leading-5")}
             />
           }
         >
           {headline}
-          <span className="flex flex-wrap items-center gap-x-1.5 text-[12.5px] text-muted-foreground">
+          <span className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
             {row.section === "answered" && row.answered !== null ? (
               <span className="flex items-center gap-1">
                 <T context="the user answered a card, followed by the time">You answered</T>
@@ -380,7 +378,7 @@ export function ZenBoardRow({
                   render={
                     <button
                       type="button"
-                      className={cn(cellButton, "text-[12.5px] leading-5 text-muted-foreground")}
+                      className={cn(cellButton, "text-xs leading-5 text-muted-foreground")}
                     />
                   }
                 />
@@ -419,7 +417,7 @@ export function ZenBoardRow({
                   render={
                     <button
                       type="button"
-                      className={cn(cellButton, "text-[12.5px] leading-5 text-muted-foreground")}
+                      className={cn(cellButton, "text-xs leading-5 text-muted-foreground")}
                     />
                   }
                 />
@@ -448,7 +446,7 @@ export function ZenBoardRow({
       <SharedTooltipTrigger
         label={row.updatedAt === null ? gt`Last update` : fullDate(row.updatedAt)}
         render={
-          <span className="col-start-3 row-start-1 text-end text-[12.5px] leading-5 text-muted-foreground @[600px]:col-auto @[600px]:row-auto" />
+          <span className="col-start-3 row-start-1 text-end text-xs leading-5 text-muted-foreground @[600px]:col-auto @[600px]:row-auto" />
         }
       >
         {row.updatedAt === null ? null : (

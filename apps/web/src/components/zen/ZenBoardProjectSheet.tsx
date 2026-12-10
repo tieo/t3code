@@ -20,10 +20,12 @@ export function ZenBoardProjectSheet({
   return (
     <Sheet open={row !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
       <SheetPopup side="right">
-        <SheetHeader className="pe-12">
-          <SheetTitle className="flex min-w-0 items-center gap-2">
-            <ZenMonogram name={name} />
-            <span className="min-w-0 wrap-anywhere">{name}</span>
+        <SheetHeader>
+          <SheetTitle>
+            <span className="flex min-w-0 items-center gap-2 pe-8">
+              <ZenMonogram name={name} />
+              <span className="min-w-0 wrap-anywhere">{name}</span>
+            </span>
           </SheetTitle>
         </SheetHeader>
         {row === null ? null : (
