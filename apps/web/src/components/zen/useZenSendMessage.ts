@@ -10,6 +10,7 @@ import {
 import { newThreadId, randomUUID } from "~/lib/utils";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import type { ZenStartIds } from "./zenTargetSend";
 import type { ZenTarget } from "./zenTargets";
 
 export type ZenSendTiming = "after" | "interrupt";
@@ -33,6 +34,8 @@ export function useZenSendMessage() {
     readonly runtimeMode: RuntimeMode;
     readonly interactionMode: ProviderInteractionMode;
     readonly timing: ZenSendTiming;
+    /** For a new thread: the ids it starts under, kept across a retry of the same draft. */
+    readonly ids?: ZenStartIds | null;
   }): Promise<boolean> => {
     const { thread, newIn } = input;
     const createdAt = new Date().toISOString();
@@ -47,8 +50,8 @@ export function useZenSendMessage() {
       const result = await startTurn({
         environmentId: newIn.environmentId,
         input: {
-          commandId: CommandId.make(randomUUID()),
-          threadId: newThreadId(),
+          commandId: input.ids?.commandId ?? CommandId.make(randomUUID()),
+          threadId: input.ids?.threadId ?? newThreadId(),
           message,
           runtimeMode: DEFAULT_RUNTIME_MODE,
           interactionMode: input.interactionMode,

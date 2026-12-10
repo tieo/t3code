@@ -72,6 +72,7 @@ import {
 } from "./zenMachine";
 import { zenNextQuestion } from "./zenKeys";
 import type { ZenOutboxEntry } from "./zenOutbox";
+import { createZenTargetDraft, zenSubmitToTarget } from "./zenTargetSend";
 import { zenTargetMatches, type ZenTarget } from "./zenTargets";
 import { useZenNow } from "./useZenQueue";
 import { useZenSendMessage, type ZenSendTiming } from "./useZenSendMessage";
@@ -911,6 +912,7 @@ function ZenItemDock({
   const [timing, setTiming] = useState<ZenSendTiming>("after");
   const [highlighted, setHighlighted] = useState(0);
   const [reopened, setReopened] = useState(false);
+  const targetDraft = useRef(createZenTargetDraft());
   const [sentToTarget, setSentToTarget] = useState<"idle" | "sending" | "sent" | "failed">("idle");
 
   const freeQuestion = userInput !== null ? (userInput.questions[0] ?? null) : null;
@@ -959,6 +961,7 @@ function ZenItemDock({
       )
     : [];
   const pick = (next: ZenTarget) => {
+    targetDraft.current = createZenTargetDraft();
     setTarget(next);
     setReopened(false);
     setSentToTarget("idle");
@@ -983,16 +986,34 @@ function ZenItemDock({
         : threads.get(`${target.ref.environmentId}:${target.ref.threadId}`);
     if (shell === undefined || shell === null) return;
     setSentToTarget("sending");
-    const took = await sendMessage({
-      thread: target.ref,
-      newIn: target.newIn,
-      text: value,
-      runtimeMode: shell.runtimeMode,
-      interactionMode: shell.interactionMode,
-      timing,
-    });
-    if (took) setText("");
-    setSentToTarget(took ? "sent" : "failed");
+    const result = await zenSubmitToTarget(
+      targetDraft.current,
+      {
+        target,
+        text: value,
+        runtimeMode: shell.runtimeMode,
+        interactionMode: shell.interactionMode,
+        timing,
+      },
+      (call) =>
+        sendMessage({
+          thread: call.target.ref,
+          newIn: call.target.newIn,
+          text: call.text,
+          runtimeMode: call.runtimeMode,
+          interactionMode: call.interactionMode,
+          timing: call.timing,
+          ids: call.ids,
+        }),
+    );
+    // A second Enter while one send is on its way is ignored, not sent again.
+    if (result === "busy") return;
+    if (result.took) {
+      setText("");
+      // The next message goes to the thread just started, not to yet another new one.
+      if (result.target !== null) setTarget(result.target);
+    }
+    setSentToTarget(result.took ? "sent" : "failed");
   };
   const submit = () => {
     if (picking) {
