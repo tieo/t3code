@@ -22,6 +22,7 @@ import {
   importedSessionStartSelection,
   limitedSendSelection,
   modelUsageState,
+  seatModelRoom,
   paceOf,
   paceRemainingPercent,
   resolveNewThreadModelSelection,
@@ -1750,6 +1751,36 @@ describe("one model's usage state", () => {
       resetsAt: "2026-09-07T00:34:00.000Z",
     });
     expect(modelUsageState(antigravity, "claude-opus", now)).toEqual({ state: "room" });
+  });
+
+  it("reads a Claude model's room from its own bucket when no window names its models", () => {
+    const live = {
+      ...antigravity,
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+      ],
+      usageLimits: {
+        checkedAt: "2026-09-03T11:55:00.000Z",
+        windows: [
+          { ...window, id: "3p-weekly", usedPercent: 78.5, resetsAt: "2026-09-08T16:26:41.000Z" },
+          {
+            ...window,
+            id: "gemini-weekly",
+            usedPercent: 100,
+            resetsAt: "2026-09-07T00:34:56.000Z",
+          },
+        ],
+      },
+    };
+    expect(seatModelRoom(live, "claude-opus-5-5", now)).toEqual({
+      _tag: "room",
+      percentLeft: 21.5,
+    });
+    expect(modelUsageState(live, "gemini-4-neon", now)).toEqual({
+      state: "full",
+      resetsAt: "2026-09-07T00:34:56.000Z",
+    });
   });
 
   it("says unknown for readings too old to tell, never full or room", () => {
