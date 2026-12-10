@@ -1,7 +1,8 @@
 // @effect-diagnostics nodeBuiltinImport:off - hashes inputs with node:crypto and sizes the budget with node:os.
 // Runs CI's fast checks for this branch's changes: format and lint of the
 // changed files, knip, generated GraphQL operations, i18n catalogs, typecheck of the affected
-// packages and their dependents, the test files beside the changed files, and
+// packages and their dependents, the test files beside the changed files (and
+// beside the files of other packages that import a changed packages/ module), and
 // the cross-file checks those miss (agent context budget, React Compiler
 // coverage of the changed client files).
 // A dependency change also gets the unused-patch install check below. CI still
@@ -326,6 +327,100 @@ export const docReaderTests = (files: ReadonlyArray<string>) =>
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
     : [];
 
+// The test files beside source files (foo.ts -> foo.test.ts, foo.browser.test.tsx).
+export const adjacentTests = Effect.fn("checkChanged.adjacentTests")(function* (
+  root: string,
+  files: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const found = new Set<string>();
+  for (const file of files) {
+    const dir = path.dirname(file);
+    const prefix = `${path.basename(file).replace(CODE, "")}.`;
+    for (const entry of yield* fs.readDirectory(path.join(root, dir))) {
+      if (entry.startsWith(prefix) && TEST.test(entry)) {
+        found.add(path.join(dir, entry).replaceAll("\\", "/"));
+      }
+    }
+  }
+  return found;
+});
+
+const decodeManifest = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      name: Schema.optional(Schema.String),
+      exports: Schema.optional(Schema.Unknown),
+    }),
+  ),
+);
+
+// Import specifiers other packages use for a changed file under packages/: the
+// subpath exports that resolve to it. The bare "." barrel is skipped, since
+// everything imports it.
+export const exportSpecifiers = (
+  manifest: { readonly name?: string | undefined; readonly exports?: unknown },
+  relativeFile: string,
+) => {
+  if (!manifest.name || typeof manifest.exports !== "object" || manifest.exports === null) {
+    return [];
+  }
+  const target = `./${relativeFile.replaceAll("\\", "/")}`;
+  return Object.entries(manifest.exports as Record<string, unknown>).flatMap(([key, value]) => {
+    if (key === ".") return [];
+    const resolved =
+      typeof value === "string"
+        ? [value]
+        : typeof value === "object" && value !== null
+          ? Object.values(value).filter((entry) => typeof entry === "string")
+          : [];
+    return resolved.includes(target) ? [manifest.name + key.slice(1)] : [];
+  });
+};
+
+// Tests import the code that imports a shared package (ChatView.logic.test.ts
+// -> ChatView.logic.ts -> @t3tools/shared/...), so this selects the importing
+// files' own tests, one hop: vitest's `related` would pull in most of a package.
+export const dependentTests = Effect.fn("checkChanged.dependentTests")(function* (
+  root: string,
+  files: ReadonlyArray<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const importers = new Set<string>();
+  for (const file of files) {
+    const match = /^(packages\/[^/]+)\/(.+)$/.exec(file);
+    if (!match || TEST.test(file)) continue;
+    const manifestPath = path.join(root, match[1]!, "package.json");
+    if (!(yield* fs.exists(manifestPath))) continue;
+    const manifest = yield* decodeManifest(yield* fs.readFileString(manifestPath));
+    for (const specifier of exportSpecifiers(manifest, match[2]!)) {
+      // git grep exits 1 on no match.
+      const hits = yield* gitLines(root, [
+        "grep",
+        "-lF",
+        "-e",
+        `"${specifier}"`,
+        "-e",
+        `'${specifier}'`,
+        "--",
+        "apps",
+        "packages",
+      ]).pipe(Effect.orElseSucceed(() => [] as Array<string>));
+      for (const hit of hits) {
+        if (CODE.test(hit) && !hit.startsWith(`${match[1]}/`)) importers.add(hit);
+      }
+    }
+  }
+  const tests = yield* adjacentTests(
+    root,
+    [...importers].filter((file) => !TEST.test(file)),
+  );
+  for (const importer of importers) if (TEST.test(importer)) tests.add(importer);
+  return tests;
+});
+
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
   readonly concurrency: Option.Option<number>;
@@ -503,15 +598,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
-  for (const file of code) {
-    const dir = path.dirname(file);
-    const prefix = `${path.basename(file).replace(CODE, "")}.`;
-    for (const entry of yield* fs.readDirectory(inRoot(dir))) {
-      if (entry.startsWith(prefix) && TEST.test(entry)) {
-        tests.add(path.join(dir, entry).replaceAll("\\", "/"));
-      }
-    }
-  }
+  for (const test of yield* adjacentTests(root, code)) tests.add(test);
+  for (const test of yield* dependentTests(root, code)) tests.add(test);
   for (const test of docReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
