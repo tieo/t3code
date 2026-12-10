@@ -81,7 +81,9 @@ const dictationEnabledAtom = Atom.make((get) => {
   if (destination.kind === "cloud") {
     const keysAtom = cloudVoiceKeysAtom(destination.environmentId);
     const keys = get(keysAtom);
-    if (!AsyncResult.isSuccess(keys) || keys.value?.[destination.provider]) return true;
+    // A disconnected cloud route has no key status. Let the route report it as unreachable.
+    if (!AsyncResult.isSuccess(keys) || keys.value === null || keys.value[destination.provider])
+      return true;
     if (!keys.waiting) get.addFinalizer(subscribeAppActive(() => get.refresh(keysAtom)));
     return false;
   }
@@ -93,14 +95,22 @@ const dictationEnabledAtom = Atom.make((get) => {
   return false;
 });
 
-export const voiceInputAvailableAtom = Atom.make((get) => {
-  if (!get(dictationEnabledAtom)) return false;
-  if (getNativeShowcaseScene() !== null) return true;
+/** Why dictation cannot record; each one keeps the composer microphone, leading to Voice settings. */
+export type VoiceUnavailableReason = "destination-unreachable" | "device-unsupported" | "busy";
+
+type VoiceInputUnavailable = VoiceUnavailableReason | "checking" | "disabled" | null;
+
+const voiceInputUnavailableAtom = Atom.make((get): VoiceInputUnavailable => {
+  if (!get(dictationEnabledAtom)) return "disabled";
+  if (getNativeShowcaseScene() !== null) return null;
   const route = get(voiceRouteAtom);
-  if (route) return route.transcriber !== null;
+  if (route) return route.transcriber === null ? "destination-unreachable" : null;
   const transcriber = get(localVoiceTranscriberAtom);
-  return transcriber !== null && transcriber !== "checking";
+  if (transcriber === "checking") return "checking";
+  return transcriber === null ? "device-unsupported" : null;
 });
+
+export const voiceInputAvailableAtom = Atom.make((get) => get(voiceInputUnavailableAtom) === null);
 
 /**
  * The app has one microphone and one dictation at a time, so the session
@@ -210,12 +220,14 @@ export const voiceInputAtom = Atom.make((get) => {
 
 export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
-  const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
+  const unavailable = useAtomValue(voiceInputUnavailableAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   return {
     ...snapshot,
     ownerFocused: snapshot.ownerKey !== null && snapshot.focusedOwners.has(snapshot.ownerKey),
-    isAvailable: isTranscriberAvailable,
+    dictationEnabled: unavailable !== "disabled",
+    isAvailable: unavailable === null,
+    unavailableReason: unavailable === "checking" || unavailable === "disabled" ? null : unavailable,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,

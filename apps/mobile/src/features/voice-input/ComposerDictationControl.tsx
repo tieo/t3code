@@ -27,7 +27,7 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { cn } from "../../lib/cn";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
-import { voiceInputAtom } from "./VoiceInputProvider";
+import { voiceInputAtom, type VoiceUnavailableReason } from "./VoiceInputProvider";
 
 const WAVEFORM_BAR_HEIGHT = 32;
 const WAVEFORM_MIN_BAR_HEIGHT = 2;
@@ -284,6 +284,8 @@ export function ComposerDictationButton(props: {
   readonly state: VoiceInputState;
   readonly statusLabel: string | null;
   readonly isAvailable: boolean;
+  readonly unavailableReason?: VoiceUnavailableReason | null;
+  readonly onOpenVoiceSettings?: () => void;
   readonly disabled?: boolean;
   readonly onStart: () => void;
   readonly onStop: () => void;
@@ -293,14 +295,24 @@ export function ComposerDictationButton(props: {
   const navigation = useNavigation();
   const phase = props.state.phase;
   if (!props.isAvailable) {
-    if (phase !== "error" || props.state.errorCode === "no-speech") return null;
+    const reason = props.unavailableReason;
+    if (!reason && (phase !== "error" || props.state.errorCode === "no-speech")) return null;
     const closeInspectorSheet = use(InspectorSheetContext);
-    const openVoice = () => navigation.navigate("SettingsVoice");
+    const openVoice = props.onOpenVoiceSettings ?? (() => navigation.navigate("SettingsVoice"));
     return (
       <VoiceActionButton
         size={props.size}
-        accessibilityLabel={gt`Voice`}
-        icon="gearshape"
+        accessibilityLabel={
+          reason === "busy"
+            ? gt`Voice input is recording in another draft`
+            : reason === "destination-unreachable"
+              ? gt`Set up voice input: the chosen environment cannot be reached`
+              : reason === "device-unsupported"
+                ? gt`Set up voice input: this device cannot transcribe`
+                : gt`Voice`
+        }
+        disabled={reason === "busy"}
+        icon={reason ? "mic.slash" : "gearshape"}
         onPress={closeInspectorSheet ? () => closeInspectorSheet(openVoice) : openVoice}
       />
     );

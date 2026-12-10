@@ -5,6 +5,7 @@ import {
   finishIssueCommentPost,
   issueCommentDraftAtom,
 } from "@t3tools/client-runtime/state/issues";
+import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, IssueCommentAudience } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
 import { useContext, useRef, useState } from "react";
@@ -93,6 +94,8 @@ export function IssueCommentComposer(props: {
     onChangeDraftMessage: changeDraft,
     onChangeSelection: setSelection,
   });
+  const navigation = useNavigation();
+  const openVoiceSettings = () => navigation.navigate("SettingsVoice");
   const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state);
   // The bars cover the draft from the start of recording until the transcript lands.
   const dictationCoversDraft =
@@ -206,6 +209,8 @@ export function IssueCommentComposer(props: {
       state={voiceInput.state}
       statusLabel={voicePresentation.statusLabel}
       isAvailable={voiceInput.isAvailable}
+      unavailableReason={voiceInput.unavailableReason}
+      onOpenVoiceSettings={openVoiceSettings}
       disabled={locked}
       onStart={voiceInput.start}
       onStop={voiceInput.stop}

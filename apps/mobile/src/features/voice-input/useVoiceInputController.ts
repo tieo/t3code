@@ -110,7 +110,8 @@ export function useVoiceInputController(input: {
   const globalNote = !global.ownerFocused && global.state.errorCode === "no-speech";
   const state = owns && !globalNote ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
-  const isAvailable = isBusy || (global.isAvailable && !global.isBusy);
+  const busyElsewhere = global.isBusy && !owns;
+  const isAvailable = isBusy || (global.isAvailable && !busyElsewhere);
   const micVisible = isAvailable && !isBusy && input.ownerKey !== null && !input.hidden;
   const prewarmConnection = useAtomValue(voicePrewarmConnectionAtom);
   useFocusEffect(
@@ -124,6 +125,8 @@ export function useVoiceInputController(input: {
   );
   return {
     isAvailable,
+    unavailableReason:
+      busyElsewhere && global.dictationEnabled ? ("busy" as const) : global.unavailableReason,
     state,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,
