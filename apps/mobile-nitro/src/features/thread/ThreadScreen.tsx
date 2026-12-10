@@ -33,6 +33,7 @@ import {
   EMPTY_ENVIRONMENT_THREAD_STATE,
   threadErrorText,
 } from "@t3tools/client-runtime/state/threads";
+import { useThreadSyncStatus } from "./threadSyncStatus.ts";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
@@ -1026,6 +1027,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       };
 
   // apps/mobile shows these beside its floating working control; here they are header buttons.
+  const syncStatus = useThreadSyncStatus(threadRef, m);
+  const canRetrySync = syncStatus?.view.kind === "failed" && syncStatus.view.retryable;
   const headerActions = [
     ...(inspectorPreview?.onBackToAgents === undefined
       ? []
@@ -1036,6 +1039,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             systemImage: "chevron.left",
           },
         ]),
+    ...(canRetrySync
+      ? [{ id: "sync-retry", title: m(msg("Retry")), systemImage: "arrow.clockwise" }]
+      : []),
     ...(inspectorPreview === undefined
       ? []
       : [
