@@ -33,6 +33,7 @@ import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterReg
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as UsageLimitRecoveryWorker from "../orchestration-v2/UsageLimitRecoveryWorker.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as InfoItems from "../infoItems/InfoItems.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
@@ -167,6 +168,9 @@ const makeLayer = (
         }),
         ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
         ServerSettings.layerTest({ autoResumeLimitedThreads: true }),
+        Layer.mock(InfoItems.InfoItems)({
+          listLive: () => Effect.succeed({ items: [] } as never),
+        }),
       ),
     ),
   );
