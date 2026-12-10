@@ -134,8 +134,8 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
     /**
-     * Set before a pairing code is spent when its address answers as an environment this client
-     * already lists. Pairing again with it as the expected environment updates that entry.
+     * Set before a pairing code is spent when the address answers as the platform environment,
+     * which a registration cannot update; the client pairs that one through its own session.
      */
     savedEnvironmentId: Schema.optionalKey(EnvironmentId),
   },
