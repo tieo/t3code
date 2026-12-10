@@ -153,6 +153,10 @@
       "types": "./src/scheduledTaskDestination.ts",
       "default": "./src/scheduledTaskDestination.ts"
     },
+    "./access-repair": {
+      "types": "./src/accessRepair.ts",
+      "default": "./src/accessRepair.ts"
+    },
     "./linked-thread": {
       "types": "./src/linkedThread.ts",
       "default": "./src/linkedThread.ts"
