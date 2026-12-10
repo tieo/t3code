@@ -145,8 +145,11 @@ function kindOf(thread: ZenQueueThread): ZenItemKind | null {
 function repliedWithoutAnswer(thread: ZenQueueThread): boolean {
   if (!thread.hasPendingUserInput) return false;
   const askedAt = toSortableTimestamp(thread.pendingUserInputAt ?? undefined);
+  // Null means he never typed in the thread; only a server that lacks the field falls back.
   const wroteAt = toSortableTimestamp(
-    thread.latestUserAuthoredMessageAt ?? thread.latestUserMessageAt ?? undefined,
+    (thread.latestUserAuthoredMessageAt === undefined
+      ? thread.latestUserMessageAt
+      : thread.latestUserAuthoredMessageAt) ?? undefined,
   );
   return askedAt !== null && wroteAt !== null && wroteAt > askedAt;
 }

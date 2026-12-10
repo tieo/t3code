@@ -153,6 +153,30 @@ describe("deriveZenQueue", () => {
     ]);
   });
 
+  it("marks a question as talked past only by a message he typed, falling back on the old field only when the server lacks the new one", () => {
+    const flagOf = (patch: Partial<ZenQueueThread>) =>
+      deriveZenQueue({
+        threads: [thread("t", asking("2026-12-07T09:00:00.000Z", patch))],
+        openItems: [],
+        now: NOW,
+      })[0]?.repliedWithoutAnswer;
+    const restartNote = { latestUserMessageAt: "2026-12-07T09:30:00.000Z" };
+    // He never typed in the thread: a server note after the question is not his reply.
+    expect(flagOf({ ...restartNote, latestUserAuthoredMessageAt: null })).toBe(false);
+    // An old server sends no typed-message field: its newest user message stands in.
+    const { latestUserAuthoredMessageAt: _ignored, ...old } = thread("t");
+    expect(
+      deriveZenQueue({
+        threads: [
+          { ...old, ...asking("2026-12-07T09:00:00.000Z"), ...restartNote } as ZenQueueThread,
+        ],
+        openItems: [],
+        now: NOW,
+      })[0]?.repliedWithoutAnswer,
+    ).toBe(true);
+    expect(flagOf({ latestUserAuthoredMessageAt: "2026-12-07T09:30:00.000Z" })).toBe(true);
+  });
+
   it("leaves out snoozed, archived, settled and subagent replies, and attaches open requests to their owner", () => {
     const queue = deriveZenQueue({
       now: NOW,
