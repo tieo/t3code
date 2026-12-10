@@ -75,6 +75,8 @@ export function SessionEditorView(props: {
   const [focusedUuid, setFocusedUuid] = useState<string | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const anchorRef = useRef<string | null>(null);
+  // Set at once by arrow keys so a fast second key reads the row the first one moved to.
+  const focusedRef = useRef<string | null>(null);
   const listRef = useRef<LegendListRef | null>(null);
   const loadingMore = useRef(false);
   const changes = state.current;
@@ -121,6 +123,7 @@ export function SessionEditorView(props: {
   const rowByUuid = new Map(all.map((row) => [row.uuid, row] as const));
 
   const focusRow = (uuid: string) => {
+    focusedRef.current = uuid;
     setFocusedUuid(uuid);
     const index = rows.findIndex((row) => row.uuid === uuid);
     if (index >= 0) void listRef.current?.scrollToIndex({ index, animated: false });
@@ -208,9 +211,7 @@ export function SessionEditorView(props: {
   const onKeyDown = (event: React.KeyboardEvent) => {
     const target = event.target as HTMLElement;
     if (target.closest("textarea, input")) return;
-    // The row that holds focus now, not the one the last render saw.
-    const focusedNow =
-      target.closest<HTMLElement>("[data-row-uuid]")?.dataset.rowUuid ?? focusedUuid;
+    const focusedNow = focusedRef.current ?? focusedUuid;
     const index = rows.findIndex((row) => row.uuid === focusedNow);
     const current = index < 0 ? undefined : rows[index];
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -250,7 +251,7 @@ export function SessionEditorView(props: {
 
   return (
     <div
-      className="relative flex min-h-0 flex-1 flex-col bg-background"
+      className="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-background"
       data-testid="session-editor"
       onKeyDown={onKeyDown}
     >
@@ -289,15 +290,20 @@ export function SessionEditorView(props: {
         </div>
       </div>
 
-      <div role="listbox" aria-multiselectable className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        role="listbox"
+        aria-multiselectable
+        className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+      >
         {loaded === null && error === null ? (
-          <div className="flex flex-1 items-center justify-center">
+          <div className="absolute inset-0 flex items-center justify-center">
             <Spinner />
           </div>
         ) : (
           <LegendList<SessionEditorRow>
             ref={listRef}
-            className="min-h-0 flex-1"
+            className="h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]"
+            showsHorizontalScrollIndicator={false}
             data={rows}
             extraData={`${state.version}:${picked.size}:${focusedUuid}:${field?.kind}:${field?.uuid}:${field?.loading}`}
             keyExtractor={(row) => row.uuid}
@@ -323,7 +329,10 @@ export function SessionEditorView(props: {
                     ? { kind: field.kind, text: field.text, loading: field.loading }
                     : null
                 }
-                onFocusRow={() => setFocusedUuid(row.uuid)}
+                onFocusRow={() => {
+                  focusedRef.current = row.uuid;
+                  setFocusedUuid(row.uuid);
+                }}
                 onPick={(shift) => pick(row.uuid, shift)}
                 onEdit={() => void startEdit(row)}
                 onDelete={() => deleteRows([row.uuid])}
