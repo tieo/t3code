@@ -97,7 +97,7 @@ export interface FallbackSessionServiceShape {
 class FallbackSessionService extends Context.Service<
   FallbackSessionService,
   FallbackSessionServiceShape
->()("t3/session-editor/FallbackSession/FallbackSessionService") {}
+>()("t3/sessionEditor/FallbackSession/FallbackSessionService") {}
 
 const toHistorical = (
   threadId: ThreadId,

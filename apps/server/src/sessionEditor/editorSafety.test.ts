@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - Provokes file, stream and permission failures of the Promise-based rewrite with Node built-ins.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";

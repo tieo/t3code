@@ -7,6 +7,7 @@ import {
   type SessionEditorOperation,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -14,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
@@ -54,7 +56,7 @@ const failed = (cause: unknown) =>
 
 const asPendingError = (cause: unknown) =>
   new PendingApply.PendingApplyError({
-    message: cause instanceof SessionEditorError ? cause.detail : String(cause),
+    message: Schema.is(SessionEditorError)(cause) ? cause.detail : String(cause),
   });
 
 /**
@@ -67,6 +69,7 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const clock = yield* Clock.Clock;
 
   const backend = yield* PendingApply.fileBackend(
     path.join(config.stateDir, "session-editor-pending.json"),
@@ -86,7 +89,9 @@ const make = Effect.gen(function* () {
       yield* orchestrator
         .dispatch({
           type: "thread.stop",
-          commandId: CommandId.make(`server:session-editor-stop:${threadId}:${Date.now()}`),
+          commandId: CommandId.make(
+            `server:session-editor-stop:${threadId}:${yield* Clock.currentTimeMillis}`,
+          ),
           threadId,
           reason: "The session editor applies changes.",
         })
@@ -127,7 +132,7 @@ const make = Effect.gen(function* () {
         operations: entry.changes as ReadonlyArray<SessionEditorOperation>,
       });
     }, Effect.mapError(asPendingError)),
-    now: () => Date.now(),
+    now: () => clock.currentTimeMillisUnsafe(),
   });
 
   const arm: Context.Service.Shape<typeof SessionEditorPending>["arm"] = Effect.fn(
@@ -201,7 +206,10 @@ const make = Effect.gen(function* () {
 
   return SessionEditorPending.of({
     arm,
-    disarm: (threadId) => pending.disarm(threadId).pipe(Effect.mapError(failed)),
+    disarm: Effect.fn("SessionEditorPending.disarm")(
+      (threadId: ThreadId) => pending.disarm(threadId),
+      Effect.mapError(failed),
+    ),
     get,
   });
 });
