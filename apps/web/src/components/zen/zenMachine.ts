@@ -923,17 +923,8 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
   };
   const rawUnstored = state.outbox.writes.flatMap((write) =>
     write.ops.flatMap((op, index): ReadonlyArray<ZenOutboxOp> => {
-      if (op.op === "take-back") {
-        if (takenBackHere.has(op.commandId)) return [];
-        const held =
-          write.optimistic[index]?.removed ??
-          state.outbox.handedOn.flatMap((queued) =>
-            queued.entry.id === op.id && queued.entry.commandId === op.commandId
-              ? [queued.entry]
-              : [],
-          );
-        return [held.length > 0 ? { ...op, held } : op];
-      }
+      // A take-back carries what it took back from when it was made.
+      if (op.op === "take-back") return takenBackHere.has(op.commandId) ? [] : [op];
       if (op.op === "settle" && op.outcome === "ok") {
         const onlyLocal = unstoredQueued.has(op.commandId) && !maybeStoredQueued.has(op.commandId);
         const sameAtomicQueue =
