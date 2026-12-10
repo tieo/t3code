@@ -70,6 +70,17 @@ const messages = [
   }),
 ];
 
+const replyOf = (runId: string, createdAt: number) =>
+  message({
+    id: `m-${runId}`,
+    runId: RunId.make(runId),
+    role: "assistant",
+    createdBy: "agent",
+    creationSource: "provider",
+    text: `Reply of ${runId}.\n\nWith a second paragraph.`,
+    createdAt: at(createdAt),
+  });
+
 const turnItems = [
   { type: "user_message", ordinal: 1, messageId: "m-typed", createdBy: "user", text: "Two rows" },
   { type: "assistant_message", ordinal: 2, messageId: "m-reply" },
@@ -101,6 +112,8 @@ const layerFor = (
     readonly providers?: ReadonlyArray<unknown>;
     /** The message that started the run; his typed one unless a test says otherwise. */
     readonly startedBy?: string;
+    /** Fields of the thread record, as the projection holds them. */
+    readonly thread?: Record<string, unknown>;
   } = {},
 ) => {
   const stores = InfoItems.layer.pipe(
@@ -117,7 +130,11 @@ const layerFor = (
           getThreadRecords: ((
             _threadId: ThreadId,
             fields: ReadonlyArray<string>,
-            filter?: { messageRoles?: ReadonlyArray<string>; recentMessageLimit?: number },
+            filter?: {
+              messageRoles?: ReadonlyArray<string>;
+              messageRunIds?: ReadonlyArray<string>;
+              recentMessageLimit?: number;
+            },
           ) =>
             Effect.succeed(
               fields.includes("turnItems")
@@ -128,6 +145,9 @@ const layerFor = (
                       lineage: { relationshipToParent: "none", parentThreadId: null },
                       modelSelection: { model: "model-card" },
                       providerInstanceId: "dev-card",
+                      settledOverride: null,
+                      snoozedUntil: null,
+                      ...options.thread,
                     },
                     messages: stored.filter((m) => m.role === "assistant"),
                     turnItems,
@@ -139,8 +159,10 @@ const layerFor = (
                       messages: stored
                         .filter(
                           (m) =>
-                            filter?.messageRoles === undefined ||
-                            filter.messageRoles.includes(m.role),
+                            (filter?.messageRoles === undefined ||
+                              filter.messageRoles.includes(m.role)) &&
+                            (filter?.messageRunIds === undefined ||
+                              (m.runId !== null && filter.messageRunIds.includes(m.runId))),
                         )
                         .toSorted(
                           (a, b) =>
@@ -155,8 +177,9 @@ const layerFor = (
           getProviders: Effect.succeed(options.providers ?? []) as never,
         }),
         Layer.mock(TextGeneration.TextGeneration)({
-          generateTranscriptionPostProcessing: (() =>
-            generate().pipe(
+          generateTranscriptionPostProcessing: ((input: { prompt: string }) =>
+            Effect.sync(() => prompts.push(input.prompt)).pipe(
+              Effect.andThen(generate()),
               Effect.map((transcription) => ({ transcription, ranOn: { model: "haiku-test" } })),
             )) as never,
         }),
@@ -167,6 +190,7 @@ const layerFor = (
   );
 };
 
+const prompts: Array<string> = [];
 const latestRun = { id: run as RunId };
 const holder = { id: "" as InfoItemId };
 
@@ -187,6 +211,7 @@ const scenario = <A, E>(
   options?: Parameters<typeof layerFor>[2],
 ) =>
   Effect.gen(function* () {
+    latestRun.id = run;
     const infos = yield* InfoItems.InfoItems;
     const reactions = yield* InfoReactor.InfoReactor;
     const told = yield* infos.tell({
@@ -197,7 +222,7 @@ const scenario = <A, E>(
     const completed = {
       type: "run.updated",
       threadId: thread,
-      payload: { id: run, status: "completed" },
+      payload: { id: run, status: "completed", completedAt: at(150_000) },
     } as unknown as OrchestrationV2DomainEvent;
     return yield* body({
       infos,
@@ -391,6 +416,7 @@ it.effect(
           yield* sweep;
           assert.strictEqual((yield* digestOf(infos))?.status, "ready");
         }),
+      [...messages, replyOf("run-2", 200_000)],
     );
   },
 );
@@ -426,7 +452,65 @@ it.effect("an older run's digest, finishing later, never replaces a newer run's"
         const digest = yield* digestOf(infos);
         assert.deepStrictEqual([digest?.runId, digest?.status], ["run-new", "ready"]);
       }),
+    [...messages, replyOf("run-new", 300_000), replyOf("run-old", 250_000)],
   ),
+);
+
+it.effect("a thread he settled or snoozed is not digested", () => {
+  let calls = 0;
+  const generate = () => Effect.sync(() => (calls += 1)).pipe(Effect.as(answerWith(null)));
+  return Effect.gen(function* () {
+    for (const thread of [
+      { settledOverride: "settled" },
+      { snoozedUntil: at(10_000_000_000_000) },
+    ]) {
+      yield* scenario(
+        generate,
+        ({ infos, complete }) =>
+          Effect.gen(function* () {
+            yield* complete;
+            assert.isUndefined(yield* digestOf(infos));
+          }),
+        undefined,
+        { thread },
+      );
+    }
+    assert.strictEqual(calls, 0);
+  });
+});
+
+it.effect(
+  "a later turn's digest reads only that turn's text, with the earlier card as context",
+  () => {
+    prompts.length = 0;
+    const second = [
+      ...messages,
+      {
+        ...replyOf("run-2", 200_000),
+        id: "m-second",
+        text: "Second turn result.\n\nOnly this is new.",
+      },
+    ];
+    return scenario(
+      () => Effect.succeed(answerWith(null)),
+      ({ infos, complete, endRun }) =>
+        Effect.gen(function* () {
+          yield* complete;
+          yield* endRun("run-2", 2_000_000);
+          const prompt = prompts.at(-1) ?? "";
+          assert.include(prompt, "Only this is new.");
+          assert.notInclude(prompt, "The tab row moved into the list.");
+          // The first card's headline is carried as context, in its own tag.
+          assert.include(prompt, "<earlier>Both changes are in.</earlier>");
+          const digest = yield* digestOf(infos);
+          assert.deepStrictEqual(
+            [digest?.runId, digest?.messageIds],
+            ["run-2", ["m-reply", "m-second"]],
+          );
+        }),
+      second,
+    );
+  },
 );
 
 it.effect("a failing provider fails the digest and does not pause the result check", () =>

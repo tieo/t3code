@@ -41,6 +41,8 @@ import * as OpenItems from "../openItems/OpenItems.ts";
 const LIVE_INFO_LIMIT = 200;
 /** Digests are bigger than items, so fewer ride on the stream: the newest threads' cards. */
 const LIVE_DIGEST_LIMIT = 100;
+/** Headlines of an earlier digest carried into the next one as context. */
+const EARLIER_HEADLINES = 6;
 /** A seen result without a request stays listed this long, so it does not vanish mid-glance. */
 const SEEN_KEPT_HOURS = 24;
 /** Earlier items of a key a slot shows on click. */
@@ -429,6 +431,21 @@ export class InfoItems extends Context.Service<
         readonly runId: string;
         readonly endedAt: string;
       }>,
+      InfoItemsStorageError
+    >;
+    /**
+     * The thread's ready digest of an earlier run that ended after `since`: what a later digest of
+     * the same unread window carries as context. Null when none holds.
+     */
+    readonly earlierDigest: (
+      threadId: ThreadId,
+      input: { readonly before: string; readonly since: string | null },
+    ) => Effect.Effect<
+      {
+        readonly title: string | undefined;
+        readonly headlines: ReadonlyArray<string>;
+        readonly messageIds: ReadonlyArray<MessageId>;
+      } | null,
       InfoItemsStorageError
     >;
     /**
@@ -1453,6 +1470,38 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("read the pending digests of")),
   );
 
+  const earlierDigest = Effect.fn("InfoItems.earlierDigest")(
+    function* (
+      threadId: ThreadId,
+      input: { readonly before: string; readonly since: string | null },
+    ) {
+      const [row] = yield* sql<{
+        readonly threadId: ThreadId;
+        readonly runId: string;
+        readonly status: ThreadDigest["status"];
+        readonly createdAt: string;
+        readonly model: string | null;
+        readonly messageIdsJson: string;
+        readonly payloadJson: string | null;
+      }>`
+        SELECT thread_id AS "threadId", run_id AS "runId", status, created_at AS "createdAt", model,
+          message_ids_json AS "messageIdsJson", payload_json AS "payloadJson"
+        FROM thread_digests
+        WHERE thread_id = ${threadId} AND status = 'ready' AND ended_at < ${input.before}
+          AND ended_at > ${input.since ?? ""}
+      `;
+      if (row === undefined) return null;
+      const digest = toDigest(row);
+      if (digest.status !== "ready") return null;
+      return {
+        title: digest.title,
+        headlines: digest.parts.map((part) => part.headline).slice(0, EARLIER_HEADLINES),
+        messageIds: digest.messageIds,
+      };
+    },
+    Effect.mapError(storageError("read the earlier digest of")),
+  );
+
   const finishDigest = Effect.fn("InfoItems.finishDigest")(
     function* (
       input:
@@ -1567,6 +1616,7 @@ const make = Effect.gen(function* () {
     limitSlotNeeded,
     beginDigest,
     pendingDigests,
+    earlierDigest,
     finishDigest,
     openDecision,
     prune,

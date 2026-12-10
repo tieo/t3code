@@ -41,11 +41,13 @@ Return only JSON:
 }]}
 Rules: every question the agent puts to him becomes a question part, also one asked in passing at the end of a report ("Close this thread?", "Keep X?"); one question part per separate decision; each question carries its own facts and options, never another question's. When the agent compares items (offers, models, plans), they are the options of that question, not facts. Labels and options in everyday words, never shorthand copied from the agent's text. "answers" may sit on an answer, result or failure part, whenever that part answers or completes that user message. A todo is something the agent asks him to do, a test or check included ("then you can test it: ..."); it is not waiting on a device, a deploy, a timer or another session, which is a state. A step the agent skipped or could not do is a failure only when it changes something for him. Order parts by what the user needs most: a question or todo first, then answers, then results and failures, then states. A state is never an answer. A block may sit in one part only; blocks with nothing for the user (acknowledgements, restated requests) stay out. Write in English. No text outside the JSON.
 
-When the input ends with an <open_decision> (its id, question and options) and his newest message is a reply to it, add to the JSON object a top-level "decided": {"item": string, "option": string | null}: "item" is its id and "option" is the one option, copied verbatim, his message chose; "option" is null when he wrote about the decision but chose none of its options. Otherwise leave "decided" out. Put the JSON, as text, in the single "transcription" string of a JSON object.`;
+When the input ends with an <open_decision> (its id, question and options) and his newest message is a reply to it, add to the JSON object a top-level "decided": {"item": string, "option": string | null}: "item" is its id and "option" is the one option, copied verbatim, his message chose; "option" is null when he wrote about the decision but chose none of its options. Otherwise leave "decided" out. Earlier unread messages of the same thread were already turned into a card; when the input holds an <earlier> block it lists that card's title and headlines. It is context only: make parts from the numbered blocks, never from <earlier>. Put the JSON, as text, in the single "transcription" string of a JSON object.`;
 
 const TYPED_LIMIT = 1_200;
 const BLOCK_LIMIT = 3_000;
 const MAX_BLOCKS = 60;
+/** The agent text of one digest call, newest kept: a long turn never grows the call. */
+const AGENT_TEXT_LIMIT = 8_000;
 const FOCUS_TEXT_LIMIT = 6_000;
 
 /**
@@ -56,6 +58,15 @@ const quote = (text: string) => text.replaceAll("<", "&lt;");
 const unquote = (text: string) => text.replaceAll("&lt;", "<");
 
 const clip = (text: string, limit: number) => Array.from(text).slice(0, limit).join("");
+
+/**
+ * Whether a finished turn's text can hold something for him: more than one line, long, or a
+ * question to him. A short one-line reply, with or without a tool call behind it, costs no call.
+ */
+export function digestWorthy(reply: string): boolean {
+  const text = reply.trim();
+  return text.includes("\n") || text.length >= 160 || text.endsWith("?");
+}
 
 /**
  * Whether the user typed it in a client. The server also stamps `createdBy: "user"` on context
@@ -103,6 +114,11 @@ interface DigestDecision {
   readonly options: ReadonlyArray<string>;
 }
 
+interface DigestEarlier {
+  readonly title: string | undefined;
+  readonly headlines: ReadonlyArray<string>;
+}
+
 interface DigestInput {
   /** The prompt: the fixed head, then what changes. */
   readonly prompt: string;
@@ -120,13 +136,15 @@ export function buildDigestInput(source: {
   readonly typed: ReadonlyArray<DigestTyped>;
   readonly unread: ReadonlyArray<DigestUnread>;
   readonly decision?: DigestDecision | undefined;
+  /** What the thread's earlier digest of the same unread window said, as context only. */
+  readonly earlier?: DigestEarlier | undefined;
 }): DigestInput {
   const typed = source.typed.slice(-ZEN_DIGEST_USER_MESSAGES);
   const asks = typed.map((message, index) => ({
     id: `U${index + 1}`,
     messageId: message.messageId,
   }));
-  const cut = source.unread
+  const all = source.unread
     .flatMap((message) =>
       blocksOf(message.text).map((text) => ({
         messageId: message.messageId,
@@ -135,6 +153,12 @@ export function buildDigestInput(source: {
       })),
     )
     .slice(-MAX_BLOCKS);
+  let room = AGENT_TEXT_LIMIT;
+  const cut = all.toReversed().filter((block) => {
+    room -= block.text.length;
+    return room >= 0;
+  });
+  cut.reverse();
   const blocks = cut.map((block, index) => ({ ...block, id: `B${index + 1}` }));
   const userLines = typed.map(
     (message, index) =>
@@ -144,6 +168,17 @@ export function buildDigestInput(source: {
     (block) =>
       `<${block.id} started_by="${block.startedByTyped ? "the user" : "a tool, timer or another agent"}">${quote(block.text)}</${block.id}>`,
   );
+  const earlierLines =
+    source.earlier === undefined || source.earlier.headlines.length === 0
+      ? []
+      : [
+          `<earlier>${quote(
+            [
+              ...(source.earlier.title === undefined ? [] : [source.earlier.title]),
+              ...source.earlier.headlines,
+            ].join("\n"),
+          )}</earlier>`,
+        ];
   const decisionLines =
     source.decision === undefined
       ? []
@@ -153,7 +188,7 @@ export function buildDigestInput(source: {
           )}</open_decision>`,
         ];
   return {
-    prompt: `${ZEN_DIGEST_INSTRUCTIONS}\n\n${[...userLines, ...blockLines, ...decisionLines].join("\n")}`,
+    prompt: `${ZEN_DIGEST_INSTRUCTIONS}\n\n${[...userLines, ...blockLines, ...earlierLines, ...decisionLines].join("\n")}`,
     asks,
     blocks: blocks.map(({ id, messageId, text }) => ({ id, messageId, text })),
     decision: source.decision,
@@ -315,9 +350,7 @@ export function matchDecisionOption(input: {
   const folded = input.options.map((option) => [option, foldReply(option)] as const);
   const exact = folded.filter(([, text]) => text === reply);
   const number = /^\d{1,2}$/.test(reply) ? input.options[Number(reply) - 1] : undefined;
-  const affirming = AFFIRMING.has(reply)
-    ? folded.filter(([, text]) => AFFIRMING.has(text))
-    : [];
+  const affirming = AFFIRMING.has(reply) ? folded.filter(([, text]) => AFFIRMING.has(text)) : [];
   const wording = folded.filter(
     ([, text]) => text !== "" && (text.startsWith(reply) || reply.startsWith(`${text} `)),
   );

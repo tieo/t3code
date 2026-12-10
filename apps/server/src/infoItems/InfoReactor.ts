@@ -61,6 +61,7 @@ import {
 } from "./shadowCheck.ts";
 import {
   buildDigestInput,
+  digestWorthy,
   focusBlocks,
   isTypedUserMessage,
   matchDecisionOption,
@@ -204,7 +205,8 @@ const make = Effect.gen(function* () {
       ? { outcome: "ok" as const, value: outcome.value }
       : { outcome: "failed" as const };
   });
-  const guardedCheck = (runId: string, reply: string) => guarded("check", shadowCheck(runId, reply));
+  const guardedCheck = (runId: string, reply: string) =>
+    guarded("check", shadowCheck(runId, reply));
 
   /**
    * The card digest of a completed run: his last typed messages and the agent's unread ones go to
@@ -222,8 +224,10 @@ const make = Effect.gen(function* () {
       messageRoles: ["user"],
       recentMessageLimit: DIGEST_USER_WINDOW,
     });
+    // Only this turn's text is new: the earlier turns of the window come as a short summary.
     const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
       messageRoles: ["assistant"],
+      messageRunIds: [runId],
       recentMessageLimit: DIGEST_MESSAGE_WINDOW,
     });
     const typed = userMessages
@@ -265,12 +269,19 @@ const make = Effect.gen(function* () {
     // A decision closes only on his own words: the run must have been started by his newest typed
     // message, which then has to pick one of the options by itself.
     const answersDecision =
-      lastTyped !== undefined && runs.some((run) => run.id === runId && run.userMessageId === lastTyped.id);
+      lastTyped !== undefined &&
+      runs.some((run) => run.id === runId && run.userMessageId === lastTyped.id);
     const decision =
       lastTyped === undefined
         ? null
         : yield* infos.openDecision(threadId, DateTime.formatIso(lastTyped.createdAt));
+    const earlier = yield* infos.earlierDigest(threadId, {
+      before: endedAt,
+      since: lastTyped === undefined ? null : DateTime.formatIso(lastTyped.createdAt),
+    });
     const input = buildDigestInput({
+      earlier:
+        earlier === null ? undefined : { title: earlier.title, headlines: earlier.headlines },
       typed: typed.map((message) => ({
         messageId: message.id,
         at: DateTime.formatIso(message.createdAt),
@@ -289,7 +300,9 @@ const make = Effect.gen(function* () {
         threadId,
         runId,
         endedAt,
-        messageIds: unread.map((message) => message.id),
+        messageIds: [
+          ...new Set([...(earlier?.messageIds ?? []), ...unread.map((message) => message.id)]),
+        ],
       }));
     if (!claimed) return;
     // Per turn work never runs on a heavy model: a provider without a light one lends the work to
@@ -478,7 +491,13 @@ const make = Effect.gen(function* () {
       ) {
         yield* guardedCheck(run.id, reply);
       }
-      if (reply.trim() !== "" && !isTrivialTurn(records.turnItems, reply)) {
+      // Only what can reach his queue is digested: a thread he has settled or snoozed, or a turn
+      // whose text holds nothing for him, costs no call.
+      const now = yield* DateTime.now;
+      const snoozed =
+        thread.snoozedUntil != null &&
+        DateTime.toEpochMillis(thread.snoozedUntil) > DateTime.toEpochMillis(now);
+      if (thread.settledOverride !== "settled" && !snoozed && digestWorthy(reply)) {
         // The run's own end orders digests: a slow older one never replaces a newer run's.
         const endedAt = DateTime.formatIso(run.completedAt ?? (yield* DateTime.now));
         yield* startDigest(event.threadId, run.id, endedAt, false);
