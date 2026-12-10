@@ -75,7 +75,7 @@ const ratesCommand = Command.make("rates", { ...projectLocationFlags, json: json
         for (const row of models) {
           const rate = row.resultTurns === 0 ? 0 : Math.round((100 * row.misses) / row.resultTurns);
           yield* Console.log(
-            `${row.model}  ${rate} % of ${row.resultTurns}  false ${row.falsePositives}  felt today ${row.feltMissesToday}  checks ${row.checksToday}/${row.checksPerDay} today  ${row.showing ? "showing" : "shadow"}`,
+            `${row.model}  ${rate} % of ${row.resultTurns}  false ${row.falsePositives}  felt today ${row.feltMissesToday}  checks ${row.checksToday}/${row.checksPerDay} today (~$${row.checkCostTodayUsd.toFixed(2)})  ${row.showing ? "showing" : "shadow"}`,
           );
         }
       }),
