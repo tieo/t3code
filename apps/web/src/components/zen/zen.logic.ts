@@ -131,6 +131,12 @@ export const zenAnswerHides = (answer: ZenAnswer | undefined) =>
   answer !== undefined &&
   Object.values(answer.commands).some((state) => state === "sending" || state === "landed");
 
+/** Answers from here of which none is known to have landed or still goes, and one went unheard. */
+export const zenAnswerUnknown = (answer: ZenAnswer | undefined) =>
+  answer !== undefined &&
+  Object.values(answer.commands).some((state) => state === "unsure") &&
+  !Object.values(answer.commands).some((state) => state === "sending" || state === "landed");
+
 /** An answer from here may have taken the request, so its going is no answer from elsewhere. */
 export const zenAnsweredHere = (answer: ZenAnswer | undefined) =>
   answer !== undefined && Object.values(answer.commands).some((state) => state !== "waiting");
@@ -214,8 +220,11 @@ export type ZenSection = (
   readonly ended: ZenSectionEnd | null;
 };
 
-/** Answered somewhere else, cancelled, expired, or gone without the thread saying how. */
-export type ZenSectionEnd = "elsewhere" | "cancelled" | "expired" | "gone";
+/**
+ * Answered somewhere else, cancelled, expired, or gone without the thread saying how; or answered
+ * where an answer from here may have been the one, which this window cannot tell (`unknown`).
+ */
+export type ZenSectionEnd = "elsewhere" | "unknown" | "cancelled" | "expired" | "gone";
 export type ZenRequestOutcome = "resolved" | "cancelled" | "expired";
 
 const SECTION_END: Record<ZenRequestOutcome, ZenSectionEnd> = {
@@ -278,15 +287,16 @@ export function shownZenSections(
   answers: {
     readonly hidden: (requestId: string) => boolean;
     readonly answeredHere: (requestId: string) => boolean;
+    /** Only an answer from here whose outcome this window never heard may have taken it. */
+    readonly unknown: (requestId: string) => boolean;
   },
 ): ReadonlyArray<ZenSection> {
-  return sections.filter((section) =>
-    section.ended === null
-      ? !answers.hidden(section.requestId)
-      : section.ended === "cancelled" ||
-        section.ended === "expired" ||
-        !answers.answeredHere(section.requestId),
-  );
+  return sections.flatMap((section) => {
+    if (section.ended === null) return answers.hidden(section.requestId) ? [] : [section];
+    if (section.ended === "cancelled" || section.ended === "expired") return [section];
+    if (!answers.answeredHere(section.requestId)) return [section];
+    return answers.unknown(section.requestId) ? [{ ...section, ended: "unknown" as const }] : [];
+  });
 }
 
 /** How a card that left the list while shown ended: from its sections, else its own request. */
@@ -295,7 +305,8 @@ export function zenCardEnd(
   outcome: ZenRequestOutcome | undefined,
 ): ZenSectionEnd {
   const ends = new Set(sections.map((section) => section.ended));
-  for (const end of ["elsewhere", "cancelled", "expired"] as const) if (ends.has(end)) return end;
+  for (const end of ["elsewhere", "unknown", "cancelled", "expired"] as const)
+    if (ends.has(end)) return end;
   return outcome === undefined ? "gone" : SECTION_END[outcome];
 }
 
