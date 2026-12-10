@@ -95,6 +95,21 @@ export interface ModelSwitchChange {
   readonly effort: { readonly from: string; readonly to: string } | null;
 }
 
+/** Whether two recorded switches name the same models; a full-pick row then stands for both. */
+export function sameModelSwitch(
+  a: OrchestrationV2ModelSwitch | undefined,
+  b: OrchestrationV2ModelSwitch | undefined,
+): boolean {
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    a.from.instanceId === b.from.instanceId &&
+    a.from.model === b.from.model &&
+    a.to.instanceId === b.to.instanceId &&
+    a.to.model === b.to.model
+  );
+}
+
 /**
  * What a recorded model switch visibly changed, or null when it changed neither the model nor the
  * effort. The composer omits an untouched effort, so an unset effort reads as the model's default.

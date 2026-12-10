@@ -13288,5 +13288,6 @@
   "0308bab3285da649": "スヌーズ中",
   "4793864ee3d4fb8e": "ホストを絞り込む",
   "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
-  "4e2cda7e59c8b279": "Limited"
+  "4e2cda7e59c8b279": "Limited",
+  "c49634c4f3678028": [["picked"], " was out of usage · ran on ", ["ranOn"]]
 }

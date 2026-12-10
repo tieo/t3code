@@ -862,8 +862,9 @@ const make = Effect.gen(function* () {
           const settings = yield* serverSettings.getSettings;
           if (!settings.continueLimitedThreadsDownModelChain) return command;
           const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
+          const current = thread.pendingModelSelection ?? thread.modelSelection;
           const target = limitedSendSelection({
-            current: thread.pendingModelSelection ?? thread.modelSelection,
+            current,
             requested: command.modelSelection,
             modelChain: settings.modelChain,
             providers: yield* providerRegistry.value.getProviders,
@@ -871,7 +872,13 @@ const make = Effect.gen(function* () {
             settings,
             projectId: thread.projectId,
           });
-          return target === null ? command : { ...command, modelSelection: target };
+          return target === null
+            ? command
+            : {
+                ...command,
+                modelSelection: target,
+                fullModelPick: command.modelSelection ?? current,
+              };
         }).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("orchestration-v2.limited-send.route-failed", {
