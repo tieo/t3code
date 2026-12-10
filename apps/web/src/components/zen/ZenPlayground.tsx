@@ -173,16 +173,14 @@ function QuestionsDemo({
   answered = false,
   sending = false,
   disabled = false,
-  part = null,
 }: {
   questions: ReadonlyArray<ThreadUserInputQuestion>;
   answered?: boolean;
   sending?: boolean;
   disabled?: boolean;
-  part?: number | null;
 }) {
   const [drafts, setDrafts] = useState<Record<string, PendingUserInputDraftAnswer>>({});
-  const [shownPart, setShownPart] = useState(part);
+  const [active, setActive] = useState(0);
   return (
     <ZenQuestions
       questions={questions}
@@ -190,8 +188,8 @@ function QuestionsDemo({
       answers={answered ? {} : undefined}
       sending={sending}
       disabled={disabled}
-      part={shownPart}
-      onPart={setShownPart}
+      active={active}
+      onActive={setActive}
       onToggle={(id, value) => {
         const target = questions.find((entry) => entry.id === id);
         if (target)
@@ -366,9 +364,6 @@ export function ZenPlayground() {
         <Case title="Four questions in one message" wide>
           <QuestionsDemo questions={FOUR} />
         </Case>
-        <Case title="Four questions, phone: one part at a time">
-          <QuestionsDemo questions={FOUR} part={0} />
-        </Case>
         <Case title="A question with no options">
           <QuestionsDemo questions={FREE} />
         </Case>
@@ -492,7 +487,7 @@ export function ZenPlayground() {
         <Case title="Undo: with its way back, and without">
           <div className="flex flex-col items-start gap-3">
             <ZenUndoBar action="snoozed" shortcutLabel="Ctrl+Z" onUndo={noop} />
-            <ZenUndoBar action="answered" shortcutLabel={null} onUndo={null} />
+            <ZenUndoBar action="done" shortcutLabel={null} onUndo={null} />
           </div>
         </Case>
         <Case title="Waiting list: 40 items across 15 projects">

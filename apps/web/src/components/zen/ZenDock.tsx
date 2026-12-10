@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { ArrowUpIcon, ClockIcon, LoaderCircleIcon } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import type { KeyboardEvent, ReactNode, RefObject } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -22,6 +22,9 @@ export function ZenDock({
   waiting = false,
   sendsAlone = false,
   voice,
+  above,
+  actions,
+  onKeyDown,
   textareaRef,
   className,
 }: {
@@ -39,6 +42,12 @@ export function ZenDock({
   /** Something besides the text goes with a send, such as pinned notes, so empty text sends too. */
   sendsAlone?: boolean;
   voice?: ReactNode;
+  /** What sits directly on the reply inside the same box: the options of a decision. */
+  above?: ReactNode;
+  /** Buttons in the reply row, before the send button: Done on a card to read. */
+  actions?: ReactNode;
+  /** Sees a key first; returning true means it was handled and the dock does nothing more. */
+  onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
   className?: string;
 }) {
@@ -48,46 +57,51 @@ export function ZenDock({
     <div
       data-zen-dock=""
       className={cn(
-        "flex w-full flex-wrap items-end gap-1.5 rounded-2xl border bg-popover py-1.5 ps-4 pe-1.5 shadow-sm transition-colors focus-within:border-ring/60",
+        "flex w-full flex-col rounded-2xl border bg-popover shadow-sm transition-colors focus-within:border-ring/60",
         lead ? "border-foreground/30" : "border-border/70",
         className,
       )}
     >
-      {/* An editor surface of the dock, not a standalone field, so it is a raw textarea. */}
-      <textarea
-        ref={textareaRef}
-        rows={1}
-        value={value}
-        disabled={disabled}
-        placeholder={placeholder}
-        aria-label={label}
-        className="field-sizing-content max-h-[9lh] min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base leading-normal text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground disabled:opacity-60"
-        onChange={(event) => onChange(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
-          event.preventDefault();
-          if (ready) onSubmit();
-        }}
-      />
-      {voice}
-      <Button
-        size="icon"
-        variant={ready ? (waiting ? "warning-outline" : "default") : "secondary"}
-        disabled={!ready}
-        aria-label={waiting ? gt`Send when the machine is back online` : submitLabel}
-        title={
-          pending ? gt`Sending` : waiting ? gt`Send when the machine is back online` : submitLabel
-        }
-        onClick={onSubmit}
-      >
-        {pending ? (
-          <LoaderCircleIcon className="animate-spin" />
-        ) : waiting ? (
-          <ClockIcon />
-        ) : (
-          <ArrowUpIcon />
-        )}
-      </Button>
+      {above ? <div className="px-3 pt-3 pb-1">{above}</div> : null}
+      <div className="flex flex-wrap items-end gap-1.5 py-1.5 ps-4 pe-1.5">
+        {/* An editor surface of the dock, not a standalone field, so it is a raw textarea. */}
+        <textarea
+          ref={textareaRef}
+          rows={1}
+          value={value}
+          disabled={disabled}
+          placeholder={placeholder}
+          aria-label={label}
+          className="field-sizing-content max-h-[9lh] min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base leading-normal text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground disabled:opacity-60"
+          onChange={(event) => onChange(event.currentTarget.value)}
+          onKeyDown={(event) => {
+            if (onKeyDown?.(event) === true) return;
+            if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+            event.preventDefault();
+            if (ready) onSubmit();
+          }}
+        />
+        {voice}
+        {actions}
+        <Button
+          size="icon"
+          variant={ready ? (waiting ? "warning-outline" : "default") : "secondary"}
+          disabled={!ready}
+          aria-label={waiting ? gt`Send when the machine is back online` : submitLabel}
+          title={
+            pending ? gt`Sending` : waiting ? gt`Send when the machine is back online` : submitLabel
+          }
+          onClick={onSubmit}
+        >
+          {pending ? (
+            <LoaderCircleIcon className="animate-spin" />
+          ) : waiting ? (
+            <ClockIcon />
+          ) : (
+            <ArrowUpIcon />
+          )}
+        </Button>
+      </div>
     </div>
   );
 }

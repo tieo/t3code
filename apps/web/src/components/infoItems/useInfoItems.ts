@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   readInfoItems,
   type ClientInfoItem,
+  type ClientThreadDigest,
   type ClientTurnEnd,
   type InfoItemsMachineResult,
 } from "@t3tools/client-runtime/state/info-items";
@@ -14,11 +15,13 @@ import { serverEnvironment } from "~/state/server";
 export interface InfoItemsState {
   readonly items: ReadonlyArray<ClientInfoItem>;
   readonly turnEnds: ReadonlyArray<ClientTurnEnd>;
+  /** The latest digest of each thread's finished turn, for the Zen card. */
+  readonly digests: ReadonlyArray<ClientThreadDigest>;
   /** Machines whose info is not known right now: reconnecting, or their stream failed. */
   readonly unknown: ReadonlyArray<EnvironmentId>;
 }
 
-const EMPTY: InfoItemsState = { items: [], turnEnds: [], unknown: [] };
+const EMPTY: InfoItemsState = { items: [], turnEnds: [], digests: [], unknown: [] };
 
 // What each machine last sent, kept across reconnects so its items stay on screen.
 let lastKnownInfo: ReadonlyMap<EnvironmentId, InfoItemsListResult> = new Map();
@@ -60,7 +63,12 @@ const infoItemsAtom = Atom.family((key: string) => {
     previousSources = next.lastKnown;
     previous = sameSources
       ? { ...previous, unknown: next.unknown }
-      : { items: next.items, turnEnds: next.turnEnds, unknown: next.unknown };
+      : {
+          items: next.items,
+          turnEnds: next.turnEnds,
+          digests: next.digests,
+          unknown: next.unknown,
+        };
     return previous;
   });
 });

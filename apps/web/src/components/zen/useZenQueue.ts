@@ -5,7 +5,7 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
 import {
-  deriveZenQueue,
+  deriveZenQueueView,
   readZenOpenItems,
   type ZenItem,
   type ZenOpenItem,
@@ -17,6 +17,7 @@ import { useSyncExternalStore } from "react";
 import { hostFilterAdmits } from "@t3tools/client-runtime/state/host-filter";
 
 import { useHostScope } from "~/hooks/useHostScope";
+import { useInfoItems } from "../infoItems/useInfoItems";
 import { useConnectedEnvironmentIds, useEnvironments } from "~/state/environments";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
@@ -163,7 +164,17 @@ export function useZenQueue(): ZenQueueState {
     hostScope.chosen.length === 0
       ? shells
       : shells.filter((shell) => hostFilterAdmits(hostScope.chosen, shell.environmentId));
-  const items = deriveZenQueue({ threads: scopedShells, openItems: open.items, now });
+  const info = useInfoItems();
+  const digests = new Map(
+    info.digests.map((digest) => [`${digest.environmentId}:${digest.threadId}`, digest]),
+  );
+  const { items } = deriveZenQueueView({
+    threads: scopedShells,
+    openItems: open.items,
+    infoItems: info.items,
+    digests,
+    now,
+  });
   const threads = new Map(shells.map((shell) => [`${shell.environmentId}:${shell.id}`, shell]));
   const projects = new Map(
     projectList.map((project) => [`${project.environmentId}:${project.id}`, project]),

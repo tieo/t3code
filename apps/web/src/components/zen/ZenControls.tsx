@@ -125,14 +125,15 @@ export function ZenEmpty({
   );
 }
 
+/** An answer or a reply has no bar: the next card is the whole sign that it went. */
+type ZenUndoBarAction = Exclude<ZenUndoAction, "answered" | "replied">;
+
 const UNDO_SUMMARY = {
-  answered: msg("Answer sent"),
-  replied: msg("Reply sent"),
   done: msg("Marked read"),
   kept: msg("Pinned and marked read"),
   snoozed: msg("Snoozed"),
   closed: msg("Request closed"),
-} satisfies Record<ZenUndoAction, unknown>;
+} satisfies Record<ZenUndoBarAction, unknown>;
 
 /** What the last action did, with its way back while one exists. */
 export function ZenUndoBar({
@@ -140,7 +141,7 @@ export function ZenUndoBar({
   shortcutLabel,
   onUndo,
 }: {
-  action: ZenUndoAction;
+  action: ZenUndoBarAction;
   shortcutLabel: string | null;
   onUndo: (() => void) | null;
 }) {

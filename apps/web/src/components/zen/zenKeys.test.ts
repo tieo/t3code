@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vite-plus/test";
+
+import { zenKeyAction, zenNextQuestion, type ZenKeyContext } from "./zenKeys";
+
+const options = (...recommended: boolean[]) => recommended.map((value) => ({ recommended: value }));
+const one: ZenKeyContext = {
+  questions: [{ options: options(true, false, false), answered: false }],
+  active: 0,
+  replyHasText: false,
+  canGoBack: false,
+};
+const two: ZenKeyContext = {
+  questions: [
+    { options: options(false, false), answered: false },
+    { options: options(false, false), answered: false },
+  ],
+  active: 0,
+  replyHasText: false,
+  canGoBack: false,
+};
+
+describe("zenKeyAction", () => {
+  it("picks option N of the open question", () => {
+    expect(zenKeyAction("2", false, one)).toEqual({ type: "pick", question: 0, option: 1 });
+    expect(zenKeyAction("4", false, one)).toBeNull();
+  });
+
+  it("picks the starred option on Enter, and does nothing without a star", () => {
+    expect(zenKeyAction("Enter", false, one)).toEqual({ type: "pick", question: 0, option: 0 });
+    expect(zenKeyAction("Enter", false, two)).toBeNull();
+  });
+
+  it("sends once every question is answered", () => {
+    const answered = { ...two, questions: two.questions.map((q) => ({ ...q, answered: true })) };
+    expect(zenKeyAction("Enter", false, answered)).toEqual({ type: "send" });
+  });
+
+  it("moves focus into the reply with the letter typed", () => {
+    expect(zenKeyAction("w", false, one)).toEqual({ type: "focus-reply", text: "w" });
+  });
+
+  it("numbers the options of every question from 1", () => {
+    expect(zenKeyAction("1", false, { ...two, active: 1 })).toEqual({
+      type: "pick",
+      question: 1,
+      option: 0,
+    });
+  });
+
+  it("moves the outline with Tab, Shift+Tab and the vertical arrows", () => {
+    expect(zenKeyAction("Tab", false, two)).toEqual({ type: "move", to: 1 });
+    expect(zenKeyAction("Tab", true, { ...two, active: 1 })).toEqual({ type: "move", to: 0 });
+    expect(zenKeyAction("ArrowDown", false, two)).toEqual({ type: "move", to: 1 });
+    expect(zenKeyAction("ArrowUp", false, two)).toBeNull();
+    expect(zenKeyAction("Tab", false, one)).toBeNull();
+  });
+
+  it("goes back on Backspace only with an answer on record and an empty reply", () => {
+    expect(zenKeyAction("Backspace", false, one)).toBeNull();
+    expect(zenKeyAction("Backspace", false, { ...one, canGoBack: true })).toEqual({ type: "back" });
+    expect(zenKeyAction("Backspace", false, { ...one, canGoBack: true, replyHasText: true })).toBe(
+      null,
+    );
+  });
+
+  it("opens the board on Escape and steps on the horizontal arrows", () => {
+    expect(zenKeyAction("Escape", false, one)).toEqual({ type: "board" });
+    expect(zenKeyAction("ArrowRight", false, one)).toEqual({ type: "step", direction: 1 });
+    expect(zenKeyAction("ArrowLeft", false, one)).toEqual({ type: "step", direction: -1 });
+  });
+});
+
+describe("zenNextQuestion", () => {
+  it("moves the outline to the next open question, and stays when none is open", () => {
+    expect(zenNextQuestion([{ answered: true }, { answered: false }], 0)).toBe(1);
+    expect(zenNextQuestion([{ answered: true }, { answered: true }], 1)).toBe(1);
+    expect(zenNextQuestion([{ answered: false }, { answered: true }], 1)).toBe(0);
+  });
+});

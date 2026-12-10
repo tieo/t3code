@@ -110,14 +110,13 @@ export function ZenOption({
           disabled={disabled}
           onClick={onSelect}
           className={cn(
-            "grid min-h-14 w-full grid-cols-[1.5rem_minmax(0,1fr)_auto] items-start gap-3.5 rounded-xl border px-4 py-3.5 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset lg:min-h-15 lg:py-4 [@media(max-height:700px)]:min-h-11.5 [@media(max-height:700px)]:py-2.5",
-            recommended ? "border-border bg-foreground/[0.035]" : "border-border/60",
+            "grid min-h-9 w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-2.5 rounded-lg px-3 py-2 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
             state === "idle" &&
               !disabled &&
-              "cursor-pointer hover:border-border hover:bg-foreground/[0.04]",
-            marked && "border-success/45 bg-success/10",
-            state === "sending" && "border-success/30 bg-success/5",
-            state === "queued" && "cursor-pointer border-warning/45 bg-warning/8",
+              "cursor-pointer hover:bg-foreground/[0.05] active:bg-foreground/[0.12]",
+            marked && "bg-foreground/10",
+            state === "sending" && "bg-foreground/5",
+            state === "queued" && "cursor-pointer bg-warning/8",
             state === "muted" && "opacity-40",
             disabled && state === "idle" && "cursor-default opacity-50",
           )}
@@ -126,43 +125,43 @@ export function ZenOption({
     >
       <span
         className={cn(
-          "mt-px grid size-6 place-items-center border font-mono text-xs font-medium text-muted-foreground",
+          "mt-px grid size-5 place-items-center border text-muted-foreground",
           multiSelect ? "rounded-md" : "rounded-full",
-          marked ? "border-success bg-success text-background" : "border-border",
-          state === "sending" && "border-success/50 text-success",
+          marked ? "border-foreground bg-foreground text-background" : "border-muted-foreground/60",
+          state === "sending" && "border-foreground/50 text-foreground",
           state === "queued" && "border-warning/60 text-warning",
         )}
         aria-hidden
       >
         {state === "sending" ? (
-          <LoaderCircleIcon className="size-3.5 animate-spin" />
+          <LoaderCircleIcon className="size-3 animate-spin" />
         ) : state === "queued" ? (
-          <ClockIcon className="size-3.5" />
+          <ClockIcon className="size-3" />
         ) : marked ? (
-          <CheckIcon className="size-3.5" />
-        ) : index < 9 ? (
-          <span className="max-sm:hidden">{index + 1}</span>
+          <CheckIcon className="size-3" />
         ) : null}
       </span>
       <span className="min-w-0">
-        <span
-          className="block text-base leading-snug text-foreground lg:text-base"
-          dir={textDirection(label)}
-        >
+        <span className="block text-sm leading-snug text-foreground" dir={textDirection(label)}>
           {label}
           {state === "queued" ? <span className="sr-only">{gt`, waiting to send`}</span> : null}
         </span>
         {description && description !== label ? (
           <span
-            className="mt-0.5 block text-sm leading-snug text-muted-foreground lg:text-sm"
+            className="mt-0.5 block text-xs leading-snug text-muted-foreground"
             dir={textDirection(description)}
           >
             {description}
           </span>
         ) : null}
       </span>
-      <span className="mt-px flex items-center gap-2.5">
+      <span className="mt-px flex items-center gap-2">
         {recommended ? <ZenCertainty certainty={certainty} /> : null}
+        {index < 9 ? (
+          <kbd className="grid size-5 place-items-center rounded border border-border font-mono text-xs text-muted-foreground max-sm:hidden">
+            {index + 1}
+          </kbd>
+        ) : null}
       </span>
     </SharedTooltipTrigger>
   );

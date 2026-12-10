@@ -1,0 +1,31 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { zenTargetMatches, type ZenTarget } from "./zenTargets";
+
+const target = (title: string, project: string | null): ZenTarget => ({
+  ref: { environmentId: "e", threadId: title } as unknown as ScopedThreadRef,
+  title,
+  project,
+  state: null,
+});
+const all = [
+  target("Hexkeys slide log", "Hexkeys"),
+  target("Cost model", "PowerPrompt"),
+  target("Slide log fix", "Other"),
+];
+
+describe("zenTargetMatches", () => {
+  it("lists every session for an empty query", () => {
+    expect(zenTargetMatches(all, "")).toHaveLength(3);
+  });
+
+  it("needs every word in the project or the title, titles starting with the query first", () => {
+    expect(zenTargetMatches(all, "slide log").map((entry) => entry.title)).toEqual([
+      "Slide log fix",
+      "Hexkeys slide log",
+    ]);
+    expect(zenTargetMatches(all, "power cost")).toHaveLength(1);
+    expect(zenTargetMatches(all, "nothing")).toHaveLength(0);
+  });
+});

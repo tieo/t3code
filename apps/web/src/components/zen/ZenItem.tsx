@@ -30,20 +30,19 @@ import { ZenRequestInfo } from "../infoItems/ZenRequestInfo";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { ZenApproval } from "./ZenApproval";
-import { ZenRemindButton, ZenSnoozeButton, ZenSnoozeMenu } from "./ZenControls";
-import { ZenDock } from "./ZenDock";
 import {
-  ZenAnswerMark,
-  ZenEnded,
-  ZenMeta,
-  ZenProgress,
-  ZenWaiting,
-  ZenReadActions,
-  ZenWords,
-  ZenYouAsked,
-} from "./ZenItemParts";
+  ZenCardHeader,
+  ZenDigestBody,
+  ZenDoneButton,
+  ZenMoreMenu,
+  ZenUnknownLine,
+} from "./ZenCardParts";
+import { ZenDock } from "./ZenDock";
+import { ZenEnded, ZenProgress, ZenWaiting, ZenWords, ZenYouAsked } from "./ZenItemParts";
 import { ZenMockPane } from "./ZenMockPane";
-import { ZenQuestions } from "./ZenQuestions";
+import { ZenQuestions, zenAnswerLabel } from "./ZenQuestions";
+import { ZenStage } from "./ZenStage";
+import { ZenTargetChip, ZenTargetPicker } from "./ZenTargetPicker";
 import {
   readLatestTurn,
   zenCardEnd,
@@ -52,6 +51,7 @@ import {
   type ZenPin,
   type ZenSection,
 } from "./zen.logic";
+import { zenDigestView, zenFirstLine } from "./zenDigest.logic";
 import {
   zenCanTakeBack,
   zenCardView,
@@ -64,14 +64,21 @@ import {
   type ZenMachine,
   type ZenRefusal,
 } from "./zenMachine";
+import { zenNextQuestion } from "./zenKeys";
 import type { ZenOutboxEntry } from "./zenOutbox";
+import { zenTargetMatches, type ZenTarget } from "./zenTargets";
 import { useZenNow } from "./useZenQueue";
-import { dispatchZen, setZenFocusPin, setZenPart, useZenStore } from "./zenStore";
+import { useZenSendMessage, type ZenSendTiming } from "./useZenSendMessage";
+import {
+  dispatchZen,
+  giveZenSent,
+  setZenActiveQuestion,
+  setZenFocusPin,
+  useZenStore,
+} from "./zenStore";
 
 const NO_DRAFTS: Record<string, PendingUserInputDraftAnswer> = {};
 const NO_PINS: ReadonlyArray<ZenPin> = [];
-// On a phone, a picked option shows a moment before the next question of the message takes its place.
-const LEAVE_DELAY_MS = 260;
 
 /** One message of the agent's, its text read from the thread. */
 function ZenAgentMessage({ threadRef, itemId }: { threadRef: ScopedThreadRef; itemId: string }) {
@@ -80,10 +87,29 @@ function ZenAgentMessage({ threadRef, itemId }: { threadRef: ScopedThreadRef; it
   return <ZenWords text={text} threadRef={threadRef} />;
 }
 
+/** A card with no digest to show: the first line of the agent's message, marked as no summary. */
+function ZenFirstWords({
+  threadRef,
+  itemId,
+  onOpenFull,
+}: {
+  threadRef: ScopedThreadRef;
+  itemId: string;
+  onOpenFull: () => void;
+}) {
+  const text = useAssistantMessageText(threadRef, itemId);
+  const line = text === null ? "" : zenFirstLine(text);
+  if (line.length === 0) return null;
+  return <ZenUnknownLine line={line} onOpenFull={onOpenFull} />;
+}
+
 export interface ZenItemProps {
   item: ZenQueueItem;
   thread: EnvironmentThreadShell | null;
   project: EnvironmentProject | null;
+  /** Every thread and project the queue knows, for the sessions an @ offers. */
+  threads: ReadonlyMap<string, EnvironmentThreadShell>;
+  projects: ReadonlyMap<string, EnvironmentProject>;
   /** The item's machine answers; without it nothing can be sent. */
   online: boolean;
   /** The item left the queue while shown, without an action from here. */
@@ -95,6 +121,7 @@ export interface ZenItemProps {
   onMockIndexChange: (index: number) => void;
   onOpenThread: () => void;
   onOpenProject: () => void;
+  onLeave: () => void;
 }
 
 export function ZenItem(props: ZenItemProps) {
@@ -111,6 +138,7 @@ export function ZenItem(props: ZenItemProps) {
     [threadRef, pending, outcomes],
   );
   const machine = useZenStore((state) => state.machine);
+  const [showFull, setShowFull] = useState(false);
   const asks = item.kind === "approval" || item.kind === "question";
   // Each pending request is a section; one answered here leaves at once, one answered elsewhere
   // stays, marked, so the sections around it never move. The user is in one section: the dock,
@@ -127,47 +155,57 @@ export function ZenItem(props: ZenItemProps) {
 
   const now = useZenNow();
   const actions = zenItemActions(machine, item);
-  const snoozeAllowed = actions.remind;
   const snooze = useZenSnooze(threadRef, now);
   const leaving = zenLeavePending(machine, item.key, Date.parse(now));
   const refused = zenRefusals(machine, item.key);
 
+  const userText = (messageId: string) => {
+    for (const projected of turnItems) {
+      const entry = projected.item;
+      if (entry.type === "user_message" && entry.messageId === messageId) return entry.text;
+    }
+    return null;
+  };
+  const digestView = zenDigestView(item.digest, userText);
+  const firstMessageId = turn.messageItemIds[0];
   const words = turn.messageItemIds.map((itemId) => (
     <ZenAgentMessage key={itemId} threadRef={threadRef} itemId={itemId} />
   ));
-  const showYouAsked = item.kind === "reply" && item.openItems.length === 0 && turn.userMessage;
   // The user's own requests and the thread's requests, oldest first, all shown together.
   const parts = [
     ...item.openItems.map((openItem) => ({ at: openItem.createdAt, openItem, section: null })),
     ...sections.map((section) => ({ at: section.createdAt, openItem: null, section })),
   ].toSorted((left, right) => left.at.localeCompare(right.at));
+  // The open question sits on the reply; every other section stays in the card.
+  const dockQuestion =
+    card.active?.kind === "question" && card.active.ended === null ? card.active : null;
 
   const body = (
-    <article className="flex flex-col gap-4 [@media(max-height:700px)]:gap-3">
-      <ZenMeta
+    <article className="flex flex-col gap-4">
+      <ZenCardHeader
         project={props.project}
-        threadTitle={thread?.title ?? gt`Thread`}
+        topic={thread?.title ?? gt`Thread`}
+        since={item.since}
         onOpenProject={props.onOpenProject}
         onOpenThread={props.onOpenThread}
-        actions={
-          snoozeAllowed ? (
-            <ZenSnoozeMenu
-              {...snooze.menu}
-              trigger={<ZenSnoozeButton data-zen-snooze="" disabled={leaving !== null} />}
-            />
-          ) : null
+        more={
+          <ZenMoreMenu
+            onFullMessage={() => setShowFull((open) => !open)}
+            onOpenThread={props.onOpenThread}
+            onKeep={actions.keep && leaving === null ? () => dispatchZen({ type: "keep" }) : null}
+            snooze={
+              actions.remind && leaving === null
+                ? {
+                    presets: snooze.menu.presets,
+                    onSnooze: snooze.menu.onSnooze,
+                    onCustom: snooze.menu.onCustom,
+                  }
+                : null
+            }
+            onLeave={props.onLeave}
+          />
         }
       />
-      {showYouAsked && turn.userMessage ? (
-        <ZenYouAsked text={turn.userMessage.text} at={turn.userMessage.at} />
-      ) : null}
-      {words.length > 0 ? (
-        item.kind === "reply" && (item.openItems.length > 0 || showYouAsked) ? (
-          <ZenAnswerMark>{words}</ZenAnswerMark>
-        ) : (
-          <div className="flex flex-col gap-3">{words}</div>
-        )
-      ) : null}
       {props.ended ? (
         <ZenEnded
           end={zenCardEnd(
@@ -178,6 +216,20 @@ export function ZenItem(props: ZenItemProps) {
           onOpenThread={props.onOpenThread}
         />
       ) : null}
+      {digestView !== null ? (
+        <ZenDigestBody
+          view={digestView}
+          threadRef={threadRef}
+          onOpenFull={() => setShowFull(true)}
+        />
+      ) : firstMessageId !== undefined ? (
+        <ZenFirstWords
+          threadRef={threadRef}
+          itemId={firstMessageId}
+          onOpenFull={() => setShowFull(true)}
+        />
+      ) : null}
+      {showFull && words.length > 0 ? <div className="flex flex-col gap-3">{words}</div> : null}
       {loading ? <ZenRequestSkeleton /> : null}
       {parts.map(({ openItem, section }, index) =>
         openItem !== null ? (
@@ -200,9 +252,6 @@ export function ZenItem(props: ZenItemProps) {
               "flex flex-col gap-3",
               // Each request of the thread reads as its own part of the card.
               index > 0 && parts[index - 1]?.section != null && "border-t border-border/50 pt-5",
-              waitingCount > 1 &&
-                section.requestId === target &&
-                "-ms-3.5 border-s-2 border-s-primary/60 ps-3",
             )}
             onFocusCapture={() => choose(section)}
             onPointerDownCapture={() => choose(section)}
@@ -215,14 +264,13 @@ export function ZenItem(props: ZenItemProps) {
                 disabled={!props.online || section.ended !== null}
                 decided={section.ended !== null}
               />
-            ) : (
+            ) : section === dockQuestion ? null : (
               <ZenQuestionItem
+                item={item}
                 machine={machine}
                 online={props.online}
-                side={turn.pages.length > 0 && !phone}
                 threadRef={threadRef}
                 userInput={section.userInput}
-                phone={phone}
                 ended={section.ended !== null}
               />
             )}
@@ -248,21 +296,6 @@ export function ZenItem(props: ZenItemProps) {
         explained={props.ended}
       />
       <ZenPinnedNotes machine={machine} pinKey={dockKey} />
-      {actions.done ? (
-        <ZenReadActions
-          pending={leaving}
-          remind={
-            snoozeAllowed ? (
-              <ZenSnoozeMenu
-                {...snooze.menu}
-                trigger={<ZenRemindButton disabled={leaving !== null} />}
-              />
-            ) : null
-          }
-          onDone={() => dispatchZen({ type: "done" })}
-          onKeep={actions.keep ? () => dispatchZen({ type: "keep" }) : null}
-        />
-      ) : null}
     </article>
   );
 
@@ -272,11 +305,30 @@ export function ZenItem(props: ZenItemProps) {
       machine={machine}
       item={item}
       thread={thread}
+      threads={props.threads}
+      projects={props.projects}
       dockKey={dockKey}
       section={card.dockSection}
       sectionsWaiting={waitingCount > 0 || loading}
       online={props.online}
       disabled={props.ended}
+      questions={
+        dockQuestion === null ? null : (
+          <ZenQuestionItem
+            item={item}
+            machine={machine}
+            online={props.online}
+            threadRef={threadRef}
+            userInput={dockQuestion.userInput}
+            ended={false}
+          />
+        )
+      }
+      done={
+        actions.done ? (
+          <ZenDoneButton pending={leaving} onDone={() => dispatchZen({ type: "done" })} />
+        ) : null
+      }
     />
   );
 
@@ -287,7 +339,7 @@ export function ZenItem(props: ZenItemProps) {
           <div className="min-h-0 flex-1 overflow-y-auto px-7 pt-7 pb-6 [@media(max-height:700px)]:px-4.5 [@media(max-height:700px)]:pt-3.5 [@media(max-height:700px)]:pb-4">
             {body}
           </div>
-          <ZenDockArea narrow>{dock}</ZenDockArea>
+          <div className="shrink-0 border-t border-border/40 bg-background p-4">{dock}</div>
         </div>
         <ZenMockPane
           pinKey={dockKey}
@@ -304,9 +356,10 @@ export function ZenItem(props: ZenItemProps) {
     );
   }
   return (
-    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto" data-zen-scroll="">
-        <div className="mx-auto w-full px-5 pt-4 pb-6 sm:w-[min(680px,calc(100%-48px))] sm:px-0 sm:pt-18 lg:w-[min(720px,calc(100%-48px))] lg:pb-10 [@media(max-height:700px)]:w-[min(620px,calc(100%-48px))] [@media(max-height:700px)]:pt-5 [@media(max-height:700px)]:pb-4">
+    <ZenStage
+      phone={phone}
+      card={
+        <>
           {body}
           {turn.pages.length > 0 ? (
             <div className="relative mt-5 flex h-[62dvh] flex-col">
@@ -323,34 +376,10 @@ export function ZenItem(props: ZenItemProps) {
               />
             </div>
           ) : null}
-        </div>
-      </div>
-      <ZenDockArea narrow={false}>{dock}</ZenDockArea>
-    </div>
-  );
-}
-
-/** The dock sits below what scrolls, so nothing the user acts on is ever under it. */
-function ZenDockArea({ narrow, children }: { narrow: boolean; children: ReactNode }) {
-  return (
-    <div
-      className={cn(
-        "flex shrink-0 justify-center border-t border-border/40 bg-background",
-        narrow
-          ? "p-4"
-          : "px-3 pt-3 pb-3 sm:px-6 sm:pt-4 sm:pb-6 [@media(max-height:700px)]:px-6 [@media(max-height:700px)]:py-3",
-      )}
-    >
-      <div
-        className={cn(
-          "w-full",
-          !narrow &&
-            "sm:w-[min(680px,100%)] lg:w-[min(720px,100%)] [@media(max-height:700px)]:w-[min(620px,100%)]",
-        )}
-      >
-        {children}
-      </div>
-    </div>
+        </>
+      }
+      dock={dock}
+    />
   );
 }
 
@@ -602,20 +631,18 @@ function useZenSnooze(threadRef: ScopedThreadRef, now: string) {
 }
 
 function ZenQuestionItem({
+  item,
   machine,
   online,
-  side,
   threadRef,
   userInput,
-  phone,
   ended,
 }: {
+  item: ZenQueueItem;
   machine: ZenMachine;
   online: boolean;
-  side: boolean;
   threadRef: ScopedThreadRef;
   userInput: ThreadPendingUserInput;
-  phone: boolean;
   /** The request left the list without an answer from here. */
   ended: boolean;
 }) {
@@ -624,34 +651,72 @@ function ZenQuestionItem({
     userInput.questions,
     machine.drafts[requestId] ?? NO_DRAFTS,
   );
-  const part = useZenStore((state) => state.parts[requestId]) ?? 0;
+  const stored = useZenStore((state) => state.activeQuestion[requestId]);
   const state = zenRequestState(machine, threadRef, requestId);
   const canRespond = userInput.responseCapability !== "not_resumable";
-  const several = userInput.questions.length > 1;
+  const questions = userInput.questions;
+  const firstOpen = questions.findIndex(
+    (question) => zenAnswerLabel(question, drafts[question.id]) === null,
+  );
+  const active = Math.min(
+    questions.length - 1,
+    stored ?? (firstOpen === -1 ? questions.length - 1 : firstOpen),
+  );
+  const lines = (answered: ReadonlyArray<PendingUserInputDraftAnswer | undefined>) =>
+    questions.flatMap((question, index) => {
+      const answer = zenAnswerLabel(question, answered[index]);
+      return answer === null ? [] : [{ question: question.question, answer }];
+    });
 
   return (
     <ZenQuestions
-      side={side}
       queued={state.queued}
-      questions={userInput.questions}
+      questions={questions}
       drafts={drafts}
       answers={ended ? {} : undefined}
       sending={state.sending || state.fixed}
       disabled={ended || !canRespond || (!online && !machine.offline)}
-      part={phone && several ? Math.min(part, userInput.questions.length - 1) : null}
+      active={Math.max(0, active)}
       threadRef={threadRef}
-      onPart={(next) => setZenPart(requestId, next)}
+      onActive={(next) => setZenActiveQuestion(requestId, next)}
       onToggle={(questionId, value) => {
+        const question = questions.find((entry) => entry.id === questionId);
+        const index = question === undefined ? -1 : questions.indexOf(question);
+        if (question !== undefined && !question.multiSelect && questions.length === 1) {
+          // A lone question goes out with this pick; Back shows it as sent.
+          giveZenSent({
+            item,
+            kind: "answer",
+            lines: [
+              {
+                question: question.question,
+                answer: zenAnswerLabel(question, { selectedOptionValues: [value] }) ?? value,
+              },
+            ],
+            at: null,
+          });
+        }
         dispatchZen({ type: "toggle", requestId, questionId, value });
-        const question = userInput.questions.find((entry) => entry.id === questionId);
-        const index = question === undefined ? -1 : userInput.questions.indexOf(question);
-        if (phone && several && !question?.multiSelect && index < userInput.questions.length - 1)
-          window.setTimeout(() => setZenPart(requestId, index + 1), LEAVE_DELAY_MS);
+        if (question !== undefined && !question.multiSelect && questions.length > 1) {
+          // The outline moves to the next question still open.
+          const picked = questions.map((entry, at) => ({
+            answered: at === index || zenAnswerLabel(entry, drafts[entry.id]) !== null,
+          }));
+          setZenActiveQuestion(requestId, zenNextQuestion(picked, index));
+        }
       }}
       onCustomAnswer={(questionId, text) =>
         dispatchZen({ type: "custom", requestId, questionId, text })
       }
-      onSend={() => dispatchZen({ type: "send-answer", requestId })}
+      onSend={() => {
+        giveZenSent({
+          item,
+          kind: "answer",
+          lines: lines(questions.map((question) => drafts[question.id])),
+          at: null,
+        });
+        dispatchZen({ type: "send-answer", requestId });
+      }}
     />
   );
 }
@@ -687,21 +752,29 @@ function ZenApprovalItem({
 
 /**
  * The dock answers the section it is bound to: a free answer to a lone question, feedback on an
- * approval, or else a reply to the thread. Its text and pins belong to that request.
+ * approval, or else a reply to the thread. Its text and pins belong to that request. The options
+ * of the open question sit on it in the same box, and an @ at the start of the text turns it into
+ * a message to another session.
  */
 function ZenItemDock({
   machine,
   item,
   thread,
+  threads,
+  projects,
   dockKey,
   section,
   sectionsWaiting,
   online,
   disabled,
+  questions,
+  done,
 }: {
   machine: ZenMachine;
   item: ZenQueueItem;
   thread: EnvironmentThreadShell | null;
+  threads: ReadonlyMap<string, EnvironmentThreadShell>;
+  projects: ReadonlyMap<string, EnvironmentProject>;
   /** The request the dock answers, or the item for a reply: what its text and pins are kept by. */
   dockKey: string;
   section: ZenSection | null;
@@ -710,6 +783,8 @@ function ZenItemDock({
   /** Offline, an answer or a reply waits on this device when Zen keeps them; an approval cannot be decided. */
   online: boolean;
   disabled: boolean;
+  questions: ReactNode;
+  done: ReactNode;
 }) {
   const gt = useGT();
   const threadRef = item.thread;
@@ -732,6 +807,12 @@ function ZenItemDock({
     disabled: disabled || !online,
     offerSetup: true,
   });
+  const sendMessage = useZenSendMessage();
+  const [target, setTarget] = useState<ZenTarget | null>(null);
+  const [timing, setTiming] = useState<ZenSendTiming>("after");
+  const [highlighted, setHighlighted] = useState(0);
+  const [reopened, setReopened] = useState(false);
+  const [sentToTarget, setSentToTarget] = useState<"idle" | "sending" | "sent" | "failed">("idle");
 
   const freeQuestion = userInput !== null ? (userInput.questions[0] ?? null) : null;
   const mode =
@@ -745,20 +826,138 @@ function ZenItemDock({
   const requestStaysOpen = mode === "reply" && sectionsWaiting;
   const blocked = disabled || (!online && (mode === "feedback" || !machine.offline));
 
+  const picking = text.startsWith("@") || reopened;
+  const matches = picking
+    ? zenTargetMatches(
+        [...threads.values()].map((shell) => ({
+          ref: { environmentId: shell.environmentId, threadId: shell.id },
+          title: shell.title,
+          project: projects.get(`${shell.environmentId}:${shell.projectId}`)?.title ?? null,
+          state: shell.latestRun?.status ?? null,
+        })),
+        text.startsWith("@") ? text.slice(1) : "",
+      )
+    : [];
+  const pick = (next: ZenTarget) => {
+    setTarget(next);
+    setReopened(false);
+    setSentToTarget("idle");
+    setHighlighted(0);
+    setText("");
+  };
+  const closePicker = () => {
+    setReopened(false);
+    setHighlighted(0);
+    setText("");
+  };
+
   if (mode === null) return null;
+
+  const submitToTarget = async () => {
+    const value = text.trim();
+    const shell =
+      target === null
+        ? undefined
+        : threads.get(`${target.ref.environmentId}:${target.ref.threadId}`);
+    if (target === null || shell === undefined || value.length === 0) return;
+    setSentToTarget("sending");
+    const took = await sendMessage({
+      thread: target.ref,
+      text: value,
+      runtimeMode: shell.runtimeMode,
+      interactionMode: shell.interactionMode,
+      timing,
+    });
+    if (took) setText("");
+    setSentToTarget(took ? "sent" : "failed");
+  };
+  const submit = () => {
+    if (picking) {
+      const chosen = matches[highlighted];
+      if (chosen !== undefined) pick(chosen);
+      return;
+    }
+    if (target !== null) {
+      void submitToTarget();
+      return;
+    }
+    const typed = text.trim();
+    if (mode === "answer" && freeQuestion !== null) {
+      giveZenSent({
+        item,
+        kind: "answer",
+        lines: [{ question: freeQuestion.question, answer: typed }],
+        at: null,
+      });
+    } else if (typed.length > 0) {
+      giveZenSent({ item, kind: "reply", lines: [{ question: null, answer: typed }], at: null });
+    }
+    dispatchZen({ type: "dock-send" });
+  };
 
   return (
     <ZenDock
       textareaRef={textareaRef}
       value={text}
-      onChange={setText}
-      onSubmit={() => dispatchZen({ type: "dock-send" })}
+      onChange={(next) => {
+        setHighlighted(0);
+        setText(next);
+      }}
+      onSubmit={submit}
+      onKeyDown={(event) => {
+        if (picking) {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            const last = Math.max(0, matches.length - 1);
+            setHighlighted((index) =>
+              Math.min(last, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1))),
+            );
+            return true;
+          }
+          if (event.key === "Escape") {
+            event.preventDefault();
+            closePicker();
+            return true;
+          }
+        } else if (target !== null && event.key === "Escape") {
+          event.preventDefault();
+          setTarget(null);
+          return true;
+        }
+        return false;
+      }}
+      above={
+        picking ? (
+          <ZenTargetPicker matches={matches} highlighted={highlighted} onPick={pick} />
+        ) : target !== null ? (
+          <div className="flex flex-col gap-1.5">
+            <ZenTargetChip
+              target={target}
+              timing={timing}
+              sent={sentToTarget === "sent"}
+              onTiming={setTiming}
+              onReopen={() => setReopened(true)}
+              onClear={() => setTarget(null)}
+            />
+            {sentToTarget === "failed" ? (
+              <p role="alert" className="m-0 text-sm text-destructive">
+                {gt`Message not sent`}
+              </p>
+            ) : null}
+          </div>
+        ) : (
+          questions
+        )
+      }
+      actions={target === null && !picking ? done : null}
       placeholder={
-        mode === "feedback"
-          ? gt`Tell the agent what to do instead`
-          : requestStaysOpen || mode === "answer"
-            ? gt`Your answer`
-            : gt`Reply to the thread`
+        target !== null
+          ? gt`Message to ${{ session: target.title }}`
+          : mode === "feedback"
+            ? gt`Tell the agent what to do instead`
+            : requestStaysOpen || mode === "answer"
+              ? gt`Your answer`
+              : gt`Reply to the thread`
       }
       label={requestStaysOpen || mode !== "reply" ? gt`Your answer` : gt`Reply to the thread`}
       submitLabel={
@@ -771,7 +970,7 @@ function ZenItemDock({
       sendsAlone={hasNotes}
       lead={mode === "answer" && (freeQuestion?.options.length ?? 0) === 0}
       disabled={blocked}
-      pending={zenDockPending(machine, dockKey) || queuedFixed}
+      pending={zenDockPending(machine, dockKey) || queuedFixed || sentToTarget === "sending"}
       waiting={!online && machine.offline}
       voice={<TextFieldSpeechControls speech={speech} disabled={disabled || !online} />}
     />

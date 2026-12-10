@@ -1,7 +1,6 @@
 import type { ZenItem as ZenQueueItem } from "@t3tools/client-runtime/state/zen-queue";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
-import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { undoLatestThreadAction, useThreadUndoNotice } from "~/hooks/showThreadUndoNotice";
@@ -12,34 +11,24 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { environmentThreadDetails } from "~/state/threads";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { getMainAppHref } from "../sidebar/mainAppLocation";
+import { ZenCorner } from "./ZenCorner";
 import { ZenEmpty, ZenUndoBar } from "./ZenControls";
 import { ZenItem } from "./ZenItem";
-import { ZenQueueSheet, type ZenQueueGroup } from "./ZenQueueSheet";
-import { ZenTopBar, type ZenSegment } from "./ZenTopBar";
-import { useZenNow, useZenQueue, type ZenQueueState } from "./useZenQueue";
-import { useZenOverview } from "./useZenOverview";
+import { ZenSentCard } from "./ZenSentCard";
+import { useZenNow, useZenQueue } from "./useZenQueue";
 import { zenThreadKey } from "./zen.logic";
-import { zenCanUndo, zenKeyTarget } from "./zenMachine";
-import { dispatchZen, useZenStore } from "./zenStore";
+import { zenKeyAction, type ZenKeyContext, zenNextQuestion } from "./zenKeys";
+import { zenCanUndo, zenCardView, zenItemActions } from "./zenMachine";
+import { zenQuestionNav } from "./zenQuestionNav";
+import {
+  dispatchZen,
+  giveZenSent,
+  setZenActiveQuestion,
+  setZenViewingSent,
+  useZenStore,
+} from "./zenStore";
 
 const UNDO_SHOWN_MS = 6_000;
-
-function itemLabel(queue: ZenQueueState, item: ZenQueueItem) {
-  const thread = queue.threads.get(zenThreadKey(item.thread));
-  const project = thread ? queue.projects.get(`${thread.environmentId}:${thread.projectId}`) : null;
-  const title = item.kind === "openItem" ? (item.openItems[0]?.text ?? "") : (thread?.title ?? "");
-  // The server sends one line of what a pending request asks; the list drops its markdown marks.
-  const asked =
-    item.kind === "question" || item.kind === "approval"
-      ? thread?.source.pendingRuntimeRequest?.prompt?.replaceAll("**", "").replaceAll("`", "")
-      : undefined;
-  return {
-    project: project ?? null,
-    title,
-    said: asked || title,
-    groupKey: project ? project.id : item.thread.environmentId,
-  };
-}
 
 /** Holds the next item's requests warm, so moving on shows them at once. */
 function ZenPrefetch({ item }: { item: ZenQueueItem }) {
@@ -48,21 +37,16 @@ function ZenPrefetch({ item }: { item: ZenQueueItem }) {
 }
 
 export function ZenView() {
-  const gt = useGT();
   const navigate = useNavigate();
   const queue = useZenQueue();
-  const sessionCount = useZenOverview().overview.sections.reduce(
-    (count, section) => count + section.rows.length,
-    0,
-  );
   const phone = useMediaQuery("max-sm");
   const view = useZenStore((state) => state.machine.view);
   const lastUndo = useZenStore((state) => state.machine.undo);
   const canUndo = useZenStore((state) => zenCanUndo(state.machine));
+  const sent = useZenStore((state) => state.sent);
+  const viewingSent = useZenStore((state) => state.viewingSent);
   const threadUndo = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const [listOpen, setListOpen] = useState(false);
-  const [listFocus, setListFocus] = useState<string | null>(null);
   const [mock, setMock] = useState({ key: null as string | null, full: false, index: 0 });
   // When the machines went offline, as seen here; unknown when Zen opened already offline.
   const now = useZenNow();
@@ -72,10 +56,11 @@ export function ZenView() {
   if (queue.connection === "offline" && offline === null) setOffline({ since: now });
   if (queue.connection !== "offline" && offline !== null) setOffline(null);
 
-  const { items, current, index, keptShown, ended, refused } = view;
+  const { items, current, index, keptShown, ended } = view;
   const next = items.length > 1 && current ? items[(index + 1) % items.length] : null;
   const mockState =
     mock.key === current?.key ? mock : { key: current?.key ?? null, full: false, index: 0 };
+  const showSent = viewingSent && sent !== null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an undo is offered for a few seconds, then the bar leaves
   useEffect(() => {
@@ -87,12 +72,21 @@ export function ZenView() {
     return () => window.clearTimeout(timer);
   }, [lastUndo]);
 
-  const go = (key: string) => {
-    setListOpen(false);
-    dispatchZen({ type: "go", key });
+  const step = (direction: 1 | -1) => {
+    setZenViewingSent(false);
+    dispatchZen({ type: "step", direction });
   };
-  const step = (direction: 1 | -1) => dispatchZen({ type: "step", direction });
   const leave = () => void navigate({ href: getMainAppHref() });
+  const board = () =>
+    void navigate({
+      to: "/zen/overview",
+      search:
+        showSent && sent !== null
+          ? { from: "zen", card: sent.item.key }
+          : current
+            ? { from: "zen", card: current.key }
+            : { from: "zen" },
+    });
   const openThread = (item: ZenQueueItem) =>
     void navigate({
       to: "/$environmentId/$threadId",
@@ -115,7 +109,22 @@ export function ZenView() {
       }
       return;
     }
-    if (mod || event.altKey || isEditableFocused(target)) return;
+    const machine = useZenStore.getState().machine;
+    const key = event.key;
+    // Backspace in an empty reply goes back to the last answered card.
+    if (
+      key === "Backspace" &&
+      target instanceof HTMLTextAreaElement &&
+      target.closest("[data-zen-dock]") !== null &&
+      target.value.length === 0 &&
+      useZenStore.getState().sent !== null &&
+      !useZenStore.getState().viewingSent
+    ) {
+      event.preventDefault();
+      setZenViewingSent(true);
+      return;
+    }
+    if (mod || isEditableFocused(target)) return;
     const root = document.querySelector("[data-zen-current]");
     const click = (selector: string) => {
       const element = root?.querySelector<HTMLElement>(selector);
@@ -124,62 +133,140 @@ export function ZenView() {
       element.click();
       return true;
     };
-    const key = event.key;
-    if (key === "Escape") {
-      if (mockState.full) {
+    if (event.altKey) {
+      if (key.toLowerCase() === "k" && current !== null && zenItemActions(machine, current).keep) {
         event.preventDefault();
-        setMock({ ...mockState, full: false });
-        return;
+        dispatchZen({ type: "keep" });
       }
-      event.preventDefault();
-      leave();
       return;
     }
-    if (current === null) return;
-    if (key === "ArrowRight" || key === "j") {
+    if (key === "Escape" && mockState.full) {
       event.preventDefault();
-      step(1);
-    } else if (key === "ArrowLeft" || key === "k") {
-      event.preventDefault();
-      step(-1);
-    } else if (/^[1-9]$/.test(key)) {
-      // The machine picks the question the user is in; the page only shows the pick.
-      if (zenKeyTarget(useZenStore.getState().machine) === null) return;
-      event.preventDefault();
-      dispatchZen({ type: "key", digit: Number(key) });
-    } else if (key === "Enter") {
-      // A focused control answers its own Enter.
-      if (target instanceof HTMLElement && target.closest("button, a[href], [role=button]")) return;
-      click("[data-zen-primary]");
-    } else if (key === "/") {
-      const field = root?.querySelector<HTMLTextAreaElement>("[data-zen-dock] textarea");
-      if (field) {
+      setMock({ ...mockState, full: false });
+      return;
+    }
+    if (showSent) {
+      // The sent card answers Esc, Enter and the arrows; everything else leaves it as it is.
+      if (key === "Escape") {
         event.preventDefault();
-        field.focus();
+        board();
+      } else if (key === "Enter" && !(target instanceof HTMLElement && target.closest("button"))) {
+        event.preventDefault();
+        setZenViewingSent(false);
+      } else if (key === "ArrowRight" || key === "ArrowLeft") {
+        event.preventDefault();
+        step(key === "ArrowRight" ? 1 : -1);
       }
-    } else if (key === "s") {
-      click("[data-zen-snooze]");
-    } else if (key === "o") {
-      event.preventDefault();
-      openThread(current);
-    } else if (key === "f") {
-      click('[data-zen-mock-action="full"]');
-    } else if (key === "h") {
-      click('[data-zen-mock-action="hand"]');
-    } else if (key === "+" || key === "=") {
-      click('[data-zen-mock-action="zoom-in"]');
-    } else if (key === "-") {
-      click('[data-zen-mock-action="zoom-out"]');
-    } else if (key === "0") {
-      click('[data-zen-mock-action="fit"]');
-    } else if (key === "p") {
-      click('[data-zen-mock-action="pin"]');
-    } else if (key === "]") {
-      // A page with states steps through them; otherwise the brackets flip pages.
-      if (!click('[data-zen-mock-action="state-next"]')) click('[data-zen-mock-action="next"]');
-    } else if (key === "[") {
-      if (!click('[data-zen-mock-action="state-previous"]'))
-        click('[data-zen-mock-action="previous"]');
+      return;
+    }
+    if (current === null) {
+      if (key === "Escape") {
+        event.preventDefault();
+        board();
+      }
+      return;
+    }
+    const nav = zenQuestionNav(machine, useZenStore.getState().activeQuestion);
+    const context: ZenKeyContext = {
+      questions: nav?.questions ?? [],
+      active: nav?.active ?? 0,
+      replyHasText: false,
+      canGoBack: useZenStore.getState().sent !== null,
+    };
+    // A focused control answers its own Enter.
+    if (
+      key === "Enter" &&
+      target instanceof HTMLElement &&
+      target.closest("button, a[href], [role=button]")
+    )
+      return;
+    const action = zenKeyAction(key, event.shiftKey, context);
+    if (action === null) {
+      if (key === "Enter" && nav === null) click("[data-zen-primary]");
+      else if (key === "/") {
+        const field = root?.querySelector<HTMLTextAreaElement>("[data-zen-dock] textarea");
+        if (field) {
+          event.preventDefault();
+          field.focus();
+        }
+      } else if (key === ".") click("[data-zen-more]");
+      else if (key === "+" || key === "=") click('[data-zen-mock-action="zoom-in"]');
+      else if (key === "-") click('[data-zen-mock-action="zoom-out"]');
+      else if (key === "0") click('[data-zen-mock-action="fit"]');
+      else if (key === "]") {
+        // A page with states steps through them; otherwise the brackets flip pages.
+        if (!click('[data-zen-mock-action="state-next"]')) click('[data-zen-mock-action="next"]');
+      } else if (key === "[") {
+        if (!click('[data-zen-mock-action="state-previous"]'))
+          click('[data-zen-mock-action="previous"]');
+      }
+      return;
+    }
+    event.preventDefault();
+    switch (action.type) {
+      case "pick": {
+        if (nav === null) return;
+        const question = nav.questions[action.question];
+        const value = question?.values[action.option];
+        if (question === undefined || value === undefined) return;
+        const thread = machine.card.thread;
+        const section = zenCardView(machine).active;
+        if (thread === null || section?.kind !== "question") return;
+        const asked = section.userInput.questions[action.question];
+        const option = asked?.options[action.option];
+        if (
+          asked !== undefined &&
+          option !== undefined &&
+          nav.questions.length === 1 &&
+          !question.multiSelect
+        )
+          giveZenSent({
+            item: current,
+            kind: "answer",
+            lines: [
+              {
+                question: asked.question,
+                answer: option.label.replace(/\s*\(Recommended.*$/i, ""),
+              },
+            ],
+            at: null,
+          });
+        dispatchZen({ type: "toggle", requestId: nav.requestId, questionId: question.id, value });
+        if (nav.questions.length > 1 && !question.multiSelect)
+          setZenActiveQuestion(
+            nav.requestId,
+            zenNextQuestion(
+              nav.questions.map((entry, at) => ({
+                answered: at === action.question || entry.answered,
+              })),
+              action.question,
+            ),
+          );
+        return;
+      }
+      case "send":
+        click("[data-zen-primary]");
+        return;
+      case "focus-reply": {
+        const field = root?.querySelector<HTMLTextAreaElement>("[data-zen-dock] textarea");
+        if (field === null || field === undefined) return;
+        const dockKey = zenCardView(machine).dockKey;
+        dispatchZen({ type: "dock-text", text: (machine.dock[dockKey] ?? "") + action.text });
+        field.focus();
+        return;
+      }
+      case "move":
+        if (nav !== null) setZenActiveQuestion(nav.requestId, action.to);
+        return;
+      case "step":
+        step(action.direction);
+        return;
+      case "back":
+        setZenViewingSent(true);
+        return;
+      case "board":
+        board();
+        return;
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Zen's keys work anywhere on the page while it is open
@@ -188,79 +275,63 @@ export function ZenView() {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const segments: ZenSegment[] = items.map((item) => {
-    const label = itemLabel(queue, item);
-    return {
-      key: item.key,
-      tone: refused.includes(item.key)
-        ? "refused"
-        : item.repliedWithoutAnswer
-          ? "behind"
-          : item.kind === "reply" || item.kind === "openItem"
-            ? "read"
-            : "ask",
-      label: label.project ? `${label.project.title} / ${label.title}` : label.title,
-    };
-  });
-  const groups = new Map<string, ZenQueueGroup & { rows: ZenQueueGroup["rows"][number][] }>();
-  for (const item of items) {
-    const label = itemLabel(queue, item);
-    const group = groups.get(label.groupKey) ?? {
-      key: label.groupKey,
-      project: label.project,
-      title: label.project?.title ?? gt`Other`,
-      rows: [],
-    };
-    group.rows.push({ key: item.key, kind: item.kind, text: label.said });
-    groups.set(label.groupKey, group);
-  }
-
   const thread = current ? (queue.threads.get(zenThreadKey(current.thread)) ?? null) : null;
   const project = thread
     ? (queue.projects.get(`${thread.environmentId}:${thread.projectId}`) ?? null)
     : null;
+  const sentThread = sent ? (queue.threads.get(zenThreadKey(sent.item.thread)) ?? null) : null;
+  const sentProject = sentThread
+    ? (queue.projects.get(`${sentThread.environmentId}:${sentThread.projectId}`) ?? null)
+    : null;
   const undoShortcut = shortcutLabelForCommand(keybindings, "thread.undo");
+  // An answer or a reply says nothing on the surface: the next card is simply there.
+  const undoShown =
+    lastUndo !== null && lastUndo.action !== "answered" && lastUndo.action !== "replied"
+      ? lastUndo
+      : null;
+  const left = Math.max(0, items.length - (current !== null && !keptShown ? 1 : 0));
 
   return (
     <div
       data-zen=""
       className="relative flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-background text-foreground"
     >
-      <ZenTopBar
-        segments={segments}
-        currentKey={keptShown ? null : (current?.key ?? null)}
+      <ZenCorner
+        left={left}
+        canGoBack={sent !== null && !showSent}
+        onBoard={board}
+        onBack={() => setZenViewingSent(true)}
         connection={queue.connection}
         offlineSince={offline?.since ?? null}
-        onSelect={go}
-        onPrevious={() => step(-1)}
-        onNext={() => step(1)}
-        sessionCount={sessionCount}
-        onOpenOverview={() =>
-          void navigate({
-            to: "/zen/overview",
-            search: current ? { from: "zen", card: current.key } : { from: "zen" },
-          })
-        }
         onOpenConnections={() => void navigate({ to: "/settings/connections" })}
-        onLeave={leave}
         hostScope={queue.hostScope}
         onClearHostScope={queue.clearHostScope}
       />
-      {current === null ? (
+      {showSent && sent !== null ? (
+        <div data-zen-current="" className="relative flex min-h-0 flex-1">
+          <ZenSentCard
+            sent={sent}
+            thread={sentThread}
+            project={sentProject}
+            phone={phone}
+            onNext={() => setZenViewingSent(false)}
+            onOpenThread={() => openThread(sent.item)}
+            onOpenProject={board}
+          />
+        </div>
+      ) : current === null ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <ZenEmpty unknownMachines={queue.unknownMachines} onLeave={leave} />
         </div>
       ) : (
-        <div
-          key={current.key}
-          data-zen-current=""
-          className="relative flex min-h-0 flex-1 motion-safe:animate-zen-enter"
-        >
+        <div key={current.key} data-zen-current="" className="relative flex min-h-0 flex-1">
           <ZenItem
             key={current.key}
             item={current}
             thread={thread}
             project={project}
+            threads={queue.threads}
+            projects={queue.projects}
             online={queue.connectedEnvironmentIds.has(current.thread.environmentId)}
             ended={ended}
             phone={phone}
@@ -269,20 +340,18 @@ export function ZenView() {
             onMockFullChange={(full) => setMock({ ...mockState, full })}
             onMockIndexChange={(mockIndex) => setMock({ ...mockState, index: mockIndex })}
             onOpenThread={() => openThread(current)}
-            onOpenProject={() => {
-              setListFocus(itemLabel(queue, current).groupKey);
-              setListOpen(true);
-            }}
+            onOpenProject={board}
+            onLeave={leave}
           />
         </div>
       )}
       {next ? <ZenPrefetch item={next} /> : null}
-      {lastUndo !== null || threadUndo !== null ? (
+      {undoShown !== null || threadUndo !== null ? (
         <div className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center px-4 sm:bottom-28">
-          {lastUndo !== null ? (
+          {undoShown !== null ? (
             <ZenUndoBar
-              key={lastUndo.id}
-              action={lastUndo.action}
+              key={undoShown.id}
+              action={undoShown.action as Exclude<typeof undoShown.action, "answered" | "replied">}
               shortcutLabel={undoShortcut}
               onUndo={canUndo ? () => dispatchZen({ type: "undo" }) : null}
             />
@@ -297,14 +366,6 @@ export function ZenView() {
           )}
         </div>
       ) : null}
-      <ZenQueueSheet
-        open={listOpen}
-        groups={[...groups.values()]}
-        currentKey={current?.key ?? null}
-        focusGroupKey={listFocus}
-        onOpenChange={setListOpen}
-        onSelect={go}
-      />
     </div>
   );
 }
