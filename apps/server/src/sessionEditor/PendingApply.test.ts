@@ -15,6 +15,7 @@ import {
   makeStore,
   memoryBackend,
   PendingApplyError,
+  REVISION_AT_TURN_END,
   type PendingApplyBackend,
   type PendingApplyEntry,
   type PendingApplyPorts,
@@ -74,6 +75,24 @@ it.effect("waits during the turn and writes once when it ends", () =>
     assert.equal(h.applied.length, 1);
     assert.deepEqual(h.applied[0]?.changes, ["c1"]);
     assert.equal(yield* service.get(threadId), null);
+  }),
+);
+
+it.effect("changes armed during a turn apply although the turn changed the file", () =>
+  Effect.gen(function* () {
+    const h = harness(memoryBackend());
+    h.running.value = true;
+    const { service } = yield* h.service;
+    yield* service.arm({
+      threadId,
+      mode: "after_turn",
+      changes: ["c1"],
+      baseRevision: REVISION_AT_TURN_END,
+    });
+    h.running.value = false;
+    h.revision.value = "r2";
+    yield* service.onTurnEnded(threadId);
+    assert.equal(h.applied.length, 1);
   }),
 );
 
