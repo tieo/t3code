@@ -1495,17 +1495,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // attempt beside it, which the wait's own resubscribe would then restart.
   const retryRequests = yield* SubscriptionRef.make(0);
   const waitingToRetry = yield* Ref.make(false);
-  const retryWait = (delay: Duration.Input) =>
-    Ref.set(waitingToRetry, true).pipe(
-      Effect.andThen(
-        Effect.raceFirst(
-          Effect.sleep(delay),
-          SubscriptionRef.changes(retryRequests).pipe(Stream.drop(1), Stream.runHead),
-        ),
-      ),
-      Effect.ensuring(Ref.set(waitingToRetry, false)),
-      Effect.asVoid,
-    );
+  // `before` runs once the wait counts as pending, so a retry the user asks for in reaction
+  // to it always finds the wait there to end.
+  const retryWait = (delay: Duration.Input, before: Effect.Effect<void> = Effect.void) =>
+    Effect.gen(function* () {
+      yield* Ref.set(waitingToRetry, true);
+      const requested = yield* SubscriptionRef.get(retryRequests);
+      yield* before;
+      yield* SubscriptionRef.changes(retryRequests).pipe(
+        Stream.filter((count) => count !== requested),
+        Stream.runHead,
+        Effect.timeoutOrElse({ duration: delay, orElse: () => Effect.void }),
+      );
+    }).pipe(Effect.ensuring(Ref.set(waitingToRetry, false)), Effect.asVoid);
   const retryNow = Effect.gen(function* () {
     yield* SubscriptionRef.update(retryRequests, (count) => count + 1);
     if (!(yield* Ref.get(waitingToRetry))) yield* Queue.offer(resubscribes, undefined);
@@ -1514,13 +1516,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const backOffAfterDefect = Effect.suspend(() => {
     const retryDelay = subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, defectRetries);
     defectRetries += 1;
-    return setStreamError(THREAD_SYNC_ERROR, "apply").pipe(Effect.andThen(retryWait(retryDelay)));
+    return retryWait(retryDelay, setStreamError(THREAD_SYNC_ERROR, "apply"));
   });
   // The request counts as unanswered only once frames came in after it with nothing for it:
   // a large answer holds back every frame behind it on the socket.
   let requestGeneration = 0;
-  const watchForSilence = (inboundFrames: Effect.Effect<number>) =>
-    Effect.gen(function* () {
+  const watchForSilence = Effect.fn("EnvironmentThreadState.watchForSilence")(function* (
+    inboundFrames: Effect.Effect<number>,
+  ) {
       const generation = ++requestGeneration;
       const before = yield* inboundFrames;
       yield* Effect.sleep(HOST_SILENCE_AFTER);
@@ -1543,8 +1546,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         yield* startAttempt;
         const deltaRetryDelay = yield* Ref.getAndSet(pendingDeltaResyncDelay, undefined);
         if (deltaRetryDelay !== undefined) {
-          yield* setStreamError(THREAD_SYNC_ERROR, "apply");
-          yield* retryWait(deltaRetryDelay);
+          yield* retryWait(deltaRetryDelay, setStreamError(THREAD_SYNC_ERROR, "apply"));
         }
         const current = yield* SubscriptionRef.get(state);
         // Imports can restore a deleted thread under its id. Check once per attempt

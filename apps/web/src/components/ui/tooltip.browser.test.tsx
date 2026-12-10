@@ -187,7 +187,7 @@ it("shows hover cards again once an open popover unmounts without closing", asyn
   }
   await using screen = await render(<Harness />);
   await expect.element(page.getByText("Inside")).toBeVisible();
-  screen.getByRole("button", { name: "Remove panel" }).element().click();
+  await userEvent.click(screen.getByRole("button", { name: "Remove panel" }));
   await expect.element(page.getByText("Inside")).not.toBeInTheDocument();
 
   await userEvent.hover(screen.getByRole("button", { name: "Thread row" }));
