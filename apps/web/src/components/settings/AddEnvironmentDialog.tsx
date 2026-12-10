@@ -296,6 +296,17 @@ export function AddEnvironmentDialog({
       const failure = isAtomCommandInterrupted(result) ? null : squashAtomCommandFailure(result);
       const saved = isConnectionBlockedError(failure) ? failure.savedEnvironmentId : undefined;
       if (saved !== undefined && session === savedBackendSessionRef.current) {
+        if (!servesThisPage(remotePairingInput)) {
+          onErrorChange(
+            m(
+              msg(
+                "This is the environment that serves this app. Open its address to pair it again.",
+              ),
+            ),
+          );
+          setIsAddingSavedBackend(false);
+          return;
+        }
         setListed({
           environmentId: saved,
           label:
@@ -330,11 +341,15 @@ export function AddEnvironmentDialog({
       return;
     }
     handleOpenChange(false);
+    const pairedAgain =
+      routeTarget === null && prefill === null
+        ? savedEnvironments.find((environment) => environment.environmentId === result.value)
+        : undefined;
     toastManager.add(
-      listed !== null && routeTarget === null && prefill === null
+      pairedAgain !== undefined
         ? {
             type: "success",
-            title: gt`${{ environment: listed.label }} paired again`,
+            title: gt`${{ environment: pairedAgain.label }} paired again`,
           }
         : routeTarget
           ? {
@@ -795,17 +810,21 @@ export function AddEnvironmentDialog({
 }
 
 /** Replaces this page's own session when the address is the page's origin; elsewhere it cannot. */
+/** Whether the pairing address is this page's own origin, the only place its session lives. */
+function servesThisPage(input: { readonly host: string; readonly pairingCode: string }) {
+  try {
+    const target = resolveRemotePairingTarget(input);
+    return new URL(target.httpBaseUrl).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 async function pairPrimaryEnvironment(input: {
   readonly host: string;
   readonly pairingCode: string;
 }) {
-  const target = resolveRemotePairingTarget(input);
-  if (new URL(target.httpBaseUrl).origin !== window.location.origin) {
-    throw new Error(
-      m(msg("This is the environment that serves this app. Open its address to pair it again.")),
-    );
-  }
-  await submitServerAuthCredential(target.credential);
+  await submitServerAuthCredential(resolveRemotePairingTarget(input).credential);
 }
 
 /** The listed environment an address answered as, and what this client's session there lacks. */
