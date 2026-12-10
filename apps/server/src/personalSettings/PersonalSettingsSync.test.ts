@@ -1,0 +1,198 @@
+import { it } from "@effect/vitest";
+import { EnvironmentId, type PersonalSettingsDocument } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as Stream from "effect/Stream";
+import { HttpClient, HttpClientResponse, HttpRouter } from "effect/http";
+import { describe, expect } from "vite-plus/test";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import { PersonalSettings } from "./PersonalSettings.ts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { layer as syncLayer, PersonalSettingsSync, routeLayer } from "./PersonalSettingsSync.ts";
+
+const PEER = EnvironmentId.make("peer");
+const SELF = EnvironmentId.make("self");
+
+const reply: PersonalSettingsDocument = {
+  entries: {
+    "server.continueLimitedThreadsDownModelChain": {
+      value: true,
+      setAt: "000001000000000.000000",
+      by: PEER,
+    },
+  },
+};
+
+/** One linked peer that answers every exchange with `status` and `body`. */
+const harness = (input: {
+  readonly seed: EnvironmentId | null;
+  readonly status: number;
+  readonly body?: string;
+}) => {
+  const merges: Array<EnvironmentId | null> = [];
+  const warnings: Array<string> = [];
+  const layer = syncLayer.pipe(
+    Layer.provide(
+      Layer.succeed(PersonalSettings, {
+        document: Effect.succeed({ entries: {} }),
+        seed: Effect.succeed(input.seed),
+        merge: (_remote, from) =>
+          Effect.sync(() => {
+            merges.push(from);
+            return { entries: {} };
+          }),
+        recordClientEdits: () => Effect.succeed({ entries: {} }),
+        changes: Stream.empty,
+      }),
+    ),
+    Layer.provide(
+      Layer.succeed(PeerLinks.PeerLinks, {
+        enabled: Effect.succeed(true),
+        names: Effect.succeed([{ environmentId: PEER, label: "Peer" }]),
+        resolve: () => Effect.succeed({ url: "http://peer.invalid", token: "token" } as never),
+      } as unknown as PeerLinks.PeerLinks["Service"]),
+    ),
+    Layer.provide(
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(input.body ?? JSON.stringify({ document: reply }), {
+                status: input.status,
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+    Layer.provide(
+      Layer.succeed(ServerEnvironment.ServerEnvironment, {
+        getEnvironmentId: Effect.succeed(SELF),
+        getDescriptor: Effect.die("unused"),
+      }),
+    ),
+  );
+  const logger = Logger.layer(
+    [
+      Logger.make(({ message }) => {
+        warnings.push(String(message));
+      }),
+    ],
+    { mergeWithExisting: false },
+  );
+  return { layer: Layer.merge(layer, logger), merges, warnings };
+};
+
+describe("personal settings sync", () => {
+  it.effect("ignores a reply from a machine this one links to but did not choose as seed", () => {
+    const { layer, merges } = harness({ seed: null, status: 200 });
+    return Effect.gen(function* () {
+      const sync = yield* PersonalSettingsSync;
+      yield* sync.syncNow;
+      expect(merges).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("applies the reply when it comes from the configured seed", () => {
+    const { layer, merges } = harness({ seed: PEER, status: 200 });
+    return Effect.gen(function* () {
+      const sync = yield* PersonalSettingsSync;
+      yield* sync.syncNow;
+      expect(merges.length).toBeGreaterThan(0);
+      expect(new Set(merges)).toEqual(new Set([PEER]));
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("says a refused link once, not on every round", () => {
+    const { layer, warnings } = harness({ seed: PEER, status: 404 });
+    return Effect.gen(function* () {
+      const sync = yield* PersonalSettingsSync;
+      yield* sync.syncNow;
+      yield* sync.syncNow;
+      yield* sync.syncNow;
+      expect(warnings.filter((message) => message.includes("did not sync"))).toHaveLength(1);
+      const [status] = yield* sync.status;
+      expect(status?.problem).toContain("version without settings sync");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("stops reading a reply past the cap, with no length header to go by", () => {
+    const { layer, merges } = harness({
+      seed: PEER,
+      status: 200,
+      body: `{"document":{"entries":{},"pad":"${"x".repeat(300 * 1024)}"}}`,
+    });
+    return Effect.gen(function* () {
+      const sync = yield* PersonalSettingsSync;
+      yield* sync.syncNow;
+      expect(merges).toEqual([]);
+      const [status] = yield* sync.status;
+      expect(status?.problem).toContain("more settings than sync accepts");
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("personal settings exchange route", () => {
+  const SEED = EnvironmentId.make("seed");
+  const LAPTOP = EnvironmentId.make("laptop");
+
+  it.effect("takes the sender from the link's session, never from what the request says", () =>
+    Effect.gen(function* () {
+      const senders: Array<EnvironmentId | null> = [];
+      const { handler, dispose } = HttpRouter.toWebHandler(
+        routeLayer.pipe(
+          Layer.provideMerge(
+            Layer.succeed(PersonalSettings, {
+              document: Effect.succeed({ entries: {} }),
+              seed: Effect.succeed(SEED),
+              merge: (_remote, from) =>
+                Effect.sync(() => {
+                  senders.push(from);
+                  return { entries: {} };
+                }),
+              recordClientEdits: () => Effect.succeed({ entries: {} }),
+              changes: Stream.empty,
+            }),
+          ),
+          Layer.provideMerge(
+            Layer.succeed(EnvironmentAuth.EnvironmentAuth, {
+              authenticateMcpClient: () =>
+                Effect.succeed({
+                  sessionId: "session",
+                  label: "T3 Code · laptop",
+                  access: "full-access",
+                  peerLink: true,
+                  peerEnvironmentId: LAPTOP,
+                }),
+            } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
+          ),
+          Layer.provideMerge(
+            Layer.succeed(ServerSettings.ServerSettingsService, {
+              getSettings: Effect.succeed({ linkedEnvironmentsEnabled: true }),
+            } as unknown as ServerSettings.ServerSettingsService["Service"]),
+          ),
+        ),
+        { disableLogger: true },
+      );
+      yield* Effect.addFinalizer(() => Effect.promise(dispose));
+      const response = yield* Effect.promise(() =>
+        handler(
+          new Request("http://localhost/api/links/personal-settings", {
+            method: "POST",
+            headers: { authorization: "Bearer token", "content-type": "application/json" },
+            // A full-access link that is not the seed claims to be it.
+            body: JSON.stringify({ from: SEED, document: { entries: {} } }),
+          }),
+        ),
+      );
+      expect(response.status).toBe(200);
+      expect(senders).toEqual([LAPTOP]);
+    }).pipe(Effect.scoped),
+  );
+});
