@@ -17,11 +17,13 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -59,6 +61,8 @@ const DIGEST_USER_WINDOW = 40;
 /** The newest agent messages a digest reads; the blocks cut from them are capped further. */
 const DIGEST_MESSAGE_WINDOW = 80;
 const DIGEST_TIMEOUT = "60 seconds";
+/** Digests that call the model at once; the rest wait, so a burst of turn ends is not a burst of calls. */
+const DIGEST_CONCURRENCY = 2;
 const OVERDUE_MESSAGE_PREFIX = "message:info-overdue:";
 /** Tries an overdue alert gets before its waits are marked undeliverable on the session. */
 const ALERT_TRIES = 5;
@@ -90,6 +94,8 @@ export class InfoReactor extends Context.Service<
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
+    /** Resolves once the digests that `handle` started have ended. */
+    readonly digestsIdle: Effect.Effect<void>;
     /** What passes without an event: phone steps past their eta, overdue alerts, spent limits. */
     readonly sweep: () => Effect.Effect<
       void,
@@ -107,6 +113,9 @@ const make = Effect.gen(function* () {
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const fileSystem = yield* FileSystem.FileSystem;
   const firstCompletion = firstSighting(1000);
+  const scope = yield* Effect.scope;
+  const digestGate = yield* Semaphore.make(DIGEST_CONCURRENCY);
+  const digests = new Set<Fiber.Fiber<void>>();
 
   const shadowCheck = Effect.fn("InfoReactor.shadowCheck")(function* (
     runId: string,
@@ -354,7 +363,17 @@ const make = Effect.gen(function* () {
         yield* guardedCheck(run.id, reply);
       }
       if (reply.trim() !== "" && !isTrivialTurn(records.turnItems, reply)) {
-        yield* digestRun(event.threadId, run.id);
+        // A digest takes up to a minute and the stream handles events one after another, so it runs
+        // beside it; beginDigest keeps one digest per run.
+        const fiber = yield* digestRun(event.threadId, run.id).pipe(
+          digestGate.withPermits(1),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("zen digest failed", { threadId: event.threadId, cause }),
+          ),
+          Effect.forkIn(scope),
+        );
+        digests.add(fiber);
+        fiber.addObserver(() => digests.delete(fiber));
       }
     },
     (effect, event) =>
@@ -531,7 +550,9 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return { start, handle, sweep } satisfies InfoReactor["Service"];
+  const digestsIdle = Effect.suspend(() => Fiber.awaitAll([...digests]));
+
+  return { start, handle, digestsIdle, sweep } satisfies InfoReactor["Service"];
 });
 
 export const layer = Layer.effect(InfoReactor, make);

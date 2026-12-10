@@ -11,6 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -159,6 +160,9 @@ const scenario = <A, E>(
   generate: (decisionId: InfoItemId) => Effect.Effect<string, SignedOut>,
   body: (context: {
     readonly infos: InfoItems.InfoItems["Service"];
+    /** The run's event handled, as the event stream hands it over. */
+    readonly handled: Effect.Effect<void>;
+    /** The event handled and the digest it started finished. */
     readonly complete: Effect.Effect<void>;
   }) => Effect.Effect<A, E>,
   stored?: ReadonlyArray<(typeof messages)[number]>,
@@ -176,7 +180,11 @@ const scenario = <A, E>(
       threadId: thread,
       payload: { id: run, status: "completed" },
     } as unknown as OrchestrationV2DomainEvent;
-    return yield* body({ infos, complete: reactions.handle(completed) });
+    return yield* body({
+      infos,
+      handled: reactions.handle(completed),
+      complete: reactions.handle(completed).pipe(Effect.andThen(reactions.digestsIdle)),
+    });
   }).pipe(Effect.provide(layerFor(() => generate(holder.id), stored)));
 
 const digestOf = (infos: InfoItems.InfoItems["Service"]) =>
@@ -242,6 +250,23 @@ it.effect("a model that never answers fails the digest after 60 seconds", () =>
         assert.strictEqual((yield* digestOf(infos))?.status, "pending");
         yield* TestClock.adjust("31 seconds");
         yield* Fiber.join(fiber);
+        assert.strictEqual((yield* digestOf(infos))?.status, "failed");
+      }),
+  ),
+);
+
+it.effect("a digest that never answers does not hold the next event of the stream", () =>
+  scenario(
+    () => Effect.never,
+    ({ infos, handled, complete }) =>
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(handled.pipe(Effect.timeoutOption("1 second")));
+        yield* TestClock.adjust("1 second");
+        assert.isTrue(Option.isSome(yield* Fiber.join(fiber)));
+        assert.strictEqual((yield* digestOf(infos))?.status, "pending");
+        const rest = yield* Effect.forkChild(complete);
+        yield* TestClock.adjust("61 seconds");
+        yield* Fiber.join(rest);
         assert.strictEqual((yield* digestOf(infos))?.status, "failed");
       }),
   ),
