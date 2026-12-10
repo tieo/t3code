@@ -2895,6 +2895,11 @@
   "279a88b41264b2ee": "Les préférences de routage des pull requests ne sont pas disponibles sur ce client.",
   "6321741d2a855181": "Cet environnement n’a pas de point de terminaison de connexion enregistré.",
   "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
+  "d1e6755c9ba29266": [
+    "That address claims to be ",
+    ["host"],
+    ", which is already saved. Add it as a route from that environment's settings instead."
+  ],
   "dbd54874f8c4c135": "L’ordre des routes doit lister chaque route enregistrée une seule fois.",
   "35ae3cbd471897be": [
     "Le profil de connexion ",
@@ -7513,7 +7518,7 @@
   "dd2ac2de2ccbf08b": "Démarrer sans projet",
   "b811b5f23bd8c714": ["Les autorisations de ", ["label"], " ont changé"],
   "84e3d9146dd3e79f": "Cette connexion utilise encore les anciennes autorisations ; certaines actions peuvent donc ne plus être disponibles. Appairez-la à nouveau avec un nouveau lien qui a les autorisations nécessaires.",
-  "0456cc6a5159b7f9": "Ouvrir Partage et accès",
+  "79e52df5f75754f4": "Get access",
   "5f1f54e42cd5b57a": "Worktree précédent",
   "68b22e747355ffc4": ["Clonage de ", ["name"]],
   "744985ab3a0d1e4e": "Annuler",
@@ -11345,7 +11350,6 @@
   "b526890a6850ee95": "Actualiser les microphones",
   "9ed5508f0bc1e2fa": "Autres modèles",
   "0bd010593ad7eac7": "Choisir un modèle",
-  "79e52df5f75754f4": "Get access",
   "a749074814609067": "Télécharger le modèle",
   "efd1be7cc04dd85d": [
     "Recommandé pour ",

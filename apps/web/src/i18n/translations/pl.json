@@ -3532,6 +3532,11 @@
   "279a88b41264b2ee": "Preferencje routingu pull requestów są niedostępne w tym kliencie.",
   "6321741d2a855181": "To środowisko nie ma zapisanego punktu końcowego połączenia.",
   "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
+  "d1e6755c9ba29266": [
+    "That address claims to be ",
+    ["host"],
+    ", which is already saved. Add it as a route from that environment's settings instead."
+  ],
   "dbd54874f8c4c135": "Kolejność tras musi zawierać każdą zapisaną trasę dokładnie raz.",
   "35ae3cbd471897be": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem bearer."],
   "da5aa1c1c5cb3638": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem SSH."],
@@ -8225,7 +8230,7 @@
   "dd2ac2de2ccbf08b": "Zacznij bez projektu",
   "b811b5f23bd8c714": ["Uprawnienia dla ", ["label"], " uległy zmianie"],
   "84e3d9146dd3e79f": "To połączenie nadal używa starych uprawnień, więc niektóre działania mogą już być niedostępne. Sparuj ponownie, używając nowego linku z potrzebnymi uprawnieniami.",
-  "0456cc6a5159b7f9": "Otwórz Udostępnianie i dostęp",
+  "79e52df5f75754f4": "Get access",
   "5f1f54e42cd5b57a": "Poprzedni katalog roboczy",
   "68b22e747355ffc4": ["Klonowanie ", ["name"]],
   "744985ab3a0d1e4e": "Anuluj",
@@ -12271,7 +12276,6 @@
   "b526890a6850ee95": "Odśwież mikrofony",
   "9ed5508f0bc1e2fa": "Inne modele",
   "0bd010593ad7eac7": "Wybierz model",
-  "79e52df5f75754f4": "Get access",
   "a749074814609067": "Pobierz model",
   "efd1be7cc04dd85d": [
     "Zalecany dla ",

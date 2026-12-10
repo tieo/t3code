@@ -2129,8 +2129,6 @@
   "82d9625338708d43": "打开设置",
   "01b45ad6a6f25940": "二维码无效",
   "67fd501fd7aa6a46": "无法识别扫描的二维码。",
-  "afd8235852fa6162": ["Pair ", ["environment"], " again"],
-  "db4804c2122ac711": "Pair again",
   "43f4881f5172b3f8": "轻点以扫描",
   "fe7ed9a799b19956": ["扫描 ", ["command"], " 或桌面端“连接”设置中的二维码"],
   "aa07e5e83f9b1045": "或手动输入",
@@ -2225,6 +2223,7 @@
   "b7a9f45c51f95881": ["登录你的 T3 账户以设置 ", ["product"], "。"],
   "ec88a8212d95fe67": "不再显示",
   "e8e12c7dce4fcfdb": ["Get full access to ", ["environment"]],
+  "db4804c2122ac711": "Pair again",
   "3e9397b81893b8ba": [["label"], " did not take that code"],
   "530d2e601ef5edca": ["Could not pair ", ["environment"], " again"],
   "79e52df5f75754f4": "Get access",
@@ -6742,6 +6741,11 @@
   "279a88b41264b2ee": "此客户端无法使用 pull request 路由偏好设置。",
   "6321741d2a855181": "此环境没有已保存的连接端点。",
   "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
+  "d1e6755c9ba29266": [
+    "That address claims to be ",
+    ["host"],
+    ", which is already saved. Add it as a route from that environment's settings instead."
+  ],
   "dbd54874f8c4c135": "路由顺序必须包含每条已保存的路由，且不能重复。",
   "35ae3cbd471897be": ["连接配置 ", ["connectionId"], " 不是 Bearer 连接。"],
   "da5aa1c1c5cb3638": ["连接配置 ", ["connectionId"], " 不是 SSH 连接。"],
@@ -9880,6 +9884,12 @@
   "4d1c8a139b5f9076": "语音引擎无法处理完整的录音。未添加任何文本。请重试听写。",
   "643be3611cc2511b": "语音识别无法处理完整的录音。未添加任何文本。请重试听写。",
   "0a60a223d64956ab": ["语音转写无法准备此语言。请检查 ", ["service"], " 后重试。"],
+  "063bcb497a48e505": [
+    "在 ",
+    ["environment"],
+    " 的设置 → 共享与访问中或使用 `t3 auth pairing create` 创建配对码，然后在此输入。"
+  ],
+  "5b10cce68e78cb71": ["Pairing code from ", ["label"]],
   "aa738d5fa6a52e05": "此连接无法更改附件。",
   "887ada5ce3e05577": "编辑此消息前，请先从输入框中移除附件。",
   "3326a14ee3ac5341": "添加到对话",
@@ -10286,11 +10296,6 @@
   "ce40c21be0818962": "复制追踪 ID",
   "c084c4ddc415080e": ["复制追踪 ID ", ["traceId"]],
   "5cfe84c84ebab779": ["连接到 ", ["environment"]],
-  "063bcb497a48e505": [
-    "在 ",
-    ["environment"],
-    " 的设置 → 共享与访问中或使用 `t3 auth pairing create` 创建配对码，然后在此输入。"
-  ],
   "7faad0b047fe4aa9": "扫描二维码",
   "b39cfcc77695cca9": "或手动输入",
   "5aecefdf7630f733": "轻点以扫描",
@@ -11035,8 +11040,6 @@
   "b42f1e77c4462130": "所有用它进行听写的人都将失去访问权限。",
   "ecfde332cd778baf": "移除密钥",
   "a2f4d7c36423bbe5": "没有匹配的转写模型。",
-  "2145e78a386ae9c7": [["environment"], " needs a pairing code"],
-  "5b10cce68e78cb71": ["Pairing code from ", ["label"]],
   "13ae98076a9970ef": ["移除 ", ["route"], "？"],
   "78901263cee625c0": "你的权限",
   "d1df54e97a50d299": [["scope"], "：已允许"],
