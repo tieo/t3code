@@ -15191,5 +15191,6 @@
   "d9f51aa633114ebb": "Konfiguracja hosta",
   "84173d68900b5a55": "Wiadomości",
   "368eb73a01ecd1b4": "Synchronizacja",
-  "5faf0c9cfdacd037": "Poprzednia próba"
+  "5faf0c9cfdacd037": "Poprzednia próba",
+  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]]
 }

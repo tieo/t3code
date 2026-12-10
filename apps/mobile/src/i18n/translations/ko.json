@@ -13252,5 +13252,6 @@
   "d9f51aa633114ebb": "호스트 구성",
   "84173d68900b5a55": "메시지",
   "368eb73a01ecd1b4": "동기화",
-  "5faf0c9cfdacd037": "이전 시도"
+  "5faf0c9cfdacd037": "이전 시도",
+  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]]
 }

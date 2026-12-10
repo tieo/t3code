@@ -14966,5 +14966,6 @@
   "d9f51aa633114ebb": "Настройки хоста",
   "84173d68900b5a55": "Сообщения",
   "368eb73a01ecd1b4": "Синхронизация",
-  "5faf0c9cfdacd037": "Предыдущая попытка"
+  "5faf0c9cfdacd037": "Предыдущая попытка",
+  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]]
 }
