@@ -12,7 +12,7 @@ const setup = Effect.gen(function* () {
   const root = yield* fs.makeTempDirectoryScoped();
   const memoryDir = path.join(root, "memory");
   yield* fs.makeDirectory(memoryDir, { recursive: true });
-  yield* fs.writeFileString(path.join(memoryDir, "MEMORY.md"), "- [a](a.md) — about a\n");
+  yield* fs.writeFileString(path.join(memoryDir, "MEMORY.md"), "- [a](a.md): about a\n");
   yield* fs.writeFileString(path.join(memoryDir, "a.md"), "alpha");
   const ctx: MemoryContext = {
     memoryDir,
@@ -74,7 +74,7 @@ it.effect("add appends an index line and delete removes it", () =>
     );
     expect(added.indexUpdated).toBe(true);
     const index = path.join(memoryDir, "MEMORY.md");
-    expect(yield* fs.readFileString(index)).toContain("- [Bee](b.md) — about b");
+    expect(yield* fs.readFileString(index)).toContain("- [Bee](b.md): about b");
     expect(yield* fs.readFileString(index)).toContain("(a.md)");
     const deleted = yield* files.remove(ctx, "project/b.md", added.file.revision);
     expect(deleted.indexUpdated).toBe(true);
@@ -86,17 +86,22 @@ it.effect("add appends an index line and delete removes it", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect("lists with size, writer mark and the 204 file limit; refuses bad names and oversize", () =>
-  Effect.gen(function* () {
-    const { fs, path, ctx, memoryDir, files } = yield* setup;
-    for (let i = 0; i < 210; i += 1) yield* fs.writeFileString(path.join(memoryDir, `n${i}.md`), "x");
-    const [project] = yield* files.list(ctx);
-    expect(project!.files.length).toBe(204);
-    expect(project!.truncated).toBe(true);
-    expect(project!.files.find((file) => file.name === "a.md")?.writtenByThread).toBe(true);
-    const bad = yield* files.save(ctx, "project/../x.md", "x", null).pipe(Effect.flip);
-    expect(bad.reason).toBe("invalid-name");
-    const big = yield* files.save(ctx, "project/big.md", "x".repeat(53 * 1024), null).pipe(Effect.flip);
-    expect(big.reason).toBe("too-large");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+it.effect(
+  "lists with size, writer mark and the 204 file limit; refuses bad names and oversize",
+  () =>
+    Effect.gen(function* () {
+      const { fs, path, ctx, memoryDir, files } = yield* setup;
+      for (let i = 0; i < 210; i += 1)
+        yield* fs.writeFileString(path.join(memoryDir, `n${i}.md`), "x");
+      const [project] = yield* files.list(ctx);
+      expect(project!.files.length).toBe(204);
+      expect(project!.truncated).toBe(true);
+      expect(project!.files.find((file) => file.name === "a.md")?.writtenByThread).toBe(true);
+      const bad = yield* files.save(ctx, "project/../x.md", "x", null).pipe(Effect.flip);
+      expect(bad._tag === "MemoryFileError" && bad.reason).toBe("invalid-name");
+      const big = yield* files
+        .save(ctx, "project/big.md", "x".repeat(53 * 1024), null)
+        .pipe(Effect.flip);
+      expect(big._tag === "MemoryFileError" && big.reason).toBe("too-large");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
