@@ -1075,9 +1075,6 @@ export default function ChatView(props: ChatViewProps) {
       ? getUserQueuedThreadRuns(serverProjection).filter((run) => run.queueHeld === true)
       : [];
   const hasHeldUserQueuedRuns = heldUserQueuedRuns.length > 0;
-  const heldUserQueueUsageLimited = heldUserQueuedRuns.some(
-    (run) => run.queueHoldReason === "usageLimit",
-  );
   const resumableRunId =
     !isServerThread || serverProjection === null
       ? null
@@ -4414,7 +4411,6 @@ export default function ChatView(props: ChatViewProps) {
                                   !hasHeldUserQueuedRuns && canResume && missingWorkspace === null
                                 }
                                 outboxTray={heldQueueOutbox}
-                                highlightModelPicker={heldUserQueueUsageLimited}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread
