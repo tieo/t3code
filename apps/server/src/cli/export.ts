@@ -26,7 +26,7 @@ const exportTurnsCommand = Command.make("turns", {
   ...authLocationFlags,
   since: Flag.Int("since").pipe(
     Flag.withDescription(
-      "The cursor the previous run printed last; 0 reads everything this machine still keeps.",
+      "The cursor the previous run printed last (a time in epoch milliseconds); 0 reads every turn this machine still keeps.",
     ),
     Flag.withDefault(0),
   ),
@@ -36,7 +36,7 @@ const exportTurnsCommand = Command.make("turns", {
   ),
 }).pipe(
   Command.withDescription(
-    "Print every completed turn of every provider on this machine as JSON lines (thread, turn with token usage, the user's message, tool calls, final message), then the cursor for the next run. Reads the database read-only, whether or not the server runs.",
+    "Print every completed turn of every provider on this machine as JSON lines (thread, turn with token usage and durationMs, the user's message, tool calls with durationMs including those of subagent threads, final message), then the cursor for the next run. Reads the database read-only, whether or not the server runs.",
   ),
   Command.withHandler(
     Effect.fn("cli.export.turns")(
