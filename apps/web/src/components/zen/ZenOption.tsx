@@ -1,6 +1,13 @@
 import { useGT } from "gt-react";
 import { useRef, useState } from "react";
-import { CheckIcon, ClockIcon, CornerDownLeftIcon, LoaderCircleIcon, StarIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ClockIcon,
+  CornerDownLeftIcon,
+  ExternalLinkIcon,
+  LoaderCircleIcon,
+  StarIcon,
+} from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -89,6 +96,7 @@ export function ZenOption({
   disabled,
   phone = false,
   digitsDim = false,
+  url,
   onSelect,
 }: {
   index: number;
@@ -103,6 +111,8 @@ export function ZenOption({
   phone?: boolean;
   /** A reply is being typed, so the digits no longer pick and their keycaps dim. */
   digitsDim?: boolean;
+  /** The listing behind the option: its own button at the row's edge, which never picks. */
+  url?: string | undefined;
   onSelect: () => void;
 }) {
   const gt = useGT();
@@ -115,7 +125,7 @@ export function ZenOption({
     if (pressTimer.current !== null) window.clearTimeout(pressTimer.current);
     pressTimer.current = null;
   };
-  return (
+  const row = (
     <SharedTooltipTrigger
       label={gt`Take this answer back. It waits to send until the machine is back.`}
       disabled={state !== "queued"}
@@ -146,7 +156,8 @@ export function ZenOption({
           }}
           className={cn(
             phone ? "min-h-14 py-2" : "min-h-9 rounded-lg py-2",
-            "grid w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-2.5 px-3 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            url === undefined ? "pe-3" : phone ? "pe-12" : "pe-11",
+            "grid w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-2.5 ps-3 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
             state === "idle" &&
               !disabled &&
               "cursor-pointer hover:bg-foreground/[0.05] active:bg-foreground/[0.12]",
@@ -242,5 +253,29 @@ export function ZenOption({
         ) : null}
       </span>
     </SharedTooltipTrigger>
+  );
+  if (url === undefined) return row;
+  return (
+    <div className="relative">
+      {row}
+      <SharedTooltipTrigger
+        label={gt`Open ${{ option: label }}`}
+        render={
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-zen-option-link=""
+            aria-label={gt`Open ${{ option: label }}`}
+            className={cn(
+              "absolute inset-y-0 end-0 grid place-items-center text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+              phone ? "min-h-12 w-12" : "min-h-11 w-11",
+            )}
+          />
+        }
+      >
+        <ExternalLinkIcon className="size-4" aria-hidden />
+      </SharedTooltipTrigger>
+    </div>
   );
 }

@@ -1,10 +1,14 @@
 import type { ThreadDigest, ZenDigestPart } from "@t3tools/contracts";
 
+import { zenDedupeUrls } from "./zenDigestLinks";
+
 /** One choice of a digest question: his pick sends its label as his reply. */
 export interface ZenDigestChoice {
   readonly label: string;
   readonly detail: string | null;
   readonly recommended: boolean;
+  /** The listing behind the choice; opens on its own button and never picks it. */
+  readonly url?: string | undefined;
 }
 
 /** A question the agent put to him in its message, as the digest cut it. */
@@ -15,7 +19,11 @@ export interface ZenDigestQuestion {
   readonly short: string;
   /** What this question is for, from its own request or earlier choice; null when none. */
   readonly purpose: string | null;
-  readonly facts: ReadonlyArray<{ readonly label: string; readonly value: string }>;
+  readonly facts: ReadonlyArray<{
+    readonly label: string;
+    readonly value: string;
+    readonly url?: string | undefined;
+  }>;
   readonly choices: ReadonlyArray<ZenDigestChoice>;
 }
 
@@ -25,7 +33,7 @@ export interface ZenDigestQuestion {
  */
 export function zenDigestQuestions(digest: ThreadDigest | null): ReadonlyArray<ZenDigestQuestion> {
   if (digest === null || digest.status !== "ready") return [];
-  return digest.parts.flatMap((part, index) => {
+  return zenDedupeUrls(digest.parts).flatMap((part, index) => {
     const ask = part.ask?.trim() ?? "";
     const options = part.options ?? [];
     if (part.kind !== "question" || ask.length === 0 || options.length === 0) return [];
@@ -41,6 +49,7 @@ export function zenDigestQuestions(digest: ThreadDigest | null): ReadonlyArray<Z
           label: option.label,
           detail: option.detail,
           recommended: option.recommended,
+          ...(option.url === undefined ? {} : { url: option.url }),
         })),
       },
     ];
@@ -84,7 +93,8 @@ export function zenDigestView(
   userText: (messageId: string) => string | null,
 ): ZenDigestView | null {
   if (digest === null || digest.status !== "ready") return null;
-  const lead = digest.parts.find((part) => part.kind !== "state");
+  const parts = zenDedupeUrls(digest.parts);
+  const lead = parts.find((part) => part.kind !== "state");
   if (lead === undefined) return null;
   const ask =
     lead.answers === null ? undefined : digest.asks.find((entry) => entry.id === lead.answers);
@@ -99,8 +109,8 @@ export function zenDigestView(
       lead.focus === null
         ? null
         : (digest.blocks.find((block) => block.id === lead.focus)?.text ?? null),
-    more: digest.parts.filter((part) => part !== lead && part.kind !== "state"),
-    state: digest.parts.find((part) => part.kind === "state") ?? null,
+    more: parts.filter((part) => part !== lead && part.kind !== "state"),
+    state: parts.find((part) => part.kind === "state") ?? null,
   };
 }
 

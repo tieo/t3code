@@ -79,6 +79,16 @@ export function ZenDigestDecisionItem({
       phone={phone}
       digitsDim={typing}
       facts={Object.fromEntries(questions.map((question) => [question.id, question.facts]))}
+      optionUrls={Object.fromEntries(
+        questions.map((question) => [
+          question.id,
+          Object.fromEntries(
+            question.choices.flatMap((choice) =>
+              choice.url === undefined ? [] : [[choice.label, choice.url]],
+            ),
+          ),
+        ]),
+      )}
       purposes={Object.fromEntries(questions.map((question) => [question.id, question.purpose]))}
       questions={zenDigestAsQuestions(questions)}
       drafts={zenDigestDrafts(picks)}

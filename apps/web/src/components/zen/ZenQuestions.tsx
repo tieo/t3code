@@ -13,6 +13,7 @@ import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { ZenDock } from "./ZenDock";
+import { ZenExternalLink } from "./ZenExternalLink";
 import { ZenOption, type ZenOptionState } from "./ZenOption";
 import { readOptionLabel } from "./zen.logic";
 
@@ -64,6 +65,8 @@ export interface ZenBoxOption {
   readonly certainty: number | null;
   readonly state: ZenOptionState;
   readonly preview?: string | undefined;
+  /** The listing behind the option, opened by its own button. */
+  readonly url?: string | undefined;
 }
 
 /**
@@ -79,7 +82,13 @@ export function ZenQuestionAsk({
   ask: string;
   /** What this question is for, a quiet line above the ask. */
   purpose?: string | null | undefined;
-  facts?: ReadonlyArray<{ readonly label: string; readonly value: string }> | undefined;
+  facts?:
+    | ReadonlyArray<{
+        readonly label: string;
+        readonly value: string;
+        readonly url?: string | undefined;
+      }>
+    | undefined;
   phone: boolean;
 }) {
   return (
@@ -110,7 +119,12 @@ export function ZenQuestionAsk({
         >
           {facts.map((fact) => (
             <li key={fact.label}>
-              <span>{fact.label}</span> <span className="text-foreground/80">{fact.value}</span>
+              {fact.url === undefined ? (
+                <span>{fact.label}</span>
+              ) : (
+                <ZenExternalLink url={fact.url}>{fact.label}</ZenExternalLink>
+              )}{" "}
+              <span className="text-foreground/80">{fact.value}</span>
             </li>
           ))}
         </ul>
@@ -196,6 +210,7 @@ export function ZenQuestionOptions({
                 disabled={disabled}
                 phone={phone}
                 digitsDim={digitsDim}
+                url={option.url}
                 onSelect={() => onPick(option.value)}
               />
               {option.preview ? (
@@ -226,6 +241,7 @@ export function ZenQuestions({
   part,
   purposes,
   facts,
+  optionUrls,
   questions,
   drafts,
   answers,
@@ -246,8 +262,17 @@ export function ZenQuestions({
   purposes?: Readonly<Record<string, string | null>> | undefined;
   /** What each question says under its ask, by question id. */
   facts?: Readonly<
-    Record<string, ReadonlyArray<{ readonly label: string; readonly value: string }>>
+    Record<
+      string,
+      ReadonlyArray<{
+        readonly label: string;
+        readonly value: string;
+        readonly url?: string | undefined;
+      }>
+    >
   >;
+  /** The listing behind each option, by question id and the option's value. */
+  optionUrls?: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined;
   questions: ReadonlyArray<ThreadUserInputQuestion>;
   drafts: Record<string, PendingUserInputDraftAnswer>;
   /** The answers the thread got elsewhere, when the request was answered while shown. */
@@ -357,6 +382,7 @@ export function ZenQuestions({
             answers === undefined ? undefined : (answers[question.id] ?? null),
           ),
           preview: option.preview,
+          url: optionUrls?.[question.id]?.[value],
         };
       })}
     >

@@ -33,6 +33,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ZenExternalLink } from "./ZenExternalLink";
 import type { ZenDigestView } from "./zenDigest.logic";
 import type { ZenRunFailureCard } from "./zenRunFailure";
 import { useZenNow } from "./useZenQueue";
@@ -244,7 +245,6 @@ export function ZenDigestBody({
   /** A click on a fact or the evidence opens the full message. */
   onOpenFull: () => void;
 }) {
-  const gt = useGT();
   const { lead } = view;
   return (
     <div className="flex flex-col gap-3">
@@ -295,25 +295,41 @@ export function ZenDigestBody({
           )}
         >
           {lead.facts.map((fact) => (
-            <SharedTooltipTrigger
+            // A click opens the full message; the label may be a link of its own, so this is no button.
+            <div
               key={fact.label}
-              label={gt`Open the full message`}
-              render={
-                <button
-                  type="button"
-                  onClick={onOpenFull}
-                  className={cn(
-                    "flex min-w-0 flex-col rounded-lg text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                    phone && "py-2.5",
-                  )}
-                />
-              }
+              onClick={onOpenFull}
+              className={cn(
+                "flex min-w-0 cursor-pointer flex-col rounded-lg text-start",
+                phone && "py-2.5",
+              )}
             >
-              <dt className="text-xs text-muted-foreground">{fact.label}</dt>
+              <dt className="text-xs text-muted-foreground">
+                {fact.url === undefined ? (
+                  fact.label
+                ) : (
+                  <ZenExternalLink url={fact.url}>{fact.label}</ZenExternalLink>
+                )}
+              </dt>
               <dd className="m-0 text-foreground wrap-anywhere">{fact.value}</dd>
-            </SharedTooltipTrigger>
+            </div>
           ))}
         </dl>
+      ) : null}
+      {lead.links !== undefined && lead.links.length > 0 ? (
+        <ul
+          data-zen-links=""
+          className={cn(
+            "m-0 flex list-none flex-wrap gap-x-4 gap-y-1 p-0 text-muted-foreground",
+            phone ? "text-base" : "text-sm",
+          )}
+        >
+          {lead.links.map((link) => (
+            <li key={link.url}>
+              <ZenExternalLink url={link.url}>{link.label}</ZenExternalLink>
+            </li>
+          ))}
+        </ul>
       ) : null}
       {lead.user_action ? (
         <p className="m-0 text-sm text-foreground">
