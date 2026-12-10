@@ -3,6 +3,8 @@ import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./gi
 import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
@@ -19,6 +21,12 @@ import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  // The session editor's memory files and rules are on the host's disk.
+  [WS_METHODS.sessionEditorMemoryList]: AuthFilesystemReadScope,
+  [WS_METHODS.sessionEditorMemoryRead]: AuthFilesystemReadScope,
+  [WS_METHODS.sessionEditorMemorySave]: AuthFilesystemWriteScope,
+  [WS_METHODS.sessionEditorMemoryDelete]: AuthFilesystemWriteScope,
+  [WS_METHODS.sessionEditorMemoryRestore]: AuthFilesystemWriteScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   [WS_METHODS.sessionEditorApply]: AuthOrchestrationOperateScope,
   [WS_METHODS.sessionEditorPutBack]: AuthOrchestrationOperateScope,
