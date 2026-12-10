@@ -24,7 +24,7 @@ import { cn } from "~/lib/utils";
 import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
 import { useAssistantMessageText, useThreadVisibleTurnItems } from "~/state/entities";
 import { environmentThreadDetails } from "~/state/threads";
-import { requestCustomSnooze } from "../CustomSnoozeDialog";
+import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { resolveSnoozePresets } from "../Sidebar.snooze";
 import { ZenRequestInfo } from "../infoItems/ZenRequestInfo";
 import { Button } from "../ui/button";

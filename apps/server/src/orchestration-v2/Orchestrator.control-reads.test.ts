@@ -3228,7 +3228,6 @@ it.effect("refuses a live question answer keyed by an unknown question id", () =
   }).pipe(Effect.provide(layerTest)),
 );
 
-
 it.effect(
   "pending model selection replaces, clears, applies after active turn, and yields to explicit message picks",
   () =>

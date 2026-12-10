@@ -2110,7 +2110,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (activeSection === undefined) return;
     listMotionRef.current?.suspend();
     const list = threadListRef.current;
-    dragScrollRef.current = list ? { viewport: list, top: list.scrollTop } : null;
+    dragScrollRef.current = list
+      ? { viewport: list, top: list.scrollTop, labelHeight: 0, outside: false }
+      : null;
     const header = list?.querySelector<HTMLElement>('[data-testid="sidebar-pinned-header"]');
     if (list && header) {
       const listRect = list.getBoundingClientRect();
