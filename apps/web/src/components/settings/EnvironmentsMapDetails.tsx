@@ -8,14 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
-import {
-  ArrowRightIcon,
-  ClockAlertIcon,
-  PlusIcon,
-  ShieldIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from "lucide-react";
+import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
 import { type ReactNode, useRef, useState } from "react";
 
@@ -27,15 +20,14 @@ import {
   useLinkedEnvironmentConnector,
 } from "~/state/linkedThreadView";
 import { peerLinkEnvironment } from "~/state/peerLinks";
-import { useForwardedAccess } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
+import { EnvironmentAccessBadge } from "./EnvironmentAccessDialog";
 import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import {
   type FleetEnvironmentNode,
@@ -846,7 +838,10 @@ function NodeDetails({
         ) : null)}
       <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
         {environment ? (
-          <ForwardedAccess environmentId={environment.environmentId} label={environment.label} />
+          <EnvironmentAccessBadge
+            environmentId={environment.environmentId}
+            label={environment.label}
+          />
         ) : null}
         {environment && saved !== null ? <Reconnect environment={environment} /> : null}
         {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
@@ -871,38 +866,6 @@ function NodeDetails({
         {linkedFrom}
       </div>
     </>
-  );
-}
-
-/**
- * Connects this client to a machine another one links to, through that one: at the machine's own
- * address when this device reaches it, else at the path where the linking machine forwards it.
- */
-/** What an environment reached through another one's forward lets this app do, when not all. */
-function ForwardedAccess({
-  environmentId,
-  label,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly label: string;
-}) {
-  const gt = useGT();
-  const access = useForwardedAccess(environmentId);
-  if (access === null) return null;
-  return (
-    <SharedTooltipTrigger
-      render={
-        <span className="inline-flex items-center gap-1 rounded-md border border-border/60 px-1.5 py-0.5 text-muted-foreground">
-          <ShieldIcon className="size-3" />
-          {access === "threads" ? gt`Threads only` : gt`Limited access`}
-        </span>
-      }
-      label={
-        access === "threads"
-          ? gt`${{ label }} lets this app read and run threads, and nothing else`
-          : gt`${{ label }} lets this app do less than a client paired with it directly`
-      }
-    />
   );
 }
 

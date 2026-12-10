@@ -36,6 +36,7 @@ import { cn } from "../../lib/utils";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
+import { EnvironmentAccessBadge } from "./EnvironmentAccessDialog";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import {
@@ -406,6 +407,9 @@ export function SavedBackendListRow({
         </>
       }
     >
+      {isConnected ? (
+        <EnvironmentAccessBadge environmentId={environmentId} label={environment.label} />
+      ) : null}
       {unsupported &&
       environment.entry.serverUpdateRequired === true &&
       serverUpdateState.status !== "running" ? (
