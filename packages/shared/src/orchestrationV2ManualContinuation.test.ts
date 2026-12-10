@@ -126,7 +126,7 @@ describe("usageLimitRefusedContinuationSource", () => {
 
   it("names the run whose message a usage limit refused", () => {
     const source = failed("src");
-    expect(limited([source], [failure("src", "usage_limit")])).toBe(source);
+    expect(limited([source], [failure("src", "usage_limit")])?.run).toBe(source);
   });
 
   it("walks back to the first message through continuations the limit also refused", () => {
@@ -135,8 +135,25 @@ describe("usageLimitRefusedContinuationSource", () => {
       limited(
         [root, failed("mid", "root")],
         [failure("root", "usage_limit"), failure("mid", "usage_limit")],
-      ),
+      )?.run,
     ).toBe(root);
+  });
+
+  it("tells a refused run that did work from one that did nothing yet", () => {
+    const source = failed("src");
+    const items = [failure("src", "usage_limit")];
+    const worked = (types: ReadonlyArray<string>) =>
+      usageLimitRefusedContinuationSource(run("next", "src"), {
+        runs: [source],
+        turnItems: [
+          ...items,
+          ...types.map((type) => ({ type, runId: "src" }) as unknown as OrchestrationV2TurnItem),
+        ],
+      })?.didWork;
+    expect(worked([])).toBe(false);
+    expect(worked(["user_message", "reasoning", "system_notice"])).toBe(false);
+    expect(worked(["assistant_message"])).toBe(true);
+    expect(worked(["command_execution"])).toBe(true);
   });
 
   it("names nothing for a run that failed for another reason, or one before it", () => {

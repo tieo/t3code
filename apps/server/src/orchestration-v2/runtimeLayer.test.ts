@@ -14169,6 +14169,23 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
     }),
   );
 
+  it.effect("a usage-limit move to another model on the same seat takes the queue along", () =>
+    Effect.gen(function* () {
+      const { orchestrator, threadId, queuedRun } = yield* limitedWithQueue("same-seat-move");
+      const nextModel = { instanceId: modelSelection.instanceId, model: "gpt-5.5" };
+      yield* orchestrator.dispatch({
+        type: "provider.switch",
+        commandId: CommandId.make(`limit-chain:${threadId}:same-seat`),
+        threadId,
+        modelSelection: nextModel,
+        expectedModelSelection: modelSelection,
+      });
+      const moved = yield* queuedRun();
+      assert.deepEqual(moved?.modelSelection, nextModel);
+      assert.notEqual(moved?.status, "failed");
+    }),
+  );
+
   it.effect("a run pinned to the limited seat and never held follows the thread off it", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
