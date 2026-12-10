@@ -16,6 +16,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as AgentScope from "@t3tools/shared/AgentScope";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -32,7 +33,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import { JOB_FILES, type JobRunnerRecord, type JobSpec, type JobStatus } from "./jobRunner.ts";
 
 /** Output beyond this keeps its first and last halves; the wake quotes its end. */
-export const JOB_OUTPUT_CAP_BYTES = 8 * 1024 * 1024;
+const JOB_OUTPUT_CAP_BYTES = 8 * 1024 * 1024;
 const SWEEP_INTERVAL = Duration.seconds(15);
 /** A runner that never wrote its record by then did not start. */
 const RUNNER_START_GRACE_MS = 60_000;
@@ -139,7 +140,7 @@ const signal = (pid: number, name: NodeJS.Signals) => {
 };
 
 /** The output's last lines, bounded, for the wake message. */
-export const outputTail = (outputPath: string): string => {
+const outputTail = (outputPath: string): string => {
   let text: string;
   try {
     const fd = NodeFS.openSync(outputPath, "r");
@@ -171,7 +172,7 @@ const formatDuration = (ms: number) => {
 };
 
 /** The thread's one message when its job ends. */
-export const jobWakeText = (input: {
+const jobWakeText = (input: {
   readonly jobId: string;
   readonly label: string | null;
   readonly state: JobState;
@@ -207,6 +208,7 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const jobsDir = NodePath.join(stateDir, "jobs");
   const self = yield* resolveSelfInvocation();
+  const platform = yield* HostProcess.Platform;
   const storageError = (operation: string) => (cause: unknown) =>
     new JobsError({ reason: "storage", detail: `Could not ${operation} T3 jobs.`, cause });
 
@@ -244,6 +246,7 @@ const make = Effect.gen(function* () {
     const jobId = `t3job-${NodeCrypto.randomBytes(6).toString("hex")}` as T3JobId;
     const dir = NodePath.join(jobsDir, jobId);
     const spec: JobSpec = {
+      platform,
       command: input.command,
       cwd: input.cwd,
       maxRunMs: maxRunMinutes * 60_000,
