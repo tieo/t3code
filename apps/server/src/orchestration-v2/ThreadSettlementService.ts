@@ -1,4 +1,5 @@
 import {
+  backgroundTaskOwesWake,
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
   turnItemUpdateCanEndBackgroundWork,
@@ -195,7 +196,8 @@ export function isAutoSettlementCandidate(
   if (thread.heldQueue != null && thread.heldQueue.count > 0) return false;
   if (thread.activityRunStatus != null) return false;
   const pendingTasks = thread.pendingBackgroundTasks ?? [];
-  if (backgroundWorkHoldsCompletion(pendingTasks)) return false;
+  // Settling ends the session's work, so a wait the last turn left running holds the thread.
+  if (pendingTasks.some((task) => backgroundTaskOwesWake(task, thread.latestRunId))) return false;
   // Settling ends a watch, which would silently drop a reviewer's later comments.
   if (pendingTasks.some(isPullRequestWatchTask)) return false;
   return !threadHasQueuedTurnStart(thread, nowMs);
