@@ -35,6 +35,7 @@ import { useEnvironment } from "../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../state/session";
 import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
+import { reportVoiceUnavailable } from "./reportVoiceUnavailable";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
 import { useAudioChoice } from "./voiceConsent";
 import {
@@ -48,6 +49,44 @@ import {
 
 /** A product name, shown untranslated. */
 export const APPLE_SPEECH_LABEL = "Apple Speech";
+
+/** Why the composer's microphone cannot record; each one is shown on the button instead of hiding it. */
+export type VoiceUnavailableReason =
+  | "browser"
+  | "apple-speech-unavailable"
+  | "environment-missing"
+  | "environment-offline"
+  | "environment-unsupported"
+  | "no-permission"
+  | "busy";
+
+/** How long a chosen environment must stay unconnected before the microphone says it is offline. */
+const UNREACHABLE_SETTLE_MS = 5_000;
+
+/** True once `active` has held for `ms` without a break. */
+function useSettledFor(active: boolean, ms: number): boolean {
+  // Each stretch of `active` gets its own generation, so a timer from an earlier one never counts.
+  const [stretch, setStretch] = useState({ active, generation: 0 });
+  let generation = stretch.generation;
+  if (stretch.active !== active) {
+    generation += 1;
+    setStretch({ active, generation });
+  }
+  const [settledGeneration, setSettledGeneration] = useState<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a timer marks a condition that has lasted, which render cannot know
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setTimeout(() => setSettledGeneration(generation), ms);
+    return () => window.clearTimeout(timer);
+  }, [active, ms, generation]);
+  return active && settledGeneration === generation;
+}
+
+export type VoiceUnavailable = {
+  readonly reason: VoiceUnavailableReason;
+  /** The chosen transcription destination, when the person picked one. */
+  readonly destinationLabel: string | null;
+};
 
 const INITIAL_SETUP = {
   open: false,
@@ -141,7 +180,38 @@ export function useVoiceTranscriptionDestination() {
     environment?.serverConfig?.environment.capabilities[
       provider ? "cloudVoiceTranscription" : "voiceTranscription"
     ] === true;
+  const phase = environment?.connection.phase;
+  // A connection still opening is not unreachable; it counts once it has stayed down a while.
+  const unreachable = useSettledFor(
+    environment !== null && connection === null && phase !== "unsupported",
+    phase === "offline" || phase === "error" ? 0 : UNREACHABLE_SETTLE_MS,
+  );
+  const capabilitiesKnown = environment?.serverConfig != null;
+  // Voice turned off on purpose hides the microphone; Voice settings still says so.
+  const blocked: VoiceUnavailableReason | null =
+    !hydrated || choice === "off"
+      ? null
+      : device
+        ? appleSpeechAvailable
+          ? null
+          : "apple-speech-unavailable"
+        : environmentId === null
+          ? null
+          : environment === null
+            ? "environment-missing"
+            : connection === null
+              ? unreachable
+                ? "environment-offline"
+                : null
+              : !capabilitiesKnown
+                ? null
+                : !supported
+                  ? "environment-unsupported"
+                  : !canDictate
+                    ? "no-permission"
+                    : null;
   return {
+    blocked,
     ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
     environmentId,
     ...(device ? { device: true, onDevice: appleSpeechAvailable } : {}),
@@ -519,13 +589,34 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         (prepared !== null &&
           (cloudProvider !== undefined ||
             (status?.prepared === prepared && status.value?.supported !== false)));
+  const browserCanRecord =
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof AudioWorkletNode !== "undefined";
+  const available = destinationReady && !busyElsewhere && browserCanRecord;
+  // One reason per field: the destination's own problem first, since Voice settings can fix it.
+  const unavailableReason: VoiceUnavailableReason | null =
+    available || input.offerSetup === false
+      ? null
+      : (destination.blocked ??
+        (grantId !== null && status?.prepared === prepared && status.value?.supported === false
+          ? "environment-unsupported"
+          : !browserCanRecord && (grantId !== null || destination.offerFirstRunSetup === true)
+            ? "browser"
+            : busyElsewhere
+              ? "busy"
+              : null));
+  const unavailable: VoiceUnavailable | null =
+    unavailableReason === null
+      ? null
+      : { reason: unavailableReason, destinationLabel: destination.label };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports to the server log why voice input is unavailable, once per change
+  useEffect(() => {
+    reportVoiceUnavailable(unavailableReason, destination.environmentId);
+  }, [unavailableReason, destination.environmentId]);
   return {
-    available:
-      destinationReady &&
-      !busyElsewhere &&
-      typeof navigator !== "undefined" &&
-      Boolean(navigator.mediaDevices?.getUserMedia) &&
-      typeof AudioWorkletNode !== "undefined",
+    available,
+    unavailable,
     status: currentStatus,
     transcriptionEnvironmentId: destination.environmentId,
     transcriptionEnvironmentLabel: destination.label,
