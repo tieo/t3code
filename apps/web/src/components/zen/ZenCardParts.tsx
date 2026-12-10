@@ -210,6 +210,14 @@ export function ZenDigestBody({
   const { lead } = view;
   return (
     <div className="flex flex-col gap-3">
+      {view.context === null ? null : (
+        <p
+          data-zen-context=""
+          className={cn("m-0 text-pretty text-muted-foreground", phone ? "text-base" : "text-sm")}
+        >
+          {view.context}
+        </p>
+      )}
       {view.asked ? <ZenAsked text={view.asked.text} /> : null}
       {hideHeadline ? null : (
         <h2

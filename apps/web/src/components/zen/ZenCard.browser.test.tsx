@@ -201,6 +201,67 @@ const tall = (width: number, height: number) => {
   return container;
 };
 
+describe("what each question is for", () => {
+  const purposes = {
+    q1: "To pick the NAS cache drive you asked for",
+    q2: "To finish the dartboard order from Dec 6",
+  };
+  const show = (active: number) => (
+    <ZenQuestions
+      part="ask"
+      questions={QUESTIONS}
+      purposes={purposes}
+      drafts={{}}
+      sending={false}
+      disabled={false}
+      active={active}
+      onToggle={() => {}}
+      onCustomAnswer={() => {}}
+      onSend={() => {}}
+    />
+  );
+
+  it("shows the open question's own for as a quiet line above its ask", async () => {
+    for (const [active, id] of [
+      [0, "q1"],
+      [1, "q2"],
+    ] as const) {
+      await using screen = await render(show(active), { container: tall(900, 500) });
+      const root = screen.container;
+      const line = root.querySelector("[data-zen-for]");
+      const ask = root.querySelector("[data-zen-ask]");
+      expect(line?.textContent).toBe(purposes[id]);
+      expect(
+        line!.compareDocumentPosition(ask!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      // The other question's for is never on this card.
+      expect(root.textContent).not.toContain(purposes[id === "q1" ? "q2" : "q1"]);
+    }
+  });
+
+  it("shows the card context above the title of a card without a question", async () => {
+    const view = zenDigestView(
+      {
+        status: "ready",
+        context: "For your request cheap 2 TB NVMe",
+        title: "Drive is on the way",
+        parts: [{ kind: "result", answers: null, headline: "Ordered", focus: null, facts: [], user_action: null, state: "done" }],
+        asks: [],
+        blocks: [],
+      } as unknown as ThreadDigest,
+      () => null,
+    )!;
+    await using screen = await render(
+      <ZenDigestBody view={view} threadRef={{} as never} onOpenFull={() => {}} />,
+    );
+    const root = screen.container;
+    const context = root.querySelector("[data-zen-context]");
+    const title = root.querySelector("h2");
+    expect(context?.textContent).toBe("For your request cheap 2 TB NVMe");
+    expect(context!.compareDocumentPosition(title!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});
+
 describe("a card with several decisions, one at a time", () => {
   it("shows no tabs or chips, numbers options from 1 and names what comes next only while one follows", async () => {
     await using screen = await render(<DecisionHarness />, { container: tall(1100, 700) });

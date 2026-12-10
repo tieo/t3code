@@ -806,6 +806,7 @@ function ZenDigestDecisionItem({
       part={part}
       phone={phone}
       facts={Object.fromEntries(questions.map((question) => [question.id, question.facts]))}
+      purposes={Object.fromEntries(questions.map((question) => [question.id, question.purpose]))}
       questions={zenDigestAsQuestions(questions)}
       drafts={zenDigestDrafts(picks)}
       sending={false}

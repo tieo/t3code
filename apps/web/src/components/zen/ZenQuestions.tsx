@@ -67,15 +67,26 @@ export interface ZenBoxOption {
  */
 export function ZenQuestionAsk({
   ask,
+  purpose = null,
   facts = [],
   phone,
 }: {
   ask: string;
+  /** What this question is for, a quiet line above the ask. */
+  purpose?: string | null | undefined;
   facts?: ReadonlyArray<{ readonly label: string; readonly value: string }> | undefined;
   phone: boolean;
 }) {
   return (
     <div data-zen-ask-block="" className="flex flex-col gap-2">
+      {purpose === null ? null : (
+        <p
+          data-zen-for=""
+          className={cn("m-0 text-pretty text-muted-foreground", phone ? "text-base" : "text-sm")}
+        >
+          {purpose}
+        </p>
+      )}
       <h2
         data-zen-ask=""
         className={cn(
@@ -169,6 +180,7 @@ export function ZenQuestionOptions({
  */
 export function ZenQuestions({
   part,
+  purposes,
   facts,
   questions,
   drafts,
@@ -184,6 +196,8 @@ export function ZenQuestions({
   queued = false,
 }: {
   part: "ask" | "options";
+  /** What each question is for, by question id; shown above its ask. */
+  purposes?: Readonly<Record<string, string | null>> | undefined;
   /** What each question says under its ask, by question id. */
   facts?: Readonly<
     Record<string, ReadonlyArray<{ readonly label: string; readonly value: string }>>
@@ -210,7 +224,14 @@ export function ZenQuestions({
   const question = questions[index];
   if (question === undefined) return null;
   if (part === "ask")
-    return <ZenQuestionAsk ask={question.question} facts={facts?.[question.id]} phone={phone} />;
+    return (
+      <ZenQuestionAsk
+        ask={question.question}
+        purpose={purposes?.[question.id] ?? null}
+        facts={facts?.[question.id]}
+        phone={phone}
+      />
+    );
   const answered = questions.map(
     (entry) => resolvePendingUserInputAnswer(entry, drafts[entry.id]) !== null,
   );

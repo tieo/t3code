@@ -41,6 +41,15 @@ describe("zenDigestView", () => {
     expect(view?.state?.headline).toBe("Building");
   });
 
+  it("carries the card's context line for a card without a question", () => {
+    const view = zenDigestView(
+      { ...digest([part({})]), context: 'For your request "cheap 2 TB NVMe"' } as ThreadDigest,
+      () => null,
+    );
+    expect(view?.context).toBe('For your request "cheap 2 TB NVMe"');
+    expect(zenDigestView(digest([part({})]), () => null)?.context).toBeNull();
+  });
+
   it("has no view for a digest that is pending, failed, or only state", () => {
     expect(zenDigestView(digest([part({})], "pending"), () => null)).toBeNull();
     expect(zenDigestView(digest([part({})], "failed"), () => null)).toBeNull();
@@ -86,6 +95,21 @@ describe("zenDigestQuestions", () => {
       detail: "Sells for 201 EUR",
       recommended: true,
     });
+  });
+
+  it("gives each question its own for, never another question's", () => {
+    const questions = zenDigestQuestions(
+      digest([
+        ask({ for: "To finish the dartboard order from Dec 6" }),
+        ask({ ask: "Which set?", for: "To pick the NAS cache drive you asked for" }),
+        ask({ ask: "Third?", for: null }),
+      ]),
+    );
+    expect(questions.map((entry) => entry.purpose)).toEqual([
+      "To finish the dartboard order from Dec 6",
+      "To pick the NAS cache drive you asked for",
+      null,
+    ]);
   });
 
   it("gives none for a digest from before v3 or one that is not ready", () => {

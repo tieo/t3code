@@ -13,6 +13,8 @@ export interface ZenDigestQuestion {
   readonly ask: string;
   /** One or two words for "Next: ..." while another question follows. */
   readonly short: string;
+  /** What this question is for, from its own request or earlier choice; null when none. */
+  readonly purpose: string | null;
   readonly facts: ReadonlyArray<{ readonly label: string; readonly value: string }>;
   readonly choices: ReadonlyArray<ZenDigestChoice>;
 }
@@ -33,6 +35,7 @@ export function zenDigestQuestions(digest: ThreadDigest | null): ReadonlyArray<Z
         id: `digest-${index}`,
         ask,
         short: short.length > 0 ? short : part.topic.split(/\s+/).slice(0, 2).join(" "),
+        purpose: part.for?.trim() ? part.for.trim() : null,
         facts: part.facts,
         choices: options.map((option) => ({
           label: option.label,
@@ -54,6 +57,8 @@ export function zenDigestReply(
 }
 
 export interface ZenDigestView {
+  /** What a card without a question is for, quiet above its title; null when none. */
+  readonly context: string | null;
   /** The card's title: what it decides or the one thing to know. */
   readonly title: string;
   /** The part the card leads with: the one thing to know. */
@@ -83,6 +88,7 @@ export function zenDigestView(
     lead.answers === null ? undefined : digest.asks.find((entry) => entry.id === lead.answers);
   const text = ask === undefined ? null : userText(ask.messageId);
   return {
+    context: digest.context?.trim() ? digest.context.trim() : null,
     title: digest.title ?? lead.headline,
     lead,
     asked: ask === undefined || text === null ? null : { messageId: ask.messageId, text },
