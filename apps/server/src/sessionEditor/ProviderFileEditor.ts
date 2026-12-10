@@ -1,0 +1,180 @@
+import type {
+  SessionEditorOperation,
+  SessionEditorReadResult,
+  SessionEditorRow,
+} from "@t3tools/contracts";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
+import { codexTranscript } from "./CodexTranscript.ts";
+import { piTranscript } from "./PiTranscript.ts";
+import type {
+  EditorRow,
+  ProviderTranscript,
+  TranscriptChange,
+} from "./ProviderTranscript.ts";
+import { joinLines, splitLines } from "./transcriptLines.ts";
+import { PAGE_SIZE, revisionOf, TranscriptEditRefusal } from "./transcriptEdit.ts";
+
+/** Providers whose history file is rewritten through a `ProviderTranscript` writer. */
+export const writerForDriver = (driver: string): ProviderTranscript | undefined =>
+  driver === "codex" ? codexTranscript : driver === "pi" ? piTranscript : undefined;
+
+const ENTRY_TEXT_CAP = 1500;
+
+const editorKinds: ReadonlySet<EditorRow["kind"]> = new Set([
+  "user",
+  "assistant",
+  "tool_call",
+  "tool_result",
+  "compaction",
+]);
+
+const rowIndex = (row: EditorRow) => Math.min(...row.lines);
+
+const toSessionRow = (row: EditorRow): SessionEditorRow => {
+  const text = row.text ?? "";
+  return {
+    uuid: row.id,
+    kind: row.kind as SessionEditorRow["kind"],
+    text: text.length > ENTRY_TEXT_CAP ? text.slice(0, ENTRY_TEXT_CAP) : text,
+    textTruncated: text.length > ENTRY_TEXT_CAP,
+    toolName: null,
+    pairUuid: null,
+  };
+};
+
+const readLines = async (path: string) => splitLines(await NodeFSP.readFile(path));
+
+/** The rows of one provider history file, newest first, in the shape the Claude read returns. */
+export async function readWithWriter(
+  path: string,
+  writer: ProviderTranscript,
+  before: number | undefined,
+): Promise<Omit<SessionEditorReadResult, "copies">> {
+  const info = await NodeFSP.stat(path);
+  const { rows, unreadableLines } = writer.readRows(await readLines(path));
+  const shown = rows.filter((row) => editorKinds.has(row.kind) && rowIndex(row) < (before ?? Infinity));
+  const page = shown.slice(-PAGE_SIZE);
+  const pairs = new Map<string, Array<string>>();
+  for (const row of rows) {
+    if (row.pairId !== null) pairs.set(row.pairId, [...(pairs.get(row.pairId) ?? []), row.id]);
+  }
+  return {
+    revision: revisionOf(info),
+    rows: page.toReversed().map((row) => ({
+      ...toSessionRow(row),
+      pairUuid:
+        row.pairId === null ? null : (pairs.get(row.pairId)?.find((id) => id !== row.id) ?? null),
+    })),
+    nextBefore: shown.length > page.length ? rowIndex(page[0]!) : null,
+    unparseableLines: unreadableLines,
+  };
+}
+
+export async function readEntryWithWriter(
+  path: string,
+  writer: ProviderTranscript,
+  uuid: string,
+): Promise<string | null> {
+  const row = writer.readRows(await readLines(path)).rows.find((candidate) => candidate.id === uuid);
+  return row === undefined ? null : (row.text ?? "");
+}
+
+const toChange = (operation: SessionEditorOperation): TranscriptChange => {
+  switch (operation._tag) {
+    case "edit":
+      return { type: "edit", rowId: operation.uuid, text: operation.text };
+    case "delete":
+      return { type: "delete", rowId: operation.uuid };
+    case "insert":
+      return {
+        type: "insert",
+        afterRowId: operation.afterUuid === "" ? null : operation.afterUuid,
+        role: operation.role,
+        text: operation.text,
+      };
+  }
+};
+
+/**
+ * Same protection as the Claude rewrite: refuses when the file changed since it was read, takes
+ * the copy, writes a temporary file beside the original and renames it only while the file is
+ * still at that revision.
+ */
+export async function applyWithWriter<Copy>(input: {
+  readonly path: string;
+  readonly writer: ProviderTranscript;
+  readonly expectedRevision: string;
+  readonly operations: ReadonlyArray<SessionEditorOperation>;
+  readonly makeCopy: () => Promise<Copy>;
+  readonly nowMs: number;
+  readonly newId: () => string;
+}): Promise<{ readonly revision: string; readonly copy: Copy }> {
+  const { path, expectedRevision } = input;
+  if (revisionOf(await NodeFSP.stat(path)) !== expectedRevision) {
+    throw new TranscriptEditRefusal("conflict", "The transcript changed since it was read.");
+  }
+  const result = input.writer.applyChanges(
+    await readLines(path),
+    input.operations.map(toChange),
+    { nowMs: input.nowMs, newId: input.newId },
+  );
+  if (!result.ok) {
+    throw new TranscriptEditRefusal(
+      "broken-chain",
+      `The provider could not load the result: ${result.issues.map((issue) => issue.message).join("; ")}`,
+    );
+  }
+  const copy = await input.makeCopy();
+  const temporary = `${path}.editor-tmp`;
+  await NodeFSP.rm(temporary, { force: true });
+  try {
+    await NodeFSP.writeFile(temporary, joinLines(result.lines));
+    if (revisionOf(await NodeFSP.stat(path)) !== expectedRevision) {
+      throw new TranscriptEditRefusal("conflict", "The transcript changed while it was written.");
+    }
+    await NodeFSP.rename(temporary, path);
+  } catch (error) {
+    await NodeFSP.rm(temporary, { force: true });
+    throw error;
+  }
+  return { revision: revisionOf(await NodeFSP.stat(path)), copy };
+}
+
+async function findBelow(root: string, matches: (name: string) => boolean, depth: number) {
+  const found: Array<{ path: string; mtime: number }> = [];
+  const walk = async (dir: string, level: number): Promise<void> => {
+    for (const entry of await NodeFSP.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+      const full = NodePath.join(dir, entry.name);
+      if (entry.isDirectory() && level < depth) await walk(full, level + 1);
+      else if (entry.isFile() && matches(entry.name)) {
+        const info = await NodeFSP.stat(full).catch(() => null);
+        if (info !== null) found.push({ path: full, mtime: info.mtimeMs });
+      }
+    }
+  };
+  await walk(root, 0);
+  return found.toSorted((a, b) => b.mtime - a.mtime)[0]?.path;
+}
+
+/** The history file of a Codex or Pi thread; the newest one when a rewind left several. */
+export const findProviderHistoryFile = (
+  driver: string,
+  nativeId: string,
+  home: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<string | undefined> => {
+  if (driver === "codex") {
+    const root = NodePath.join(env.CODEX_HOME ?? NodePath.join(home, ".codex"), "sessions");
+    return findBelow(root, (name) => name.endsWith(`${nativeId}.jsonl`), 4);
+  }
+  if (driver === "pi") {
+    const root = NodePath.join(
+      env.PI_CODING_AGENT_DIR ?? NodePath.join(home, ".pi", "agent"),
+      "sessions",
+    );
+    return findBelow(root, (name) => name.endsWith(`_${nativeId}.jsonl`), 2);
+  }
+  return Promise.resolve(undefined);
+};

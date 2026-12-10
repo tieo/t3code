@@ -157,6 +157,7 @@ import * as ServerBrowser from "../src/preview/ServerBrowser.ts";
 import * as ExternalLauncher from "../src/process/externalLauncher.ts";
 import * as ProcessRunner from "../src/processRunner.ts";
 import * as AgentSessionImporter from "../src/project/AgentSessionImporter.ts";
+import * as SessionEditorPending from "../src/sessionEditor/SessionEditorPending.ts";
 import * as SessionEditor from "../src/sessionEditor/SessionEditor.ts";
 import * as AgentSessionScanner from "../src/project/AgentSessionScanner.ts";
 import * as ManagedProjectFolders from "../src/project/ManagedProjectFolders.ts";
@@ -1327,6 +1328,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
         Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
         Layer.mock(SessionEditor.SessionEditor)({}),
+      Layer.mock(SessionEditorPending.SessionEditorPending)({}),
         Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
         Layer.mock(AnalyticsService.AnalyticsService)({
           record: () => Effect.succeed(false),
