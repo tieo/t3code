@@ -43,8 +43,7 @@ export async function withPathLock<A>(path: string, body: () => Promise<A>): Pro
 }
 
 /** Every write gets a temporary file of its own, so no writer can rename or remove another's. */
-export const temporaryBeside = (path: string): string =>
-  `${path}.editor-tmp.${NodeCrypto.randomUUID()}`;
+const temporaryBeside = (path: string): string => `${path}.editor-tmp.${NodeCrypto.randomUUID()}`;
 
 const throwIfAborted = (signal: AbortSignal | undefined) => {
   if (signal?.aborted === true) {
