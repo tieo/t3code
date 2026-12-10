@@ -12,6 +12,9 @@ const NEEDS_YES =
   /\b(send|sends|sending|reply|post|publish|merge|buy|order|pay|purchase|checkout|delete|deleting|wipe|format|drop|rm\b|force[- ]push|balance|reboot|refund|cancel (the|his|your) |sign[- ]?ups?|email|mail|bid|auction|card|paid|server|port|expose|phone)/i;
 const WAITS =
   /\b(when|once|after|as soon as|until)\b[^.?!\n]{0,80}\b(back|done|finish|finishes|is free|idle|finished|lands|landed|green|completes|completed|returns|arrives|is live|deployed|ready|answers|replies|reports|confirms|comes|says|is there|exists)\b|\b(the )?next (deploy|run|message|time|turn|alert)\b|\b(this evening|tonight|tomorrow|in the morning|later today|as soon as)\b/i;
+// A refusal to work ("I'm starting nothing else", "I'm not starting") announces nothing.
+const NEGATED =
+  /\bnot (start|starting|begin|beginning|move on|moving on)\b|\b(start|starting|begin|beginning|move on|moving on)\s+(nothing|no|none)\b/i;
 const ON_REPLY = /\b(tell me|let me know|if you (say|pick|choose))\b/i;
 const CHOICE_BETWEEN = /\b(or|which|recommended)\b/i;
 
@@ -35,6 +38,7 @@ export function announcedWork(text: string): string | null {
     .slice(-6);
   for (const sentence of sentences) {
     if (!ANNOUNCE.some((pattern) => pattern.test(sentence))) continue;
+    if (NEGATED.test(sentence)) continue;
     if (NEEDS_YES.test(sentence) || WAITS.test(sentence) || ON_REPLY.test(sentence)) continue;
     if (sentence.endsWith("?") && CHOICE_BETWEEN.test(sentence)) continue;
     return sentence;
