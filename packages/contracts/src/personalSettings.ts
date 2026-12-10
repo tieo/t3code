@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { EnvironmentId } from "./baseSchemas.ts";
+import { KeybindingsConfig } from "./keybindings.ts";
 import {
   ClientSettingsSchema,
   type ClientSettings,
@@ -142,7 +143,13 @@ export const PERSONAL_CLIENT_SETTING_KEYS = [
 ] as const satisfies ReadonlyArray<ClientSettingKey>;
 
 /** The client's own theme library and choice, which live outside ClientSettings. */
-const PERSONAL_THEME_KEYS = ["theme", "themeAppearanceMode", "customThemes"] as const;
+const PERSONAL_THEME_KEYS = [
+  "theme",
+  "themeAppearanceMode",
+  "customThemes",
+  "light",
+  "dark",
+] as const;
 
 const SERVER_PREFIX = "server.";
 const CLIENT_PREFIX = "client.";
@@ -155,12 +162,16 @@ const personalThemeKey = (key: (typeof PERSONAL_THEME_KEYS)[number]) => `${THEME
 
 const SERVER_KEY_SET = new Set<string>(PERSONAL_SERVER_SETTING_KEYS);
 export const serverSettingOfPersonalKey = (key: string): PersonalServerSettingKey | null => {
-  if (!key.startsWith(SERVER_PREFIX)) return null;
+  if (key.startsWith(CLIENT_PREFIX) || key.startsWith(THEME_PREFIX)) return null;
   const name = key.slice(SERVER_PREFIX.length);
   return SERVER_KEY_SET.has(name) ? (name as PersonalServerSettingKey) : null;
 };
 
+/** The person's own keybinding rules, as an environment's keybindings file holds them. */
+export const PERSONAL_KEYBINDINGS_KEY = "keybindings.rules";
+
 const PERSONAL_KEY_SET = new Set<string>([
+  PERSONAL_KEYBINDINGS_KEY,
   ...PERSONAL_SERVER_SETTING_KEYS.map(personalServerKey),
   ...PERSONAL_CLIENT_SETTING_KEYS.map(personalClientKey),
   ...PERSONAL_THEME_KEYS.map(personalThemeKey),
@@ -182,7 +193,10 @@ const SEED_ONLY_PERSONAL_KEYS = new Set<string>([
 ]);
 export const isSeedOnlyPersonalKey = (key: string): boolean => SEED_ONLY_PERSONAL_KEYS.has(key);
 
-const THEME_VALUE_SCHEMAS: Record<string, Schema.Top> = {
+const EXTRA_VALUE_SCHEMAS: Record<string, Schema.Top> = {
+  [PERSONAL_KEYBINDINGS_KEY]: KeybindingsConfig,
+  [personalThemeKey("light")]: Schema.NullOr(Schema.String.check(Schema.isMaxLength(256))),
+  [personalThemeKey("dark")]: Schema.NullOr(Schema.String.check(Schema.isMaxLength(256))),
   [personalThemeKey("theme")]: Schema.String.check(Schema.isMaxLength(256)),
   [personalThemeKey("themeAppearanceMode")]: Schema.Literals(["light", "dark", "system"]),
   [personalThemeKey("customThemes")]: Schema.Array(Schema.Unknown),
@@ -200,7 +214,7 @@ export const isValidPersonalValue = (key: string, value: unknown): boolean => {
         ? ServerSettingsPatch.fields[server]
         : client !== null && Object.hasOwn(ClientSettingsSchema.fields, client)
           ? ClientSettingsSchema.fields[client as ClientSettingKey]
-          : THEME_VALUE_SCHEMAS[key];
+          : EXTRA_VALUE_SCHEMAS[key];
     if (field === undefined) return false;
     const decode = Schema.decodeUnknownOption(
       Schema.Struct({ value: field as Schema.Codec<unknown, unknown> }),
@@ -216,7 +230,9 @@ export const clientPersonalSettingsOf = (document: {
   readonly entries: Readonly<Record<string, PersonalSettingsEntry>>;
 }): PersonalSettingsDocument => ({
   entries: Object.fromEntries(
-    Object.entries(document.entries).filter(([key]) => !key.startsWith(SERVER_PREFIX)),
+    Object.entries(document.entries).filter(
+      ([key]) => key.startsWith(CLIENT_PREFIX) || key.startsWith(THEME_PREFIX),
+    ),
   ),
 });
 

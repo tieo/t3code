@@ -1314,7 +1314,19 @@ const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
 /** The client-owned part of the person's synced settings, as this environment holds it. */
 const WsServerGetPersonalSettingsRpc = Rpc.make(WS_METHODS.serverGetPersonalSettings, {
   payload: Schema.Struct({}),
-  success: PersonalSettingsDocument,
+  success: Schema.Struct({
+    ...PersonalSettingsDocument.fields,
+    links: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({
+          environmentId: EnvironmentId,
+          label: Schema.String,
+          lastSyncedAt: Schema.NullOr(Schema.String),
+          problem: Schema.NullOr(Schema.String),
+        }),
+      ),
+    ),
+  }),
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
