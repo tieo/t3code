@@ -70,7 +70,7 @@ import {
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { latestExecutedRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   delegatedTaskRollUp,
@@ -3637,7 +3637,11 @@ const make = Effect.gen(function* () {
         } satisfies OrchestratorMcpTaskCancelResult;
       }
       const child = yield* loadThreadRecords(childThreadId, ["runs"]);
+      // A task held open on its child's usage limit has no run to interrupt; Stop ends the hold.
+      const heldOnLimit =
+        current.workState === "working" && latestExecutedRun(child.runs)?.status === "failed";
       if (
+        !heldOnLimit &&
         current.workState !== "waiting_for_children" &&
         ThreadManagementService.latestActiveRun(child) === undefined &&
         !child.runs.some(

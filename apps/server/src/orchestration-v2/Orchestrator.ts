@@ -2998,7 +2998,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     messageId: MessageId,
     notification: OrchestrationV2ThreadProjection["messages"][number]["notification"],
   ) {
-    if (notification?.source.kind !== "delegated_task" || notification.outcome !== "updated")
+    if (
+      notification?.source.kind !== "delegated_task" ||
+      notification.outcome !== "updated" ||
+      // Other updates, such as a usage-limit notice, do not answer to a question.
+      !messageId.startsWith("message:delegated-task-question:")
+    )
       return false;
     const source = notification.source;
     const threadId = projection.thread.id;
