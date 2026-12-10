@@ -45,13 +45,41 @@ export const ZEN_DIGEST_MAX_OPTIONS = 5;
 export const ZEN_DIGEST_OPTION_LABEL_LIMIT = 40;
 export const ZEN_DIGEST_OPTION_DETAIL_LIMIT = 60;
 
-const ZenDigestFact = Schema.Struct({ label: Schema.String, value: Schema.String });
+export const ZEN_DIGEST_MAX_LINKS = 3;
+export const ZEN_DIGEST_LINK_LABEL_LIMIT = 40;
+export const ZEN_DIGEST_URL_LIMIT = 2_000;
+
+/** An http or https address the server found verbatim in the messages the digest read. */
+const ZenDigestUrl = Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_URL_LIMIT));
+
+/** `url` is the source behind the number, such as the sold list behind a median. */
+const ZenDigestFact = Schema.Struct({
+  label: Schema.String,
+  value: Schema.String,
+  url: Schema.optional(ZenDigestUrl),
+});
+
+/** What a fact looks like as the model writes it: a missing url may be null. */
+const ZenDigestModelFact = Schema.Struct({
+  label: Schema.String,
+  value: Schema.String,
+  url: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+/** A page an answer or result points at, such as the order it reports. */
+export const ZenDigestLink = Schema.Struct({
+  label: Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_LINK_LABEL_LIMIT)),
+  url: ZenDigestUrl,
+});
+export type ZenDigestLink = typeof ZenDigestLink.Type;
 
 /** One choice of a question part: his pick sends its label as his reply to the thread. */
 export const ZenDigestOption = Schema.Struct({
   label: Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_OPTION_LABEL_LIMIT)),
   detail: Schema.NullOr(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_OPTION_DETAIL_LIMIT))),
   recommended: Schema.Boolean,
+  /** The listing behind the choice, when the messages gave one. */
+  url: Schema.optional(ZenDigestUrl),
 });
 export type ZenDigestOption = typeof ZenDigestOption.Type;
 
@@ -59,6 +87,7 @@ const ZenDigestModelOption = Schema.Struct({
   label: Schema.String,
   detail: Schema.optional(Schema.NullOr(Schema.String)),
   recommended: Schema.optional(Schema.Boolean),
+  url: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 /** The fields of a part as the model writes them: its overruns are clipped, never rejected. */
@@ -79,6 +108,10 @@ const zenDigestPartFields = {
 
 const ZenDigestModelPart = Schema.Struct({
   ...zenDigestPartFields,
+  facts: Schema.Array(ZenDigestModelFact),
+  links: Schema.optional(
+    Schema.NullOr(Schema.Array(Schema.Struct({ label: Schema.String, url: Schema.String }))),
+  ),
   ask: Schema.optional(Schema.NullOr(Schema.String)),
   short: Schema.optional(Schema.NullOr(Schema.String)),
   for: Schema.optional(Schema.NullOr(Schema.String)),
@@ -90,6 +123,10 @@ export const ZenDigestPart = Schema.Struct({
   ...zenDigestPartFields,
   headline: Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_HEADLINE_LIMIT)),
   facts: Schema.Array(ZenDigestFact).check(Schema.isMaxLength(ZEN_DIGEST_MAX_FACTS)),
+  /** Answer and result parts only: up to three pages they point at. Absent when none. */
+  links: Schema.optional(
+    Schema.Array(ZenDigestLink).check(Schema.isMaxLength(ZEN_DIGEST_MAX_LINKS)),
+  ),
   /** Question parts only: the question as he reads it, one sentence ending in "?". */
   ask: Schema.optional(Schema.NullOr(Schema.String)),
   /** Question parts only: 1 or 2 words naming the question, for the card's "Next: <word>" line. */
@@ -138,7 +175,9 @@ export type ThreadDigestStatus = typeof ThreadDigestStatus.Type;
 export const ZenDigestRunFailure = Schema.Struct({
   kind: Schema.Literals(["usageLimit", "providerError", "interrupted"]),
   resetsAt: Schema.optional(IsoDateTime),
-  message: Schema.optional(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_RUN_FAILURE_MESSAGE_LIMIT))),
+  message: Schema.optional(
+    Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_RUN_FAILURE_MESSAGE_LIMIT)),
+  ),
 });
 export type ZenDigestRunFailure = typeof ZenDigestRunFailure.Type;
 
