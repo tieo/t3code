@@ -83,6 +83,7 @@ import {
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
+  lastTurnOf,
   latestStartedRun,
   mergeRestartCancelledBackgroundWork,
 } from "./RestartBackgroundNote.ts";
@@ -1539,17 +1540,23 @@ export const layerWithOptions = (
           );
           // Either this release or the run's consumer ended it; a late completion means it finished.
           const lostItemIds = new Set(lostItems.map((item) => item.id));
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
           const lost = [
             ...lostTasks.map((task) => ({
               providerThreadId: released.providerThreadId,
-              work: cancelledRosterTaskWork(
-                task,
-                latestStartedRun(runs, released.providerThreadId)?.id,
-              ),
+              work: cancelledRosterTaskWork(task, {
+                lastTurn: lastTurnOf(latestStartedRun(runs, released.providerThreadId)),
+                nowMs,
+              }),
             })),
             ...turnItems.flatMap((item) => {
-              const work = lostItemIds.has(item.id) ? cancelledTurnItemWork(item) : undefined;
               const providerThreadId = awaitingProviderThreadId(item, runs);
+              const work = lostItemIds.has(item.id)
+                ? cancelledTurnItemWork(item, undefined, {
+                    lastTurn: lastTurnOf(latestStartedRun(runs, providerThreadId ?? null)),
+                    nowMs,
+                  })
+                : undefined;
               return work === undefined || providerThreadId == null
                 ? []
                 : [{ providerThreadId, work }];
