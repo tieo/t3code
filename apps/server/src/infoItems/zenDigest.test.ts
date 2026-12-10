@@ -277,6 +277,10 @@ describe("digest input", () => {
       prompt,
       "Leave context empty when there is no request or earlier choice to name; never describe T3, its sessions or what is not there.",
     );
+    assert.include(
+      prompt,
+      'For example "Which darts should come with the Blade 6 board?", never "…the CUESOUL 22 g for about 101 € or the De Decker 24 g for about 93 €?"; a price belongs in the ask only when there is one thing to buy or not.',
+    );
     assert.include(prompt, "Earlier unread messages of the same thread");
   });
 
