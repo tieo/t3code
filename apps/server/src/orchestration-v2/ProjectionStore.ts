@@ -244,6 +244,8 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 > & {
   /** The thread's seat is no longer the one its failed run used: the user picked another. */
   readonly seatChanged?: boolean;
+  /** A delegated child, whose parent waits on it. */
+  readonly delegate?: boolean;
 };
 
 /** What a seat move reads beside the readings: where the run failed and where else the thread is limited. */
@@ -6361,7 +6363,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND json_valid(item.payload_json)
             AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
             AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
-            AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
+            AND (
+              julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
+              -- A delegate the provider refused past the reset it reported retries for a while.
+              OR (
+                json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                AND julianday(${DateTime.formatIso(options.now)}) - julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= 2
+              )
+            )
             AND (
               (
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
@@ -6381,6 +6390,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND (
                   ${booleanInt(options.autoResume)}
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                  -- A delegate's parent hears that it holds until its reset; a refused reset retries.
+                  OR (
+                    json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                    AND (
+                      julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
+                      OR julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
+                    )
+                  )
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
                 AND NOT EXISTS (
@@ -6447,6 +6464,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
             seatChanged: row.seat_changed === 1,
+            ...(thread.lineage.relationshipToParent === "subagent" ? { delegate: true } : {}),
           });
         }
         return candidates;

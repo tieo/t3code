@@ -3099,7 +3099,116 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         }),
     );
 
-    it.effect("tracks a child's usage-limit auto-resume as a follow-up", () =>
+    it.effect.each(["stop", "settle"] as const)(
+      "ends a limit-held child's task once the child is %s'd",
+      (action) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          const parentThreadId = ThreadId.make(`thread:limit-end-${action}-parent`);
+          const projectId = ProjectId.make(`project:limit-end-${action}`);
+          const parentRunId = RunId.make(`run:limit-end-${action}-parent`);
+          const rootNodeId = NodeId.make(`node:limit-end-${action}-parent`);
+          yield* seedParentWithTerminalTask({
+            threadId: parentThreadId,
+            projectId,
+            runId: parentRunId,
+            rootNodeId,
+            taskId: NodeId.make(`node:limit-end-${action}-seed`),
+            deliveryState: "acknowledged",
+            now,
+          });
+          const child = yield* seedRestartCancelledChild({
+            parentThreadId,
+            projectId,
+            parentRunId,
+            rootNodeId,
+            name: `limit-end-${action}-child`,
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "completed",
+            now,
+          });
+          const childRun = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs[0]!;
+          yield* eventSink.write({
+            commandId: reconcileCommandId(`limit-end-${action}-child-limited`),
+            events: [
+              {
+                id: EventId.make(`event:limit-end-${action}-child-failed`),
+                type: "run.updated",
+                threadId: child.childThreadId,
+                runId: childRun.id,
+                occurredAt: now,
+                payload: { ...childRun, status: "failed", completedAt: now },
+              },
+              {
+                id: EventId.make(`event:limit-end-${action}-child-error`),
+                type: "turn-item.updated",
+                threadId: child.childThreadId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`turn-item:limit-end-${action}-child-error`),
+                  type: "error",
+                  threadId: child.childThreadId,
+                  runId: childRun.id,
+                  nodeId: childRun.rootNodeId,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "failed",
+                  title: "Usage limit reached",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  failure: {
+                    class: "usage_limit",
+                    message: "Plan limit reached.",
+                    code: "usageLimitExceeded",
+                    retryable: null,
+                    resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+                  },
+                },
+              },
+            ],
+          });
+          yield* orchestrator.recoverDelegatedTasks;
+          const parentTask = Effect.map(
+            orchestrator.getThreadProjection(parentThreadId),
+            (parent) => parent.subagents.find((task) => task.id === child.taskId),
+          );
+          assert.isNull((yield* parentTask)?.result);
+          const afterSequence = yield* eventSink.latestSequence();
+          yield* orchestrator.dispatch(
+            action === "stop"
+              ? {
+                  type: "thread.stop",
+                  commandId: CommandId.make(`command:limit-end-${action}`),
+                  threadId: child.childThreadId,
+                }
+              : {
+                  type: "thread.settle",
+                  commandId: CommandId.make(`command:limit-end-${action}`),
+                  threadId: child.childThreadId,
+                },
+          );
+          yield* eventSink.stream({ afterSequence, eventType: "subagent.updated" }).pipe(
+            Stream.filter(
+              (stored) =>
+                stored.event.type === "subagent.updated" &&
+                stored.event.payload.id === child.taskId &&
+                stored.event.payload.result !== null,
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+          assert.include(["failed", "interrupted"], (yield* parentTask)?.status);
+        }),
+    );
+
+    it.effect("keeps a child's task open through its usage-limit resume", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
@@ -3173,6 +3282,15 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           ],
         });
         yield* orchestrator.recoverDelegatedTasks;
+        const parentTask = Effect.map(orchestrator.getThreadProjection(parentThreadId), (parent) =>
+          parent.subagents.find((task) => task.id === child.taskId),
+        );
+        // T3 resumes the child at the reset, so its parent does not hear of a failure.
+        const waiting = yield* parentTask;
+        assert.notEqual(waiting?.status, "failed");
+        assert.isNull(waiting?.result);
+        assert.notEqual(waiting?.completionDelivery?.state, "claimed");
+        assert.isTrue(yield* orchestrator.delegatedTaskResultPending(child.childThreadId));
         const childShell = Effect.map(orchestrator.getShellSnapshot(), (snapshot) =>
           snapshot.threads.find((thread) => thread.id === child.childThreadId),
         );
@@ -3195,12 +3313,35 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const resumed = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
           (run) => run.userMessageId === resume.messageId,
         );
-        assert.isDefined(resumed?.delegatedTaskId);
-        const followup = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
-          (task) => task.id === resumed?.delegatedTaskId,
+        // The resume continues the task the parent waits on rather than starting another.
+        assert.isDefined(resumed);
+        assert.isUndefined(resumed?.delegatedTaskId);
+        assert.deepStrictEqual(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).subagents
+            .filter((task) => task.childThreadId === child.childThreadId)
+            .map((task) => task.id),
+          [child.taskId],
         );
-        assert.equal(followup?.childThreadId, child.childThreadId);
-        assert.isNull(followup?.result);
+        yield* eventSink.write({
+          commandId: reconcileCommandId("limit-resume-child-resumed-done"),
+          events: [
+            {
+              id: EventId.make("event:limit-resume-child-resumed-done"),
+              type: "run.updated",
+              threadId: child.childThreadId,
+              runId: resumed!.id,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                ...resumed!,
+                status: "completed",
+                startedAt: yield* DateTime.now,
+                completedAt: yield* DateTime.now,
+              },
+            },
+          ],
+        });
+        yield* orchestrator.recoverDelegatedTasks;
+        assert.equal((yield* parentTask)?.status, "completed");
       }),
     );
   },

@@ -206,6 +206,7 @@ import {
   runtimeModeCeilingRefusal,
   threadsStartingWork,
 } from "./DispatchModeLimit.ts";
+import { delegateLimitHolds } from "./DelegatedLimitWait.ts";
 import {
   applyToProjection,
   emptyProjection,
@@ -12296,30 +12297,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (row) => row.id === message.runId,
       );
     if (run === undefined || run.delegatedTaskId !== undefined) return;
-    // A wake continues the follow-up whose run started the held work, else the latest, while it
-    // is open, as it continues the original task.
+    // A wake continues the follow-up whose run started the held work, else the latest, and a
+    // continuation the follow-up of the run it continues, while it is open, as either continues
+    // the original task.
+    const continuedRunId =
+      command.usageLimitContinuationOfRunId ?? command.manualContinuationOfRunId;
     const latestFollowupId =
-      command.notification === undefined
-        ? undefined
-        : yield* Effect.gen(function* () {
-            const records = yield* projectionStore
-              .getThreadRecords(command.threadId, ["runs", "providerThreads"])
-              .pipe(mapDispatchError(command));
-            const workRunIds = new Set(
-              records.providerThreads.flatMap((thread) =>
-                (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
-                  task.runId !== undefined && backgroundWorkHoldsCompletion([task])
-                    ? [task.runId]
-                    : [],
+      continuedRunId !== undefined
+        ? (yield* projectionStore
+            .getThreadRecords(command.threadId, ["runs"], { runIds: [continuedRunId] })
+            .pipe(mapDispatchError(command))).runs[0]?.delegatedTaskId
+        : command.notification === undefined
+          ? undefined
+          : yield* Effect.gen(function* () {
+              const records = yield* projectionStore
+                .getThreadRecords(command.threadId, ["runs", "providerThreads"])
+                .pipe(mapDispatchError(command));
+              const workRunIds = new Set(
+                records.providerThreads.flatMap((thread) =>
+                  (thread.pendingBackgroundTasks ?? []).flatMap((task) =>
+                    task.runId !== undefined && backgroundWorkHoldsCompletion([task])
+                      ? [task.runId]
+                      : [],
+                  ),
                 ),
-              ),
-            );
-            const followups = records.runs
-              .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
-              .toSorted((a, b) => b.ordinal - a.ordinal);
-            return (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
-              ?.delegatedTaskId;
-          });
+              );
+              const followups = records.runs
+                .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
+                .toSorted((a, b) => b.ordinal - a.ordinal);
+              return (followups.find((row) => workRunIds.has(row.id)) ?? followups[0])
+                ?.delegatedTaskId;
+            });
     const parent = yield* projectionStore
       .getThreadRecords(parentThreadId, ["runs", "subagents"], {
         // Every run followUpOwnerRun can pick, so a long parent's history stays unread.
@@ -17559,6 +17567,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       awaitsRestartContinuation,
     ).pipe(Effect.map((pending) => pending.includes(true)));
 
+  /** A delegated child whose run ended on a usage limit it can come back from keeps its task open. */
+  const childAwaitsLimitContinue = Effect.fnUntraced(function* (
+    childThreadId: ThreadId,
+    resultRun: OrchestrationV2Run,
+  ) {
+    if (resultRun.status !== "failed") return false;
+    const child = yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
+      turnItemTypes: ["error"],
+      turnItemRunIds: [resultRun.id],
+    });
+    const { thread } = child;
+    if (
+      thread.lineage.relationshipToParent !== "subagent" ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null ||
+      thread.settledOverride === "settled"
+    )
+      return false;
+    const failure = latestRootProviderFailure(resultRun, child.turnItems);
+    if (failure?.class !== "usage_limit") return false;
+    return delegateLimitHolds({
+      runId: resultRun.id,
+      endedMs: DateTime.toEpochMillis(resultRun.completedAt ?? resultRun.requestedAt),
+      resetAt: failure.resetAt,
+      limitRecovery: thread.limitRecovery,
+      nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+    });
+  });
+
   const planDelegatedCompletionDelivery = Effect.fn(
     "orchestrationV2.planDelegatedCompletionDelivery",
   )(function* (input: {
@@ -17941,6 +17978,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return;
       }
+      // The run T3 continues the task with after the reset, or on another seat, reports it.
+      if (
+        options.task.cancelledRunId === undefined &&
+        (yield* childAwaitsLimitContinue(childThreadId, childRun))
+      )
+        return;
 
       // A run queued behind the report can end the task without saying anything.
       const reportFrom = { ...childRun, status: outcome };
@@ -19951,6 +19994,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       Effect.forkScoped,
     );
 
+  // A delegate's task waits on its usage-limit resume; once Stop, settle, archive or the user
+  // turns the resume off, the run that hit the limit ends the task.
+  yield* Stream.mergeAll(
+    (["thread.metadata-updated", "thread.settled", "thread.archived"] as const).map((eventType) =>
+      eventSink.stream({ afterSequence: terminalEventsAfterSequence, eventType }),
+    ),
+    { concurrency: "unbounded" },
+  ).pipe(
+    Stream.filter(
+      (stored) =>
+        (stored.event.type === "thread.metadata-updated" ||
+          stored.event.type === "thread.settled" ||
+          stored.event.type === "thread.archived") &&
+        stored.event.payload.lineage.relationshipToParent === "subagent" &&
+        (stored.event.payload.limitRecovery?.autoResume === false ||
+          stored.event.payload.settledOverride === "settled" ||
+          stored.event.payload.archivedAt !== null),
+    ),
+    Stream.runForEach((stored) =>
+      threadReactions.run(stored.event.threadId, updateDelegatedParentTask(stored.event.threadId)),
+    ),
+    withoutParentSpan,
+    Effect.forkScoped,
+  );
+
   yield* eventSink
     .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-turn.updated" })
     .pipe(
@@ -20281,12 +20349,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           delegatedTaskAwaitsWork(runs, child)
         )
           return true;
-        return yield* childAwaitsRestartContinuation(runs, run);
+        return (
+          (yield* childAwaitsRestartContinuation(runs, run)) ||
+          (yield* childAwaitsLimitContinue(childThreadId, run))
+        );
       }
       const progress = delegatedTaskProgress(child);
       if (progress.state !== "result_available") return true;
       if (progress.resultRun === undefined) return false;
-      return yield* childAwaitsRestartContinuation(child.runs, progress.resultRun);
+      return (
+        (yield* childAwaitsRestartContinuation(child.runs, progress.resultRun)) ||
+        (yield* childAwaitsLimitContinue(childThreadId, progress.resultRun))
+      );
     },
     (effect, childThreadId, _taskId?) =>
       effect.pipe(
