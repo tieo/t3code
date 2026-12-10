@@ -639,6 +639,27 @@ describe("withMessageSenderNote", () => {
       "Hi",
       "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nHi",
     ],
+    [
+      {
+        createdBy: "user",
+        creationSource: "web",
+        zenFollowUp: {
+          runId: RunId.make("run-card"),
+          about: "Which darts should come with the board?",
+        },
+      },
+      "why?",
+      "[Asked from Zen about your message: Which darts should come with the board?]\n\nwhy?",
+    ],
+    [
+      {
+        createdBy: "user",
+        creationSource: "web",
+        zenFollowUp: { runId: RunId.make("run-card"), about: "The card" },
+      },
+      "/git/review staged",
+      "/git/review staged",
+    ],
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
