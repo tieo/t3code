@@ -1,0 +1,196 @@
+// @effect-diagnostics nodeBuiltinImport:off globalTimers:off globalDate:off -- a detached process outside the server's runtime, launched before Effect loads.
+// Runs one T3 job: the command, its time limit and its output cap. It outlives the server that
+// launched it, so everything the server needs afterwards goes to files in the job's directory.
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+
+export const JOB_FILES = {
+  spec: "job.json",
+  runner: "runner.json",
+  output: "output.log",
+  status: "status.json",
+} as const;
+
+export interface JobSpec {
+  readonly command: string;
+  readonly cwd: string;
+  readonly maxRunMs: number;
+  readonly outputCapBytes: number;
+}
+
+export interface JobRunnerRecord {
+  readonly pid: number;
+  readonly startedAt: string;
+}
+
+export interface JobStatus {
+  readonly exitCode: number | null;
+  readonly signal: string | null;
+  readonly timedOut: boolean;
+  readonly stopped: boolean;
+  readonly endedAt: string;
+  readonly outputBytes: number;
+  readonly omittedBytes: number;
+  readonly error?: string;
+}
+
+/** A stopped or timed-out command gets this long after SIGTERM before SIGKILL. */
+const KILL_GRACE_MS = 10_000;
+
+/**
+ * Writes output straight to the file until the cap, then keeps the first half of the cap and the
+ * last half, so a test run's summary at the end survives a flood of output before it.
+ */
+export class CappedOutput {
+  private total = 0;
+  private readonly tail: Buffer;
+  private tailStart = 0;
+  private tailLength = 0;
+  private readonly headBytes: number;
+  private readonly fd: number;
+  private readonly capBytes: number;
+
+  constructor(fd: number, capBytes: number) {
+    this.fd = fd;
+    this.capBytes = capBytes;
+    this.headBytes = Math.floor(capBytes / 2);
+    this.tail = Buffer.alloc(capBytes - this.headBytes);
+  }
+
+  write(chunk: Buffer): void {
+    if (this.total < this.capBytes) {
+      const direct = chunk.subarray(0, this.capBytes - this.total);
+      NodeFS.writeSync(this.fd, direct);
+    }
+    this.total += chunk.length;
+    this.remember(chunk);
+  }
+
+  /** Returns how many bytes were left out of the file. */
+  finish(): number {
+    if (this.total <= this.capBytes) return 0;
+    const omitted = this.total - this.headBytes - this.tailLength;
+    NodeFS.ftruncateSync(this.fd, this.headBytes);
+    const wrapped = Math.max(0, this.tailStart + this.tailLength - this.tail.length);
+    const pieces = [
+      Buffer.from(`\n[t3 job: ${omitted} bytes of output omitted]\n`),
+      this.tail.subarray(this.tailStart, this.tailStart + this.tailLength - wrapped),
+      this.tail.subarray(0, wrapped),
+    ];
+    let position = this.headBytes;
+    for (const piece of pieces) {
+      NodeFS.writeSync(this.fd, piece, 0, piece.length, position);
+      position += piece.length;
+    }
+    return omitted;
+  }
+
+  get bytes(): number {
+    return this.total;
+  }
+
+  private remember(chunk: Buffer): void {
+    const size = this.tail.length;
+    if (size === 0) return;
+    const kept = chunk.length > size ? chunk.subarray(chunk.length - size) : chunk;
+    for (let offset = 0; offset < kept.length;) {
+      const end = (this.tailStart + this.tailLength) % size;
+      const room = this.tailLength < size ? size - this.tailLength : 0;
+      const run = Math.min(kept.length - offset, size - end);
+      kept.copy(this.tail, end, offset, offset + run);
+      offset += run;
+      const overflow = Math.max(0, run - room);
+      this.tailLength = Math.min(size, this.tailLength + run);
+      this.tailStart = (this.tailStart + overflow) % size;
+    }
+  }
+}
+
+const writeJsonAtomic = (path: string, value: unknown) => {
+  const pending = `${path}.pending`;
+  NodeFS.writeFileSync(pending, JSON.stringify(value));
+  NodeFS.renameSync(pending, path);
+};
+
+const shellCommand = (command: string): [string, ReadonlyArray<string>] => {
+  if (process.platform === "win32")
+    return [process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command]];
+  // Termux and similar hosts have no /bin/sh, only an `sh` on PATH.
+  return [NodeFS.existsSync("/bin/sh") ? "/bin/sh" : "sh", ["-c", command]];
+};
+
+export function runJob(jobDir: string): Promise<JobStatus> {
+  const spec = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(jobDir, JOB_FILES.spec), "utf8"),
+  ) as JobSpec;
+  writeJsonAtomic(NodePath.join(jobDir, JOB_FILES.runner), {
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+  } satisfies JobRunnerRecord);
+  const fd = NodeFS.openSync(NodePath.join(jobDir, JOB_FILES.output), "w");
+  const output = new CappedOutput(fd, spec.outputCapBytes);
+  let timedOut = false;
+  let stopped = false;
+  return new Promise((resolve) => {
+    const [shell, args] = shellCommand(spec.command);
+    // Its own process group, so a stop or a timeout reaches every process the command starts.
+    const child = NodeChildProcess.spawn(shell, args, {
+      cwd: spec.cwd,
+      detached: process.platform !== "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+    let escalation: NodeJS.Timeout | undefined;
+    const signalGroup = (signal: NodeJS.Signals) => {
+      if (child.pid === undefined) return;
+      try {
+        if (process.platform === "win32") child.kill(signal);
+        else process.kill(-child.pid, signal);
+      } catch {}
+    };
+    const end = (reason: "timeout" | "stop") => {
+      if (reason === "timeout") timedOut = true;
+      else stopped = true;
+      signalGroup("SIGTERM");
+      escalation ??= setTimeout(() => signalGroup("SIGKILL"), KILL_GRACE_MS);
+    };
+    const limit = setTimeout(() => end("timeout"), spec.maxRunMs);
+    for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
+      process.on(signal, () => end("stop"));
+    }
+    child.stdout.on("data", (chunk: Buffer) => output.write(chunk));
+    child.stderr.on("data", (chunk: Buffer) => output.write(chunk));
+    const finish = (status: Omit<JobStatus, "endedAt" | "outputBytes" | "omittedBytes">) => {
+      clearTimeout(limit);
+      if (escalation !== undefined) clearTimeout(escalation);
+      const omittedBytes = output.finish();
+      NodeFS.closeSync(fd);
+      const ended: JobStatus = {
+        ...status,
+        endedAt: new Date().toISOString(),
+        outputBytes: output.bytes,
+        omittedBytes,
+      };
+      writeJsonAtomic(NodePath.join(jobDir, JOB_FILES.status), ended);
+      resolve(ended);
+    };
+    child.on("error", (error) =>
+      finish({ exitCode: null, signal: null, timedOut, stopped, error: error.message }),
+    );
+    child.on("close", (exitCode, signal) => finish({ exitCode, signal, timedOut, stopped }));
+  });
+}
+
+/** The `__job-runner <jobDir>` fast path. */
+export async function runJobRunnerCli(args: ReadonlyArray<string>): Promise<void> {
+  const [jobDir] = args;
+  if (jobDir === undefined) {
+    process.stderr.write("__job-runner requires the job's directory.\n");
+    process.exitCode = 2;
+    return;
+  }
+  await runJob(jobDir);
+  // The server reads the status file; the runner itself always exits cleanly once it is written.
+  process.exit(0);
+}
