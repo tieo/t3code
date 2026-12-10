@@ -3725,6 +3725,66 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("only a message he typed in a client counts as his own on the shell", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("typed-only");
+      const send = (
+        name: string,
+        creationSource: "web" | "mobile" | "server" | "mcp",
+        createdBy: "user" | "agent",
+        second: number,
+      ) =>
+        store.apply({
+          id: EventId.make(`event:typed-only:${name}`),
+          type: "message.updated",
+          threadId,
+          occurredAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 1, 0, 0, second)),
+          payload: {
+            createdBy,
+            creationSource,
+            id: MessageId.make(`message:typed-only:${name}`),
+            threadId,
+            runId: null,
+            nodeId: null,
+            role: "user",
+            text: name,
+            attachments: [],
+            streaming: false,
+            createdAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 1, 0, 0, second)),
+            updatedAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 1, 0, 0, second)),
+          },
+        });
+      yield* send("typed", "web", "user", 10);
+      // A context handoff, a restart note and a tool alert are stamped user/server: not his.
+      yield* send("handoff", "server", "user", 20);
+      yield* send("alert", "mcp", "user", 30);
+      const typedAt = DateTime.formatIso(DateTime.makeUnsafe(Date.UTC(2026, 5, 1, 0, 0, 10)));
+      const fromGet = yield* store.getThreadShell(threadId);
+      const fromSnapshot = (yield* store.getShellSnapshot()).threads.find(
+        (entry) => entry.id === threadId,
+      );
+      assert.strictEqual(
+        fromGet?.latestUserAuthoredMessageAt == null
+          ? null
+          : DateTime.formatIso(fromGet.latestUserAuthoredMessageAt),
+        typedAt,
+      );
+      assert.strictEqual(
+        fromSnapshot?.latestUserAuthoredMessageAt == null
+          ? null
+          : DateTime.formatIso(fromSnapshot.latestUserAuthoredMessageAt),
+        typedAt,
+      );
+      yield* send("phone", "mobile", "user", 40);
+      const latest = (yield* store.getThreadShell(threadId))?.latestUserAuthoredMessageAt;
+      assert.strictEqual(
+        latest == null ? null : DateTime.toEpochMillis(latest),
+        Date.UTC(2026, 5, 1, 0, 0, 40),
+      );
+    }),
+  );
+
   it.effect(
     "SQL recovery selects unfinished runless native subagents",
     () => runlessNativeSubagentNeedsRecovery,
