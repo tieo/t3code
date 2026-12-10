@@ -87,6 +87,10 @@ const rows: ZenBoardRow[] = Array.from({ length: 60 }, (_, index): ZenBoardRow =
       index === 2 || index === 4
         ? [{ thread, title: "Laptop: pull dotfiles and switch", resumesAt: iso(-5) }]
         : [],
+    quiet:
+      index === 40
+        ? [{ key: "quiet-40", thread, headline: { kind: "digest" as const, text: LONG } }]
+        : [],
     answered:
       section === "answered" ? { thread, at: iso(0.1), text: "Fine, widen the mandate" } : null,
   };

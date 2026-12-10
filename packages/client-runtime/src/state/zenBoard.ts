@@ -71,6 +71,13 @@ export interface ZenBoardLimitLine {
   readonly resumesAt: string;
 }
 
+/** A reply the queue holds back because it only reports work in progress. */
+export interface ZenBoardQuiet {
+  readonly key: string;
+  readonly thread: ScopedThreadRef;
+  readonly headline: ZenBoardHeadline;
+}
+
 export interface ZenBoardRow {
   /** `environmentId:projectId`; `environmentId:-` for sessions that name no project. */
   readonly key: string;
@@ -95,6 +102,8 @@ export interface ZenBoardRow {
   readonly requestsQuietSince: string | null;
   readonly updatedAt: string | null;
   readonly limitLines: ReadonlyArray<ZenBoardLimitLine>;
+  /** Replies the queue holds back as only reporting state, each with its headline. */
+  readonly quiet: ReadonlyArray<ZenBoardQuiet>;
   readonly answered: ZenBoardAnswered | null;
 }
 
@@ -170,9 +179,7 @@ const sessionStateOf = (row: ZenOverviewRow, now: number): ZenBoardSessionState 
 };
 
 const latestOf = (rows: ReadonlyArray<ZenOverviewRow>) =>
-  [...rows].sort((left, right) =>
-    (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""),
-  )[0];
+  [...rows].sort((left, right) => (right.updatedAt ?? "").localeCompare(left.updatedAt ?? ""))[0];
 
 /**
  * The board from what the overview, the queue and the digests already hold: sessions, requests
@@ -180,7 +187,10 @@ const latestOf = (rows: ReadonlyArray<ZenOverviewRow>) =>
  */
 export function deriveZenBoard(input: {
   readonly overview: ZenOverview;
-  readonly queue: { readonly items: ReadonlyArray<ZenItem>; readonly quiet: ReadonlyArray<ZenItem> };
+  readonly queue: {
+    readonly items: ReadonlyArray<ZenItem>;
+    readonly quiet: ReadonlyArray<ZenItem>;
+  };
   readonly digests?: ReadonlyMap<string, ThreadDigest>;
   readonly answered?: ReadonlyArray<ZenBoardAnswered>;
   readonly now: string;
@@ -213,15 +223,26 @@ export function deriveZenBoard(input: {
     }
   }
   const projectOfItem = (item: ZenItem) =>
-    projectOfThread.get(threadKey(item.thread)) ??
-    projectKeyOf(item.thread.environmentId, null);
+    projectOfThread.get(threadKey(item.thread)) ?? projectKeyOf(item.thread.environmentId, null);
 
   const best = new Map<string, { item: ZenItem; rank: number }>();
   input.queue.items.forEach((item, index) => {
     const key = projectOfItem(item);
     if (!best.has(key)) best.set(key, { item, rank: index + 1 });
   });
-  const quietProjects = new Set(input.queue.quiet.map(projectOfItem));
+  const quietOf = new Map<string, ZenBoardQuiet[]>();
+  for (const item of input.queue.quiet) {
+    const key = projectOfItem(item);
+    const part = item.digest?.parts[0];
+    const headline: ZenBoardHeadline =
+      part === undefined
+        ? headlineOf(item, null, rowsOfThread.get(threadKey(item.thread))).headline
+        : { kind: "digest", text: part.headline };
+    quietOf.set(key, [
+      ...(quietOf.get(key) ?? []),
+      { key: item.key, thread: item.thread, headline },
+    ]);
+  }
   const answeredOf = new Map<string, ZenBoardAnswered>();
   for (const answer of [...(input.answered ?? [])].sort((a, b) => a.at.localeCompare(b.at))) {
     const key = projectOfThread.get(threadKey(answer.thread));
@@ -253,8 +274,7 @@ export function deriveZenBoard(input: {
           : [],
       ),
     );
-    const requestsQuietSince =
-      requests.map((request) => request.lastProgressAt).sort()[0] ?? null;
+    const requestsQuietSince = requests.map((request) => request.lastProgressAt).sort()[0] ?? null;
     const limitLines: ZenBoardLimitLine[] = sessionRows
       .filter((row) => row.resumesAt !== null && Date.parse(row.resumesAt) > now)
       .map((row) => ({ thread: row.thread, title: row.title, resumesAt: row.resumesAt! }));
@@ -276,9 +296,7 @@ export function deriveZenBoard(input: {
           ? top.item.rank === 1
             ? "need"
             : "new"
-          : working > 0 ||
-              quietProjects.has(key) ||
-              entry.rows.some((row) => row.section === "run" || row.section === "res")
+          : working > 0 || entry.rows.some((row) => row.section === "run" || row.section === "res")
             ? "working"
             : "quiet";
     rows.push({
@@ -299,12 +317,14 @@ export function deriveZenBoard(input: {
       requestsQuietSince,
       updatedAt: latest?.updatedAt ?? null,
       limitLines,
+      quiet: quietOf.get(key) ?? [],
       answered,
     });
   }
 
   const byUpdated = (left: ZenBoardRow, right: ZenBoardRow) =>
-    (right.updatedAt ?? "").localeCompare(left.updatedAt ?? "") || left.key.localeCompare(right.key);
+    (right.updatedAt ?? "").localeCompare(left.updatedAt ?? "") ||
+    left.key.localeCompare(right.key);
   const order = (id: ZenBoardSectionId) => (left: ZenBoardRow, right: ZenBoardRow) =>
     id === "need" || id === "new"
       ? (left.rank ?? 0) - (right.rank ?? 0) || byUpdated(left, right)
@@ -329,9 +349,7 @@ export function deriveZenBoard(input: {
     usage: {
       seats,
       firstBack:
-        seats
-          .flatMap((seat) => (seat.eta === undefined ? [] : [seat.eta]))
-          .sort()[0] ?? null,
+        seats.flatMap((seat) => (seat.eta === undefined ? [] : [seat.eta])).sort()[0] ?? null,
     },
   };
 }

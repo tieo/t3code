@@ -351,6 +351,29 @@ describe("deriveZenBoard", () => {
     expect(result.counts.need).toBe(0);
   });
 
+  it("shows a reply the queue holds back as quiet, with its headline, so nothing is invisible", () => {
+    const { board: result, queue } = board({
+      threads: [thread("q", "p-q", finished(at("11:00")))],
+      digests: [
+        {
+          ...digest("q", [part("state", "Building the web client shell", { state: "working" })]),
+          startedByHim: false,
+        },
+      ],
+    });
+    expect(queue.items).toHaveLength(0);
+    expect(queue.quiet).toHaveLength(1);
+    const row = rowOf(result, "p-q");
+    expect(row.section).toBe("quiet");
+    expect(row.quiet).toEqual([
+      {
+        key: queue.quiet[0]!.key,
+        thread: ref("q"),
+        headline: { kind: "digest", text: "Building the web client shell" },
+      },
+    ]);
+  });
+
   it("counts the cards left after the one in view, never below zero", () => {
     expect(zenLeftAfterThis(46)).toBe(45);
     expect(zenLeftAfterThis(1)).toBe(0);

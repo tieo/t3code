@@ -13,7 +13,7 @@ import { isEditableFocused } from "~/lib/editableFocus";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { ZenBoardProjectSheet } from "./ZenBoardProjectSheet";
-import { ZenBoardRow, ZenMonogram } from "./ZenBoardRow";
+import { QuietLine, ZenBoardRow, ZenMonogram } from "./ZenBoardRow";
 import { ZenBoardUsage } from "./ZenBoardUsage";
 import {
   zenBoardKeyRows,
@@ -218,18 +218,41 @@ export function ZenBoard(props: {
                 <span className="tabular-nums">{section.rows.length}</span>
               </h2>
               {section.id === "quiet" ? (
-                <div className="flex flex-wrap gap-1.5 px-1.5 py-1 @[600px]:px-3">
-                  {section.rows.map((row) => (
-                    <button
-                      key={row.key}
-                      type="button"
-                      onClick={() => setSheetKey(row.key)}
-                      className="inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border py-0.5 ps-1 pe-2 text-start text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    >
-                      <ZenMonogram name={projectName(row)} />
-                      <span className="min-w-0 wrap-anywhere">{projectName(row)}</span>
-                    </button>
-                  ))}
+                <div className="flex flex-col gap-1.5 px-1.5 py-1 @[600px]:px-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    {section.rows
+                      .filter((row) => row.quiet.length === 0)
+                      .map((row) => (
+                        <button
+                          key={row.key}
+                          type="button"
+                          onClick={() => setSheetKey(row.key)}
+                          className="inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border py-0.5 ps-1 pe-2 text-start text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        >
+                          <ZenMonogram name={projectName(row)} />
+                          <span className="min-w-0 wrap-anywhere">{projectName(row)}</span>
+                        </button>
+                      ))}
+                  </div>
+                  {section.rows
+                    .filter((row) => row.quiet.length > 0)
+                    .map((row) => (
+                      <div key={row.key} className="flex min-w-0 items-start gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSheetKey(row.key)}
+                          className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg text-start text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        >
+                          <ZenMonogram name={projectName(row)} />
+                          <span className="max-w-40 wrap-anywhere">{projectName(row)}</span>
+                        </button>
+                        <div className="flex min-w-0 flex-1 flex-col gap-1 pt-0.5">
+                          {row.quiet.map((line) => (
+                            <QuietLine key={line.key} line={line} onOpen={onOpenThread} />
+                          ))}
+                        </div>
+                      </div>
+                    ))}
                 </div>
               ) : (
                 section.rows.map((row) => (

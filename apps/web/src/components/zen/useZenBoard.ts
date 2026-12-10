@@ -36,7 +36,7 @@ export function useZenBoard() {
   const { overview, unknown, hosts } = useZenOverview();
   const threads = useVisibleThreadShells();
   const open = useOpenRequests();
-  const info = useInfoItems();
+  const info = useInfoItems({ digests: true });
   const now = useZenNow();
   const shown = hosts.chosen.join("\n");
   const { board } = boardOf({

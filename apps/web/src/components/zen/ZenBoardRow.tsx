@@ -1,6 +1,7 @@
 import type {
   ZenBoardAsk,
   ZenBoardLimitLine,
+  ZenBoardQuiet,
   ZenBoardRequest,
   ZenBoardRow as Row,
   ZenBoardSession,
@@ -166,6 +167,34 @@ export function RequestList({
         </li>
       ))}
     </ul>
+  );
+}
+
+/** A reply the queue holds back, as one muted line with its headline; a click opens its session. */
+export function QuietLine({
+  line,
+  onOpen,
+}: {
+  line: ZenBoardQuiet;
+  onOpen: (thread: ScopedThreadRef) => void;
+}) {
+  const gt = useGT();
+  return (
+    <SharedTooltipTrigger
+      label={gt`Open this session`}
+      render={
+        <button
+          type="button"
+          onClick={() => onOpen(line.thread)}
+          className="flex min-w-0 cursor-pointer items-start gap-1.5 rounded-sm text-start text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        />
+      }
+    >
+      <LoaderIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+      <span className="min-w-0 wrap-anywhere">
+        {line.headline.kind === "none" ? "-" : line.headline.text}
+      </span>
+    </SharedTooltipTrigger>
   );
 }
 
@@ -366,6 +395,9 @@ export function ZenBoardRow({
         </SharedTooltipTrigger>
         {row.limitLines.map((line) => (
           <LimitLine key={line.thread.threadId} line={line} onOpen={onOpenThread} />
+        ))}
+        {row.quiet.map((line) => (
+          <QuietLine key={line.key} line={line} onOpen={onOpenThread} />
         ))}
       </div>
       <div className="hidden min-w-0 @[600px]:col-auto @[600px]:row-auto @[600px]:block">

@@ -22,6 +22,7 @@ const row = (key: string, section: ZenBoardRow["section"]): ZenBoardRow => ({
   requestsQuietSince: null,
   updatedAt: null,
   limitLines: [],
+  quiet: [],
   answered: null,
 });
 const board: ZenBoard = {
