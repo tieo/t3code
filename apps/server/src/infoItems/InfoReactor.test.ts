@@ -11,6 +11,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as OpenItems from "../openItems/OpenItems.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -62,6 +63,7 @@ const setup = Effect.fnUntraced(function* (failures: number) {
               modelSelection: { model: "model-live" },
             } as never),
         }),
+        Layer.mock(ProjectStore.ProjectStoreV2)({}),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
         Layer.mock(TextGeneration.TextGeneration)({}),
         ServerSettings.layerTest(),

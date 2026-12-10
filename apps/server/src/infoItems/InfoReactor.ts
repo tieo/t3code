@@ -23,6 +23,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -36,6 +37,7 @@ import {
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import {
   firstSighting,
   lastUserMessage,
@@ -72,6 +74,8 @@ import {
 const DIGEST_USER_WINDOW = 40;
 /** The newest agent messages a digest reads; the blocks cut from them are capped further. */
 const DIGEST_MESSAGE_WINDOW = 80;
+/** The newest messages of any role read for the conversation before the unread part. */
+const DIGEST_EARLIER_WINDOW = 60;
 const DIGEST_TIMEOUT = "60 seconds";
 /** Digests that call the model at once; the rest wait, so a burst of turn ends is not a burst of calls. */
 const DIGEST_CONCURRENCY = 2;
@@ -119,6 +123,7 @@ export class InfoReactor extends Context.Service<
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const projects = yield* ProjectStore.ProjectStoreV2;
   const infos = yield* InfoItems.InfoItems;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -277,13 +282,54 @@ const make = Effect.gen(function* () {
       lastTyped === undefined
         ? null
         : yield* infos.openDecision(threadId, DateTime.formatIso(lastTyped.createdAt));
-    const earlier = yield* infos.earlierDigest(threadId, {
+    // What the card's context and each question's "for" read besides the unread messages.
+    const firstUnreadAt = DateTime.toEpochMillis(unread[0]!.createdAt);
+    const shell = yield* projections.getThreadShell(threadId).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const project =
+      shell === null
+        ? Option.none()
+        : yield* projects
+            .get(shell.projectId, { includeDeleted: true })
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+    const requests = yield* infos
+      .openRequests(threadId, 4)
+      .pipe(Effect.orElseSucceed(() => []));
+    const { messages: recent } = yield* projections.getThreadRecords(threadId, ["messages"], {
+      recentMessageLimit: DIGEST_EARLIER_WINDOW,
+    });
+    const session = {
+      project: Option.isSome(project) ? project.value.title : "",
+      title: shell?.title ?? "",
+      requests,
+      earlier: recent
+        .filter(
+          (message) =>
+            !message.streaming &&
+            message.text.trim() !== "" &&
+            DateTime.toEpochMillis(message.createdAt) < firstUnreadAt &&
+            (message.role === "assistant" || isTypedUserMessage(message)),
+        )
+        .toSorted(
+          (a, b) => DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt),
+        )
+        .map((message) => ({
+          who: message.role === "assistant" ? ("agent" as const) : ("user" as const),
+          text: message.text,
+        })),
+      seenMinutesBefore:
+        lastTyped === undefined
+          ? null
+          : Math.max(0, Math.round((firstUnreadAt - DateTime.toEpochMillis(lastTyped.createdAt)) / 60_000)),
+    };
+    const carried = yield* infos.earlierDigest(threadId, {
       before: endedAt,
       since: lastTyped === undefined ? null : DateTime.formatIso(lastTyped.createdAt),
     });
     const input = buildDigestInput({
-      earlier:
-        earlier === null ? undefined : { title: earlier.title, headlines: earlier.headlines },
+      carried: carried === null ? undefined : { title: carried.title, headlines: carried.headlines },
+      session,
       typed: typed.map((message) => ({
         messageId: message.id,
         at: DateTime.formatIso(message.createdAt),
@@ -303,7 +349,7 @@ const make = Effect.gen(function* () {
         runId,
         endedAt,
         messageIds: [
-          ...new Set([...(earlier?.messageIds ?? []), ...unread.map((message) => message.id)]),
+          ...new Set([...(carried?.messageIds ?? []), ...unread.map((message) => message.id)]),
         ],
       }));
     if (!claimed) return;
@@ -386,6 +432,7 @@ const make = Effect.gen(function* () {
         asks: input.asks,
         startedByHim,
         ...(answer.title === null ? {} : { title: answer.title }),
+        ...(answer.context === null ? {} : { context: answer.context }),
         parts: answer.parts,
         blocks: focusBlocks(answer.parts, input.blocks),
         ...(decided === null ? {} : { decided }),

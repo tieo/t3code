@@ -36,6 +36,8 @@ export const ZEN_DIGEST_MAX_BLOCKS = 3;
 export const ZEN_DIGEST_BLOCK_TEXT_LIMIT = 4_000;
 export const ZEN_DIGEST_TITLE_LIMIT = 70;
 export const ZEN_DIGEST_SHORT_LIMIT = 14;
+export const ZEN_DIGEST_FOR_LIMIT = 200;
+export const ZEN_DIGEST_CONTEXT_LIMIT = 240;
 export const ZEN_DIGEST_MAX_OPTIONS = 5;
 export const ZEN_DIGEST_OPTION_LABEL_LIMIT = 40;
 export const ZEN_DIGEST_OPTION_DETAIL_LIMIT = 60;
@@ -76,6 +78,7 @@ const ZenDigestModelPart = Schema.Struct({
   ...zenDigestPartFields,
   ask: Schema.optional(Schema.NullOr(Schema.String)),
   short: Schema.optional(Schema.NullOr(Schema.String)),
+  for: Schema.optional(Schema.NullOr(Schema.String)),
   options: Schema.optional(Schema.NullOr(Schema.Array(ZenDigestModelOption))),
 });
 
@@ -90,6 +93,8 @@ export const ZenDigestPart = Schema.Struct({
   short: Schema.optional(
     Schema.NullOr(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_SHORT_LIMIT))),
   ),
+  /** Question parts only: what this question is for, from its own request or earlier choice. */
+  for: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_FOR_LIMIT)))),
   /** Question parts only: the choices the card shows. Absent on digests made before v3. */
   options: Schema.optional(
     Schema.NullOr(Schema.Array(ZenDigestOption).check(Schema.isMaxLength(ZEN_DIGEST_MAX_OPTIONS))),
@@ -106,6 +111,7 @@ export type ZenDigestDecided = typeof ZenDigestDecided.Type;
 
 /** What the model returns, before the server clips it to the stored limits. */
 export const ZenDigestOutput = Schema.Struct({
+  context: Schema.optional(Schema.NullOr(Schema.String)),
   title: Schema.optional(Schema.NullOr(Schema.String)),
   parts: Schema.Array(ZenDigestModelPart),
   decided: Schema.optionalKey(Schema.NullOr(ZenDigestDecided)),
@@ -124,6 +130,8 @@ export const ThreadDigest = Schema.Struct({
   threadId: ThreadId,
   /** What the card decides or the one thing to know; absent on digests made before v3. */
   title: Schema.optional(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_TITLE_LIMIT))),
+  /** First line of a card without a question: what it is for. Absent on a card with one. */
+  context: Schema.optional(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_CONTEXT_LIMIT))),
   /**
    * Whether his own typed message started the run, read from the run and not from the model.
    * Absent on digests made before it existed; a card never reads that as "he did not start it".

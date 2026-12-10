@@ -272,6 +272,31 @@ describe("digest answers", () => {
     });
     const parsed = parseDigest(JSON.stringify(C08_V3_ANSWER), c08Input);
 
+    it("gives each question its own for, and keeps a card context only without a question", () => {
+      const [darts, ssd] = C08_V3_ANSWER.parts;
+      const both = parseDigest(
+        JSON.stringify({
+          context: "For your darts order",
+          parts: [
+            { ...darts, for: "To finish the dartboard order from Dec 6" },
+            { ...ssd, for: "To pick the NAS cache drive you asked for" },
+            { ...C08_V3_ANSWER.parts[2], for: "ignored on an answer" },
+          ],
+        }),
+        c08Input,
+      );
+      assert.deepStrictEqual(
+        both?.parts.map((entry) => entry.for),
+        ["To finish the dartboard order from Dec 6", "To pick the NAS cache drive you asked for", null],
+      );
+      assert.isNull(both?.context);
+      const plain = parseDigest(
+        JSON.stringify({ context: 'For your request "cheap 2 TB NVMe"', parts: [C08_V3_ANSWER.parts[2]] }),
+        c08Input,
+      );
+      assert.strictEqual(plain?.context, 'For your request "cheap 2 TB NVMe"');
+    });
+
     it("keeps its title and parses the stored c08 answer into two questions of their own", () => {
       assert.strictEqual(parsed?.title, "2 decisions: a dartboard order and the SSD rule");
       const questions = parsed?.parts.filter((part) => part.kind === "question") ?? [];
@@ -408,6 +433,39 @@ describe("digest answers", () => {
     const shown = focusBlocks(parts, input.blocks);
     assert.strictEqual(shown.length, 3);
     assert.isTrue(shown.every((block) => block.text.length <= 4_000));
+  });
+
+  it("puts the session, his requests, the earlier talk and the last seen time in the input", () => {
+    const input = buildDigestInput({
+      typed: [],
+      unread: [{ messageId: MessageId.make("a1"), text: "Done.\n\nAll set.", startedByTyped: true }],
+      session: {
+        project: 'Darts "shop"',
+        title: "Slide log",
+        requests: Array.from({ length: 6 }, (_, index) => ({
+          at: `2026-12-0${index + 1}T10:00:00.000Z`,
+          text: `request ${index + 1}`,
+        })),
+        earlier: [
+          { who: "user", text: "first" },
+          ...Array.from({ length: 4 }, () => ({ who: "agent" as const, text: "x".repeat(5_000) })),
+          { who: "user", text: "newest" },
+        ],
+        seenMinutesBefore: 42,
+      },
+    });
+    const prompt = input.prompt;
+    assert.include(prompt, '<session project="Darts &quot;shop&quot;" title="Slide log"/>');
+    assert.strictEqual(prompt.match(/<his_request /g)?.length, 4);
+    assert.include(prompt, "request 1</his_request>");
+    assert.notInclude(prompt, "request 5");
+    // Newest kept within 6000 characters: the oldest line drops first.
+    const earlier = prompt.slice(prompt.indexOf("<earlier>"), prompt.indexOf("</earlier>"));
+    assert.include(earlier, "user: newest");
+    assert.notInclude(earlier, "user: first");
+    assert.include(prompt, '<last_seen minutes_before="42"/>');
+    // The head of the prompt is still the fixed text, and the session follows it.
+    assert.isTrue(prompt.indexOf("<session ") > prompt.indexOf('"decided"'));
   });
 
   describe("a decision", () => {

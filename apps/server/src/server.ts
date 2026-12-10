@@ -814,6 +814,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(InfoReactor.layer),
     Layer.provide(InfoItems.layerProvided),
     Layer.provide(ProjectionStoreV2.layer),
+    Layer.provide(ProjectStore.layer),
   ),
   Layer.effectDiscard(
     Effect.gen(function* () {

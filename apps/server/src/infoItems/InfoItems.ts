@@ -140,6 +140,7 @@ const decodeDigestBody = Schema.decodeUnknownOption(
       decided: Schema.optional(ZenDigestDecided),
       title: ThreadDigest.fields.title,
       startedByHim: ThreadDigest.fields.startedByHim,
+      context: ThreadDigest.fields.context,
     }),
   ),
 );
@@ -175,6 +176,9 @@ const toDigest = (row: DigestRow): ThreadDigest => {
       ? { decided: body.value.decided }
       : {}),
     ...(body?._tag === "Some" && body.value.title !== undefined ? { title: body.value.title } : {}),
+    ...(body?._tag === "Some" && body.value.context !== undefined
+      ? { context: body.value.context }
+      : {}),
     ...(body?._tag === "Some" && body.value.startedByHim !== undefined
       ? { startedByHim: body.value.startedByHim }
       : {}),
@@ -477,10 +481,18 @@ export class InfoItems extends Context.Service<
             readonly model: string | undefined;
             readonly digest: Pick<
               ThreadDigest,
-              "asks" | "parts" | "blocks" | "decided" | "title" | "startedByHim"
+              "asks" | "parts" | "blocks" | "decided" | "title" | "startedByHim" | "context"
             >;
           },
     ) => Effect.Effect<boolean, InfoItemsStorageError>;
+    /** His open requests the thread asked or owes, oldest first, up to `limit`. */
+    readonly openRequests: (
+      threadId: ThreadId,
+      limit: number,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly at: string; readonly text: string }>,
+      InfoItemsStorageError
+    >;
     /** The thread's open decision created before `before`, the newest one. */
     readonly openDecision: (
       threadId: ThreadId,
@@ -1532,7 +1544,7 @@ const make = Effect.gen(function* () {
             readonly model: string | undefined;
             readonly digest: Pick<
               ThreadDigest,
-              "asks" | "parts" | "blocks" | "decided" | "title" | "startedByHim"
+              "asks" | "parts" | "blocks" | "decided" | "title" | "startedByHim" | "context"
             >;
           },
     ) {
@@ -1550,6 +1562,17 @@ const make = Effect.gen(function* () {
       return true;
     },
     Effect.mapError(storageError("finish a digest in")),
+  );
+
+  const openRequests = Effect.fn("InfoItems.openRequests")(
+    function* (threadId: ThreadId, limit: number) {
+      return yield* sql<{ readonly at: string; readonly text: string }>`
+        SELECT created_at AS "at", text FROM open_items
+        WHERE closed_at IS NULL AND (asker_thread_id = ${threadId} OR blocked_on_thread_id = ${threadId})
+        ORDER BY created_at LIMIT ${limit}
+      `;
+    },
+    Effect.mapError(storageError("read the open requests of")),
   );
 
   const openDecision = Effect.fn("InfoItems.openDecision")(
@@ -1645,6 +1668,7 @@ const make = Effect.gen(function* () {
     beginDigest,
     pendingDigests,
     earlierDigest,
+    openRequests,
     finishDigest,
     openDecision,
     prune,

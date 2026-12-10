@@ -2,6 +2,8 @@ import {
   type MessageId,
   type ZenDigestDecided,
   ZEN_DIGEST_BLOCK_TEXT_LIMIT,
+  ZEN_DIGEST_CONTEXT_LIMIT,
+  ZEN_DIGEST_FOR_LIMIT,
   ZEN_DIGEST_HEADLINE_LIMIT,
   ZEN_DIGEST_MAX_BLOCKS,
   ZEN_DIGEST_MAX_PARTS,
@@ -24,10 +26,11 @@ import * as Schema from "effect/Schema";
  */
 const ZEN_DIGEST_INSTRUCTIONS = `You turn a coding agent's unread messages into the parts its user needs. The user runs 20 sessions and grasps each card in two seconds; the full text stays one tap away.
 
-Input: the user's recent own messages, numbered U1, U2 (oldest first), and the agent's unread messages cut into numbered blocks B1, B2 (a paragraph, a list, a table each). Each block notes whether the user or something else (a tool, a timer, another agent) started its turn.
+Input: the session's project and title, his open requests to it (oldest first), the earlier conversation before the unread part, how many minutes passed between his last message and these unread ones, the user's recent own messages, numbered U1, U2 (oldest first), and the agent's unread messages cut into numbered blocks B1, B2 (a paragraph, a list, a table each). Each block notes whether the user or something else (a tool, a timer, another agent) started its turn.
 
 Return only JSON:
-{"title": string,   // what the card asks of him or tells him, at most 70 characters: for questions, what he decides ("2 decisions: an SSD offer and the dartboard order"); otherwise the one thing to know
+{"context": string,   // cards without a question only; first line of the card: what this is for, in his own words where they exist, e.g. "For your request \"cheap 2 TB NVMe for the NAS\" (Dec 8)"; name the project and the goal, never the agent's internal names; when he wrote here less than 30 minutes ago, a short quote of what he just said is enough
+ "title": string,   // what the card asks of him or tells him, at most 70 characters: for questions, what he decides ("2 decisions: an SSD offer and the dartboard order"); otherwise the one thing to know
  "parts":[{
  "kind":"answer"|"result"|"failure"|"question"|"todo"|"state",
  "answers": null | "U1" | "U2" ...,      // only when the part answers or completes that user message
@@ -38,25 +41,44 @@ Return only JSON:
  "facts": [{"label":string,"value":string}],  // 0 to 3, a number, name or state that carries meaning, about this part only; label <=14, value <=32 characters
  "state": "done"|"working"|"blocked"|"failed"|"waiting_on_user",
  "user_action": null | {"verb":string,"what":string},
+ "for": null | string,                   // question only: what this question is for, from its own request or earlier choice, like the card context but about this question only
  "ask": null | string,                    // question only: the question as he would read it, one plain sentence ending in "?", naming the thing, its price or size, and the catch
- "short": null | string,                    // question only: 1 or 2 words naming this question from its subject ("SSD", "Dartboard"), for the "Next: <word>" line, at most 14 characters, no verbs
+ "short": null | string,                    // question only: 1 or 2 words naming this question from its subject ("SSD", "Dartboard"), at most 14 characters, no verbs
  "options": null | [{"label":string,"detail":string|null,"recommended":boolean}]  // question only: the choices the agent offers or that the question implies, 2 to 5; label <=40 characters; detail <=60 characters (price, size, where, effect)
 }]}
-Rules: every question the agent puts to him becomes a question part, also one asked in passing at the end of a report ("Close this thread?", "Keep X?"); one question part per separate decision; each question carries its own facts and options, never another question's. When the agent compares items (offers, models, plans), they are the options of that question, not facts. Labels and options in everyday words, never shorthand copied from the agent's text. "answers" may sit on an answer, result or failure part, whenever that part answers or completes that user message. A todo is something the agent asks him to do, a test or check included ("then you can test it: ..."); it is not waiting on a device, a deploy, a timer or another session, which is a state. A step the agent skipped or could not do is a failure only when it changes something for him. Order parts by what the user needs most: a question or todo first, then answers, then results and failures, then states. A state is never an answer. A block may sit in one part only; blocks with nothing for the user (acknowledgements, restated requests) stay out. Write in English. No text outside the JSON.
+Context rules: he arrives cold from twenty other sessions unless he wrote here in the last 30 minutes. Every term the card relies on (a rule of his, a person or session name, a part, a model, an id, "the X") is either said plainly where it is used ("your rule: only PCIe 4.0 SSDs") using the earlier conversation, or left out. Never write "as discussed", "your mandate" or "the X" for something the card does not say. An ask states the choice and its consequence in plain words ("Buy it anyway? PCIe 3.0 is about half as fast for big copies, fine as NAS cache"). Rules: every question the agent puts to him becomes a question part, also one asked in passing at the end of a report ("Close this thread?", "Keep X?"); one question part per separate decision; each question carries its own facts and options, never another question's. When the agent compares items (offers, models, plans), they are the options of that question, not facts. Labels and options in everyday words, never shorthand copied from the agent's text. "answers" may sit on an answer, result or failure part, whenever that part answers or completes that user message. A todo is something the agent asks him to do, a test or check included ("then you can test it: ..."); it is not waiting on a device, a deploy, a timer or another session, which is a state. A step the agent skipped or could not do is a failure only when it changes something for him. Order parts by what the user needs most: a question or todo first, then answers, then results and failures, then states. A state is never an answer. A block may sit in one part only; blocks with nothing for the user (acknowledgements, restated requests) stay out. Write in English. No text outside the JSON.
 
-When the input ends with an <open_decision> (its id, question and options) and his newest message is a reply to it, add to the JSON object a top-level "decided": {"item": string, "option": string | null}: "item" is its id and "option" is the one option, copied verbatim, his message chose; "option" is null when he wrote about the decision but chose none of its options. Otherwise leave "decided" out. Earlier unread messages of the same thread were already turned into a card; when the input holds an <earlier> block it lists that card's title and headlines. It is context only: make parts from the numbered blocks, never from <earlier>. Put the JSON, as text, in the single "transcription" string of a JSON object.`;
+When the input ends with an <open_decision> (its id, question and options) and his newest message is a reply to it, add to the JSON object a top-level "decided": {"item": string, "option": string | null}: "item" is its id and "option" is the one option, copied verbatim, his message chose; "option" is null when he wrote about the decision but chose none of its options. Otherwise leave "decided" out. Earlier unread messages of the same thread were already turned into a card; when the input holds an <earlier_card> block it lists that card's title and headlines. It is context only: make parts from the numbered blocks, never from <earlier_card>. Put the JSON, as text, in the single "transcription" string of a JSON object.`;
 
 const TYPED_LIMIT = 1_200;
 const BLOCK_LIMIT = 3_000;
 const MAX_BLOCKS = 60;
 /** The agent text of one digest call, newest kept: a long turn never grows the call. */
 const AGENT_TEXT_LIMIT = 8_000;
+const MAX_REQUESTS = 4;
+const REQUEST_LIMIT = 600;
+/** The conversation before the unread part, newest kept. */
+const EARLIER_LIMIT = 6_000;
+const EARLIER_LINE_LIMIT = 1_500;
 
 /**
  * Quoted text is data: its `<` becomes `&lt;`, so no message can close one of our tags or open
  * another (`</B1>`, `<open_decision`). The model's copies of an option are unescaped to compare.
  */
 const quote = (text: string) => text.replaceAll("<", "&lt;");
+const quoteAttribute = (text: string) => quote(text).replaceAll('"', "&quot;");
+
+/** The newest of `lines` that fit `limit` characters together, in their own order. */
+function newestWithin(lines: ReadonlyArray<string>, limit: number): Array<string> {
+  let room = limit;
+  const kept: Array<string> = [];
+  for (const line of lines.toReversed()) {
+    room -= line.length;
+    if (room < 0) break;
+    kept.unshift(line);
+  }
+  return kept;
+}
 const unquote = (text: string) => text.replaceAll("&lt;", "<");
 
 const clip = (text: string, limit: number) => Array.from(text).slice(0, limit).join("");
@@ -116,9 +138,21 @@ interface DigestDecision {
   readonly options: ReadonlyArray<string>;
 }
 
-interface DigestEarlier {
+interface DigestCarried {
   readonly title: string | undefined;
   readonly headlines: ReadonlyArray<string>;
+}
+
+/** What the card's context line and each question's "for" read, besides the unread messages. */
+interface DigestSession {
+  readonly project: string;
+  readonly title: string;
+  /** His open requests to the thread, oldest first. */
+  readonly requests: ReadonlyArray<{ readonly at: string; readonly text: string }>;
+  /** The conversation before the unread part, oldest first. */
+  readonly earlier: ReadonlyArray<{ readonly who: "user" | "agent"; readonly text: string }>;
+  /** Minutes from his last typed message in the thread to the unread ones; null when he wrote none. */
+  readonly seenMinutesBefore: number | null;
 }
 
 interface DigestInput {
@@ -139,7 +173,8 @@ export function buildDigestInput(source: {
   readonly unread: ReadonlyArray<DigestUnread>;
   readonly decision?: DigestDecision | undefined;
   /** What the thread's earlier digest of the same unread window said, as context only. */
-  readonly earlier?: DigestEarlier | undefined;
+  readonly carried?: DigestCarried | undefined;
+  readonly session?: DigestSession | undefined;
 }): DigestInput {
   const typed = source.typed.slice(-ZEN_DIGEST_USER_MESSAGES);
   const asks = typed.map((message, index) => ({
@@ -170,16 +205,42 @@ export function buildDigestInput(source: {
     (block) =>
       `<${block.id} started_by="${block.startedByTyped ? "the user" : "a tool, timer or another agent"}">${quote(block.text)}</${block.id}>`,
   );
-  const earlierLines =
-    source.earlier === undefined || source.earlier.headlines.length === 0
+  const carriedLines =
+    source.carried === undefined || source.carried.headlines.length === 0
       ? []
       : [
-          `<earlier>${quote(
+          `<earlier_card>${quote(
             [
-              ...(source.earlier.title === undefined ? [] : [source.earlier.title]),
-              ...source.earlier.headlines,
+              ...(source.carried.title === undefined ? [] : [source.carried.title]),
+              ...source.carried.headlines,
             ].join("\n"),
-          )}</earlier>`,
+          )}</earlier_card>`,
+        ];
+  const session = source.session;
+  const sessionLines =
+    session === undefined
+      ? []
+      : [
+          `<session project="${quoteAttribute(session.project)}" title="${quoteAttribute(session.title)}"/>`,
+          ...session.requests
+            .slice(0, MAX_REQUESTS)
+            .map(
+              (request) =>
+                `<his_request at="${quoteAttribute(request.at)}">${quote(clip(request.text, REQUEST_LIMIT))}</his_request>`,
+            ),
+          ...(session.earlier.length === 0
+            ? []
+            : [
+                `<earlier>\n${quote(
+                  newestWithin(
+                    session.earlier.map((line) => `${line.who}: ${clip(line.text, EARLIER_LINE_LIMIT)}`),
+                    EARLIER_LIMIT,
+                  ).join("\n\n"),
+                )}\n</earlier>`,
+              ]),
+          ...(session.seenMinutesBefore === null
+            ? []
+            : [`<last_seen minutes_before="${session.seenMinutesBefore}"/>`]),
         ];
   const decisionLines =
     source.decision === undefined
@@ -190,7 +251,7 @@ export function buildDigestInput(source: {
           )}</open_decision>`,
         ];
   return {
-    prompt: `${ZEN_DIGEST_INSTRUCTIONS}\n\n${[...userLines, ...blockLines, ...earlierLines, ...decisionLines].join("\n")}`,
+    prompt: `${ZEN_DIGEST_INSTRUCTIONS}\n\n${[...sessionLines, ...userLines, ...blockLines, ...carriedLines, ...decisionLines].join("\n")}`,
     asks,
     blocks: blocks.map(({ id, messageId, text }) => ({ id, messageId, text })),
     decision: source.decision,
@@ -198,6 +259,8 @@ export function buildDigestInput(source: {
 }
 
 interface ParsedDigest {
+  /** First line of a card without a question: what it is for; null when none or a question leads. */
+  readonly context: string | null;
   /** What the card decides or the one thing to know; null when the model wrote none. */
   readonly title: string | null;
   readonly parts: ReadonlyArray<ZenDigestPart>;
@@ -238,6 +301,12 @@ function clipText(text: string, limit: number): string {
   const lastSpace = room.findLastIndex((point) => /\s/.test(point));
   const kept = lastSpace > 0 ? room.slice(0, lastSpace) : room;
   return `${kept.join("").trimEnd()}…`;
+}
+
+/** What a question is for, clipped; null when the model wrote none. */
+function forOf(purpose: string | null | undefined): string | null {
+  const text = purpose?.trim() ?? "";
+  return text === "" ? null : clipText(text, ZEN_DIGEST_FOR_LIMIT);
 }
 
 /** A question's short name: the model's, else the first two words of its topic. */
@@ -304,7 +373,7 @@ export function parseDigest(answer: string, input: DigestInput): ParsedDigest | 
       ZEN_DIGEST_MAX_BLOCKS,
     ),
   );
-  const parts = kept.map(({ ask, options, short, ...part }) => ({
+  const parts = kept.map(({ ask, options, short, for: purpose, ...part }) => ({
     ...part,
     focus: part.focus !== null && shown.has(part.focus) ? part.focus : null,
     headline: clipText(part.headline, ZEN_DIGEST_HEADLINE_LIMIT),
@@ -313,9 +382,16 @@ export function parseDigest(answer: string, input: DigestInput): ParsedDigest | 
     ask: part.kind === "question" && ask != null && ask.trim() !== "" ? ask.trim() : null,
     options: part.kind === "question" && options != null ? clipOptions(options) : null,
     short: part.kind === "question" ? shortOf(short, part.topic) : null,
+    for: part.kind === "question" ? forOf(purpose) : null,
   }));
   const title = decoded.value.title?.trim() ?? "";
+  const context = decoded.value.context?.trim() ?? "";
   return {
+    // A card with a question puts what it is for on each question; its own line would mislead.
+    context:
+      context === "" || parts.some((part) => part.kind === "question")
+        ? null
+        : clipText(context, ZEN_DIGEST_CONTEXT_LIMIT),
     title: title === "" ? null : clipText(title, ZEN_DIGEST_TITLE_LIMIT),
     parts,
     decided,

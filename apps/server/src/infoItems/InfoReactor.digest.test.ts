@@ -19,6 +19,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as OpenItems from "../openItems/OpenItems.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -126,7 +127,12 @@ const layerFor = (
       Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({}),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThreadShell: (() => Effect.succeed({ latestRunId: latestRun.id })) as never,
+          getThreadShell: (() =>
+            Effect.succeed({
+              latestRunId: latestRun.id,
+              title: "Slide log cleanup",
+              projectId: "project-darts",
+            })) as never,
           getThreadRecords: ((
             _threadId: ThreadId,
             fields: ReadonlyArray<string>,
@@ -173,6 +179,9 @@ const layerFor = (
                     },
             )) as never,
         }),
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          get: (() => Effect.succeedSome({ title: "Darts shop" })) as never,
+        }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(options.providers ?? []) as never,
         }),
@@ -204,6 +213,8 @@ const scenario = <A, E>(
     /** The event handled and the digest it started finished. */
     readonly complete: Effect.Effect<void>;
     readonly sweep: Effect.Effect<void>;
+    /** One of his open requests to the thread. */
+    readonly openRequest: (text: string) => Effect.Effect<void>;
     /** A run's end event, as the stream hands it over, then its digest finished. */
     readonly endRun: (runId: string, endedAtMs: number) => Effect.Effect<void>;
   }) => Effect.Effect<A, E>,
@@ -213,6 +224,7 @@ const scenario = <A, E>(
   Effect.gen(function* () {
     latestRun.id = run;
     const infos = yield* InfoItems.InfoItems;
+    const openItems = yield* OpenItems.OpenItems;
     const reactions = yield* InfoReactor.InfoReactor;
     const told = yield* infos.tell({
       threadId: thread,
@@ -228,6 +240,10 @@ const scenario = <A, E>(
       infos,
       handled: reactions.handle(completed),
       complete: reactions.handle(completed).pipe(Effect.andThen(reactions.digestsIdle)),
+      openRequest: (text) =>
+        openItems
+          .create({ text, kind: "request", askerThreadId: thread })
+          .pipe(Effect.asVoid, Effect.orDie),
       endRun: (runId, endedAtMs) =>
         reactions
           .handle({
@@ -501,9 +517,10 @@ it.effect(
           yield* endRun("run-2", 2_000_000);
           const prompt = prompts.at(-1) ?? "";
           assert.include(prompt, "Only this is new.");
-          assert.notInclude(prompt, "The tab row moved into the list.");
-          // The first card's headline is carried as context, in its own tag.
-          assert.include(prompt, "<earlier>Both changes are in.</earlier>");
+          // The first turn's text stays in the earlier talk; it is never a block again.
+        assert.notMatch(prompt, /<B\d+ [^>]*>[^<]*The tab row moved into the list\./);
+          // The first card's headline is carried as context, in its own tag, apart from the conversation.
+          assert.include(prompt, "<earlier_card>Both changes are in.</earlier_card>");
           const digest = yield* digestOf(infos);
           assert.deepStrictEqual(
             [digest?.runId, digest?.messageIds],
@@ -514,6 +531,30 @@ it.effect(
     );
   },
 );
+
+it.effect("the input carries the session, his open requests, the earlier talk and when he last wrote", () => {
+  prompts.length = 0;
+  const earlierTalk = [
+    { ...replyOf("run-0", 10_000), id: "m-old-agent", text: "Earlier agent text.\n\nWith more." },
+    ...messages,
+  ];
+  return scenario(
+    () => Effect.succeed(answerWith(null)),
+    ({ complete, openRequest }) =>
+      Effect.gen(function* () {
+        yield* openRequest("cheap 2 TB NVMe for the NAS");
+        yield* complete;
+        const prompt = prompts.at(-1) ?? "";
+        assert.include(prompt, '<session project="Darts shop" title="Slide log cleanup"/>');
+        assert.match(prompt, /<his_request at="[^"]+">cheap 2 TB NVMe for the NAS<\/his_request>/);
+        assert.include(prompt, "<earlier>\nagent: Earlier agent text.");
+        assert.include(prompt, "user: Two rows");
+        // His typed message was at 60 s and the unread reply at 120 s.
+        assert.include(prompt, '<last_seen minutes_before="1"/>');
+      }),
+    earlierTalk,
+  );
+});
 
 it.effect("a failing provider fails the digest and does not pause the result check", () =>
   scenario(
