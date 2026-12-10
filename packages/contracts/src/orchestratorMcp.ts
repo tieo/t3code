@@ -1324,7 +1324,7 @@ export const T3JobId = TrimmedNonEmptyString.check(Schema.isPattern(/^t3job-[0-9
 export type T3JobId = typeof T3JobId.Type;
 
 export const T3_JOB_DEFAULT_MAX_RUN_MINUTES = 360;
-export const T3_JOB_MAX_RUN_MINUTES = 24 * 60;
+const T3_JOB_MAX_RUN_MINUTES = 24 * 60;
 
 export const OrchestratorMcpJobStartInput = Schema.Struct({
   command: TrimmedNonEmptyString.check(Schema.isMaxLength(32_000)).annotate({
