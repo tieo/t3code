@@ -67,7 +67,7 @@ export function heldQueueIconName(icon: HeldQueueReasonIcon): string {
       return "stop.fill";
     case "triangle-alert":
       return "exclamationmark.triangle";
-    case "gauge":
+    case "clock":
       return "clock";
     case "loader":
       return "arrow.clockwise";
@@ -86,12 +86,12 @@ export function heldQueueToneColors(theme: Theme, tone: HeldQueueTone) {
         pillBackground: theme.danger,
         pillForeground: theme.screen,
       };
-    case "info":
+    case "quiet":
       return {
         background: theme.card,
-        border: theme.working,
-        accent: theme.working,
-        pillBackground: theme.working,
+        border: theme.border,
+        accent: theme.muted,
+        pillBackground: theme.muted,
         pillForeground: theme.screen,
       };
     case "warning":
