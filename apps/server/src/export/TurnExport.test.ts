@@ -433,3 +433,85 @@ it.effect(
       expect(kinds(lines, "cursor")).toEqual([{ kind: "cursor", next: 7, more: false }]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
+
+it.effect("links a wake, a subagent call and a background command to what they waited on", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertRun({
+      driver: "claudeAgent",
+      threadId: "thread:links",
+      runId: "run:links",
+      startedAt: "2026-12-10T10:00:00.000Z",
+      completedAt: "2026-12-10T10:05:00.000Z",
+      toolMs: 100,
+    });
+    const item = (id: string, ordinal: number, type: string, payload: Record<string, unknown>) =>
+      sql`INSERT INTO orchestration_v2_projection_turn_items ${sql.insert({
+        turn_item_id: id,
+        thread_id: "thread:links",
+        run_id: "run:links",
+        ordinal,
+        type,
+        status: "completed",
+        updated_at: String(payload.updatedAt),
+        payload_json: JSON.stringify({
+          id,
+          threadId: "thread:links",
+          type,
+          status: "completed",
+          ...payload,
+        }),
+      })}`;
+    // A shell command left running in the background: its own completion is the launch.
+    yield* item("item:bg", 2, "command_execution", {
+      input: "sleep 60; echo done",
+      output: "Command running in background with ID: btest123. Output is being written to: /tmp/o",
+      startedAt: "2026-12-10T10:00:01.000Z",
+      completedAt: "2026-12-10T10:00:01.300Z",
+      updatedAt: "2026-12-10T10:00:01.300Z",
+    });
+    yield* item("item:sub", 3, "subagent", {
+      subagentId: "node:sub",
+      childThreadId: "thread:subagent:child",
+      prompt: "look around",
+      startedAt: "2026-12-10T10:00:02.000Z",
+      completedAt: "2026-12-10T10:03:00.000Z",
+      updatedAt: "2026-12-10T10:03:00.000Z",
+    });
+    // The wake that told the agent the command finished, a minute after it started.
+    yield* item("item:wake", 4, "notification", {
+      source: { kind: "background_command" },
+      outcome: "completed",
+      summary: 'Command "sleep 60; echo done" finished',
+      detail: "sleep 60; echo done",
+      startedAt: "2026-12-10T10:01:02.000Z",
+      completedAt: "2026-12-10T10:01:02.000Z",
+      updatedAt: "2026-12-10T10:01:02.000Z",
+    });
+    const lines = yield* exportLines({ since: 0 });
+    expect(kinds(lines, "tool_call")).toMatchObject([
+      { itemId: "item:run:links" },
+      {
+        itemId: "item:bg",
+        background: true,
+        backgroundTaskId: "btest123",
+        backgroundFinishedAt: "2026-12-10T10:01:02.000Z",
+        backgroundOutcome: "completed",
+        backgroundDurationMs: 61_000,
+      },
+      { itemId: "item:sub", childThreadId: "thread:subagent:child", subagentId: "node:sub" },
+    ]);
+    expect(kinds(lines, "wake")).toMatchObject([
+      {
+        threadId: "thread:links",
+        runId: "run:links",
+        source: "background_command",
+        outcome: "completed",
+        detail: "sleep 60; echo done",
+        commandItemId: "item:bg",
+        backgroundTaskId: "btest123",
+      },
+    ]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
