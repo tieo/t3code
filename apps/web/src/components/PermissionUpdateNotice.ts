@@ -1,5 +1,4 @@
 import { sessionHasLegacyPermissions, type EnvironmentId } from "@t3tools/contracts";
-import type { AnyRouter } from "@tanstack/react-router";
 import { msg } from "gt-react";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
@@ -9,6 +8,7 @@ import { m } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
 import { environmentSession } from "../state/session";
+import { environmentAccessRequestAtom } from "./settings/EnvironmentAccessDialog";
 import { toastManager } from "./ui/toast";
 
 interface LegacyPermissionEnvironment {
@@ -40,10 +40,7 @@ const dismissalKey = (environmentId: EnvironmentId) =>
   `t3code:permission-update:v1:${environmentId}`;
 
 /** Shows the notice and returns a withdraw that closes it without recording a dismissal. */
-function showPermissionNotice(
-  router: AnyRouter,
-  { environmentId, label }: LegacyPermissionEnvironment,
-) {
+function showPermissionNotice({ environmentId, label }: LegacyPermissionEnvironment) {
   const key = dismissalKey(environmentId);
   let withdrawn = false;
   const persistDismissal = () => {
@@ -66,10 +63,12 @@ function showPermissionNotice(
     timeout: 0,
     onClose: persistDismissal,
     actionProps: {
-      children: m(msg("Open Sharing & access")),
+      children: m(msg("Get access")),
       onClick: () => {
-        dismiss();
-        void router.navigate({ to: "/settings/access" });
+        // Not a dismissal: if the user stops short of pairing, the notice returns next launch.
+        withdrawn = true;
+        toastManager.close(id);
+        appAtomRegistry.set(environmentAccessRequestAtom, { environmentId, label });
       },
     },
     data: {
@@ -88,7 +87,7 @@ function showPermissionNotice(
  * Asks once per environment, until dismissed, to re-pair a connection that predates scoped
  * permissions. Removing it, or pairing it again with scoped permissions, withdraws its notice.
  */
-export function startPermissionUpdateNotices(router: AnyRouter): () => void {
+export function startPermissionUpdateNotices(): () => void {
   const shown = new Map<EnvironmentId, () => void>();
   const stopShowing = appAtomRegistry.subscribe(
     legacyPermissionEnvironmentsAtom,
@@ -99,7 +98,7 @@ export function startPermissionUpdateNotices(router: AnyRouter): () => void {
           if (getLocalStorageItem(dismissalKey(environment.environmentId), Schema.Boolean))
             continue;
         } catch {}
-        shown.set(environment.environmentId, showPermissionNotice(router, environment));
+        shown.set(environment.environmentId, showPermissionNotice(environment));
       }
     },
     { immediate: true },

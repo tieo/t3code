@@ -7,6 +7,8 @@ import {
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { KeyRoundIcon, ShieldCheckIcon, ShieldIcon, TriangleAlertIcon } from "lucide-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
@@ -252,5 +254,28 @@ export function EnvironmentAccessBadge({
         onOpenChange={setOpen}
       />
     </>
+  );
+}
+
+/** An environment whose access code outside the React tree (a notice) asks to widen. */
+export const environmentAccessRequestAtom = Atom.make<{
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+} | null>(null).pipe(Atom.keepAlive, Atom.withLabel("web-environment-access-request"));
+
+/** Opens the access dialog for `environmentAccessRequestAtom`, wherever the user is. */
+export function EnvironmentAccessDialogHost() {
+  const request = useAtomValue(environmentAccessRequestAtom);
+  const setRequest = useAtomSet(environmentAccessRequestAtom);
+  if (request === null) return null;
+  return (
+    <EnvironmentAccessDialog
+      environmentId={request.environmentId}
+      label={request.label}
+      open
+      onOpenChange={(open) => {
+        if (!open) setRequest(null);
+      }}
+    />
   );
 }
