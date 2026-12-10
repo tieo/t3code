@@ -50,6 +50,14 @@ export function ZenView() {
     state.lastSent === null ? null : (state.sent[state.lastSent] ?? null),
   );
   const viewingSent = useZenStore((state) => state.viewingSent);
+  // On a later question of a card Back returns to the question before it.
+  const previousQuestion = useZenStore((state) => {
+    const nav = zenQuestionNav(state.machine, state.activeQuestion);
+    return nav !== null && nav.questions.length > 1 && nav.active > 0;
+  });
+  const nextQuestion = useZenStore(
+    (state) => zenQuestionNav(state.machine, state.activeQuestion)?.next ?? null,
+  );
   const threadUndo = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [mock, setMock] = useState({ key: null as string | null, full: false, index: 0 });
@@ -305,12 +313,21 @@ export function ZenView() {
       : null;
   const left = Math.max(0, items.length - (current !== null && !keptShown ? 1 : 0));
 
+  const back = () => {
+    const state = useZenStore.getState();
+    const nav = zenQuestionNav(state.machine, state.activeQuestion);
+    if (nav !== null && nav.questions.length > 1 && nav.active > 0)
+      setZenActiveQuestion(nav.requestId, nav.active - 1);
+    else setZenViewingSent(true);
+  };
+  const canGoBack = (sent !== null && !showSent) || previousQuestion;
   const corner = (
     <ZenCornerCount
       left={left}
-      canGoBack={sent !== null && !showSent}
+      canGoBack={canGoBack}
       onBoard={board}
-      onBack={() => setZenViewingSent(true)}
+      onBack={back}
+      next={nextQuestion}
     />
   );
 
@@ -322,9 +339,9 @@ export function ZenView() {
     >
       <ZenCorner
         left={left}
-        canGoBack={sent !== null && !showSent}
+        canGoBack={canGoBack}
         onBoard={board}
-        onBack={() => setZenViewingSent(true)}
+        onBack={back}
         connection={queue.connection}
         offlineSince={offline?.since ?? null}
         onOpenConnections={() => void navigate({ to: "/settings/connections" })}

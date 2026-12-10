@@ -7,8 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/pending-user-input";
 import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
 import { part as gtPart, plural, useGT } from "gt-react";
-import { CheckIcon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
@@ -16,7 +15,6 @@ import { Button } from "../ui/button";
 import { ZenDock } from "./ZenDock";
 import { ZenOption, type ZenOptionState } from "./ZenOption";
 import { readOptionLabel } from "./zen.logic";
-import { zenTabLabel } from "./zenKeys";
 
 function optionState(
   question: ThreadUserInputQuestion,
@@ -64,60 +62,34 @@ export interface ZenBoxOption {
 }
 
 /**
- * One question: its plain ask, its own facts under it in grey, and the options as rows on one
- * left edge.
+ * The question he is on, as the card's headline: its plain ask in full white, with its own facts
+ * under it in grey. One question at a time; the options are in the dock.
  */
-export function ZenQuestionBox({
-  id,
+export function ZenQuestionAsk({
   ask,
   facts = [],
-  answered,
-  multiSelect,
-  options,
-  disabled,
   phone,
-  threadRef,
-  onPick,
-  children,
 }: {
-  id: string;
   ask: string;
   facts?: ReadonlyArray<{ readonly label: string; readonly value: string }>;
-  answered: boolean;
-  multiSelect: boolean;
-  options: ReadonlyArray<ZenBoxOption>;
-  disabled: boolean;
   phone: boolean;
-  threadRef?: ScopedThreadRef | undefined;
-  onPick: (value: string) => void;
-  /** Replaces the options: a free answer field, or the send button after the last answer. */
-  children?: ReactNode;
 }) {
   return (
-    <section
-      data-zen-question={id}
-      className={cn(
-        "flex flex-col overflow-hidden",
-        phone ? "rounded-2xl bg-card" : "rounded-xl border border-border/60",
-      )}
-    >
-      <div
-        data-zen-question-title=""
+    <div data-zen-ask-block="" className="flex flex-col gap-2">
+      <h2
+        data-zen-ask=""
         className={cn(
-          "grid grid-cols-[1.25rem_minmax(0,1fr)] items-start gap-2.5 px-3 text-foreground",
-          phone ? "py-3 text-base leading-5.75" : "py-2.5 text-sm",
+          "m-0 font-medium tracking-tight text-pretty text-foreground",
+          phone ? "text-2xl leading-7.25" : "text-xl leading-snug",
         )}
       >
-        <span className="mt-px grid size-5 place-items-center" aria-hidden>
-          {answered ? <CheckIcon className="size-4" /> : null}
-        </span>
-        <span className="min-w-0">{ask.replaceAll("**", "").replaceAll("`", "")}</span>
-      </div>
+        {ask.replaceAll("**", "").replaceAll("`", "")}
+      </h2>
       {facts.length > 0 ? (
         <ul
           className={cn(
-            "m-0 grid list-none gap-0.5 p-0 ps-10 pe-3 pb-2.5 text-muted-foreground",
-            phone ? "text-sm" : "text-xs",
+            "m-0 grid list-none gap-0.5 p-0 text-muted-foreground",
+            phone ? "text-base" : "text-sm",
           )}
         >
           {facts.map((fact) => (
@@ -127,8 +99,36 @@ export function ZenQuestionBox({
           ))}
         </ul>
       ) : null}
+    </div>
+  );
+}
+
+/** The options of one question as radio rows on one left edge. */
+export function ZenQuestionOptions({
+  multiSelect,
+  options,
+  disabled,
+  phone,
+  threadRef,
+  onPick,
+  after,
+  children,
+}: {
+  multiSelect: boolean;
+  options: ReadonlyArray<ZenBoxOption>;
+  disabled: boolean;
+  phone: boolean;
+  threadRef?: ScopedThreadRef | undefined;
+  onPick: (value: string) => void;
+  /** Under the options: the send of a lone multiple-choice question. */
+  after?: ReactNode;
+  /** Replaces the options: a free answer field, or the send button after the last answer. */
+  children?: ReactNode;
+}) {
+  return (
+    <div data-zen-options="" className="flex flex-col gap-1">
       {children ?? (
-        <div className={cn("flex flex-col pb-1.5", phone && "border-t border-border/40")}>
+        <div className={cn("flex flex-col", phone && "overflow-hidden rounded-2xl bg-card")}>
           {options.map((option, index) => (
             <div key={option.value} className="min-w-0">
               <ZenOption
@@ -156,58 +156,19 @@ export function ZenQuestionBox({
           ))}
         </div>
       )}
-    </section>
-  );
-}
-
-/** One short tab per question, on one line that scrolls sideways; answered ones carry a check. */
-export function ZenQuestionTabs({
-  tabs,
-  active,
-  onSelect,
-}: {
-  tabs: ReadonlyArray<{ readonly id: string; readonly label: string; readonly answered: boolean }>;
-  active: number;
-  onSelect: (index: number) => void;
-}) {
-  const gt = useGT();
-  return (
-    <div
-      role="tablist"
-      aria-label={gt`Questions`}
-      data-zen-tabs=""
-      className="-mx-1 flex flex-nowrap gap-1 overflow-x-auto px-1 pb-1 whitespace-nowrap"
-    >
-      {tabs.map((tab, index) => (
-        <button
-          key={tab.id}
-          type="button"
-          role="tab"
-          aria-selected={index === active}
-          data-zen-tab={tab.id}
-          data-answered={tab.answered ? "" : undefined}
-          onClick={() => onSelect(index)}
-          className={cn(
-            "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-            index === active
-              ? "bg-foreground/12 text-foreground"
-              : "text-muted-foreground hover:bg-accent hover:text-foreground",
-          )}
-        >
-          {tab.answered ? <CheckIcon className="size-3.5" aria-hidden /> : null}
-          {tab.label}
-        </button>
-      ))}
+      {children === undefined ? after : null}
     </div>
   );
 }
 
 /**
- * The decisions of one message, part of the card, one question at a time: with several, a row
- * of short tabs under the title picks the question, and only its options show. Answering moves
- * to the next question still open; after the last answer one send replaces the options.
+ * The decisions of one message, one question at a time. `part="ask"` is the card's headline,
+ * `part="options"` is what he taps, in the dock. Answering moves to the next question still
+ * open; after the last answer one send replaces the options. Back returns to the previous
+ * question with his answer shown.
  */
 export function ZenQuestions({
+  part,
   questions,
   drafts,
   answers,
@@ -219,9 +180,9 @@ export function ZenQuestions({
   onToggle,
   onCustomAnswer,
   onSend,
-  onActive,
   queued = false,
 }: {
+  part: "ask" | "options";
   questions: ReadonlyArray<ThreadUserInputQuestion>;
   drafts: Record<string, PendingUserInputDraftAnswer>;
   /** The answers the thread got elsewhere, when the request was answered while shown. */
@@ -235,22 +196,20 @@ export function ZenQuestions({
   onToggle: (questionId: string, optionValue: string) => void;
   onCustomAnswer: (questionId: string, text: string) => void;
   onSend: () => void;
-  onActive: (index: number) => void;
   /** The answer waits on this device until the machine is back. */
   queued?: boolean;
 }) {
   const gt = useGT();
-  const [revisiting, setRevisiting] = useState(false);
   const several = questions.length > 1;
-  const answered = questions.map(
-    (question) => resolvePendingUserInputAnswer(question, drafts[question.id]) !== null,
-  );
-  const answeredCount = answered.filter(Boolean).length;
-  const needsSend = several || questions.some((question) => question.multiSelect);
-  const locked = disabled || sending || answers !== undefined;
   const index = Math.min(Math.max(0, active), questions.length - 1);
   const question = questions[index];
   if (question === undefined) return null;
+  if (part === "ask") return <ZenQuestionAsk ask={question.question} phone={phone} />;
+  const answered = questions.map(
+    (entry) => resolvePendingUserInputAnswer(entry, drafts[entry.id]) !== null,
+  );
+  const answeredCount = answered.filter(Boolean).length;
+  const locked = disabled || sending || answers !== undefined;
   const draft = drafts[question.id];
   const allAnswered = answeredCount === questions.length;
   const sendLabel = several
@@ -274,78 +233,52 @@ export function ZenQuestions({
       {sendLabel}
     </Button>
   );
-  // After the last answer the send replaces the options, until he opens a tab to change one.
-  const review = several && allAnswered && !revisiting && answers === undefined;
+  // After the last answer the send replaces the options; Back brings the options of an earlier one.
+  const review = several && allAnswered && index === questions.length - 1 && answers === undefined;
+  const needsSend = several || questions.some((entry) => entry.multiSelect);
   return (
-    <div data-zen-questions="" className="flex flex-col gap-2">
-      {several ? (
-        <ZenQuestionTabs
-          tabs={questions.map((entry, at) => ({
-            id: entry.id,
-            label: zenTabLabel(entry.header, entry.question),
-            answered: answered[at]!,
-          }))}
-          active={index}
-          onSelect={(at) => {
-            setRevisiting(true);
-            onActive(at);
-          }}
-        />
-      ) : null}
-      <ZenQuestionBox
-        key={question.id}
-        id={question.id}
-        ask={question.question}
-        answered={answered[index]!}
-        multiSelect={question.multiSelect}
-        disabled={locked}
-        phone={phone}
-        threadRef={threadRef}
-        onPick={(value) => {
-          setRevisiting(false);
-          onToggle(question.id, value);
-        }}
-        options={question.options.map((option) => {
-          const value = option.value ?? option.label;
-          const read = readOptionLabel(option.label);
-          return {
+    <ZenQuestionOptions
+      multiSelect={question.multiSelect}
+      disabled={locked}
+      phone={phone}
+      threadRef={threadRef}
+      onPick={(value) => onToggle(question.id, value)}
+      after={needsSend && answers === undefined && !several ? sendButton : undefined}
+      options={question.options.map((option) => {
+        const value = option.value ?? option.label;
+        const read = readOptionLabel(option.label);
+        return {
+          value,
+          label: read.label,
+          detail: option.description,
+          recommended: read.recommended,
+          certainty: read.certainty,
+          state: optionState(
+            question,
             value,
-            label: read.label,
-            detail: option.description,
-            recommended: read.recommended,
-            certainty: read.certainty,
-            state: optionState(
-              question,
-              value,
-              draft,
-              sending,
-              queued,
-              answers === undefined ? undefined : (answers[question.id] ?? null),
-            ),
-            preview: option.preview,
-          };
-        })}
-      >
-        {review ? (
-          <div className="px-3 pt-1 pb-3">{sendButton}</div>
-        ) : several && question.allowCustomAnswer !== false && question.options.length === 0 ? (
-          <div className="px-3 pb-3">
-            <ZenDock
-              value={draft?.customAnswer ?? ""}
-              onChange={(text) => onCustomAnswer(question.id, text)}
-              onSubmit={onSend}
-              placeholder={gt`Your answer`}
-              label={gt`Answer to question ${{ number: index + 1 }}`}
-              submitLabel={gt`Send all answers`}
-              disabled={locked}
-              lead
-            />
-          </div>
-        ) : undefined}
-      </ZenQuestionBox>
-      {needsSend && answers === undefined && !review && !several ? (
-        <div className="flex items-center">{sendButton}</div>
-      ) : null}
-    </div>
+            draft,
+            sending,
+            queued,
+            answers === undefined ? undefined : (answers[question.id] ?? null),
+          ),
+          preview: option.preview,
+        };
+      })}
+    >
+      {review ? (
+        sendButton
+      ) : several && question.allowCustomAnswer !== false && question.options.length === 0 ? (
+        <ZenDock
+          value={draft?.customAnswer ?? ""}
+          onChange={(text) => onCustomAnswer(question.id, text)}
+          onSubmit={onSend}
+          placeholder={gt`Your answer`}
+          label={gt`Answer to question ${{ number: index + 1 }}`}
+          submitLabel={gt`Send all answers`}
+          disabled={locked}
+          lead
+        />
+      ) : undefined}
+    </ZenQuestionOptions>
   );
 }

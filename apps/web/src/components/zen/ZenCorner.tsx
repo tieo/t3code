@@ -13,7 +13,10 @@ export function ZenCornerCount({
   canGoBack,
   onBoard,
   onBack,
+  next = null,
 }: {
+  /** The short ask of the question that follows the one he is on, while one does. */
+  next?: string | null;
   left: number;
   canGoBack: boolean;
   onBoard: () => void;
@@ -46,6 +49,11 @@ export function ZenCornerCount({
         <LayoutGridIcon />
         <span className="tabular-nums">{gt`${{ count: left }} left`}</span>
       </Button>
+      {next === null ? null : (
+        <span data-zen-next="" className="min-w-0 truncate px-2 text-sm text-muted-foreground">
+          {gt`Next: ${{ ask: next }}`}
+        </span>
+      )}
     </>
   );
 }

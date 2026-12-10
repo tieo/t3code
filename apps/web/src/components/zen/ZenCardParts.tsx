@@ -196,8 +196,11 @@ export function ZenDigestBody({
   threadRef,
   onOpenFull,
   phone = false,
+  hideHeadline = false,
 }: {
   phone?: boolean;
+  /** A card with a question leads with that question, so the digest's own headline stays out. */
+  hideHeadline?: boolean;
   view: ZenDigestView;
   threadRef: ScopedThreadRef;
   /** A click on a fact or the evidence opens the full message. */
@@ -208,14 +211,16 @@ export function ZenDigestBody({
   return (
     <div className="flex flex-col gap-3">
       {view.asked ? <ZenAsked text={view.asked.text} /> : null}
-      <h2
-        className={cn(
-          "m-0 font-medium tracking-tight text-pretty text-foreground",
-          phone ? "text-2xl leading-7.25" : "text-xl leading-snug",
-        )}
-      >
-        {lead.headline}
-      </h2>
+      {hideHeadline ? null : (
+        <h2
+          className={cn(
+            "m-0 font-medium tracking-tight text-pretty text-foreground",
+            phone ? "text-2xl leading-7.25" : "text-xl leading-snug",
+          )}
+        >
+          {lead.headline}
+        </h2>
+      )}
       {view.focus ? (
         // A click opens the full message; the markdown inside has buttons of its own, so this is no button.
         <div onClick={onOpenFull} className="w-full cursor-pointer overflow-x-auto rounded-lg">

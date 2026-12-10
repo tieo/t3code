@@ -1,5 +1,4 @@
 import {
-  setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
 } from "@t3tools/client-runtime/state/pending-user-input";
@@ -13,6 +12,7 @@ import { render } from "../../../test/render";
 import "../../index.css";
 
 import { ZenCardHeader, ZenDigestBody, ZenDoneButton } from "./ZenCardParts";
+import { ZenCornerCount } from "./ZenCorner";
 import { ZenDock } from "./ZenDock";
 import { ZenQuestions, zenAnswerLabel } from "./ZenQuestions";
 import { ZenStage } from "./ZenStage";
@@ -100,7 +100,7 @@ const question = (id: string, text: string, labels: string[]): ThreadUserInputQu
   ({
     id,
     question: text,
-    header: text,
+    header: text.split(" ").slice(0, 2).join(" "),
     multiSelect: false,
     options: labels.map((label) => ({ label, description: "" })),
   }) as unknown as ThreadUserInputQuestion;
@@ -109,18 +109,24 @@ const QUESTIONS = [
   question("q2", "Dartboard order", ["go: CUESOUL 22 g", "De Decker 24 g"]),
 ];
 
-/** The card's keys on a real DOM: the resolver and the question block, as ZenView wires them. */
-function KeysHarness() {
+/** A card with decisions as ZenItem builds it: the ask in the card, the options on the reply. */
+function DecisionHarness({
+  phone = false,
+  questions = QUESTIONS,
+}: {
+  phone?: boolean;
+  questions?: ThreadUserInputQuestion[];
+}) {
   const [drafts, setDrafts] = useState<Record<string, PendingUserInputDraftAnswer>>({});
   const [active, setActive] = useState(0);
   const [reply, setReply] = useState("");
   const [sent, setSent] = useState(false);
-  const answered = QUESTIONS.map((entry) => zenAnswerLabel(entry, drafts[entry.id]) !== null);
+  const answered = questions.map((entry) => zenAnswerLabel(entry, drafts[entry.id]) !== null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLTextAreaElement) return;
       const action = zenKeyAction(event.key, event.shiftKey, {
-        questions: QUESTIONS.map((entry, index) => ({
+        questions: questions.map((entry, index) => ({
           options: entry.options.map(() => ({ recommended: false })),
           answered: answered[index]!,
         })),
@@ -131,7 +137,7 @@ function KeysHarness() {
       if (action === null) return;
       event.preventDefault();
       if (action.type === "pick") {
-        const entry = QUESTIONS[action.question]!;
+        const entry = questions[action.question]!;
         const value = entry.options[action.option]!.label;
         setDrafts({
           ...drafts,
@@ -139,7 +145,7 @@ function KeysHarness() {
         });
         setActive(
           zenNextQuestion(
-            QUESTIONS.map((_, index) => ({
+            questions.map((_, index) => ({
               answered: index === action.question || answered[index]!,
             })),
             action.question,
@@ -155,31 +161,32 @@ function KeysHarness() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   });
+  const shared = {
+    questions,
+    drafts,
+    sending: false,
+    disabled: false,
+    active,
+    phone,
+    onToggle: () => {},
+    onCustomAnswer: () => {},
+    onSend: () => setSent(true),
+  };
   return (
     <>
-      <ZenDock
-        value={reply}
-        onChange={setReply}
-        onSubmit={() => {}}
-        placeholder="Reply"
-        label="Reply"
-        submitLabel="Send"
-        above={
-          <ZenQuestions
-            questions={QUESTIONS}
-            drafts={drafts}
-            sending={false}
-            disabled={false}
-            active={active}
-            onActive={setActive}
-            onToggle={() => {}}
-            onCustomAnswer={(id, text) =>
-              setDrafts({
-                ...drafts,
-                [id]: setPendingUserInputCustomAnswer(QUESTIONS[0]!, drafts[id], text),
-              })
-            }
-            onSend={() => setSent(true)}
+      <ZenStage
+        phone={phone}
+        card={<ZenQuestions part="ask" {...shared} />}
+        dock={
+          <ZenDock
+            phone={phone}
+            value={reply}
+            onChange={setReply}
+            onSubmit={() => {}}
+            placeholder="Reply"
+            label="Reply"
+            submitLabel="Send"
+            above={<ZenQuestions part="options" {...shared} />}
           />
         }
       />
@@ -188,64 +195,118 @@ function KeysHarness() {
   );
 }
 
-describe("the keys of a card with several decisions", () => {
-  it("numbers each question's options from 1, outlines the open one and moves it on an answer", async () => {
-    await using screen = await render(<KeysHarness />);
-    const options = (id: string) =>
-      [...screen.container.querySelectorAll(`[data-zen-question="${id}"] [data-zen-option]`)].map(
-        (node) => node.textContent,
-      );
-    expect(options("q1")[0]).toContain("1");
-    expect(
-      screen.container.querySelector('[data-zen-question="q1"][data-zen-question-active]'),
-    ).not.toBeNull();
-    // No "1/2" counters: the outline and the dimmed lines already say which is open.
-    expect(screen.container.textContent).not.toMatch(/\b\d\/\d\b/);
+const tall = (width: number, height: number) => {
+  const container = document.createElement("div");
+  container.style.cssText = `position:fixed;top:0;left:0;width:${width}px;height:${height}px;display:flex;flex-direction:column`;
+  return container;
+};
+
+describe("a card with several decisions, one at a time", () => {
+  it("shows no tabs or chips, numbers options from 1 and names what comes next only while one follows", async () => {
+    await using screen = await render(<DecisionHarness />, { container: tall(1100, 700) });
+    const root = screen.container;
+    expect(root.querySelector('[role="tab"], [role="tablist"], [data-zen-tab]')).toBeNull();
+    // No "1/2" counters and no "Not answered".
+    expect(root.textContent).not.toMatch(/\b\d\/\d\b/);
+    expect(root.textContent).not.toContain("Not answered");
+    expect(root.querySelector("[data-zen-ask]")?.textContent).toBe("PCIe 3.0 drive at 185 EUR");
+    // "Next:" names what follows in the bottom row beside the count, never above the options.
+    expect(root.querySelector("[data-zen-options]")?.textContent).not.toContain("Next:");
+    expect(root.querySelector("[data-zen-ask-block]")?.textContent).not.toContain("Next:");
+    expect(root.querySelectorAll("[data-zen-option]")).toHaveLength(2);
     await userEvent.keyboard("1");
-    // Answering moves the outline to question 2, whose options also start at 1.
+    // The next question replaces it, its options start at 1, and nothing follows it.
     await expect
-      .poll(() =>
-        screen.container.querySelector('[data-zen-question="q2"][data-zen-question-active]'),
-      )
-      .not.toBeNull();
-    expect(options("q2")[0]).toContain("1");
-    expect(screen.container.querySelector('[data-zen-question-line="q1"]')?.textContent).toContain(
-      "Fine, widen the mandate",
-    );
+      .poll(() => root.querySelector("[data-zen-ask]")?.textContent)
+      .toBe("Dartboard order");
+    expect(root.querySelectorAll("[data-zen-option]")).toHaveLength(2);
     await userEvent.keyboard("2");
+    // The last answer shows the send, which replaces the options.
     await expect.element(screen.getByRole("button", { name: /Send 2 answers/ })).toBeVisible();
+    expect(root.querySelectorAll("[data-zen-option]")).toHaveLength(0);
     await userEvent.keyboard("{Enter}");
     await expect.element(screen.getByText("sent together")).toBeVisible();
   });
 
-  it("keeps each title in its own box, open or closed, on one left edge with the options", async () => {
-    await using screen = await render(<KeysHarness />);
-    const box = (id: string) =>
-      screen.container.querySelector<HTMLElement>(`[data-zen-question="${id}"]`)!;
-    const title = (id: string) =>
-      box(id).querySelector<HTMLElement>("[data-zen-question-title] > span:nth-child(2)")!;
-    for (const id of ["q1", "q2"]) {
-      const inner = title(id).getBoundingClientRect();
-      const outer = box(id).getBoundingClientRect();
-      expect(inner.left).toBeGreaterThan(outer.left);
-      expect(inner.right).toBeLessThanOrEqual(outer.right);
-      expect(inner.top).toBeGreaterThanOrEqual(outer.top);
-      expect(inner.bottom).toBeLessThanOrEqual(outer.bottom);
-    }
-    expect(title("q1").getBoundingClientRect().left).toBe(title("q2").getBoundingClientRect().left);
-    // The open question's option text starts on that same edge.
-    const optionText = box("q1").querySelector<HTMLElement>(
-      "[data-zen-option] > span:nth-child(2)",
-    )!;
-    expect(optionText.getBoundingClientRect().left).toBe(title("q1").getBoundingClientRect().left);
+  it("names the next question in the bottom row beside the count", async () => {
+    await using screen = await render(
+      <ZenCornerCount
+        left={4}
+        canGoBack={false}
+        onBoard={() => {}}
+        onBack={() => {}}
+        next="Dartboard order"
+      />,
+    );
+    expect(screen.container.querySelector("[data-zen-next]")?.textContent).toBe(
+      "Next: Dartboard order",
+    );
+  });
+
+  it("goes back to the previous question with his answer shown", async () => {
+    await using screen = await render(<DecisionHarness />, { container: tall(1100, 700) });
+    const root = screen.container;
+    await userEvent.keyboard("2");
+    await expect
+      .poll(() => root.querySelector("[data-zen-ask]")?.textContent)
+      .toBe("Dartboard order");
+    await userEvent.keyboard("{Backspace}");
+    await expect
+      .poll(() => root.querySelector("[data-zen-ask]")?.textContent)
+      .toBe("PCIe 3.0 drive at 185 EUR");
+    const picked = root.querySelectorAll('[data-zen-option][aria-pressed="true"]');
+    expect(picked).toHaveLength(1);
+    expect(picked[0]?.textContent).toContain("No, drop this SSD");
   });
 
   it("moves focus into the reply with the letter typed", async () => {
-    await using screen = await render(<KeysHarness />);
+    await using screen = await render(<DecisionHarness />, { container: tall(1100, 700) });
     await userEvent.keyboard("w");
     const field = screen.container.querySelector("textarea")!;
     await expect.poll(() => field.value).toBe("w");
     expect(document.activeElement).toBe(field);
+  });
+
+  it("writes the ask in the primary text colour and the headline's size, never muted", async () => {
+    await using screen = await render(
+      <>
+        <DecisionHarness />
+        <span id="primary" className="text-foreground" />
+        <span id="muted" className="text-muted-foreground" />
+      </>,
+      { container: tall(1100, 700) },
+    );
+    const colour = (element: Element | null) => getComputedStyle(element!).color;
+    const ask = screen.container.querySelector("[data-zen-ask]");
+    expect(colour(ask)).toBe(colour(screen.container.querySelector("#primary")));
+    expect(colour(ask)).not.toBe(colour(screen.container.querySelector("#muted")));
+    expect(getComputedStyle(ask!).fontSize).toBe("20px");
+  });
+
+  it("keeps every option in the bottom half of a 390 x 844 screen on a short card", async () => {
+    await using screen = await render(<DecisionHarness phone />, { container: tall(390, 844) });
+    const options = [...screen.container.querySelectorAll("[data-zen-option]")];
+    expect(options).toHaveLength(2);
+    for (const option of options)
+      expect(option.getBoundingClientRect().top).toBeGreaterThanOrEqual(844 / 2);
+    // The ask is at the top, above them.
+    expect(
+      screen.container.querySelector("[data-zen-ask]")!.getBoundingClientRect().top,
+    ).toBeLessThan(844 / 4);
+  });
+
+  it("leaves the digest title out of a card with a question", async () => {
+    const view = zenDigestView(
+      {
+        ...digest,
+        parts: [{ ...digest.parts[0]!, headline: "2 decisions: an SSD offer and a dartboard" }],
+      } as unknown as ThreadDigest,
+      () => null,
+    )!;
+    await using screen = await render(
+      <ZenDigestBody view={view} threadRef={threadRef} hideHeadline onOpenFull={() => {}} />,
+    );
+    expect(screen.container.textContent).not.toContain("2 decisions");
   });
 });
 

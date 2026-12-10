@@ -53,17 +53,14 @@ export function zenKeyAction(
       return to === active ? null : { type: "move", to };
     }
     case "ArrowRight":
-    case "ArrowLeft": {
-      const forward = key === "ArrowRight";
-      // With several questions the horizontal arrows move between their tabs.
-      if (questions.length > 1) {
-        const to = Math.min(questions.length - 1, Math.max(0, active + (forward ? 1 : -1)));
-        return to === active ? null : { type: "move", to };
-      }
-      return { type: "step", direction: forward ? 1 : -1 };
-    }
+      return { type: "step", direction: 1 };
+    case "ArrowLeft":
+      return { type: "step", direction: -1 };
     case "Backspace":
-      return context.canGoBack && !context.replyHasText ? { type: "back" } : null;
+      if (context.replyHasText) return null;
+      // On a later question Back returns to the one before it, with his answer shown.
+      if (active > 0 && questions.length > 1) return { type: "move", to: active - 1 };
+      return context.canGoBack ? { type: "back" } : null;
     case "Escape":
       return { type: "board" };
     default:
@@ -71,7 +68,7 @@ export function zenKeyAction(
   }
 }
 
-/** The question the outline moves to once `picked` is answered: the next open one, else it stays. */
+/** The question he moves to once `picked` is answered: the next open one, else the last. */
 export function zenNextQuestion(
   questions: ReadonlyArray<{ readonly answered: boolean }>,
   picked: number,
@@ -80,7 +77,8 @@ export function zenNextQuestion(
     const index = (picked + offset) % questions.length;
     if (!questions[index]!.answered) return index;
   }
-  return picked;
+  // Every question is answered: the mark rests on the last, where the send is.
+  return questions.length - 1;
 }
 
 /** The short label of a question's tab: its own header, else the first two words of its ask. */

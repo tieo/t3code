@@ -129,7 +129,6 @@ export interface ZenItemProps {
 
 export function ZenItem(props: ZenItemProps) {
   const { item, thread, phone } = props;
-  const gt = useGT();
   const threadRef = item.thread;
   const turnItems = useThreadVisibleTurnItems(threadRef);
   const turn = readLatestTurn(turnItems);
@@ -197,6 +196,13 @@ export function ZenItem(props: ZenItemProps) {
     />
   );
 
+  // The open question's options sit in the dock; every question section shows its ask in the card.
+  const dockQuestion =
+    card.active?.kind === "question" && card.active.ended === null ? card.active : null;
+  const questionLive = sections.some(
+    (section) => section.kind === "question" && section.ended === null,
+  );
+
   const body = (
     <article className="flex flex-col gap-4">
       <ZenCardHeader
@@ -219,11 +225,12 @@ export function ZenItem(props: ZenItemProps) {
       {digestView !== null ? (
         <ZenDigestBody
           phone={phone}
+          hideHeadline={questionLive}
           view={digestView}
           threadRef={threadRef}
           onOpenFull={() => setShowFull(true)}
         />
-      ) : firstMessageId !== undefined ? (
+      ) : firstMessageId !== undefined && !questionLive ? (
         <ZenFirstWords
           threadRef={threadRef}
           itemId={firstMessageId}
@@ -267,6 +274,7 @@ export function ZenItem(props: ZenItemProps) {
               />
             ) : (
               <ZenQuestionItem
+                part="ask"
                 item={item}
                 machine={machine}
                 online={props.online}
@@ -315,6 +323,20 @@ export function ZenItem(props: ZenItemProps) {
       sectionsWaiting={waitingCount > 0 || loading}
       online={props.online}
       disabled={props.ended}
+      questions={
+        dockQuestion === null ? null : (
+          <ZenQuestionItem
+            part="options"
+            item={item}
+            machine={machine}
+            online={props.online}
+            phone={phone}
+            threadRef={threadRef}
+            userInput={dockQuestion.userInput}
+            ended={false}
+          />
+        )
+      }
       done={
         actions.done ? (
           <ZenDoneButton
@@ -634,6 +656,7 @@ function useZenSnooze(threadRef: ScopedThreadRef, now: string) {
 }
 
 function ZenQuestionItem({
+  part,
   item,
   machine,
   online,
@@ -642,6 +665,7 @@ function ZenQuestionItem({
   userInput,
   ended,
 }: {
+  part: "ask" | "options";
   item: ZenQueueItem;
   machine: ZenMachine;
   online: boolean;
@@ -675,6 +699,7 @@ function ZenQuestionItem({
 
   return (
     <ZenQuestions
+      part={part}
       phone={phone}
       queued={state.queued}
       questions={questions}
@@ -684,7 +709,6 @@ function ZenQuestionItem({
       disabled={ended || !canRespond || (!online && !machine.offline)}
       active={Math.max(0, active)}
       threadRef={threadRef}
-      onActive={(next) => setZenActiveQuestion(requestId, next)}
       onToggle={(questionId, value) => {
         const question = questions.find((entry) => entry.id === questionId);
         const index = question === undefined ? -1 : questions.indexOf(question);
@@ -774,6 +798,7 @@ function ZenItemDock({
   sectionsWaiting,
   online,
   disabled,
+  questions,
   done,
 }: {
   phone: boolean;
@@ -790,6 +815,7 @@ function ZenItemDock({
   /** Offline, an answer or a reply waits on this device when Zen keeps them; an approval cannot be decided. */
   online: boolean;
   disabled: boolean;
+  questions: ReactNode;
   done: ReactNode;
 }) {
   const gt = useGT();
@@ -952,7 +978,9 @@ function ZenItemDock({
               </p>
             ) : null}
           </div>
-        ) : undefined
+        ) : (
+          questions
+        )
       }
       actions={target === null && !picking ? done : null}
       placeholder={

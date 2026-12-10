@@ -181,30 +181,37 @@ function QuestionsDemo({
 }) {
   const [drafts, setDrafts] = useState<Record<string, PendingUserInputDraftAnswer>>({});
   const [active, setActive] = useState(0);
+  const shared = {
+    questions,
+    drafts,
+    answers: answered ? {} : undefined,
+    sending,
+    disabled,
+    active,
+    onToggle: (id: string, value: string) => {
+      const target = questions.find((entry) => entry.id === id);
+      if (!target) return;
+      setDrafts({
+        ...drafts,
+        [id]: togglePendingUserInputOptionSelection(target, drafts[id], value),
+      });
+      const next = questions.findIndex(
+        (entry, at) => at !== questions.indexOf(target) && !drafts[entry.id],
+      );
+      if (next !== -1) setActive(next);
+    },
+    onCustomAnswer: (id: string, text: string) => {
+      const target = questions.find((entry) => entry.id === id);
+      if (target)
+        setDrafts({ ...drafts, [id]: setPendingUserInputCustomAnswer(target, drafts[id], text) });
+    },
+    onSend: () => setDrafts({}),
+  };
   return (
-    <ZenQuestions
-      questions={questions}
-      drafts={drafts}
-      answers={answered ? {} : undefined}
-      sending={sending}
-      disabled={disabled}
-      active={active}
-      onActive={setActive}
-      onToggle={(id, value) => {
-        const target = questions.find((entry) => entry.id === id);
-        if (target)
-          setDrafts({
-            ...drafts,
-            [id]: togglePendingUserInputOptionSelection(target, drafts[id], value),
-          });
-      }}
-      onCustomAnswer={(id, text) => {
-        const target = questions.find((entry) => entry.id === id);
-        if (target)
-          setDrafts({ ...drafts, [id]: setPendingUserInputCustomAnswer(target, drafts[id], text) });
-      }}
-      onSend={() => setDrafts({})}
-    />
+    <div className="flex flex-col gap-4">
+      <ZenQuestions part="ask" {...shared} />
+      <ZenQuestions part="options" {...shared} />
+    </div>
   );
 }
 

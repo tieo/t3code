@@ -75,16 +75,19 @@ describe("zenKeyAction", () => {
     expect(zenKeyAction("ArrowLeft", false, one)).toEqual({ type: "step", direction: -1 });
   });
 
-  it("moves between the tabs of several questions with the horizontal arrows", () => {
-    expect(zenKeyAction("ArrowRight", false, two)).toEqual({ type: "move", to: 1 });
-    expect(zenKeyAction("ArrowLeft", false, two)).toBeNull();
+  it("goes back to the previous question first, then to the last answered card", () => {
+    expect(zenKeyAction("Backspace", false, { ...two, active: 1, canGoBack: true })).toEqual({
+      type: "move",
+      to: 0,
+    });
+    expect(zenKeyAction("Backspace", false, { ...two, canGoBack: true })).toEqual({ type: "back" });
   });
 });
 
 describe("zenNextQuestion", () => {
   it("moves the outline to the next open question, and stays when none is open", () => {
     expect(zenNextQuestion([{ answered: true }, { answered: false }], 0)).toBe(1);
-    expect(zenNextQuestion([{ answered: true }, { answered: true }], 1)).toBe(1);
+    expect(zenNextQuestion([{ answered: true }, { answered: true }], 0)).toBe(1);
     expect(zenNextQuestion([{ answered: false }, { answered: true }], 1)).toBe(0);
   });
 });
