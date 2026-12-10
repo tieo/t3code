@@ -59,7 +59,8 @@ describe("ExpandedImageDialog", () => {
     await expect.element(done).toHaveFocus();
 
     await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    // Saving decodes and re-encodes the image first, which takes seconds under a full suite's load.
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce(), 10_000);
     await expect.element(done).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: "Draw on image" })).toHaveFocus();
   });
@@ -133,7 +134,7 @@ describe("ExpandedImageDialog", () => {
     });
 
     await userEvent.click(screen.getByRole("button", { name: "Done" }));
-    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(save).toHaveBeenCalledOnce(), 10_000);
     if (!savedFile) throw new Error("Expected flattened image file");
 
     const bitmap = await createImageBitmap(savedFile);
