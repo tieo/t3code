@@ -731,6 +731,16 @@ export const OrchestratorMcpModelOption = Schema.Struct({
 });
 export type OrchestratorMcpModelOption = typeof OrchestratorMcpModelOption.Type;
 
+export const OrchestratorMcpModelUsage = Schema.Struct({
+  state: Schema.Literals(["room", "unknown", "full"]),
+  /** When a full model has room again, if the seat reports it. */
+  resetsAt: Schema.optional(Schema.String),
+}).annotate({
+  description:
+    "This seat's usage for the model: `room`, `unknown` (no fresh reading), or `full` until `resetsAt`. `delegate_task` refuses a full model; pick one with room.",
+});
+export type OrchestratorMcpModelUsage = typeof OrchestratorMcpModelUsage.Type;
+
 export const OrchestratorMcpProviderCapability = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   driverKind: ProviderDriverKind,
@@ -743,6 +753,8 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
       options: Schema.optional(Schema.Array(OrchestratorMcpModelOption)),
       /** Set only on the user's favorite models. */
       favorite: Schema.optional(Schema.Literal(true)),
+      /** Absent from older servers. */
+      usage: Schema.optional(OrchestratorMcpModelUsage),
     }),
   ),
   /** Models left out of `models`: unlisted visible models, or matches past the cap with `search`. */
