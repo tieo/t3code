@@ -13,6 +13,7 @@ import {
   PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
   type ServerProviderUsageLimits,
+  type ServerProviderUsageReading,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
   type UsageLimitSourceSnapshot,
@@ -25,6 +26,55 @@ import * as DateTime from "effect/DateTime";
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
+
+/**
+ * Drivers whose providers read usage limits (Claude's usage API, Codex's rate limits, the
+ * Antigravity quota). Every other driver never reports them.
+ */
+const USAGE_REPORTING_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "antigravity"]);
+
+/**
+ * The state of a provider instance's usage reading, from its snapshot alone: a driver that never
+ * reports is unsupported; one that does but has no reading yet is notYet; a reading is read, with
+ * the reset of the latest spent window when limited, or failed with the source's own reason.
+ * Windows are judged as of the reading's own time, which keeps the result stable between reads.
+ */
+export function deriveUsageReading(
+  provider: Pick<ServerProvider, "driver" | "usageLimits">,
+): ServerProviderUsageReading {
+  const limits = provider.usageLimits;
+  if (limits === undefined) {
+    return { state: USAGE_REPORTING_DRIVERS.has(provider.driver) ? "notYet" : "unsupported" };
+  }
+  if (limits.unavailable?.reason === "unsupported") return { state: "unsupported" };
+  if (limits.unavailable?.reason === "probeFailed") {
+    return {
+      state: "failed",
+      failedAt: limits.checkedAt,
+      ...(limits.unavailable.message === undefined ? {} : { reason: limits.unavailable.message }),
+    };
+  }
+  if (limits.needsUsageAccess === true) return { state: "needsAccess" };
+  // As of the reading: a reset that had passed when it was taken no longer limits.
+  const readAtMs = Date.parse(limits.checkedAt);
+  const spent = limits.windows.filter(
+    (window) =>
+      window.usedPercent >= 100 &&
+      (window.resetsAt === undefined || !(Date.parse(window.resetsAt) <= readAtMs)),
+  );
+  const limited = spent.length > 0 || limits.zeroSpendCap === true;
+  const resets = spent.flatMap((window) => (window.resetsAt === undefined ? [] : [window.resetsAt]));
+  const limitedUntil = resets.reduce<string | undefined>(
+    (latest, reset) => (latest === undefined || Date.parse(reset) > Date.parse(latest) ? reset : latest),
+    undefined,
+  );
+  return {
+    state: "read",
+    readAt: limits.checkedAt,
+    limited,
+    ...(limited && limitedUntil !== undefined ? { limitedUntil } : {}),
+  };
+}
 
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,

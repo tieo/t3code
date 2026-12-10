@@ -4,6 +4,7 @@ import {
   ServerProvider as ServerProviderSchema,
 } from "@t3tools/contracts";
 import { causeErrorTag } from "@t3tools/shared/observability";
+import { deriveUsageReading } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -42,10 +43,19 @@ const driverRank = (driver: string): number => {
   return index === -1 ? BUILT_IN_DRIVER_ORDER.length : index;
 };
 
+/**
+ * Says the state of the instance's usage reading on its snapshot, from the snapshot alone, so no
+ * client guesses it and a change of the limits is a change of the reading.
+ */
+export const withUsageReading = (provider: ServerProvider): ServerProvider => ({
+  ...provider,
+  usageReading: deriveUsageReading(provider),
+});
+
 export const orderProviderSnapshots = (
   providers: ReadonlyArray<ServerProvider>,
 ): ReadonlyArray<ServerProvider> =>
-  [...providers].toSorted(
+  providers.map(withUsageReading).toSorted(
     (left, right) =>
       driverRank(left.driver) - driverRank(right.driver) ||
       left.driver.localeCompare(right.driver) ||

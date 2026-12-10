@@ -43,6 +43,7 @@ import {
   isCachedProviderCorrelated,
   orderProviderSnapshots,
   readProviderStatusCache,
+  withUsageReading,
   resolveProviderStatusCachePath,
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
@@ -1261,7 +1262,7 @@ export const layer = Layer.effect(
       update: (providers: ReadonlyArray<ServerProvider>) => ReadonlyArray<ServerProvider>,
     ) =>
       Ref.modify(providersRef, (currentProviders) => {
-        const nextProviders = update(currentProviders);
+        const nextProviders = update(currentProviders).map(withUsageReading);
         return [[currentProviders, nextProviders] as const, nextProviders];
       }).pipe(
         Effect.tap(([previousProviders, nextProviders]) =>

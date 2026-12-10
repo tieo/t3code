@@ -66,6 +66,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import {
   readProviderStatusCache,
   resolveProviderStatusCachePath,
+  withUsageReading,
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
 import { COMPACT_SLASH_COMMAND } from "@t3tools/provider-core/server/snapshotProbe";
@@ -111,10 +112,12 @@ process.env.T3CODE_CURSOR_ENABLED = "1";
 const encoder = new TextEncoder();
 const TEST_EPOCH = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
 const withBundledCompatibility = (snapshot: ServerProvider) =>
-  applyProviderCompatibility(
-    snapshot,
-    undefined,
-    ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+  withUsageReading(
+    applyProviderCompatibility(
+      snapshot,
+      undefined,
+      ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+    ),
   );
 
 const layerUnusedMutator = Layer.mock(
@@ -2099,6 +2102,12 @@ it.layer(
           assert.strictEqual(yield* readCachedVersion("codex_second-package", "3.0.0"), "3.0.0");
 
           // A limits refresh updates limits directly and skips full probes and maintenance checks.
+          const readingOf = (instanceId: ProviderInstanceId) =>
+            Effect.map(registry.getProviders, (providers) =>
+              providers.find((entry) => entry.instanceId === instanceId)?.usageReading,
+            );
+          // A driver that reports usage and has not been read says so, never a guess.
+          assert.deepStrictEqual(yield* readingOf(first.instance.instanceId), { state: "notYet" });
           const probesBeforeLimits = yield* Ref.get(first.probes);
           yield* first.takeMaintenanceReads;
           yield* registry.refreshUsageLimits();
@@ -2108,6 +2117,12 @@ it.layer(
             (entry) => entry.instanceId === first.instance.instanceId,
           );
           assert.strictEqual(refreshedFirst?.usageLimits?.checkedAt, "2026-06-10T00:05:00.000Z");
+          // After a poll with no limit spent it is read, and nothing is limited.
+          assert.deepStrictEqual(refreshedFirst?.usageReading, {
+            state: "read",
+            readAt: "2026-06-10T00:05:00.000Z",
+            limited: false,
+          });
           // Only a user's refresh lets providers skip their read interval.
           assert.deepStrictEqual(yield* first.takeUsageReads, [false]);
           yield* registry.refreshUsageLimits(undefined, { fresh: true });

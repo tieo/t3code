@@ -68,6 +68,31 @@ export const ServerProviderUsageLimits = Schema.Struct({
 });
 export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
 
+/**
+ * What the server knows of one provider instance's usage reading, so a client never guesses:
+ * notYet (no attempt yet), unsupported (this driver never reports usage), needsAccess (T3 may not
+ * read the sign-in yet), read (taken at `readAt`, limited or not) and failed (the last attempt
+ * failed at `failedAt`, with the source's own reason).
+ */
+export const ServerProviderUsageReading = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("notYet") }),
+  Schema.Struct({ state: Schema.Literal("unsupported") }),
+  Schema.Struct({ state: Schema.Literal("needsAccess") }),
+  Schema.Struct({
+    state: Schema.Literal("read"),
+    readAt: IsoDateTime,
+    limited: Schema.Boolean,
+    /** When the limit lifts, if the source says; absent when limited without a known reset. */
+    limitedUntil: Schema.optional(IsoDateTime),
+  }),
+  Schema.Struct({
+    state: Schema.Literal("failed"),
+    failedAt: IsoDateTime,
+    reason: Schema.optional(TrimmedNonEmptyString),
+  }),
+]);
+export type ServerProviderUsageReading = typeof ServerProviderUsageReading.Type;
+
 /** Partial updates merge windows by id; omitted windows remain unchanged. */
 export const ProviderUsageLimitsUpdate = Schema.Struct({
   windows: Schema.Array(ServerProviderUsageWindow),

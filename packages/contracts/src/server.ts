@@ -30,6 +30,7 @@ import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import {
   ServerProviderUsageLimits,
+  ServerProviderUsageReading,
   type UsageLimitSourceSnapshot,
   UsageLimitSourceSnapshots,
 } from "./providerUsageLimits.ts";
@@ -338,6 +339,8 @@ export const ServerProvider = Schema.Struct({
    */
   workspaceRescannedAt: Schema.optionalKey(IsoDateTime),
   usageLimits: Schema.optional(ServerProviderUsageLimits),
+  /** The state of this instance's usage reading, set by the server on every snapshot. */
+  usageReading: Schema.optional(ServerProviderUsageReading),
   versionAdvisory: Schema.optionalKey(ServerProviderVersionAdvisory),
   compatibilityAdvisory: Schema.optionalKey(ServerProviderCompatibilityAdvisory),
   updateState: Schema.optionalKey(ServerProviderUpdateState),

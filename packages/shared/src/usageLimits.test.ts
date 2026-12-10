@@ -19,6 +19,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  deriveUsageReading,
   limitedSendSelection,
   paceOf,
   paceRemainingPercent,
@@ -1505,5 +1506,86 @@ describe("isUsageLimitFailureText", () => {
     ["Codex CLI exited with code 1.", false],
   ])("%j is a usage limit: %s", (text, expected) => {
     expect(isUsageLimitFailureText(text)).toBe(expected);
+  });
+});
+
+describe("deriveUsageReading", () => {
+  const seat = (driver: string, usageLimits?: ServerProvider["usageLimits"]) =>
+    ({
+      instanceId: ProviderInstanceId.make(driver),
+      driver: ProviderDriverKind.make(driver),
+      enabled: true,
+      ...(usageLimits === undefined ? {} : { usageLimits }),
+    }) as ServerProvider;
+  const checkedAt = "2026-09-03T11:59:00.000Z";
+  const window = (usedPercent: number, resetsAt?: string) => ({
+    id: "five_hour",
+    kind: "session" as const,
+    label: "Session",
+    usedPercent,
+    ...(resetsAt === undefined ? {} : { resetsAt }),
+  });
+
+  it("says unsupported for a driver that never reports usage", () => {
+    expect(deriveUsageReading(seat("opencode"))).toEqual({ state: "unsupported" });
+    expect(
+      deriveUsageReading(
+        seat("claudeAgent", { checkedAt, windows: [], unavailable: { reason: "unsupported" } }),
+      ),
+    ).toEqual({ state: "unsupported" });
+  });
+
+  it("says notYet for a driver that reports but has not been read", () => {
+    for (const driver of ["claudeAgent", "codex", "antigravity"]) {
+      expect(deriveUsageReading(seat(driver))).toEqual({ state: "notYet" });
+    }
+  });
+
+  it("says read, nothing limited, after a poll with no spent window", () => {
+    expect(
+      deriveUsageReading(
+        seat("codex", { checkedAt, windows: [window(40, "2026-09-03T15:00:00.000Z")] }),
+      ),
+    ).toEqual({ state: "read", readAt: checkedAt, limited: false });
+    expect(deriveUsageReading(seat("codex", { checkedAt, windows: [] }))).toEqual({
+      state: "read",
+      readAt: checkedAt,
+      limited: false,
+    });
+  });
+
+  it("says read, limited until the last reset of the spent windows", () => {
+    expect(
+      deriveUsageReading(
+        seat("claudeAgent", {
+          checkedAt,
+          windows: [
+            window(100, "2026-09-03T15:00:00.000Z"),
+            { ...window(100, "2026-09-05T00:00:00.000Z"), id: "weekly", kind: "weekly" as const },
+            { ...window(100, "2026-09-03T11:00:00.000Z"), id: "old" },
+          ],
+        }),
+      ),
+    ).toEqual({
+      state: "read",
+      readAt: checkedAt,
+      limited: true,
+      limitedUntil: "2026-09-05T00:00:00.000Z",
+    });
+  });
+
+  it("says failed with the source's own reason, and needsAccess when T3 may not read", () => {
+    expect(
+      deriveUsageReading(
+        seat("codex", {
+          checkedAt,
+          windows: [],
+          unavailable: { reason: "probeFailed", message: "401 from the usage API" },
+        }),
+      ),
+    ).toEqual({ state: "failed", failedAt: checkedAt, reason: "401 from the usage API" });
+    expect(
+      deriveUsageReading(seat("antigravity", { checkedAt, windows: [], needsUsageAccess: true })),
+    ).toEqual({ state: "needsAccess" });
   });
 });
