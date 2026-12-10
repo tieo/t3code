@@ -162,6 +162,13 @@ describe("digest input", () => {
     assert.isTrue(input.prompt.indexOf("<U1 ") > input.prompt.indexOf('"decided"'));
   });
 
+  it("holds the context rules as measured: cold arrival, plain names, the for lines", () => {
+    const { prompt } = powerPromptInput();
+    assert.include(prompt, "he arrives cold from twenty other sessions");
+    assert.include(prompt, 'The context and "for" lines follow the same rule');
+    assert.include(prompt, "Earlier unread messages of the same thread");
+  });
+
   it("keeps only his last three messages, each cut to 1200 characters", () => {
     const input = buildDigestInput({
       typed: ["one", "two", "x".repeat(2000), "four"].map((text, index) => ({
