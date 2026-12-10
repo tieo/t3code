@@ -3291,6 +3291,33 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         assert.isNull(waiting?.result);
         assert.notEqual(waiting?.completionDelivery?.state, "claimed");
         assert.isTrue(yield* orchestrator.delegatedTaskResultPending(child.childThreadId));
+        // Its parent hears of the limit, though the child asked no question.
+        const noticeId = MessageId.make("message:delegated-task-limit:limit-resume-child");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("server:delegated-task-limit:limit-resume-child"),
+          threadId: parentThreadId,
+          messageId: noticeId,
+          text: "Delegated task hit its usage limit.",
+          notification: {
+            source: {
+              kind: "delegated_task",
+              taskIds: [child.taskId],
+              childThreadId: child.childThreadId,
+            },
+            outcome: "updated",
+            summary: "Delegated task waits for its usage limit to reset",
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        assert.isTrue(
+          (yield* orchestrator.getThreadProjection(parentThreadId)).messages.some(
+            (message) => message.id === noticeId,
+          ),
+        );
         const childShell = Effect.map(orchestrator.getShellSnapshot(), (snapshot) =>
           snapshot.threads.find((thread) => thread.id === child.childThreadId),
         );
