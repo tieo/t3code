@@ -428,7 +428,8 @@ function build(values: Map<string, string | true>): void {
     // Inside the container: podman does not hand the host's CPU affinity to it.
     "taskset",
     "--cpu-list",
-    `0-${BUILD_CPUS - 1}`,
+    // heavy-queue names the cores it kept for a timing job; elsewhere the first ones.
+    process.env.HEAVY_QUEUE_TIMING_CPUS ?? `0-${BUILD_CPUS - 1}`,
     "node",
     "/tool/release.ts",
     "steps",
@@ -589,6 +590,8 @@ async function release(values: Map<string, string | true>): Promise<void> {
         mem,
         "--cpu",
         String(BUILD_CPUS),
+        // The suites hold browser timings: run on the host's kept cores, fenced from other work.
+        "--quiet",
         // Jobs queued behind a release keep off the room it waits for.
         "--priority",
         "release",
