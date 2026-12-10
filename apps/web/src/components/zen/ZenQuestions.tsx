@@ -71,7 +71,7 @@ export function ZenQuestionAsk({
   phone,
 }: {
   ask: string;
-  facts?: ReadonlyArray<{ readonly label: string; readonly value: string }>;
+  facts?: ReadonlyArray<{ readonly label: string; readonly value: string }> | undefined;
   phone: boolean;
 }) {
   return (
@@ -169,6 +169,7 @@ export function ZenQuestionOptions({
  */
 export function ZenQuestions({
   part,
+  facts,
   questions,
   drafts,
   answers,
@@ -183,6 +184,10 @@ export function ZenQuestions({
   queued = false,
 }: {
   part: "ask" | "options";
+  /** What each question says under its ask, by question id. */
+  facts?: Readonly<
+    Record<string, ReadonlyArray<{ readonly label: string; readonly value: string }>>
+  >;
   questions: ReadonlyArray<ThreadUserInputQuestion>;
   drafts: Record<string, PendingUserInputDraftAnswer>;
   /** The answers the thread got elsewhere, when the request was answered while shown. */
@@ -204,7 +209,8 @@ export function ZenQuestions({
   const index = Math.min(Math.max(0, active), questions.length - 1);
   const question = questions[index];
   if (question === undefined) return null;
-  if (part === "ask") return <ZenQuestionAsk ask={question.question} phone={phone} />;
+  if (part === "ask")
+    return <ZenQuestionAsk ask={question.question} facts={facts?.[question.id]} phone={phone} />;
   const answered = questions.map(
     (entry) => resolvePendingUserInputAnswer(entry, drafts[entry.id]) !== null,
   );

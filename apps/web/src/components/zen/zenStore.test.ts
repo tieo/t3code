@@ -1,7 +1,7 @@
 import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 import { describe, expect, it } from "vite-plus/test";
 
-import { giveZenSent, setZenViewingSent, useZenStore } from "./zenStore";
+import { giveZenSent, setZenDigestPick, setZenViewingSent, useZenStore } from "./zenStore";
 
 const itemOf = (key: string) =>
   ({ key, thread: { environmentId: "e", threadId: `thread-${key}` } }) as unknown as ZenItem;
@@ -65,5 +65,22 @@ describe("the card he answered", () => {
     });
     confirm(20, "done", "C");
     expect(lastSent()).toBe(before);
+  });
+});
+
+describe("the choices on a digest's questions", () => {
+  it("moves to the next question still open, and rests on the last once all are answered", () => {
+    const ids = ["q1", "q2", "q3"];
+    setZenDigestPick("D", ids, "q1", "Yes");
+    expect(useZenStore.getState().digestPicks["D"]?.active).toBe(1);
+    setZenDigestPick("D", ids, "q3", "No");
+    expect(useZenStore.getState().digestPicks["D"]?.active).toBe(1);
+    setZenDigestPick("D", ids, "q2", "Maybe");
+    expect(useZenStore.getState().digestPicks["D"]?.active).toBe(2);
+    expect(useZenStore.getState().digestPicks["D"]?.picks).toEqual({
+      q1: "Yes",
+      q2: "Maybe",
+      q3: "No",
+    });
   });
 });

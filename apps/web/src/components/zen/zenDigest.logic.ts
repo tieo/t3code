@@ -1,6 +1,61 @@
 import type { ThreadDigest, ZenDigestPart } from "@t3tools/contracts";
 
+/** One choice of a digest question: his pick sends its label as his reply. */
+export interface ZenDigestChoice {
+  readonly label: string;
+  readonly detail: string | null;
+  readonly recommended: boolean;
+}
+
+/** A question the agent put to him in its message, as the digest cut it. */
+export interface ZenDigestQuestion {
+  readonly id: string;
+  readonly ask: string;
+  /** One or two words for "Next: ..." while another question follows. */
+  readonly short: string;
+  readonly facts: ReadonlyArray<{ readonly label: string; readonly value: string }>;
+  readonly choices: ReadonlyArray<ZenDigestChoice>;
+}
+
+/**
+ * The questions of a ready digest that carry their own ask and choices. A digest made before v3,
+ * or whose question has no choices, gives none and the card shows its headline instead.
+ */
+export function zenDigestQuestions(digest: ThreadDigest | null): ReadonlyArray<ZenDigestQuestion> {
+  if (digest === null || digest.status !== "ready") return [];
+  return digest.parts.flatMap((part, index) => {
+    const ask = part.ask?.trim() ?? "";
+    const options = part.options ?? [];
+    if (part.kind !== "question" || ask.length === 0 || options.length === 0) return [];
+    const tab = part.tab?.trim() ?? "";
+    return [
+      {
+        id: `digest-${index}`,
+        ask,
+        short: tab.length > 0 ? tab : part.topic.split(/\s+/).slice(0, 2).join(" "),
+        facts: part.facts,
+        choices: options.map((option) => ({
+          label: option.label,
+          detail: option.detail,
+          recommended: option.recommended,
+        })),
+      },
+    ];
+  });
+}
+
+/** What his picks send as one reply: the label alone for one question, ask and label for several. */
+export function zenDigestReply(
+  questions: ReadonlyArray<ZenDigestQuestion>,
+  picks: Readonly<Record<string, string>>,
+): string {
+  if (questions.length === 1) return picks[questions[0]!.id] ?? "";
+  return questions.map((question) => `${question.ask} ${picks[question.id] ?? ""}`).join("\n");
+}
+
 export interface ZenDigestView {
+  /** The card's title: what it decides or the one thing to know. */
+  readonly title: string;
   /** The part the card leads with: the one thing to know. */
   readonly lead: ZenDigestPart;
   /** His message the lead answers, quoted beside it. */
@@ -28,6 +83,7 @@ export function zenDigestView(
     lead.answers === null ? undefined : digest.asks.find((entry) => entry.id === lead.answers);
   const text = ask === undefined ? null : userText(ask.messageId);
   return {
+    title: digest.title ?? lead.headline,
     lead,
     asked: ask === undefined || text === null ? null : { messageId: ask.messageId, text },
     focus:

@@ -20,19 +20,37 @@ import { useZenNow, useZenQueue } from "./useZenQueue";
 import { zenThreadKey } from "./zen.logic";
 import { zenKeyAction, zenKeyBlocked, type ZenKeyContext, zenNextQuestion } from "./zenKeys";
 import { zenCanUndo, zenCardView, zenItemActions } from "./zenMachine";
-import { zenQuestionNav } from "./zenQuestionNav";
+import { zenDigestNav, zenPickDigestChoice } from "./zenDigestDecision";
+import { zenQuestionNav, type ZenQuestionNav } from "./zenQuestionNav";
+import { zenDigestQuestions } from "./zenDigest.logic";
 import {
   dispatchZen,
   giveZenSent,
   setZenActiveQuestion,
+  setZenDigestActive,
   setZenViewingSent,
   useZenStore,
   zenLastSent,
+  type ZenStoreState,
 } from "./zenStore";
 
 const UNDO_SHOWN_MS = 6_000;
 
 /** Holds the next item's requests warm, so moving on shows them at once. */
+/** The questions the keys act on: the open request's, else the ones the digest asks. */
+function decisionNav(state: ZenStoreState): ZenQuestionNav | null {
+  return zenQuestionNav(state.machine, state.activeQuestion) ?? zenDigestNav(state);
+}
+
+/** Moves the mark to a question of the card in view, whichever kind of question it is. */
+function moveQuestion(nav: ZenQuestionNav, to: number) {
+  if (
+    zenQuestionNav(useZenStore.getState().machine, useZenStore.getState().activeQuestion) === null
+  )
+    setZenDigestActive(nav.requestId, to);
+  else setZenActiveQuestion(nav.requestId, to);
+}
+
 function ZenPrefetch({ item }: { item: ZenQueueItem }) {
   useAtomValue(environmentThreadDetails.pendingRequestsAtom(item.thread));
   return null;
@@ -52,12 +70,10 @@ export function ZenView() {
   const viewingSent = useZenStore((state) => state.viewingSent);
   // On a later question of a card Back returns to the question before it.
   const previousQuestion = useZenStore((state) => {
-    const nav = zenQuestionNav(state.machine, state.activeQuestion);
+    const nav = decisionNav(state);
     return nav !== null && nav.questions.length > 1 && nav.active > 0;
   });
-  const nextQuestion = useZenStore(
-    (state) => zenQuestionNav(state.machine, state.activeQuestion)?.next ?? null,
-  );
+  const nextQuestion = useZenStore((state) => decisionNav(state)?.next ?? null);
   const threadUndo = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [mock, setMock] = useState({ key: null as string | null, full: false, index: 0 });
@@ -188,7 +204,7 @@ export function ZenView() {
       }
       return;
     }
-    const nav = zenQuestionNav(machine, useZenStore.getState().activeQuestion);
+    const nav = decisionNav(useZenStore.getState());
     const context: ZenKeyContext = {
       questions: nav?.questions ?? [],
       active: nav?.active ?? 0,
@@ -231,6 +247,11 @@ export function ZenView() {
         const question = nav.questions[action.question];
         const value = question?.values[action.option];
         if (question === undefined || value === undefined) return;
+        if (zenQuestionNav(machine, useZenStore.getState().activeQuestion) === null) {
+          // The digest's own question: a lone one goes out with the pick, several wait for one send.
+          zenPickDigestChoice(current, zenDigestQuestions(current.digest), question.id, value);
+          return;
+        }
         const thread = machine.card.thread;
         const section = zenCardView(machine).active;
         if (thread === null || section?.kind !== "question") return;
@@ -278,7 +299,7 @@ export function ZenView() {
         return;
       }
       case "move":
-        if (nav !== null) setZenActiveQuestion(nav.requestId, action.to);
+        if (nav !== null) moveQuestion(nav, action.to);
         return;
       case "step":
         step(action.direction);
@@ -315,9 +336,9 @@ export function ZenView() {
 
   const back = () => {
     const state = useZenStore.getState();
-    const nav = zenQuestionNav(state.machine, state.activeQuestion);
+    const nav = decisionNav(state);
     if (nav !== null && nav.questions.length > 1 && nav.active > 0)
-      setZenActiveQuestion(nav.requestId, nav.active - 1);
+      moveQuestion(nav, nav.active - 1);
     else setZenViewingSent(true);
   };
   const canGoBack = (sent !== null && !showSent) || previousQuestion;

@@ -51,7 +51,13 @@ import {
   type ZenPin,
   type ZenSection,
 } from "./zen.logic";
-import { zenDigestView, zenFirstLine } from "./zenDigest.logic";
+import { zenDigestQuestions, zenDigestView, zenFirstLine } from "./zenDigest.logic";
+import {
+  zenDigestAsQuestions,
+  zenDigestDrafts,
+  zenPickDigestChoice,
+  zenSendDigestDecision,
+} from "./zenDigestDecision";
 import {
   zenCanTakeBack,
   zenCardView,
@@ -199,9 +205,10 @@ export function ZenItem(props: ZenItemProps) {
   // The open question's options sit in the dock; every question section shows its ask in the card.
   const dockQuestion =
     card.active?.kind === "question" && card.active.ended === null ? card.active : null;
-  const questionLive = sections.some(
-    (section) => section.kind === "question" && section.ended === null,
-  );
+  const digestQuestions = sections.length === 0 ? zenDigestQuestions(item.digest) : [];
+  const questionLive =
+    digestQuestions.length > 0 ||
+    sections.some((section) => section.kind === "question" && section.ended === null);
 
   const body = (
     <article className="flex flex-col gap-4">
@@ -226,7 +233,11 @@ export function ZenItem(props: ZenItemProps) {
         <ZenDigestBody
           phone={phone}
           hideHeadline={questionLive}
-          view={digestView}
+          view={
+            digestQuestions.length > 0
+              ? { ...digestView, lead: { ...digestView.lead, facts: [], user_action: null } }
+              : digestView
+          }
           threadRef={threadRef}
           onOpenFull={() => setShowFull(true)}
         />
@@ -235,6 +246,16 @@ export function ZenItem(props: ZenItemProps) {
           threadRef={threadRef}
           itemId={firstMessageId}
           onOpenFull={() => setShowFull(true)}
+        />
+      ) : null}
+      {digestQuestions.length > 0 ? (
+        <ZenDigestDecisionItem
+          part="ask"
+          item={item}
+          questions={digestQuestions}
+          online={props.online}
+          phone={phone}
+          threadRef={threadRef}
         />
       ) : null}
       {showFull && words.length > 0 ? <div className="flex flex-col gap-3">{words}</div> : null}
@@ -324,7 +345,16 @@ export function ZenItem(props: ZenItemProps) {
       online={props.online}
       disabled={props.ended}
       questions={
-        dockQuestion === null ? null : (
+        digestQuestions.length > 0 ? (
+          <ZenDigestDecisionItem
+            part="options"
+            item={item}
+            questions={digestQuestions}
+            online={props.online}
+            phone={phone}
+            threadRef={threadRef}
+          />
+        ) : dockQuestion === null ? null : (
           <ZenQuestionItem
             part="options"
             item={item}
@@ -747,6 +777,43 @@ function ZenQuestionItem({
         });
         dispatchZen({ type: "send-answer", requestId });
       }}
+    />
+  );
+}
+
+/** The questions of a digest as the card shows them; a pick sends its label as his reply. */
+function ZenDigestDecisionItem({
+  part,
+  item,
+  questions,
+  online,
+  phone,
+  threadRef,
+}: {
+  part: "ask" | "options";
+  item: ZenQueueItem;
+  questions: ReturnType<typeof zenDigestQuestions>;
+  online: boolean;
+  phone: boolean;
+  threadRef: ScopedThreadRef;
+}) {
+  const state = useZenStore((value) => value.digestPicks[item.key]);
+  const picks = state?.picks ?? {};
+  const firstOpen = questions.findIndex((question) => picks[question.id] === undefined);
+  return (
+    <ZenQuestions
+      part={part}
+      phone={phone}
+      facts={Object.fromEntries(questions.map((question) => [question.id, question.facts]))}
+      questions={zenDigestAsQuestions(questions)}
+      drafts={zenDigestDrafts(picks)}
+      sending={false}
+      disabled={!online}
+      active={state?.active ?? (firstOpen === -1 ? questions.length - 1 : firstOpen)}
+      threadRef={threadRef}
+      onToggle={(questionId, value) => zenPickDigestChoice(item, questions, questionId, value)}
+      onCustomAnswer={() => {}}
+      onSend={() => zenSendDigestDecision(item, questions, picks)}
     />
   );
 }

@@ -1,7 +1,7 @@
 import type { ThreadDigest, ZenDigestPart } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { zenDigestView, zenFirstLine } from "./zenDigest.logic";
+import { zenDigestQuestions, zenDigestReply, zenDigestView, zenFirstLine } from "./zenDigest.logic";
 
 const part = (over: Partial<ZenDigestPart>): ZenDigestPart => ({
   kind: "answer",
@@ -56,5 +56,50 @@ describe("zenDigestView", () => {
 describe("zenFirstLine", () => {
   it("takes the first non-empty line", () => {
     expect(zenFirstLine("\n\n  Done.  \nMore")).toBe("Done.");
+  });
+});
+
+describe("zenDigestQuestions", () => {
+  const ask = (over: Partial<ZenDigestPart>) =>
+    part({
+      kind: "question",
+      ask: "Buy the PCIe 3.0 SSD at 185 EUR?",
+      tab: "SSD offer",
+      options: [
+        { label: "Yes, widen the mandate", detail: "Sells for 201 EUR", recommended: true },
+        { label: "No, drop it", detail: null, recommended: false },
+      ],
+      ...over,
+    });
+
+  it("takes the question parts that carry an ask and choices, with their tab", () => {
+    const questions = zenDigestQuestions(
+      digest([
+        part({}),
+        ask({}),
+        ask({ ask: "Which dartboard set?", tab: null, topic: "Dartboard order today" }),
+      ]),
+    );
+    expect(questions.map((entry) => entry.short)).toEqual(["SSD offer", "Dartboard order"]);
+    expect(questions[0]?.choices[0]).toEqual({
+      label: "Yes, widen the mandate",
+      detail: "Sells for 201 EUR",
+      recommended: true,
+    });
+  });
+
+  it("gives none for a digest from before v3 or one that is not ready", () => {
+    expect(zenDigestQuestions(digest([ask({ options: null })]))).toEqual([]);
+    expect(zenDigestQuestions(digest([ask({})], "pending"))).toEqual([]);
+    expect(zenDigestQuestions(null)).toEqual([]);
+  });
+
+  it("sends the label alone for one question and ask with label for several", () => {
+    const one = zenDigestQuestions(digest([ask({})]));
+    expect(zenDigestReply(one, { [one[0]!.id]: "No, drop it" })).toBe("No, drop it");
+    const two = zenDigestQuestions(digest([ask({}), ask({ ask: "Which set?" })]));
+    expect(zenDigestReply(two, { "digest-0": "Yes", "digest-1": "De Decker" })).toBe(
+      "Buy the PCIe 3.0 SSD at 185 EUR? Yes\nWhich set? De Decker",
+    );
   });
 });

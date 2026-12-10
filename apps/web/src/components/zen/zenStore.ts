@@ -20,12 +20,16 @@ export interface ZenSentCard {
   readonly at: string | null;
 }
 
-interface ZenState {
+export interface ZenStoreState {
   readonly machine: ZenMachine;
   /** The pin whose note field takes focus when it shows. */
   readonly focusPin: string | null;
   /** The open question of a request with several, by request id; unset means the first unanswered. */
   readonly activeQuestion: Readonly<Record<string, number>>;
+  /** The choices he made on a digest's questions, by item key, and the question he is on. */
+  readonly digestPicks: Readonly<
+    Record<string, { readonly picks: Readonly<Record<string, string>>; readonly active: number }>
+  >;
   /** Answers given and not yet confirmed, by item key. */
   readonly given: Readonly<Record<string, ZenSentCard>>;
   /** Answers the machine confirmed, by item key. */
@@ -50,10 +54,11 @@ const WINDOW_ID: string = randomUUID();
 export const ZEN_OFFLINE = true;
 
 /** Module state, so a trip to a thread and back finds Zen as it was left. */
-export const useZenStore = create<ZenState>(() => ({
+export const useZenStore = create<ZenStoreState>(() => ({
   machine: zenMachine(WINDOW_ID, { offline: ZEN_OFFLINE }),
   focusPin: null,
   activeQuestion: {},
+  digestPicks: {},
   given: {},
   sent: {},
   lastSent: null,
@@ -133,4 +138,30 @@ export function setZenViewingSent(viewingSent: boolean) {
 export function zenLastSent(): ZenSentCard | null {
   const state = useZenStore.getState();
   return state.lastSent === null ? null : (state.sent[state.lastSent] ?? null);
+}
+
+/** Records his choice on a digest question and moves to the next one still open. */
+export function setZenDigestPick(
+  itemKey: string,
+  questionIds: ReadonlyArray<string>,
+  questionId: string,
+  label: string,
+) {
+  useZenStore.setState((state) => {
+    const picks = { ...state.digestPicks[itemKey]?.picks, [questionId]: label };
+    const at = questionIds.indexOf(questionId);
+    const open = questionIds.findIndex((id, index) => index > at && picks[id] === undefined);
+    const wrapped = questionIds.findIndex((id) => picks[id] === undefined);
+    const active = open !== -1 ? open : wrapped !== -1 ? wrapped : questionIds.length - 1;
+    return { digestPicks: { ...state.digestPicks, [itemKey]: { picks, active } } };
+  });
+}
+
+export function setZenDigestActive(itemKey: string, active: number) {
+  useZenStore.setState((state) => ({
+    digestPicks: {
+      ...state.digestPicks,
+      [itemKey]: { picks: state.digestPicks[itemKey]?.picks ?? {}, active },
+    },
+  }));
 }
