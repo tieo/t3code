@@ -1533,25 +1533,29 @@ function usageLimitHoldsQueue(
 }
 
 /**
- * Queued runs pinned to the instance a thread leaves for another one while that instance's
- * usage limit holds the thread; they follow the thread to `target` instead of waiting for the
- * reset. The hold is per instance, so a run pinned to another model there follows too. An
- * automatic seat move takes every run pinned to the instance it leaves.
+ * Queued runs that follow a thread off an instance whose usage limit holds it, instead of waiting
+ * for the reset: every run pinned there (the hold is per instance), on an automatic move all of
+ * them, and on an automatic move to another model there those of the model it leaves without a pick.
  */
 function runsFollowingOffLimitedInstance(
   projection: Pick<
     OrchestrationV2ThreadProjection,
     "runs" | "turnItems" | "providerSessions" | "messages"
   >,
-  left: ModelSelection["instanceId"],
+  leftSelection: ModelSelection,
   target: ModelSelection,
   automatic: boolean,
 ): ReadonlyArray<OrchestrationV2Run> {
-  if (target.instanceId === left) return [];
+  const left = leftSelection.instanceId;
+  const sameSeat = target.instanceId === left;
+  // A user's pick of another model on the seat keeps the runs queued for it.
+  if (sameSeat && (target.model === leftSelection.model || !automatic)) return [];
   const pinned = projection.runs.filter(
     (run) =>
       run.status === "queued" &&
       run.modelSelection.instanceId === left &&
+      (!sameSeat ||
+        (run.modelSelection.model === leftSelection.model && run.modelPickBasis === undefined)) &&
       !followsCurrentConversation(
         projection.messages.find((message) => message.id === run.userMessageId),
       ),
@@ -3980,7 +3984,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // runs pinned there follow it.
       const followingRuns = runsFollowingOffLimitedInstance(
         projection,
-        projection.thread.modelSelection.instanceId,
+        projection.thread.modelSelection,
         queuedRun.modelSelection,
         false,
       ).filter((run) => run.id !== queuedRun.id);
@@ -7226,9 +7230,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const automatic =
         command.type === "provider.switch" ? command.expectedModelSelection : undefined;
       // The thread leaves the selection it runs on; a pending pick is where it goes.
-      const left = (automatic ?? thread.modelSelection).instanceId;
+      const leftSelection = automatic ?? thread.modelSelection;
+      const left = leftSelection.instanceId;
       const { runs } =
-        left === command.modelSelection.instanceId
+        left === command.modelSelection.instanceId &&
+        leftSelection.model === command.modelSelection.model
           ? { runs: [] }
           : yield* loadProjectionForCommand(command, ["runs"], {
               runStatuses: ["queued"],
@@ -7257,7 +7263,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   messageIds: pinnedIds,
                 })),
               },
-              left,
+              leftSelection,
               command.modelSelection,
               automatic !== undefined,
             );
@@ -9940,7 +9946,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? []
         : runsFollowingOffLimitedInstance(
             projection,
-            projection.thread.modelSelection.instanceId,
+            projection.thread.modelSelection,
             modelSelection,
             false,
           );
