@@ -1,0 +1,230 @@
+import {
+  type EnvironmentId,
+  PERSONAL_SETTINGS_MAX_BYTES,
+  PERSONAL_SETTINGS_SYNC_ROUTE,
+  PersonalSettingsSyncRequest,
+  PersonalSettingsSyncResponse,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as HttpBody from "effect/http/HttpBody";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import * as ByteSize from "effect/ByteSize";
+
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { PersonalSettings } from "./PersonalSettings.ts";
+
+/** A linked environment changed on its own is heard within this, since the link is one-way. */
+const SYNC_INTERVAL = Duration.minutes(1);
+/** Several edits in a row go out as one exchange. */
+const LOCAL_CHANGE_DEBOUNCE = Duration.seconds(2);
+const EXCHANGE_TIMEOUT = Duration.seconds(20);
+const NO_STORE = { "cache-control": "no-store" };
+
+/** How the last exchange with one linked environment went; the Settings status row reads this. */
+export interface PersonalSettingsLinkStatus {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly lastSyncedAt: DateTime.Utc | null;
+  /** Why the last attempt failed, in words for the person; null after a success. */
+  readonly problem: string | null;
+}
+
+export class PersonalSettingsSync extends Context.Service<
+  PersonalSettingsSync,
+  {
+    /** Exchanges with every linked environment now. */
+    readonly syncNow: Effect.Effect<void>;
+    readonly status: Effect.Effect<ReadonlyArray<PersonalSettingsLinkStatus>>;
+  }
+>()("t3/personalSettings/PersonalSettingsSync") {}
+
+const encodeRequest = Schema.encodeEffect(Schema.fromJsonString(PersonalSettingsSyncRequest));
+const decodeResponse = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(PersonalSettingsSyncResponse),
+);
+const decodeRequest = Schema.decodeUnknownEffect(PersonalSettingsSyncRequest);
+const encodeResponse = Schema.encodeEffect(PersonalSettingsSyncResponse);
+
+class ReplyTooLarge extends Schema.TaggedError<ReplyTooLarge>()("ReplyTooLarge", {}) {}
+
+class ExchangeRefused extends Schema.TaggedError<ExchangeRefused>()("ExchangeRefused", {
+  status: Schema.Number,
+}) {}
+
+const isExchangeRefused = Schema.is(ExchangeRefused);
+const isReplyTooLarge = Schema.is(ReplyTooLarge);
+
+const problemOf = (error: unknown): string => {
+  if (isExchangeRefused(error)) {
+    return error.status === 403
+      ? "This link may not change settings there. Link it with full access."
+      : error.status === 404
+        ? "That environment runs a version without settings sync."
+        : error.status === 401
+          ? "That environment no longer accepts this link. Link it again."
+          : `That environment answered HTTP ${error.status}.`;
+  }
+  if (isReplyTooLarge(error)) return "That environment sent more settings than sync accepts.";
+  return "That environment could not be reached.";
+};
+
+/** Reads a reply up to the cap, stopping as soon as it passes it, with or without a length header. */
+const readCapped = <E>(body: Stream.Stream<Uint8Array, E>) =>
+  body.pipe(
+    Stream.runFoldEffect(
+      () => ({ chunks: [] as Uint8Array[], bytes: 0 }),
+      (read, chunk) => {
+        const bytes = read.bytes + chunk.byteLength;
+        if (bytes > PERSONAL_SETTINGS_MAX_BYTES) return Effect.fail(new ReplyTooLarge());
+        read.chunks.push(chunk);
+        return Effect.succeed({ chunks: read.chunks, bytes });
+      },
+    ),
+    Effect.map(({ chunks, bytes }) => {
+      const joined = new Uint8Array(bytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        joined.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      return new TextDecoder().decode(joined);
+    }),
+  );
+
+const make = Effect.gen(function* () {
+  const personal = yield* PersonalSettings;
+  const links = yield* PeerLinks.PeerLinks;
+  const httpClient = yield* HttpClient.HttpClient;
+  const statuses = yield* Ref.make(new Map<EnvironmentId, PersonalSettingsLinkStatus>());
+
+  /**
+   * Sends this environment's document to one it links to, which merges it as a trusted caller.
+   * The reply changes this environment only when it comes from the configured seed: a machine
+   * this one links to is trusted there, not here.
+   */
+  const exchangeWith = Effect.fn("PersonalSettingsSync.exchangeWith")(function* (
+    environmentId: EnvironmentId,
+    label: string,
+  ) {
+    const outcome = yield* Effect.gen(function* () {
+      const resolved = yield* links.resolve(environmentId);
+      const body = yield* encodeRequest({ document: yield* personal.document });
+      const response = yield* httpClient.execute(
+        HttpClientRequest.post(`${resolved.url}${PERSONAL_SETTINGS_SYNC_ROUTE}`).pipe(
+          HttpClientRequest.setHeaders({ authorization: `Bearer ${resolved.token}` }),
+          HttpClientRequest.setBody(HttpBody.text(body, "application/json")),
+        ),
+      );
+      if (response.status !== 200) return yield* new ExchangeRefused({ status: response.status });
+      if ((yield* personal.seed) !== environmentId) return;
+      const text = yield* readCapped(response.stream);
+      const answer = yield* decodeResponse(text);
+      yield* personal.merge(answer.document, environmentId);
+    }).pipe(Effect.timeout(EXCHANGE_TIMEOUT), Effect.result);
+    const now = yield* DateTime.now;
+    const problem = outcome._tag === "Success" ? null : problemOf(outcome.failure);
+    const previous = (yield* Ref.get(statuses)).get(environmentId);
+    // Said once per change of state, not every minute while a link stays refused.
+    if (problem !== null && problem !== previous?.problem) {
+      yield* Effect.logWarning("Personal settings did not sync with a linked environment.", {
+        environmentId,
+        problem,
+        cause: outcome._tag === "Failure" ? outcome.failure : undefined,
+      });
+    }
+    yield* Ref.update(statuses, (current) => {
+      const next = new Map(current);
+      next.set(environmentId, {
+        environmentId,
+        label,
+        lastSyncedAt: problem === null ? now : (previous?.lastSyncedAt ?? null),
+        problem,
+      });
+      return next;
+    });
+  });
+
+  const syncNow = Effect.gen(function* () {
+    if (!(yield* links.enabled)) return;
+    const names = yield* links.names.pipe(Effect.orElseSucceed(() => []));
+    yield* Effect.forEach(names, (link) => exchangeWith(link.environmentId, link.label), {
+      concurrency: 4,
+      discard: true,
+    });
+  }).pipe(Effect.withSpan("PersonalSettingsSync.syncNow"));
+
+  yield* personal.changes.pipe(
+    Stream.debounce(LOCAL_CHANGE_DEBOUNCE),
+    Stream.runForEach(() => syncNow),
+    Effect.forkScoped,
+  );
+  yield* syncNow.pipe(Effect.repeat(Schedule.spaced(SYNC_INTERVAL)), Effect.forkScoped);
+
+  return PersonalSettingsSync.of({
+    syncNow,
+    status: Ref.get(statuses).pipe(Effect.map((current) => [...current.values()])),
+  });
+});
+
+export const layer = Layer.effect(PersonalSettingsSync, make);
+
+const refusal = (status: number, error: string) =>
+  HttpServerResponse.jsonUnsafe({ error }, { status, headers: NO_STORE });
+
+/**
+ * Admits a linked environment's exchange: its own link session, no browser origin, the beta on,
+ * and full access, since merging writes this environment's settings. Sync has no narrower scope:
+ * a link that may not do everything here may not change its settings either.
+ */
+const syncRoute = HttpRouter.add(
+  "POST",
+  PERSONAL_SETTINGS_SYNC_ROUTE,
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    if (request.headers.origin !== undefined) return refusal(403, "origin_not_allowed");
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const client = yield* auth.authenticateMcpClient(request).pipe(Effect.option);
+    if (client._tag === "None") return refusal(401, "unauthorized");
+    if (!client.value.peerLink) return refusal(403, "not_a_link_session");
+    if (client.value.access !== "full-access") return refusal(403, "needs_full_access");
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const enabled = yield* settings.getSettings.pipe(
+      Effect.map((current) => current.linkedEnvironmentsEnabled),
+      Effect.orElseSucceed(() => false),
+    );
+    if (!enabled) return refusal(403, "linked_environments_off");
+    const body = yield* request.json.pipe(
+      Effect.provideService(
+        HttpIncomingMessage.MaxBodySize,
+        ByteSize.bytes(PERSONAL_SETTINGS_MAX_BYTES),
+      ),
+      Effect.flatMap(decodeRequest),
+      Effect.option,
+    );
+    if (body._tag === "None") return refusal(400, "invalid_request");
+    const personal = yield* PersonalSettings;
+    // Who sent it comes from the link's session, bound when its owner approved the link.
+    const from = client.value.peerEnvironmentId ?? null;
+    const merged = yield* personal.merge(body.value.document, from).pipe(Effect.option);
+    if (merged._tag === "None") return refusal(500, "merge_failed");
+    const encoded = yield* encodeResponse({ document: merged.value }).pipe(Effect.option);
+    if (encoded._tag === "None") return refusal(500, "merge_failed");
+    return HttpServerResponse.jsonUnsafe(encoded.value, { headers: NO_STORE });
+  }),
+);
+
+/** Where linked environments exchange personal settings with this one. */
+export const routeLayer = syncRoute;
