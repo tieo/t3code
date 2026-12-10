@@ -90,6 +90,7 @@ import {
   TextBlock,
   ToggleRow,
 } from "./controls.tsx";
+import { EnvironmentAccessRow } from "./EnvironmentAccessRow.tsx";
 
 const isDownloading = (model: EnvironmentSpeechModel) =>
   model.state === "downloading" || model.state === "verifying";
@@ -1434,6 +1435,9 @@ export function VoiceModelsScreen() {
   const refreshModels = useAtomRefresh(modelsAtom);
   const refreshStatus = useAtomRefresh(voiceStatusAtom(environmentId));
   const canManage = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const environmentLabel =
+    useAtomValue(environmentPresentations.presentationsAtom).get(environmentId)?.entry.target
+      .label ?? environmentId;
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const models = AsyncResult.getOrElse(modelsResult, () => null)?.models ?? [];
@@ -1494,7 +1498,7 @@ export function VoiceModelsScreen() {
     <SettingsPage>
       {status?.supported === false ? <Note>{status.reason}</Note> : null}
       {canManage ? null : (
-        <Note>{m(msg("This connection can't change this environment's settings."))}</Note>
+        <EnvironmentAccessRow environmentId={environmentId} label={environmentLabel} />
       )}
       <GroupedSection
         {...(modelsResult._tag === "Initial"
