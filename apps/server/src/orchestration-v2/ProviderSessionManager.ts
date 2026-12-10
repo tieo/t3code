@@ -3612,7 +3612,7 @@ export const layerWithOptions = (
                     );
               // lastError is the thread banner, so it gets the same bounded
               // message as a failed turn; the raw cause survives only in the log.
-              yield* Effect.logWarning("orchestration-v2.provider-session-runtime-failed", {
+              yield* Effect.logError("orchestration-v2.provider-session-runtime-failed", {
                 providerSessionId: entry.runtime.providerSessionId,
                 cause,
               });

@@ -825,7 +825,7 @@ export const make = Effect.gen(function* () {
     const delayMs =
       RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS[attempts] ?? RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS;
     if (attempts === RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS.length) {
-      yield* Effect.logWarning(
+      yield* Effect.logError(
         "agent activity publish retry budget exhausted; retrying every minute",
         {
           threadId,
