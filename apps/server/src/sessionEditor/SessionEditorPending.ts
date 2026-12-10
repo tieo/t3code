@@ -54,9 +54,11 @@ const failed = (cause: unknown) =>
     detail: cause instanceof Error ? cause.message : String(cause),
   });
 
+const isSessionEditorError = Schema.is(SessionEditorError);
+
 const asPendingError = (cause: unknown) =>
   new PendingApply.PendingApplyError({
-    message: Schema.is(SessionEditorError)(cause) ? cause.detail : String(cause),
+    message: isSessionEditorError(cause) ? cause.detail : String(cause),
   });
 
 /**
