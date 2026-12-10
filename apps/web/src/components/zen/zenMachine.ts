@@ -3056,6 +3056,14 @@ function handedOff(ctx: Ctx) {
       ),
     ),
   );
+  // One this page saw land went out already, whatever store wrote that down.
+  const landedHere = new Set(
+    outbox.writes.flatMap((write) =>
+      write.ops.flatMap((op) =>
+        op.op === "settle" && op.outcome === "ok" ? [op.commandId as string] : [],
+      ),
+    ),
+  );
   const handedOn = [
     ...outbox.handedOn,
     ...outbox.writes.flatMap((write) =>
@@ -3067,7 +3075,7 @@ function handedOff(ctx: Ctx) {
           outbox.stored[op.op === "queue" ? op.entry.id : ""]?.commandId !==
             (op.op === "queue" ? op.entry.commandId : "");
         if (op.op !== "queue" || !(gaveAway(op.entry.id) || given)) return [];
-        if (tookBackHere.has(op.entry.commandId)) return [];
+        if (tookBackHere.has(op.entry.commandId) || landedHere.has(op.entry.commandId)) return [];
         const seen = outbox.entries[op.entry.id];
         return [seen?.commandId === op.entry.commandId ? { ...op, entry: seen } : op];
       }),
