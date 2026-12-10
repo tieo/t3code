@@ -440,7 +440,7 @@ export function matchDecisionOption(input: {
   const number = /^\d{1,2}$/.test(reply) ? input.options[Number(reply) - 1] : undefined;
   const affirming = AFFIRMING.has(reply) ? folded.filter(([, text]) => AFFIRMING.has(text)) : [];
   const wording = folded.filter(
-    ([, text]) => text !== "" && (text.startsWith(reply) || reply.startsWith(`${text} `)),
+    ([, text]) => text !== "" && text.startsWith(reply),
   );
   const candidates = [
     ...new Set(

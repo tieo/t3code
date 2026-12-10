@@ -114,10 +114,14 @@ describe("matching his reply to a decision's options", () => {
   it("closes on a normalised exact match, a unique prefix, or a number", () => {
     assert.strictEqual(decide("  one ROW! "), "One row");
     assert.strictEqual(decide("one"), "One row");
-    assert.strictEqual(decide("Two rows, please"), "Two rows");
     assert.strictEqual(decide("2"), "Two rows");
     assert.strictEqual(decide("y", null, ["Yes", "No"]), "Yes");
     assert.strictEqual(decide("yes", null, ["Go", "Hold"]), "Go");
+  });
+  it("keeps the decision open when his reply says more than the option's words", () => {
+    assert.isNull(decide("Yes, but change the label", "Yes", ["Yes", "No"]));
+    assert.isNull(decide("Two rows, please", "Two rows"));
+    assert.isNull(decide("one row and then the tabs", "One row"));
   });
   it("closes on nothing else, and the model never closes alone", () => {
     assert.isNull(decide("sounds good", "One row"));
