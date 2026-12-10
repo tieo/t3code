@@ -326,6 +326,24 @@ describe("deriveZenQueueView ranking", () => {
     expect(items.find((item) => item.thread.threadId === "stale")?.digest).toBeNull();
   });
 
+  it("holds a run that failed on a usage limit as quiet, no card, and keeps the other failures as cards", () => {
+    const failed = (id: string, runFailure: ThreadDigest["runFailure"]): ThreadDigest => ({
+      ...digestOf(id, [], "failed"),
+      ...(runFailure === undefined ? {} : { runFailure }),
+    });
+    const { items, quiet } = view(
+      ["limit", "error", "stopped", "model"].map((id) => unread(id, "2026-12-07T10:00:00.000Z")),
+      [
+        failed("limit", { kind: "usageLimit", resetsAt: NOW }),
+        failed("error", { kind: "providerError" }),
+        failed("stopped", { kind: "interrupted" }),
+        failed("model", undefined),
+      ],
+    );
+    expect(ids(quiet)).toEqual(["limit"]);
+    expect(ids(items).toSorted()).toEqual(["error", "model", "stopped"]);
+  });
+
   it("leaves a reply that only reports state out of the queue and holds it as quiet", () => {
     const { items, quiet, left } = view(
       [unread("limit", "2026-12-07T10:00:00.000Z")],

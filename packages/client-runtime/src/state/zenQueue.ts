@@ -161,6 +161,8 @@ type DigestRank = ZenRank | "quiet";
 
 function rankDigest(digest: ThreadDigest | null): DigestRank {
   // An unknown is never hidden: no digest, a pending one or a failed one ranks with the results.
+  // A run held by a usage limit is paused and resumes by itself: no card, the board shows it quietly.
+  if (digest?.runFailure?.kind === "usageLimit") return "quiet";
   if (digest === null || digest.status !== "ready") return 3;
   const kinds = new Set(digest.parts.map((part) => part.kind));
   if (kinds.has("question") || kinds.has("todo")) return 1;

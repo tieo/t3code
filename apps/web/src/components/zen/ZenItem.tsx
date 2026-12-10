@@ -35,7 +35,13 @@ import { ZenRequestInfo } from "../infoItems/ZenRequestInfo";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { ZenApproval } from "./ZenApproval";
-import { ZenCardHeader, ZenDoneButton, ZenMoreMenu, ZenUnknownLine } from "./ZenCardParts";
+import {
+  ZenCardHeader,
+  ZenDoneButton,
+  ZenMoreMenu,
+  ZenRunFailureLine,
+  ZenUnknownLine,
+} from "./ZenCardParts";
 import { ZenDigestContent, ZenDigestDecisionItem } from "./ZenDigestContent";
 import { ZenDock } from "./ZenDock";
 import { ZenEnded, ZenProgress, ZenWaiting, ZenWords, ZenYouAsked } from "./ZenItemParts";
@@ -54,6 +60,7 @@ import {
 } from "./zen.logic";
 import { zenDigestQuestions, zenDigestView } from "./zenDigest.logic";
 import { zenCardWords } from "./zenPlainText";
+import { zenRunFailureCard } from "./zenRunFailure";
 import { zenDoneOffered } from "./zenDigestDecision";
 import {
   zenCanTakeBack,
@@ -146,6 +153,7 @@ export interface ZenItemProps {
 
 export function ZenItem(props: ZenItemProps) {
   const { item, thread, phone } = props;
+  const gt = useGT();
   const threadRef = item.thread;
   const turnItems = useThreadVisibleTurnItems(threadRef);
   const turn = readLatestTurn(turnItems);
@@ -216,6 +224,7 @@ export function ZenItem(props: ZenItemProps) {
   // The open question's options sit in the dock; every question section shows its ask in the card.
   const dockQuestion =
     card.active?.kind === "question" && card.active.ended === null ? card.active : null;
+  const runFailure = zenRunFailureCard(item.digest);
   const digestQuestions = sections.length === 0 ? zenDigestQuestions(item.digest) : [];
   const questionLive =
     digestQuestions.length > 0 ||
@@ -241,7 +250,13 @@ export function ZenItem(props: ZenItemProps) {
           onOpenThread={props.onOpenThread}
         />
       ) : null}
-      {digestView !== null ? (
+      {runFailure !== null ? (
+        <ZenRunFailureLine
+          failure={runFailure}
+          provider={thread?.providerInstanceId ?? gt`The run`}
+          onOpenThread={props.onOpenThread}
+        />
+      ) : digestView !== null ? (
         <ZenDigestContent
           view={digestView}
           questions={digestQuestions}
@@ -258,6 +273,11 @@ export function ZenItem(props: ZenItemProps) {
           status={item.digest?.status ?? null}
           onOpenFull={() => setShowFull(true)}
         />
+      ) : null}
+      {showFull && runFailure?.rawMessage ? (
+        <pre className="m-0 text-xs wrap-anywhere whitespace-pre-wrap text-muted-foreground">
+          {runFailure.rawMessage}
+        </pre>
       ) : null}
       {showFull && words.length > 0 ? <div className="flex flex-col gap-3">{words}</div> : null}
       {loading ? <ZenRequestSkeleton /> : null}

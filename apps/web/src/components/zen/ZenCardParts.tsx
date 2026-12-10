@@ -3,6 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   CheckIcon,
+  CircleAlertIcon,
   CircleDashedIcon,
   CircleHelpIcon,
   ClockIcon,
@@ -33,6 +34,7 @@ import {
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { ZenDigestView } from "./zenDigest.logic";
+import type { ZenRunFailureCard } from "./zenRunFailure";
 import { useZenNow } from "./useZenQueue";
 import { zenCardTime } from "./zenCardTime";
 
@@ -412,5 +414,40 @@ export function ZenDoneButton({
       {gt`Done`}
       {phone ? null : <CornerDownLeftIcon />}
     </Button>
+  );
+}
+
+/**
+ * A run that failed, in plain words: what stopped it, never the provider's raw message, which
+ * is only in the full-message view. An interrupted run offers the thread.
+ */
+export function ZenRunFailureLine({
+  failure,
+  provider,
+  onOpenThread,
+}: {
+  failure: ZenRunFailureCard;
+  provider: string;
+  onOpenThread: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <div data-zen-run-failure="" className="flex flex-col gap-3">
+      <p className="m-0 flex items-start gap-2 text-xl leading-snug font-medium text-pretty text-foreground">
+        <CircleAlertIcon className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <span>
+          {failure.kind === "interrupted"
+            ? gt`${{ provider }} stopped before finishing`
+            : gt`${{ provider }} stopped with an error`}
+        </span>
+      </p>
+      {failure.openThread ? (
+        <div>
+          <Button size="sm" variant="outline" onClick={onOpenThread}>
+            {gt`Open thread`}
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
