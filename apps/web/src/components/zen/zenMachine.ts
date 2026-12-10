@@ -2132,7 +2132,7 @@ function leftHere(
   }
   if (leaving.kind === "reply") {
     settleClosing(ctx, commandId);
-    if (!leaving.staysOpen) setUndo(ctx, "replied", null, null);
+    if (!leaving.staysOpen) setUndo(ctx, "replied", null, leaving.item.key);
     advance(ctx, leaving.from);
     return;
   }
@@ -2407,7 +2407,7 @@ function settleDirect(ctx: Ctx, commandId: string, result: ZenSendResult | null)
         (ctx.s.dock[command.dockKey] ?? "").trim() === (command.text ?? "")
       )
         patch(ctx, { dock: without(ctx.s.dock, command.dockKey) });
-      setUndo(ctx, "answered", null, null);
+      setUndo(ctx, "answered", null, command.item.key);
       // Notes go after the answer, so the agent reads them with it.
       if (command.notesAfter && command.pins !== null) {
         returnPins(ctx, command.pinKey, command.pins);
@@ -2452,7 +2452,7 @@ function settleDirect(ctx: Ctx, commandId: string, result: ZenSendResult | null)
       }
       if (clearDock) patch(ctx, { dock: without(ctx.s.dock, command.dockKey) });
       settleClosing(ctx, commandId);
-      if (!command.staysOpen) setUndo(ctx, "replied", null, null);
+      if (!command.staysOpen) setUndo(ctx, "replied", null, command.item.key);
       if (command.advance !== null) advance(ctx, command.advance);
       return;
     }

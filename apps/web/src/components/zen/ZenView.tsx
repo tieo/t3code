@@ -27,6 +27,7 @@ import {
   setZenActiveQuestion,
   setZenViewingSent,
   useZenStore,
+  zenLastSent,
 } from "./zenStore";
 
 const UNDO_SHOWN_MS = 6_000;
@@ -45,7 +46,9 @@ export function ZenView() {
   const view = useZenStore((state) => state.machine.view);
   const lastUndo = useZenStore((state) => state.machine.undo);
   const canUndo = useZenStore((state) => zenCanUndo(state.machine));
-  const sent = useZenStore((state) => state.sent);
+  const sent = useZenStore((state) =>
+    state.lastSent === null ? null : (state.sent[state.lastSent] ?? null),
+  );
   const viewingSent = useZenStore((state) => state.viewingSent);
   const threadUndo = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -119,7 +122,7 @@ export function ZenView() {
       target instanceof HTMLTextAreaElement &&
       target.closest("[data-zen-dock]") !== null &&
       target.value.length === 0 &&
-      useZenStore.getState().sent !== null &&
+      zenLastSent() !== null &&
       !useZenStore.getState().viewingSent
     ) {
       event.preventDefault();
@@ -173,7 +176,7 @@ export function ZenView() {
       questions: nav?.questions ?? [],
       active: nav?.active ?? 0,
       replyHasText: false,
-      canGoBack: useZenStore.getState().sent !== null,
+      canGoBack: zenLastSent() !== null,
     };
     // A focused control answers its own Enter.
     if (

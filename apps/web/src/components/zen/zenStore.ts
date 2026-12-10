@@ -28,10 +28,12 @@ interface ZenState {
   readonly focusPin: string | null;
   /** The open question of a request with several, by request id; unset means the first unanswered. */
   readonly activeQuestion: Readonly<Record<string, number>>;
-  /** An answer given and not yet confirmed. */
-  readonly givenSent: ZenSentCard | null;
-  /** The last answer the machine confirmed. */
-  readonly sent: ZenSentCard | null;
+  /** Answers given and not yet confirmed, by item key. */
+  readonly given: Readonly<Record<string, ZenSentCard>>;
+  /** Answers the machine confirmed, by item key. */
+  readonly sent: Readonly<Record<string, ZenSentCard>>;
+  /** The item key of the last confirmed answer: the card Back shows. */
+  readonly lastSent: string | null;
   /** The sent card is in view in place of the queue's. */
   readonly viewingSent: boolean;
 }
@@ -53,58 +55,28 @@ export const useZenStore = create<ZenState>(() => ({
   parts: {},
   focusPin: null,
   activeQuestion: {},
-  givenSent: null,
-  sent: null,
+  given: {},
+  sent: {},
+  lastSent: null,
   viewingSent: false,
 }));
 
-// The machine confirms an answer by recording its undo; the card given just before becomes the
-// one Back shows, with the time of the confirmation.
+// The machine confirms an answer by recording its undo under the item it was given on; that
+// item's card becomes the one Back shows, with the time of the confirmation.
 useZenStore.subscribe((state, previous) => {
   const undo = state.machine.undo;
   if (undo === null || undo.id === previous.machine.undo?.id) return;
-  if ((undo.action !== "answered" && undo.action !== "replied") || state.givenSent === null) return;
+  if (undo.action !== "answered" && undo.action !== "replied") return;
+  const card = undo.itemKey === null ? undefined : state.given[undo.itemKey];
+  if (card === undefined || undo.itemKey === null) return;
+  const { [undo.itemKey]: _taken, ...given } = state.given;
   useZenStore.setState({
-    sent: { ...state.givenSent, at: new Date().toISOString() },
-    givenSent: null,
+    sent: { ...state.sent, [undo.itemKey]: { ...card, at: new Date().toISOString() } },
+    given,
+    lastSent: undo.itemKey,
     viewingSent: false,
   });
 });
-
-let runner: ((effect: ZenEffect) => void) | null = null;
-let waiting: ZenEffect[] = [];
-
-/** Runs one event through Zen's machine and hands what it returned to the effect runner. */
-export function dispatchZen(event: ZenEvent) {
-  const { state, effects } = zenReduce(useZenStore.getState().machine, event, {
-    now: Date.now(),
-    newId: randomUUID,
-  });
-  useZenStore.setState({ machine: state });
-  for (const effect of effects) {
-    if (runner === null) waiting.push(effect);
-    else runner(effect);
-  }
-}
-
-/** Registers the one runner of Zen's effects; effects returned before it registered run now. */
-export function setZenRunner(run: (effect: ZenEffect) => void) {
-  runner = run;
-  const queued = waiting;
-  waiting = [];
-  for (const effect of queued) run(effect);
-  return () => {
-    if (runner === run) runner = null;
-  };
-}
-
-export function setZenPart(requestId: string, part: number) {
-  useZenStore.setState((state) => ({ parts: { ...state.parts, [requestId]: part } }));
-}
-
-export function setZenFocusPin(focusPin: string | null) {
-  useZenStore.setState({ focusPin });
-}
 
 export function setZenActiveQuestion(requestId: string, index: number) {
   useZenStore.setState((state) => ({
@@ -114,9 +86,15 @@ export function setZenActiveQuestion(requestId: string, index: number) {
 
 /** Notes the answer being given, so the card can come back as sent once the machine confirms it. */
 export function giveZenSent(card: ZenSentCard) {
-  useZenStore.setState({ givenSent: card });
+  useZenStore.setState((state) => ({ given: { ...state.given, [card.item.key]: card } }));
 }
 
 export function setZenViewingSent(viewingSent: boolean) {
   useZenStore.setState({ viewingSent });
+}
+
+/** The card Back shows: the last answer the machine confirmed. */
+export function zenLastSent(): ZenSentCard | null {
+  const state = useZenStore.getState();
+  return state.lastSent === null ? null : (state.sent[state.lastSent] ?? null);
 }
