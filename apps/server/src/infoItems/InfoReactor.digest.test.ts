@@ -703,30 +703,36 @@ it.effect("a regeneration that says the term plainly stores no mark", () => {
 });
 
 // A judge that flags the names a card uses which <known_names> does not list.
+const NAMES_USED = ["Basement NAS", "Dealer"];
 const nameJudge = (prompt: string) => {
-  const known = /<known_names>(.*)<\/known_names>/s.exec(prompt)?.[1] ?? "";
-  const card = prompt.slice(prompt.indexOf("</known_names>"));
-  return flags(card.includes("Basement NAS") && !known.includes("Basement NAS") ? ["Basement NAS"] : []);
+  // The fixed head names the tag too, so the list is the one after it.
+  const close = prompt.indexOf("</known_names>");
+  const known = prompt.slice(prompt.lastIndexOf("<known_names>", close), close);
+  const card = prompt.slice(close);
+  return flags(NAMES_USED.filter((name) => card.includes(name) && !known.includes(name)));
 };
-const namingCard = (prompt: string) =>
-  isJudge(prompt) ? nameJudge(prompt) : questionWith("Move it?", "To clear space on Basement NAS");
+const namingCard = (prompt: string, purpose = "To clear space on Basement NAS") =>
+  isJudge(prompt) ? nameJudge(prompt) : questionWith("Move it?", purpose);
 
-it.effect("a card naming a linked environment's label is not flagged once it is a known name", () => {
-  prompts.length = 0;
-  return scenario<void, InfoItems.InfoItemsStorageError>(
-    (_id, prompt) => Effect.succeed(namingCard(prompt)),
-    ({ infos, complete }) =>
-      Effect.gen(function* () {
-        yield* complete;
-        assert.isUndefined((yield* digestOf(infos))?.contextMissing);
-        assert.deepStrictEqual(gateCalls(), { digests: 1, judges: 2, regenerations: 0 });
-        const judged = prompts.find(isJudge) ?? "";
-        assert.include(judged, "<known_names>Home server; Basement NAS</known_names>");
-      }),
-    undefined,
-    { known: ["Home server", "Basement NAS"] },
-  );
-});
+it.effect(
+  "a card naming a linked environment's label is not flagged once it is a known name",
+  () => {
+    prompts.length = 0;
+    return scenario<void, InfoItems.InfoItemsStorageError>(
+      (_id, prompt) => Effect.succeed(namingCard(prompt)),
+      ({ infos, complete }) =>
+        Effect.gen(function* () {
+          yield* complete;
+          assert.isUndefined((yield* digestOf(infos))?.contextMissing);
+          assert.deepStrictEqual(gateCalls(), { digests: 1, judges: 2, regenerations: 0 });
+          const judged = prompts.find(isJudge) ?? "";
+          assert.include(judged, "<known_names>Home server; Basement NAS</known_names>");
+        }),
+      undefined,
+      { known: ["Home server", "Basement NAS"] },
+    );
+  },
+);
 
 it.effect("the same card is flagged when its label is not among the known names", () => {
   prompts.length = 0;
@@ -739,6 +745,23 @@ it.effect("the same card is flagged when its label is not among the known names"
       }),
     undefined,
     { known: ["Home server"] },
+  );
+});
+
+it.effect("a card naming only a session title is still flagged: titles are not known names", () => {
+  prompts.length = 0;
+  return scenario<void, InfoItems.InfoItemsStorageError>(
+    (_id, prompt) => Effect.succeed(namingCard(prompt, "To hand the order to Dealer")),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        assert.deepStrictEqual((yield* digestOf(infos))?.contextMissing, ["Dealer"]);
+        // The judge's list is the environment, project and provider names, never a session's title.
+        const judged = prompts.find(isJudge) ?? "";
+        assert.notInclude(judged, "<known_names>Dealer");
+      }),
+    undefined,
+    { known: ["Home server", "Darts shop", "Claude"] },
   );
 });
 

@@ -1,20 +1,18 @@
 // The names he already knows, for the digest's context judge: this machine and the machines linked
-// to it, his projects, the sessions he has open, and the providers' display names. A card that uses
-// one of them is not unclear to him, so the judge must not flag it.
+// to it, his projects, and the providers' display names. A card that uses one of them is not unclear
+// to him, so the judge must not flag it. Session titles are left out: a session's title is no proof
+// he knows what the session does ("Dealer"), and listing them hid exactly the cards that confuse.
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 
 const MAX_NAMES = 300;
 const MAX_NAME_LENGTH = 60;
-/** Sessions whose titles are listed: the most recently touched open ones. */
-const MAX_THREAD_TITLES = 150;
 
 export class DigestKnownNames extends Context.Service<
   DigestKnownNames,
@@ -41,7 +39,6 @@ export const layer = Layer.effect(
     const environment = yield* ServerEnvironment.ServerEnvironment;
     const peers = yield* PeerLinks.PeerLinks;
     const projects = yield* ProjectStore.ProjectStoreV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
     const registry = yield* ProviderRegistry.ProviderRegistry;
     // A source that cannot answer leaves its names out: the list only spares the judge a flag,
     // so the failure is logged and the others still count.
@@ -54,7 +51,7 @@ export const layer = Layer.effect(
         ),
       );
     const names = Effect.gen(function* () {
-      const [environments, projectTitles, providerNames, threadTitles] = yield* Effect.all(
+      const [environments, projectTitles, providerNames] = yield* Effect.all(
         [
           orNone(
             "environments",
@@ -76,22 +73,10 @@ export const layer = Layer.effect(
               ),
             ),
           ),
-          orNone(
-            "threads",
-            projections.getShellSnapshot().pipe(
-              Effect.map((snapshot) =>
-                snapshot.threads
-                  .filter((thread) => thread.archivedAt == null && thread.deletedAt == null)
-                  .toSorted((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
-                  .slice(0, MAX_THREAD_TITLES)
-                  .map((thread) => thread.title),
-              ),
-            ),
-          ),
         ],
         { concurrency: "unbounded" },
       );
-      return collectKnownNames([environments, projectTitles, providerNames, threadTitles]);
+      return collectKnownNames([environments, projectTitles, providerNames]);
     });
     return { names };
   }),
