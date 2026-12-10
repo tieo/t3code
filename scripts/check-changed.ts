@@ -322,11 +322,16 @@ const override = Effect.fn("checkChanged.override")(function* (
   return value;
 });
 
-// Tests that read a doc; a changed doc has no test beside it to select them.
-export const docReaderTests = (files: ReadonlyArray<string>) =>
-  files.includes("docs/user/t3-connect-troubleshooting.md")
+// Tests that read a doc or the CLI command tree; the changed file has no test beside it to
+// select them. The feedback subjects list every t3 command, so a new command must reach it.
+export const docReaderTests = (files: ReadonlyArray<string>) => [
+  ...(files.includes("docs/user/t3-connect-troubleshooting.md")
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
-    : [];
+    : []),
+  ...(files.some((file) => file.startsWith("apps/server/src/cli/"))
+    ? ["apps/server/src/feedback/FeedbackReport.test.ts"]
+    : []),
+];
 
 // The test files beside source files (foo.ts -> foo.test.ts, foo.browser.test.tsx).
 export const adjacentTests = Effect.fn("checkChanged.adjacentTests")(function* (
