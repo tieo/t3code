@@ -349,6 +349,7 @@ import {
   withUsageLimitsCommands,
 } from "@t3tools/shared/usageLimits";
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
+import { makeSessionEditorTabs } from "./sessionEditor/SessionEditorTabs.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
@@ -2198,6 +2199,34 @@ export const layerWsRpc = (
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const hostEnvironment = yield* HostProcess.Environment;
+      const hostHome = yield* HostProcess.HomeDirectory;
+      const sessionEditorTabs = yield* makeSessionEditorTabs({
+        stateDir: config.stateDir,
+        userHome: hostHome,
+        workspaceRoot: (threadId) =>
+          threadWorkspaceRoot(threadId).pipe(
+            Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
+            Effect.provideService(ProjectService.ProjectService, projectService),
+          ),
+        claudeHomes: (instanceId) =>
+          serverSettings.getSettings.pipe(
+            Effect.map((settings) => {
+              const instance = settings.providerInstances[instanceId];
+              const environment = instance?.environment?.findLast(
+                (variable) => variable.name === "CLAUDE_CONFIG_DIR",
+              )?.value;
+              const configured = (instance?.config as { homePath?: unknown } | undefined)?.homePath;
+              const homes = [
+                typeof configured === "string" ? configured : "",
+                typeof environment === "string" ? environment : "",
+                hostEnvironment.CLAUDE_CONFIG_DIR ?? "",
+                `${hostHome}/.claude`,
+              ];
+              return homes.filter((home) => home.trim() !== "");
+            }),
+            Effect.orElseSucceed(() => [] as ReadonlyArray<string>),
+          ),
+      });
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
       const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -4173,6 +4202,16 @@ export const layerWsRpc = (
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
+        [WS_METHODS.sessionEditorMemoryList]: (input) => sessionEditorTabs.memoryList(input.threadId),
+        [WS_METHODS.sessionEditorMemoryRead]: (input) =>
+          sessionEditorTabs.memoryRead(input.threadId, input.fileId),
+        [WS_METHODS.sessionEditorMemorySave]: (input) =>
+          sessionEditorTabs.memorySave(input.threadId, input.fileId, input.text, input.revision),
+        [WS_METHODS.sessionEditorMemoryDelete]: (input) =>
+          sessionEditorTabs.memoryDelete(input.threadId, input.fileId, input.revision),
+        [WS_METHODS.sessionEditorMemoryRestore]: (input) =>
+          sessionEditorTabs.memoryRestore(input.threadId, input.fileId, input.copyId),
+        [WS_METHODS.sessionEditorMessagesList]: (input) => sessionEditorTabs.messagesList(input),
         [WS_METHODS.agentSessionsImport]: (input) =>
           agentSessionImporter.importRecentAgentThreads(input),
         [WS_METHODS.assetsCreateUrl]:
