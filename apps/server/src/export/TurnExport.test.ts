@@ -2,10 +2,14 @@ import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { exportTurns } from "./TurnExport.ts";
+
+const exportLines = (input: Parameters<typeof exportTurns>[0]) =>
+  Stream.runCollect(exportTurns(input)).pipe(Effect.map((lines) => Array.from(lines)));
 
 const NOW = Date.parse("2026-12-10T12:00:00.000Z");
 const DRIVERS = ["codex", "claudeAgent", "antigravity", "acp", "opencode", "pi", "fx"] as const;
@@ -164,7 +168,7 @@ it.effect(
           toolMs: 1500,
         });
       }
-      const lines = yield* exportTurns({ since: 0 });
+      const lines = yield* exportLines({ since: 0 });
       const turns = kinds(lines, "turn");
       const calls = kinds(lines, "tool_call");
       expect(turns.map((turn) => turn.provider)).toEqual([...DRIVERS]);
@@ -178,7 +182,7 @@ it.effect("exports tool calls that belong to a subagent thread and no run", () =
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW);
     yield* insertSubagentCall("thread:subagent:a", "item:sub-1", "2026-12-09T09:00:00.000Z", 2500);
-    const lines = yield* exportTurns({ since: 0 });
+    const lines = yield* exportLines({ since: 0 });
     expect(kinds(lines, "tool_call")).toMatchObject([
       {
         threadId: "thread:subagent:a",
@@ -191,7 +195,7 @@ it.effect("exports tool calls that belong to a subagent thread and no run", () =
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("the cursor continues after the newest exported work and settles in-flight rows", () =>
+it.effect("the cursor continues after the newest exported work", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW);
     yield* insertRun({
@@ -202,7 +206,11 @@ it.effect("the cursor continues after the newest exported work and settles in-fl
       completedAt: "2026-12-10T10:00:10.000Z",
       toolMs: 100,
     });
-    // Completed one second ago: its writer may still be mid-commit, so the cursor holds it back.
+    const first = yield* exportLines({ since: 0 });
+    expect(kinds(first, "turn").map((turn) => turn.runId)).toEqual(["run:a"]);
+    const cursor = kinds(first, "cursor")[0]?.next as number;
+    expect(kinds(yield* exportLines({ since: cursor }), "turn")).toEqual([]);
+
     yield* insertRun({
       driver: "pi",
       threadId: "thread:b",
@@ -211,15 +219,9 @@ it.effect("the cursor continues after the newest exported work and settles in-fl
       completedAt: "2026-12-10T11:59:59.000Z",
       toolMs: 100,
     });
-    const first = yield* exportTurns({ since: 0 });
-    expect(kinds(first, "turn").map((turn) => turn.runId)).toEqual(["run:a"]);
-    const cursor = kinds(first, "cursor")[0]?.next as number;
-
-    yield* TestClock.setTime(NOW + 60_000);
-    const second = yield* exportTurns({ since: cursor });
+    const second = yield* exportLines({ since: cursor });
     expect(kinds(second, "turn").map((turn) => turn.runId)).toEqual(["run:b"]);
-    const third = yield* exportTurns({ since: kinds(second, "cursor")[0]?.next as number });
-    expect(kinds(third, "turn")).toEqual([]);
+    expect(kinds(yield* exportLines({ since: kinds(second, "cursor")[0]?.next as number }), "turn")).toEqual([]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
@@ -256,7 +258,135 @@ it.effect("an event sequence cursor from an earlier version continues from that 
     })}`;
     const [cursor] = yield* sql<{ readonly sequence: number }>`
       SELECT sequence FROM orchestration_events WHERE event_id = 'event:cursor'`;
-    const lines = yield* exportTurns({ since: cursor?.sequence ?? 0 });
+    const lines = yield* exportLines({ since: cursor?.sequence ?? 0 });
     expect(kinds(lines, "turn").map((turn) => turn.runId)).toEqual(["run:new"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a run committed after an export is read next time, whatever time it completed at", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    yield* insertRun({
+      driver: "codex",
+      threadId: "thread:first",
+      runId: "run:first",
+      startedAt: "2026-12-10T11:00:00.000Z",
+      completedAt: "2026-12-10T11:00:30.000Z",
+      toolMs: 100,
+    });
+    const cursor = kinds(yield* exportLines({ since: 0 }), "cursor")[0]?.next as number;
+    // A stalled writer commits a run that finished before the first export's newest row.
+    yield* insertRun({
+      driver: "pi",
+      threadId: "thread:late",
+      runId: "run:late",
+      startedAt: "2026-12-10T09:00:00.000Z",
+      completedAt: "2026-12-10T09:00:30.000Z",
+      toolMs: 100,
+    });
+    const lines = yield* exportLines({ since: cursor });
+    expect(kinds(lines, "turn").map((turn) => turn.runId)).toEqual(["run:late"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("more runs than one page on a single millisecond are all read across pages", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2100)
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
+      )
+      SELECT 'run:tie:' || i, 'thread:tie', i, 'codex', 'completed',
+        '2026-12-10T10:00:00.000Z', '2026-12-10T10:00:01.000Z',
+        json_object('id', 'run:tie:' || i, 'threadId', 'thread:tie', 'status', 'completed')
+      FROM n`;
+    const seen = new Set<unknown>();
+    let since = 0;
+    for (let page = 0; page < 10; page += 1) {
+      const lines = yield* exportLines({ since });
+      for (const turn of kinds(lines, "turn")) seen.add(turn.runId);
+      const cursor = kinds(lines, "cursor")[0];
+      since = cursor?.next as number;
+      if (cursor?.more !== true) break;
+    }
+    expect(seen.size).toBe(2100);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("an event sequence cursor inside the pruned log reads everything the projections keep", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertRun({
+      driver: "antigravity",
+      threadId: "thread:pruned",
+      runId: "run:pruned",
+      startedAt: "2026-12-10T10:00:00.000Z",
+      completedAt: "2026-12-10T10:00:10.000Z",
+      toolMs: 100,
+    });
+    // A stream head that pruning kept: newer than the run, though the log around it is gone.
+    yield* sql`INSERT INTO orchestration_events ${sql.insert({
+      sequence: 10,
+      event_id: "event:head",
+      aggregate_kind: "thread",
+      stream_id: "thread:pruned",
+      stream_version: 1,
+      event_type: "thread.created",
+      occurred_at: "2026-12-10T11:00:00.000Z",
+      actor_kind: "system",
+      payload_json: "{}",
+      metadata_json: "{}",
+    })}`;
+    yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_metadata
+      (projection_name, schema_version, last_sequence, updated_at)
+      VALUES ('event-log-pruned-through', 2, 100, '2026-12-10T02:00:00.000Z')`;
+    const lines = yield* exportLines({ since: 50 });
+    expect(kinds(lines, "turn").map((turn) => turn.runId)).toEqual(["run:pruned"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a subagent tool call without a native ref takes its thread's driver", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertSubagentCall("thread:subagent:b", "item:sub-2", "2026-12-09T09:00:00.000Z", 900);
+    yield* sql`UPDATE orchestration_v2_projection_turn_items
+      SET payload_json = json_remove(payload_json, '$.nativeItemRef')
+      WHERE turn_item_id = 'item:sub-2'`;
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_threads ${sql.insert({
+      provider_thread_id: "provider-thread:sub-b",
+      thread_id: "thread:subagent:b",
+      provider: "codex",
+      status: "ready",
+      updated_at: "2026-12-09T09:00:00.000Z",
+      driver: "codex",
+      payload_json: JSON.stringify({ nativeThreadRef: { driver: "codex", nativeId: "n1" } }),
+    })}`;
+    const lines = yield* exportLines({ since: 0 });
+    expect(kinds(lines, "tool_call")).toMatchObject([{ itemId: "item:sub-2", driver: "codex" }]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a thread created or deleted after the cursor is named by the next call", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertSubagentCall("thread:subagent:c", "item:sub-3", "2026-12-09T09:00:00.000Z", 10);
+    const cursor = kinds(yield* exportLines({ since: 0 }), "cursor")[0]?.next as number;
+    yield* insertSubagentCall("thread:subagent:d", "item:sub-4", "2026-12-09T10:00:00.000Z", 10);
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET deleted_at = '2026-12-10T11:00:00.000Z' WHERE thread_id = 'thread:subagent:c'`;
+    const lines = yield* exportLines({ since: cursor });
+    expect(
+      kinds(lines, "thread").map((thread) => [thread.threadId, thread.deleted ?? false]),
+    ).toEqual(
+      expect.arrayContaining([
+        ["thread:subagent:d", false],
+        ["thread:subagent:c", true],
+      ]),
+    );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

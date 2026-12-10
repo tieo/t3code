@@ -144,6 +144,7 @@ import Migration0130 from "./Migrations/130_CleanMessageSearchIndex.ts";
 import Migration0131 from "./Migrations/131_WorkflowRunResultPreviews.ts";
 import Migration0132 from "./Migrations/132_DropCommandReceiptSequenceIndex.ts";
 import Migration0133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
+import Migration0134 from "./Migrations/134_ExportOrder.ts";
 import Migration0140 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
 import Migration0141 from "./Migrations/135_ScheduledTaskGateScript.ts";
 
@@ -282,6 +283,7 @@ const migrationEntries = [
   [131, "WorkflowRunResultPreviews", Migration0131],
   [132, "DropCommandReceiptSequenceIndex", Migration0132],
   [133, "StripStoredToolOutputImageBytes", Migration0133],
+  [134, "ExportOrder", Migration0134],
   [140, "RefreshLinkLabelSearchText", Migration0140],
   [141, "ScheduledTaskGateScript", Migration0141],
 ] as const;
