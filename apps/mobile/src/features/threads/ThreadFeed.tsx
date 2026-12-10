@@ -48,6 +48,7 @@ import {
   ThreadHandoffDivider,
   ThreadMovedDivider,
   ThreadHandoffRow,
+  ThreadFullPickDivider,
   ThreadModelSwitchDivider,
 } from "./thread-handoff-row";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
@@ -70,7 +71,7 @@ import { KeyboardAwareLegendList } from "@legendapp/list/keyboard";
 import { KeyboardController } from "react-native-keyboard-controller";
 import { useViewabilityAmount, type LegendListRef } from "@legendapp/list/react-native";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
+import { sameModelSwitch, type HandoffEndpoints } from "@t3tools/client-runtime/handoff";
 import {
   IDLE_COMPACTING_LABELS,
   resolveUserMessageFileCards,
@@ -4868,10 +4869,23 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           {info.item.type === "message" &&
           !isCompactionCommandFeedEntry(info.item) &&
           info.item.message.projectedItem?.item.type === "user_message" &&
-          info.item.message.projectedItem.item.modelSwitch ? (
+          info.item.message.projectedItem.item.modelSwitch &&
+          !sameModelSwitch(
+            info.item.message.projectedItem.item.modelSwitch,
+            info.item.message.projectedItem.item.fullPick,
+          ) ? (
             <ThreadModelSwitchDivider
               environmentId={props.environmentId}
               modelSwitch={info.item.message.projectedItem.item.modelSwitch}
+              iconColor={iconSubtleColor}
+            />
+          ) : null}
+          {info.item.type === "message" &&
+          info.item.message.projectedItem?.item.type === "user_message" &&
+          info.item.message.projectedItem.item.fullPick ? (
+            <ThreadFullPickDivider
+              environmentId={props.environmentId}
+              fullPick={info.item.message.projectedItem.item.fullPick}
               iconColor={iconSubtleColor}
             />
           ) : null}

@@ -49,7 +49,8 @@ import {
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
-import { FreshSessionRow, ModelSwitchRow } from "./V2LifecycleRow";
+import { sameModelSwitch } from "@t3tools/client-runtime/handoff";
+import { FreshSessionRow, FullPickRow, ModelSwitchRow } from "./V2LifecycleRow";
 import { useAssetUrlRefresh, useAssetUrls, useAssetUrlState } from "../../assets/assetUrls";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
@@ -268,12 +269,20 @@ function UserVideoAttachment({
 export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem?.item;
-  const modelSwitch = item?.type === "user_message" ? item.modelSwitch : undefined;
+  const fullPick = item?.type === "user_message" ? item.fullPick : undefined;
+  // The full-pick row names both models when the switch is the one it explains.
+  const modelSwitch =
+    item?.type === "user_message" && !sameModelSwitch(item.modelSwitch, fullPick)
+      ? item.modelSwitch
+      : undefined;
   return (
     <>
       {item?.type === "user_message" && item.freshContext ? <FreshSessionRow /> : null}
       {modelSwitch ? (
         <ModelSwitchRow environmentId={ctx.activeThreadEnvironmentId} modelSwitch={modelSwitch} />
+      ) : null}
+      {fullPick ? (
+        <FullPickRow environmentId={ctx.activeThreadEnvironmentId} fullPick={fullPick} />
       ) : null}
       <UserMessageContent row={row} />
     </>
