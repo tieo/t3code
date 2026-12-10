@@ -1,3 +1,4 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { isWildcardHost, normalizeHostname } from "@t3tools/shared/hostClassification";
 import {
@@ -106,15 +107,23 @@ export const traceMaxFilesConfig = Config.Int("T3CODE_TRACE_MAX_FILES").pipe(
 );
 
 // Unset or blank DSNs leave reporting off; the client DSN falls back to the server's own.
-function errorReportingConfig(env: {
-  readonly errorReportingDsn: string | undefined;
-  readonly errorReportingClientDsn: string | undefined;
-  readonly errorReportingSampleRate: number;
-  readonly errorReportingMinLevel: LogLevel.LogLevel;
-}): { readonly errorReporting?: ServerConfig.ErrorReportingConfig } {
+// Dev-runner and CI servers report only when an environment is named for their reports, so
+// their failures never land among a release's.
+function errorReportingConfig(
+  env: {
+    readonly errorReportingDsn: string | undefined;
+    readonly errorReportingClientDsn: string | undefined;
+    readonly errorReportingSampleRate: number;
+    readonly errorReportingMinLevel: LogLevel.LogLevel;
+    readonly errorReportingEnvironment: string | undefined;
+  },
+  development: boolean,
+): { readonly errorReporting?: ServerConfig.ErrorReportingConfig } {
   const dsn = env.errorReportingDsn?.trim() || undefined;
   const clientDsn = env.errorReportingClientDsn?.trim() || dsn;
   if (dsn === undefined && clientDsn === undefined) return {};
+  const environment = env.errorReportingEnvironment?.trim() || undefined;
+  if (development && environment === undefined) return {};
   const sampleRate = Math.min(1, Math.max(0, env.errorReportingSampleRate));
   return {
     errorReporting: {
@@ -122,6 +131,7 @@ function errorReportingConfig(env: {
       clientDsn: clientDsn ?? "",
       sampleRate,
       minLevel: env.errorReportingMinLevel,
+      environment: environment ?? "production",
     },
   };
 }
@@ -169,6 +179,10 @@ const EnvServerConfig = Config.all({
   ),
   errorReportingMinLevel: Config.LogLevel("T3CODE_ERROR_REPORTING_MIN_LEVEL").pipe(
     Config.withDefault("Error"),
+  ),
+  errorReportingEnvironment: Config.String("T3CODE_ERROR_REPORTING_ENVIRONMENT").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
   ),
   mode: Config.schema(ServerConfig.RuntimeMode, "T3CODE_MODE").pipe(
     Config.option,
@@ -570,7 +584,10 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ...(logs !== undefined ? { otlpLogsSource: logs.source } : {}),
     ...(logs?.variable !== undefined ? { otlpLogsVariable: logs.variable } : {}),
     otelEnvironment: otel,
-    ...errorReportingConfig(env),
+    ...errorReportingConfig(
+      env,
+      devUrl !== undefined || OtelEnvironment.isCiEnvironment(yield* HostProcess.Environment),
+    ),
     mode,
     port,
     cwd,
