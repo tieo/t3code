@@ -271,6 +271,8 @@ const make = Effect.gen(function* () {
     const answersDecision =
       lastTyped !== undefined &&
       runs.some((run) => run.id === runId && run.userMessageId === lastTyped.id);
+    // Read from the run itself, never from the model: his typed message started this turn.
+    const startedByHim = runs.some((run) => run.id === runId && typedIds.has(run.userMessageId));
     const decision =
       lastTyped === undefined
         ? null
@@ -382,6 +384,7 @@ const make = Effect.gen(function* () {
       model: ran.value.model,
       digest: {
         asks: input.asks,
+        startedByHim,
         ...(answer.title === null ? {} : { title: answer.title }),
         parts: answer.parts,
         blocks: focusBlocks(answer.parts, input.blocks),

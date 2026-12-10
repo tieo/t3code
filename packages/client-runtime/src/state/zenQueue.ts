@@ -167,13 +167,13 @@ function rankDigest(digest: ThreadDigest | null): DigestRank {
   if (digest.parts.some((part) => part.answers !== null)) return 2;
   // Only state parts that are still working, with nothing for him to do, hold nothing he has to
   // take in: a finished one is news. An empty digest told nothing, never a quiet one.
+  // The model's label alone never hides a card: a turn his own message started, or one whose
+  // origin the digest does not say, is shown whatever the parts claim.
   const onlyQuietState =
+    digest.startedByHim === false &&
     digest.parts.length > 0 &&
     digest.parts.every(
-      (part) =>
-        part.kind === "state" &&
-        part.state === "working" &&
-        part.user_action === null,
+      (part) => part.kind === "state" && part.state === "working" && part.user_action === null,
     );
   return onlyQuietState ? "quiet" : 3;
 }

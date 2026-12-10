@@ -290,6 +290,7 @@ it.effect("a reply that matches an option closes the decision without the model 
       Effect.gen(function* () {
         yield* complete;
         assert.isUndefined(yield* decideOf(infos));
+        assert.isTrue((yield* digestOf(infos))?.startedByHim);
       }),
     typedAs("  one ROW! "),
   ),
@@ -302,6 +303,7 @@ it.effect("a run his typed message did not start never closes a decision", () =>
       Effect.gen(function* () {
         yield* complete;
         assert.strictEqual((yield* decideOf(infos))?.state, "stored");
+        assert.isFalse((yield* digestOf(infos))?.startedByHim);
       }),
     undefined,
     { startedBy: "m-handoff" },

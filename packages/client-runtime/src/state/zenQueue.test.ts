@@ -282,6 +282,8 @@ describe("deriveZenQueueView ranking", () => {
     status,
     messageIds: [],
     asks: [],
+    // The corpus turns were not started by a typed message of his.
+    startedByHim: false,
     parts: parts.map(([kind, answers]) => ({
       kind: kind as ThreadDigest["parts"][number]["kind"],
       answers,
@@ -361,6 +363,22 @@ describe("deriveZenQueueView ranking", () => {
       new Set(["empty", "failed-state", "blocked-state", "waiting-state", "action-state", "done"]),
     );
     expect(items.map((item) => item.rank)).toEqual([3, 3, 3, 3, 3, 3]);
+  });
+
+  it("never hides a turn his typed message started, nor one whose origin the digest does not say", () => {
+    const only = (id: string, startedByHim: boolean | undefined): ThreadDigest => {
+      const { startedByHim: _dropped, ...rest } = digestOf(id, [["state", null]]);
+      return startedByHim === undefined ? rest : { ...rest, startedByHim };
+    };
+    const digests = [only("his", true), only("unknown", undefined), only("tool", false)];
+    const { items, quiet } = view(
+      digests.map((digest) => unread(digest.threadId, "2026-12-07T10:00:00.000Z")),
+      digests,
+    );
+    expect(new Set(ids(items))).toEqual(new Set(["his", "unknown"]));
+    expect(ids(quiet)).toEqual(["tool"]);
+    // A quiet reply stays on the board with what it said.
+    expect(quiet[0]?.digest?.parts.map((part) => part.state)).toEqual(["working"]);
   });
 
   it("keeps a thread with an open request of his in the queue even when its reply is only state", () => {

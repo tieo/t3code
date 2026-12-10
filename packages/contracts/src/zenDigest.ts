@@ -120,6 +120,11 @@ export const ThreadDigest = Schema.Struct({
   threadId: ThreadId,
   /** What the card decides or the one thing to know; absent on digests made before v3. */
   title: Schema.optional(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_TITLE_LIMIT))),
+  /**
+   * Whether his own typed message started the run, read from the run and not from the model.
+   * Absent on digests made before it existed; a card never reads that as "he did not start it".
+   */
+  startedByHim: Schema.optional(Schema.Boolean),
   /** The completed run the digest belongs to; a newer run's digest replaces it. */
   runId: RunId,
   status: ThreadDigestStatus,
