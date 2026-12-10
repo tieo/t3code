@@ -15,7 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
-export const MEMORY_INDEX_NAME = "MEMORY.md";
+const MEMORY_INDEX_NAME = "MEMORY.md";
 const MEMORY_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,100}\.md$/;
 
 /** Everything the memory files of one thread are found by; the service resolves it per thread. */

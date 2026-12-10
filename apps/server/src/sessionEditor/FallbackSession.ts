@@ -9,12 +9,11 @@ import {
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 /** Providers whose own history file the editor rewrites. Every other provider goes through the fallback. */
-export const IN_PLACE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "pi"]);
+const IN_PLACE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "pi"]);
 
 export type ChangeRoute = "in_place" | "fallback";
 
@@ -29,7 +28,7 @@ export interface EditedMessage {
   readonly text: string;
 }
 
-export const FALLBACK_STEP_TIMEOUT = Duration.seconds(180);
+const FALLBACK_STEP_TIMEOUT = Duration.seconds(180);
 
 export class FallbackPortError extends Schema.TaggedError<FallbackPortError>()(
   "FallbackPortError",
@@ -95,7 +94,7 @@ export interface FallbackSessionServiceShape {
   ) => { readonly bytes: number; readonly budget: number };
 }
 
-export class FallbackSessionService extends Context.Service<
+class FallbackSessionService extends Context.Service<
   FallbackSessionService,
   FallbackSessionServiceShape
 >()("t3/session-editor/FallbackSession/FallbackSessionService") {}
@@ -225,5 +224,3 @@ export const make = Effect.fn("FallbackSession.make")(function* (
 
   return FallbackSessionService.of({ applyViaFallback, measure });
 });
-
-export const layer = (ports: FallbackPorts) => Layer.effect(FallbackSessionService, make(ports));
