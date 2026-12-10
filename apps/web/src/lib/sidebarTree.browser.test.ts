@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-import { installSidebarTree } from "./sidebarTree";
+import {
+  installSidebarTree,
+  SIDEBAR_LIST_SEEK_EVENT,
+  type SidebarListSeekDetail,
+} from "./sidebarTree";
 
 function setup() {
   const root = document.createElement("div");
@@ -34,7 +38,7 @@ function press(target: HTMLElement, key: string, init: KeyboardEventInit = {}) {
 }
 
 describe("sidebar keyboard navigation", () => {
-  it("moves focus without activating rows, clamps at the ends, and keeps every row in the Tab order", () => {
+  it("moves focus without activating rows, clamps at the ends, and keeps one row in the Tab order", () => {
     using tree = setup();
     const first = tree.row("first");
     const second = tree.row("second");
@@ -52,7 +56,7 @@ describe("sidebar keyboard navigation", () => {
     press(last, "Home");
     expect(document.activeElement).toBe(first);
     expect(activate).not.toHaveBeenCalled();
-    expect([first.tabIndex, second.tabIndex, last.tabIndex]).toEqual([0, 0, 0]);
+    expect([first.tabIndex, second.tabIndex, last.tabIndex]).toEqual([0, -1, -1]);
   });
 
   it("expands a group before entering its first child and returns to the parent", () => {
@@ -77,6 +81,60 @@ describe("sidebar keyboard navigation", () => {
     expect(document.activeElement).toBe(group);
     press(group, "ArrowLeft");
     expect(group.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("moves by list order when a virtual list's items sit in another DOM order", () => {
+    using tree = setup();
+    // Item 0 holds two rows; items sit in the DOM as recycled containers left them.
+    const keys = [["a", "a2"], ["b"], ["c"], ["d"]];
+    const items = keys.map((rows, index) => {
+      const item = document.createElement("div");
+      item.dataset.sidebarListIndex = String(index);
+      for (const id of rows) {
+        const element = document.createElement("button");
+        element.dataset.sidebarRow = id;
+        item.append(element);
+      }
+      return item;
+    });
+    tree.root.append(items[2]!, items[0]!, items[3]!, items[1]!);
+    // The list answers seeks by data index; item 3 stands for a row the list mounts on the way.
+    tree.root.addEventListener(SIDEBAR_LIST_SEEK_EVENT, (event) => {
+      const { from, direction, pick, done } = (event as CustomEvent<SidebarListSeekDetail>).detail;
+      event.preventDefault();
+      for (
+        let index = Math.min(Math.max(from + direction, 0), items.length - 1);
+        index >= 0 && index < items.length;
+        index += direction
+      ) {
+        const rows = Array.from(items[index]!.querySelectorAll<HTMLElement>("[data-sidebar-row]"));
+        const choice = pick(direction === 1 ? rows : rows.reverse());
+        if (choice === "stop") return done(undefined);
+        if (choice) return done(choice);
+      }
+      done(undefined);
+    });
+    tree.install();
+    const focused = () => (document.activeElement as HTMLElement).dataset.sidebarRow;
+    const at = (id: string) => tree.root.querySelector<HTMLElement>(`[data-sidebar-row="${id}"]`)!;
+    at("a").focus();
+    press(at("a"), "ArrowDown");
+    expect(focused()).toBe("a2");
+    press(at("a2"), "ArrowDown");
+    expect(focused()).toBe("b");
+    press(at("b"), "ArrowDown");
+    expect(focused()).toBe("c");
+    press(at("c"), "ArrowUp");
+    expect(focused()).toBe("b");
+    press(at("b"), "End");
+    expect(focused()).toBe("d");
+    press(at("d"), "Home");
+    expect(focused()).toBe("a");
+    expect(
+      Array.from(tree.root.querySelectorAll<HTMLElement>("[data-sidebar-row]"))
+        .filter((row) => row.tabIndex >= 0)
+        .map((row) => row.dataset.sidebarRow),
+    ).toEqual(["a"]);
   });
 
   it("does not pull focus back after a click outside the rows", async () => {

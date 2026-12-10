@@ -615,7 +615,7 @@ export const draftSurfaceClassName = "bg-warning/4 hover:bg-warning/8";
 export const draftPenClassName = "size-3 shrink-0 text-warning-foreground";
 
 /** A card's height in rem, from the lines it shows; summed in px at the 16px default. */
-export function sidebarCardHeightRem(input: {
+function sidebarCardHeightRem(input: {
   middleFolds: boolean;
   bottomFolds: boolean;
   titleLine: Exclude<SidebarRowLine, "hidden">;
@@ -629,6 +629,44 @@ export function sidebarCardHeightRem(input: {
       (input.reservesWrappedTitle ? 20 : 0)) /
     16
   );
+}
+
+// Items only some threads have; a typical card folds the lines that hold nothing else.
+const OCCASIONAL_CARD_ITEMS = new Set<SidebarRowItemId>([
+  "terminals",
+  "pullRequest",
+  "issues",
+  "agents",
+  "subagents",
+]);
+
+/**
+ * A typical card's height on the layout: every item has content except those only some threads
+ * have. Drafts use it as their floor, and the sidebar list as its first guess before measuring.
+ */
+export function sidebarLayoutCardHeightRem(
+  layout: SidebarRowLayout,
+  options: { readonly everyItem?: boolean } = {},
+): number {
+  const titleLine =
+    (["top", "middle", "bottom"] as const).find((line) =>
+      layout[line].some((token) => token.id === "title"),
+    ) ?? "middle";
+  const lines = resolveSidebarRowLines({
+    lines: layout,
+    titleLine,
+    keepLines: layout.keepLines,
+    hasContent: (token) => options.everyItem === true || !OCCASIONAL_CARD_ITEMS.has(token.id),
+  });
+  const titleWraps = (["top", "middle", "bottom"] as const).some((line) =>
+    layout[line].some((token) => token.id === "title" && token.form === "wrap"),
+  );
+  return sidebarCardHeightRem({
+    middleFolds: lines.middle === null,
+    bottomFolds: lines.bottom === null,
+    titleLine,
+    reservesWrappedTitle: titleWraps && (titleLine === "top" || layout.keepLines.length > 0),
+  });
 }
 
 // useSortable memoizes on its `disabled` object, so a fresh one per render
