@@ -2251,7 +2251,7 @@ describe("EnvironmentThreads", () => {
       // The first frame records that the host answered, so the client can show it is loading.
       const arrived = yield* Queue.take(harness.observed);
       expect(arrived.status).toBe("synchronizing");
-      expect(arrived.sync?.map((mark) => mark.step)).toEqual(["request", "apply"]);
+      expect(arrived.sync?.current.map((mark) => mark.step)).toEqual(["request", "apply"]);
       yield* Queue.offer(harness.inputs, synchronized());
       const live = yield* Queue.take(harness.observed);
       expect(live.status).toBe("live");

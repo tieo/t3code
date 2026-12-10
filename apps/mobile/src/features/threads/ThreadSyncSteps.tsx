@@ -153,7 +153,10 @@ export function ThreadSyncTitle(props: {
         ) : (
           <View className="flex-row gap-0.5">
             {view.steps.map((step, index) => (
-              <View key={STEP_KEYS[index]} className={cn("h-1 w-3 rounded-full", STEP_TONE[step])} />
+              <View
+                key={STEP_KEYS[index]}
+                className={cn("h-1 w-3 rounded-full", STEP_TONE[step])}
+              />
             ))}
           </View>
         )}
@@ -210,66 +213,66 @@ function SyncAttempt(props: {
   const { attempt, labels } = props;
   return (
     <>
-        <View className="flex-row items-baseline justify-between">
-          <Text textRole="footnote" className="text-foreground">
-            {props.title ?? ""}
+      <View className="flex-row items-baseline justify-between">
+        <Text textRole="footnote" className="text-foreground">
+          {props.title ?? ""}
+        </Text>
+        <Text textRole="footnote" className="text-foreground-muted" style={TABULAR}>
+          {labels.seconds(attempt.totalMs)}
+        </Text>
+      </View>
+      {attempt.rows.map((row) => (
+        <View key={row.step} className="flex-row items-center gap-3">
+          <View
+            className={cn(
+              "size-7 items-center justify-center rounded-full bg-foreground/10",
+              row.state === "done" && "bg-primary/10",
+              row.state === "slow" && "bg-warning/20",
+              row.state === "failed" && "bg-danger/20",
+            )}
+          >
+            <SymbolView
+              name={row.state === "done" ? "checkmark" : STEP_SYMBOL[row.step]}
+              size={15}
+              tintColorClassName={
+                row.state === "slow"
+                  ? "accent-warning-foreground"
+                  : row.state === "failed"
+                    ? "accent-danger-foreground"
+                    : "accent-icon-muted"
+              }
+              type="monochrome"
+            />
+          </View>
+          <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+            {labels.step[row.step]}
           </Text>
-          <Text textRole="footnote" className="text-foreground-muted" style={TABULAR}>
-            {labels.seconds(attempt.totalMs)}
+          <Text
+            textRole="footnote"
+            className={
+              row.state === "slow"
+                ? "text-warning-foreground"
+                : row.state === "failed"
+                  ? "text-danger-foreground"
+                  : "text-foreground-muted"
+            }
+            style={TABULAR}
+          >
+            {labels.seconds(row.durationMs)}
           </Text>
         </View>
-        {attempt.rows.map((row) => (
-          <View key={row.step} className="flex-row items-center gap-3">
+      ))}
+      {attempt.totalMs > 0 ? (
+        <View className="h-2 flex-row gap-0.5 overflow-hidden rounded-full">
+          {attempt.rows.map((row) => (
             <View
-              className={cn(
-                "size-7 items-center justify-center rounded-full bg-foreground/10",
-                row.state === "done" && "bg-primary/10",
-                row.state === "slow" && "bg-warning/20",
-                row.state === "failed" && "bg-danger/20",
-              )}
-            >
-              <SymbolView
-                name={row.state === "done" ? "checkmark" : STEP_SYMBOL[row.step]}
-                size={15}
-                tintColorClassName={
-                  row.state === "slow"
-                    ? "accent-warning-foreground"
-                    : row.state === "failed"
-                      ? "accent-danger-foreground"
-                      : "accent-icon-muted"
-                }
-                type="monochrome"
-              />
-            </View>
-            <Text textRole="body" className="min-w-0 flex-1 text-foreground">
-              {labels.step[row.step]}
-            </Text>
-            <Text
-              textRole="footnote"
-              className={
-                row.state === "slow"
-                  ? "text-warning-foreground"
-                  : row.state === "failed"
-                    ? "text-danger-foreground"
-                    : "text-foreground-muted"
-              }
-              style={TABULAR}
-            >
-              {labels.seconds(row.durationMs)}
-            </Text>
-          </View>
-        ))}
-        {attempt.totalMs > 0 ? (
-          <View className="h-2 flex-row gap-0.5 overflow-hidden rounded-full">
-            {attempt.rows.map((row) => (
-              <View
-                key={row.step}
-                className={row.state === "done" ? "bg-foreground-muted" : STEP_TONE[row.state]}
-                style={{ flexGrow: Math.max(row.durationMs, 1), minWidth: 3 }}
-              />
-            ))}
-          </View>
-        ) : null}
+              key={row.step}
+              className={row.state === "done" ? "bg-foreground-muted" : STEP_TONE[row.state]}
+              style={{ flexGrow: Math.max(row.durationMs, 1), minWidth: 3 }}
+            />
+          ))}
+        </View>
+      ) : null}
     </>
   );
 }

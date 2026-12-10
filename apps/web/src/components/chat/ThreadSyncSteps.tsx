@@ -174,7 +174,11 @@ export function ThreadSyncSteps({
             <Button
               size="xs"
               variant={
-                failed ? "ghost-destructive" : view.kind === "slow" ? "ghost-warning" : "ghost-muted"
+                failed
+                  ? "ghost-destructive"
+                  : view.kind === "slow"
+                    ? "ghost-warning"
+                    : "ghost-muted"
               }
               className="-mx-2 min-w-0"
             />
@@ -185,7 +189,10 @@ export function ThreadSyncSteps({
           ) : (
             <span aria-hidden className="flex gap-0.5">
               {view.steps.map((step, index) => (
-                <span key={STEP_KEYS[index]} className={cn("h-1 w-3 rounded-full", STEP_TONE[step])} />
+                <span
+                  key={STEP_KEYS[index]}
+                  className={cn("h-1 w-3 rounded-full", STEP_TONE[step])}
+                />
               ))}
             </span>
           )}
@@ -201,11 +208,7 @@ export function ThreadSyncSteps({
         <PopoverPopup side="top" align="start" width="sm" aria-label={labels.title}>
           {timeline.previous ? (
             <div className="mb-3 border-b pb-3 opacity-70">
-              <SyncAttempt
-                title={labels.previous}
-                attempt={timeline.previous}
-                labels={labels}
-              />
+              <SyncAttempt title={labels.previous} attempt={timeline.previous} labels={labels} />
             </div>
           ) : null}
           <SyncAttempt title={labels.title} attempt={timeline} labels={labels} />

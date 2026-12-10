@@ -80,6 +80,8 @@ interface SharedTooltipApi {
   release(anchor: HTMLElement): void;
   holdOpen(): void;
   stopSafePolygon(): void;
+  /** Closes or drops a tooltip whose trigger sits outside a popup that just opened. */
+  yieldToPopup(): void;
 }
 
 function resolvePopupSide(popup: HTMLElement, fallback: SafePolygonSide): SafePolygonSide {
@@ -351,13 +353,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
         clearTimer();
       },
       stopSafePolygon,
-    };
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a popup opening is an external event; a tooltip from outside it would cover it
-  useEffect(
-    () =>
-      subscribePopupOpened(() => {
+      yieldToPopup() {
         const active = current.current;
         if (pending.current && coveredByOpenPopup(pending.current.anchor)) clearTimer();
         if (active?.open && coveredByOpenPopup(active.anchor)) {
@@ -365,9 +361,12 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           active.positionAnchor?.freeze();
           commit({ ...active, open: false });
         }
-      }),
-    [],
-  );
+      },
+    };
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a popup opening is an external event; a tooltip from outside it would cover it
+  useEffect(() => subscribePopupOpened(api.yieldToPopup), [api]);
 
   const activeAnchor = state?.open ? state.anchor : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links the active trigger DOM element to the shared tooltip popup via aria-describedby

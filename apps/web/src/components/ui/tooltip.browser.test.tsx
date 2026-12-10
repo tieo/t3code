@@ -2,7 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
 import { Popover, PopoverPopup, PopoverTrigger } from "./popover";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
@@ -139,10 +139,13 @@ it("opens no hover card from outside an open popover over it", async () => {
   await userEvent.keyboard("{Enter}");
   await expect.element(page.getByRole("button", { name: "Step" })).toBeVisible();
 
-  // A row that moves under a resting pointer while the popover is open, as a list re-render does.
-  await userEvent.hover(screen.getByRole("button", { name: "Thread row" }));
-  await new Promise((resolve) => setTimeout(resolve, 800));
-  await expect.element(page.getByText("Thread card")).not.toBeInTheDocument();
+  {
+    using _timers = fakeTimers();
+    // A row that moves under a resting pointer while the popover is open, as a list re-render does.
+    await userEvent.hover(screen.getByRole("button", { name: "Thread row" }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(document.body.textContent).not.toContain("Thread card");
+  }
 
   await userEvent.hover(page.getByRole("button", { name: "Step" }));
   await expect.element(page.getByText("Step tooltip")).toBeVisible();
