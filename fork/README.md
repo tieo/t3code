@@ -71,16 +71,23 @@ has been disabled for this repository`. `fork/releaser/release.ts` then builds a
 publishes the same release from a machine with `gh` signed in:
 
 ```
-node fork/releaser/release.ts --host <ssh-host> [--rev main] [--dry-run]
+node fork/releaser/release.ts --host <ssh-host> [--rev main] [--dry-run] [--foreground]
 ```
+
+The release runs in a systemd user unit, `fork-release-<sha>`, so it outlives the
+session that started it; the command follows its log (`~/.cache/fork-release/`) and
+ends with its result. Running the command again for the same commit follows the unit
+already running. `--foreground` runs it in the calling process instead.
 
 `--host` (or `FORK_RELEASE_HOST`) names the ssh host that builds; no host is built in.
 It builds there through `heavy-queue`, as the host user (not root, like the
 runner) in an Ubuntu 24.04 container
 (`fork/releaser/Containerfile`, the runner's environment: the single executable is
 the host's Node binary and the archive copies libatomic out of its Ubuntu package),
-runs `check:changed` against the base, the whole server suite and the smoke test,
-then copies the archive back, verifies `SHA256SUMS` and creates the
+runs `check:changed` against the base and the test suite of every workspace package
+but the evals, all to the end, and stops before the build with the list of every
+failing test; each log stays under `~/scratch/fork-release/logs/<tag>`. After the
+build and the smoke test it copies the archive back, verifies `SHA256SUMS` and creates the
 `fork-<base>-<sha>` release. The host keeps its clone, caches and outputs under
 `~/scratch/fork-release`; a failed build keeps its worktree there.
 

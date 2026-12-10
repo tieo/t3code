@@ -102,12 +102,88 @@ function elapsed(start: number): string {
   return `${Math.floor(s / 60)}m${String(s % 60).padStart(2, "0")}s`;
 }
 
+/** Runs a command with its output in `log` only, and answers its exit code. */
+function runLogged(
+  command: string,
+  args: ReadonlyArray<string>,
+  options: { cwd: string; env: NodeJS.ProcessEnv; log: string },
+): Promise<number> {
+  const out = NodeFS.openSync(options.log, "w");
+  return new Promise<number>((resolve, reject) => {
+    const child = NodeChildProcess.spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env,
+      stdio: ["ignore", out, out],
+    });
+    child.on("error", reject);
+    child.on("exit", (code) => resolve(code ?? 1));
+  }).finally(() => NodeFS.closeSync(out));
+}
+
+// Evals call real models, so they cost money and answer differently from run to run.
+const SUITES_SKIPPED = new Set(["@t3tools/monorepo", "@t3tools/evals"]);
+// The server suite runs its files one at a time in one process, since side by side they share
+// sqlite and git state; test:cached gives each file its own process and runs them side by side.
+const SUITE_COMMANDS: Record<
+  string,
+  (root: string) => readonly [string, ReadonlyArray<string>, string]
+> = {
+  t3: (root) => [
+    "vp",
+    ["run", "test:cached", "--", "--concurrency", String(BUILD_CPUS), "apps/server"],
+    root,
+  ],
+};
+const ANSI = /\u001b\[[0-9;]*m/g;
+
+/**
+ * Runs the test script of every workspace package one after another, each with its own log,
+ * and answers one line per failing test, or per failing package that names none.
+ */
+async function runSuites(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  logDir: string,
+): Promise<Array<string>> {
+  const packages = (
+    JSON.parse(read("pnpm", ["-r", "ls", "--depth", "-1", "--json"], cwd)) as Array<{
+      readonly name: string;
+      readonly path: string;
+    }>
+  ).filter(({ name, path }) => {
+    if (SUITES_SKIPPED.has(name)) return false;
+    const manifest = JSON.parse(NodeFS.readFileSync(NodePath.join(path, "package.json"), "utf8"));
+    return typeof manifest.scripts?.test === "string";
+  });
+  const failures: Array<string> = [];
+  for (const { name, path } of packages) {
+    const start = Date.now();
+    const file = NodePath.join(logDir, `${name.replace(/[@/]/g, "_")}.log`);
+    const [command, args, dir] = SUITE_COMMANDS[name]?.(cwd) ?? ["pnpm", ["run", "test"], path];
+    const code = await runLogged(command, args, { cwd: dir, env, log: file });
+    log(`  ${name}: ${code === 0 ? "passed" : `failed (${code})`} in ${elapsed(start)}`);
+    if (code === 0) continue;
+    const failed = [
+      ...new Set(
+        NodeFS.readFileSync(file, "utf8")
+          .replace(ANSI, "")
+          .split("\n")
+          .filter((line) => /^\s*FAIL\s/.test(line))
+          .map((line) => line.trim().replace(/^FAIL\s+/, "")),
+      ),
+    ];
+    if (failed.length === 0) failures.push(`${name} exited with ${code} (${file})`);
+    else failures.push(...failed.map((test) => `${name}: ${test}`));
+  }
+  return failures;
+}
+
 async function steps(values: Map<string, string | true>): Promise<void> {
   const base = stringFlag(values, "base");
   const version = stringFlag(values, "version");
   const brand = stringFlag(values, "brand");
   const outDir = stringFlag(values, "out");
-  const testConcurrency = stringFlag(values, "test-concurrency", "8");
+  const logDir = stringFlag(values, "logs");
   const cwd = process.cwd();
   const publicConfig = Object.fromEntries(
     NodeFS.readFileSync(NodePath.join(cwd, ".env.example"), "utf8")
@@ -134,18 +210,41 @@ async function steps(values: Map<string, string | true>): Promise<void> {
     "--store-dir",
     stringFlag(values, "store"),
   ]);
-  step("Check our changes against the base", "vp", ["run", "check:changed", base]);
+  NodeFS.rmSync(logDir, { recursive: true, force: true });
+  NodeFS.mkdirSync(logDir, { recursive: true });
 
-  // The server suite and the Rust build share nothing, so they run side by side;
+  // The checks and every suite run to the end, so one run lists every failure before the build.
+  const failures: Array<string> = [];
+  const checkStart = Date.now();
+  log("Check our changes against the base...");
+  const check = await runLogged("vp", ["run", "check:changed", base], {
+    cwd,
+    env,
+    log: NodePath.join(logDir, "check-changed.log"),
+  });
+  if (check !== 0) {
+    const checkLog = NodePath.join(logDir, "check-changed.log");
+    const summary = NodeFS.readFileSync(checkLog, "utf8")
+      .replace(ANSI, "")
+      .split("check:changed summary");
+    const steps = (summary[1] ?? "")
+      .split("\n")
+      .flatMap((line) => /^\s*(?:FAIL|TIMEOUT)\s+(.+?)\s+[\d.]+m?s$/.exec(line)?.[1] ?? []);
+    failures.push(
+      ...(steps.length > 0 ? steps : [`exited with ${check}`]).map(
+        (step) => `check:changed: ${step} (${checkLog})`,
+      ),
+    );
+  }
+  log(`Check our changes against the base done in ${elapsed(checkStart)}`);
+
+  // The suites and the Rust build share nothing, so they run side by side;
   // the release build below rewrites package versions and must wait for the tests.
   const monitorDir = NodePath.join(NodeOS.tmpdir(), "cli-resource-monitor");
   const parallelStart = Date.now();
-  log("Server tests and resource monitor build...");
+  log("Full test suites and resource monitor build...");
   await Promise.all([
-    runAsync("vp", ["run", "test:cached", "--", "--concurrency", testConcurrency, "apps/server"], {
-      cwd,
-      env,
-    }),
+    runSuites(cwd, env, logDir).then((suiteFailures) => failures.push(...suiteFailures)),
     runAsync(
       "cargo",
       [
@@ -160,7 +259,12 @@ async function steps(values: Map<string, string | true>): Promise<void> {
       { cwd, env },
     ),
   ]);
-  log(`Server tests and resource monitor build done in ${elapsed(parallelStart)}`);
+  log(`Full test suites and resource monitor build done in ${elapsed(parallelStart)}`);
+  if (failures.length > 0) {
+    throw new Error(
+      `Stopped before the build; failing:\n${failures.map((f) => `  ${f}`).join("\n")}`,
+    );
+  }
   NodeFS.mkdirSync(NodePath.join(monitorDir, "linux-x64"), { recursive: true });
   NodeFS.copyFileSync(
     NodePath.join(
@@ -220,7 +324,6 @@ async function steps(values: Map<string, string | true>): Promise<void> {
 
 function build(values: Map<string, string | true>): void {
   const sha = stringFlag(values, "sha");
-  const testConcurrency = stringFlag(values, "test-concurrency", "8");
   const root = NodePath.join(NodeOS.homedir(), "scratch/fork-release");
   const repo = NodePath.join(root, "repo");
   const cache = NodePath.join(root, "cache");
@@ -328,8 +431,8 @@ function build(values: Map<string, string | true>): void {
     brand,
     "--out",
     outDir,
-    "--test-concurrency",
-    testConcurrency,
+    "--logs",
+    NodePath.join(root, "logs", tag),
     // Under the mounted root, so pnpm hard-links from the store instead of copying across mounts.
     "--store",
     NodePath.join(cache, "pnpm-store"),
@@ -359,17 +462,89 @@ function heavyHostNode(host: string): string {
   return nodes[0]!.path;
 }
 
-async function release(values: Map<string, string | true>): Promise<void> {
-  const host = stringFlag(values, "host", process.env.FORK_RELEASE_HOST);
-  const rev = stringFlag(values, "rev", "main");
-  const mem = stringFlag(values, "mem", "8");
-  const dryRun = values.get("dry-run") === true;
-  const start = Date.now();
-
+function resolveSha(rev: string): string {
   const sha = /^[0-9a-f]{40}$/.test(rev)
     ? rev
     : read("git", ["ls-remote", REPO_URL, `refs/heads/${rev}`]).split(/\s/)[0];
   if (!sha) throw new Error(`${rev} not found on ${REPO}`);
+  return sha;
+}
+
+// Set inside the release's own unit to the file its exit code goes to.
+const EXIT_FILE_ENV = "FORK_RELEASE_EXIT_FILE";
+const WATCH_INTERVAL_MS = 5000;
+
+/**
+ * Runs the release in a systemd user unit, so it outlives the session that started it, and
+ * follows its log until it ends. A unit already running for the commit is followed, not
+ * started twice. The unit writes its exit code last; a unit gone without one died.
+ */
+async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
+  const sha = resolveSha(stringFlag(values, "rev", "main"));
+  const unit = `fork-release-${sha.slice(0, 7)}`;
+  const stateDir = NodePath.join(NodeOS.homedir(), ".cache", "fork-release");
+  const logFile = NodePath.join(stateDir, `${sha.slice(0, 7)}.log`);
+  const exitFile = NodePath.join(stateDir, `${sha.slice(0, 7)}.exit`);
+  const active = () =>
+    NodeChildProcess.spawnSync("systemctl", ["--user", "is-active", "-q", unit]).status === 0;
+  NodeFS.mkdirSync(stateDir, { recursive: true });
+  if (active()) {
+    log(`Following ${unit}, already running`);
+  } else {
+    NodeFS.rmSync(logFile, { force: true });
+    NodeFS.rmSync(exitFile, { force: true });
+    const passed = [...values].flatMap(([name, value]) =>
+      name === "rev" ? [] : value === true ? [`--${name}`] : [`--${name}`, value],
+    );
+    const inherited = ["PATH", "HOME", "T3CODE_THREAD_ID", "PASEO_AGENT_ID", "FORK_RELEASE_HOST"]
+      .filter((name) => process.env[name])
+      .map((name) => `--setenv=${name}=${process.env[name]}`);
+    run("systemd-run", [
+      "--user",
+      `--unit=${unit}`,
+      "--collect",
+      "--quiet",
+      ...inherited,
+      `--setenv=${EXIT_FILE_ENV}=${exitFile}`,
+      "-p",
+      `StandardOutput=append:${logFile}`,
+      "-p",
+      `StandardError=append:${logFile}`,
+      "--",
+      process.execPath,
+      NodeURL.fileURLToPath(import.meta.url),
+      "--rev",
+      sha,
+      ...passed,
+    ]);
+    log(`Started ${unit}; rerunning this command follows it again`);
+  }
+  let offset = 0;
+  const follow = () => {
+    if (!NodeFS.existsSync(logFile)) return;
+    const text = NodeFS.readFileSync(logFile);
+    process.stdout.write(text.subarray(offset));
+    offset = text.length;
+  };
+  for (;;) {
+    follow();
+    if (NodeFS.existsSync(exitFile)) {
+      follow();
+      return Number(NodeFS.readFileSync(exitFile, "utf8").trim());
+    }
+    if (!active() && !NodeFS.existsSync(exitFile)) {
+      throw new Error(`${unit} ended without a result; its log is ${logFile}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, WATCH_INTERVAL_MS));
+  }
+}
+
+async function release(values: Map<string, string | true>): Promise<void> {
+  const host = stringFlag(values, "host", process.env.FORK_RELEASE_HOST);
+  const mem = stringFlag(values, "mem", "8");
+  const dryRun = values.get("dry-run") === true;
+  const start = Date.now();
+  const sha = resolveSha(stringFlag(values, "rev", "main"));
   // heavy-queue asks the job's owner about a job holding the queue, so it takes the session id.
   const agent = process.env.T3CODE_THREAD_ID || process.env.PASEO_AGENT_ID;
   if (!agent) throw new Error("Run this from an agent session: heavy-queue needs its id.");
@@ -457,11 +632,19 @@ async function release(values: Map<string, string | true>): Promise<void> {
 }
 
 const [mode, ...rest] = process.argv.slice(2);
+const exitFile = process.env[EXIT_FILE_ENV];
+let exitCode = 0;
 try {
   if (mode === "steps") await steps(flags(rest));
   else if (mode === "build") build(flags(rest));
-  else await release(flags(mode === undefined ? [] : [mode, ...rest]));
+  else {
+    const values = flags(mode === undefined ? [] : [mode, ...rest]);
+    if (exitFile || values.get("foreground") === true) await release(values);
+    else exitCode = await releaseInUnit(values);
+  }
 } catch (error) {
   console.error(`[fork-release] ${error instanceof Error ? error.message : String(error)}`);
-  process.exit(1);
+  exitCode = 1;
 }
+if (exitFile) NodeFS.writeFileSync(exitFile, `${exitCode}\n`);
+process.exit(exitCode);
