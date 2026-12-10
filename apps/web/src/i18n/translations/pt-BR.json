@@ -23831,6 +23831,40 @@
   "f70a61c9fd84bf3b": "Após este turno",
   "8d8b4c643b53124b": "Alterações pendentes",
   "5b7a10450b9b39b8": "Nenhum resultado",
+  "e43fbe11130a54de": "Ambiente",
+  "d5ea00b7c5e94315": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [" ", "· identificador informado pelo ambiente, sem vínculo a partir daqui"]
+    }
+  ],
+  "c04310668e07eede": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "· ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "5e6b352829dca448": "Sincronização de configurações pessoais",
+  "ad386c6ab6e5fc9a": "Sincronização indisponível",
+  "20fbfc4bcd6c8d30": "Nenhum vínculo de saída",
+  "ef115591e2c5baa3": "Aguardando a primeira sincronização",
   "ade31d8f3cd4a6ba": [
     "Copiar link ",
     [

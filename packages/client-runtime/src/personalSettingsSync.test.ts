@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { planPersonalSettingsSync } from "./personalSettingsSync.ts";
+import { planPersonalSettingsSync, planMobileSettings } from "./personalSettingsSync.ts";
 
 const keys = ["theme.theme", "client.chatWidth"];
 const defaults = { "theme.theme": "system", "client.chatWidth": "normal" };
@@ -77,5 +77,32 @@ describe("planPersonalSettingsSync", () => {
     });
     expect(plan.apply).toEqual({});
     expect(plan.push).toEqual({});
+  });
+});
+
+describe("mobile personal settings", () => {
+  it("uses a web palette on both halves and keeps unsupported palettes local", () => {
+    const plan = planMobileSettings(
+      {},
+      { "theme.theme": "grove", "theme.dark": "custom", "theme.themeAppearanceMode": "dark" },
+      {},
+    );
+    expect(plan.patch).toEqual({ lightThemeId: "grove", themeMode: "dark" });
+    expect(plan.push).toEqual({});
+  });
+
+  it("keeps a custom web theme on first contact with a phone using another palette", () => {
+    const plan = planMobileSettings(
+      { darkThemeId: "iris", lightThemeId: "grove" },
+      { "theme.theme": "custom" },
+      {},
+    );
+    expect(plan.push).toEqual({});
+    expect(plan.patch).toEqual({});
+  });
+
+  it("sends a changed dark half and leaves the light palette and device fonts alone", () => {
+    const plan = planMobileSettings({ darkThemeId: "ocean" }, {}, { "theme.dark": "grove" });
+    expect(plan.push).toEqual({ "theme.dark": "ocean" });
   });
 });

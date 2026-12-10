@@ -23522,6 +23522,40 @@
   "f70a61c9fd84bf3b": "After this turn",
   "8d8b4c643b53124b": "Pending changes",
   "5b7a10450b9b39b8": "No results",
+  "e43fbe11130a54de": "Environment",
+  "d5ea00b7c5e94315": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [" ", "· named by the environment, not linked from here"]
+    }
+  ],
+  "c04310668e07eede": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "· ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "5e6b352829dca448": "Personal settings sync",
+  "ad386c6ab6e5fc9a": "Sync unavailable",
+  "20fbfc4bcd6c8d30": "No outgoing links",
+  "ef115591e2c5baa3": "Waiting for first sync",
   "ade31d8f3cd4a6ba": [
     "Copy ",
     [

@@ -103,6 +103,14 @@ Link two T3 Code machines so agents on one can launch, message, delegate to, and
 - **Changing access**: The target machine decides the level. To raise or lower it without pairing again, open **Settings → Sharing & access** on the target and pick a level on the link's row under **Authorized clients** (or run `t3 auth session access <session-id> <level>` there; `t3 auth session list` shows the id). The link's next request uses the new level; the source machine's Linked environments list shows it.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
 
+### Sync personal settings
+
+A Full access link sends personal settings to the other machine. Link both ways for edits in either direction. The latest edit wins for each setting. A list, including the model order or keyboard shortcuts, counts as one setting. If edits have identical timestamps, the higher environment ID wins.
+
+Desktop and locally served web clients use their local environment. Mobile and hosted web clients use the first enabled environment in their saved list. Theme choices, supported display and voice preferences, model choices and keyboard shortcuts follow you. Device fonts, microphones, paths, provider installations and seats stay local. Check **Settings → General → Display** for the last exchange with each linked environment.
+
+Set `personalSettingsSeedEnvironmentId` to the same trusted environment ID on each machine to accept its settings on the return trip. Only the seed supplies the default runtime mode and agent instructions. For an incoming link to supply these settings, link back to the seed first, then pair the incoming link again. Older links keep working for ordinary settings.
+
 ### Read a linked machine's threads
 
 Open a delegated task or thread link on a linked machine to follow it live (read-only) in the right panel without pairing your client directly. Click **Connect to interact** to pair and take action (one-click if the link has Full access and you can manage access). When this device cannot reach the linked machine itself, it connects through the machine that links to it, so a phone that reaches only one machine still shows every linked machine's threads. On the **Environments** map, a machine known only through a link offers **Add through** the machine that links to it. The first time, enter a pairing code from that machine (`t3 pair`); clients with permission to manage access and all the scopes of the forward then add it automatically. Removing it on one device keeps it off that device. The map and **Settings → Connections** show **Threads only** or **Limited access** on such a machine; click it, or **Get access** where an action needs more, and enter a new code from that machine to widen access in place. Remove it like any other environment. Files, images, and HTML renders stay on the remote machine until you connect directly.

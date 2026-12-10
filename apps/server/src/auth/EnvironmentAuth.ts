@@ -108,6 +108,7 @@ export interface McpClientSession {
   readonly peerLink: boolean;
   /** The environment a peer link named when its owner approved it; absent for older links. */
   readonly peerEnvironmentId?: EnvironmentId;
+  readonly verifiedPeer?: true;
   /** When a peer link's session ends unless it is used again; the linking side keeps this. */
   readonly linkExpiresAt?: DateTime.Utc;
 }
@@ -705,6 +706,7 @@ export class EnvironmentAuth extends Context.Service<
       readonly access: AuthMcpClientAccess;
       readonly peerLink: boolean;
       readonly peerEnvironmentId?: string;
+      readonly verifiedPeer?: true;
       readonly client: AuthClientMetadata;
       readonly ttl?: Duration.Duration;
       /**
@@ -1789,6 +1791,7 @@ export const make = Effect.gen(function* () {
               ? (session.runtimeModeCeiling ?? "approval-required")
               : "read-only",
             peerLink: session.peerLink === true,
+            ...(session.verifiedPeer ? { verifiedPeer: true as const } : {}),
             ...(session.peerEnvironmentId !== undefined
               ? { peerEnvironmentId: EnvironmentId.make(session.peerEnvironmentId) }
               : {}),
@@ -1838,6 +1841,7 @@ export const make = Effect.gen(function* () {
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
         agentAccess: input.access,
         peerLink: input.peerLink,
+        ...(input.verifiedPeer ? { verifiedPeer: true as const } : {}),
         ...(input.peerEnvironmentId !== undefined
           ? { peerEnvironmentId: input.peerEnvironmentId }
           : {}),

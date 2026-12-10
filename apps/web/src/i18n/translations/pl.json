@@ -25473,6 +25473,40 @@
   "f70a61c9fd84bf3b": "Po tej turze",
   "8d8b4c643b53124b": "Oczekujące zmiany",
   "5b7a10450b9b39b8": "Brak wyników",
+  "e43fbe11130a54de": "Środowisko",
+  "d5ea00b7c5e94315": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [" ", "· identyfikator podany przez środowisko, brak połączenia wychodzącego"]
+    }
+  ],
+  "c04310668e07eede": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "· ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "5e6b352829dca448": "Synchronizacja ustawień osobistych",
+  "ad386c6ab6e5fc9a": "Synchronizacja niedostępna",
+  "20fbfc4bcd6c8d30": "Brak połączeń wychodzących",
+  "ef115591e2c5baa3": "Oczekiwanie na pierwszą synchronizację",
   "ade31d8f3cd4a6ba": [
     "Kopiuj link ",
     [
