@@ -13725,5 +13725,18 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
-  "e438445fb55e1387": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "e438445fb55e1387": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "93cfd8e31bfc1431": "Synkroniseringsdetaljer",
+  "b29e8a539f3e812e": [["seconds"], " s"],
+  "81637e5d81ca080e": "Ansluter",
+  "856411d67be57bfd": "Väntar på värden",
+  "ac6304414cd463b7": "Värden svarar inte",
+  "5f6eb55fb8561ce9": "Läser in meddelanden",
+  "b26e42117423d690": "Försöker igen om",
+  "dfc9f9d3c7783a05": "Vägkontroll",
+  "005ae91c67986431": "Socket öppnad",
+  "d9f51aa633114ebb": "Värdkonfiguration",
+  "84173d68900b5a55": "Meddelanden",
+  "368eb73a01ecd1b4": "Synkronisering",
+  "5faf0c9cfdacd037": "Föregående försök"
 }
