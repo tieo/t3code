@@ -107,6 +107,20 @@ export function backgroundWorkHoldsCompletion(
   );
 }
 
+/**
+ * The agent expects to hear back from this work: it said it waits on it, or the work was still
+ * running when the turn that started it ended, which the provider's own completion notice answers.
+ */
+export function backgroundTaskOwesWake(
+  task: Pick<PendingBackgroundWorkTask, "kind" | "awaited" | "runId" | "taskId">,
+  latestRunId: string | null | undefined,
+): boolean {
+  return (
+    backgroundWorkHoldsCompletion([task]) ||
+    (task.runId !== undefined && task.runId === latestRunId && !isPullRequestWatchTask(task))
+  );
+}
+
 // Commands and monitors are as often a dev server or its watchdog as a wait, so they hold
 // only when the agent marks them awaited.
 function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind"]): boolean {
