@@ -8,11 +8,7 @@ import * as NodePath from "node:path";
 
 import { codexTranscript } from "./CodexTranscript.ts";
 import { piTranscript } from "./PiTranscript.ts";
-import type {
-  EditorRow,
-  ProviderTranscript,
-  TranscriptChange,
-} from "./ProviderTranscript.ts";
+import type { EditorRow, ProviderTranscript, TranscriptChange } from "./ProviderTranscript.ts";
 import { joinLines, splitLines } from "./transcriptLines.ts";
 import { PAGE_SIZE, revisionOf, TranscriptEditRefusal } from "./transcriptEdit.ts";
 
@@ -54,7 +50,9 @@ export async function readWithWriter(
 ): Promise<Omit<SessionEditorReadResult, "copies">> {
   const info = await NodeFSP.stat(path);
   const { rows, unreadableLines } = writer.readRows(await readLines(path));
-  const shown = rows.filter((row) => editorKinds.has(row.kind) && rowIndex(row) < (before ?? Infinity));
+  const shown = rows.filter(
+    (row) => editorKinds.has(row.kind) && rowIndex(row) < (before ?? Infinity),
+  );
   const page = shown.slice(-PAGE_SIZE);
   const pairs = new Map<string, Array<string>>();
   for (const row of rows) {
@@ -77,7 +75,9 @@ export async function readEntryWithWriter(
   writer: ProviderTranscript,
   uuid: string,
 ): Promise<string | null> {
-  const row = writer.readRows(await readLines(path)).rows.find((candidate) => candidate.id === uuid);
+  const row = writer
+    .readRows(await readLines(path))
+    .rows.find((candidate) => candidate.id === uuid);
   return row === undefined ? null : (row.text ?? "");
 }
 
@@ -115,11 +115,10 @@ export async function applyWithWriter<Copy>(input: {
   if (revisionOf(await NodeFSP.stat(path)) !== expectedRevision) {
     throw new TranscriptEditRefusal("conflict", "The transcript changed since it was read.");
   }
-  const result = input.writer.applyChanges(
-    await readLines(path),
-    input.operations.map(toChange),
-    { nowMs: input.nowMs, newId: input.newId },
-  );
+  const result = input.writer.applyChanges(await readLines(path), input.operations.map(toChange), {
+    nowMs: input.nowMs,
+    newId: input.newId,
+  });
   if (!result.ok) {
     throw new TranscriptEditRefusal(
       "broken-chain",

@@ -1329,7 +1329,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(AcpRegistrySessions.AcpRegistrySessions)({}),
         Layer.mock(AgentSessionImporter.AgentSessionImporter)({}),
         Layer.mock(SessionEditor.SessionEditor)({}),
-      Layer.mock(SessionEditorPending.SessionEditorPending)({}),
+        Layer.mock(SessionEditorPending.SessionEditorPending)({}),
         Layer.mock(AgentSessionScanner.AgentSessionScanner)({}),
         Layer.mock(AnalyticsService.AnalyticsService)({
           record: () => Effect.succeed(false),
