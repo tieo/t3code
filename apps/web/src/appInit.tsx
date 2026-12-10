@@ -338,7 +338,7 @@ export function startAppServices(): AppRouter {
   startSlowRpcRequestToasts();
   startHostFreezeToasts();
   startLegacyThreadMigrationToast();
-  startPermissionUpdateNotices(router);
+  startPermissionUpdateNotices();
   startThreadNotifications(appAtomRegistry, router);
   startWebPushNavigation(router);
   startGuideRunNotifications(appAtomRegistry, router);
