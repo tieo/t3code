@@ -308,7 +308,6 @@ const make = Effect.gen(function* () {
     } else {
       yield* endLiveSession(input.threadId, providerSessionId ?? null);
     }
-    const applied = yield* attempt("Writing the transcript", (signal) =>
     // T3's own timeline finds the changed messages again by the text they had before the write.
     const originals = new Map<string, string>();
     for (const operation of input.operations) {
@@ -321,7 +320,6 @@ const make = Effect.gen(function* () {
       );
       if (text !== null) originals.set(uuid, text);
     }
-    const applied = yield* attempt("Writing the transcript", () =>
     const nowMs = yield* Clock.currentTimeMillis;
     const applied = yield* attempt("Writing the transcript", (signal) =>
       writer === undefined

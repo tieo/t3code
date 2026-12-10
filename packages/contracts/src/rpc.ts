@@ -150,6 +150,17 @@ import {
   AgentSessionScanError,
 } from "./agentSessions.ts";
 import {
+  SessionEditorApplyInput,
+  SessionEditorApplyResult,
+  SessionEditorError,
+  SessionEditorPutBackInput,
+  SessionEditorPutBackResult,
+  SessionEditorReadEntryInput,
+  SessionEditorReadEntryResult,
+  SessionEditorReadInput,
+  SessionEditorReadResult,
+} from "./sessionEditor.ts";
+import {
   MemoryDeleteInput,
   MemoryDeleteResult,
   MemoryFileConflictError,
@@ -167,17 +178,6 @@ import {
   MessagesListResult,
   SESSION_EDITOR_TAB_METHODS,
 } from "./sessionEditorTabs.ts";
-import {
-  SessionEditorApplyInput,
-  SessionEditorApplyResult,
-  SessionEditorError,
-  SessionEditorPutBackInput,
-  SessionEditorPutBackResult,
-  SessionEditorReadEntryInput,
-  SessionEditorReadEntryResult,
-  SessionEditorReadInput,
-  SessionEditorReadResult,
-} from "./sessionEditor.ts";
 import {
   SESSION_EDITOR_PENDING_METHODS,
   SessionEditorArmApplyInput,
@@ -606,7 +606,6 @@ export const WS_METHODS = {
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
-  ...SESSION_EDITOR_TAB_METHODS,
   sessionEditorRead: "sessionEditor.read",
   sessionEditorReadEntry: "sessionEditor.readEntry",
   sessionEditorApply: "sessionEditor.apply",
@@ -3164,10 +3163,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsSessionEditorMemoryDeleteRpc,
   WsSessionEditorMemoryRestoreRpc,
   WsSessionEditorMessagesListRpc,
-  WsSessionEditorReadRpc,
-  WsSessionEditorReadEntryRpc,
-  WsSessionEditorApplyRpc,
-  WsSessionEditorPutBackRpc,
   WsAssetsCreateUrlRpc,
   WsAssetsPersistChatAttachmentsRpc,
   WsAttachmentsCreateUploadUrlRpc,
