@@ -472,6 +472,10 @@
       "types": "./src/state/threads.ts",
       "default": "./src/state/threads.ts"
     },
+    "./state/thread-sync-steps": {
+      "types": "./src/state/threadSyncSteps.ts",
+      "default": "./src/state/threadSyncSteps.ts"
+    },
     "./state/thread-activity-announcement": {
       "types": "./src/state/threadActivityAnnouncement.ts",
       "default": "./src/state/threadActivityAnnouncement.ts"

@@ -659,6 +659,12 @@ export function createEnvironmentThreadDetailAtoms<E>(
       Atom.withLabel(`environment-thread-error:${key}`),
     ),
   );
+  const syncAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) => get(threadStateValueAtomFamily(key)).sync).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-thread-sync:${key}`),
+    ),
+  );
   const historyAtomFamily = Atom.family((key: string) =>
     Atom.make((get) => get(threadStateValueAtomFamily(key)).history).pipe(
       Atom.setIdleTTL(0),
@@ -703,5 +709,6 @@ export function createEnvironmentThreadDetailAtoms<E>(
     sequenceAtom: (ref: ScopedThreadRef) => sequenceAtomFamily(threadKey(ref)),
     errorAtom: (ref: ScopedThreadRef) => errorAtomFamily(threadKey(ref)),
     historyAtom: (ref: ScopedThreadRef) => historyAtomFamily(threadKey(ref)),
+    syncAtom: (ref: ScopedThreadRef) => syncAtomFamily(threadKey(ref)),
   };
 }

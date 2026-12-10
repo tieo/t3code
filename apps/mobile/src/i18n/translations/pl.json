@@ -15178,5 +15178,19 @@
     "That address claims to be ",
     ["host"],
     ", which is already saved. Add it as a route from that environment's settings instead."
-  ]
+  ],
+  "81637e5d81ca080e": "Łączenie",
+  "856411d67be57bfd": "Oczekiwanie na hosta",
+  "ac6304414cd463b7": "Host nie odpowiada",
+  "5f6eb55fb8561ce9": "Wczytywanie wiadomości",
+  "08e4f118ba567126": "Oczekiwanie na ponowną próbę",
+  "93cfd8e31bfc1431": "Szczegóły synchronizacji",
+  "b29e8a539f3e812e": [["seconds"], " s"],
+  "b26e42117423d690": "Ponowna próba za",
+  "dfc9f9d3c7783a05": "Sprawdzanie trasy",
+  "005ae91c67986431": "Otwarcie gniazda",
+  "d9f51aa633114ebb": "Konfiguracja hosta",
+  "84173d68900b5a55": "Wiadomości",
+  "368eb73a01ecd1b4": "Synchronizacja",
+  "5faf0c9cfdacd037": "Poprzednia próba"
 }

@@ -5,6 +5,23 @@ type PopupActionsRef = RefObject<{ close: () => void } | null>;
 // One entry per mounted popup; a submenu's popup shares its root menu's actions.
 const openPopups = new Set<{ actionsRef: PopupActionsRef }>();
 const PopupActionsContext = createContext<PopupActionsRef | null>(null);
+const openedListeners = new Set<() => void>();
+
+/**
+ * True when `element` sits outside every open popup, so anything floating from it would cover
+ * that popup. Popups render inside a `*-positioner` slot.
+ */
+export function coveredByOpenPopup(element: Element): boolean {
+  return openPopups.size > 0 && element.closest('[data-slot$="-positioner"]') === null;
+}
+
+/** Calls `listener` each time a popup opens; returns the unsubscribe. */
+export function subscribePopupOpened(listener: () => void): () => void {
+  openedListeners.add(listener);
+  return () => {
+    openedListeners.delete(listener);
+  };
+}
 
 /**
  * Popups sit above dialogs so they can open inside one. A dialog opened from the keyboard gets no
@@ -32,6 +49,7 @@ export function OpenPopupRegistration(): null {
     if (!actionsRef) return;
     const entry = { actionsRef };
     openPopups.add(entry);
+    for (const listener of Array.from(openedListeners)) listener();
     return () => {
       openPopups.delete(entry);
     };

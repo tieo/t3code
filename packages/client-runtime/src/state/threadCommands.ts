@@ -149,6 +149,15 @@ export function createThreadEnvironmentAtoms<R, E>(
     key: ({ environmentId, input }: { environmentId: string; input: { threadId: string } }) =>
       JSON.stringify([environmentId, input.threadId]),
   };
+  const retrySync = Effect.fn("ThreadCommands.retrySync")(function* (input: {
+    readonly threadId: ThreadId;
+  }) {
+    const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+    const controller = yield* Effect.serviceOption(ThreadHistoryController.ThreadHistoryController);
+    if (Option.isSome(controller)) {
+      yield* controller.value.retrySync(supervisor.target.environmentId, input.threadId);
+    }
+  });
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
     input: LoadEarlierThreadHistoryInput,
   ) {
@@ -548,6 +557,16 @@ export function createThreadEnvironmentAtoms<R, E>(
       execute: editQueuedRun,
       scheduler,
       concurrency,
+    }),
+    retrySync: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:retry-sync",
+      execute: retrySync,
+      scheduler,
+      concurrency: {
+        mode: "serial",
+        key: ({ environmentId, input }) =>
+          `sync:${JSON.stringify([environmentId, input.threadId])}`,
+      },
     }),
     loadEarlierHistory: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:load-earlier-history",
