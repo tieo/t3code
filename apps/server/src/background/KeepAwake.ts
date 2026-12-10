@@ -1,3 +1,4 @@
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -188,7 +189,9 @@ export const layer = Layer.effectDiscard(
       Stream.mapEffect(() => hasActiveRun),
       // A failed subscription resubscribes, which re-reads the cursor and the snapshot.
       Stream.tapCause((cause) =>
-        Effect.logWarning("keep-awake run event stream failed", { cause }),
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.void
+          : Effect.logWarning("keep-awake run event stream failed", { cause }),
       ),
       Stream.retry(backoff),
     );
