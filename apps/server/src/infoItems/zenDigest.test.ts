@@ -124,16 +124,6 @@ describe("digest answers", () => {
     ["no JSON", "Sure, here is the digest."],
     ["no parts", "{}"],
     ["an unknown kind", JSON.stringify({ parts: [{ ...part, kind: "noise" }] })],
-    [
-      "a headline over 80 characters",
-      JSON.stringify({ parts: [{ ...part, headline: "x".repeat(81) }] }),
-    ],
-    [
-      "more than three facts",
-      JSON.stringify({
-        parts: [{ ...part, facts: [1, 2, 3, 4].map((n) => ({ label: `l${n}`, value: "v" })) }],
-      }),
-    ],
     ["a block the input did not have", JSON.stringify({ parts: [{ ...part, blocks: ["B99"] }] })],
     [
       "a message of his the input did not have",
@@ -143,6 +133,30 @@ describe("digest answers", () => {
   ];
   it.each(broken)("gives null for %s, never a repaired digest", (_name, text) => {
     assert.isNull(parseDigest(text, input));
+  });
+
+  it("clips an 81 character headline on a word and the fourth fact, keeping the answer", () => {
+    const long = `${"word ".repeat(16)}overrun`;
+    assert.strictEqual(long.length, 87);
+    const facts = [1, 2, 3, 4].map((n) => ({ label: `l${n}`, value: "v" }));
+    const parsed = parseDigest(
+      JSON.stringify({ parts: [{ ...part, headline: long, facts }] }),
+      input,
+    );
+    const clipped = parsed?.parts[0];
+    assert.strictEqual(clipped?.headline, `${"word ".repeat(14)}word…`);
+    assert.isAtMost(Array.from(clipped?.headline ?? "").length, 80);
+    assert.deepStrictEqual(clipped?.facts, facts.slice(0, 3));
+    const exact = parseDigest(
+      JSON.stringify({ parts: [{ ...part, headline: "x".repeat(81) }] }),
+      input,
+    );
+    assert.strictEqual(exact?.parts[0]?.headline, `${"x".repeat(79)}…`);
+    const fits = parseDigest(
+      JSON.stringify({ parts: [{ ...part, headline: "x".repeat(80) }] }),
+      input,
+    );
+    assert.strictEqual(fits?.parts[0]?.headline, "x".repeat(80));
   });
 
   describe("a decision", () => {

@@ -28,24 +28,34 @@ export type ZenDigestPartState = typeof ZenDigestPartState.Type;
 
 /** The user's last typed messages the digest sees, oldest first. */
 export const ZEN_DIGEST_USER_MESSAGES = 3;
-const ZEN_DIGEST_HEADLINE_LIMIT = 80;
-const ZEN_DIGEST_MAX_FACTS = 3;
+export const ZEN_DIGEST_HEADLINE_LIMIT = 80;
+export const ZEN_DIGEST_MAX_FACTS = 3;
 
-export const ZenDigestPart = Schema.Struct({
+const ZenDigestFact = Schema.Struct({ label: Schema.String, value: Schema.String });
+
+/** The fields of a part as the model writes them: its overruns are clipped, never rejected. */
+const zenDigestPartFields = {
   kind: ZenDigestPartKind,
   /** The user message (`U1`..) this part answers or completes. */
   answers: Schema.NullOr(Schema.String),
   topic: Schema.String,
-  headline: Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_HEADLINE_LIMIT)),
+  headline: Schema.String,
   /** The agent's blocks (`B1`..) that carry this part. */
   blocks: Schema.Array(Schema.String),
   /** A table or list block worth showing as is. */
   focus: Schema.NullOr(Schema.String),
-  facts: Schema.Array(Schema.Struct({ label: Schema.String, value: Schema.String })).check(
-    Schema.isMaxLength(ZEN_DIGEST_MAX_FACTS),
-  ),
+  facts: Schema.Array(ZenDigestFact),
   state: ZenDigestPartState,
   user_action: Schema.NullOr(Schema.Struct({ verb: Schema.String, what: Schema.String })),
+};
+
+const ZenDigestModelPart = Schema.Struct(zenDigestPartFields);
+
+/** A stored part, within the limits the card is drawn for. */
+export const ZenDigestPart = Schema.Struct({
+  ...zenDigestPartFields,
+  headline: Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_HEADLINE_LIMIT)),
+  facts: Schema.Array(ZenDigestFact).check(Schema.isMaxLength(ZEN_DIGEST_MAX_FACTS)),
 });
 export type ZenDigestPart = typeof ZenDigestPart.Type;
 
@@ -56,9 +66,9 @@ export const ZenDigestDecided = Schema.Struct({
 });
 export type ZenDigestDecided = typeof ZenDigestDecided.Type;
 
-/** What the model returns. */
+/** What the model returns, before the server clips it to the stored limits. */
 export const ZenDigestOutput = Schema.Struct({
-  parts: Schema.Array(ZenDigestPart),
+  parts: Schema.Array(ZenDigestModelPart),
   decided: Schema.optionalKey(Schema.NullOr(ZenDigestDecided)),
 });
 export type ZenDigestOutput = typeof ZenDigestOutput.Type;

@@ -1,9 +1,11 @@
 import {
   type MessageId,
   type ZenDigestDecided,
+  ZEN_DIGEST_HEADLINE_LIMIT,
+  ZEN_DIGEST_MAX_FACTS,
+  ZEN_DIGEST_USER_MESSAGES,
   ZenDigestOutput,
   type ZenDigestPart,
-  ZEN_DIGEST_USER_MESSAGES,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -173,9 +175,20 @@ function readJson(answer: string, depth = 0): unknown {
   return parsed;
 }
 
+/** A headline of at most the limit in code points: cut on a word boundary, with an ellipsis. */
+function clipHeadline(headline: string): string {
+  const points = Array.from(headline);
+  if (points.length <= ZEN_DIGEST_HEADLINE_LIMIT) return headline;
+  const room = points.slice(0, ZEN_DIGEST_HEADLINE_LIMIT - 1);
+  const lastSpace = room.findLastIndex((point) => /\s/.test(point));
+  const kept = lastSpace > 0 ? room.slice(0, lastSpace) : room;
+  return `${kept.join("").trimEnd()}…`;
+}
+
 /**
  * The model's answer as a digest, or null when it is in no known form: a wrong shape, a part
- * naming a message or block the input did not have. A broken digest is never repaired.
+ * naming a message or block the input did not have. A broken digest is never repaired; a headline
+ * or fact list that only runs over its limit is clipped, since the rest of it is sound.
  */
 export function parseDigest(answer: string, input: DigestInput): ParsedDigest | null {
   const decoded = decodeOutput(readJson(answer));
@@ -199,7 +212,12 @@ export function parseDigest(answer: string, input: DigestInput): ParsedDigest | 
               ? said.option.trim()
               : null,
         };
-  return { parts: decoded.value.parts, decided };
+  const parts = decoded.value.parts.map((part) => ({
+    ...part,
+    headline: clipHeadline(part.headline),
+    facts: part.facts.slice(0, ZEN_DIGEST_MAX_FACTS),
+  }));
+  return { parts, decided };
 }
 
 /** The blocks parts name as `focus`: the only block text a digest carries. */
