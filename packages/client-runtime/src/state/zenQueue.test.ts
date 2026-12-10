@@ -1,10 +1,19 @@
-import { EnvironmentId, OpenItemId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  OpenItemId,
+  RuntimeRequestId,
+  type ThreadDigest,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
+import { ZEN_CORPUS } from "./zenQueue.corpus.ts";
 import {
   deriveZenQueue,
+  deriveZenQueueView,
   readZenOpenItems,
+  type ZenItem,
   type ZenOpenItem,
   type ZenQueueThread,
 } from "./zenQueue.ts";
@@ -106,7 +115,7 @@ describe("deriveZenQueue", () => {
     );
   });
 
-  it("orders requests oldest first, then open requests, replies, and questions talked past", () => {
+  it("orders requests oldest first, then replies and open requests newest first, and questions talked past", () => {
     const queue = deriveZenQueue({
       now: NOW,
       threads: [
@@ -126,8 +135,8 @@ describe("deriveZenQueue", () => {
     expect(queue.map((item) => [item.kind, item.thread.threadId])).toEqual([
       ["question", "early-question"],
       ["question", "late-question"],
-      ["openItem", "owner-without-item"],
       ["reply", "reply"],
+      ["openItem", "owner-without-item"],
       ["question", "talked-past"],
     ]);
   });
@@ -218,5 +227,176 @@ describe("readZenOpenItems", () => {
     });
     expect(failedAfterLoad.items.map((item) => item.itemId)).toEqual(["a"]);
     expect(failedAfterLoad.unknown).toEqual([environmentId]);
+  });
+});
+
+describe("deriveZenQueueView ranking", () => {
+  const run = (id: string) => `run-${id}` as never;
+  const unread = (id: string, at: string) => ({
+    ...thread(id, { lastVisitedAt: "2026-12-01T00:00:00.000Z" }),
+    latestRun: { ...replied(at).latestRun, runId: run(id) },
+  });
+  const digestOf = (
+    id: string,
+    parts: ReadonlyArray<readonly [string, string | null]>,
+    status: ThreadDigest["status"] = "ready",
+  ): ThreadDigest => ({
+    threadId: ThreadId.make(id),
+    runId: run(id),
+    status,
+    messageIds: [],
+    asks: [],
+    parts: parts.map(([kind, answers]) => ({
+      kind: kind as ThreadDigest["parts"][number]["kind"],
+      answers,
+      topic: "",
+      headline: "",
+      blocks: [],
+      focus: null,
+      facts: [],
+      state: "done" as const,
+      user_action: null,
+    })),
+    blocks: [],
+    createdAt: NOW,
+  });
+  const view = (
+    threads: ReadonlyArray<ZenQueueThread>,
+    digests: ReadonlyArray<ThreadDigest>,
+    openItems: ReadonlyArray<ZenOpenItem> = [],
+  ) =>
+    deriveZenQueueView({
+      threads,
+      openItems,
+      digests: new Map(digests.map((d) => [`${environmentId}:${d.threadId}`, d])),
+      now: NOW,
+    });
+  const ids = (items: ReadonlyArray<ZenItem>) => items.map((item) => item.thread.threadId);
+
+  it("ranks a reply with a pending, failed, missing or stale digest with the results, never as quiet", () => {
+    const threads = ["pending", "failed", "none", "stale"].map((id) =>
+      unread(id, "2026-12-07T10:00:00.000Z"),
+    );
+    const { items, quiet } = view(threads, [
+      digestOf("pending", [["state", null]], "pending"),
+      digestOf("failed", [["state", null]], "failed"),
+      { ...digestOf("stale", [["state", null]]), runId: run("older") },
+    ]);
+    expect(quiet).toEqual([]);
+    expect(items.map((item) => item.rank)).toEqual([3, 3, 3, 3]);
+    expect(items.find((item) => item.thread.threadId === "stale")?.digest).toBeNull();
+  });
+
+  it("leaves a reply that only reports state out of the queue and holds it as quiet", () => {
+    const { items, quiet, left } = view(
+      [unread("limit", "2026-12-07T10:00:00.000Z")],
+      [digestOf("limit", [["state", null]])],
+    );
+    expect(items).toEqual([]);
+    expect(ids(quiet)).toEqual(["limit"]);
+    expect(left).toBe(0);
+  });
+
+  it("keeps a thread with an open request of his in the queue even when its reply is only state", () => {
+    const { items } = view(
+      [unread("t", "2026-12-07T10:00:00.000Z")],
+      [digestOf("t", [["state", null]])],
+      [openItem("i1", "t", "2026-12-07T06:00:00.000Z")],
+    );
+    expect(ids(items)).toEqual(["t"]);
+  });
+
+  it("puts what needs him first oldest first, and answers and results below newest first", () => {
+    const { items, left } = view(
+      [
+        unread("result-old", "2026-12-07T08:00:00.000Z"),
+        unread("result-new", "2026-12-07T11:00:00.000Z"),
+        unread("answer-old", "2026-12-07T07:00:00.000Z"),
+        unread("answer-new", "2026-12-07T10:00:00.000Z"),
+        unread("asks-new", "2026-12-07T09:30:00.000Z"),
+        unread("todo-old", "2026-12-07T06:00:00.000Z"),
+        thread(
+          "passed-over",
+          asking("2026-12-07T05:00:00.000Z", {
+            latestUserAuthoredMessageAt: "2026-12-07T05:30:00.000Z",
+          }),
+        ),
+      ],
+      [
+        digestOf("result-old", [["result", null]]),
+        digestOf("result-new", [["failure", null]]),
+        digestOf("answer-old", [
+          ["answer", "U1"],
+          ["state", null],
+        ]),
+        digestOf("answer-new", [["result", "U2"]]),
+        digestOf("asks-new", [["question", null]]),
+        digestOf("todo-old", [
+          ["todo", null],
+          ["answer", "U1"],
+        ]),
+      ],
+    );
+    expect(ids(items)).toEqual([
+      "todo-old",
+      "asks-new",
+      "answer-new",
+      "answer-old",
+      "result-new",
+      "result-old",
+      "passed-over",
+    ]);
+    expect(items.map((item) => item.rank)).toEqual([1, 1, 2, 2, 3, 3, 1]);
+    expect(left).toBe(7);
+  });
+
+  it("ranks an approval or question first and a thread with an open decide item first", () => {
+    const { items } = deriveZenQueueView({
+      threads: [
+        unread("reply", "2026-12-07T10:00:00.000Z"),
+        unread("decides", "2026-12-07T10:00:00.000Z"),
+        thread("approval", { hasPendingApprovals: true, updatedAt: "2026-12-07T09:30:00.000Z" }),
+      ],
+      openItems: [],
+      infoItems: [
+        {
+          environmentId,
+          kind: "decide",
+          state: "delivered",
+          threadId: ThreadId.make("decides"),
+        },
+      ],
+      digests: new Map([
+        [`${environmentId}:reply`, digestOf("reply", [["result", null]])],
+        [`${environmentId}:decides`, digestOf("decides", [["result", null]])],
+      ]),
+      now: NOW,
+    });
+    expect(items.map((item) => [item.thread.threadId, item.rank])).toEqual([
+      ["approval", 1],
+      ["decides", 1],
+      ["reply", 3],
+    ]);
+  });
+
+  it("ranks the corpus cards by the labels: needs him, answers, results, and no state only card", () => {
+    const threads = ZEN_CORPUS.map((card) => unread(card.id, card.completedAt));
+    const digests = ZEN_CORPUS.map((card) => digestOf(card.id, card.parts));
+    const { items, quiet } = view(threads, digests);
+    const rankOf = (id: string) =>
+      items.find((item) => item.thread.threadId === id)?.rank ?? (4 as const);
+    let agree = 0;
+    for (const card of ZEN_CORPUS) if (rankOf(card.id) === card.label) agree += 1;
+    // The model's own run agreed on 48 of 59; a few disagreements are expected.
+    expect(agree).toBeGreaterThanOrEqual(45);
+    for (const card of ZEN_CORPUS) {
+      if (card.label === 1) expect(rankOf(card.id), card.id).toBe(1);
+      // c01 answers his message "test" with "Here and ready.": the digest rightly links it, so it
+      // ranks 2; the labeller called it noise.
+      if (card.label === 4 && card.id !== "c01") expect(rankOf(card.id), card.id).toBe(4);
+    }
+    expect(rankOf("c65")).toBe(2);
+    expect(rankOf("c90")).toBe(4);
+    expect(ids(quiet)).toContain("c90");
   });
 });

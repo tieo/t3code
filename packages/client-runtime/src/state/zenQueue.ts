@@ -4,10 +4,12 @@ import type {
   OrchestratorMcpOpenItem,
   RuntimeRequestId,
   ScopedThreadRef,
+  ThreadDigest,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import type { ClientInfoItem } from "./infoItems.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
 import { toSortableTimestamp } from "./threadSort.ts";
@@ -50,6 +52,13 @@ export const zenOpenItemFromWire = (
   ...(item.waitHistory === undefined ? {} : { waitHistory: item.waitHistory }),
 });
 
+/**
+ * How much an item matters, 1 first: it needs him (a request, a decision, a question or a todo in
+ * the reply), it answers a message of his, or it carries a result or failure to read. What only
+ * reports state has no rank and is left out of the queue.
+ */
+export type ZenRank = 1 | 2 | 3;
+
 export interface ZenItem {
   /** Stable across queue changes, so the item in view stays in view while others come and go. */
   readonly key: string;
@@ -63,6 +72,12 @@ export interface ZenItem {
   readonly repliedWithoutAnswer: boolean;
   /** The user's own requests this item is about, oldest first. */
   readonly openItems: ReadonlyArray<ZenOpenItem>;
+  readonly rank: ZenRank;
+  /**
+   * The digest of the reply this item shows. Null when none has arrived or it belongs to an
+   * earlier run; a card then shows the message's first line with an unknown mark.
+   */
+  readonly digest: ThreadDigest | null;
   /** Changes whenever the thread's waiting state does, so a step taken on the item can tell it landed. */
   readonly revision: string;
 }
@@ -136,24 +151,62 @@ function repliedWithoutAnswer(thread: ZenQueueThread): boolean {
   return askedAt !== null && wroteAt !== null && wroteAt > askedAt;
 }
 
-const KIND_RANK: Record<ZenItemKind, number> = { approval: 0, question: 0, openItem: 1, reply: 2 };
+type ItemDraft = Omit<ZenItem, "rank" | "digest">;
 
-function rank(item: ZenItem): number {
+/** The parts of a reply's digest that decide where it ranks; pending, failed or stale ones have none. */
+type DigestRank = ZenRank | "quiet";
+
+function rankDigest(digest: ThreadDigest | null): DigestRank {
+  // An unknown is never hidden: no digest, a pending one or a failed one ranks with the results.
+  if (digest === null || digest.status !== "ready") return 3;
+  const kinds = new Set(digest.parts.map((part) => part.kind));
+  if (kinds.has("question") || kinds.has("todo")) return 1;
+  if (digest.parts.some((part) => part.answers !== null)) return 2;
+  // A ready digest with no part, or only state parts, holds nothing he has to take in.
+  if (digest.parts.every((part) => part.kind === "state")) return "quiet";
+  return 3;
+}
+
+/** The digest of the run an item shows; a digest of an earlier run is stale and left out. */
+function digestOf(
+  thread: ZenQueueThread | undefined,
+  digest: ThreadDigest | undefined,
+): ThreadDigest | null {
+  if (digest === undefined) return null;
+  const runId = thread?.latestRun?.runId;
+  return runId !== undefined && runId !== null && runId !== digest.runId ? null : digest;
+}
+
+/** The order of the queue: the rank, then oldest first for what needs him, newest first below. */
+function compareItems(left: ZenItem, right: ZenItem): number {
   // A question the user talked past waits behind everything else.
-  return item.repliedWithoutAnswer ? 3 : KIND_RANK[item.kind];
+  const leftLast = left.repliedWithoutAnswer ? 1 : 0;
+  const rightLast = right.repliedWithoutAnswer ? 1 : 0;
+  return (
+    leftLast - rightLast ||
+    left.rank - right.rank ||
+    (left.rank === 1 || leftLast === 1 ? left.since - right.since : right.since - left.since) ||
+    left.key.localeCompare(right.key)
+  );
 }
 
 /**
- * Everything that waits on the user, across every environment, in the order Zen shows it:
- * approvals and questions oldest first, then the user's open requests, then replies to read,
- * then questions the user replied to without answering.
+ * Everything that waits on the user, across machines, in Zen's order: rank 1 oldest first, ranks 2
+ * and 3 newest first, a question he talked past last. `quiet` holds replies that only report
+ * state, kept out of the queue for the board; `left` counts the queue.
  */
-export function deriveZenQueue(input: {
+export function deriveZenQueueView(input: {
   readonly threads: ReadonlyArray<ZenQueueThread>;
   readonly openItems: ReadonlyArray<ZenOpenItem>;
+  /** What agents told him; an open decide, act or secret puts its thread at rank 1. */
+  readonly infoItems?: ReadonlyArray<
+    Pick<ClientInfoItem, "environmentId" | "kind" | "state" | "threadId" | "about">
+  >;
+  /** The latest digest of each thread, keyed `environmentId:threadId`. */
+  readonly digests?: ReadonlyMap<string, ThreadDigest>;
   readonly now: string;
-}): ZenItem[] {
-  const items: ZenItem[] = [];
+}): { readonly items: ZenItem[]; readonly quiet: ZenItem[]; readonly left: number } {
+  const drafts: ItemDraft[] = [];
   const byThread = new Map<string, number>();
   const threads = new Map<string, ZenQueueThread>();
   for (const thread of input.threads) {
@@ -163,8 +216,8 @@ export function deriveZenQueue(input: {
     const kind = kindOf(thread);
     if (kind === null) continue;
     const key = threadKeyOf(thread.environmentId, thread.id);
-    byThread.set(key, items.length);
-    items.push({
+    byThread.set(key, drafts.length);
+    drafts.push({
       // A reply is named by its run, so Done on it never hides the thread's later replies. A
       // thread that asks keeps one key whatever it asks next; marks name the request answered.
       key:
@@ -197,11 +250,11 @@ export function deriveZenQueue(input: {
     if (owner !== undefined && effectiveSnoozed(owner, { now: input.now })) continue;
     const index = byThread.get(key);
     if (index !== undefined) {
-      const item = items[index]!;
-      items[index] = { ...item, openItems: [...item.openItems, openItem] };
+      const item = drafts[index]!;
+      drafts[index] = { ...item, openItems: [...item.openItems, openItem] };
       continue;
     }
-    items.push({
+    drafts.push({
       key: `open:${openItem.environmentId}:${openItem.itemId}`,
       kind: "openItem",
       requestId: null,
@@ -215,10 +268,50 @@ export function deriveZenQueue(input: {
       ]),
     });
   }
-  return items.sort(
-    (left, right) =>
-      rank(left) - rank(right) || left.since - right.since || left.key.localeCompare(right.key),
-  );
+
+  const needsThreads = new Set<string>();
+  const needsOpenItems = new Set<string>();
+  const resultOpenItems = new Set<string>();
+  for (const info of input.infoItems ?? []) {
+    if (info.state === "done") continue;
+    const open = info.kind === "decide" || info.kind === "act" || info.kind === "secret";
+    if (open && info.threadId !== null) {
+      needsThreads.add(threadKeyOf(info.environmentId, info.threadId));
+    }
+    if (info.about === undefined) continue;
+    const about = `${info.environmentId}:${info.about}`;
+    if (open) needsOpenItems.add(about);
+    else if (info.kind === "result" || info.kind === "failure") resultOpenItems.add(about);
+  }
+  const aboutAny = (draft: ItemDraft, set: ReadonlySet<string>) =>
+    draft.openItems.some((item) => set.has(`${item.environmentId}:${item.itemId}`));
+
+  const items: ZenItem[] = [];
+  const quiet: ZenItem[] = [];
+  for (const draft of drafts) {
+    const key = threadKeyOf(draft.thread.environmentId, draft.thread.threadId);
+    const digest =
+      draft.kind === "reply"
+        ? digestOf(threads.get(key), input.digests?.get(key))
+        : (input.digests?.get(key) ?? null);
+    let rank: DigestRank;
+    if (draft.kind === "approval" || draft.kind === "question") rank = 1;
+    else if (needsThreads.has(key) || aboutAny(draft, needsOpenItems)) rank = 1;
+    else if (draft.kind === "reply") rank = rankDigest(digest);
+    else rank = 3;
+    // His own request is never hidden, and a result on it reads as news.
+    if (rank !== 1 && aboutAny(draft, resultOpenItems)) rank = 2;
+    if (rank === "quiet" && draft.openItems.length > 0) rank = 3;
+    if (rank === "quiet") quiet.push({ ...draft, rank: 3, digest });
+    else items.push({ ...draft, rank, digest });
+  }
+  items.sort(compareItems);
+  return { items, quiet, left: items.length };
+}
+
+/** The queue alone; see `deriveZenQueueView`. */
+export function deriveZenQueue(input: Parameters<typeof deriveZenQueueView>[0]): ZenItem[] {
+  return deriveZenQueueView(input).items;
 }
 
 /** What one machine's open-request stream holds right now. */

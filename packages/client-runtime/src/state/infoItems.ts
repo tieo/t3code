@@ -4,11 +4,17 @@ import type {
   InfoItemsListResult,
   InfoTurnEnd,
   OpenItemId,
+  ThreadDigest,
   ThreadId,
 } from "@t3tools/contracts";
 
 /** An info item with the machine it came from. */
 export interface ClientInfoItem extends InfoItem {
+  readonly environmentId: EnvironmentId;
+}
+
+/** A thread's latest digest with the machine it came from. */
+export interface ClientThreadDigest extends ThreadDigest {
   readonly environmentId: EnvironmentId;
 }
 
@@ -103,6 +109,7 @@ export function readInfoItems(input: {
   const unknown: EnvironmentId[] = [];
   const items: ClientInfoItem[] = [];
   const turnEnds: ClientTurnEnd[] = [];
+  const digests: ClientThreadDigest[] = [];
   for (const machine of input.machines) {
     const known =
       machine.result._tag === "loaded"
@@ -115,8 +122,11 @@ export function readInfoItems(input: {
     for (const end of known.turnEnds) {
       turnEnds.push({ ...end, environmentId: machine.environmentId });
     }
+    for (const digest of known.digests ?? []) {
+      digests.push({ ...digest, environmentId: machine.environmentId });
+    }
   }
-  return { items, turnEnds, unknown, lastKnown };
+  return { items, turnEnds, digests, unknown, lastKnown };
 }
 
 /**
