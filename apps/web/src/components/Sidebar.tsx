@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
-import { attachSidebarTree } from "../lib/sidebarTree";
+import { attachSidebarTree, revealSidebarRow } from "../lib/sidebarTree";
 import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
@@ -3235,9 +3235,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         if (targetDraftId === undefined && !targetThread) return false;
         event.preventDefault();
         event.stopPropagation();
+        let navigation: Promise<unknown> | undefined;
         if (targetDraftId !== undefined) navigateToDraft(targetDraftId);
         else if (targetThread)
-          navigateToThread(scopeThreadRef(targetThread.environmentId, targetThread.id));
+          navigation = navigateToThread(
+            scopeThreadRef(targetThread.environmentId, targetThread.id),
+          );
+        // The route reveal only runs when the route changes; a jump to the open thread, scrolled
+        // away, still brings its row back into view.
+        void Promise.resolve(navigation).then(() =>
+          requestAnimationFrame(() => {
+            const row = threadListRef.current?.querySelector<HTMLElement>(
+              `[data-sidebar-row="${CSS.escape(targetRowKey)}"]`,
+            );
+            if (row) void revealSidebarRow(row);
+          }),
+        );
         return true;
       };
       // Traversal runs before a focused editor can consume the key. Jumps wait for the

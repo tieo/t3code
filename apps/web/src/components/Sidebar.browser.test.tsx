@@ -159,6 +159,72 @@ describe("sidebar header new thread", () => {
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
+  it("scrolls the thread a numbered jump opens into view", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const activeProject = project("active");
+    const threads = Array.from({ length: 40 }, (_, index) => ({
+      ...threadShell(activeProject.id, index),
+      activeOrderKey: `a${String(index).padStart(2, "0")}`,
+    }));
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReset();
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+    });
+    const root = createRootRoute({
+      component: () => (
+        <SidebarProvider>
+          <div className="flex h-[400px] w-64 min-w-0 flex-col overflow-hidden">
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>
+      ),
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({ getParentRoute: () => root, path: "/" }),
+        createRoute({ getParentRoute: () => root, path: "/$environmentId/$threadId" }),
+      ]),
+      history: createMemoryHistory({ initialEntries: ["/local/thread-39"] }),
+      disableGlobalCatchBoundary: true,
+    });
+    await using screen = await render(
+      <I18nProvider>
+        <RouterProvider router={router} />
+      </I18nProvider>,
+      { router: false },
+    );
+    const current = () =>
+      screen.container.querySelector<HTMLElement>('[data-sidebar-row][aria-current="page"]');
+    // The open thread sits at the bottom, so the first row is scrolled out of view.
+    await expect.poll(() => current()?.textContent ?? "").toContain("Thread 39");
+    const inView = (row: HTMLElement | null) => {
+      const viewport = row?.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+      if (!row || !viewport) return false;
+      const box = row.getBoundingClientRect();
+      const bounds = viewport.getBoundingClientRect();
+      return box.top >= bounds.top - 1 && box.bottom <= bounds.bottom + 1;
+    };
+    await expect.poll(() => inView(current())).toBe(true);
+
+    await userEvent.keyboard("{Control>}1{/Control}");
+    await expect.poll(() => current()?.textContent ?? "").toContain("Thread 0");
+    await expect.poll(() => inView(current())).toBe(true);
+
+    // A jump to the thread already open, scrolled away, still brings it back into view.
+    const viewport = current()!.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    viewport.scrollTop = viewport.scrollHeight;
+    await expect.poll(() => inView(current())).toBe(false);
+    await userEvent.keyboard("{Control>}1{/Control}");
+    await expect.poll(() => inView(current())).toBe(true);
+  });
+
   it("numbers the unsent draft at the top before the threads below it", async () => {
     const initial = useComposerDraftStore.getState();
     using stack = new DisposableStack();
