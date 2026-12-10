@@ -18163,7 +18163,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             item.type === "run_interrupt_request" &&
             item.providerTurnId !== null,
         );
-      if ((cancelled || stopped) && terminalStatus === "completed")
+      // A cancel marks a failed run only while it held the task open on a usage limit.
+      if (
+        ((cancelled || stopped) && terminalStatus === "completed") ||
+        (cancelled && terminalStatus === "failed")
+      )
         outcome = terminalStatus = "interrupted";
       // Every result the child sent is among its own transfers, far fewer than the parent's.
       const childTransfers = yield* projectionStore.getThreadRecords(childThreadId, [
@@ -20549,13 +20553,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const followUpRun = child.runs
           .filter((run) => run.delegatedTaskId === input.taskId)
           .toSorted((a, b) => b.ordinal - a.ordinal)[0];
+        const originalProgress = progressAfterTurn(child);
+        // A task held open on its child's usage limit is unsettled though its run ended.
+        const heldRun = followUpRun ?? originalProgress.resultRun;
+        const heldOnLimit =
+          heldRun !== undefined &&
+          (yield* childAwaitsLimitContinue(command.threadId, heldRun).pipe(
+            mapDispatchError(command),
+          ));
         const unsettled =
           followUpRun === undefined
             ? child.thread.forkedFrom?.type === "node" &&
               child.thread.forkedFrom.nodeId === input.taskId &&
-              progressAfterTurn(child).state !== "result_available"
+              (originalProgress.state !== "result_available" || heldOnLimit)
             : delegatedTaskTerminalStatus(runOutcome(followUpRun)) === null ||
-              delegatedTaskAwaitsWork(delegatedTaskRuns(child, input.taskId), child);
+              delegatedTaskAwaitsWork(delegatedTaskRuns(child, input.taskId), child) ||
+              heldOnLimit;
         yield* threadDispatch.withLock(
           command.threadId,
           Effect.gen(function* () {
