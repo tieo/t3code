@@ -23350,5 +23350,7 @@
   "d9f51aa633114ebb": "Värdkonfiguration",
   "84173d68900b5a55": "Meddelanden",
   "368eb73a01ecd1b4": "Synkronisering",
-  "5faf0c9cfdacd037": "Föregående försök"
+  "5faf0c9cfdacd037": "Föregående försök",
+  "fa992701333c0172": ["Not explained on this card: ", ["terms"]],
+  "34df501760bade5e": "Context missing"
 }

@@ -218,6 +218,7 @@ export function ZenItem(props: ZenItemProps) {
         since={item.since}
         onOpenProject={props.onOpenProject}
         onOpenThread={props.onOpenThread}
+        contextMissing={item.digest?.contextMissing}
         more={phone ? null : moreMenu}
       />
       {props.ended ? (

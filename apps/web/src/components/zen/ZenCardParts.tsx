@@ -4,6 +4,7 @@ import { useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
   CircleDashedIcon,
+  CircleHelpIcon,
   ClockIcon,
   CornerDownLeftIcon,
   EllipsisIcon,
@@ -44,9 +45,12 @@ export function ZenCardHeader({
   since,
   onOpenProject,
   onOpenThread,
+  contextMissing = [],
   more,
 }: {
   project: ProjectFaviconProject | null;
+  /** Terms a reader arriving cold still cannot follow; a quiet mark beside the time lists them. */
+  contextMissing?: ReadonlyArray<string> | undefined;
   /** When the item arrived, in epoch milliseconds. */
   since: number;
   onOpenProject: () => void;
@@ -76,6 +80,22 @@ export function ZenCardHeader({
         </SharedTooltipTrigger>
       ) : null}
       <span className="flex-1" />
+      {contextMissing.length > 0 ? (
+        <SharedTooltipTrigger
+          label={gt`Not explained on this card: ${{ terms: contextMissing.join(", ") }}`}
+          render={
+            <span
+              data-zen-context-missing=""
+              role="img"
+              aria-label={gt`Context missing`}
+              tabIndex={0}
+              className="shrink-0 rounded-lg p-1 text-muted-foreground/60 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            />
+          }
+        >
+          <CircleHelpIcon className="size-3.5" aria-hidden />
+        </SharedTooltipTrigger>
+      ) : null}
       <SharedTooltipTrigger
         label={gt`Open the thread at this message`}
         render={

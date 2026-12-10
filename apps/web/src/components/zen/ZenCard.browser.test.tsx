@@ -201,6 +201,43 @@ const tall = (width: number, height: number) => {
   return container;
 };
 
+describe("the context missing mark", () => {
+  const header = (contextMissing?: ReadonlyArray<string>) => (
+    <ZenCardHeader
+      project={null}
+      since={Date.parse("2026-12-10T20:21:00Z")}
+      onOpenProject={() => {}}
+      onOpenThread={() => {}}
+      contextMissing={contextMissing}
+      more={null}
+    />
+  );
+
+  it("sits beside the time, small and grey, and only when terms are missing", async () => {
+    {
+      await using screen = await render(header(["your mandate", "Dealer"]));
+      const mark = screen.container.querySelector("[data-zen-context-missing]");
+      const time = screen.container.querySelector("time");
+      expect(mark?.getAttribute("aria-label")).toBe("Context missing");
+      expect(mark!.compareDocumentPosition(time!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(mark!.getBoundingClientRect().width).toBeLessThanOrEqual(28);
+      expect(mark!.className).toContain("text-muted-foreground");
+    }
+    for (const none of [undefined, []]) {
+      await using screen = await render(header(none));
+      expect(screen.container.querySelector("[data-zen-context-missing]")).toBeNull();
+    }
+  });
+
+  it("lists the missing terms on hover", async () => {
+    await using screen = await render(header(["your mandate", "Dealer"]));
+    await userEvent.hover(screen.container.querySelector("[data-zen-context-missing]")!);
+    await expect
+      .poll(() => document.body.textContent)
+      .toContain("Not explained on this card: your mandate, Dealer");
+  });
+});
+
 describe("what each question is for", () => {
   const purposes = {
     q1: "To pick the NAS cache drive you asked for",

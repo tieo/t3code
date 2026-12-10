@@ -23215,5 +23215,7 @@
   "d9f51aa633114ebb": "Host config",
   "84173d68900b5a55": "Messages",
   "368eb73a01ecd1b4": "Sync",
-  "5faf0c9cfdacd037": "Previous attempt"
+  "5faf0c9cfdacd037": "Previous attempt",
+  "fa992701333c0172": ["Not explained on this card: ", ["terms"]],
+  "34df501760bade5e": "Context missing"
 }

@@ -22488,5 +22488,7 @@
   "d9f51aa633114ebb": "ホスト設定",
   "84173d68900b5a55": "メッセージ",
   "368eb73a01ecd1b4": "同期",
-  "5faf0c9cfdacd037": "前回の試行"
+  "5faf0c9cfdacd037": "前回の試行",
+  "fa992701333c0172": ["Not explained on this card: ", ["terms"]],
+  "34df501760bade5e": "Context missing"
 }
