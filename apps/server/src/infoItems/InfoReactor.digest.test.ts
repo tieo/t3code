@@ -116,6 +116,8 @@ const layerFor = (
     readonly startedBy?: string;
     /** The names he knows, as the judge is told them. */
     readonly known?: ReadonlyArray<string>;
+    /** Fields of the thread shell, as the run's failure left them. */
+    readonly shell?: Record<string, unknown>;
     /** Fields of the thread record, as the projection holds them. */
     readonly thread?: Record<string, unknown>;
   } = {},
@@ -137,6 +139,7 @@ const layerFor = (
               latestRunId: latestRun.id,
               title: "Slide log cleanup",
               projectId: "project-darts",
+              ...options.shell,
             })) as never,
           getThreadRecords: ((
             _threadId: ThreadId,
@@ -221,7 +224,11 @@ const scenario = <A, E>(
     /** One of his open requests to the thread. */
     readonly openRequest: (text: string) => Effect.Effect<void>;
     /** A run's end event, as the stream hands it over, then its digest finished. */
-    readonly endRun: (runId: string, endedAtMs: number) => Effect.Effect<void>;
+    readonly endRun: (
+      runId: string,
+      endedAtMs: number,
+      status?: "completed" | "failed" | "interrupted",
+    ) => Effect.Effect<void>;
   }) => Effect.Effect<A, E, ServerSettings.ServerSettingsService>,
   stored?: ReadonlyArray<(typeof messages)[number]>,
   options?: Parameters<typeof layerFor>[2],
@@ -249,12 +256,12 @@ const scenario = <A, E>(
         openItems
           .create({ text, kind: "request", askerThreadId: thread })
           .pipe(Effect.asVoid, Effect.orDie),
-      endRun: (runId, endedAtMs) =>
+      endRun: (runId, endedAtMs, status = "completed") =>
         reactions
           .handle({
             type: "run.updated",
             threadId: thread,
-            payload: { id: RunId.make(runId), status: "completed", completedAt: at(endedAtMs) },
+            payload: { id: RunId.make(runId), status, completedAt: at(endedAtMs) },
           } as unknown as OrchestrationV2DomainEvent)
           .pipe(Effect.andThen(reactions.digestsIdle)),
       sweep: reactions.sweep().pipe(Effect.orDie, Effect.andThen(reactions.digestsIdle)),
@@ -477,6 +484,54 @@ it.effect("an older run's digest, finishing later, never replaces a newer run's"
       }),
     [...messages, replyOf("run-new", 300_000), replyOf("run-old", 250_000)],
   ),
+);
+
+// A run that failed has no reply to digest: its card says what happened, with no model call.
+const failedRun = (
+  status: "failed" | "interrupted",
+  shell: Record<string, unknown>,
+  expected: unknown,
+) => {
+  prompts.length = 0;
+  return scenario(
+    () => Effect.succeed(answerWith(null)),
+    ({ infos, endRun }) =>
+      Effect.gen(function* () {
+        yield* endRun("run-failed", 400_000, status);
+        const digest = yield* digestOf(infos);
+        assert.deepStrictEqual(
+          [digest?.status, digest?.runId, digest?.runFailure, digest?.parts],
+          ["failed", "run-failed", expected, []],
+        );
+        assert.strictEqual(prompts.length, 0);
+      }),
+    undefined,
+    { shell },
+  );
+};
+
+it.effect("a run stopped by a usage limit is stored failed with its kind and the reset", () =>
+  failedRun(
+    "failed",
+    {
+      lastError: "You hit your limit",
+      lastErrorClass: "usage_limit",
+      usageLimitResetAt: "2026-12-10T20:00:00.000Z",
+    },
+    { kind: "usageLimit", resetsAt: "2026-12-10T20:00:00.000Z" },
+  ),
+);
+
+it.effect("a run that failed on the provider is stored failed with the provider's message", () =>
+  failedRun(
+    "failed",
+    { lastError: "Provider closed the connection", lastErrorClass: "transport_error" },
+    { kind: "providerError", message: "Provider closed the connection" },
+  ),
+);
+
+it.effect("an interrupted run is stored failed as interrupted", () =>
+  failedRun("interrupted", {}, { kind: "interrupted" }),
 );
 
 it.effect("a short one-line reply is skipped, and the wire says so with its run", () => {

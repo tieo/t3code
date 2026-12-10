@@ -19,6 +19,7 @@ import {
   ThreadId,
   ThreadDigest,
   ZenDigestDecided,
+  type ZenDigestRunFailure,
   type TellUserInput,
   tellUserRefusal,
   isWebUrl,
@@ -142,6 +143,7 @@ const decodeDigestBody = Schema.decodeUnknownOption(
       startedByHim: ThreadDigest.fields.startedByHim,
       context: ThreadDigest.fields.context,
       contextMissing: ThreadDigest.fields.contextMissing,
+      runFailure: ThreadDigest.fields.runFailure,
     }),
   ),
 );
@@ -177,6 +179,9 @@ const toDigest = (row: DigestRow): ThreadDigest => {
       ? { decided: body.value.decided }
       : {}),
     ...(body?._tag === "Some" && body.value.title !== undefined ? { title: body.value.title } : {}),
+    ...(body?._tag === "Some" && body.value.runFailure !== undefined
+      ? { runFailure: body.value.runFailure }
+      : {}),
     ...(body?._tag === "Some" && body.value.contextMissing !== undefined
       ? { contextMissing: body.value.contextMissing }
       : {}),
@@ -456,6 +461,16 @@ export class InfoItems extends Context.Service<
       readonly threadId: ThreadId;
       readonly runId: string;
       readonly endedAt: string;
+    }) => Effect.Effect<boolean, InfoItemsStorageError>;
+    /**
+     * Records that a thread's run failed or was interrupted: a failed digest that says why, so its
+     * card reads what happened. The same rule as beginDigest decides which run holds the thread.
+     */
+    readonly failRunDigest: (input: {
+      readonly threadId: ThreadId;
+      readonly runId: string;
+      readonly endedAt: string;
+      readonly failure: ZenDigestRunFailure;
     }) => Effect.Effect<boolean, InfoItemsStorageError>;
     /** The digests still waiting for an answer, oldest first: after a restart nothing makes them. */
     readonly pendingDigests: () => Effect.Effect<
@@ -1537,6 +1552,34 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("record a skipped digest in")),
   );
 
+  const failRunDigest = Effect.fn("InfoItems.failRunDigest")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly runId: string;
+      readonly endedAt: string;
+      readonly failure: ZenDigestRunFailure;
+    }) {
+      const at = yield* now;
+      const payload = encodeJson({ asks: [], parts: [], blocks: [], runFailure: input.failure });
+      const claimed = yield* sql`
+        INSERT INTO thread_digests
+          (thread_id, run_id, status, ended_at, created_at, model, message_ids_json, payload_json)
+        VALUES (${input.threadId}, ${input.runId}, 'failed', ${input.endedAt}, ${at}, NULL, '[]', ${payload})
+        ON CONFLICT(thread_id) DO UPDATE SET
+          run_id = excluded.run_id, status = 'failed', ended_at = excluded.ended_at,
+          created_at = excluded.created_at, model = NULL,
+          message_ids_json = '[]', payload_json = excluded.payload_json
+        WHERE excluded.ended_at >= thread_digests.ended_at
+          AND excluded.run_id != thread_digests.run_id
+        RETURNING run_id
+      `;
+      if (claimed.length === 0) return false;
+      yield* changed;
+      return true;
+    },
+    Effect.mapError(storageError("record a failed run in")),
+  );
+
   const pendingDigests = Effect.fn("InfoItems.pendingDigests")(
     function* () {
       return yield* sql<{
@@ -1723,6 +1766,7 @@ const make = Effect.gen(function* () {
     limitSlotNeeded,
     beginDigest,
     skipDigest,
+    failRunDigest,
     pendingDigests,
     earlierDigest,
     openRequests,

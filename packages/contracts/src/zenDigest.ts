@@ -38,6 +38,7 @@ export const ZEN_DIGEST_TITLE_LIMIT = 70;
 export const ZEN_DIGEST_SHORT_LIMIT = 14;
 export const ZEN_DIGEST_FOR_LIMIT = 200;
 export const ZEN_DIGEST_MAX_MISSING = 8;
+export const ZEN_DIGEST_RUN_FAILURE_MESSAGE_LIMIT = 300;
 export const ZEN_DIGEST_MISSING_TERM_LIMIT = 80;
 export const ZEN_DIGEST_CONTEXT_LIMIT = 240;
 export const ZEN_DIGEST_MAX_OPTIONS = 5;
@@ -129,10 +130,24 @@ export type ZenDigestOutput = typeof ZenDigestOutput.Type;
 export const ThreadDigestStatus = Schema.Literals(["pending", "ready", "failed", "skipped"]);
 export type ThreadDigestStatus = typeof ThreadDigestStatus.Type;
 
+/**
+ * Why a run that ended without a reply left no digest: a usage limit (with its reset when known),
+ * an error of the provider (with its own message), or an interruption. The card and board say it
+ * in plain words; no model reads the run.
+ */
+export const ZenDigestRunFailure = Schema.Struct({
+  kind: Schema.Literals(["usageLimit", "providerError", "interrupted"]),
+  resetsAt: Schema.optional(IsoDateTime),
+  message: Schema.optional(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_RUN_FAILURE_MESSAGE_LIMIT))),
+});
+export type ZenDigestRunFailure = typeof ZenDigestRunFailure.Type;
+
 export const ThreadDigest = Schema.Struct({
   threadId: ThreadId,
   /** What the card decides or the one thing to know; absent on digests made before v3. */
   title: Schema.optional(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_TITLE_LIMIT))),
+  /** Set with status failed when the run itself failed or was interrupted, not the digest. */
+  runFailure: Schema.optional(ZenDigestRunFailure),
   /**
    * Terms a reader arriving cold still cannot understand after the digest was made once more;
    * the card shows a quiet mark. Absent when the card stands on its own or was never judged.

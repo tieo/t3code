@@ -5,6 +5,8 @@
 import {
   CommandId,
   ZEN_DIGEST_MAX_MISSING,
+  ZEN_DIGEST_RUN_FAILURE_MESSAGE_LIMIT,
+  type ZenDigestRunFailure,
   ZEN_DIGEST_MISSING_TERM_LIMIT,
   type InfoItem,
   InfoItemId,
@@ -570,6 +572,49 @@ const make = Effect.gen(function* () {
     }
   });
 
+  /**
+   * A run that failed or was interrupted has no reply to read, so its card gets a failed digest
+   * that says why and no model is called. The failure comes from what the thread recorded.
+   */
+  const digestFailedRun = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    run: {
+      readonly id: RunId;
+      readonly status: string;
+      readonly completedAt: DateTime.Utc | null;
+      readonly delegatedTaskId?: unknown;
+      readonly outputSchema?: unknown;
+    },
+  ) {
+    if (!firstCompletion(run.id)) return;
+    if (run.delegatedTaskId !== undefined || run.outputSchema !== undefined) return;
+    const { thread } = yield* projections.getThreadRecords(threadId, ["messages", "turnItems"], {
+      messageRoles: ["assistant"],
+      messageRunIds: [run.id],
+      turnItemRunId: run.id,
+    });
+    if (thread.archivedAt !== null || thread.deletedAt !== null) return;
+    if (!isListedThreadLineage(thread.lineage) || thread.lineage.parentThreadId !== null) return;
+    const shell = yield* projections.getThreadShell(threadId);
+    const failure: ZenDigestRunFailure =
+      run.status === "interrupted"
+        ? { kind: "interrupted" }
+        : shell?.lastErrorClass === "usage_limit"
+          ? {
+              kind: "usageLimit",
+              ...(shell.usageLimitResetAt == null ? {} : { resetsAt: shell.usageLimitResetAt }),
+            }
+          : {
+              kind: "providerError",
+              ...(shell?.lastError == null || shell.lastError === ""
+                ? {}
+                : { message: shell.lastError.slice(0, ZEN_DIGEST_RUN_FAILURE_MESSAGE_LIMIT) }),
+            };
+    const endedAt = DateTime.formatIso(run.completedAt ?? (yield* DateTime.now));
+    yield* infos.failRunDigest({ threadId, runId: run.id, endedAt, failure });
+    yield* Effect.logInfo("zen digest of a failed run", { runId: run.id, failure: failure.kind });
+  });
+
   const handle: InfoReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type === "thread.archived" || event.type === "thread.deleted") {
@@ -579,8 +624,12 @@ const make = Effect.gen(function* () {
         );
       }
       if (event.type === "thread.unarchived") return yield* infos.restoreThread(event.threadId);
-      if (event.type !== "run.updated" || event.payload.status !== "completed") return;
+      if (event.type !== "run.updated") return;
       const run = event.payload;
+      if (run.status === "failed" || run.status === "interrupted") {
+        return yield* digestFailedRun(event.threadId, run);
+      }
+      if (run.status !== "completed") return;
       if (!firstCompletion(run.id)) return;
       // A delegated child or a structured run answers its caller, never the user.
       if (run.delegatedTaskId !== undefined || run.outputSchema !== undefined) return;
@@ -783,7 +832,10 @@ const make = Effect.gen(function* () {
     const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) =>
-        (event.type === "run.updated" && event.payload.status === "completed") ||
+        (event.type === "run.updated" &&
+          (event.payload.status === "completed" ||
+            event.payload.status === "failed" ||
+            event.payload.status === "interrupted")) ||
         event.type === "thread.archived" ||
         event.type === "thread.unarchived" ||
         event.type === "thread.deleted"
