@@ -277,7 +277,10 @@ import {
   backgroundWorkNotification,
 } from "@t3tools/provider-core/server/notification";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { consumeTranscriptEdited } from "../../sessionEditor/transcriptEditedSignal.ts";
+import {
+  consumeTranscriptEdited,
+  registerLiveWorkProbe,
+} from "../../sessionEditor/transcriptEditedSignal.ts";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
@@ -14697,6 +14700,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           return false;
         });
+
+        // The session editor asks before it rewrites a transcript this process would keep stale.
+        const unregisterLiveWorkProbe = registerLiveWorkProbe((nativeThreadId) =>
+          Effect.gen(function* () {
+            const live = yield* Ref.get(queryContext);
+            return (
+              live !== null &&
+              live.nativeThreadId === nativeThreadId &&
+              !live.stopping &&
+              ((yield* liveProcessRunsBackgroundWork(live)) ||
+                scheduledWakeupsByNativeThread.has(nativeThreadId))
+            );
+          }),
+        );
+        yield* Effect.addFinalizer(() => Effect.sync(unregisterLiveWorkProbe));
 
         const claudeProjectsDir = Effect.gen(function* () {
           const configuredDir = adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim() ?? "";

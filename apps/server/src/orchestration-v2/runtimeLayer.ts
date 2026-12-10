@@ -249,7 +249,9 @@ const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
   Layer.provide(Layer.merge(layerCheckpointCaptureServiceProvided, ProjectionStore.layer)),
 );
 
-const layerSessionEditor = SessionEditor.layer.pipe(Layer.provide(ProjectionStore.layer));
+const layerSessionEditor = SessionEditor.layer.pipe(
+  Layer.provide(Layer.merge(ProjectionStore.layer, layerProviderSessionManagerProvided)),
+);
 
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(

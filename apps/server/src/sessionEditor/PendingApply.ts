@@ -45,7 +45,26 @@ export interface PendingApplyBackend {
 }
 
 const entriesJson = Schema.fromJsonString(Schema.Array(Schema.Unknown));
-const decodeEntries = Schema.decodeUnknownSync(entriesJson);
+const decodeEntryList = Schema.decodeUnknownSync(entriesJson);
+const entryShape = Schema.Struct({
+  threadId: Schema.String,
+  mode: Schema.Literals(["after_turn", "now"]),
+  armId: Schema.String,
+  armedAt: Schema.Number,
+  baseRevision: Schema.String,
+  state: Schema.Literals(["armed", "firing", "refused"]),
+});
+const isEntry = Schema.is(entryShape);
+/** Entries that do not have the expected shape are dropped and returned beside the valid ones. */
+const decodeEntries = (text: string) => {
+  const dropped: Array<unknown> = [];
+  const entries = decodeEntryList(text).filter((raw) => {
+    const valid = isEntry(raw);
+    if (!valid) dropped.push(raw);
+    return valid;
+  });
+  return { entries: entries as unknown as ReadonlyArray<PendingApplyEntry>, dropped };
+};
 const encodeEntries = Schema.encodeSync(entriesJson);
 
 const asError = (cause: unknown) =>
@@ -66,8 +85,13 @@ export const fileBackend = Effect.fn("PendingApply.fileBackend")(function* (file
   const platform = yield* HostProcess.Platform;
   const backend: PendingApplyBackend = {
     load: fs.readFileString(file).pipe(
-      Effect.map((text): ReadonlyArray<PendingApplyEntry> => {
-        return decodeEntries(text) as ReadonlyArray<PendingApplyEntry>;
+      Effect.flatMap((text) => {
+        const { entries, dropped } = decodeEntries(text);
+        return dropped.length === 0
+          ? Effect.succeed(entries)
+          : Effect.logWarning("session editor dropped corrupt pending apply entries", {
+              count: dropped.length,
+            }).pipe(Effect.as(entries));
       }),
       Effect.catchIf(
         (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
@@ -288,6 +312,9 @@ export const make = (
     if (input.mode === "now" && running) {
       const stopped = yield* Effect.result(ports.interruptTurn(input.threadId));
       if (stopped._tag === "Failure") return yield* refuse(entry, stopped.failure.message);
+      // The stopped turn appended to the file after the client read it; the changes address entries
+      // by id, so the file as it stands after the stop is the base.
+      yield* store.put({ ...entry, baseRevision: REVISION_AT_TURN_END });
     }
     const outcome = yield* fire(entry);
     return outcome ?? ({ _tag: "Armed", armId: entry.armId, waitingForTurn: false } as const);
