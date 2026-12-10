@@ -413,11 +413,17 @@ describe("deriveZenBoard", () => {
     expect(rowOf(result, "p-c").rank).toBe(3);
   });
 
-  it("starts the numbers at 1 again when the first project left the queue", () => {
-    const { board: result } = board({
-      threads: [thread("b", "p-b", asking(at("09:00"))), thread("c", "p-c", finished(at("11:00")))],
+  it("starts the numbers at 1 again once the first project is answered and moves to You answered", () => {
+    const { board: result, queue } = board({
+      threads: [
+        thread("a", "p-a", asking(at("08:00"))),
+        thread("b", "p-b", asking(at("09:00"))),
+        thread("c", "p-c", finished(at("11:00"))),
+      ],
       answered: [{ thread: ref("a"), at: at("11:58"), text: "x" }],
     });
+    expect(queue.items).toHaveLength(3);
+    expect(rowOf(result, "p-a").section).toBe("answered");
     expect(rowOf(result, "p-b").rank).toBe(1);
     expect(rowOf(result, "p-c").rank).toBe(2);
   });
