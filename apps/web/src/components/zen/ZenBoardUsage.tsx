@@ -1,7 +1,7 @@
 import { formatEta } from "@t3tools/client-runtime/state/info-items";
 import type { ZenBoard } from "@t3tools/client-runtime/state/zen-board";
 import { part, plural, T, useGT, useLocale, Var } from "gt-react";
-import { GaugeIcon } from "lucide-react";
+import { CircleHelpIcon, GaugeIcon } from "lucide-react";
 
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -19,7 +19,24 @@ export function ZenBoardUsage({
   const gt = useGT();
   const locale = useLocale();
   const now = Date.parse(useZenNow());
-  if (usage.seats.length === 0) return null;
+  if (usage.seats.length === 0) {
+    if (usage.known) return null;
+    return (
+      <SharedTooltipTrigger
+        label={gt`Open usage`}
+        render={
+          <button
+            type="button"
+            onClick={onOpenUsage}
+            className="inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 rounded-lg border border-border px-2.5 py-1 text-start text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          />
+        }
+      >
+        <CircleHelpIcon aria-hidden className="size-3.5 shrink-0" />
+        <T context="usage limits were not read yet">Usage not read yet</T>
+      </SharedTooltipTrigger>
+    );
+  }
   const when = (eta: string, kind: "known" | "estimate" | undefined) =>
     formatEta({ eta, etaKind: kind ?? "known", now, locale });
   const count = usage.seats.length;

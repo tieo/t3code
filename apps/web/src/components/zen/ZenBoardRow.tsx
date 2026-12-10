@@ -179,6 +179,7 @@ export function QuietLine({
   onOpen: (thread: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
+  const sessionLabel = useSessionLabel();
   return (
     <SharedTooltipTrigger
       label={gt`Open this session`}
@@ -192,7 +193,7 @@ export function QuietLine({
     >
       <LoaderIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
       <span className="min-w-0 wrap-anywhere">
-        {line.headline.kind === "none" ? "-" : line.headline.text}
+        {line.headline.kind === "state" ? sessionLabel(line.headline.state) : line.headline.text}
       </span>
     </SharedTooltipTrigger>
   );
@@ -262,6 +263,7 @@ export function ZenBoardRow({
 }) {
   const gt = useGT();
   const askLabel = useAskLabel();
+  const sessionLabel = useSessionLabel();
   const age = useAge();
   const needs = row.section === "need";
   const headline = (() => {
@@ -295,13 +297,8 @@ export function ZenBoardRow({
             <span className="wrap-anywhere">{row.headline.text}</span>
           </span>
         );
-      case "none":
-        return (
-          <span className="flex items-center gap-1.5 text-muted-foreground">
-            <CircleHelpIcon aria-hidden className="size-3.5 shrink-0" />
-            <T context="a project has no message to show">Nothing to show yet</T>
-          </span>
-        );
+      case "state":
+        return <span className="text-muted-foreground">{sessionLabel(row.headline.state)}</span>;
     }
   })();
   const open = row.card !== null || row.latest !== null;
@@ -333,16 +330,16 @@ export function ZenBoardRow({
     >
       <span
         className={cn(
-          "col-start-1 row-start-1 text-end text-xs leading-5 font-semibold tabular-nums @[600px]:col-auto @[600px]:row-auto @[600px]:text-xs",
+          "col-start-1 row-start-1 flex h-5 items-center justify-end text-xs font-semibold tabular-nums @[600px]:col-auto @[600px]:row-auto",
           needs ? "text-warning-foreground" : "text-muted-foreground",
         )}
       >
         {row.section === "answered" ? (
-          <CheckCheckIcon aria-hidden className="ms-auto size-3.5" />
+          <CheckCheckIcon aria-hidden className="size-3.5" />
         ) : row.rank !== null ? (
           row.rank
         ) : row.working > 0 ? (
-          <LoaderIcon aria-hidden className="ms-auto size-3.5" />
+          <LoaderIcon aria-hidden className="size-3.5" />
         ) : null}
       </span>
       <SharedTooltipTrigger

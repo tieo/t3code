@@ -267,7 +267,7 @@ describe("deriveZenBoard", () => {
       digests: [digest("a", [], "pending")],
       infoItems: [],
     }).board;
-    expect(rowOf(pending, "p-a").headline.kind).toBe("none");
+    expect(rowOf(pending, "p-a").headline).toEqual({ kind: "state", state: "waiting" });
     const withNote = board({
       threads: [thread("a", "p-a", finished(at("11:00")))],
       openItems: [owed("a", { lastNote: "Rebuilding the index\nmore" })],
@@ -335,6 +335,7 @@ describe("deriveZenBoard", () => {
     expect(result.usage.seats).toHaveLength(3);
     expect(result.usage.firstBack).toBe(at("17:00"));
     expect(board({ threads: [thread("a", "p1")] }).board.usage).toEqual({
+      known: true,
       seats: [],
       firstBack: null,
     });
@@ -372,6 +373,54 @@ describe("deriveZenBoard", () => {
         headline: { kind: "digest", text: "Building the web client shell" },
       },
     ]);
+  });
+
+  it("numbers the rows in the order shown, without gaps, however many cards a project holds", () => {
+    const { board: result, queue } = board({
+      threads: [
+        thread("a1", "p-a", asking(at("08:00"))),
+        thread("a2", "p-a", asking(at("08:30"))),
+        thread("b", "p-b", asking(at("09:00"))),
+        thread("c", "p-c", finished(at("11:00"))),
+      ],
+    });
+    expect(queue.items).toHaveLength(4);
+    expect(rowOf(result, "p-a").rank).toBe(1);
+    expect(rowOf(result, "p-b").rank).toBe(2);
+    expect(rowOf(result, "p-c").rank).toBe(3);
+  });
+
+  it("starts the numbers at 1 again when the first project left the queue", () => {
+    const { board: result } = board({
+      threads: [thread("b", "p-b", asking(at("09:00"))), thread("c", "p-c", finished(at("11:00")))],
+      answered: [{ thread: ref("a"), at: at("11:58"), text: "x" }],
+    });
+    expect(rowOf(result, "p-b").rank).toBe(1);
+    expect(rowOf(result, "p-c").rank).toBe(2);
+  });
+
+  it("never leaves a row without words: no message shows the session's state", () => {
+    const { board: result } = board({ threads: [thread("a", "p-a", working(at("11:00")))] });
+    expect(rowOf(result, "p-a").headline).toEqual({ kind: "state", state: "working" });
+  });
+
+  it("tells whether usage was read at all, so an unread usage is unknown, not absent", () => {
+    const base = board({ threads: [thread("a", "p1")] });
+    expect(base.board.usage.known).toBe(true);
+    const overview = deriveZenOverview({
+      threads: [thread("a", "p1")],
+      openItems: [],
+      infoItems: [],
+      turnEnds: [],
+      now: NOW,
+    });
+    const unread = deriveZenBoard({
+      overview,
+      queue: base.queue,
+      usageRead: false,
+      now: NOW,
+    });
+    expect(unread.usage.known).toBe(false);
   });
 
   it("counts the cards left after the one in view, never below zero", () => {

@@ -108,6 +108,7 @@ const board: Board = {
     working: sections[3]!.rows.length,
   },
   usage: {
+    known: true,
     seats: [
       "Anthropic Claude seat of a person with a very long name",
       "Antigravity Claude Opus 5.5 on the second account",

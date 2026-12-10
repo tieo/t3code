@@ -39,7 +39,8 @@ export type ZenBoardHeadline =
   | { readonly kind: "digest"; readonly text: string }
   /** The agent's own first line: a progress note or request of the user, or a message with no digest. */
   | { readonly kind: "line"; readonly text: string; readonly pending: boolean }
-  | { readonly kind: "none" };
+  /** No message at all: what the session is doing. */
+  | { readonly kind: "state"; readonly state: ZenBoardSessionState };
 
 export type ZenBoardAsk =
   | { readonly kind: "approval" }
@@ -120,6 +121,8 @@ export interface ZenBoard {
   };
   /** Seats a usage limit holds, and when the first is back. */
   readonly usage: {
+    /** False while no provider has reported its usage yet: the seats are then unknown, not none. */
+    readonly known: boolean;
     readonly seats: ReadonlyArray<ZenLimitPill>;
     readonly firstBack: string | null;
   };
@@ -156,6 +159,7 @@ function headlineOf(
   item: ZenItem | null,
   digest: ThreadDigest | null,
   row: ZenOverviewRow | undefined,
+  now: number,
 ): { headline: ZenBoardHeadline; topic: string | null } {
   const lead = digest?.status === "ready" ? leadPart(digest) : null;
   if (lead !== null) {
@@ -166,7 +170,12 @@ function headlineOf(
   const note = item?.openItems[0]?.lastNote ?? null;
   const own = note ?? item?.openItems[0]?.text ?? row?.top?.text ?? row?.turnEnd?.lastMessage ?? "";
   const line = firstLine(own);
-  if (line === "") return { headline: { kind: "none" }, topic: null };
+  if (line === "") {
+    return {
+      headline: { kind: "state", state: row === undefined ? "idle" : sessionStateOf(row, now) },
+      topic: null,
+    };
+  }
   return { headline: { kind: "line", text: line, pending }, topic: null };
 }
 
@@ -193,6 +202,8 @@ export function deriveZenBoard(input: {
   };
   readonly digests?: ReadonlyMap<string, ThreadDigest>;
   readonly answered?: ReadonlyArray<ZenBoardAnswered>;
+  /** Whether any provider reported its usage; absent counts as read. */
+  readonly usageRead?: boolean;
   readonly now: string;
 }): ZenBoard {
   const now = Date.parse(input.now);
@@ -236,7 +247,7 @@ export function deriveZenBoard(input: {
     const part = item.digest?.parts[0];
     const headline: ZenBoardHeadline =
       part === undefined
-        ? headlineOf(item, null, rowsOfThread.get(threadKey(item.thread))).headline
+        ? headlineOf(item, null, rowsOfThread.get(threadKey(item.thread)), now).headline
         : { kind: "digest", text: part.headline };
     quietOf.set(key, [
       ...(quietOf.get(key) ?? []),
@@ -288,6 +299,7 @@ export function deriveZenBoard(input: {
       top?.item ?? null,
       digestOf(subject),
       subject === undefined ? undefined : rowsOfThread.get(threadKey(subject)),
+      now,
     );
     const section: ZenBoardSectionId =
       answered !== null
@@ -332,9 +344,18 @@ export function deriveZenBoard(input: {
         ? (right.answered?.at ?? "").localeCompare(left.answered?.at ?? "") ||
           left.key.localeCompare(right.key)
         : byUpdated(left, right);
-  const sections = ZEN_BOARD_SECTION_ORDER.map((id) => ({
+  const sorted = ZEN_BOARD_SECTION_ORDER.map((id) => ({
     id,
     rows: rows.filter((row) => row.section === id).sort(order(id)),
+  }));
+  // The numbers count the rows in the order shown, so a project with two cards leaves no gap.
+  let place = 0;
+  const sections = sorted.map((section) => ({
+    id: section.id,
+    rows:
+      section.id === "need" || section.id === "new"
+        ? section.rows.map((row) => ({ ...row, rank: (place += 1) }))
+        : section.rows,
   }));
   const count = (id: ZenBoardSectionId) => sections.find((s) => s.id === id)!.rows.length;
   const seats = input.overview.limits;
@@ -347,6 +368,7 @@ export function deriveZenBoard(input: {
       working: count("working"),
     },
     usage: {
+      known: input.usageRead ?? true,
       seats,
       firstBack:
         seats.flatMap((seat) => (seat.eta === undefined ? [] : [seat.eta])).sort()[0] ?? null,

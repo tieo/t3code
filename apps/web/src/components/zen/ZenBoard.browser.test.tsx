@@ -3,6 +3,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { render } from "../../../test/render";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ZenBoard } from "./ZenBoard";
@@ -39,7 +40,7 @@ const board: Board = {
     { id: "quiet", rows: [] },
   ],
   counts: { all: 2, need: 2, new: 0, working: 0 },
-  usage: { seats: [], firstBack: null },
+  usage: { known: true, seats: [], firstBack: null },
 };
 
 function setup() {
@@ -90,5 +91,75 @@ describe("Zen board keys", () => {
     await using _screen = await render(ui, { router: false });
     await page.getByRole("button", { name: /Resume Zen · 45 left/ }).click();
     expect(calls.onResume).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Zen board rows", () => {
+  const withRows = (rows: ZenBoardRow[], usage: Board["usage"] = board.usage): Board => ({
+    ...board,
+    sections: [
+      {
+        id: "answered",
+        rows: rows.filter((entry) => entry.section === "answered"),
+      },
+      { id: "need", rows: [] },
+      { id: "new", rows: [] },
+      { id: "working", rows: rows.filter((entry) => entry.section === "working") },
+      { id: "quiet", rows: [] },
+    ],
+    usage,
+  });
+  const ui = (value: Board) => (
+    <SharedTooltipProvider>
+      <ZenBoard
+        board={value}
+        projectName={(entry) => entry.key}
+        left={1}
+        unknown={[]}
+        hostFilter={null}
+        initialSelected={null}
+        fromZen
+        onOpenCard={() => {}}
+        onOpenThread={() => {}}
+        onWriteTo={() => {}}
+        onResume={() => {}}
+        onLeave={() => {}}
+        onOpenUsage={() => {}}
+      />
+    </SharedTooltipProvider>
+  );
+
+  it("centres the You answered check on its project's line", async () => {
+    const answered = {
+      ...row("gamma", "answered", null),
+      answered: { thread: thread("gamma"), at: "2026-12-10T11:58:00.000Z", text: "Fine" },
+    };
+    await using screen = await render(ui(withRows([answered])), { router: false });
+    const check = screen.container.querySelector("[data-zen-board-row] svg")!;
+    const name = [...screen.container.querySelectorAll("[data-zen-board-row] button span")].find(
+      (span) => span.textContent === "gamma",
+    )!;
+    const middle = (element: Element) => {
+      const box = element.getBoundingClientRect();
+      return box.top + box.height / 2;
+    };
+    expect(Math.abs(middle(check) - middle(name))).toBeLessThanOrEqual(1);
+  });
+
+  it("says what the session does when a project has no message", async () => {
+    const quiet = {
+      ...row("delta", "working", null),
+      headline: { kind: "state" as const, state: "working" as const },
+    };
+    await using _screen = await render(ui(withRows([quiet])), { router: false });
+    await expect.element(page.getByText("Working", { exact: true }).first()).toBeVisible();
+  });
+
+  it("shows usage as unknown while no provider has reported it", async () => {
+    await using _screen = await render(
+      ui(withRows([], { known: false, seats: [], firstBack: null })),
+      { router: false },
+    );
+    await expect.element(page.getByText("Usage not read yet")).toBeVisible();
   });
 });

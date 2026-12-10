@@ -17,7 +17,7 @@ const row = (key: string, section: ZenBoardRow["section"]): ZenBoardRow => ({
   rank: null,
   card: null,
   latest: null,
-  headline: { kind: "none" },
+  headline: { kind: "state", state: "idle" },
   ask: null,
   topic: null,
   at: null,
@@ -39,7 +39,7 @@ const board: ZenBoard = {
     { id: "quiet", rows: [row("e", "quiet")] },
   ],
   counts: { all: 5, need: 2, new: 1, working: 1 },
-  usage: { seats: [], firstBack: null },
+  usage: { known: true, seats: [], firstBack: null },
 };
 
 describe("zen board tabs and keys", () => {

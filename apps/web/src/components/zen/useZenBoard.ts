@@ -3,12 +3,32 @@ import type { ClientThreadDigest } from "@t3tools/client-runtime/state/info-item
 import { deriveZenBoard } from "@t3tools/client-runtime/state/zen-board";
 import { deriveZenQueueView } from "@t3tools/client-runtime/state/zen-queue";
 
+import { useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+
+import { useEnvironments } from "~/state/environments";
 import { useVisibleThreadShells } from "~/state/entities";
+import { serverEnvironment } from "~/state/server";
 import { useInfoItems } from "../infoItems/useInfoItems";
 import { useOpenRequests, useZenNow } from "./useZenQueue";
 import { useZenOverview } from "./useZenOverview";
 import { zenAnsweredFromSent } from "./zenBoard.logic";
 import { useZenStore } from "./zenStore";
+
+// Whether any provider of these environments reported its usage: until one has, no seat is known.
+const usageReadAtom = Atom.family((key: string) =>
+  Atom.make((get) =>
+    key
+      .split("\n")
+      .filter(Boolean)
+      .some((id) =>
+        (get(serverEnvironment.providersValueAtom(id as EnvironmentId)) ?? []).some(
+          (provider) => provider.usageLimits !== undefined,
+        ),
+      ),
+  ),
+);
 
 type Input = {
   readonly deps: ReadonlyArray<unknown>;
@@ -41,9 +61,13 @@ export function useZenBoard() {
   const info = useInfoItems({ digests: true });
   const now = useZenNow();
   const sent = useZenStore((state) => state.sent);
+  const { environments } = useEnvironments();
+  const usageRead = useAtomValue(
+    usageReadAtom(environments.map(({ environmentId }) => environmentId).sort().join("\n")),
+  );
   const shown = hosts.chosen.join("\n");
   const { board } = boardOf({
-    deps: [overview, threads, open.items, info.items, info.digests, now, shown, sent],
+    deps: [overview, threads, open.items, info.items, info.digests, now, shown, sent, usageRead],
     derive: () => {
       const digests = new Map<string, ClientThreadDigest>(
         info.digests.map((digest) => [`${digest.environmentId}:${digest.threadId}`, digest]),
