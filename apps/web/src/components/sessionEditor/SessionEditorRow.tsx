@@ -77,7 +77,7 @@ export function EditorRow(props: EditorRowProps) {
           if (event.shiftKey) props.onPick(true);
         }}
         className={cn(
-          "group/row relative mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-1 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          "group/row relative mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-1 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
           own ? "items-end" : "items-start",
           notRead && "opacity-55",
           picked && "ring-2 ring-primary/60",
