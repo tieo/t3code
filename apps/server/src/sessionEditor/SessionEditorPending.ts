@@ -61,7 +61,7 @@ const asPendingError = (cause: unknown) =>
  * Armed applies: "after this turn" waits for the thread's turn to end, "now" stops the turn first.
  * Entries live in a file so a restart still applies them; `recover` runs once at startup.
  */
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const editor = yield* SessionEditor.SessionEditor;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const config = yield* ServerConfig.ServerConfig;
@@ -114,18 +114,17 @@ export const make = Effect.gen(function* () {
         ),
         Effect.mapError(asPendingError),
       ),
-    apply: (entry) =>
-      Effect.gen(function* () {
-        const revision =
-          entry.baseRevision === PendingApply.REVISION_AT_TURN_END
-            ? ((yield* editor.status(entry.threadId)).revision ?? entry.baseRevision)
-            : entry.baseRevision;
-        yield* editor.apply({
-          threadId: entry.threadId,
-          revision,
-          operations: entry.changes as ReadonlyArray<SessionEditorOperation>,
-        });
-      }).pipe(Effect.mapError(asPendingError)),
+    apply: Effect.fn("SessionEditorPending.apply")(function* (entry: PendingApply.PendingApplyEntry) {
+      const revision =
+        entry.baseRevision === PendingApply.REVISION_AT_TURN_END
+          ? ((yield* editor.status(entry.threadId)).revision ?? entry.baseRevision)
+          : entry.baseRevision;
+      yield* editor.apply({
+        threadId: entry.threadId,
+        revision,
+        operations: entry.changes as ReadonlyArray<SessionEditorOperation>,
+      });
+    }, Effect.mapError(asPendingError)),
     now: () => Date.now(),
   });
 
