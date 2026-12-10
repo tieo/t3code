@@ -168,6 +168,17 @@ import {
   SESSION_EDITOR_TAB_METHODS,
 } from "./sessionEditorTabs.ts";
 import {
+  SessionEditorApplyInput,
+  SessionEditorApplyResult,
+  SessionEditorError,
+  SessionEditorPutBackInput,
+  SessionEditorPutBackResult,
+  SessionEditorReadEntryInput,
+  SessionEditorReadEntryResult,
+  SessionEditorReadInput,
+  SessionEditorReadResult,
+} from "./sessionEditor.ts";
+import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetCreateUrlResult,
@@ -588,6 +599,10 @@ export const WS_METHODS = {
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
   ...SESSION_EDITOR_TAB_METHODS,
+  sessionEditorRead: "sessionEditor.read",
+  sessionEditorReadEntry: "sessionEditor.readEntry",
+  sessionEditorApply: "sessionEditor.apply",
+  sessionEditorPutBack: "sessionEditor.putBack",
   assetsCreateUrl: "assets.createUrl",
   assetsPersistChatAttachments: "assets.persistChatAttachments",
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
@@ -1995,6 +2010,30 @@ const WsAgentSessionsScanRpc = Rpc.make(WS_METHODS.agentSessionsScan, {
   error: Schema.Union([AgentSessionScanError, EnvironmentAuthorizationError]),
 });
 
+const WsSessionEditorReadRpc = Rpc.make(WS_METHODS.sessionEditorRead, {
+  payload: SessionEditorReadInput,
+  success: SessionEditorReadResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorReadEntryRpc = Rpc.make(WS_METHODS.sessionEditorReadEntry, {
+  payload: SessionEditorReadEntryInput,
+  success: SessionEditorReadEntryResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorApplyRpc = Rpc.make(WS_METHODS.sessionEditorApply, {
+  payload: SessionEditorApplyInput,
+  success: SessionEditorApplyResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorPutBackRpc = Rpc.make(WS_METHODS.sessionEditorPutBack, {
+  payload: SessionEditorPutBackInput,
+  success: SessionEditorPutBackResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
 const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
   payload: AgentSessionImportInput,
   success: AgentSessionImportResult,
@@ -3098,6 +3137,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsSessionEditorMemoryDeleteRpc,
   WsSessionEditorMemoryRestoreRpc,
   WsSessionEditorMessagesListRpc,
+  WsSessionEditorReadRpc,
+  WsSessionEditorReadEntryRpc,
+  WsSessionEditorApplyRpc,
+  WsSessionEditorPutBackRpc,
   WsAssetsCreateUrlRpc,
   WsAssetsPersistChatAttachmentsRpc,
   WsAttachmentsCreateUploadUrlRpc,
