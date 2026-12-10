@@ -12,6 +12,12 @@ import * as Semaphore from "effect/Semaphore";
 
 export type ApplyMode = "after_turn" | "now";
 
+/**
+ * Base revision of changes armed while a turn runs: the turn appends to the file, and the changes
+ * address entries by id, so the file's revision at turn end is the one to apply against.
+ */
+export const REVISION_AT_TURN_END = "at-turn-end";
+
 export interface PendingApplyEntry {
   readonly threadId: ThreadId;
   /** Changes in the order the editor made them; opaque to the scheduler, handed back to `apply`. */
@@ -245,7 +251,10 @@ export const make = (
       return yield* refuse(claimed, "A turn started before the changes were applied.");
     const revision = yield* Effect.result(ports.currentRevision(claimed.threadId));
     if (revision._tag === "Failure") return yield* refuse(claimed, revision.failure.message);
-    if (revision.success !== claimed.baseRevision)
+    if (
+      claimed.baseRevision !== REVISION_AT_TURN_END &&
+      revision.success !== claimed.baseRevision
+    )
       return yield* refuse(claimed, "The conversation changed since it was read.");
     const written = yield* Effect.result(
       ports.apply(claimed).pipe(

@@ -110,13 +110,17 @@ export const make = Effect.gen(function* () {
         Effect.mapError(asPendingError),
       ),
     apply: (entry) =>
-      editor
-        .apply({
+      Effect.gen(function* () {
+        const revision =
+          entry.baseRevision === PendingApply.REVISION_AT_TURN_END
+            ? ((yield* editor.status(entry.threadId)).revision ?? entry.baseRevision)
+            : entry.baseRevision;
+        yield* editor.apply({
           threadId: entry.threadId,
-          revision: entry.baseRevision,
+          revision,
           operations: entry.changes as ReadonlyArray<SessionEditorOperation>,
-        })
-        .pipe(Effect.asVoid, Effect.mapError(asPendingError)),
+        });
+      }).pipe(Effect.mapError(asPendingError)),
     now: () => Date.now(),
   });
 
@@ -124,13 +128,16 @@ export const make = Effect.gen(function* () {
     "SessionEditorPending.arm",
   )(function* (input) {
     // Refuses a thread whose provider the editor cannot write, before anything is stored.
-    yield* editor.status(input.threadId);
+    const { running } = yield* editor.status(input.threadId);
     const outcome = yield* pending
       .arm({
         threadId: input.threadId,
         mode: input.mode,
         changes: input.operations,
-        baseRevision: input.revision,
+        baseRevision:
+          input.mode === "after_turn" && running
+            ? PendingApply.REVISION_AT_TURN_END
+            : input.revision,
       })
       .pipe(Effect.mapError(failed));
     return {
