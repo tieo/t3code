@@ -15,6 +15,7 @@ import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.t
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as SessionEditor from "../sessionEditor/SessionEditor.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -484,6 +485,7 @@ export const layerProduction = Layer.mergeAll(
   layerProviderContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
+  SessionEditor.layer.pipe(Layer.provide(ProjectionStore.layer)),
   AgentSessionImporter.layerSessionThreadRepair.pipe(
     Layer.provide(
       Layer.mergeAll(ProjectionStore.layer, layerOrchestratorProvided, OpenItems.layer),
