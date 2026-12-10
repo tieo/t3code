@@ -47,6 +47,8 @@ A server can report unexpected failures to a Sentry-protocol intake you run (Sen
 - `T3CODE_ERROR_REPORTING_SAMPLE_RATE`: the share of errors sent, from 0 to 1 (default 1).
 - `T3CODE_ERROR_REPORTING_ENVIRONMENT`: the environment reports are filed under (default `production`). Development and CI servers report only when it is set.
 
+Processes the server starts for agents do not inherit these variables, so a development server an agent runs does not report into your project.
+
 The server reports defects and errors it logs, failed provider sessions, deliveries that did not go out, failed updates, and a linked environment unreachable for more than five minutes. Apps report unhandled errors, requests that fail unexpectedly, and an environment that keeps reconnecting for more than five minutes. Each problem is sent once a day with a count of its repeats, and at most 10 reports a minute leave each server or app.
 
-Reports carry the error type, a message with URLs, paths, emails, and secret-shaped strings removed, stack frames relative to T3 Code's own files, the app version and surface, and the server's host name. Prompts, responses, file contents, and credentials are never included. Only sessions that may read diagnostics receive the client DSN.
+Reports carry the error type, stack frames relative to T3 Code's own files, the app version and surface, the server's host name, and an excerpt of the error message of at most 300 characters. The excerpt has URL query values, paths, emails, and secret-shaped strings removed, but it can still hold fragments of what failed, such as a command or a provider's answer. Apps report an environment's failures only to the intake that environment hands out, and their own errors only to the intake of the server that serves them. Only sessions that may read diagnostics receive an intake address.
