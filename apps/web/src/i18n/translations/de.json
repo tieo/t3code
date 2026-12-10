@@ -2901,6 +2901,11 @@
   "279a88b41264b2ee": "Einstellungen für das Pull-Request-Routing sind auf diesem Client nicht verfügbar.",
   "6321741d2a855181": "Diese Umgebung hat keinen gespeicherten Verbindungsendpunkt.",
   "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
+  "d1e6755c9ba29266": [
+    "That address claims to be ",
+    ["host"],
+    ", which is already saved. Add it as a route from that environment's settings instead."
+  ],
   "dbd54874f8c4c135": "Die Routenreihenfolge muss jede gespeicherte Route genau einmal enthalten.",
   "35ae3cbd471897be": ["Verbindungsprofil ", ["connectionId"], " ist keine Bearer-Verbindung."],
   "da5aa1c1c5cb3638": ["Verbindungsprofil ", ["connectionId"], " ist keine SSH-Verbindung."],
@@ -7508,7 +7513,7 @@
   "dd2ac2de2ccbf08b": "Ohne Projekt starten",
   "b811b5f23bd8c714": ["Die Berechtigungen für ", ["label"], " haben sich geändert"],
   "84e3d9146dd3e79f": "Diese Verbindung verwendet noch die alten Berechtigungen, daher sind einige Aktionen möglicherweise nicht mehr verfügbar. Kopple erneut über einen neuen Link mit den benötigten Berechtigungen.",
-  "0456cc6a5159b7f9": "Freigabe & Zugriff öffnen",
+  "79e52df5f75754f4": "Get access",
   "5f1f54e42cd5b57a": "Vorheriger Worktree",
   "68b22e747355ffc4": [["name"], " wird geklont"],
   "744985ab3a0d1e4e": "Abbrechen",
@@ -11355,7 +11360,6 @@
   "b526890a6850ee95": "Mikrofone aktualisieren",
   "9ed5508f0bc1e2fa": "Andere Modelle",
   "0bd010593ad7eac7": "Modell wählen",
-  "79e52df5f75754f4": "Get access",
   "a749074814609067": "Modell herunterladen",
   "efd1be7cc04dd85d": [
     "Empfohlen für ",

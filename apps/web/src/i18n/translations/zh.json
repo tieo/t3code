@@ -2471,6 +2471,11 @@
   "279a88b41264b2ee": "此客户端无法使用 pull request 路由偏好设置。",
   "6321741d2a855181": "此环境没有已保存的连接端点。",
   "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
+  "d1e6755c9ba29266": [
+    "That address claims to be ",
+    ["host"],
+    ", which is already saved. Add it as a route from that environment's settings instead."
+  ],
   "dbd54874f8c4c135": "路由顺序必须包含每条已保存的路由，且不能重复。",
   "35ae3cbd471897be": ["连接配置 ", ["connectionId"], " 不是 Bearer 连接。"],
   "da5aa1c1c5cb3638": ["连接配置 ", ["connectionId"], " 不是 SSH 连接。"],
@@ -6799,7 +6804,7 @@
   "dd2ac2de2ccbf08b": "不关联项目开始",
   "b811b5f23bd8c714": [["label"], " 的权限已变更"],
   "84e3d9146dd3e79f": "此连接仍在使用旧权限，部分操作可能已不可用。请使用包含所需权限的新链接重新配对。",
-  "0456cc6a5159b7f9": "打开共享与访问",
+  "79e52df5f75754f4": "Get access",
   "5f1f54e42cd5b57a": "上一个工作树",
   "68b22e747355ffc4": ["正在克隆 ", ["name"]],
   "744985ab3a0d1e4e": "取消",
@@ -10364,7 +10369,6 @@
   "b526890a6850ee95": "刷新麦克风",
   "9ed5508f0bc1e2fa": "其他模型",
   "0bd010593ad7eac7": "选择模型",
-  "79e52df5f75754f4": "Get access",
   "a749074814609067": "下载模型",
   "efd1be7cc04dd85d": [
     "推荐用于 ",
