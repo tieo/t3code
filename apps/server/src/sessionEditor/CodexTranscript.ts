@@ -1,4 +1,5 @@
 import {
+  type ApplyOptions,
   type ApplyResult,
   type EditorRow,
   type ProviderTranscript,
@@ -17,11 +18,9 @@ import {
 } from "./transcriptLines.ts";
 
 /**
- * Codex rollout (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`). Each line is
- * `{timestamp, ordinal, type, payload}`. The conversation is the `response_item` lines; the
- * `event_msg item_completed` lines carry a second copy of each message for Codex's own UI. A
- * `compacted` line holds `replacement_history` (the items that stand for everything before it) and
- * a parallel `replacement_history_metadata` array of the same length.
+ * Codex rollout: `response_item` lines are the conversation, `event_msg item_completed` lines
+ * copy each message for Codex's UI, a `compacted` line's `replacement_history` stands for
+ * everything before it and has a same-length `replacement_history_metadata`.
  */
 
 interface ItemInfo {
@@ -198,17 +197,6 @@ function parseAll(lines: ReadonlyArray<TranscriptLine>): Parsed {
   };
 }
 
-function itemOf(parsed: Parsed, rowId: string): JsonRecord | null {
-  const at = parsed.rowItem.get(rowId);
-  if (at === undefined) return null;
-  const payload = parsed.records[at.line]?.payload;
-  if (!isRecord(payload)) return null;
-  if (at.sub === null) return payload;
-  const history = payload.replacement_history;
-  const entry = Array.isArray(history) ? history[at.sub] : undefined;
-  return isRecord(entry) ? entry : null;
-}
-
 function validateRecords(records: ReadonlyArray<JsonRecord | null>): Array<ValidationIssue> {
   const issues: Array<ValidationIssue> = [];
   const checkItems = (
@@ -291,14 +279,18 @@ function newMessageLine(
   text: string,
   previous: JsonRecord | null,
   ordinal: number,
+  options: ApplyOptions,
 ): TranscriptLine {
   return encodeJsonLine({
-    timestamp: typeof previous?.timestamp === "string" ? previous.timestamp : new Date().toISOString(),
+    timestamp:
+      typeof previous?.timestamp === "string"
+        ? previous.timestamp
+        : new Date(options.nowMs).toISOString(),
     ordinal,
     type: "response_item",
     payload: {
       type: "message",
-      id: `msg_t3editor_${crypto.randomUUID()}`,
+      id: `msg_t3editor_${options.newId()}`,
       role,
       ...(role === "assistant" ? { status: "completed" } : {}),
       content: [{ type: role === "user" ? "input_text" : "output_text", text }],
@@ -318,7 +310,7 @@ export const codexTranscript: ProviderTranscript = {
     return validateRecords(lines.map(parseJsonLine));
   },
 
-  applyChanges(original, changes: ReadonlyArray<TranscriptChange>): ApplyResult {
+  applyChanges(original, changes: ReadonlyArray<TranscriptChange>, options): ApplyResult {
     const parsed = parseAll(original);
     const fail = (key: string, message: string): ApplyResult => ({
       ok: false,
@@ -346,9 +338,13 @@ export const codexTranscript: ProviderTranscript = {
         const row = rowById.get(change.afterRowId);
         if (row === undefined) return fail("unknown_row", `no row ${change.afterRowId}`);
         if (parsed.rowItem.get(row.id)?.sub !== null) {
-          return fail("insert_in_replacement_history", "cannot insert inside a replacement history");
+          return fail(
+            "insert_in_replacement_history",
+            "cannot insert inside a replacement history",
+          );
         }
-        const group = row.pairId === null ? [row] : parsed.rows.filter((r) => r.pairId === row.pairId);
+        const group =
+          row.pairId === null ? [row] : parsed.rows.filter((r) => r.pairId === row.pairId);
         inserts.push({ after: Math.max(...group.flatMap((r) => r.lines)), change });
         continue;
       }
@@ -373,22 +369,28 @@ export const codexTranscript: ProviderTranscript = {
       const payload = record.payload;
       if (!isRecord(payload)) return fail("unknown_row", `row ${row.id} has no payload`);
       const target =
-        at.sub === null
-          ? payload
-          : (payload.replacement_history as ReadonlyArray<unknown>)[at.sub];
+        at.sub === null ? payload : (payload.replacement_history as ReadonlyArray<unknown>)[at.sub];
       if (!isRecord(target)) return fail("unknown_row", `row ${row.id} has no item`);
       setMessageText(target, change.text);
-      for (const companion of row.lines.slice(1)) setEventCopyText(workingLine(companion), change.text);
+      for (const companion of row.lines.slice(1))
+        setEventCopyText(workingLine(companion), change.text);
     }
 
     // A reasoning item is only valid before the message or call it led to: it goes with that one.
-    const mainRows = parsed.rows.filter((row) => parsed.rowItem.get(row.id)?.sub === null && row.kind !== "compaction");
+    const mainRows = parsed.rows.filter(
+      (row) => parsed.rowItem.get(row.id)?.sub === null && row.kind !== "compaction",
+    );
     let grew = true;
     while (grew) {
       grew = false;
       mainRows.forEach((row, position) => {
         const next = mainRows[position + 1];
-        if (row.kind === "reasoning" && next !== undefined && deleteRows.has(next.id) && !deleteRows.has(row.id)) {
+        if (
+          row.kind === "reasoning" &&
+          next !== undefined &&
+          deleteRows.has(next.id) &&
+          !deleteRows.has(row.id)
+        ) {
           deleteRows.add(row.id);
           grew = true;
         }
@@ -434,7 +436,7 @@ export const codexTranscript: ProviderTranscript = {
       for (const change of insertsAfter.get(after) ?? []) {
         if (change.type !== "insert") continue;
         ordinal += 1;
-        out.push(newMessageLine(change.role, change.text, previous, ordinal));
+        out.push(newMessageLine(change.role, change.text, previous, ordinal, options));
       }
     };
     original.forEach((line, index) => {
@@ -446,7 +448,10 @@ export const codexTranscript: ProviderTranscript = {
     });
     emitInserts(null, parsed.records.at(-1) ?? null);
 
-    const introduced = introducedIssues(validateRecords(parsed.records), validateRecords(out.map(parseJsonLine)));
+    const introduced = introducedIssues(
+      validateRecords(parsed.records),
+      validateRecords(out.map(parseJsonLine)),
+    );
     if (introduced.length > 0) return { ok: false, issues: introduced };
     return { ok: true, lines: out };
   },
