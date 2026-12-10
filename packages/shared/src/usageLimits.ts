@@ -147,6 +147,24 @@ export function seatModelRoom(seat: ServerProvider, model: string, nowMs: number
   };
 }
 
+/** What a seat can give `model` as one reading for callers: room, unknown, or full until a reset. */
+export type ModelUsageState =
+  | { readonly state: "room" }
+  | { readonly state: "unknown" }
+  | { readonly state: "full"; readonly resetsAt?: string };
+
+/** {@link seatModelRoom} with the reset of the window that holds a full model, when known. */
+export function modelUsageState(
+  seat: ServerProvider,
+  model: string,
+  nowMs: number,
+): ModelUsageState {
+  const room = seatModelRoom(seat, model, nowMs);
+  if (room._tag !== "full") return { state: room._tag };
+  const resetsAt = exhaustedUsageWindow(seat, nowMs, model)?.resetsAt;
+  return resetsAt === undefined ? { state: "full" } : { state: "full", resetsAt };
+}
+
 /**
  * The best candidate by one rule for new threads and limited threads alike: the first entry with a
  * seat whose readings show room, on its seat with the most room; failing that the first entry with
