@@ -12,6 +12,7 @@
 //   vp run check:changed <ref>            compare against the merge base with <ref>
 //   vp run check:changed --compact        only print failing/timed-out step output plus summary
 //   vp run check:changed --format         format changed files before running checks (opt-in)
+//   vp run check:changed --skip-tests     leave out the test steps, for a caller that runs every suite
 //   vp run check:changed --concurrency 1  run the steps one at a time
 //
 // Uncommitted and untracked files count. Affected packages come from
@@ -427,6 +428,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly timeout: Option.Option<number>;
   readonly compact: boolean;
   readonly format: boolean;
+  readonly skipTests: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -743,7 +745,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         ]
       : []),
     // From the repo root, the root vite.config.ts hands each file to its package's config.
-    ...(vitestTests.length > 0
+    ...(vitestTests.length > 0 && !input.skipTests
       ? [
           {
             ...command(`test (${vitestTests.length} files)`, [
@@ -756,7 +758,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           },
         ]
       : []),
-    ...(nodeTests.length > 0
+    ...(nodeTests.length > 0 && !input.skipTests
       ? [
           command(`node --test (${nodeTests.length} files)`, [
             "exec",
@@ -862,6 +864,10 @@ export const checkChangedCommand = Command.make(
       Flag.withDescription(
         "Format changed files before running checks (opt-in; default is read-only).",
       ),
+      Flag.withDefault(false),
+    ),
+    skipTests: Flag.Boolean("skip-tests").pipe(
+      Flag.withDescription("Leave out the test steps, for a caller that runs every suite itself."),
       Flag.withDefault(false),
     ),
   },
