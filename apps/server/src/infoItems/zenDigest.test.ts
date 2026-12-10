@@ -361,6 +361,53 @@ describe("digest answers", () => {
     });
   });
 
+  it("bounds a card: at most 8 parts and 3 shown blocks of 4000 characters", () => {
+    const b = Array.from({ length: 9 }, (_, index) => `B${index + 1}`);
+    const many = parseDigest(
+      JSON.stringify({
+        parts: Array.from({ length: 10 }, (_, index) => ({
+          ...part,
+          answers: null,
+          blocks: [b[index % 9]],
+          focus: b[index % 9],
+        })),
+      }),
+      buildDigestInput({
+        typed: [],
+        unread: [
+          {
+            messageId: MessageId.make("a1"),
+            text: b.map((_, index) => `${index}:${"y".repeat(800)}`).join("\n\n"),
+            startedByTyped: true,
+          },
+        ],
+      }),
+    );
+    assert.strictEqual(many?.parts.length, 8);
+    // Only the first three focus picks keep their block; later ones fall back to the headline.
+    assert.deepStrictEqual(
+      many?.parts.map((entry) => entry.focus),
+      ["B1", "B2", "B3", null, null, null, null, null],
+    );
+  });
+
+  it("shows at most 3 blocks, each at most 4000 characters", () => {
+    const input = buildDigestInput({
+      typed: [],
+      unread: [
+        {
+          messageId: MessageId.make("a1"),
+          text: ["1", "2", "3", "4", "5"].map((n) => `${n}${"z".repeat(1_000)}`).join("\n\n"),
+          startedByTyped: true,
+        },
+      ],
+    });
+    const parts = input.blocks.map((block) => ({ focus: block.id })) as never;
+    const shown = focusBlocks(parts, input.blocks);
+    assert.strictEqual(shown.length, 3);
+    assert.isTrue(shown.every((block) => block.text.length <= 4_000));
+  });
+
   describe("a decision", () => {
     const decision = { itemId: "info:1", text: "Tab order?", options: ["One row", "Two rows"] };
     const withDecision = powerPromptInput(decision);

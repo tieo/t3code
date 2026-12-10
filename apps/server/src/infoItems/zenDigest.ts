@@ -1,7 +1,10 @@
 import {
   type MessageId,
   type ZenDigestDecided,
+  ZEN_DIGEST_BLOCK_TEXT_LIMIT,
   ZEN_DIGEST_HEADLINE_LIMIT,
+  ZEN_DIGEST_MAX_BLOCKS,
+  ZEN_DIGEST_MAX_PARTS,
   ZEN_DIGEST_MAX_FACTS,
   ZEN_DIGEST_MAX_OPTIONS,
   ZEN_DIGEST_OPTION_DETAIL_LIMIT,
@@ -48,7 +51,6 @@ const BLOCK_LIMIT = 3_000;
 const MAX_BLOCKS = 60;
 /** The agent text of one digest call, newest kept: a long turn never grows the call. */
 const AGENT_TEXT_LIMIT = 8_000;
-const FOCUS_TEXT_LIMIT = 6_000;
 
 /**
  * Quoted text is data: its `<` becomes `&lt;`, so no message can close one of our tags or open
@@ -294,8 +296,17 @@ export function parseDigest(answer: string, input: DigestInput): ParsedDigest | 
               ? unquote(said.option.trim())
               : null,
         };
-  const parts = decoded.value.parts.map(({ ask, options, tab, ...part }) => ({
+  const kept = decoded.value.parts.slice(0, ZEN_DIGEST_MAX_PARTS);
+  // A card shows at most this many blocks as is: later focus picks fall back to the headline.
+  const shown = new Set(
+    [...new Set(kept.flatMap((part) => (part.focus === null ? [] : [part.focus])))].slice(
+      0,
+      ZEN_DIGEST_MAX_BLOCKS,
+    ),
+  );
+  const parts = kept.map(({ ask, options, tab, ...part }) => ({
     ...part,
+    focus: part.focus !== null && shown.has(part.focus) ? part.focus : null,
     headline: clipText(part.headline, ZEN_DIGEST_HEADLINE_LIMIT),
     facts: part.facts.slice(0, ZEN_DIGEST_MAX_FACTS),
     // Only a question carries a choice; the other kinds never show one.
@@ -319,7 +330,8 @@ export function focusBlocks(
   const wanted = new Set(parts.flatMap((part) => (part.focus === null ? [] : [part.focus])));
   return blocks
     .filter((block) => wanted.has(block.id))
-    .map((block) => ({ ...block, text: clip(block.text, FOCUS_TEXT_LIMIT) }));
+    .slice(0, ZEN_DIGEST_MAX_BLOCKS)
+    .map((block) => ({ ...block, text: clip(block.text, ZEN_DIGEST_BLOCK_TEXT_LIMIT) }));
 }
 
 const foldReply = (text: string) =>

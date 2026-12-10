@@ -3214,8 +3214,10 @@ export const layerWsRpc = (
           openItems.close(input).pipe(Effect.mapError(toOpenItemsError)),
         [WS_METHODS.openItemsReopen]: (input) =>
           openItems.reopen(input).pipe(Effect.mapError(toOpenItemsError)),
-        [WS_METHODS.infoItemsSubscribe]: (_input) =>
-          infoItems.subscribeLive().pipe(Stream.mapError(toInfoItemsError)),
+        [WS_METHODS.infoItemsSubscribe]: (input) =>
+          infoItems
+            .subscribeLive({ digests: input.digests === true })
+            .pipe(Stream.mapError(toInfoItemsError)),
         [WS_METHODS.infoItemsMarkDelivered]: (input) =>
           infoItems.markDelivered(input.itemIds).pipe(
             Effect.map((updated) => ({ updated })),

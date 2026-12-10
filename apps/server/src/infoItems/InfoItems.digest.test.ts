@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as OpenItems from "../openItems/OpenItems.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -94,7 +95,7 @@ it.effect("a live stream carries a digest once pending and again once ready", ()
   Effect.gen(function* () {
     const infos = yield* InfoItems.InfoItems;
     const thread = ThreadId.make("thread-digest-stream");
-    const events = yield* infos.subscribeLive().pipe(
+    const events = yield* infos.subscribeLive({ digests: true }).pipe(
       Stream.takeUntil((event) =>
         (event.digests ?? []).some((d) => d.threadId === thread && d.status === "ready"),
       ),
@@ -154,5 +155,74 @@ it.effect("a ready digest keeps its title and a question's ask and options throu
     const digest = (yield* infos.listLive()).digests?.find((entry) => entry.threadId === thread);
     assert.strictEqual(digest?.title, "One decision: the SSD rule");
     assert.deepStrictEqual(digest?.parts, [part]);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "digests ride the live stream only for a subscriber that asks, and only once changed",
+  () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const thread = ThreadId.make("thread-digest-flag");
+      const take = (digests: boolean, count: number) =>
+        infos
+          .subscribeLive({ digests })
+          .pipe(Stream.take(count), Stream.runCollect, Effect.forkChild);
+      yield* infos.beginDigest({
+        threadId: thread,
+        runId: "run-flag",
+        endedAt: "2026-12-10T10:00:00.000Z",
+        messageIds: [],
+      });
+      const asking = yield* take(true, 3);
+      const quiet = yield* take(false, 2);
+      yield* Effect.yieldNow;
+      yield* infos.tell({ threadId: null, input: { kind: "failure", key: "k", text: "slot" } });
+      yield* infos.finishDigest({
+        runId: "run-flag",
+        status: "ready",
+        model: "m",
+        digest: digestBody,
+      });
+      const events = Array.from(yield* Fiber.join(asking));
+      const plain = Array.from(yield* Fiber.join(quiet));
+      assert.deepStrictEqual(
+        plain.flatMap((event) => event.digests ?? []).map((digest) => digest.threadId),
+        [],
+      );
+      assert.deepStrictEqual(
+        events.map((event) => [event.kind, (event.digests ?? []).map((digest) => digest.status)]),
+        [
+          ["snapshot", ["pending"]],
+          // The item change alone does not resend the digest; its finish does, once.
+          ["delta", []],
+          ["delta", ["ready"]],
+        ],
+      );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("an archived thread loses its digest, and a digest older than 7 days is pruned", () =>
+  Effect.gen(function* () {
+    const infos = yield* InfoItems.InfoItems;
+    const begin = (id: string, endedAt: string) =>
+      infos.beginDigest({
+        threadId: ThreadId.make(id),
+        runId: `run-${id}`,
+        endedAt,
+        messageIds: [],
+      });
+    const held = Effect.map(infos.listLive(), (list) =>
+      (list.digests ?? []).map((digest) => digest.threadId as string).toSorted(),
+    );
+    yield* begin("archived", "1970-01-09T00:00:00.000Z");
+    yield* begin("old", "1970-01-02T00:00:00.000Z");
+    yield* begin("fresh", "1970-01-09T00:00:00.000Z");
+    yield* infos.endThread(ThreadId.make("archived"), "archived");
+    assert.deepStrictEqual(yield* held, ["fresh", "old"]);
+    // Ten days in: "old" ended 8 days ago, "fresh" 1 day ago.
+    yield* TestClock.adjust("10 days");
+    yield* infos.prune();
+    assert.deepStrictEqual(yield* held, ["fresh"]);
   }).pipe(Effect.provide(layer)),
 );

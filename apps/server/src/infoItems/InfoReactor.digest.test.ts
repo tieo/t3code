@@ -425,7 +425,7 @@ it.effect(
 
 it.effect("a provider without a light model never runs the digest on its heavy one", () => {
   let calls = 0;
-  return scenario(
+  return scenario<void, InfoItems.InfoItemsStorageError>(
     () => Effect.sync(() => (calls += 1)).pipe(Effect.as(answerWith(null))),
     ({ infos, complete }) =>
       Effect.gen(function* () {
@@ -438,7 +438,7 @@ it.effect("a provider without a light model never runs the digest on its heavy o
       settings: {
         providerInstances: { muse: { driver: "muse", enabled: true, config: {} } },
         textGenerationModelSelection: { instanceId: "muse", model: "muse-heavy" },
-      },
+      } as never,
     },
   );
 });

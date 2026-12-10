@@ -30,6 +30,10 @@ export type ZenDigestPartState = typeof ZenDigestPartState.Type;
 export const ZEN_DIGEST_USER_MESSAGES = 3;
 export const ZEN_DIGEST_HEADLINE_LIMIT = 80;
 export const ZEN_DIGEST_MAX_FACTS = 3;
+/** What one card holds: parts, and the blocks it shows as is, each cut to a text size. */
+export const ZEN_DIGEST_MAX_PARTS = 8;
+export const ZEN_DIGEST_MAX_BLOCKS = 3;
+export const ZEN_DIGEST_BLOCK_TEXT_LIMIT = 4_000;
 export const ZEN_DIGEST_TITLE_LIMIT = 70;
 export const ZEN_DIGEST_TAB_LIMIT = 14;
 export const ZEN_DIGEST_MAX_OPTIONS = 5;
@@ -132,11 +136,15 @@ export const ThreadDigest = Schema.Struct({
   messageIds: Schema.Array(MessageId),
   /** The user's typed messages as the model named them, so `answers` resolves. */
   asks: Schema.Array(Schema.Struct({ id: Schema.String, messageId: MessageId })),
-  parts: Schema.Array(ZenDigestPart),
+  parts: Schema.Array(ZenDigestPart).check(Schema.isMaxLength(ZEN_DIGEST_MAX_PARTS)),
   /** The text of the blocks a part names as its `focus`, to show as is. */
   blocks: Schema.Array(
-    Schema.Struct({ id: Schema.String, messageId: MessageId, text: Schema.String }),
-  ),
+    Schema.Struct({
+      id: Schema.String,
+      messageId: MessageId,
+      text: Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_BLOCK_TEXT_LIMIT)),
+    }),
+  ).check(Schema.isMaxLength(ZEN_DIGEST_MAX_BLOCKS)),
   decided: Schema.optional(ZenDigestDecided),
   /** The model that wrote it, once known. */
   model: Schema.optional(Schema.String),

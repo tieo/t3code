@@ -270,7 +270,10 @@ export function applyInfoItemsEvent(
     ...(digests === undefined ? {} : { digests }),
   };
 }
-export const InfoItemsSubscribeInput = Schema.Struct({});
+export const InfoItemsSubscribeInput = Schema.Struct({
+  /** Thread digests are large; only the Zen client asks for them. */
+  digests: Schema.optional(Schema.Boolean),
+});
 export type InfoItemsSubscribeInput = typeof InfoItemsSubscribeInput.Type;
 
 export const InfoItemsMarkInput = Schema.Struct({

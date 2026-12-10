@@ -41,6 +41,8 @@ import * as OpenItems from "../openItems/OpenItems.ts";
 const LIVE_INFO_LIMIT = 200;
 /** Digests are bigger than items, so fewer ride on the stream: the newest threads' cards. */
 const LIVE_DIGEST_LIMIT = 100;
+/** A digest is kept this long after its run ended. */
+const DIGEST_KEPT_DAYS = 7;
 /** Headlines of an earlier digest carried into the next one as context. */
 const EARLIER_HEADLINES = 6;
 /** A seen result without a request stays listed this long, so it does not vanish mid-glance. */
@@ -143,7 +145,7 @@ const decodeDigestBody = Schema.decodeUnknownOption(
 );
 const decodeMessageIds = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(MessageId)));
 
-const toDigest = (row: {
+interface DigestRow {
   readonly threadId: ThreadId;
   readonly runId: string;
   readonly status: ThreadDigest["status"];
@@ -151,7 +153,12 @@ const toDigest = (row: {
   readonly model: string | null;
   readonly messageIdsJson: string;
   readonly payloadJson: string | null;
-}): ThreadDigest => {
+}
+
+/** What identifies a digest row's state: it changes with every begin and every finish. */
+const digestRowKey = (row: DigestRow) => `${row.runId}|${row.status}|${row.createdAt}`;
+
+const toDigest = (row: DigestRow): ThreadDigest => {
   const body = row.payloadJson === null ? undefined : decodeDigestBody(row.payloadJson);
   const messageIds = decodeMessageIds(row.messageIdsJson);
   // A ready digest whose body cannot be read is a failed one, never a guessed one.
@@ -316,8 +323,13 @@ export class InfoItems extends Context.Service<
     >;
     /** The user says an inferred item was no result: hidden, and counted against the check. */
     readonly notAResult: (itemId: InfoItemId) => Effect.Effect<void, InfoItemsStorageError>;
-    readonly listLive: () => Effect.Effect<InfoItemsListResult, InfoItemsStorageError>;
-    readonly subscribeLive: () => Stream.Stream<InfoItemsLiveEvent, InfoItemsStorageError>;
+    readonly listLive: (options?: {
+      /** Whether the thread digests ride along; they are large, so a subscriber asks for them. */
+      readonly digests?: boolean;
+    }) => Effect.Effect<InfoItemsListResult, InfoItemsStorageError>;
+    readonly subscribeLive: (options?: {
+      readonly digests?: boolean;
+    }) => Stream.Stream<InfoItemsLiveEvent, InfoItemsStorageError>;
     /** What became of each item answering these open items, newest first. */
     readonly statesAbout: (
       itemIds: ReadonlyArray<OpenItemId>,
@@ -1178,10 +1190,12 @@ const make = Effect.gen(function* () {
 
   const endThread = Effect.fn("InfoItems.endThread")(
     function* (threadId: ThreadId, reason: "archived" | "deleted") {
-      if (reason === "deleted") {
-        yield* keepEnded(sql.and([sql`thread_id = ${threadId}`]));
-        yield* sql`DELETE FROM thread_digests WHERE thread_id = ${threadId}`;
-      }
+      if (reason === "deleted") yield* keepEnded(sql.and([sql`thread_id = ${threadId}`]));
+      // An archived thread's card is gone with it; its next turn makes a digest again.
+      const gone = yield* sql`
+        DELETE FROM thread_digests WHERE thread_id = ${threadId} RETURNING thread_id
+      `;
+      if (gone.length > 0) yield* changed;
       yield* endWhere(
         sql.and([sql`thread_id = ${threadId}`, sql`(step = 'phone' OR kind = 'secret')`]),
         reason === "archived",
@@ -1243,8 +1257,15 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("read states in")),
   );
 
-  const listLive = Effect.fn("InfoItems.listLive")(
-    function* () {
+  const readDigestRows = () =>
+    sql<DigestRow>`
+      SELECT thread_id AS "threadId", run_id AS "runId", status, created_at AS "createdAt", model,
+        message_ids_json AS "messageIdsJson", payload_json AS "payloadJson"
+      FROM thread_digests ORDER BY ended_at DESC LIMIT ${LIVE_DIGEST_LIMIT}
+    `;
+
+  const listLiveWith = Effect.fn("InfoItems.listLive")(
+    function* (options: { readonly digests?: boolean }) {
       const at = yield* now;
       const seenKept = DateTime.formatIso(
         DateTime.subtract(DateTime.makeUnsafe(at), { hours: SEEN_KEPT_HOURS }),
@@ -1317,39 +1338,32 @@ const make = Effect.gen(function* () {
           )
         ORDER BY t.ended_at DESC LIMIT ${LIVE_INFO_LIMIT}
       `;
-      const digestRows = yield* sql<{
-        readonly threadId: ThreadId;
-        readonly runId: string;
-        readonly status: ThreadDigest["status"];
-        readonly createdAt: string;
-        readonly model: string | null;
-        readonly messageIdsJson: string;
-        readonly payloadJson: string | null;
-      }>`
-        SELECT thread_id AS "threadId", run_id AS "runId", status, created_at AS "createdAt", model,
-          message_ids_json AS "messageIdsJson", payload_json AS "payloadJson"
-        FROM thread_digests ORDER BY ended_at DESC LIMIT ${LIVE_DIGEST_LIMIT}
-      `;
-      const digests = digestRows.map(toDigest);
+      const digests = options.digests === false ? [] : (yield* readDigestRows()).map(toDigest);
       return { items, turnEnds, ...(digests.length === 0 ? {} : { digests }) };
     },
     Effect.mapError(storageError("list")),
   );
+  const listLive = (options: { readonly digests?: boolean } = {}) => listLiveWith(options);
 
-  // Subscribed before the first list, so a change made while it runs is never missed. Open items
-  // closing changes which results are live, so their changes count too.
-  // Every subscriber reads the same list after a change, so it is read once per change.
-  let cached: { readonly key: string; readonly value: InfoItemsListResult } | undefined;
-  const liveFor = Effect.fnUntraced(function* (openKey: string) {
+  // Every subscriber reads the same list after a change, so it is read once per change. Digest
+  // rows are read only for a subscriber that asks and stay raw: it decodes the ones that changed.
+  let cached:
+    | {
+        readonly key: string;
+        readonly value: InfoItemsListResult;
+        rows?: ReadonlyArray<DigestRow>;
+      }
+    | undefined;
+  const liveFor = Effect.fnUntraced(function* (openKey: string, withDigests: boolean) {
     const key = `${version}|${openKey}`;
-    if (cached?.key === key) return cached.value;
-    const value = yield* listLive();
-    cached = { key, value };
-    return value;
+    if (cached?.key !== key) cached = { key, value: yield* listLiveWith({ digests: false }) };
+    const entry = cached;
+    if (withDigests && entry.rows === undefined) entry.rows = yield* readDigestRows();
+    return { live: entry.value, rows: withDigests ? (entry.rows ?? []) : undefined };
   });
 
   // A subscriber gets the list once, then only the items that changed and the ids that left.
-  const subscribeLive = () =>
+  const subscribeLive = (options: { readonly digests?: boolean } = {}) =>
     Stream.unwrap(
       Effect.map(PubSub.subscribe(changes), (subscription) => {
         let openKey = "";
@@ -1365,21 +1379,23 @@ const make = Effect.gen(function* () {
           ),
         ).pipe(
           Stream.prepend([undefined]),
-          Stream.mapEffect(() => liveFor(openKey)),
-          Stream.map((live): InfoItemsLiveEvent | null => {
+          Stream.mapEffect(() => liveFor(openKey, options.digests === true)),
+          Stream.map(({ live, rows }): InfoItemsLiveEvent | null => {
             const next = new Map(live.items.map((item) => [item.itemId, encodeJson(item)]));
             const turnEnds = encodeJson(live.turnEnds);
+            const nextDigests = new Map(
+              (rows ?? []).map((row) => [row.threadId, digestRowKey(row)]),
+            );
             if (sent === undefined) {
               sent = next;
               sentTurnEnds = turnEnds;
-              sentDigests = new Map(
-                (live.digests ?? []).map((digest) => [digest.threadId, encodeJson(digest)]),
-              );
+              sentDigests = nextDigests;
+              const digests = (rows ?? []).map(toDigest);
               return {
                 kind: "snapshot",
                 items: live.items,
                 turnEnds: live.turnEnds,
-                ...(live.digests === undefined ? {} : { digests: live.digests }),
+                ...(digests.length === 0 ? {} : { digests }),
               };
             }
             const previous = sent;
@@ -1388,12 +1404,9 @@ const make = Effect.gen(function* () {
             );
             const removed = [...previous.keys()].filter((itemId) => !next.has(itemId));
             const turnEndsChanged = turnEnds !== sentTurnEnds;
-            const nextDigests = new Map(
-              (live.digests ?? []).map((digest) => [digest.threadId, encodeJson(digest)]),
-            );
-            const digests = (live.digests ?? []).filter(
-              (digest) => sentDigests.get(digest.threadId) !== nextDigests.get(digest.threadId),
-            );
+            const digests = (rows ?? [])
+              .filter((row) => sentDigests.get(row.threadId) !== nextDigests.get(row.threadId))
+              .map(toDigest);
             sent = next;
             sentTurnEnds = turnEnds;
             sentDigests = nextDigests;
@@ -1590,8 +1603,13 @@ const make = Effect.gen(function* () {
         DELETE FROM info_turns WHERE ended_at < ${cutoff} AND latest = 0 RETURNING run_id
       `;
       yield* sql`DELETE FROM info_felt_misses WHERE at < ${feltCutoff}`;
-      yield* sql`DELETE FROM thread_digests WHERE ended_at < ${cutoff}`;
-      if (items.length > 0 || turns.length > 0) yield* changed;
+      const digestCutoff = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(at), { days: DIGEST_KEPT_DAYS }),
+      );
+      const digests = yield* sql`
+        DELETE FROM thread_digests WHERE ended_at < ${digestCutoff} RETURNING thread_id
+      `;
+      if (items.length > 0 || turns.length > 0 || digests.length > 0) yield* changed;
       return { items: items.length, turns: turns.length };
     },
     Effect.mapError(storageError("prune")),
