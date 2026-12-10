@@ -494,7 +494,7 @@ describe("connection onboarding", () => {
       }),
     },
   ] as const)(
-    "leaves a platform-managed $kind environment untouched when its id is paired",
+    "refuses to pair a platform-managed $kind environment and leaves it untouched",
     ({ registration }) =>
       Effect.gen(function* () {
         const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -507,9 +507,14 @@ describe("connection onboarding", () => {
           unsupportedReason: UNSUPPORTED_ERROR.message,
         });
 
-        const environmentId = yield* onboarding.registerPairing(PAIRING_INPUT);
+        // The platform keeps this environment's registration, so pairing it again is refused.
+        const error = yield* onboarding.registerPairing(PAIRING_INPUT).pipe(Effect.flip);
 
-        expect(environmentId).toBe(PAIRED_ENVIRONMENT_ID);
+        expect(error).toMatchObject({
+          _tag: "ConnectionBlockedError",
+          reason: "configuration",
+          savedEnvironmentId: PAIRED_ENVIRONMENT_ID,
+        });
         expect(yield* SubscriptionRef.get(registry.entries)).toEqual(before);
       }).pipe(Effect.provide(layerPairingOnboarding())),
   );
