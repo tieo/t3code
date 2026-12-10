@@ -13,6 +13,8 @@ export const JOB_FILES = {
 } as const;
 
 export interface JobSpec {
+  /** The server's HostProcess.Platform, so the runner needs no runtime lookup of its own. */
+  readonly platform: string;
   readonly command: string;
   readonly cwd: string;
   readonly maxRunMs: number;
@@ -113,8 +115,9 @@ const writeJsonAtomic = (path: string, value: unknown) => {
   NodeFS.renameSync(pending, path);
 };
 
-const shellCommand = (command: string): [string, ReadonlyArray<string>] => {
-  if (process.platform === "win32")
+const shellCommand = (spec: JobSpec): [string, ReadonlyArray<string>] => {
+  const { command } = spec;
+  if (spec.platform === "win32")
     return [process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command]];
   // Termux and similar hosts have no /bin/sh, only an `sh` on PATH.
   return [NodeFS.existsSync("/bin/sh") ? "/bin/sh" : "sh", ["-c", command]];
@@ -124,20 +127,16 @@ export function runJob(jobDir: string): Promise<JobStatus> {
   const spec = JSON.parse(
     NodeFS.readFileSync(NodePath.join(jobDir, JOB_FILES.spec), "utf8"),
   ) as JobSpec;
-  writeJsonAtomic(NodePath.join(jobDir, JOB_FILES.runner), {
-    pid: process.pid,
-    startedAt: new Date().toISOString(),
-  } satisfies JobRunnerRecord);
   const fd = NodeFS.openSync(NodePath.join(jobDir, JOB_FILES.output), "w");
   const output = new CappedOutput(fd, spec.outputCapBytes);
   let timedOut = false;
   let stopped = false;
   return new Promise((resolve) => {
-    const [shell, args] = shellCommand(spec.command);
+    const [shell, args] = shellCommand(spec);
     // Its own process group, so a stop or a timeout reaches every process the command starts.
     const child = NodeChildProcess.spawn(shell, args, {
       cwd: spec.cwd,
-      detached: process.platform !== "win32",
+      detached: spec.platform !== "win32",
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
@@ -145,7 +144,7 @@ export function runJob(jobDir: string): Promise<JobStatus> {
     const signalGroup = (signal: NodeJS.Signals) => {
       if (child.pid === undefined) return;
       try {
-        if (process.platform === "win32") child.kill(signal);
+        if (spec.platform === "win32") child.kill(signal);
         else process.kill(-child.pid, signal);
       } catch {}
     };
@@ -159,6 +158,12 @@ export function runJob(jobDir: string): Promise<JobStatus> {
     for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
       process.on(signal, () => end("stop"));
     }
+    // Only now may the server signal this process: without these handlers a stop would kill the
+    // runner before it records the command's end.
+    writeJsonAtomic(NodePath.join(jobDir, JOB_FILES.runner), {
+      pid: process.pid,
+      startedAt: new Date().toISOString(),
+    } satisfies JobRunnerRecord);
     child.stdout.on("data", (chunk: Buffer) => output.write(chunk));
     child.stderr.on("data", (chunk: Buffer) => output.write(chunk));
     const finish = (status: Omit<JobStatus, "endedAt" | "outputBytes" | "omittedBytes">) => {
