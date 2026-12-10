@@ -18,7 +18,7 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -200,7 +200,7 @@ function SessionEditorBody({ environmentId, threadId }: SessionEditorProps) {
     setInserting(null);
   };
 
-  const refreshPending = async () => {
+  const onPoll = useEffectEvent(async () => {
     const result = await getPending({ environmentId, input: { threadId } });
     if (result._tag !== "Success") return;
     setRoute(result.value.route);
@@ -221,17 +221,16 @@ function SessionEditorBody({ environmentId, threadId }: SessionEditorProps) {
       setArmed(null);
       setRefusal({ kind: "failed" });
     }
-  };
+  });
 
   // The server decides when an armed apply fires, so the dialog asks again while one is armed or a
   // turn may end. This reads an external system, not React state.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the host while armed or running
   useEffect(() => {
-    void refreshPending();
-    const timer = setInterval(() => void refreshPending(), 2000);
+    void onPoll();
+    const timer = setInterval(() => void onPoll(), 2000);
     return () => clearInterval(timer);
-    // oxlint-disable-next-line react-hooks/exhaustive-deps -- refreshPending reads the latest state on each tick
-  }, [armed]);
+  }, []);
 
   const armChanges = async (mode: ApplyMode) => {
     if (loaded === null || count === 0) return;
