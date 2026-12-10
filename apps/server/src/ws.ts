@@ -2188,7 +2188,10 @@ export const layerWsRpc = (
         userHome: hostHome,
         workspaceRoot: (threadId) =>
           threadWorkspaceRoot(threadId).pipe(
-            Effect.provideService(ThreadManagementService.ThreadManagementService, threadManagement),
+            Effect.provideService(
+              ThreadManagementService.ThreadManagementService,
+              threadManagement,
+            ),
             Effect.provideService(ProjectService.ProjectService, projectService),
           ),
         claudeHomes: (instanceId) =>
@@ -4168,7 +4171,8 @@ export const layerWsRpc = (
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
-        [WS_METHODS.sessionEditorMemoryList]: (input) => sessionEditorTabs.memoryList(input.threadId),
+        [WS_METHODS.sessionEditorMemoryList]: (input) =>
+          sessionEditorTabs.memoryList(input.threadId),
         [WS_METHODS.sessionEditorMemoryRead]: (input) =>
           sessionEditorTabs.memoryRead(input.threadId, input.fileId),
         [WS_METHODS.sessionEditorMemorySave]: (input) =>
@@ -4186,7 +4190,9 @@ export const layerWsRpc = (
         [WS_METHODS.sessionEditorPutBack]: (input) => sessionEditor.putBack(input),
         [WS_METHODS.sessionEditorArmApply]: (input) => sessionEditorPending.arm(input),
         [WS_METHODS.sessionEditorDisarmApply]: (input) =>
-          sessionEditorPending.disarm(input.threadId).pipe(Effect.map((disarmed) => ({ disarmed }))),
+          sessionEditorPending
+            .disarm(input.threadId)
+            .pipe(Effect.map((disarmed) => ({ disarmed }))),
         [WS_METHODS.sessionEditorGetPendingApply]: (input) =>
           sessionEditorPending.get(input.threadId),
         [WS_METHODS.assetsCreateUrl]:

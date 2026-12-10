@@ -23668,6 +23668,23 @@
   "c1e21a2592faaa88": "输入内容以在项目中搜索。",
   "87cdf1594c1d940e": "正在搜索…",
   "131f2af2717d2232": "正则表达式无效",
+  "a88a5f313dac798f": "已保存",
+  "a994d4e4accede16": "Deleted",
+  "730f9788d7b1d17b": "No memory files known",
+  "784e4da940fd83ad": "Memory could not be read",
+  "8e999a3e77c6d9cc": "New file",
+  "9a7160012020a576": "内存",
+  "dda0b75fc5854fda": "删除",
+  "be53fcb88a74fd09": "编辑",
+  "f1b07f6969cbae2f": "文件名",
+  "9df697d5f989cd8f": "This project",
+  "3a456ac5b2d9e712": "Every project",
+  "fdd84b7633150ae6": "Rules",
+  "cc61c0e08d01bcfe": "All",
+  "332943320400df11": "Received",
+  "f3af0c5029b7f123": "unknown",
+  "08bb93dd008b3345": "Messages could not be read",
+  "3ca07b766c1166b2": "No messages",
   "487c189c06042d0f": "Written into the provider's own history",
   "0de186708d2321b6": "Continues this thread in a new provider chat",
   "6fcfd57edf7b35b5": "In place",
@@ -23681,13 +23698,11 @@
   "0354650cadedabfe": "A turn started",
   "28651aa21c440e67": "Changed meanwhile",
   "657a79bc3a22f287": "Not applied",
-  "be53fcb88a74fd09": "编辑",
   "19b5de43dfdebc14": "Tool",
   "f19e9319e14f738a": "Changed",
   "34ba49c06c15d3bc": "Going",
   "9fab582edf111530": "Not read",
   "7f3f00f5e06f37bf": "Original",
-  "dda0b75fc5854fda": "删除",
   "0b9b3151200b6c0e": "插入",
   "dc0c863a79015bdc": "Go back to here",
   "5b622c0a98f835a6": "Pick",
@@ -23695,7 +23710,6 @@
   "6d9e35f578d63286": "User",
   "37f93cf8a394f529": "搜索",
   "ed0e83be5c4c238b": "Show",
-  "cc61c0e08d01bcfe": "All",
   "84173d68900b5a55": "Messages",
   "6d094f19f872ffda": "工具",
   "8d87824265c42352": "Errors",
@@ -25524,7 +25538,6 @@
   "f12e33ac6932d443": "子进程",
   "ba2773577c0b84a6": "CPU",
   "943e8f73326031c1": "当前服务器进程下所有运行中子进程的 CPU 总占用，不含桌面外壳和其他父进程。",
-  "9a7160012020a576": "内存",
   "63bef48529d7bdb4": "当前服务器进程下所有运行中子进程的驻留内存总量，不含桌面外壳和其他父进程。",
   "7497c00d5a23b600": "服务器 PID",
   "a62a2e067932d7f9": "正在加载运行中的进程…",
@@ -34247,7 +34260,6 @@
       "error"
     ]
   ],
-  "a88a5f313dac798f": "已保存",
   "842d1da3568f931c": [
     "更改将应用于 ",
     [
@@ -34352,7 +34364,6 @@
   "b84ceb271c31d4d2": "已删除，但正在运行的内容尚未更新。",
   "26fbf055c91139cc": "未删除。服务器上没有任何更改。",
   "975bae8637348e11": "这些文件彼此不匹配。之前的版本会继续运行。",
-  "f1b07f6969cbae2f": "文件名",
   "3a7cb50c01031bdc": "未定义任何工作流",
   "40fb3e84f3a54aca": [
     "第 ",
@@ -35531,23 +35542,5 @@
   "8a7fde7c3ead39fc": "审查导览已就绪",
   "6d7f7e9d1c304fbf": "审查导览生成失败",
   "3c0251c48f1b09b1": "打开导览",
-  "f105ebba00bd4f07": "无法开始生成审查导览",
-  "a994d4e4accede16": "Deleted",
-  "730f9788d7b1d17b": "No memory files known",
-  "784e4da940fd83ad": "Memory could not be read",
-  "8e999a3e77c6d9cc": "New file",
-  "9df697d5f989cd8f": "This project",
-  "3a456ac5b2d9e712": "Every project",
-  "fdd84b7633150ae6": "Rules",
-  "332943320400df11": "Received",
-  "f3af0c5029b7f123": "unknown",
-  "08bb93dd008b3345": "Messages could not be read",
-  "3ca07b766c1166b2": "No messages",
-  "e9f114e9b7a8add5": [
-    [
-      "count"
-    ],
-    " 项更改"
-  ],
-  "3b27a6a490c52fa4": "应用"
+  "f105ebba00bd4f07": "无法开始生成审查导览"
 }

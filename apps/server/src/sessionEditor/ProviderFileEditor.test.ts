@@ -57,7 +57,9 @@ it("reads a codex rollout newest first, edits a user message in the file and kee
     expect(applied.revision).toBe(revisionOf(await NodeFSP.stat(path)));
     const after = await readWithWriter(path, writer, undefined);
     expect(after.rows.some((row) => row.text === "MANGO")).toBe(true);
-    expect(after.rows.some((row) => row.text === "run the build and tell me the result")).toBe(false);
+    expect(after.rows.some((row) => row.text === "run the build and tell me the result")).toBe(
+      false,
+    );
     expect(await NodeFSP.readFile(`${path}.copy`, "utf8")).toBe(codexRollout);
   });
 });

@@ -26472,6 +26472,23 @@
   "c1e21a2592faaa88": "Digite para pesquisar em todo o projeto.",
   "87cdf1594c1d940e": "Pesquisando…",
   "131f2af2717d2232": "Expressão regular inválida",
+  "a88a5f313dac798f": "Salvo",
+  "a994d4e4accede16": "Deleted",
+  "730f9788d7b1d17b": "No memory files known",
+  "784e4da940fd83ad": "Memory could not be read",
+  "8e999a3e77c6d9cc": "New file",
+  "9a7160012020a576": "Memória",
+  "dda0b75fc5854fda": "Excluir",
+  "be53fcb88a74fd09": "Editar",
+  "f1b07f6969cbae2f": "Nome do arquivo",
+  "9df697d5f989cd8f": "This project",
+  "3a456ac5b2d9e712": "Every project",
+  "fdd84b7633150ae6": "Rules",
+  "cc61c0e08d01bcfe": "All",
+  "332943320400df11": "Received",
+  "f3af0c5029b7f123": "unknown",
+  "08bb93dd008b3345": "Messages could not be read",
+  "3ca07b766c1166b2": "No messages",
   "487c189c06042d0f": "Written into the provider's own history",
   "0de186708d2321b6": "Continues this thread in a new provider chat",
   "6fcfd57edf7b35b5": "In place",
@@ -26485,13 +26502,11 @@
   "0354650cadedabfe": "A turn started",
   "28651aa21c440e67": "Changed meanwhile",
   "657a79bc3a22f287": "Not applied",
-  "be53fcb88a74fd09": "Editar",
   "19b5de43dfdebc14": "Tool",
   "f19e9319e14f738a": "Changed",
   "34ba49c06c15d3bc": "Going",
   "9fab582edf111530": "Not read",
   "7f3f00f5e06f37bf": "Original",
-  "dda0b75fc5854fda": "Excluir",
   "0b9b3151200b6c0e": "Inserir",
   "dc0c863a79015bdc": "Go back to here",
   "5b622c0a98f835a6": "Pick",
@@ -26499,7 +26514,6 @@
   "6d9e35f578d63286": "User",
   "37f93cf8a394f529": "Pesquisar",
   "ed0e83be5c4c238b": "Show",
-  "cc61c0e08d01bcfe": "All",
   "84173d68900b5a55": "Messages",
   "6d094f19f872ffda": "Ferramentas",
   "8d87824265c42352": "Errors",
@@ -28405,7 +28419,6 @@
   "f12e33ac6932d443": "Processos filhos",
   "ba2773577c0b84a6": "CPU",
   "943e8f73326031c1": "CPU total dos processos filhos ativos do processo atual do servidor. O shell do desktop e outros processos pais não estão incluídos.",
-  "9a7160012020a576": "Memória",
   "63bef48529d7bdb4": "Memória residente total dos processos filhos ativos do processo atual do servidor. O shell do desktop e outros processos pais não estão incluídos.",
   "7497c00d5a23b600": "PID do servidor",
   "a62a2e067932d7f9": "Carregando processos ativos...",
@@ -37586,7 +37599,6 @@
       "error"
     ]
   ],
-  "a88a5f313dac798f": "Salvo",
   "842d1da3568f931c": [
     "As alterações valem para ",
     [
@@ -37692,7 +37704,6 @@
   "b84ceb271c31d4d2": "Excluído, mas o que está em execução ainda não foi atualizado.",
   "26fbf055c91139cc": "Não excluído. Nada mudou no servidor.",
   "975bae8637348e11": "Estes arquivos não são compatíveis entre si. O que rodava antes continua em execução.",
-  "f1b07f6969cbae2f": "Nome do arquivo",
   "3a7cb50c01031bdc": "Não define nenhum workflow",
   "40fb3e84f3a54aca": [
     "Linha ",
@@ -38956,23 +38967,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "a994d4e4accede16": "Deleted",
-  "730f9788d7b1d17b": "No memory files known",
-  "784e4da940fd83ad": "Memory could not be read",
-  "8e999a3e77c6d9cc": "New file",
-  "9df697d5f989cd8f": "This project",
-  "3a456ac5b2d9e712": "Every project",
-  "fdd84b7633150ae6": "Rules",
-  "332943320400df11": "Received",
-  "f3af0c5029b7f123": "unknown",
-  "08bb93dd008b3345": "Messages could not be read",
-  "3ca07b766c1166b2": "No messages",
-  "e9f114e9b7a8add5": [
-    [
-      "count"
-    ],
-    " alterações"
-  ],
-  "3b27a6a490c52fa4": "Aplicar"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }

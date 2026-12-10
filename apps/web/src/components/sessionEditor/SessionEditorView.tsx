@@ -268,7 +268,9 @@ export function SessionEditorView(props: {
   const openThread = (message: { readonly otherThreadId: string }) => {
     void navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(environmentId, ThreadIdSchema.make(message.otherThreadId))),
+      params: buildThreadRouteParams(
+        scopeThreadRef(environmentId, ThreadIdSchema.make(message.otherThreadId)),
+      ),
     });
   };
 

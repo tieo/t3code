@@ -26319,6 +26319,23 @@
   "c1e21a2592faaa88": "Tapez pour rechercher dans tout votre projet.",
   "87cdf1594c1d940e": "Recherche…",
   "131f2af2717d2232": "Expression régulière non valide",
+  "a88a5f313dac798f": "Enregistré",
+  "a994d4e4accede16": "Deleted",
+  "730f9788d7b1d17b": "No memory files known",
+  "784e4da940fd83ad": "Memory could not be read",
+  "8e999a3e77c6d9cc": "New file",
+  "9a7160012020a576": "Mémoire",
+  "dda0b75fc5854fda": "Supprimer",
+  "be53fcb88a74fd09": "Modifier",
+  "f1b07f6969cbae2f": "Nom du fichier",
+  "9df697d5f989cd8f": "This project",
+  "3a456ac5b2d9e712": "Every project",
+  "fdd84b7633150ae6": "Rules",
+  "cc61c0e08d01bcfe": "All",
+  "332943320400df11": "Received",
+  "f3af0c5029b7f123": "unknown",
+  "08bb93dd008b3345": "Messages could not be read",
+  "3ca07b766c1166b2": "No messages",
   "487c189c06042d0f": "Écrit dans l’historique propre du fournisseur",
   "0de186708d2321b6": "Poursuit ce fil dans une nouvelle conversation du fournisseur",
   "6fcfd57edf7b35b5": "Sur place",
@@ -26332,13 +26349,11 @@
   "0354650cadedabfe": "Un tour a commencé",
   "28651aa21c440e67": "Modifié entre-temps",
   "657a79bc3a22f287": "Non appliqué",
-  "be53fcb88a74fd09": "Modifier",
   "19b5de43dfdebc14": "Tool",
   "f19e9319e14f738a": "Changed",
   "34ba49c06c15d3bc": "Going",
   "9fab582edf111530": "Not read",
   "7f3f00f5e06f37bf": "Original",
-  "dda0b75fc5854fda": "Supprimer",
   "0b9b3151200b6c0e": "Insérer",
   "dc0c863a79015bdc": "Go back to here",
   "5b622c0a98f835a6": "Pick",
@@ -26346,7 +26361,6 @@
   "6d9e35f578d63286": "User",
   "37f93cf8a394f529": "Rechercher",
   "ed0e83be5c4c238b": "Show",
-  "cc61c0e08d01bcfe": "All",
   "84173d68900b5a55": "Messages",
   "6d094f19f872ffda": "Outils",
   "8d87824265c42352": "Errors",
@@ -28252,7 +28266,6 @@
   "f12e33ac6932d443": "Processus enfants",
   "ba2773577c0b84a6": "CPU",
   "943e8f73326031c1": "CPU total des processus enfants actifs du processus serveur actuel. Le shell de bureau et les autres processus parents ne sont pas inclus.",
-  "9a7160012020a576": "Mémoire",
   "63bef48529d7bdb4": "Mémoire résidente totale des processus enfants actifs du processus serveur actuel. Le shell de bureau et les autres processus parents ne sont pas inclus.",
   "7497c00d5a23b600": "PID du serveur",
   "a62a2e067932d7f9": "Chargement des processus actifs...",
@@ -37432,7 +37445,6 @@
       "error"
     ]
   ],
-  "a88a5f313dac798f": "Enregistré",
   "842d1da3568f931c": [
     "Les modifications s’appliquent à ",
     [
@@ -37538,7 +37550,6 @@
   "b84ceb271c31d4d2": "Supprimé, mais ce qui s’exécute n’a pas encore suivi.",
   "26fbf055c91139cc": "Non supprimé. Rien n’a changé sur le serveur.",
   "975bae8637348e11": "Ces fichiers ne sont pas cohérents entre eux. Ce qui s’exécutait avant continue de s’exécuter.",
-  "f1b07f6969cbae2f": "Nom du fichier",
   "3a7cb50c01031bdc": "Ne définit aucun workflow",
   "40fb3e84f3a54aca": [
     "Ligne ",
@@ -38798,23 +38809,5 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
-  "a994d4e4accede16": "Deleted",
-  "730f9788d7b1d17b": "No memory files known",
-  "784e4da940fd83ad": "Memory could not be read",
-  "8e999a3e77c6d9cc": "New file",
-  "9df697d5f989cd8f": "This project",
-  "3a456ac5b2d9e712": "Every project",
-  "fdd84b7633150ae6": "Rules",
-  "332943320400df11": "Received",
-  "f3af0c5029b7f123": "unknown",
-  "08bb93dd008b3345": "Messages could not be read",
-  "3ca07b766c1166b2": "No messages",
-  "e9f114e9b7a8add5": [
-    [
-      "count"
-    ],
-    " modifications"
-  ],
-  "3b27a6a490c52fa4": "Appliquer"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
 }
