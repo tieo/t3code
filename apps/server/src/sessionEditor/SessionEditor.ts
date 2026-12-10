@@ -38,6 +38,7 @@ import {
   writerForDriver,
 } from "./ProviderFileEditor.ts";
 import { changeRoute, type ChangeRoute } from "./FallbackSession.ts";
+import { SessionEditorRecord } from "./TranscriptRecord.ts";
 
 const COPY_SUFFIX = ".editor-copy";
 
@@ -106,6 +107,7 @@ export class SessionEditor extends Context.Service<
 const make = Effect.gen(function* () {
   const projection = yield* ProjectionStore.ProjectionStoreV2;
   const home = yield* HostProcess.HomeDirectory;
+  const transcriptRecord = yield* SessionEditorRecord;
 
   const attempt = <A>(what: string, run: () => Promise<A>) =>
     Effect.tryPromise({
@@ -258,6 +260,18 @@ const make = Effect.gen(function* () {
     if (running) {
       return yield* failure("running", "The thread has a running turn. Apply when it ends.");
     }
+    // T3's own timeline finds the changed messages again by the text they had before the write.
+    const originals = new Map<string, string>();
+    for (const operation of input.operations) {
+      const uuid = operation._tag === "insert" ? operation.afterUuid : operation.uuid;
+      if (originals.has(uuid)) continue;
+      const text = yield* attempt("Reading the entry", async () =>
+        writer === undefined
+          ? ((await readEntryText(path, uuid))?.text ?? null)
+          : await readEntryWithWriter(path, writer, uuid),
+      );
+      if (text !== null) originals.set(uuid, text);
+    }
     const applied = yield* attempt("Writing the transcript", () =>
       writer === undefined
         ? applyToFile({
@@ -277,6 +291,12 @@ const make = Effect.gen(function* () {
           }),
     );
     markTranscriptEdited(nativeId);
+    yield* transcriptRecord.record({
+      threadId: input.threadId,
+      operations: input.operations,
+      originals,
+      copies: [applied.copy],
+    });
     return applied;
   });
 

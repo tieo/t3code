@@ -1644,6 +1644,8 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
    * the workflow's opening instead and keep the script behind a disclosure.
    */
   workflowScript: Schema.optional(Schema.Boolean),
+  /** Set when the session editor changed this message's text after it was sent. */
+  editedAt: Schema.optional(IsoDateTime),
   id: MessageId,
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
@@ -2097,6 +2099,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2CreationFields,
     type: Schema.Literal("user_message"),
     messageId: MessageId,
+    editedAt: Schema.optional(IsoDateTime),
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
     linkedSender: Schema.optional(OrchestrationV2LinkedSender),
@@ -2116,6 +2119,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("assistant_message"),
+    editedAt: Schema.optional(IsoDateTime),
     phase: Schema.optional(AssistantMessagePhase),
     /** The provider sent this mid-turn, apart from the turn's answer. */
     delivery: Schema.optional(Schema.Literal("async")),
@@ -2377,6 +2381,26 @@ const OrchestrationV2EventBase = Schema.Struct({
   occurredAt: Schema.DateTimeUtc,
 });
 
+/**
+ * What one session-editor write left in the thread: the entries it removed and the record of the
+ * change. Changed and inserted messages travel as ordinary `message.updated` and
+ * `turn-item.updated` events beside it.
+ */
+export const OrchestrationV2TranscriptEdit = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  threadId: ThreadId,
+  editedAt: IsoDateTime,
+  edited: NonNegativeInt,
+  inserted: NonNegativeInt,
+  deleted: NonNegativeInt,
+  /** Changes whose message T3 holds no matching entry for (the provider file still changed). */
+  unmatched: NonNegativeInt,
+  copies: Schema.Array(Schema.Struct({ id: TrimmedNonEmptyString, sizeBytes: NonNegativeInt })),
+  deletedTurnItemIds: Schema.Array(TurnItemId),
+  deletedMessageIds: Schema.Array(MessageId),
+});
+export type OrchestrationV2TranscriptEdit = typeof OrchestrationV2TranscriptEdit.Type;
+
 export const OrchestrationV2DomainEvent = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -2497,6 +2521,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("turn-item.updated"),
     payload: OrchestrationV2TurnItem,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("transcript.edited"),
+    payload: OrchestrationV2TranscriptEdit,
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -3113,6 +3142,8 @@ export const OrchestrationV2ProviderSessionJson = OrchestrationV2ProviderSession
 );
 export type OrchestrationV2ProviderSessionJson = typeof OrchestrationV2ProviderSessionJson.Type;
 
+export const OrchestrationV2TranscriptEditJson = OrchestrationV2TranscriptEdit;
+
 export const OrchestrationV2ProviderSessionDetachedJson =
   OrchestrationV2ProviderSessionDetached.mapFields((fields) => ({
     ...fields,
@@ -3670,6 +3701,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
     ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("turn-item.updated"),
     payload: OrchestrationV2TurnItemJson,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("transcript.edited"),
+    payload: OrchestrationV2TranscriptEditJson,
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,

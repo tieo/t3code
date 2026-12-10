@@ -1442,6 +1442,15 @@ export function applyToProjection(
         ...base,
         turnItems: upsertById(base.turnItems, event.payload),
       });
+    case "transcript.edited": {
+      const goneItems = new Set<string>(event.payload.deletedTurnItemIds);
+      const goneMessages = new Set<string>(event.payload.deletedMessageIds);
+      return withLocalVisibleTurnItems({
+        ...base,
+        messages: base.messages.filter((message) => !goneMessages.has(message.id)),
+        turnItems: base.turnItems.filter((item) => !goneItems.has(item.id)),
+      });
+    }
     case "plan.updated":
       return {
         ...base,
@@ -3752,6 +3761,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = excluded.payload_json,
                 search_text = excluded.search_text
             `;
+              break;
+            }
+            case "transcript.edited": {
+              for (const id of event.payload.deletedTurnItemIds) {
+                yield* sql`
+                  DELETE FROM orchestration_v2_projection_turn_items
+                  WHERE thread_id = ${event.payload.threadId} AND turn_item_id = ${id}
+                `;
+              }
+              for (const id of event.payload.deletedMessageIds) {
+                yield* sql`
+                  DELETE FROM orchestration_v2_projection_messages
+                  WHERE thread_id = ${event.payload.threadId} AND message_id = ${id}
+                `;
+              }
               break;
             }
             case "plan.updated": {
