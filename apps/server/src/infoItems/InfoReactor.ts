@@ -293,13 +293,18 @@ const make = Effect.gen(function* () {
     const startedByTyped = new Map(runs.map((run) => [run.id, typedIds.has(run.userMessageId)]));
     // A decision closes only on his own words: the run must have been started by his newest typed
     // message, which then has to pick one of the options by itself.
+    // A follow-up asked from a card is a question about it, never the answer to a decision: it
+    // closes nothing and is not offered the open decision.
+    const startedBy = runs.find((run) => run.id === runId)?.userMessageId;
+    const followUp = userMessages.find((message) => message.id === startedBy)?.zenFollowUp;
     const answersDecision =
+      followUp === undefined &&
       lastTyped !== undefined &&
       runs.some((run) => run.id === runId && run.userMessageId === lastTyped.id);
     // Read from the run itself, never from the model: his typed message started this turn.
     const startedByHim = runs.some((run) => run.id === runId && typedIds.has(run.userMessageId));
     const decision =
-      lastTyped === undefined
+      lastTyped === undefined || followUp !== undefined
         ? null
         : yield* infos.openDecision(threadId, DateTime.formatIso(lastTyped.createdAt));
     // What the card's context and each question's "for" read besides the unread messages.

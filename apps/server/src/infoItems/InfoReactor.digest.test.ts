@@ -324,6 +324,27 @@ it.effect("a reply that matches an option closes the decision without the model 
   ),
 );
 
+// His follow-up asked from a card is a question about it: it never answers the open decision.
+const asFollowUp = (text: string) =>
+  typedAs(text).map((entry) =>
+    entry.id === "m-typed"
+      ? { ...entry, zenFollowUp: { runId: RunId.make("run-card"), about: "Tab order?" } }
+      : entry,
+  );
+
+it.effect("a follow-up whose text equals an option's label leaves the decision open", () =>
+  scenario(
+    (decisionId) => Effect.succeed(answerWith({ item: decisionId, option: "Two rows" })),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        assert.strictEqual((yield* digestOf(infos))?.status, "ready");
+        assert.strictEqual((yield* decideOf(infos))?.state, "stored");
+      }),
+    asFollowUp("Two rows"),
+  ),
+);
+
 it.effect("a run his typed message did not start never closes a decision", () =>
   scenario(
     (decisionId) => Effect.succeed(answerWith({ item: decisionId, option: "Two rows" })),
