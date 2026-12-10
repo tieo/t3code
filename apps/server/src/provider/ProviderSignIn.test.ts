@@ -46,20 +46,26 @@ interface Script {
   /** Set once the provider has the code and starts checking it. */
   checking?: Deferred.Deferred<void>;
   accountEmail?: string | undefined;
+  /** The home already holds this account's sign-in before any flow runs. */
+  alreadySignedIn?: boolean;
+  /** Counts the login flows the provider started. */
+  logins?: number;
 }
 
 /** A Claude-like sign-in: a code page whose code goes back once, checked by the provider. */
-const makeController = (instanceId: ProviderInstanceId, script: Script) =>
-  ProviderAuthFlow.make({
+const makeController = (instanceId: ProviderInstanceId, script: Script) => {
+  let signedIn = script.alreadySignedIn === true;
+  return ProviderAuthFlow.make({
     instanceId,
     credentialBinding: { owner: "provider", key: `home:${instanceId}` },
     methods: Effect.succeed([
       { id: "claudeai", name: "Claude subscription", description: null, type: "agent" as const },
     ]),
     defaultMethodId: "claudeai",
-    accountEmail: Effect.sync(() => script.accountEmail),
+    accountEmail: Effect.sync(() => (signedIn ? script.accountEmail : undefined)),
     authenticate: (_methodId, context) =>
       Effect.gen(function* () {
+        script.logins = (script.logins ?? 0) + 1;
         if (script.noLink) return yield* Effect.never;
         const pasted = yield* Deferred.make<string>();
         let submitted = false;
@@ -96,9 +102,11 @@ const makeController = (instanceId: ProviderInstanceId, script: Script) =>
             detail: "Claude Code could not finish sign-in. Start sign-in again.",
           });
         }
+        signedIn = true;
       }),
     logout: Effect.void,
   });
+};
 
 const makeHarness = Effect.fn("ProviderSignIn.test.harness")(function* (
   options: { readonly script?: Script; readonly instances?: Record<string, unknown> } = {},
@@ -245,6 +253,45 @@ describe("ProviderSignIn", () => {
         /already finished \(signed_in\)/,
       );
       assert.strictEqual((yield* service.status({ authId: started.authId })).state, "signed_in");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("enables an instance whose home already holds the expected account, no login", () =>
+    Effect.gen(function* () {
+      const script: Script = { accountEmail: "alex@example.com", alreadySignedIn: true };
+      const { service, settings, addSeat } = yield* makeHarness({ script });
+      yield* addSeat;
+      const result = yield* startAndShow(service, "Alex@Example.com");
+      assert.strictEqual(result.state, "signed_in");
+      assert.strictEqual(result.accountEmail, "alex@example.com");
+      assert.isTrue(result.enabled);
+      assert.match(result.message ?? "", /already signed in/i);
+      assert.strictEqual(script.logins ?? 0, 0);
+      assert.strictEqual((yield* settings.getSettings).providerInstances[seat]?.enabled, true);
+      assert.strictEqual((yield* service.status({ authId: result.authId })).state, "signed_in");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("runs the normal sign-in when the home holds another account", () =>
+    Effect.gen(function* () {
+      const script: Script = { accountEmail: "someone-else@example.com", alreadySignedIn: true };
+      const { service, settings, addSeat } = yield* makeHarness({ script });
+      yield* addSeat;
+      const started = yield* startAndShow(service, "alex@example.com");
+      assert.strictEqual(started.state, "waiting_for_code");
+      assert.strictEqual(script.logins, 1);
+      assert.strictEqual((yield* settings.getSettings).providerInstances[seat]?.enabled, false);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("runs the normal sign-in when no account is expected", () =>
+    Effect.gen(function* () {
+      const script: Script = { accountEmail: "alex@example.com", alreadySignedIn: true };
+      const { service, addSeat } = yield* makeHarness({ script });
+      yield* addSeat;
+      const started = yield* startAndShow(service);
+      assert.strictEqual(started.state, "waiting_for_code");
+      assert.strictEqual(script.logins, 1);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

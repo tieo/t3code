@@ -586,6 +586,33 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
       }
       owners += 1;
       const owner = `t3-provider-sign-in:${owners}`;
+      if (input.expectEmail !== undefined) {
+        const existing = yield* readAccountEmail(input.instanceId).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        if (existing !== undefined && sameEmail(existing, input.expectEmail)) {
+          const record: SignInRecord = {
+            authId: `already-signed-in:${owners}`,
+            instanceId: input.instanceId,
+            driver: instance.driverKind,
+            owner,
+            expectedEmail: input.expectEmail,
+            expiresAt: null,
+            codeSent: false,
+            finishedAt: yield* Clock.currentTimeMillis,
+            outcome: yield* Deferred.make<ProviderSignInResult>(),
+          };
+          yield* setEnabled(input.instanceId, true);
+          const result = {
+            ...base(record, true, `Already signed in as ${existing}.`),
+            state: "signed_in",
+            accountEmail: existing,
+          } satisfies ProviderSignInResult;
+          yield* Deferred.succeed(record.outcome, result);
+          records.set(record.authId, record);
+          return result;
+        }
+      }
       const started = yield* providerAuth
         .start(
           {
