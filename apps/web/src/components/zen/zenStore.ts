@@ -22,8 +22,6 @@ export interface ZenSentCard {
 
 interface ZenState {
   readonly machine: ZenMachine;
-  /** Which question of a message the phone shows, by request id. */
-  readonly parts: Readonly<Record<string, number>>;
   /** The pin whose note field takes focus when it shows. */
   readonly focusPin: string | null;
   /** The open question of a request with several, by request id; unset means the first unanswered. */
@@ -54,7 +52,6 @@ export const ZEN_OFFLINE = true;
 /** Module state, so a trip to a thread and back finds Zen as it was left. */
 export const useZenStore = create<ZenState>(() => ({
   machine: zenMachine(WINDOW_ID, { offline: ZEN_OFFLINE }),
-  parts: {},
   focusPin: null,
   activeQuestion: {},
   given: {},
@@ -85,6 +82,37 @@ useZenStore.subscribe((state, previous) => {
     viewingSent: false,
   });
 });
+
+let runner: ((effect: ZenEffect) => void) | null = null;
+let waiting: ZenEffect[] = [];
+
+/** Runs one event through Zen's machine and hands what it returned to the effect runner. */
+export function dispatchZen(event: ZenEvent) {
+  const { state, effects } = zenReduce(useZenStore.getState().machine, event, {
+    now: Date.now(),
+    newId: randomUUID,
+  });
+  useZenStore.setState({ machine: state });
+  for (const effect of effects) {
+    if (runner === null) waiting.push(effect);
+    else runner(effect);
+  }
+}
+
+/** Registers the one runner of Zen's effects; effects returned before it registered run now. */
+export function setZenRunner(run: (effect: ZenEffect) => void) {
+  runner = run;
+  const queued = waiting;
+  waiting = [];
+  for (const effect of queued) run(effect);
+  return () => {
+    if (runner === run) runner = null;
+  };
+}
+
+export function setZenFocusPin(focusPin: string | null) {
+  useZenStore.setState({ focusPin });
+}
 
 export function setZenActiveQuestion(requestId: string, index: number) {
   useZenStore.setState((state) => ({

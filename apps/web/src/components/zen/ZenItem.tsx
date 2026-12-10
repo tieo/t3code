@@ -774,7 +774,6 @@ function ZenItemDock({
   sectionsWaiting,
   online,
   disabled,
-  questions,
   done,
 }: {
   phone: boolean;
@@ -791,7 +790,6 @@ function ZenItemDock({
   /** Offline, an answer or a reply waits on this device when Zen keeps them; an approval cannot be decided. */
   online: boolean;
   disabled: boolean;
-  questions: ReactNode;
   done: ReactNode;
 }) {
   const gt = useGT();
@@ -820,7 +818,6 @@ function ZenItemDock({
   const [timing, setTiming] = useState<ZenSendTiming>("after");
   const [highlighted, setHighlighted] = useState(0);
   const [reopened, setReopened] = useState(false);
-  const [typing, setTyping] = useState(false);
   const [sentToTarget, setSentToTarget] = useState<"idle" | "sending" | "sent" | "failed">("idle");
 
   const freeQuestion = userInput !== null ? (userInput.questions[0] ?? null) : null;
@@ -907,7 +904,6 @@ function ZenItemDock({
   return (
     <ZenDock
       phone={phone}
-      onFocusChange={setTyping}
       textareaRef={textareaRef}
       value={text}
       onChange={(next) => {
@@ -956,11 +952,9 @@ function ZenItemDock({
               </p>
             ) : null}
           </div>
-        ) : phone && typing ? null : (
-          questions
-        )
+        ) : undefined
       }
-      actions={target === null && !picking && !(phone && typing) ? done : null}
+      actions={target === null && !picking ? done : null}
       placeholder={
         target !== null
           ? gt`Message to ${{ session: target.title }}`
