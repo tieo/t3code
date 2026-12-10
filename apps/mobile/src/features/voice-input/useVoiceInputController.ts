@@ -122,8 +122,10 @@ export function useVoiceInputController(input: {
       }
     }, [micVisible, prewarmConnection]),
   );
+  const busyElsewhere = global.isBusy && global.ownerKey !== input.ownerKey;
   return {
     isAvailable,
+    unavailableReason: global.unavailableReason ?? (busyElsewhere ? ("busy" as const) : null),
     state,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,

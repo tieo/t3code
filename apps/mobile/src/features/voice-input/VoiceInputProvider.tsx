@@ -93,13 +93,25 @@ const dictationEnabledAtom = Atom.make((get) => {
   return false;
 });
 
+/** Why dictation cannot record; each one keeps the composer microphone, leading to Voice settings. */
+export type VoiceUnavailableReason = "destination-unreachable" | "device-unsupported" | "busy";
+
+// "off": dictation is turned off or cannot run here yet; the composer shows no microphone then.
+const voiceInputUnavailableAtom = Atom.make(
+  (get): VoiceUnavailableReason | "checking" | "off" | null => {
+    if (!get(dictationEnabledAtom)) return "off";
+    const route = get(voiceRouteAtom);
+    if (route) return route.transcriber === null ? "destination-unreachable" : null;
+    const transcriber = get(localVoiceTranscriberAtom);
+    if (transcriber === "checking") return "checking";
+    return transcriber === null ? "device-unsupported" : null;
+  },
+);
+
 export const voiceInputAvailableAtom = Atom.make((get) => {
-  if (!get(dictationEnabledAtom)) return false;
-  if (getNativeShowcaseScene() !== null) return true;
-  const route = get(voiceRouteAtom);
-  if (route) return route.transcriber !== null;
-  const transcriber = get(localVoiceTranscriberAtom);
-  return transcriber !== null && transcriber !== "checking";
+  const unavailable = get(voiceInputUnavailableAtom);
+  if (unavailable === "off") return false;
+  return getNativeShowcaseScene() !== null || unavailable === null;
 });
 
 /**
@@ -210,12 +222,15 @@ export const voiceInputAtom = Atom.make((get) => {
 
 export function useGlobalVoiceInput() {
   const { session, audioLevels } = useAtomValue(voiceInputAtom);
-  const isTranscriberAvailable = useAtomValue(voiceInputAvailableAtom);
+  const unavailable = useAtomValue(voiceInputUnavailableAtom);
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const showcase = getNativeShowcaseScene() !== null;
   return {
     ...snapshot,
     ownerFocused: snapshot.ownerKey !== null && snapshot.focusedOwners.has(snapshot.ownerKey),
-    isAvailable: isTranscriberAvailable,
+    isAvailable: unavailable === null || (showcase && unavailable !== "off"),
+    unavailableReason:
+      showcase || unavailable === "checking" || unavailable === "off" ? null : unavailable,
     audioLevels,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session,

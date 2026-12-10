@@ -1164,6 +1164,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   state={voiceInput.state}
                   statusLabel={voicePresentation.statusLabel}
                   isAvailable={voiceInput.isAvailable}
+                  unavailableReason={voiceInput.unavailableReason}
                   disabled={isSubmissionLocked}
                   onStart={voiceInput.start}
                   onStop={voiceInput.stop}
