@@ -48,6 +48,10 @@ describe("zenDigestView", () => {
     );
     expect(view?.context).toBe('For your request "cheap 2 TB NVMe"');
     expect(zenDigestView(digest([part({})]), () => null)?.context).toBeNull();
+    for (const empty of ["", "   "]) {
+      const blank = { ...digest([part({})]), context: empty } as ThreadDigest;
+      expect(zenDigestView(blank, () => null)?.context).toBeNull();
+    }
   });
 
   it("has no view for a digest that is pending, failed, or only state", () => {

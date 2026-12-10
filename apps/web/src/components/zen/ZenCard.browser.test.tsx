@@ -259,6 +259,39 @@ describe("the context missing mark", () => {
   });
 });
 
+describe("an empty context", () => {
+  it("renders no context line, whether it is empty or blank", async () => {
+    for (const context of ["", "   "]) {
+      const view = zenDigestView(
+        {
+          status: "ready",
+          context,
+          title: "Drive is on the way",
+          parts: [
+            {
+              kind: "result",
+              answers: null,
+              headline: "Ordered",
+              focus: null,
+              facts: [],
+              user_action: null,
+              state: "done",
+            },
+          ],
+          asks: [],
+          blocks: [],
+        } as unknown as ThreadDigest,
+        () => null,
+      )!;
+      await using screen = await render(
+        <ZenDigestBody view={view} threadRef={{} as never} onOpenFull={() => {}} />,
+      );
+      expect(screen.container.querySelector("[data-zen-context]")).toBeNull();
+      expect(screen.container.querySelector("h2")?.textContent).toBe("Drive is on the way");
+    }
+  });
+});
+
 describe("what each question is for", () => {
   const purposes = {
     q1: "To pick the NAS cache drive you asked for",

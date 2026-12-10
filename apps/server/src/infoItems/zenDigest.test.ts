@@ -149,6 +149,29 @@ describe("the context judge", () => {
     assert.notInclude(text, "ignored beside questions");
   });
 
+  it("keeps no context from a model that wrote an empty one or only blanks", () => {
+    for (const context of ["", "   ", null]) {
+      const parsed = parseDigest(
+        JSON.stringify({ context, parts: [C08_V3_ANSWER.parts[2]] }),
+        buildDigestInput({
+          typed: ["one", "two", "three"].map((text, index) => ({
+            messageId: MessageId.make(`u${index + 1}`),
+            at: `2026-12-06T0${index}:00:00.000Z`,
+            text,
+          })),
+          unread: [
+            {
+              messageId: MessageId.make("a1"),
+              text: Array.from({ length: 24 }, (_, index) => `Block ${index + 1}`).join("\n\n"),
+              startedByTyped: true,
+            },
+          ],
+        }),
+      );
+      assert.isNull(parsed?.context);
+    }
+  });
+
   it("shows the context and title of a card without a question", () => {
     const text = digestCardText({
       project: "",
@@ -249,6 +272,10 @@ describe("digest input", () => {
     assert.include(
       prompt,
       "The ask names the choice in one or two short sentences; prices, sizes and other details stay on the options.",
+    );
+    assert.include(
+      prompt,
+      "Leave context empty when there is no request or earlier choice to name; never describe T3, its sessions or what is not there.",
     );
     assert.include(prompt, "Earlier unread messages of the same thread");
   });
