@@ -110,6 +110,8 @@ const make = Effect.gen(function* () {
       prompt: shadowCheckPrompt(lastMessage),
       modelSelection: textGenerationModelSelection,
     });
+    const ranOn = generated.ranOn ?? textGenerationModelSelection;
+    yield* infos.recordCheckModel({ runId, model: ranOn.model });
     const verdict = parseShadowVerdict(generated.transcription);
     if (verdict === null) {
       return yield* Effect.logWarning("info shadow check answered in no known form", {
