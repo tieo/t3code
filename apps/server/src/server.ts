@@ -14,6 +14,7 @@ import * as ToolCallPolicy from "./orchestration-v2/ToolCallPolicy.ts";
 import * as LinkedViews from "./views/LinkedViews.ts";
 import * as WebPush from "./webPush/WebPush.ts";
 import * as TurnEndCheckReactor from "./orchestration-v2/TurnEndCheckReactor.ts";
+import * as DigestKnownNames from "./infoItems/DigestKnownNames.ts";
 import * as InfoItems from "./infoItems/InfoItems.ts";
 import * as InfoReactor from "./infoItems/InfoReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -812,6 +813,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     }),
   ).pipe(
     Layer.provide(InfoReactor.layer),
+    Layer.provide(DigestKnownNames.layer.pipe(Layer.provide(PeerLinks.layer))),
     Layer.provide(InfoItems.layerProvided),
     Layer.provide(ProjectionStoreV2.layer),
     Layer.provide(ProjectStore.layer),

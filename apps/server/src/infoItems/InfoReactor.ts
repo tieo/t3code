@@ -49,6 +49,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { DigestKnownNames } from "./DigestKnownNames.ts";
 import * as InfoItems from "./InfoItems.ts";
 import { limitKey, spentLimits } from "./limitEta.ts";
 import {
@@ -132,6 +133,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  const knownNames = yield* DigestKnownNames;
   const infos = yield* InfoItems.InfoItems;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const settings = yield* ServerSettings.ServerSettingsService;
@@ -440,15 +442,16 @@ const make = Effect.gen(function* () {
         title: parsed.title,
         parts: parsed.parts,
       });
-    const judgeOnce = (card: string) =>
-      ask(digestJudgePrompt(card), "t3-zen-judge-").pipe(
+    const judgeOnce = (card: string, known: ReadonlyArray<string>) =>
+      ask(digestJudgePrompt(card, known), "t3-zen-judge-").pipe(
         Effect.map((judged) => parseJudgeTerms(judged.transcription)),
       );
     const judgeTwice = (card: string) =>
-      Effect.all([judgeOnce(card), judgeOnce(card)], { concurrency: 2 }).pipe(
+      Effect.all([judgeOnce(card, known), judgeOnce(card, known)], { concurrency: 2 }).pipe(
         Effect.map(([a, b]) => [...new Set([...(a ?? []), ...(b ?? [])])]),
         Effect.scoped,
       );
+    const known = yield* knownNames.names;
     const gated = yield* Effect.gen(function* () {
       const flagged = yield* judgeTwice(judgeCard(first));
       if (flagged.length === 0) return { answer: first, missing: flagged, regenerated: false };

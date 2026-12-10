@@ -16,6 +16,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { DigestKnownNames } from "./DigestKnownNames.ts";
 import * as InfoItems from "./InfoItems.ts";
 import * as InfoReactor from "./InfoReactor.ts";
 
@@ -64,6 +65,7 @@ const setup = Effect.fnUntraced(function* (failures: number) {
             } as never),
         }),
         Layer.mock(ProjectStore.ProjectStoreV2)({}),
+        Layer.succeed(DigestKnownNames, { names: Effect.succeed([]) }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
         Layer.mock(TextGeneration.TextGeneration)({}),
         ServerSettings.layerTest(),

@@ -181,9 +181,9 @@ describe("the context judge", () => {
       '<card_review>A reader arriving cold could not understand these on the last version of this card: "your mandate", "Dealer". Say each plainly where it is used, or leave it out.</card_review>',
     );
     assert.isTrue(
-      digestJudgePrompt("Card text").startsWith("You check one card shown to a busy user"),
+      digestJudgePrompt("Card text", ["pc9"]).startsWith("You check one card shown to a busy user"),
     );
-    assert.isTrue(digestJudgePrompt("Card text").endsWith("\n\nCard text"));
+    assert.isTrue(digestJudgePrompt("Card text", ["pc9"]).endsWith("\n\nCard text"));
   });
 });
 

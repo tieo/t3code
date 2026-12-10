@@ -24,6 +24,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import { DigestKnownNames } from "./DigestKnownNames.ts";
 import * as InfoItems from "./InfoItems.ts";
 import * as InfoReactor from "./InfoReactor.ts";
 
@@ -113,6 +114,8 @@ const layerFor = (
     readonly providers?: ReadonlyArray<unknown>;
     /** The message that started the run; his typed one unless a test says otherwise. */
     readonly startedBy?: string;
+    /** The names he knows, as the judge is told them. */
+    readonly known?: ReadonlyArray<string>;
     /** Fields of the thread record, as the projection holds them. */
     readonly thread?: Record<string, unknown>;
   } = {},
@@ -181,6 +184,7 @@ const layerFor = (
                     },
             )) as never,
         }),
+        Layer.succeed(DigestKnownNames, { names: Effect.succeed(options.known ?? []) }),
         Layer.mock(ProjectStore.ProjectStoreV2)({
           get: (() => Effect.succeedSome({ title: "Darts shop" })) as never,
         }),
@@ -617,7 +621,7 @@ it.effect(
 
 // The context gate: a digest is judged by two runs; flagged terms send it back once, then it is
 // judged again, and what is still flagged is stored as contextMissing.
-const questionWith = (ask: string) =>
+const questionWith = (ask: string, purpose: string | null = null) =>
   JSON.stringify({
     parts: [
       {
@@ -630,7 +634,7 @@ const questionWith = (ask: string) =>
         facts: [],
         state: "waiting_on_user",
         user_action: null,
-        for: null,
+        for: purpose,
         ask,
         options: [
           { label: "Yes", detail: null, recommended: true },
@@ -695,6 +699,46 @@ it.effect("a regeneration that says the term plainly stores no mark", () => {
         assert.include(digest?.parts[0]?.ask ?? "", "only PCIe 4.0 drives");
         assert.deepStrictEqual(gateCalls(), { digests: 2, judges: 4, regenerations: 1 });
       }),
+  );
+});
+
+// A judge that flags the names a card uses which <known_names> does not list.
+const nameJudge = (prompt: string) => {
+  const known = /<known_names>(.*)<\/known_names>/s.exec(prompt)?.[1] ?? "";
+  const card = prompt.slice(prompt.indexOf("</known_names>"));
+  return flags(card.includes("Basement NAS") && !known.includes("Basement NAS") ? ["Basement NAS"] : []);
+};
+const namingCard = (prompt: string) =>
+  isJudge(prompt) ? nameJudge(prompt) : questionWith("Move it?", "To clear space on Basement NAS");
+
+it.effect("a card naming a linked environment's label is not flagged once it is a known name", () => {
+  prompts.length = 0;
+  return scenario<void, InfoItems.InfoItemsStorageError>(
+    (_id, prompt) => Effect.succeed(namingCard(prompt)),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        assert.isUndefined((yield* digestOf(infos))?.contextMissing);
+        assert.deepStrictEqual(gateCalls(), { digests: 1, judges: 2, regenerations: 0 });
+        const judged = prompts.find(isJudge) ?? "";
+        assert.include(judged, "<known_names>Home server; Basement NAS</known_names>");
+      }),
+    undefined,
+    { known: ["Home server", "Basement NAS"] },
+  );
+});
+
+it.effect("the same card is flagged when its label is not among the known names", () => {
+  prompts.length = 0;
+  return scenario<void, InfoItems.InfoItemsStorageError>(
+    (_id, prompt) => Effect.succeed(namingCard(prompt)),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        assert.deepStrictEqual((yield* digestOf(infos))?.contextMissing, ["Basement NAS"]);
+      }),
+    undefined,
+    { known: ["Home server"] },
   );
 });
 

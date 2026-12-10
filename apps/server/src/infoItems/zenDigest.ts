@@ -465,7 +465,7 @@ export function matchDecisionOption(input: {
  */
 const ZEN_DIGEST_JUDGE = `You check one card shown to a busy user who arrives at it cold, from twenty other sessions, unless the card says he wrote in this session minutes ago.
 
-He knows: his own projects, hosts and devices (his desktop, his servers, the laptop, his phone), his tools and services (T3, Neuland, NeuBuy, Codeguard and the like), shops, brands, product names and ordinary technical words, and every request of his the card quotes.
+He knows the names listed in <known_names>, his shops, brands, product names and ordinary technical words, and every request of his the card quotes.
 
 List only references whose meaning he needs to act or understand the card, and that the card itself never gives: a rule, plan or earlier choice named but not stated ("your mandate", "the plan we picked"), a person, agent or session referred to by a name whose role the card does not say ("Dealer"), "the X" or "that one" for a thing the card never introduced, an internal id or code name, or a question whose purpose the card never says. Also list a "For:" line that is about a different subject than the question under it. When he wrote in this session less than 30 minutes ago, references to what he just wrote are fine. Do not list a fact label, a number, or a detail he could skip without misunderstanding the card.
 
@@ -473,9 +473,12 @@ For each, say whether it blocks: true when without it he cannot tell what he is 
 
 Return only JSON: {"undefined": [{"term": string, "why": string, "blocks": boolean}]}, an empty list when the card stands on its own.`;
 
-/** The judge's prompt: its fixed head, then the card as the reader sees it. */
-export function digestJudgePrompt(cardText: string): string {
-  return `${ZEN_DIGEST_JUDGE} Put the JSON, as text, in the single "transcription" string of a JSON object.\n\n${cardText}`;
+/**
+ * The judge's prompt: its fixed head, then the names he knows, then the card as the reader sees
+ * it. What changes comes last, so the head stays cached.
+ */
+export function digestJudgePrompt(cardText: string, known: ReadonlyArray<string>): string {
+  return `${ZEN_DIGEST_JUDGE} Put the JSON, as text, in the single "transcription" string of a JSON object.\n\n<known_names>${quote(known.join("; "))}</known_names>\n\n${cardText}`;
 }
 
 /**
