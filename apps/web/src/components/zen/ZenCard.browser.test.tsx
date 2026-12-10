@@ -229,6 +229,22 @@ describe("the context missing mark", () => {
     }
   });
 
+  it("opens a popover with the terms on a click, and closes it on a second", async () => {
+    await using screen = await render(header(["your mandate", "Dealer"]));
+    const mark = screen.container.querySelector<HTMLElement>("[data-zen-context-missing]")!;
+    expect(document.querySelector("[data-zen-context-missing-terms]")).toBeNull();
+    await userEvent.click(mark);
+    await expect
+      .poll(() =>
+        [...(document.querySelectorAll("[data-zen-context-missing-terms] li") ?? [])].map(
+          (item) => item.textContent,
+        ),
+      )
+      .toEqual(["your mandate", "Dealer"]);
+    await userEvent.click(mark);
+    await expect.poll(() => document.querySelector("[data-zen-context-missing-terms]")).toBeNull();
+  });
+
   it("lists the missing terms on hover", async () => {
     await using screen = await render(header(["your mandate", "Dealer"]));
     await userEvent.hover(screen.container.querySelector("[data-zen-context-missing]")!);

@@ -22,6 +22,7 @@ import { formatDayAwareTimestamp } from "~/timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { Button } from "../ui/button";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import {
   Menu,
   MenuItem,
@@ -81,20 +82,36 @@ export function ZenCardHeader({
       ) : null}
       <span className="flex-1" />
       {contextMissing.length > 0 ? (
-        <SharedTooltipTrigger
-          label={gt`Not explained on this card: ${{ terms: contextMissing.join(", ") }}`}
-          render={
-            <span
-              data-zen-context-missing=""
-              role="img"
-              aria-label={gt`Context missing`}
-              tabIndex={0}
-              className="shrink-0 rounded-lg p-1 text-muted-foreground/60 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-            />
-          }
-        >
-          <CircleHelpIcon className="size-3.5" aria-hidden />
-        </SharedTooltipTrigger>
+        <Popover>
+          <SharedTooltipTrigger
+            label={gt`Not explained on this card: ${{ terms: contextMissing.join(", ") }}`}
+            render={
+              <PopoverTrigger
+                render={
+                  <button
+                    type="button"
+                    data-zen-context-missing=""
+                    aria-label={gt`Context missing`}
+                    className="shrink-0 rounded-lg p-1 text-muted-foreground/60 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  />
+                }
+              />
+            }
+          >
+            <CircleHelpIcon className="size-3.5" aria-hidden />
+          </SharedTooltipTrigger>
+          <PopoverPopup width="md" align="end">
+            <PopoverTitle>{gt`Not explained on this card`}</PopoverTitle>
+            <ul
+              data-zen-context-missing-terms=""
+              className="m-0 grid list-none gap-1 p-0 text-sm text-foreground"
+            >
+              {contextMissing.map((term) => (
+                <li key={term}>{term}</li>
+              ))}
+            </ul>
+          </PopoverPopup>
+        </Popover>
       ) : null}
       <SharedTooltipTrigger
         label={gt`Open the thread at this message`}
