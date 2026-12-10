@@ -34,7 +34,6 @@ import {
   limitResetAhead,
   resolveHeldQueuePresentation,
   resolveHeldQueueTone,
-  type HeldQueueTone,
 } from "@t3tools/client-runtime/state/held-queue";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { minuteTick, secondTick, toServerClock } from "@t3tools/client-runtime/clock";
@@ -170,6 +169,7 @@ import {
   type SidebarRowLine,
   type SidebarRowToken,
 } from "./sidebarRowLayout";
+import { heldRowSurfaceClassName, heldTextClassName } from "./heldRowClasses";
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
@@ -213,32 +213,6 @@ function PendingSyncLabel() {
   );
 }
 
-const HELD_SURFACE_CLASS: Record<HeldQueueTone, string> = {
-  warning:
-    "bg-warning/[0.075] ring-1 ring-inset ring-warning/30 text-sidebar-foreground hover:bg-warning/[0.11]",
-  error:
-    "bg-error/[0.085] ring-1 ring-inset ring-error/35 text-sidebar-foreground hover:bg-error/[0.12]",
-  info: "bg-info/[0.08] ring-1 ring-inset ring-info/30 text-sidebar-foreground hover:bg-info/[0.11]",
-};
-
-const HELD_ACTIVE_SURFACE_CLASS: Record<HeldQueueTone, string> = {
-  warning: "bg-warning/[0.16] ring-1 ring-inset ring-warning/60 text-sidebar-foreground",
-  error: "bg-error/[0.17] ring-1 ring-inset ring-error/65 text-sidebar-foreground",
-  info: "bg-info/[0.16] ring-1 ring-inset ring-info/60 text-sidebar-foreground",
-};
-
-const HELD_SELECTED_SURFACE_CLASS: Record<HeldQueueTone, string> = {
-  warning: "bg-warning/[0.13] ring-1 ring-inset ring-warning/50 text-sidebar-foreground",
-  error: "bg-error/[0.14] ring-1 ring-inset ring-error/55 text-sidebar-foreground",
-  info: "bg-info/[0.13] ring-1 ring-inset ring-info/50 text-sidebar-foreground",
-};
-
-const HELD_TEXT_CLASS: Record<HeldQueueTone, string> = {
-  warning: "text-warning-foreground",
-  error: "text-error-foreground",
-  info: "text-info-foreground",
-};
-
 function HeldQueueSidebarMeta(props: {
   readonly summary: HeldQueueSummary;
   readonly isSending: boolean;
@@ -258,11 +232,16 @@ function HeldQueueSidebarMeta(props: {
     <span
       data-sidebar-held-meta="true"
       className={cn(
-        "min-w-0 truncate text-xs font-medium tabular-nums",
-        HELD_TEXT_CLASS[presentation.tone],
+        "inline-flex min-w-0 items-center gap-1 text-xs font-medium tabular-nums",
+        heldTextClassName(presentation.tone),
       )}
     >
-      {props.leadingDot === false ? presentation.sidebarMeta : `· ${presentation.sidebarMeta}`}
+      {presentation.tone === "quiet" ? (
+        <HeldQueueStatusIcon icon={presentation.icon} className="size-3" />
+      ) : props.leadingDot === false ? null : (
+        <span aria-hidden>·</span>
+      )}
+      <span className="min-w-0 truncate">{presentation.sidebarMeta}</span>
     </span>
   );
 }
@@ -520,7 +499,9 @@ function SidebarThreadTooltip({
           <div
             className={cn(
               "flex min-w-0 items-center gap-2",
-              thread.runtime.lastErrorClass === "usage_limit" ? "text-warning" : "text-error",
+              thread.runtime.lastErrorClass === "usage_limit"
+                ? "text-muted-foreground"
+                : "text-error",
             )}
           >
             <CircleAlertIcon className="size-3 shrink-0 stroke-current" />
@@ -1092,7 +1073,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       resolve: messages,
                     }),
                     icon: "failed" as const,
-                    className: "text-warning-foreground",
+                    className: "text-muted-foreground",
                   }
                 : status === "failed"
                   ? {
@@ -1294,19 +1275,22 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
   };
 
+  const heldSurface =
+    heldTone === null
+      ? null
+      : heldRowSurfaceClassName(heldTone, {
+          active: props.isActive,
+          selected: isSelected || props.sweepAction !== null,
+        });
+
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
       !props.isActive &&
       !hasHeldQueue &&
       "[&:not(:hover):not(:focus-within)_*:not(.live-activity-focus_*)]:text-secondary-label",
-    heldTone !== null
-      ? props.isActive
-        ? HELD_ACTIVE_SURFACE_CLASS[heldTone]
-        : isSelected || props.sweepAction !== null
-          ? HELD_SELECTED_SURFACE_CLASS[heldTone]
-          : HELD_SURFACE_CLASS[heldTone]
-      : props.isActive
+    heldSurface ??
+      (props.isActive
         ? "bg-sidebar-row-active text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
         : isSelected || props.sweepAction !== null
           ? "bg-sidebar-row-selected text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
@@ -1314,7 +1298,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ? cn(draftSurfaceClassName, "text-sidebar-foreground")
             : shouldRecede
               ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
-              : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
+              : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover"),
     shouldRecede &&
       (status === "preparing" || status === "working") &&
       "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
@@ -1685,7 +1669,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       data-sidebar-held-status="true"
       className={cn(
         "inline-flex items-center gap-1 font-semibold tabular-nums",
-        HELD_TEXT_CLASS[heldPresentation.tone],
+        heldTextClassName(heldPresentation.tone),
       )}
     >
       <HeldQueueStatusIcon icon={heldPresentation.icon} className="size-3.5" />
@@ -2078,7 +2062,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     <span
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-semibold tabular-nums",
-                        HELD_TEXT_CLASS[heldPresentation.tone],
+                        heldTextClassName(heldPresentation.tone),
                       )}
                     >
                       <HeldQueueStatusIcon icon={heldPresentation.icon} className="size-3" />
