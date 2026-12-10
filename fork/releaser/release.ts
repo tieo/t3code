@@ -221,7 +221,8 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   const failures: Array<string> = [];
   const checkStart = Date.now();
   log("Check our changes against the base...");
-  const check = await runLogged("vp", ["run", "check:changed", base], {
+  // The suites below run every test, so check:changed leaves out its own test steps.
+  const check = await runLogged("vp", ["run", "check:changed", base, "--skip-tests"], {
     cwd,
     env,
     log: NodePath.join(logDir, "check-changed.log"),
@@ -233,7 +234,11 @@ async function steps(values: Map<string, string | true>): Promise<void> {
       .split("check:changed summary");
     const steps = (summary[1] ?? "")
       .split("\n")
-      .flatMap((line) => /^\s*(?:FAIL|TIMEOUT)\s+(.+?)\s+[\d.]+m?s$/.exec(line)?.[1] ?? []);
+      // Each summary line is "  OUTCOME  step  time", its columns split by two spaces.
+      .flatMap((line) => {
+        const [outcome, step, time] = line.trim().split(/\s{2,}/);
+        return outcome === "FAIL" || outcome === "TIMEOUT" ? [`${step}: ${outcome} ${time}`] : [];
+      });
     failures.push(
       ...(steps.length > 0 ? steps : [`exited with ${check}`]).map(
         (step) => `check:changed: ${step} (${checkLog})`,
