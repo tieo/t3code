@@ -36,7 +36,8 @@ export function DraftHeroProjectHeading({
       setFitsInline(
         inline.getBoundingClientRect().width <= container.getBoundingClientRect().width,
       );
-    update();
+    // The first observation arrives after the browser's own layout and before paint; measuring
+    // here as well would force a second layout in the middle of the commit.
     return observeResize([container, inline], update);
   }, []);
 

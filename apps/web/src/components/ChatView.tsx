@@ -2644,12 +2644,21 @@ export default function ChatView(props: ChatViewProps) {
     setScrollToEndClearance(clearance);
   };
   const publishComposerOverlayHeightStable = useStableCallback(publishComposerOverlayHeight);
+  const measuredOverlayRef = useRef<HTMLElement | null>(null);
+  const observedOverlayRef = useRef<HTMLElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the composer overlay element before paint for a new thread or composer mount
   useLayoutEffect(() => {
     if (!composerOverlayElement) return;
     composerTimelineInsetRef.current = 0;
     composerReservedHeightRef.current = 0;
     composerExpandedHeightRef.current = 0;
+    // A new overlay element gets its first size from the observer below, before paint; reading
+    // it here would force a layout in the middle of the commit. A thread switch keeps the element,
+    // whose size need not change, so it measures now.
+    if (measuredOverlayRef.current !== composerOverlayElement) {
+      measuredOverlayRef.current = composerOverlayElement;
+      return;
+    }
     publishComposerOverlayHeightStable(composerOverlayElement.getBoundingClientRect().height);
   }, [
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A thread switch or a composer mount/unmount must re-measure the overlay for the new timeline.
@@ -2667,7 +2676,10 @@ export default function ChatView(props: ChatViewProps) {
       publishComposerOverlayHeightStable(composerOverlayElement.getBoundingClientRect().height);
     };
 
-    updateHeight();
+    // A new element's first size comes from the observer; a rerun on the same element (the
+    // scroll-to-bottom button or hero state changed) re-measures now.
+    if (observedOverlayRef.current === composerOverlayElement) updateHeight();
+    observedOverlayRef.current = composerOverlayElement;
     // The hero overlay fills the pane, so the composer's own growth only shows on its stack.
     const stack = isDraftHeroState
       ? composerOverlayElement.querySelector<HTMLElement>('[data-chat-composer-stack="true"]')

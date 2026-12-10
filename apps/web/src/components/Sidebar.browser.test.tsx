@@ -476,6 +476,38 @@ describe("sidebar render isolation", () => {
   });
 });
 
+describe("sidebar first render", () => {
+  it("never shows the empty state while threads exist, before or after the list renders", async () => {
+    using stack = new DisposableStack();
+    const activeProject = project("active");
+    const threads = Array.from({ length: 30 }, (_, index) => threadShell(activeProject.id, index));
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+    });
+    // Records every moment the empty state is in the document, including frames before the list.
+    const seen: string[] = [];
+    const check = () => {
+      const text = document.body.textContent ?? "";
+      for (const phrase of ["No threads yet", "No projects yet"])
+        if (text.includes(phrase)) seen.push(phrase);
+    };
+    const observer = new MutationObserver(check);
+    observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    stack.defer(() => observer.disconnect());
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("Thread 0", { exact: true })).toBeInTheDocument();
+    check();
+    expect(seen).toEqual([]);
+  });
+});
+
 describe("sidebar thread click", () => {
   // regression: #40715 macOS counts quick clicks on different rows, so the next row got detail 2 and was ignored
   it("opens another thread when the click arrives with a double-click count", async () => {

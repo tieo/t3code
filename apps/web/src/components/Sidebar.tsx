@@ -81,6 +81,7 @@ import { unreachableChosenHosts } from "@t3tools/client-runtime/state/host-filte
 
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
+  startTransition,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -1161,7 +1162,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ),
         );
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const threads = useQuietThreadShells(isSearchingThreads);
+  const liveThreads = useQuietThreadShells(isSearchingThreads);
+  // The first list renders in a transition after the shell has painted, so the page's first task
+  // does not also render every row; until then the list area stays blank, never "no threads".
+  const [listShown, setListShown] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- defers the first list render past the sidebar shell's first paint
+  useEffect(() => {
+    startTransition(() => setListShown(true));
+  }, []);
+  const threads = listShown ? liveThreads : EMPTY_THREADS;
   const promotingDraftThreadKeys = usePromotingDraftThreadKeys();
   const listedThreads =
     promotingDraftThreadKeys.length === 0
@@ -2133,6 +2142,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
   // Subscribe to draft content only when an otherwise empty sidebar could toggle its empty state.
   const canShowEmptyState =
+    listShown &&
     !isSearchingThreads &&
     !hasProjectFolders &&
     pinnedThreads.length + activeThreads.length + workingThreads.length + snoozedThreads.length ===
@@ -3969,6 +3979,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       </li>
                     ));
                   }
+                  // Until the list's first render the slot holds its space with nothing in it, so the
+                  // list arrives as new content and nothing already drawn moves.
+                  if (!listShown) return <div aria-hidden className="h-0 min-h-0 flex-auto" />;
                   return (
                     <SidebarVirtualList
                       data={items}
