@@ -8,7 +8,10 @@ import {
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
-import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  limitRecoveryOwnsSnooze,
+  limitRecoveryTone,
+} from "@t3tools/client-runtime/state/thread-execution";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
@@ -111,10 +114,11 @@ function usageLimitRecoveryBannerItem(
           ? resolve(msg`Reset ${{ time: formattedTime }}`)
           : resolve(msg`Resets ${{ time: formattedTime }}`)
       : resolve(msg("Reset time unavailable; retry manually"));
+  const variant = limitRecoveryTone(resumesUpcoming) === "quiet" ? "default" : "warning";
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
-      variant: "warning",
+      variant,
       group: "environment",
       icon: <GaugeIcon />,
       title: resolve(msg("Usage limit reached")),
@@ -125,7 +129,7 @@ function usageLimitRecoveryBannerItem(
   // OpenAI's partner guidelines specify this ChatGPT notice and its actions.
   return {
     id: `usage-limit-recovery:${runId}`,
-    variant: "warning",
+    variant,
     group: "environment",
     icon: <OpenAI aria-hidden="true" />,
     title: resolve(msg("ChatGPT usage limit reached")),
