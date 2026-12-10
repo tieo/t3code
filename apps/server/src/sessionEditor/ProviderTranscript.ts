@@ -59,6 +59,13 @@ export type ApplyResult =
   | { readonly ok: true; readonly lines: ReadonlyArray<TranscriptLine> }
   | { readonly ok: false; readonly issues: ReadonlyArray<ValidationIssue> };
 
+/** What an insert needs from the clock and the id source, supplied by the caller. */
+export interface ApplyOptions {
+  readonly nowMs: number;
+  /** A fresh UUID per call. */
+  readonly newId: () => string;
+}
+
 export interface ProviderTranscript {
   readonly provider: "codex" | "pi";
   readRows(lines: ReadonlyArray<TranscriptLine>): ReadRowsResult;
@@ -66,6 +73,7 @@ export interface ProviderTranscript {
   applyChanges(
     original: ReadonlyArray<TranscriptLine>,
     changes: ReadonlyArray<TranscriptChange>,
+    options: ApplyOptions,
   ): ApplyResult;
   validate(lines: ReadonlyArray<TranscriptLine>): ReadonlyArray<ValidationIssue>;
 }
