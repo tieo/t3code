@@ -32409,6 +32409,42 @@
   "0354650cadedabfe": "A turn started",
   "28651aa21c440e67": "Changed meanwhile",
   "657a79bc3a22f287": "Not applied",
+  "be53fcb88a74fd09": "Edytuj",
+  "19b5de43dfdebc14": "Tool",
+  "f19e9319e14f738a": "Changed",
+  "34ba49c06c15d3bc": "Going",
+  "9fab582edf111530": "Not read",
+  "7f3f00f5e06f37bf": "Original",
+  "dda0b75fc5854fda": "Usuń",
+  "0b9b3151200b6c0e": "Wstaw",
+  "dc0c863a79015bdc": "Go back to here",
+  "5b622c0a98f835a6": "Pick",
+  "0475363ab0dea4b0": "New",
+  "6d9e35f578d63286": "User",
+  "37f93cf8a394f529": "Szukaj",
+  "ed0e83be5c4c238b": "Show",
+  "cc61c0e08d01bcfe": "All",
+  "84173d68900b5a55": "Messages",
+  "6d094f19f872ffda": "Narzędzia",
+  "8d87824265c42352": "Errors",
+  "b451530ee14934d9": [
+    [
+      "count"
+    ],
+    " picked"
+  ],
+  "f0a85ed2255042bb": "Undo all",
+  "ddb0164ebe54ae06": [
+    [
+      "time"
+    ],
+    " · ",
+    [
+      "size"
+    ],
+    " KB"
+  ],
+  "72962eee84a18d12": "Przywróć",
   "c9da72a875e4c67b": "API schowka jest niedostępne podczas kopiowania wersji.",
   "739ae9d3715dd287": "Nie udało się skopiować wersji do schowka.",
   "159a22a3fe191ef2": "Nie udało się skopiować wersji",
@@ -39419,7 +39455,6 @@
   ],
   "a8c2b705bbb43a80": "Nie znaleziono dopasowań.",
   "9918143fb25b59c9": "Sekcje ustawień",
-  "37f93cf8a394f529": "Szukaj",
   "776b57ff6b80a04d": "Szukaj w ustawieniach",
   "9576ed9e37ba8a78": "Wyczyść wyszukiwanie ustawień",
   "df39fd80b3b9e7e7": "Wyniki wyszukiwania ustawień",
@@ -42153,7 +42188,6 @@
   "057b5e3a90013be0": "Diffy i pull requesty",
   "6cc80e231e32f6d3": "Skróty klawiszowe",
   "c1d65ff684515b18": "Zaplanowane zadania",
-  "6d094f19f872ffda": "Narzędzia",
   "d539069ef50b4453": "Kontrola wersji i zgłoszenia",
   "e3c934558953f8ae": "Udostępnianie i dostęp",
   "cb42df13dee0dc91": "Sekrety",
@@ -46252,12 +46286,9 @@
   "730f9788d7b1d17b": "No memory files known",
   "784e4da940fd83ad": "Memory could not be read",
   "8e999a3e77c6d9cc": "New file",
-  "dda0b75fc5854fda": "Usuń",
-  "be53fcb88a74fd09": "Edytuj",
   "9df697d5f989cd8f": "This project",
   "3a456ac5b2d9e712": "Every project",
   "fdd84b7633150ae6": "Rules",
-  "cc61c0e08d01bcfe": "All",
   "332943320400df11": "Received",
   "f3af0c5029b7f123": "unknown",
   "08bb93dd008b3345": "Messages could not be read",
@@ -46268,7 +46299,5 @@
       "count"
     ]
   ],
-  "3b27a6a490c52fa4": "Zastosuj",
-  "72962eee84a18d12": "Przywróć",
-  "0b9b3151200b6c0e": "Wstaw"
+  "3b27a6a490c52fa4": "Zastosuj"
 }
