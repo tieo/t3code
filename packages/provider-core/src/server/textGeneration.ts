@@ -119,6 +119,8 @@ export interface TranscriptionPostProcessingInput {
 
 export interface TranscriptionPostProcessingResult {
   transcription: string;
+  /** The model that answered, which differs from the one asked for after a fallback. */
+  ranOn?: ModelSelection;
 }
 
 export interface ProviderTextGeneration {
