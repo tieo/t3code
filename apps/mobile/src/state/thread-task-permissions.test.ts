@@ -547,9 +547,12 @@ describe("mobile task permissions", () => {
         text: "/goal clear",
         restoreToDraft: false,
         attachments: [],
-        modelSelection: state.thread.modelSelection,
         runtimeMode: state.thread.runtimeMode,
       }),
+    );
+    // Without a model the command runs on whatever the thread is on when it is delivered.
+    expect(state.enqueue).not.toHaveBeenCalledWith(
+      expect.objectContaining({ modelSelection: expect.anything() }),
     );
     expect(state.clearDraft).not.toHaveBeenCalled();
     expect(state.draft.text).toBe("Keep my draft");
