@@ -188,6 +188,7 @@ it.effect.each(["completed"] as const)(
       assert.equal(command.restartContinuationOfRunId, runId);
       assert.include(command.text, "- monitor: Watch CI run 42");
       assert.include(command.text, "- shell: vp run dev");
+      assert.include(command.text, "Output it wrote before then is still where its start said");
     }),
 );
 
@@ -511,6 +512,43 @@ const awaitedTaskBuild = {
   ],
 };
 
+// Claude reports a run_in_background shell as a completed tool call plus a roster task.
+const lastTurnBuild = {
+  turnItem: {
+    ...devServer.turnItem,
+    id: "turn-item:last-turn-build",
+    input: "heavy-queue run -- vp build",
+    status: "completed",
+    nativeItemRef: { driver, nativeId: "toolu_build", strength: "strong" },
+  },
+  pendingBackgroundTasks: [
+    {
+      taskId: "b7a4yx8j4",
+      nativeItemId: "toolu_build",
+      kind: "command",
+      description: "first render A/B",
+      runId,
+    },
+  ],
+  work: {
+    kind: "shell" as const,
+    label: "first render A/B (id b7a4yx8j4)",
+    id: "b7a4yx8j4",
+    awaited: true as const,
+  },
+};
+const earlierTurnServer = {
+  ...lastTurnBuild,
+  pendingBackgroundTasks: [
+    {
+      ...lastTurnBuild.pendingBackgroundTasks[0]!,
+      description: "vp run dev",
+      runId: RunId.make("run:earlier"),
+    },
+  ],
+  work: { kind: "shell" as const, label: "vp run dev (id b7a4yx8j4)", id: "b7a4yx8j4" },
+};
+
 const unacceptedFollowUp = {
   id: RunId.make("run:follow-up"),
   ordinal: 2,
@@ -525,6 +563,8 @@ it.effect.each([
   ["completed", ProjectId.make("restart-project"), devServer, false, ""],
   ["completed", ProjectId.make("restart-project"), awaitedBuild, true, ""],
   ["completed", ProjectId.make("restart-project"), awaitedTaskBuild, true, ""],
+  ["completed", ProjectId.make("restart-project"), lastTurnBuild, true, ""],
+  ["completed", ProjectId.make("restart-project"), earlierTurnServer, false, ""],
 ] as const)(
   "cleans up background work of a $0 run in project $1 and wakes it only for awaited work$4",
   ([status, projectId, background, wakes, followUp]) =>
@@ -620,10 +660,11 @@ it.effect.each([
         );
         assert.lengthOf(commits, 1);
         const events = commits[0]!.events;
-        assert.isTrue(
+        assert.equal(
           events.some(
             (event) => event.type === "turn-item.updated" && event.payload.status === "cancelled",
           ),
+          background.turnItem.status === "running",
         );
         const note = events.find((event) => event.type === "run.background-work-cancelled");
         assert.equal(note?.runId, runId);
