@@ -61,8 +61,8 @@ const STEP_TONE: Record<ThreadSyncStepState, string> = {
   pending: "bg-foreground/15",
   done: "bg-foreground-muted",
   active: "bg-primary",
-  slow: "bg-warning",
-  failed: "bg-danger",
+  slow: "bg-warning-foreground",
+  failed: "bg-danger-foreground",
 };
 
 const STEP_KEYS = ["connect", "host", "messages"] as const;
