@@ -349,6 +349,35 @@ describe("the user's model list, with Gemini on Antigravity last", () => {
     ).toEqual({ instanceId: ProviderInstanceId.make("seat-b"), model: "claude-opus" });
   });
 
+  it("never sends back to a model the thread hit its limit on whose readings went stale", () => {
+    // Full on Claude, moved to Gemini, now full there too; Claude's readings are old.
+    const staleClaude = {
+      ...seat("claudeAgent", claudeAgent, 10, ["claude-opus"]),
+      usageLimits: {
+        checkedAt: "2026-09-03T10:00:00.000Z",
+        windows: [{ ...window, usedPercent: 10 }],
+      },
+    };
+    const send = (providers: ReadonlyArray<ServerProvider>) =>
+      limitedSendSelection({
+        current: onGemini,
+        requested: undefined,
+        modelChain,
+        providers,
+        now,
+        settings,
+        projectId: null,
+        limited: [
+          { instanceId: "claudeAgent", model: "claude-opus", resetAt: "2026-09-03T18:00:00.000Z" },
+        ],
+      });
+    expect(send([agyFull, staleClaude])).toBeNull();
+    expect(send([agyFull, staleClaude, seat("codex", codex, 40, ["gpt-sol"])])).toEqual({
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-sol",
+    });
+  });
+
   const start = (providers: ReadonlyArray<ServerProvider>, chain = modelChain) =>
     importedSessionStartSelection({
       own: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" },

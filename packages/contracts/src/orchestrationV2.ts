@@ -571,6 +571,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   modelSelection: ModelSelection,
   /** Model selection queued while the thread was busy; applied once idle before the next run. */
   pendingModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
+  /** `modelSelection` is the one a session import recorded, not a pick; a pick clears it. */
+  importedModelSelection: Schema.optional(Schema.Literal(true)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   branch: Schema.NullOr(GitRefName),
@@ -906,6 +908,10 @@ export const OrchestrationV2QueueHoldReason = Schema.Literals([
 ]);
 export type OrchestrationV2QueueHoldReason = typeof OrchestrationV2QueueHoldReason.Type;
 
+/** `model_list`: an imported session's first run started on the model list's first entry with room. */
+export const OrchestrationV2FullPickReason = Schema.Literal("model_list");
+export type OrchestrationV2FullPickReason = typeof OrchestrationV2FullPickReason.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -943,8 +949,10 @@ export const OrchestrationV2Run = Schema.Struct({
   modelPickBasis: Schema.optional(ModelSelection),
   /** The sender's pick, not applied because the thread changed model since the sender saw it. */
   ignoredModelPick: Schema.optional(ModelSelection),
-  /** The sender's pick, whose usage read full; the run went to the next model in the list. */
+  /** The sender's pick, whose usage read full; the run went to a model of the list with room. */
   fullModelPick: Schema.optional(ModelSelection),
+  /** Why the run left `fullModelPick`: an imported session's first run follows the model list. */
+  fullModelPickReason: Schema.optional(OrchestrationV2FullPickReason),
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
   ),
@@ -1930,6 +1938,14 @@ export const OrchestrationV2ModelSwitch = Schema.Struct({
 });
 export type OrchestrationV2ModelSwitch = typeof OrchestrationV2ModelSwitch.Type;
 
+/** A turn moved off the sender's pick: by default the pick read full. */
+export const OrchestrationV2FullPick = Schema.Struct({
+  from: ModelSelection,
+  to: ModelSelection,
+  reason: Schema.optional(OrchestrationV2FullPickReason),
+});
+export type OrchestrationV2FullPick = typeof OrchestrationV2FullPick.Type;
+
 const AssistantMessagePhase = Schema.Literals(["commentary", "partial_answer", "final_answer"]);
 
 const OrchestrationV2TurnItemBaseFields = {
@@ -2114,7 +2130,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
     /** The model the sender picked, which read full, and the one the turn ran on instead. */
-    fullPick: Schema.optional(OrchestrationV2ModelSwitch),
+    fullPick: Schema.optional(OrchestrationV2FullPick),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3224,7 +3240,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
     /** The model the sender picked, which read full, and the one the turn ran on instead. */
-    fullPick: Schema.optional(OrchestrationV2ModelSwitch),
+    fullPick: Schema.optional(OrchestrationV2FullPick),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -4056,8 +4072,10 @@ export const OrchestrationV2Command = Schema.Union([
      * the thread is still on it, so a change since (a seat move, another client, an agent) wins.
      */
     modelPickBasis: Schema.optional(ModelSelection),
-    /** Set by the server: the pick read full, so `modelSelection` is the next model in the list. */
+    /** Set by the server: the pick read full, so `modelSelection` is a model of the list with room. */
     fullModelPick: Schema.optional(ModelSelection),
+    /** Set by the server: an imported session's first run left `fullModelPick` for the list. */
+    fullModelPickReason: Schema.optional(OrchestrationV2FullPickReason),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),

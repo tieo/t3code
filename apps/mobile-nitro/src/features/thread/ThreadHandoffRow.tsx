@@ -14,6 +14,7 @@ import {
 import {
   type EnvironmentId,
   type ModelSelection,
+  type OrchestrationV2FullPick,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2ProjectedTurnItem,
   type ProviderInstanceId,
@@ -178,10 +179,13 @@ export function ThreadModelSwitchDivider(props: {
   );
 }
 
-/** A turn that went to the next model in the list because the picked one was out of usage. */
+/**
+ * A turn that went to a model of the list with room because the picked one was out of usage, or
+ * an imported session's first turn that started on the list instead of its recorded model.
+ */
 export function ThreadFullPickDivider(props: {
   readonly environmentId: EnvironmentId;
-  readonly fullPick: OrchestrationV2ModelSwitch;
+  readonly fullPick: OrchestrationV2FullPick;
 }) {
   const m = useMessages();
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
@@ -197,7 +201,13 @@ export function ThreadFullPickDivider(props: {
   const picked = name(props.fullPick.from);
   const ranOn = name(props.fullPick.to);
   return (
-    <ThreadContextDivider label={m(msg`${{ picked }} was out of usage · ran on ${{ ranOn }}`)} />
+    <ThreadContextDivider
+      label={
+        props.fullPick.reason === "model_list"
+          ? m(msg`Started on ${{ ranOn }} from the model list · recorded on ${{ picked }}`)
+          : m(msg`${{ picked }} was out of usage · ran on ${{ ranOn }}`)
+      }
+    />
   );
 }
 

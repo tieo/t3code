@@ -187,6 +187,7 @@ function chainSeatCandidates(
   settings: ServerSettings,
   group: string | undefined,
   projectId: ProjectId | null | undefined,
+  limited: ReadonlyArray<ThreadUsageLimit> = [],
 ) {
   const groupOf = (instanceId: ProviderInstanceId) =>
     settings.providerInstances[instanceId]?.seatGroup;
@@ -209,8 +210,40 @@ function chainSeatCandidates(
               candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
           )?.slug;
     if (model === undefined) return [];
-    return [{ instanceId: seat.instanceId, model, room: seatModelRoom(seat, model, now) }];
+    return [
+      {
+        instanceId: seat.instanceId,
+        model,
+        room: limitedByThread(limited, seat.instanceId, model, now)
+          ? FULL_ROOM
+          : seatModelRoom(seat, model, now),
+      },
+    ];
   });
+}
+
+/** A seat, or one model of it, a usage-limit failure of the thread reported limited until `resetAt`. */
+export interface ThreadUsageLimit {
+  readonly instanceId: string;
+  readonly resetAt: string;
+  readonly model?: string;
+}
+
+const FULL_ROOM: SeatModelRoom = { _tag: "full" };
+
+/** Whether the thread's own limit records hold `model` on `instanceId` full until a reset ahead. */
+function limitedByThread(
+  limited: ReadonlyArray<ThreadUsageLimit>,
+  instanceId: string,
+  model: string,
+  now: number,
+): boolean {
+  return limited.some(
+    (entry) =>
+      entry.instanceId === instanceId &&
+      (entry.model === undefined || entry.model === model) &&
+      Date.parse(entry.resetAt) > now,
+  );
 }
 
 /**
@@ -253,6 +286,8 @@ export function resolveNewThreadModelSelection(input: {
   readonly now: number;
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
+  /** The thread's own usage-limit records; a seat's model they name counts as full. */
+  readonly limited?: ReadonlyArray<ThreadUsageLimit>;
 }) {
   const selection = input.explicitSelection ?? input.defaultSelection;
   const unchanged = { selection, fallback: null, moved: false };
@@ -260,7 +295,10 @@ export function resolveNewThreadModelSelection(input: {
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const settings = input.settings;
   if (!provider || settings === undefined) return unchanged;
-  const defaultRoom = seatModelRoom(provider, selection.model, input.now);
+  const limited = input.limited ?? [];
+  const defaultRoom = limitedByThread(limited, provider.instanceId, selection.model, input.now)
+    ? FULL_ROOM
+    : seatModelRoom(provider, selection.model, input.now);
   const groupOf = (instanceId: ProviderInstanceId) =>
     settings.providerInstances[instanceId]?.seatGroup;
   const group = groupOf(provider.instanceId);
@@ -298,7 +336,15 @@ export function resolveNewThreadModelSelection(input: {
     ...input.modelChain.filter((_entry, index) => index !== at),
   ];
   const pick = pickBySeatRoom(entries, (entry) =>
-    chainSeatCandidates(entry, input.providers, input.now, settings, group, input.projectId),
+    chainSeatCandidates(
+      entry,
+      input.providers,
+      input.now,
+      settings,
+      group,
+      input.projectId,
+      limited,
+    ),
   );
   if (
     pick === null ||
@@ -331,6 +377,7 @@ export function limitedSendSelection(input: {
   readonly now: number;
   readonly settings: ServerSettings;
   readonly projectId: ProjectId | null;
+  readonly limited?: ReadonlyArray<ThreadUsageLimit>;
 }): ModelSelection | null {
   if (!input.settings.continueLimitedThreadsDownModelChain || input.modelChain.length < 2) {
     return null;
@@ -349,6 +396,7 @@ export function limitedSendSelection(input: {
     now: input.now,
     settings: input.settings,
     projectId: input.projectId,
+    ...(input.limited === undefined ? {} : { limited: input.limited }),
   });
   return resolution.fallback === null ? null : resolution.selection;
 }
