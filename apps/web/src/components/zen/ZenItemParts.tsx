@@ -280,13 +280,13 @@ export function ZenEnded({
     <div
       role="status"
       className={cn(
-        "flex items-center gap-2.5 rounded-2xl text-sm text-foreground",
+        "flex flex-wrap items-center gap-2.5 rounded-2xl text-sm text-foreground",
         tone,
         onNext ? "py-2.5 ps-3.5 pe-2.5" : "px-3.5 py-2",
       )}
     >
       <Icon className={cn("size-4.5", iconTone)} aria-hidden />
-      <span className="flex-1">
+      <span className="min-w-0 flex-1 basis-40">
         {end === "elsewhere" ? (
           <T>Answered elsewhere</T>
         ) : end === "unknown" ? (
@@ -300,7 +300,7 @@ export function ZenEnded({
         )}
       </span>
       {end === "unknown" && onOpenThread ? (
-        <Button size="sm" variant="outline" onClick={onOpenThread}>
+        <Button size="sm" variant="outline" className="ms-auto" onClick={onOpenThread}>
           <T>Open the thread</T>
           <ArrowUpRightIcon />
         </Button>
