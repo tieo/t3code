@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - Builds transcript files in a temp directory and reads them back to compare bytes.
 import { expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -11,10 +12,14 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import { codexRollout } from "./fixtures/codexRollout.ts";
 import * as SessionEditor from "./SessionEditor.ts";
+import { SessionEditorRecord } from "./TranscriptRecord.ts";
 import { registerLiveWorkProbe } from "./transcriptEditedSignal.ts";
 import { revisionOf } from "./transcriptEdit.ts";
 
 const threadId = ThreadId.make("thread_safety");
+
+// The R24 timeline record of each apply that reached the file.
+const recorded: Array<unknown> = [];
 
 const setup = async (driver: "codex" | "claudeAgent") => {
   const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "editor-service-"));
@@ -68,6 +73,16 @@ const editorLayer = (
         Layer.succeed(ProjectionStore.ProjectionStoreV2, projection as never),
         Layer.succeed(ProviderSessionManager.ProviderSessionManagerV2, sessions as never),
         Layer.succeed(HostProcess.HomeDirectory, home),
+        Layer.succeed(
+          SessionEditorRecord,
+          SessionEditorRecord.of({
+            record: (input) =>
+              Effect.sync(() => {
+                recorded.push(input);
+                return null;
+              }),
+          }),
+        ),
       ),
     ),
   );
@@ -82,6 +97,7 @@ const applyOnce = (
   uuid: string,
 ) =>
   Effect.gen(function* () {
+    recorded.length = 0;
     const editor = yield* SessionEditor.SessionEditor;
     const stat = yield* Effect.promise(() => NodeFSP.stat(path));
     return yield* editor.apply({
@@ -98,6 +114,7 @@ it.effect("a Codex apply ends the thread's live provider session before the rewr
     yield* applyOnce(home, path, detached, false, "codex", "l2");
     expect(detached).toEqual(["ps1"]);
     expect(yield* Effect.promise(() => NodeFSP.readFile(path, "utf8"))).toContain("changed");
+    expect(recorded).toHaveLength(1);
   }),
 );
 
@@ -107,6 +124,7 @@ it.effect("a Codex apply is refused, file untouched, when the live session canno
     const before = yield* Effect.promise(() => NodeFSP.readFile(path));
     const error = yield* applyOnce(home, path, [], true, "codex", "l2").pipe(Effect.flip);
     expect(error.reason).toBe("failed");
+    expect(recorded).toHaveLength(0);
     expect(Buffer.compare(yield* Effect.promise(() => NodeFSP.readFile(path)), before)).toBe(0);
   }),
 );
@@ -122,6 +140,7 @@ it.effect("a Claude apply is refused while the agent has background work", () =>
     );
     expect(error.reason).toBe("running");
     expect(error.detail).toContain("background work");
+    expect(recorded).toHaveLength(0);
     expect(Buffer.compare(yield* Effect.promise(() => NodeFSP.readFile(path)), before)).toBe(0);
   }),
 );

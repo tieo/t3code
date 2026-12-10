@@ -16,6 +16,7 @@ import {
   type JsonRecord,
   parseJsonLine,
 } from "./transcriptLines.ts";
+import * as DateTime from "effect/DateTime";
 
 /**
  * Pi session file (`~/.pi/agent/sessions/--<cwd>--/<timestamp>_<id>.jsonl`, format version 3).
@@ -435,7 +436,7 @@ export const piTranscript: ProviderTranscript = {
           type: "message",
           id,
           parentId: parent,
-          timestamp: new Date(now).toISOString(),
+          timestamp: DateTime.formatIso(DateTime.makeUnsafe(now)),
           message,
         });
         parent = id;
