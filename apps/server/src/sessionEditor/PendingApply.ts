@@ -5,7 +5,6 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -223,12 +222,12 @@ export interface PendingApplyServiceShape {
   readonly get: (threadId: ThreadId) => Effect.Effect<PendingApplyEntry | null, PendingApplyError>;
 }
 
-export class PendingApplyService extends Context.Service<
+class PendingApplyService extends Context.Service<
   PendingApplyService,
   PendingApplyServiceShape
 >()("t3/session-editor/PendingApply/PendingApplyService") {}
 
-export const APPLY_TIMEOUT = Duration.seconds(180);
+const APPLY_TIMEOUT = Duration.seconds(180);
 
 export const make = (
   store: PendingApplyStore,
@@ -326,9 +325,3 @@ export const make = (
     }),
   });
 };
-
-export const layer = (backend: PendingApplyBackend, ports: PendingApplyPorts) =>
-  Layer.effect(
-    PendingApplyService,
-    makeStore(backend).pipe(Effect.map((store) => make(store, ports))),
-  );
