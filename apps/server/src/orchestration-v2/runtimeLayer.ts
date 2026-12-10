@@ -8,6 +8,7 @@ import * as OversizedRecoveryWorker from "./OversizedRecoveryWorker.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as WorkspacePreparationRecoveryWorker from "./WorkspacePreparationRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as ModelRequestStore from "./ModelRequestStore.ts";
 import * as Layer from "effect/Layer";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
@@ -171,6 +172,7 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       layerEventSink,
       IdAllocator.layer,
       layerProviderEventIngestorProvided,
+      ModelRequestStore.layer,
       ProviderInstallationGate.layer,
       ThreadCommandExecutor.layer,
       ThreadViewers.layer,

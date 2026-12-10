@@ -21,6 +21,7 @@ import {
   OrchestrationV2ProviderFailure,
   OrchestrationV2ProviderRetry,
   OrchestrationV2ProviderThread,
+  OrchestrationV2ModelRequest,
   OrchestrationV2ProviderTurn,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
@@ -181,6 +182,12 @@ export const ProviderAdapterEvent = Schema.Union([
     providerTurn: OrchestrationV2ProviderTurn,
     /** Questions and approvals the adapter keeps open after this turn ends. */
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
+  }),
+  /** One finished model request, stored for latency and throughput reads; never persisted as an event. */
+  Schema.Struct({
+    type: Schema.Literal("model_request.recorded"),
+    driver: ProviderDriverKind,
+    request: OrchestrationV2ModelRequest,
   }),
   Schema.Struct({
     type: Schema.Literal("node.updated"),

@@ -5958,6 +5958,68 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("records each streamed model request with its times and usage", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Continue.");
+      yield* h.claude.emitAll([
+        F.streamDelta({
+          type: "message_start",
+          message: {
+            id: "msg_request_one",
+            usage: {
+              input_tokens: 10,
+              output_tokens: 1,
+              cache_creation_input_tokens: 200,
+              cache_read_input_tokens: 1_000,
+            },
+          },
+        }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        F.streamDelta({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Hi" },
+        }),
+        F.streamDelta({
+          type: "message_delta",
+          delta: { stop_reason: "end_turn", stop_sequence: null },
+          usage: { input_tokens: null, output_tokens: 42 },
+        }),
+        F.streamDelta({ type: "message_stop" }),
+        // A second request that never finishes: the turn ends under it.
+        F.streamDelta({
+          type: "message_start",
+          message: { id: "msg_request_two", usage: { input_tokens: 5, output_tokens: 1 } },
+        }),
+        F.result({ result: "Done." }),
+      ]);
+      yield* h.awaitTerminal(1);
+      const requests = h.harness.eventsOf("model_request.recorded").map((event) => event.request);
+      assert.deepEqual(
+        requests.map((request) => [request.id, request.status]),
+        [
+          ["msg_request_one", "completed"],
+          ["msg_request_two", "interrupted"],
+        ],
+      );
+      const [first] = requests;
+      assert.deepInclude(first, {
+        inputTokens: 1_210,
+        cachedInputTokens: 1_000,
+        cacheWriteTokens: 200,
+        outputTokens: 42,
+        retry: false,
+      });
+      assert.isDefined(first?.requestedAt);
+      assert.isDefined(first?.firstTokenAt);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #15892 #53514 tool non-execution metadata, failed web_search error text, Edit/Write diffs
   it.effect(
     "preserves tool non-execution metadata, WebSearch errors, and Edit/Write diff patches",
