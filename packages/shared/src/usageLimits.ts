@@ -266,6 +266,42 @@ export function resolveNewThreadModelSelection(input: {
   };
 }
 
+/**
+ * Where a message to a thread goes once its model reads full, with
+ * `continueLimitedThreadsDownModelChain` on: the pick the limit move makes, so the message never
+ * fails on the full model before the thread is moved. Null keeps the send as it is: the setting is
+ * off, the message picks another model itself, or the readings show room or cannot tell.
+ */
+export function limitedSendSelection(input: {
+  readonly current: ModelSelection;
+  readonly requested: ModelSelection | undefined;
+  readonly modelChain: ReadonlyArray<ModelChainEntry>;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly settings: ServerSettings;
+  readonly projectId: ProjectId | null;
+}): ModelSelection | null {
+  if (!input.settings.continueLimitedThreadsDownModelChain || input.modelChain.length < 2) {
+    return null;
+  }
+  if (
+    input.requested !== undefined &&
+    (input.requested.instanceId !== input.current.instanceId ||
+      input.requested.model !== input.current.model)
+  ) {
+    return null;
+  }
+  const resolution = resolveNewThreadModelSelection({
+    defaultSelection: input.current,
+    modelChain: input.modelChain,
+    providers: input.providers,
+    now: input.now,
+    settings: input.settings,
+    projectId: input.projectId,
+  });
+  return resolution.fallback === null ? null : resolution.selection;
+}
+
 export const CHATGPT_USAGE_URL = "https://chatgpt.com/#settings/Usage";
 export const CHATGPT_USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded";
 /** A ChatGPT Business admin caps plan use in other apps; only the admin can raise it. */
