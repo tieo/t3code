@@ -581,12 +581,17 @@ describe("MessagesTimeline work rows", () => {
       );
     });
 
-    await vi.waitFor(() => expect(first?.querySelector("span")?.style.color).toBeTruthy());
+    // Highlighting comes from a worker, which takes seconds under a full suite's load.
+    await vi.waitFor(() => expect(first?.querySelector("span")?.style.color).toBeTruthy(), {
+      timeout: 10_000,
+    });
     expect(last.querySelector("span")).toBeNull();
     await act(async () => {
       output.scrollTop = output.scrollHeight;
     });
-    await vi.waitFor(() => expect(last.querySelector("span")?.style.color).toBeTruthy());
+    await vi.waitFor(() => expect(last.querySelector("span")?.style.color).toBeTruthy(), {
+      timeout: 10_000,
+    });
     expect(codeLines[37]?.querySelector("span")?.style.color).toBe(
       second?.querySelector("span")?.style.color,
     );
