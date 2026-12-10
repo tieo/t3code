@@ -26,6 +26,7 @@ import {
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
   resolveSpeechPostProcessingModelSelection,
+  textGenerationRoomSelection,
 } from "./serverSettings.ts";
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
@@ -74,6 +75,91 @@ describe("fallbackTextGenerationModelSelection", () => {
     expect(
       fallbackTextGenerationModelSelection({}, (instanceId) => instanceId === "cursor"),
     ).toEqual({ instanceId: "cursor", model: "composer-2.5" });
+  });
+});
+
+describe("textGenerationRoomSelection", () => {
+  const now = Date.parse("2026-12-10T08:00:00.000Z");
+  const readings = (usedPercent: number) => ({
+    checkedAt: "2026-12-10T07:59:00.000Z",
+    windows: [
+      {
+        id: "five_hour",
+        kind: "session" as const,
+        label: "Session",
+        usedPercent,
+        windowDurationMins: 300,
+        resetsAt: "2026-12-10T12:00:00.000Z",
+      },
+    ],
+  });
+  const seat = (
+    instanceId: string,
+    driver: string,
+    overrides: Partial<ServerProvider> = {},
+  ): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-10T07:59:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    ...overrides,
+  });
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: {
+      codex: { driver: ProviderDriverKind.make("codex"), seatGroup: "home" },
+      claude: { driver: ProviderDriverKind.make("claudeAgent"), seatGroup: "home" },
+      "claude-work": { driver: ProviderDriverKind.make("claudeAgent"), seatGroup: "work" },
+      "claude-2": { driver: ProviderDriverKind.make("claudeAgent"), seatGroup: "home" },
+    },
+  };
+  const full = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6-luna" };
+  const pick = (providers: ReadonlyArray<ServerProvider>) =>
+    textGenerationRoomSelection({
+      rejected: full,
+      providers,
+      settings,
+      projectId: null,
+      now,
+      usable: () => true,
+    });
+
+  it("moves a full check model to the cheapest model of a seat with room in its group", () => {
+    expect(
+      pick([
+        seat("codex", "codex", { usageLimits: readings(100) }),
+        seat("claude", "claudeAgent", { usageLimits: readings(30) }),
+        seat("claude-work", "claudeAgent", { usageLimits: readings(0) }),
+        seat("claude-2", "claudeAgent"),
+      ]),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claude"), model: "claude-haiku-5-5" });
+  });
+
+  it("takes a seat whose readings cannot tell only when no seat shows room", () => {
+    expect(
+      pick([
+        seat("codex", "codex", { usageLimits: readings(100) }),
+        seat("claude", "claudeAgent", { usageLimits: readings(100) }),
+        seat("claude-2", "claudeAgent"),
+      ]),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claude-2"), model: "claude-haiku-5-5" });
+  });
+
+  it("finds nothing when every seat of the group reads full", () => {
+    expect(
+      pick([
+        seat("codex", "codex", { usageLimits: readings(100) }),
+        seat("claude", "claudeAgent", { usageLimits: readings(100) }),
+        seat("claude-work", "claudeAgent", { usageLimits: readings(0) }),
+      ]),
+    ).toBeNull();
   });
 });
 

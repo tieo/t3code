@@ -24,6 +24,7 @@ import {
   paceRemainingPercent,
   resolveNewThreadModelSelection,
   unshownFailedHubAccounts,
+  isUsageLimitFailureText,
 } from "./usageLimits.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
@@ -1561,5 +1562,22 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("isUsageLimitFailureText", () => {
+  it.each([
+    [
+      "You\u2019ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again at Dec 12th, 2026 3:42 PM.",
+      true,
+    ],
+    ["Claude AI usage limit reached|1765400400", true],
+    ["5-hour limit reached \u2219 resets 3pm", true],
+    ["You've hit your session limit \u00b7 resets 3pm", true],
+    ["Rate limit exceeded, retry after 20s", true],
+    ["The output did not match the schema.", false],
+    ["Codex CLI exited with code 1.", false],
+  ])("%j is a usage limit: %s", (text, expected) => {
+    expect(isUsageLimitFailureText(text)).toBe(expected);
   });
 });
