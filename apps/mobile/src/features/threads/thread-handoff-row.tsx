@@ -136,6 +136,32 @@ export function ThreadModelSwitchDivider(props: {
   );
 }
 
+/** A turn that went to the next model in the list because the picked one was out of usage. */
+export function ThreadFullPickDivider(props: {
+  environmentId: EnvironmentId;
+  fullPick: OrchestrationV2ModelSwitch;
+  iconColor: ColorValue;
+}) {
+  const gt = useGT();
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const name = (selection: ModelSelection) => {
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+    return (
+      (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
+      model?.name ??
+      selection.model
+    );
+  };
+  return (
+    <ThreadContextDivider
+      icon="gauge.with.needle"
+      label={gt`${{ picked: name(props.fullPick.from) }} was out of usage · ran on ${{ ranOn: name(props.fullPick.to) }}`}
+      iconColor={props.iconColor}
+    />
+  );
+}
+
 export function ThreadHandoffRow(props: {
   environmentId: EnvironmentId;
   projectedItem: OrchestrationV2ProjectedTurnItem;
