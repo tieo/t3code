@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadDigest } from "@t3tools/contracts";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -113,6 +113,8 @@ export interface ZenQueueState {
   /** Every item the server lists; Zen's machine leaves out those being closed here. */
   readonly items: ReadonlyArray<ZenItem>;
   readonly threads: ReadonlyMap<string, EnvironmentThreadShell>;
+  /** The latest digest of each thread, keyed `environmentId:threadId`. */
+  readonly digests: ReadonlyMap<string, ThreadDigest>;
   readonly projects: ReadonlyMap<string, EnvironmentProject>;
   readonly connection: ZenConnection;
   readonly connectedEnvironmentIds: ReadonlySet<EnvironmentId>;
@@ -190,6 +192,7 @@ export function useZenQueue(): ZenQueueState {
   return {
     items,
     threads,
+    digests,
     projects,
     connection,
     connectedEnvironmentIds: connectedSet,

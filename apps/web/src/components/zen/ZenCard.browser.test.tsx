@@ -17,6 +17,7 @@ import { ZenDock } from "./ZenDock";
 import { ZenOption } from "./ZenOption";
 import { ZenProgress } from "./ZenItemParts";
 import { ZenSentDock, ZenSentLines } from "./ZenSentCard";
+import { ZenSessionPeek } from "./ZenTargetPicker";
 import { ZenTargetChip } from "./ZenTargetPicker";
 import { ZenQuestions, zenAnswerLabel } from "./ZenQuestions";
 import { ZenStage } from "./ZenStage";
@@ -690,5 +691,31 @@ describe("the card against its mock", () => {
       container: tall(400, 100),
     });
     expect(screen.container.textContent).toBe("");
+  });
+});
+
+describe("a picked session's live view", () => {
+  it("shows its headline, what it does now with the ETA unknown, and his open requests there", async () => {
+    await using screen = await render(
+      <ZenSessionPeek
+        headline="Shell built"
+        state="Building the web client shell"
+        requests={["Wire the board to the queue"]}
+      />,
+      { container: tall(500, 300) },
+    );
+    const text = screen.container.textContent ?? "";
+    expect(text).toContain("Shell built");
+    expect(text).toContain("Building the web client shell");
+    expect(text).toContain("ETA unknown");
+    expect(text).toContain("Wire the board to the queue");
+  });
+
+  it("says unknown for a session it knows nothing of", async () => {
+    await using screen = await render(
+      <ZenSessionPeek headline={null} state={null} requests={[]} />,
+      { container: tall(500, 300) },
+    );
+    expect(screen.container.textContent).toContain("Unknown");
   });
 });

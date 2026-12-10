@@ -47,6 +47,9 @@ export function ZenTargetPicker({
             <span className="truncate text-foreground">{target.title}</span>
             {target.project ? <span className="shrink-0 truncate">{target.project}</span> : null}
             <span className="flex-1" />
+            {target.summary ? (
+              <span className="min-w-0 shrink truncate text-xs">{target.summary}</span>
+            ) : null}
             {target.state ? <span className="shrink-0 text-xs">{target.state}</span> : null}
           </button>
         </li>
@@ -115,6 +118,41 @@ export function ZenTargetChip({
       >
         <XIcon />
       </Button>
+    </div>
+  );
+}
+
+/**
+ * A picked session's live view: its headline, what it does now with its ETA, and his open
+ * requests there. What is not known says unknown, never a guess.
+ */
+export function ZenSessionPeek({
+  headline,
+  state,
+  requests,
+}: {
+  headline: string | null;
+  state: string | null;
+  requests: ReadonlyArray<string>;
+}) {
+  const gt = useGT();
+  return (
+    <div data-zen-peek="" className="flex flex-col gap-1.5 text-sm">
+      <p className="m-0 font-medium text-foreground">{headline ?? gt`Unknown`}</p>
+      <p className="m-0 flex items-center gap-2 text-muted-foreground">
+        <span>{state ?? gt`Unknown`}</span>
+        <span aria-hidden>·</span>
+        <span>{gt`ETA unknown`}</span>
+      </p>
+      {requests.length > 0 ? (
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0 text-muted-foreground">
+          {requests.map((request) => (
+            <li key={request} className="truncate">
+              {request}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }

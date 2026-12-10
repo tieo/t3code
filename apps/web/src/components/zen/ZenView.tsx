@@ -403,6 +403,7 @@ export function ZenView() {
             project={project}
             threads={queue.threads}
             projects={queue.projects}
+            digests={queue.digests}
             online={queue.connectedEnvironmentIds.has(current.thread.environmentId)}
             ended={ended}
             phone={phone}

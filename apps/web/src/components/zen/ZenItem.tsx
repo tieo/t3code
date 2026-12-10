@@ -13,6 +13,7 @@ import type { ZenItem as ZenQueueItem } from "@t3tools/client-runtime/state/zen-
 import type {
   ProviderApprovalDecision,
   ScopedThreadRef,
+  ThreadDigest,
   ThreadDigestStatus,
 } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
@@ -46,7 +47,8 @@ import { ZenEnded, ZenProgress, ZenWaiting, ZenWords, ZenYouAsked } from "./ZenI
 import { ZenMockPane } from "./ZenMockPane";
 import { ZenQuestions, zenAnswerLabel, zenChoiceLabels } from "./ZenQuestions";
 import { ZenStage } from "./ZenStage";
-import { ZenTargetChip, ZenTargetPicker } from "./ZenTargetPicker";
+import { ZenSessionPeek, ZenTargetChip, ZenTargetPicker } from "./ZenTargetPicker";
+import { zenSessionSummary } from "./zenSessionPeek";
 import {
   readLatestTurn,
   zenCardEnd,
@@ -84,7 +86,7 @@ import {
   zenTargetOfSession,
   type ZenTarget,
 } from "./zenTargets";
-import { useZenNow } from "./useZenQueue";
+import { useOpenRequests, useZenNow } from "./useZenQueue";
 import { useZenSendMessage, type ZenSendTiming } from "./useZenSendMessage";
 import {
   dispatchZen,
@@ -133,6 +135,8 @@ export interface ZenItemProps {
   /** Every thread and project the queue knows, for the sessions an @ offers. */
   threads: ReadonlyMap<string, EnvironmentThreadShell>;
   projects: ReadonlyMap<string, EnvironmentProject>;
+  /** What each session does, for the picker and a picked session's live view. */
+  digests: ReadonlyMap<string, ThreadDigest>;
   /** The item's machine answers; without it nothing can be sent. */
   online: boolean;
   /** The item left the queue while shown, without an action from here. */
@@ -357,6 +361,7 @@ export function ZenItem(props: ZenItemProps) {
       thread={thread}
       threads={props.threads}
       projects={props.projects}
+      digests={props.digests}
       phone={phone}
       dockKey={dockKey}
       section={card.dockSection}
@@ -804,6 +809,28 @@ function ZenQuestionItem({
   );
 }
 
+/** A picked session's live view, with his open requests there read from the queue. */
+function ZenSessionPeekOf({
+  target,
+  digest,
+  runStatus,
+}: {
+  target: ScopedThreadRef;
+  digest: ThreadDigest | undefined;
+  runStatus: string | null;
+}) {
+  const open = useOpenRequests();
+  const summary = zenSessionSummary(digest, runStatus);
+  const requests = open.items
+    .filter(
+      (request) =>
+        request.environmentId === target.environmentId &&
+        (request.blockedOnThreadId ?? request.askerThreadId) === target.threadId,
+    )
+    .map((request) => request.text);
+  return <ZenSessionPeek headline={summary.headline} state={summary.state} requests={requests} />;
+}
+
 /** The questions of a digest as the card shows them; a pick sends its label as his reply. */
 function ZenDigestDecisionItem({
   part,
@@ -885,6 +912,7 @@ function ZenItemDock({
   thread,
   threads,
   projects,
+  digests,
   phone,
   dockKey,
   section,
@@ -900,6 +928,7 @@ function ZenItemDock({
   thread: EnvironmentThreadShell | null;
   threads: ReadonlyMap<string, EnvironmentThreadShell>;
   projects: ReadonlyMap<string, EnvironmentProject>;
+  digests: ReadonlyMap<string, ThreadDigest>;
   /** The request the dock answers, or the item for a reply: what its text and pins are kept by. */
   dockKey: string;
   section: ZenSection | null;
@@ -971,6 +1000,10 @@ function ZenItemDock({
             zenTargetOfSession(
               shell,
               projects.get(`${shell.environmentId}:${shell.projectId}`)?.title ?? null,
+              zenSessionSummary(
+                digests.get(`${shell.environmentId}:${shell.id}`),
+                shell.latestRun?.status ?? null,
+              ).headline,
             ),
           ),
           ...zenNewThreadTargets(
@@ -1099,6 +1132,13 @@ function ZenItemDock({
           <ZenTargetPicker matches={matches} highlighted={highlighted} onPick={pick} />
         ) : target !== null ? (
           <div className="flex flex-col gap-1.5">
+            {target.ref === null ? null : (
+              <ZenSessionPeekOf
+                target={target.ref}
+                digest={digests.get(`${target.ref.environmentId}:${target.ref.threadId}`)}
+                runStatus={target.state}
+              />
+            )}
             <ZenTargetChip
               target={target}
               timing={timing}

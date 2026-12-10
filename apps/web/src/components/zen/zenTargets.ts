@@ -17,6 +17,8 @@ export interface ZenTarget {
   readonly project: string | null;
   /** The state as its source words it; null when the thread has no run. */
   readonly state: string | null;
+  /** What the session did or decides, from its digest; null when none is known. */
+  readonly summary?: string | null;
 }
 
 const MAX_SESSIONS = 6;
@@ -67,6 +69,7 @@ export function zenTargetMatches(
 export function zenTargetOfSession(
   shell: Pick<EnvironmentThreadShell, "environmentId" | "id" | "title" | "latestRun">,
   project: string | null,
+  summary: string | null = null,
 ): ZenTarget {
   return {
     ref: { environmentId: shell.environmentId, threadId: shell.id },
@@ -74,6 +77,7 @@ export function zenTargetOfSession(
     title: shell.title,
     project,
     state: shell.latestRun?.status ?? null,
+    ...(summary === null ? {} : { summary }),
   };
 }
 
