@@ -16,6 +16,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as SessionEditor from "../sessionEditor/SessionEditor.ts";
+import * as SessionEditorPending from "../sessionEditor/SessionEditorPending.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -247,6 +248,8 @@ const layerCheckpointCaptureServiceProvided = CheckpointCaptureService.layer.pip
 const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
   Layer.provide(Layer.merge(layerCheckpointCaptureServiceProvided, ProjectionStore.layer)),
 );
+
+const layerSessionEditor = SessionEditor.layer.pipe(Layer.provide(ProjectionStore.layer));
 
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
@@ -485,7 +488,10 @@ export const layerProduction = Layer.mergeAll(
   layerProviderContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
-  SessionEditor.layer.pipe(Layer.provide(ProjectionStore.layer)),
+  layerSessionEditor,
+  SessionEditorPending.layer.pipe(
+    Layer.provide(Layer.merge(layerSessionEditor, layerOrchestratorProvided)),
+  ),
   AgentSessionImporter.layerSessionThreadRepair.pipe(
     Layer.provide(
       Layer.mergeAll(ProjectionStore.layer, layerOrchestratorProvided, OpenItems.layer),
