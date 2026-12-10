@@ -5,8 +5,11 @@ import {
 import { seedUserInputDraftAnswers } from "@t3tools/client-runtime/state/thread-requests";
 
 import { readOptionLabel } from "./zen.logic";
-import { zenTabLabel } from "./zenKeys";
 import { zenCardView, zenRequestState, type ZenMachine } from "./zenMachine";
+
+/** The word after "Next:": the question's own header, else the first two words of its text. */
+const nextWord = (header: string, question: string) =>
+  (header.trim().length > 0 ? header : question).trim().split(/\s+/).slice(0, 2).join(" ");
 
 const NO_DRAFTS: Record<string, PendingUserInputDraftAnswer> = {};
 
@@ -60,6 +63,6 @@ export function zenQuestionNav(
     requestId: section.requestId,
     questions,
     active,
-    next: following === undefined ? null : zenTabLabel(following.header, following.question),
+    next: following === undefined ? null : nextWord(following.header, following.question),
   };
 }

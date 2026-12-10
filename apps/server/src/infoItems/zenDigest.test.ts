@@ -299,8 +299,10 @@ describe("digest answers", () => {
           ["Offer price", "eBay median", "Wear used"],
         ],
       );
-      // The stored c08 answer has no tab: the first two words of each topic name the question.
-      assert.deepStrictEqual([darts?.tab, ssd?.tab], ["Dartboard and", "Used SSD"]);
+      // The stored c08 answer has no short: the first two words of each topic name the question.
+      assert.deepStrictEqual([darts?.short, ssd?.short], ["Dartboard and", "Used SSD"]);
+      // There are no tabs: the old field never comes back on a part.
+      assert.isFalse(parsed?.parts.some((entry) => "tab" in entry));
       assert.match(darts?.ask ?? "", /^Your 24 g CUESOUL is sold out.*\?$/);
       assert.match(ssd?.ask ?? "", /^Should I allow a PCIe 3\.0.*\?$/);
       // The other kinds never carry a choice.
@@ -311,20 +313,20 @@ describe("digest answers", () => {
       );
     });
 
-    it("keeps the model's tab, clipped to 14 characters, and gives only questions one", () => {
+    it("keeps the model's short, clipped to 14 characters, and gives only questions one", () => {
       const [darts, ssd] = C08_V3_ANSWER.parts;
       const tabbed = parseDigest(
         JSON.stringify({
           parts: [
-            { ...darts, tab: "Dartboard" },
-            { ...ssd, tab: "A very long tab label" },
-            { ...C08_V3_ANSWER.parts[2], tab: "Nope" },
+            { ...darts, short: "Dartboard" },
+            { ...ssd, short: "A very long label", tab: "Ignored" },
+            { ...C08_V3_ANSWER.parts[2], short: "Nope" },
           ],
         }),
         c08Input,
       );
       assert.deepStrictEqual(
-        tabbed?.parts.map((part) => part.tab),
+        tabbed?.parts.map((part) => part.short),
         ["Dartboard", "A very long…", null],
       );
     });

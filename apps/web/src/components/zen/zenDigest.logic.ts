@@ -27,12 +27,12 @@ export function zenDigestQuestions(digest: ThreadDigest | null): ReadonlyArray<Z
     const ask = part.ask?.trim() ?? "";
     const options = part.options ?? [];
     if (part.kind !== "question" || ask.length === 0 || options.length === 0) return [];
-    const tab = part.tab?.trim() ?? "";
+    const short = part.short?.trim() ?? "";
     return [
       {
         id: `digest-${index}`,
         ask,
-        short: tab.length > 0 ? tab : part.topic.split(/\s+/).slice(0, 2).join(" "),
+        short: short.length > 0 ? short : part.topic.split(/\s+/).slice(0, 2).join(" "),
         facts: part.facts,
         choices: options.map((option) => ({
           label: option.label,

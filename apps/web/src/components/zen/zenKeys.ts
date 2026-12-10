@@ -26,7 +26,6 @@ export type ZenKeyAction =
 /** What a key does on the card at rest, outside every field. Null is no action, on purpose. */
 export function zenKeyAction(
   key: string,
-  shift: boolean,
   context: ZenKeyContext,
 ): ZenKeyAction | null {
   const { questions, active } = context;
@@ -43,14 +42,6 @@ export function zenKeyAction(
         return { type: "send" };
       const starred = question?.options.findIndex((option) => option.recommended) ?? -1;
       return starred === -1 ? null : { type: "pick", question: active, option: starred };
-    }
-    case "Tab":
-    case "ArrowDown":
-    case "ArrowUp": {
-      if (questions.length < 2) return null;
-      const forward = key === "ArrowDown" || (key === "Tab" && !shift);
-      const to = Math.min(questions.length - 1, Math.max(0, active + (forward ? 1 : -1)));
-      return to === active ? null : { type: "move", to };
     }
     case "ArrowRight":
       return { type: "step", direction: 1 };
@@ -79,12 +70,6 @@ export function zenNextQuestion(
   }
   // Every question is answered: the mark rests on the last, where the send is.
   return questions.length - 1;
-}
-
-/** The short label of a question's tab: its own header, else the first two words of its ask. */
-export function zenTabLabel(header: string, ask: string): string {
-  const words = (header.trim().length > 0 ? header : ask).trim().split(/\s+/);
-  return words.slice(0, 2).join(" ");
 }
 
 const CARD_CHANGE_PAUSE_MS = 400;

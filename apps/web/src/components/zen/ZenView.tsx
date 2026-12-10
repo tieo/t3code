@@ -218,7 +218,7 @@ export function ZenView() {
       target.closest("button, a[href], [role=button]")
     )
       return;
-    const action = zenKeyAction(key, event.shiftKey, context);
+    const action = zenKeyAction(key, context);
     if (action === null) {
       if (key === "Enter" && nav === null) click("[data-zen-primary]");
       else if (key === "/") {

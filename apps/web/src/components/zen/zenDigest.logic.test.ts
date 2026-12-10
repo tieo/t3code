@@ -64,7 +64,7 @@ describe("zenDigestQuestions", () => {
     part({
       kind: "question",
       ask: "Buy the PCIe 3.0 SSD at 185 EUR?",
-      tab: "SSD offer",
+      short: "SSD offer",
       options: [
         { label: "Yes, widen the mandate", detail: "Sells for 201 EUR", recommended: true },
         { label: "No, drop it", detail: null, recommended: false },
@@ -72,12 +72,12 @@ describe("zenDigestQuestions", () => {
       ...over,
     });
 
-  it("takes the question parts that carry an ask and choices, with their tab", () => {
+  it("takes the question parts that carry an ask and choices, with their short", () => {
     const questions = zenDigestQuestions(
       digest([
         part({}),
         ask({}),
-        ask({ ask: "Which dartboard set?", tab: null, topic: "Dartboard order today" }),
+        ask({ ask: "Which dartboard set?", short: null, topic: "Dartboard order today" }),
       ]),
     );
     expect(questions.map((entry) => entry.short)).toEqual(["SSD offer", "Dartboard order"]);

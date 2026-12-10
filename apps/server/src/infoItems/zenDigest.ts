@@ -9,7 +9,7 @@ import {
   ZEN_DIGEST_MAX_OPTIONS,
   ZEN_DIGEST_OPTION_DETAIL_LIMIT,
   ZEN_DIGEST_OPTION_LABEL_LIMIT,
-  ZEN_DIGEST_TAB_LIMIT,
+  ZEN_DIGEST_SHORT_LIMIT,
   ZEN_DIGEST_TITLE_LIMIT,
   ZEN_DIGEST_USER_MESSAGES,
   ZenDigestOutput,
@@ -39,7 +39,7 @@ Return only JSON:
  "state": "done"|"working"|"blocked"|"failed"|"waiting_on_user",
  "user_action": null | {"verb":string,"what":string},
  "ask": null | string,                    // question only: the question as he would read it, one plain sentence ending in "?", naming the thing, its price or size, and the catch
- "tab": null | string,                    // question only: 1 or 2 words naming this question from its subject ("SSD", "Dartboard"), at most 14 characters, no verbs
+ "short": null | string,                    // question only: 1 or 2 words naming this question from its subject ("SSD", "Dartboard"), for the "Next: <word>" line, at most 14 characters, no verbs
  "options": null | [{"label":string,"detail":string|null,"recommended":boolean}]  // question only: the choices the agent offers or that the question implies, 2 to 5; label <=40 characters; detail <=60 characters (price, size, where, effect)
 }]}
 Rules: every question the agent puts to him becomes a question part, also one asked in passing at the end of a report ("Close this thread?", "Keep X?"); one question part per separate decision; each question carries its own facts and options, never another question's. When the agent compares items (offers, models, plans), they are the options of that question, not facts. Labels and options in everyday words, never shorthand copied from the agent's text. "answers" may sit on an answer, result or failure part, whenever that part answers or completes that user message. A todo is something the agent asks him to do, a test or check included ("then you can test it: ..."); it is not waiting on a device, a deploy, a timer or another session, which is a state. A step the agent skipped or could not do is a failure only when it changes something for him. Order parts by what the user needs most: a question or todo first, then answers, then results and failures, then states. A state is never an answer. A block may sit in one part only; blocks with nothing for the user (acknowledgements, restated requests) stay out. Write in English. No text outside the JSON.
@@ -240,11 +240,11 @@ function clipText(text: string, limit: number): string {
   return `${kept.join("").trimEnd()}…`;
 }
 
-/** A question's tab label: the model's, else the first two words of its topic. */
-function tabOf(tab: string | null | undefined, topic: string): string | null {
-  const named = tab?.trim() ?? "";
+/** A question's short name: the model's, else the first two words of its topic. */
+function shortOf(short: string | null | undefined, topic: string): string | null {
+  const named = short?.trim() ?? "";
   const label = named !== "" ? named : topic.trim().split(/\s+/).slice(0, 2).join(" ");
-  return label === "" ? null : clipText(label, ZEN_DIGEST_TAB_LIMIT);
+  return label === "" ? null : clipText(label, ZEN_DIGEST_SHORT_LIMIT);
 }
 
 /** The options of a question, clipped to what the card draws; fewer than two are no choice. */
@@ -304,7 +304,7 @@ export function parseDigest(answer: string, input: DigestInput): ParsedDigest | 
       ZEN_DIGEST_MAX_BLOCKS,
     ),
   );
-  const parts = kept.map(({ ask, options, tab, ...part }) => ({
+  const parts = kept.map(({ ask, options, short, ...part }) => ({
     ...part,
     focus: part.focus !== null && shown.has(part.focus) ? part.focus : null,
     headline: clipText(part.headline, ZEN_DIGEST_HEADLINE_LIMIT),
@@ -312,7 +312,7 @@ export function parseDigest(answer: string, input: DigestInput): ParsedDigest | 
     // Only a question carries a choice; the other kinds never show one.
     ask: part.kind === "question" && ask != null && ask.trim() !== "" ? ask.trim() : null,
     options: part.kind === "question" && options != null ? clipOptions(options) : null,
-    tab: part.kind === "question" ? tabOf(tab, part.topic) : null,
+    short: part.kind === "question" ? shortOf(short, part.topic) : null,
   }));
   const title = decoded.value.title?.trim() ?? "";
   return {

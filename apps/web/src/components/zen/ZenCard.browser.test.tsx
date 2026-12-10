@@ -125,7 +125,7 @@ function DecisionHarness({
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLTextAreaElement) return;
-      const action = zenKeyAction(event.key, event.shiftKey, {
+      const action = zenKeyAction(event.key, {
         questions: questions.map((entry, index) => ({
           options: entry.options.map(() => ({ recommended: false })),
           answered: answered[index]!,
