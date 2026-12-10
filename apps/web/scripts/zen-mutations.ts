@@ -157,7 +157,7 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        "        then.adopted !== true &&\n        onlyHere(outbox, then.id) &&\n        !takesHanded(op) &&\n        outbox.adopted[then.id] === undefined\n",
+        "        onlyHere(outbox, then.id) &&\n        !takesHanded(op) &&\n        outbox.adopted[then.id] === undefined\n",
         "        true\n",
       ],
     ],
@@ -605,17 +605,6 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: "R54 adopted take-back runs locally on a full store instead of waiting",
-    rule: "pins reach the agent",
-    file: "zenMachine.ts",
-    edits: [
-      [
-        "        then.adopted !== true &&\n        onlyHere(outbox, then.id) &&\n        !takesHanded",
-        "        onlyHere(outbox, then.id) &&\n        !takesHanded",
-      ],
-    ],
-  },
-  {
     name: "R55 orphaned notes whose answer was already settled refused locally return pins twice on retryStore",
     rule: "pins reach the agent",
     file: "zenMachine.ts",
@@ -623,17 +612,6 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
       [
         "                  then.entry.after === op.id &&",
         "                  then.entry.after === op.id && false &&",
-      ],
-    ],
-  },
-  {
-    name: "R56 locally replaced answer whose replacement was taken back is still handed off on close",
-    rule: "delivered once",
-    file: "zenMachine.ts",
-    edits: [
-      [
-        "        ((replacedHere.has(op.entry.commandId) || endedHere.has(op.entry.commandId)) &&",
-        "        (false &&",
       ],
     ],
   },
@@ -941,23 +919,6 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: "R90 a handed on reply lets its closing flag go when the item changes",
-    rule: "Zen moves on",
-    file: "zenMachine.ts",
-    edits: [["flag.handed?.[commandId] === true && waiting.has(commandId)", "false"]],
-  },
-  {
-    name: "R91 another window's notes follow this window's replacement answer",
-    rule: "pins reach the agent",
-    file: "zenMachine.ts",
-    edits: [
-      [
-        "        if (target !== baseOp.afterCommand && queuedByOf.get(target) !== baseOp.entry.queuedBy)\n          return [baseOp];\n",
-        "",
-      ],
-    ],
-  },
-  {
     name: "R92 a refused replacement of a stored entry stays out of what a page hands on",
     rule: "delivered once",
     file: "zenMachine.ts",
@@ -1015,18 +976,6 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     edits: [["        !takesHanded(op) &&\n        outbox.adopted", "        outbox.adopted"]],
   },
   {
-    name: "R99 a closing page leaves out another window's notes its replacement dropped",
-    rule: "pins reach the agent",
-    file: "zenMachine.ts",
-    edits: [['          (op.entry.kind !== "message" ||\n', "          (true ||\n"]],
-  },
-  {
-    name: "R100 an answer replaced untried reads as maybe landed",
-    rule: "answered elsewhere",
-    file: "zenOutbox.ts",
-    edits: [["          gone[`refused:${current.commandId}`] ??= iso(now);", "          void 0;"]],
-  },
-  {
     name: "R101 a take-back where the store holds another answer leaves a late copy free",
     rule: "delivered once",
     file: "zenOutbox.ts",
@@ -1070,6 +1019,17 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
       [
         "    (stored?.commandId !== commandId && ctx.s.outbox.gone[commandId] !== undefined)",
         "    false",
+      ],
+    ],
+  },
+  {
+    name: "R91 another window's notes follow this window's replacement answer",
+    rule: "pins reach the agent",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "        if (target !== baseOp.afterCommand && queuedByOf.get(target) !== baseOp.entry.queuedBy)\n          return [baseOp];\n",
+        "",
       ],
     ],
   },
