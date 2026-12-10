@@ -6,7 +6,7 @@ export type KindFilter = "all" | "messages" | "tools" | "errors";
 
 const ERROR_TEXT = /^\s*(error|failed|usage limit|rate limit|api error|exception|traceback)/i;
 
-export const isErrorRow = (row: SessionEditorRow) =>
+const isErrorRow = (row: SessionEditorRow) =>
   (row.kind === "tool_result" || row.kind === "assistant") && ERROR_TEXT.test(row.text);
 
 /** The server pages newest first; the view reads oldest first. */
