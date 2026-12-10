@@ -733,6 +733,12 @@ export const isProviderTextGenerationCapable = (snapshot: ServerProvider): boole
 export const OtlpEndpointSource = Schema.Literals(["environment", "bootstrap", "settings"]);
 export type OtlpEndpointSource = typeof OtlpEndpointSource.Type;
 
+export const ServerErrorReporting = Schema.Struct({
+  dsn: TrimmedNonEmptyString,
+  sampleRate: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+});
+export type ServerErrorReporting = typeof ServerErrorReporting.Type;
+
 export const ServerObservability = Schema.Struct({
   logsDirectoryPath: TrimmedNonEmptyString,
   localTracingEnabled: Schema.Boolean,
@@ -750,6 +756,11 @@ export const ServerObservability = Schema.Struct({
   otlpLogsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Relay tracing policy for browsers opened from this server. */
   relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
+  /**
+   * Where this client reports its unexpected failures (a Sentry-protocol DSN). Absent when the
+   * server has none, and for sessions that may not read diagnostics.
+   */
+  errorReporting: Schema.optionalKey(ServerErrorReporting),
 });
 export type ServerObservability = typeof ServerObservability.Type;
 

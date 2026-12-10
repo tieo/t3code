@@ -276,6 +276,14 @@
       "types": "./src/dpopCommon.ts",
       "import": "./src/dpopCommon.ts"
     },
+    "./scrubFeedback": {
+      "types": "./src/scrubFeedback.ts",
+      "import": "./src/scrubFeedback.ts"
+    },
+    "./errorReporting": {
+      "types": "./src/errorReporting.ts",
+      "import": "./src/errorReporting.ts"
+    },
     "./telemetryId": {
       "types": "./src/telemetryId.ts",
       "import": "./src/telemetryId.ts"

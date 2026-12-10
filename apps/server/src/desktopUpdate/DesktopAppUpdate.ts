@@ -195,49 +195,57 @@ export const make = Effect.fn("desktopUpdate.desktopAppUpdate.make")(function* (
           TimeoutError: () => failWith("The desktop app did not finish the update in time."),
         }),
         Effect.onError(() => Ref.set(inFlight, false)),
+        Effect.tapError((error) => Effect.logError("Desktop app update failed", { cause: error })),
       );
     },
   );
 
   const commit: DesktopAppUpdate["Service"]["commit"] = Effect.fn(
     "desktopUpdate.desktopAppUpdate.commit",
-  )(function* (requestId, onHandoffAccepted = () => Effect.void) {
-    if (!available) {
-      return yield* failWith("This server cannot commit a desktop app update.");
-    }
-    const terminal = yield* Effect.scoped(
-      Effect.gen(function* () {
-        const { latest, changes } = yield* receiver.desktopUpdates;
-        const reports = Option.match(latest, {
-          onNone: () => changes,
-          onSome: (report) => Stream.concat(Stream.make(report), changes),
-        });
-        yield* Effect.uninterruptible(
-          receiver.commitDesktopUpdate(requestId).pipe(
-            Effect.mapError((error) => failWith("Could not reach the T3 Code desktop app.", error)),
-            Effect.tap(() => onHandoffAccepted()),
-          ),
-        );
-        return yield* reports.pipe(
-          Stream.filter((report) => report.requestId === requestId && report.outcome === "failed"),
-          Stream.runHead,
-          Effect.timeout(DESKTOP_INSTALL_TIMEOUT),
-          Effect.catchTags({
-            TimeoutError: () =>
-              failWith("The desktop app did not report an install result in time."),
-          }),
-        );
-      }),
-    );
-    if (Option.isNone(terminal)) {
-      return yield* failWith("The desktop app stopped reporting the install.");
-    }
-    return yield* failWith(
-      terminal.value.reason ??
-        terminal.value.state.message ??
-        "The desktop app failed to install the update.",
-    );
-  });
+  )(
+    function* (requestId, onHandoffAccepted = () => Effect.void) {
+      if (!available) {
+        return yield* failWith("This server cannot commit a desktop app update.");
+      }
+      const terminal = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const { latest, changes } = yield* receiver.desktopUpdates;
+          const reports = Option.match(latest, {
+            onNone: () => changes,
+            onSome: (report) => Stream.concat(Stream.make(report), changes),
+          });
+          yield* Effect.uninterruptible(
+            receiver.commitDesktopUpdate(requestId).pipe(
+              Effect.mapError((error) =>
+                failWith("Could not reach the T3 Code desktop app.", error),
+              ),
+              Effect.tap(() => onHandoffAccepted()),
+            ),
+          );
+          return yield* reports.pipe(
+            Stream.filter(
+              (report) => report.requestId === requestId && report.outcome === "failed",
+            ),
+            Stream.runHead,
+            Effect.timeout(DESKTOP_INSTALL_TIMEOUT),
+            Effect.catchTags({
+              TimeoutError: () =>
+                failWith("The desktop app did not report an install result in time."),
+            }),
+          );
+        }),
+      );
+      if (Option.isNone(terminal)) {
+        return yield* failWith("The desktop app stopped reporting the install.");
+      }
+      return yield* failWith(
+        terminal.value.reason ??
+          terminal.value.state.message ??
+          "The desktop app failed to install the update.",
+      );
+    },
+    Effect.tapError((error) => Effect.logError("Desktop app update failed", { cause: error })),
+  );
 
   return DesktopAppUpdate.of({ available, run, commit });
 });
