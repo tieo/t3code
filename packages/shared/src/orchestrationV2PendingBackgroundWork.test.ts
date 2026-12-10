@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, ProviderThreadId } from "@t3tools/contracts";
+import { ProviderInstanceId, ProviderThreadId, RunId } from "@t3tools/contracts";
 import {
+  backgroundTaskOwesWake,
+  LAST_TURN_WAIT_HOLD_MS,
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
@@ -146,6 +148,7 @@ describe("derivePendingBackgroundWork", () => {
       {
         taskId: "cmd-new",
         description: "still pending",
+        runId: "run-2",
         kind: "command",
       },
     ]);
@@ -623,5 +626,35 @@ describe("deriveRunningSubagentCount", () => {
         ],
       }),
     ).toBe(1);
+  });
+});
+
+describe("backgroundTaskOwesWake", () => {
+  const runId = RunId.make("run:last");
+  const command = { taskId: "build", kind: "command" as const, runId };
+  const endedAt = 1_000_000;
+  const lastTurn = { runId, endedAtMs: endedAt };
+
+  it("owes a wake for a command its turn left running, up to the bound", () => {
+    expect(backgroundTaskOwesWake(command, lastTurn, endedAt + 1)).toBe(true);
+    expect(backgroundTaskOwesWake(command, lastTurn, endedAt + LAST_TURN_WAIT_HOLD_MS - 1)).toBe(
+      true,
+    );
+    // A command that never ends, such as a dev server, stops counting at the bound.
+    expect(backgroundTaskOwesWake(command, lastTurn, endedAt + LAST_TURN_WAIT_HOLD_MS)).toBe(false);
+    expect(backgroundTaskOwesWake(command, { runId, endedAtMs: null }, endedAt * 100)).toBe(true);
+  });
+
+  it("owes nothing for an earlier turn's command or a pull request watch, unless awaited", () => {
+    const earlier = { ...command, runId: RunId.make("run:earlier") };
+    expect(backgroundTaskOwesWake(earlier, lastTurn, endedAt)).toBe(false);
+    expect(backgroundTaskOwesWake({ ...earlier, awaited: true }, undefined, endedAt)).toBe(true);
+    expect(
+      backgroundTaskOwesWake(
+        { taskId: "pull-request-watch:github.com/acme/app#1", kind: "monitor", runId },
+        lastTurn,
+        endedAt,
+      ),
+    ).toBe(false);
   });
 });
