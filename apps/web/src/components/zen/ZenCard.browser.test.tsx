@@ -68,13 +68,14 @@ describe("the card keeps its actions in view", () => {
             card={<ZenDigestBody view={view} threadRef={threadRef} onOpenFull={() => {}} />}
             dock={
               <ZenDock
+                phone={size.phone}
                 value=""
                 onChange={() => {}}
                 onSubmit={() => {}}
                 placeholder="Reply"
                 label="Reply"
                 submitLabel="Send"
-                actions={<ZenDoneButton pending={null} onDone={() => {}} />}
+                actions={<ZenDoneButton phone={size.phone} pending={null} onDone={() => {}} />}
               />
             }
           />

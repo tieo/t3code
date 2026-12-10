@@ -25,6 +25,8 @@ export function ZenDock({
   above,
   actions,
   onKeyDown,
+  phone = false,
+  onFocusChange,
   textareaRef,
   className,
 }: {
@@ -48,11 +50,65 @@ export function ZenDock({
   actions?: ReactNode;
   /** Sees a key first; returning true means it was handled and the dock does nothing more. */
   onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  /** The phone's dock: options and Done above a pill-shaped field, with no box around them. */
+  phone?: boolean;
+  /** The field gained or lost focus; on a phone the options fold away while he types. */
+  onFocusChange?: (focused: boolean) => void;
   textareaRef?: RefObject<HTMLTextAreaElement | null>;
   className?: string;
 }) {
   const gt = useGT();
   const ready = (value.trim().length > 0 || sendsAlone) && !disabled && !pending;
+  const sendButton = (
+    <Button
+      size="icon"
+      variant={ready ? (waiting ? "warning-outline" : "default") : "secondary"}
+      disabled={!ready}
+      aria-label={waiting ? gt`Send when the machine is back online` : submitLabel}
+      title={
+        pending ? gt`Sending` : waiting ? gt`Send when the machine is back online` : submitLabel
+      }
+      onClick={onSubmit}
+    >
+      {pending ? (
+        <LoaderCircleIcon className="animate-spin" />
+      ) : waiting ? (
+        <ClockIcon />
+      ) : (
+        <ArrowUpIcon />
+      )}
+    </Button>
+  );
+  if (phone)
+    return (
+      <div data-zen-dock="" className={cn("flex w-full flex-col gap-2", className)}>
+        {above}
+        {actions}
+        <div className="flex items-end gap-1.5 rounded-2xl bg-card py-1.5 ps-4 pe-1.5 focus-within:ring-1 focus-within:ring-ring/60 focus-within:ring-inset">
+          {/* An editor surface of the dock, not a standalone field, so it is a raw textarea. */}
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={value}
+            disabled={disabled}
+            placeholder={placeholder}
+            aria-label={label}
+            className="field-sizing-content max-h-[9lh] min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base leading-normal text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground disabled:opacity-60"
+            onFocus={() => onFocusChange?.(true)}
+            onBlur={() => onFocusChange?.(false)}
+            onChange={(event) => onChange(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (onKeyDown?.(event) === true) return;
+              if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              if (ready) onSubmit();
+            }}
+          />
+          {voice}
+          {sendButton}
+        </div>
+      </div>
+    );
   return (
     <div
       data-zen-dock=""
@@ -73,6 +129,8 @@ export function ZenDock({
           placeholder={placeholder}
           aria-label={label}
           className="field-sizing-content max-h-[9lh] min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base leading-normal text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground disabled:opacity-60"
+          onFocus={() => onFocusChange?.(true)}
+          onBlur={() => onFocusChange?.(false)}
           onChange={(event) => onChange(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (onKeyDown?.(event) === true) return;
@@ -83,24 +141,7 @@ export function ZenDock({
         />
         {voice}
         {actions}
-        <Button
-          size="icon"
-          variant={ready ? (waiting ? "warning-outline" : "default") : "secondary"}
-          disabled={!ready}
-          aria-label={waiting ? gt`Send when the machine is back online` : submitLabel}
-          title={
-            pending ? gt`Sending` : waiting ? gt`Send when the machine is back online` : submitLabel
-          }
-          onClick={onSubmit}
-        >
-          {pending ? (
-            <LoaderCircleIcon className="animate-spin" />
-          ) : waiting ? (
-            <ClockIcon />
-          ) : (
-            <ArrowUpIcon />
-          )}
-        </Button>
+        {sendButton}
       </div>
     </div>
   );

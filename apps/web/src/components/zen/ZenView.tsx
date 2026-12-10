@@ -11,10 +11,11 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { environmentThreadDetails } from "~/state/threads";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { getMainAppHref } from "../sidebar/mainAppLocation";
-import { ZenCorner } from "./ZenCorner";
+import { ZenCorner, ZenCornerCount } from "./ZenCorner";
 import { ZenEmpty, ZenUndoBar } from "./ZenControls";
 import { ZenItem } from "./ZenItem";
 import { ZenSentCard } from "./ZenSentCard";
+import { useKeyboardInset } from "./useKeyboardInset";
 import { useZenNow, useZenQueue } from "./useZenQueue";
 import { zenThreadKey } from "./zen.logic";
 import { zenKeyAction, type ZenKeyContext, zenNextQuestion } from "./zenKeys";
@@ -40,6 +41,7 @@ export function ZenView() {
   const navigate = useNavigate();
   const queue = useZenQueue();
   const phone = useMediaQuery("max-sm");
+  const keyboardInset = useKeyboardInset(phone);
   const view = useZenStore((state) => state.machine.view);
   const lastUndo = useZenStore((state) => state.machine.undo);
   const canUndo = useZenStore((state) => zenCanUndo(state.machine));
@@ -291,9 +293,19 @@ export function ZenView() {
       : null;
   const left = Math.max(0, items.length - (current !== null && !keptShown ? 1 : 0));
 
+  const corner = (
+    <ZenCornerCount
+      left={left}
+      canGoBack={sent !== null && !showSent}
+      onBoard={board}
+      onBack={() => setZenViewingSent(true)}
+    />
+  );
+
   return (
     <div
       data-zen=""
+      style={keyboardInset > 0 ? { paddingBottom: keyboardInset } : undefined}
       className="relative flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-background text-foreground"
     >
       <ZenCorner
@@ -306,6 +318,7 @@ export function ZenView() {
         onOpenConnections={() => void navigate({ to: "/settings/connections" })}
         hostScope={queue.hostScope}
         onClearHostScope={queue.clearHostScope}
+        phone={phone}
       />
       {showSent && sent !== null ? (
         <div data-zen-current="" className="relative flex min-h-0 flex-1">
@@ -317,12 +330,17 @@ export function ZenView() {
             onNext={() => setZenViewingSent(false)}
             onOpenThread={() => openThread(sent.item)}
             onOpenProject={board}
+            corner={corner}
+            onSwipe={step}
           />
         </div>
       ) : current === null ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <ZenEmpty unknownMachines={queue.unknownMachines} onLeave={leave} />
-        </div>
+        <>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <ZenEmpty unknownMachines={queue.unknownMachines} onLeave={leave} />
+          </div>
+          {phone ? <div className="flex shrink-0 items-center px-2 pb-2">{corner}</div> : null}
+        </>
       ) : (
         <div key={current.key} data-zen-current="" className="relative flex min-h-0 flex-1">
           <ZenItem
@@ -342,6 +360,8 @@ export function ZenView() {
             onOpenThread={() => openThread(current)}
             onOpenProject={board}
             onLeave={leave}
+            corner={corner}
+            onSwipe={step}
           />
         </div>
       )}

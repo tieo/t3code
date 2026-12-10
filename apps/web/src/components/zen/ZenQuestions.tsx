@@ -8,6 +8,7 @@ import {
 import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thread-requests";
 import { part as gtPart, plural, useGT } from "gt-react";
 import { CheckIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
@@ -50,9 +51,143 @@ export function zenAnswerLabel(
     .join(", ");
 }
 
+export interface ZenBoxOption {
+  readonly value: string;
+  readonly label: string;
+  /** The line under the label: what it costs, where it comes from. */
+  readonly detail?: string | undefined;
+  readonly recommended: boolean;
+  readonly certainty: number | null;
+  readonly state: ZenOptionState;
+  readonly preview?: string | undefined;
+}
+
 /**
- * The decisions of one message, sitting on the reply. The open question shows its options
- * numbered from 1 inside an outline; with several, every other question is one dimmed line that
+ * One question as one unit, open or closed: its plain ask in the title row, which never moves,
+ * its own facts under it in grey, and the options as rows with one left edge under those. A
+ * closed box shows its answer, or that it has none, and opens on a click.
+ */
+export function ZenQuestionBox({
+  id,
+  ask,
+  facts = [],
+  open,
+  focusable,
+  answerLabel,
+  multiSelect,
+  options,
+  disabled,
+  phone,
+  threadRef,
+  onOpen,
+  onPick,
+  children,
+}: {
+  id: string;
+  ask: string;
+  facts?: ReadonlyArray<{ readonly label: string; readonly value: string }>;
+  open: boolean;
+  /** One of several, so a click on the title opens it. */
+  focusable: boolean;
+  answerLabel: string | null;
+  multiSelect: boolean;
+  options: ReadonlyArray<ZenBoxOption>;
+  disabled: boolean;
+  phone: boolean;
+  threadRef?: ScopedThreadRef | undefined;
+  onOpen: () => void;
+  onPick: (value: string) => void;
+  /** A free answer field for a question with no options. */
+  children?: ReactNode;
+}) {
+  const gt = useGT();
+  return (
+    <section
+      data-zen-question={id}
+      data-zen-question-active={focusable && open ? "" : undefined}
+      className={cn(
+        "flex flex-col overflow-hidden",
+        phone ? "rounded-2xl bg-card" : "rounded-xl border",
+        focusable && open
+          ? phone
+            ? "ring-1 ring-primary"
+            : "border-primary/60"
+          : !phone && "border-border/60",
+        focusable && !open && "text-muted-foreground",
+      )}
+    >
+      <button
+        type="button"
+        data-zen-question-line={id}
+        data-zen-question-title=""
+        disabled={!focusable || disabled}
+        onClick={onOpen}
+        className={cn(
+          "grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-2.5 px-3 text-start outline-none enabled:hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+          phone ? "py-3 text-base leading-5.75" : "py-2.5 text-sm",
+        )}
+      >
+        <span className="mt-px grid size-5 place-items-center" aria-hidden>
+          {answerLabel === null ? null : <CheckIcon className="size-4" />}
+        </span>
+        <span className={cn("min-w-0", open ? "text-foreground" : "truncate")}>
+          {ask.replaceAll("**", "").replaceAll("`", "")}
+        </span>
+        {focusable && !open ? (
+          <span className="max-w-40 truncate">{answerLabel ?? gt`Not answered`}</span>
+        ) : null}
+      </button>
+      {open && facts.length > 0 ? (
+        <ul
+          className={cn(
+            "m-0 grid list-none gap-0.5 ps-10 pe-3 pb-2.5 p-0 text-muted-foreground",
+            phone ? "text-sm" : "text-xs",
+          )}
+        >
+          {facts.map((fact) => (
+            <li key={fact.label}>
+              <span>{fact.label}</span> <span className="text-foreground/80">{fact.value}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {open && options.length > 0 ? (
+        <div className={cn("flex flex-col pb-1.5", phone && "border-t border-border/40")}>
+          {options.map((option, index) => (
+            <div key={option.value} className="min-w-0">
+              <ZenOption
+                index={index}
+                label={option.label}
+                description={option.detail}
+                recommended={option.recommended}
+                certainty={option.certainty}
+                multiSelect={multiSelect}
+                state={option.state}
+                disabled={disabled}
+                phone={phone}
+                onSelect={() => onPick(option.value)}
+              />
+              {option.preview ? (
+                <ChatMarkdown
+                  text={option.preview}
+                  cwd={undefined}
+                  threadRef={threadRef}
+                  lineBreaks
+                  className="ps-10 pe-3 pb-1 text-xs text-muted-foreground"
+                />
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {open ? children : null}
+    </section>
+  );
+}
+
+/**
+ * The decisions of one message, sitting on the reply, one box per question. The open question
+ * shows its options numbered from 1; with several, every other question is a closed box that
  * opens on a click. One send answers them all.
  */
 export function ZenQuestions({
@@ -62,6 +197,7 @@ export function ZenQuestions({
   sending,
   disabled,
   active,
+  phone = false,
   threadRef,
   onToggle,
   onCustomAnswer,
@@ -77,6 +213,7 @@ export function ZenQuestions({
   disabled: boolean;
   /** The open question. */
   active: number;
+  phone?: boolean;
   threadRef?: ScopedThreadRef | undefined;
   onToggle: (questionId: string, optionValue: string) => void;
   onCustomAnswer: (questionId: string, text: string) => void;
@@ -97,81 +234,42 @@ export function ZenQuestions({
     <div data-zen-questions="" className="flex flex-col gap-2">
       {questions.map((question, index) => {
         const draft = drafts[question.id];
-        const open = !several || index === active;
-        const label = zenAnswerLabel(question, draft);
-        // One unit per question, open or closed: the title row never moves, the options open under it.
         return (
-          <section
+          <ZenQuestionBox
             key={question.id}
-            data-zen-question={question.id}
-            data-zen-question-active={several && open ? "" : undefined}
-            className={cn(
-              "flex flex-col overflow-hidden rounded-xl border",
-              several && open ? "border-primary/60" : "border-border/60",
-              several && !open && "text-muted-foreground",
-            )}
+            id={question.id}
+            ask={question.question}
+            open={!several || index === active}
+            focusable={several}
+            answerLabel={zenAnswerLabel(question, draft)}
+            multiSelect={question.multiSelect}
+            disabled={locked}
+            phone={phone}
+            threadRef={threadRef}
+            onOpen={() => onActive(index)}
+            onPick={(value) => onToggle(question.id, value)}
+            options={question.options.map((option) => {
+              const value = option.value ?? option.label;
+              const read = readOptionLabel(option.label);
+              return {
+                value,
+                label: read.label,
+                detail: option.description,
+                recommended: read.recommended,
+                certainty: read.certainty,
+                state: optionState(
+                  question,
+                  value,
+                  draft,
+                  sending,
+                  queued,
+                  answers === undefined ? undefined : (answers[question.id] ?? null),
+                ),
+                preview: option.preview,
+              };
+            })}
           >
-            <button
-              type="button"
-              data-zen-question-line={question.id}
-              data-zen-question-title=""
-              disabled={!several || answers !== undefined}
-              onClick={() => onActive(index)}
-              className="grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-2.5 px-3 py-2.5 text-start text-sm outline-none enabled:hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-            >
-              <span className="mt-px grid size-5 place-items-center" aria-hidden>
-                {label === null ? null : <CheckIcon className="size-4" />}
-              </span>
-              <span className={cn("min-w-0", open ? "text-foreground" : "truncate")}>
-                {question.question.replaceAll("**", "").replaceAll("`", "")}
-              </span>
-              {several && !open ? (
-                <span className="max-w-40 truncate">{label ?? gt`Not answered`}</span>
-              ) : null}
-            </button>
-            {open && question.options.length > 0 ? (
-              <div className="flex flex-col pb-1.5">
-                {question.options.map((option, optionIndex) => {
-                  const value = option.value ?? option.label;
-                  const read = readOptionLabel(option.label);
-                  return (
-                    <div key={value} className="min-w-0">
-                      <ZenOption
-                        index={optionIndex}
-                        label={read.label}
-                        description={option.description}
-                        recommended={read.recommended}
-                        certainty={read.certainty}
-                        multiSelect={question.multiSelect}
-                        state={optionState(
-                          question,
-                          value,
-                          draft,
-                          sending,
-                          queued,
-                          answers === undefined ? undefined : (answers[question.id] ?? null),
-                        )}
-                        disabled={locked}
-                        onSelect={() => onToggle(question.id, value)}
-                      />
-                      {option.preview ? (
-                        <ChatMarkdown
-                          text={option.preview}
-                          cwd={undefined}
-                          threadRef={threadRef}
-                          lineBreaks
-                          className="ps-10 pe-3 pb-1 text-xs text-muted-foreground"
-                        />
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : null}
-            {open &&
-            several &&
-            question.allowCustomAnswer !== false &&
-            question.options.length === 0 ? (
+            {several && question.allowCustomAnswer !== false && question.options.length === 0 ? (
               <div className="px-3 pb-3">
                 <ZenDock
                   value={draft?.customAnswer ?? ""}
@@ -185,14 +283,15 @@ export function ZenQuestions({
                 />
               </div>
             ) : null}
-          </section>
+          </ZenQuestionBox>
         );
       })}
       {needsSend && answers === undefined ? (
         <div className="flex items-center">
           <Button
-            size="lg"
+            size={phone ? "xl" : "lg"}
             data-zen-primary=""
+            className={phone ? "w-full" : undefined}
             disabled={locked || answeredCount < questions.length}
             onClick={onSend}
             title={gt`Send the answers to the thread`}

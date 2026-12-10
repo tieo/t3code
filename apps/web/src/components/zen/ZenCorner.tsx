@@ -7,41 +7,21 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { ZenConnection } from "./ZenTopBar";
 
-/**
- * The only chrome at rest: one quiet control at the top left, the cards still to come as a grid
- * icon with a count, which opens the board. After an answer a Back arrow sits in front of it.
- * The connection and a narrowed host list show only when they are not the usual state.
- */
-export function ZenCorner({
+/** The cards still to come as a grid icon with a count that opens the board; Back in front after an answer. */
+export function ZenCornerCount({
   left,
   canGoBack,
   onBoard,
   onBack,
-  connection,
-  offlineSince = null,
-  onOpenConnections,
-  hostScope = [],
-  onClearHostScope,
 }: {
   left: number;
   canGoBack: boolean;
   onBoard: () => void;
   onBack: () => void;
-  connection: ZenConnection;
-  offlineSince?: string | null;
-  onOpenConnections: () => void;
-  hostScope?: ReadonlyArray<string>;
-  onClearHostScope?: () => void;
 }) {
   const gt = useGT();
   return (
-    <header
-      className={cn(
-        "flex h-13 shrink-0 items-center gap-1 pe-3 sm:pe-5",
-        isElectron && "drag-region",
-      )}
-      style={{ paddingInlineStart: "calc(var(--workspace-controls-left) + 0.5rem)" }}
-    >
+    <>
       {canGoBack ? (
         <Button
           size="icon"
@@ -66,6 +46,51 @@ export function ZenCorner({
         <LayoutGridIcon />
         <span className="tabular-nums">{gt`${{ count: left }} left`}</span>
       </Button>
+    </>
+  );
+}
+
+/**
+ * The only chrome at rest on a wide screen: one quiet control at the top left. On a phone the
+ * count sits in the bottom row, so this bar shows only the connection and a narrowed host list,
+ * and only when they are not the usual state. See `ZenCornerCount`.
+ */
+export function ZenCorner({
+  left,
+  canGoBack,
+  onBoard,
+  onBack,
+  connection,
+  offlineSince = null,
+  onOpenConnections,
+  hostScope = [],
+  onClearHostScope,
+  phone,
+}: {
+  left: number;
+  canGoBack: boolean;
+  onBoard: () => void;
+  onBack: () => void;
+  connection: ZenConnection;
+  offlineSince?: string | null;
+  onOpenConnections: () => void;
+  hostScope?: ReadonlyArray<string>;
+  onClearHostScope?: () => void;
+  phone: boolean;
+}) {
+  const gt = useGT();
+  if (phone && connection === "online" && hostScope.length === 0) return null;
+  return (
+    <header
+      className={cn(
+        "flex h-13 shrink-0 items-center gap-1 pe-3 sm:pe-5",
+        isElectron && "drag-region",
+      )}
+      style={{ paddingInlineStart: "calc(var(--workspace-controls-left) + 0.5rem)" }}
+    >
+      {phone ? null : (
+        <ZenCornerCount left={left} canGoBack={canGoBack} onBoard={onBoard} onBack={onBack} />
+      )}
       <span className="flex-1" />
       {hostScope.length > 0 && onClearHostScope ? (
         <SharedTooltipTrigger

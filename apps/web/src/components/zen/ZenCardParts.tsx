@@ -16,6 +16,7 @@ import {
 import { useState } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
+import { cn } from "~/lib/utils";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
@@ -42,9 +43,11 @@ export function ZenCardHeader({
   onOpenProject,
   onOpenThread,
   more,
+  phone = false,
 }: {
   project: ProjectFaviconProject | null;
   topic: string;
+  phone?: boolean;
   /** When the item arrived, in epoch milliseconds. */
   since: number;
   onOpenProject: () => void;
@@ -57,7 +60,12 @@ export function ZenCardHeader({
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const at = new Date(since).toISOString();
   return (
-    <div className="-ms-2 flex min-h-9 min-w-0 items-center gap-1 text-sm text-muted-foreground">
+    <div
+      className={cn(
+        "-ms-2 flex min-h-9 min-w-0 gap-1 text-muted-foreground",
+        phone ? "items-start text-base" : "items-center text-sm",
+      )}
+    >
       {project ? (
         <SharedTooltipTrigger
           label={gt`Show what waits in ${{ project: project.title }}`}
@@ -79,7 +87,10 @@ export function ZenCardHeader({
           <button
             type="button"
             onClick={onOpenThread}
-            className="min-w-0 shrink truncate rounded-lg px-2 py-1 text-start outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className={cn(
+              "min-w-0 shrink rounded-lg px-2 py-1 text-start outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+              !phone && "truncate",
+            )}
           />
         }
       >
@@ -205,7 +216,9 @@ export function ZenDigestBody({
   view,
   threadRef,
   onOpenFull,
+  phone = false,
 }: {
+  phone?: boolean;
   view: ZenDigestView;
   threadRef: ScopedThreadRef;
   /** A click on a fact or the evidence opens the full message. */
@@ -216,7 +229,12 @@ export function ZenDigestBody({
   return (
     <div className="flex flex-col gap-3">
       {view.asked ? <ZenAsked text={view.asked.text} /> : null}
-      <h2 className="m-0 text-xl leading-snug font-medium tracking-tight text-pretty text-foreground">
+      <h2
+        className={cn(
+          "m-0 font-medium tracking-tight text-pretty text-foreground",
+          phone ? "text-2xl leading-7.25" : "text-xl leading-snug",
+        )}
+      >
         {lead.headline}
       </h2>
       {view.focus ? (
@@ -226,12 +244,22 @@ export function ZenDigestBody({
             text={view.focus}
             cwd={undefined}
             threadRef={threadRef}
-            className="text-sm leading-normal text-foreground"
+            className={cn(
+              "text-foreground",
+              phone ? "text-base leading-5.75" : "text-sm leading-normal",
+            )}
           />
         </div>
       ) : null}
       {lead.facts.length > 0 ? (
-        <dl className="m-0 grid grid-cols-2 gap-x-6 gap-y-2 text-sm">
+        <dl
+          className={cn(
+            "m-0 grid",
+            phone
+              ? "-mx-4 w-[calc(100%+2rem)] gap-0 divide-y divide-border/40 rounded-2xl bg-card px-4 text-base"
+              : "grid-cols-2 gap-x-6 gap-y-2 text-sm",
+          )}
+        >
           {lead.facts.map((fact) => (
             <SharedTooltipTrigger
               key={fact.label}
@@ -240,7 +268,10 @@ export function ZenDigestBody({
                 <button
                   type="button"
                   onClick={onOpenFull}
-                  className="flex min-w-0 flex-col rounded-lg text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+                  className={cn(
+                    "flex min-w-0 flex-col rounded-lg text-start outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                    phone && "py-2.5",
+                  )}
                 />
               }
             >
@@ -304,7 +335,9 @@ export function ZenUnknownLine({ line, onOpenFull }: { line: string; onOpenFull:
 export function ZenDoneButton({
   pending,
   onDone,
+  phone = false,
 }: {
+  phone?: boolean;
   /** A Done given here, on its way or waiting to be sent. */
   pending: { readonly action: string; readonly sending: boolean } | null;
   onDone: () => void;
@@ -312,9 +345,10 @@ export function ZenDoneButton({
   const gt = useGT();
   return (
     <Button
-      size="sm"
+      size={phone ? "xl" : "sm"}
       data-zen-primary=""
       disabled={pending !== null}
+      className={phone ? "w-full" : undefined}
       variant="secondary"
       title={gt`Mark as read and go on (Enter)`}
       onClick={onDone}

@@ -122,6 +122,9 @@ export interface ZenItemProps {
   onOpenThread: () => void;
   onOpenProject: () => void;
   onLeave: () => void;
+  /** Phone only: Back and the count, which sit in the bottom row. */
+  corner: ReactNode;
+  onSwipe: (direction: 1 | -1) => void;
 }
 
 export function ZenItem(props: ZenItemProps) {
@@ -180,31 +183,34 @@ export function ZenItem(props: ZenItemProps) {
   const dockQuestion =
     card.active?.kind === "question" && card.active.ended === null ? card.active : null;
 
+  const moreMenu = (
+    <ZenMoreMenu
+      onFullMessage={() => setShowFull((open) => !open)}
+      onOpenThread={props.onOpenThread}
+      onKeep={actions.keep && leaving === null ? () => dispatchZen({ type: "keep" }) : null}
+      snooze={
+        actions.remind && leaving === null
+          ? {
+              presets: snooze.menu.presets,
+              onSnooze: snooze.menu.onSnooze,
+              onCustom: snooze.menu.onCustom,
+            }
+          : null
+      }
+      onLeave={props.onLeave}
+    />
+  );
+
   const body = (
     <article className="flex flex-col gap-4">
       <ZenCardHeader
         project={props.project}
         topic={thread?.title ?? gt`Thread`}
         since={item.since}
+        phone={phone}
         onOpenProject={props.onOpenProject}
         onOpenThread={props.onOpenThread}
-        more={
-          <ZenMoreMenu
-            onFullMessage={() => setShowFull((open) => !open)}
-            onOpenThread={props.onOpenThread}
-            onKeep={actions.keep && leaving === null ? () => dispatchZen({ type: "keep" }) : null}
-            snooze={
-              actions.remind && leaving === null
-                ? {
-                    presets: snooze.menu.presets,
-                    onSnooze: snooze.menu.onSnooze,
-                    onCustom: snooze.menu.onCustom,
-                  }
-                : null
-            }
-            onLeave={props.onLeave}
-          />
-        }
+        more={phone ? null : moreMenu}
       />
       {props.ended ? (
         <ZenEnded
@@ -218,6 +224,7 @@ export function ZenItem(props: ZenItemProps) {
       ) : null}
       {digestView !== null ? (
         <ZenDigestBody
+          phone={phone}
           view={digestView}
           threadRef={threadRef}
           onOpenFull={() => setShowFull(true)}
@@ -269,6 +276,7 @@ export function ZenItem(props: ZenItemProps) {
                 item={item}
                 machine={machine}
                 online={props.online}
+                phone={phone}
                 threadRef={threadRef}
                 userInput={section.userInput}
                 ended={section.ended !== null}
@@ -307,6 +315,7 @@ export function ZenItem(props: ZenItemProps) {
       thread={thread}
       threads={props.threads}
       projects={props.projects}
+      phone={phone}
       dockKey={dockKey}
       section={card.dockSection}
       sectionsWaiting={waitingCount > 0 || loading}
@@ -318,6 +327,7 @@ export function ZenItem(props: ZenItemProps) {
             item={item}
             machine={machine}
             online={props.online}
+            phone={phone}
             threadRef={threadRef}
             userInput={dockQuestion.userInput}
             ended={false}
@@ -326,7 +336,11 @@ export function ZenItem(props: ZenItemProps) {
       }
       done={
         actions.done ? (
-          <ZenDoneButton pending={leaving} onDone={() => dispatchZen({ type: "done" })} />
+          <ZenDoneButton
+            phone={phone}
+            pending={leaving}
+            onDone={() => dispatchZen({ type: "done" })}
+          />
         ) : null
       }
     />
@@ -358,6 +372,14 @@ export function ZenItem(props: ZenItemProps) {
   return (
     <ZenStage
       phone={phone}
+      onSwipe={props.onSwipe}
+      footer={
+        <>
+          {props.corner}
+          <span className="flex-1" />
+          {moreMenu}
+        </>
+      }
       card={
         <>
           {body}
@@ -634,6 +656,7 @@ function ZenQuestionItem({
   item,
   machine,
   online,
+  phone,
   threadRef,
   userInput,
   ended,
@@ -641,6 +664,7 @@ function ZenQuestionItem({
   item: ZenQueueItem;
   machine: ZenMachine;
   online: boolean;
+  phone: boolean;
   threadRef: ScopedThreadRef;
   userInput: ThreadPendingUserInput;
   /** The request left the list without an answer from here. */
@@ -670,6 +694,7 @@ function ZenQuestionItem({
 
   return (
     <ZenQuestions
+      phone={phone}
       queued={state.queued}
       questions={questions}
       drafts={drafts}
@@ -762,6 +787,7 @@ function ZenItemDock({
   thread,
   threads,
   projects,
+  phone,
   dockKey,
   section,
   sectionsWaiting,
@@ -770,6 +796,7 @@ function ZenItemDock({
   questions,
   done,
 }: {
+  phone: boolean;
   machine: ZenMachine;
   item: ZenQueueItem;
   thread: EnvironmentThreadShell | null;
@@ -812,6 +839,7 @@ function ZenItemDock({
   const [timing, setTiming] = useState<ZenSendTiming>("after");
   const [highlighted, setHighlighted] = useState(0);
   const [reopened, setReopened] = useState(false);
+  const [typing, setTyping] = useState(false);
   const [sentToTarget, setSentToTarget] = useState<"idle" | "sending" | "sent" | "failed">("idle");
 
   const freeQuestion = userInput !== null ? (userInput.questions[0] ?? null) : null;
@@ -897,6 +925,8 @@ function ZenItemDock({
 
   return (
     <ZenDock
+      phone={phone}
+      onFocusChange={setTyping}
       textareaRef={textareaRef}
       value={text}
       onChange={(next) => {
@@ -945,11 +975,11 @@ function ZenItemDock({
               </p>
             ) : null}
           </div>
-        ) : (
+        ) : phone && typing ? null : (
           questions
         )
       }
-      actions={target === null && !picking ? done : null}
+      actions={target === null && !picking && !(phone && typing) ? done : null}
       placeholder={
         target !== null
           ? gt`Message to ${{ session: target.title }}`

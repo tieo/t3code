@@ -1,6 +1,6 @@
 import { useGT, useMessages } from "gt-react";
 import { CheckIcon, CornerDownLeftIcon, LoaderCircleIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
@@ -25,7 +25,11 @@ export function ZenSentCard({
   onNext,
   onOpenThread,
   onOpenProject,
+  corner,
+  onSwipe,
 }: {
+  corner: ReactNode;
+  onSwipe: (direction: 1 | -1) => void;
   sent: ZenSent;
   thread: EnvironmentThreadShell | null;
   project: ProjectFaviconProject | null;
@@ -162,5 +166,5 @@ export function ZenSentCard({
     </div>
   );
 
-  return <ZenStage card={card} dock={dock} phone={phone} />;
+  return <ZenStage card={card} dock={dock} phone={phone} footer={corner} onSwipe={onSwipe} />;
 }

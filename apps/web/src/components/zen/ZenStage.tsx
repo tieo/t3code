@@ -23,12 +23,20 @@ export function ZenStage({
   card,
   dock,
   phone,
+  footer,
+  onSwipe,
 }: {
   card: ReactNode;
   dock: ReactNode;
   phone: boolean;
+  /** Phone only: the bottom row of Back, the count and More. */
+  footer?: ReactNode;
+  onSwipe?: (direction: 1 | -1) => void;
 }) {
-  if (phone) return <ZenPhoneStage card={card} dock={dock} />;
+  if (phone)
+    return (
+      <ZenPhoneStage card={card} dock={dock} footer={footer} onSwipe={onSwipe ?? (() => {})} />
+    );
   return <ZenDesktopStage card={card} dock={dock} />;
 }
 

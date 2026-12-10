@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { CheckIcon, ClockIcon, LoaderCircleIcon } from "lucide-react";
+import { CheckIcon, ClockIcon, LoaderCircleIcon, StarIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -84,6 +84,7 @@ export function ZenOption({
   multiSelect,
   state,
   disabled,
+  phone = false,
   onSelect,
 }: {
   index: number;
@@ -94,6 +95,8 @@ export function ZenOption({
   multiSelect: boolean;
   state: ZenOptionState;
   disabled: boolean;
+  /** The phone's row: 56 px high, 16 px text, no digit. */
+  phone?: boolean;
   onSelect: () => void;
 }) {
   const gt = useGT();
@@ -110,7 +113,8 @@ export function ZenOption({
           disabled={disabled}
           onClick={onSelect}
           className={cn(
-            "grid min-h-9 w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-2.5 rounded-lg px-3 py-2 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+            phone ? "min-h-14 py-3" : "min-h-9 rounded-lg py-2",
+            "grid w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-2.5 px-3 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
             state === "idle" &&
               !disabled &&
               "cursor-pointer hover:bg-foreground/[0.05] active:bg-foreground/[0.12]",
@@ -127,7 +131,11 @@ export function ZenOption({
         className={cn(
           "mt-px grid size-5 place-items-center border text-muted-foreground",
           multiSelect ? "rounded-md" : "rounded-full",
-          marked ? "border-foreground bg-foreground text-background" : "border-muted-foreground/60",
+          marked
+            ? phone
+              ? "border-primary bg-primary text-primary-foreground"
+              : "border-foreground bg-foreground text-background"
+            : "border-muted-foreground/60",
           state === "sending" && "border-foreground/50 text-foreground",
           state === "queued" && "border-warning/60 text-warning",
         )}
@@ -142,13 +150,25 @@ export function ZenOption({
         ) : null}
       </span>
       <span className="min-w-0">
-        <span className="block text-sm leading-snug text-foreground" dir={textDirection(label)}>
+        <span
+          className={cn("block leading-snug text-foreground", phone ? "text-base" : "text-sm")}
+          dir={textDirection(label)}
+        >
           {label}
           {state === "queued" ? <span className="sr-only">{gt`, waiting to send`}</span> : null}
         </span>
+        {phone && recommended ? (
+          <span className="mt-0.5 flex items-center gap-1 text-sm text-primary">
+            <StarIcon className="size-3.5 fill-current" aria-hidden />
+            {certainty === null ? gt`Recommended` : gt`Recommended, ${{ certainty }} % sure`}
+          </span>
+        ) : null}
         {description && description !== label ? (
           <span
-            className="mt-0.5 block text-xs leading-snug text-muted-foreground"
+            className={cn(
+              "mt-0.5 block leading-snug text-muted-foreground",
+              phone ? "text-sm" : "text-xs",
+            )}
             dir={textDirection(description)}
           >
             {description}
@@ -156,8 +176,8 @@ export function ZenOption({
         ) : null}
       </span>
       <span className="mt-px flex items-center gap-2">
-        {recommended ? <ZenCertainty certainty={certainty} /> : null}
-        {index < 9 ? (
+        {recommended && !phone ? <ZenCertainty certainty={certainty} /> : null}
+        {index < 9 && !phone ? (
           <kbd className="grid size-5 place-items-center rounded border border-border font-mono text-xs text-muted-foreground max-sm:hidden">
             {index + 1}
           </kbd>
