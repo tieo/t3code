@@ -257,6 +257,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import { PersonalSettingsSync } from "./personalSettings/PersonalSettingsSync.ts";
 import * as PersonalSettings from "./personalSettings/PersonalSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -2262,6 +2263,7 @@ export const layerWsRpc = (
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const personalSettings = yield* PersonalSettings.PersonalSettings;
+      const sync = yield* Effect.serviceOption(PersonalSettingsSync);
       const hostEnvironment = yield* HostProcess.Environment;
       const hostHome = yield* HostProcess.HomeDirectory;
       const sessionEditorTabs = yield* makeSessionEditorTabs({
@@ -3935,8 +3937,19 @@ export const layerWsRpc = (
             Effect.andThen(threadHandoff.cancel(input)),
             Effect.as({}),
           ),
-        [WS_METHODS.serverGetPersonalSettings]: (_input) =>
-          personalSettings.document.pipe(Effect.map(clientPersonalSettingsOf)),
+        [WS_METHODS.serverGetPersonalSettings]: Effect.fn("Ws.getPersonalSettings")(function* () {
+          const document = clientPersonalSettingsOf(yield* personalSettings.document);
+          if (Option.isNone(sync)) return document;
+          const links = (yield* sync.value.status).map(
+            ({ environmentId, label, lastSyncedAt, problem }) => ({
+              environmentId,
+              label,
+              lastSyncedAt: lastSyncedAt === null ? null : DateTime.formatIso(lastSyncedAt),
+              problem,
+            }),
+          );
+          return { ...document, links };
+        }),
         [WS_METHODS.serverRecordPersonalSettings]: ({ values }) =>
           personalSettings.recordClientEdits(values).pipe(
             Effect.map(clientPersonalSettingsOf),

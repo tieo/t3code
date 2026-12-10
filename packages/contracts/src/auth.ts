@@ -658,6 +658,13 @@ export const AuthMcpApprovalDetails = Schema.Struct({
   csrfToken: Schema.optionalKey(Schema.String),
   /** Only scopes held by this session qualify; others need a pairing code. Absent with `csrfToken`. */
   oneClickAccess: Schema.optionalKey(Schema.Array(AuthMcpClientAccess)),
+  /**
+   * The environment a link names itself as, and the name this environment knows it by when it
+   * links there itself (null when it does not). Self-declared, so shown as such.
+   */
+  linkingEnvironment: Schema.optionalKey(
+    Schema.Struct({ environmentId: Schema.String, knownAs: Schema.NullOr(Schema.String) }),
+  ),
   /** A managed policy's runtime-mode ceiling; the page loads without the server's config. */
   runtimeModeCeiling: Schema.optionalKey(
     Schema.Struct({ organization: Schema.String, maxRuntimeMode: RuntimeMode }),

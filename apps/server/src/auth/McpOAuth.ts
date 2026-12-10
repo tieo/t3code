@@ -164,6 +164,7 @@ export interface McpOAuthClient {
   readonly redirectUris: ReadonlyArray<string>;
   readonly peerLink: boolean;
   readonly peerEnvironmentId?: string;
+  readonly verifiedPeer?: true;
 }
 
 export class McpOAuthPageError extends Schema.TaggedError<McpOAuthPageError>()(
@@ -199,6 +200,7 @@ interface PendingCode {
   readonly clientName: string;
   readonly peerLink: boolean;
   readonly peerEnvironmentId?: string;
+  readonly verifiedPeer?: true;
   readonly redirectUri: string;
   readonly codeChallenge: string;
   readonly resource: string;
@@ -477,6 +479,7 @@ const make = Effect.gen(function* () {
         clientId: authorization.client.clientId,
         clientName: authorization.client.name,
         peerLink: authorization.client.peerLink,
+        ...(authorization.client.verifiedPeer ? { verifiedPeer: true as const } : {}),
         ...(authorization.client.peerEnvironmentId !== undefined
           ? { peerEnvironmentId: authorization.client.peerEnvironmentId }
           : {}),
@@ -600,6 +603,7 @@ const make = Effect.gen(function* () {
           label: pending.clientName,
           access: pending.access,
           peerLink: pending.peerLink,
+          ...(pending.verifiedPeer ? { verifiedPeer: true as const } : {}),
           ...(pending.peerEnvironmentId !== undefined
             ? { peerEnvironmentId: pending.peerEnvironmentId }
             : {}),

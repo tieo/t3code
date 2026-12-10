@@ -9,6 +9,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -19,6 +20,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { describe, expect } from "vite-plus/test";
 
+import * as Keybindings from "../keybindings.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
@@ -134,6 +136,7 @@ const machine = (
   Effect.gen(function* () {
     const context = yield* Layer.build(
       personalSettingsLayer.pipe(
+        Layer.provideMerge(Keybindings.layer),
         Layer.provideMerge(fakeServerSettings({ ...SEED, ...settings }, options.refuse)),
         Layer.provide(seatGroupAdapterLayer),
         Layer.provideMerge(
@@ -152,6 +155,7 @@ const machine = (
       ),
     );
     return {
+      shortcuts: yield* Effect.provide(Keybindings.Keybindings, context),
       personal: yield* Effect.provide(PersonalSettings, context),
       settings: yield* Effect.provide(ServerSettingsModule.ServerSettingsService, context),
       config: yield* Effect.provide(ServerConfig.ServerConfig, context),
@@ -174,6 +178,36 @@ const drain = Effect.repeat(Effect.yieldNow, { times: 20 });
 const runsOnLaptop = (entry: ModelChainEntry) => entry.driver === "claudeAgent";
 
 describe("personal settings between server and the work laptop", () => {
+  it.live(
+    "copies edited shortcuts without publishing defaults or accepting shortcut edits from the client RPC",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const first = yield* machine("server", {});
+          const second = yield* machine("laptop", {});
+          expect((yield* first.personal.document).entries["keybindings.rules"]).toBeUndefined();
+          yield* first.personal.recordClientEdits({ "keybindings.rules": [] });
+          expect((yield* first.personal.document).entries["keybindings.rules"]).toBeUndefined();
+          const rule = { key: "mod+shift+9", command: "sidebar.toggle" } as const;
+          const change = yield* first.personal.changes.pipe(
+            Stream.take(1),
+            Stream.runHead,
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* first.shortcuts.upsertKeybindingRule(rule);
+          yield* Fiber.join(change);
+          yield* second.personal.merge(yield* first.personal.document, SERVER);
+          const fs = yield* FileSystem.FileSystem;
+          const read = fs
+            .readFileString(second.config.keybindingsConfigPath)
+            .pipe(Effect.map((s) => JSON.parse(s)));
+          expect(yield* read).toContainEqual(rule);
+          expect(yield* second.shortcuts.replaceSyncedRules([], () => false)).toBe(false);
+          expect(yield* read).toContainEqual(rule);
+        }),
+      ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live("gives the laptop server's model list, without a step the laptop has no seat for", () =>
     Effect.scoped(
       Effect.gen(function* () {
