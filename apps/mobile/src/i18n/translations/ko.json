@@ -13445,6 +13445,7 @@
   "84173d68900b5a55": "메시지",
   "368eb73a01ecd1b4": "동기화",
   "5faf0c9cfdacd037": "이전 시도",
+  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]],
   "ed38905fcb789a13": [["targetName"], "의 세션으로는 페어링 코드를 만들 수 없습니다."],
   "1ea17acfdb86b419": "대신 페어링 코드 사용",
   "0f383e3376d7de0b": [["target"], "의 접근 권한을 확인하는 중…"],
