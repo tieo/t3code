@@ -177,9 +177,73 @@ export function pickBySeatRoom<
 }
 
 /**
+ * Seats of `group` that may run `entry`, with their room. A seat that has not listed its models
+ * yet takes the entry's model as named.
+ */
+function chainSeatCandidates(
+  entry: ModelChainEntry,
+  providers: readonly ServerProvider[],
+  now: number,
+  settings: ServerSettings,
+  group: string | undefined,
+  projectId: ProjectId | null | undefined,
+) {
+  const groupOf = (instanceId: ProviderInstanceId) =>
+    settings.providerInstances[instanceId]?.seatGroup;
+  return providers.flatMap((seat) => {
+    if (
+      !seat.enabled ||
+      !seat.installed ||
+      seat.auth.status === "unauthenticated" ||
+      !isProviderAvailable(seat) ||
+      groupOf(seat.instanceId) !== group ||
+      !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, seat.instanceId) ||
+      !chainEntryServedBy(entry, seat, group)
+    )
+      return [];
+    const model =
+      seat.models.length === 0
+        ? entry.model
+        : seat.models.find(
+            (candidate) =>
+              candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
+          )?.slug;
+    if (model === undefined) return [];
+    return [{ instanceId: seat.instanceId, model, room: seatModelRoom(seat, model, now) }];
+  });
+}
+
+/**
+ * Where an imported session's first run goes: the chain's first entry with a seat of the
+ * session's group that shows room, else one whose readings cannot tell, never a full one. Without
+ * such an entry it starts on its own seat, where it was recorded.
+ */
+export function importedSessionStartSelection(input: {
+  readonly own: ModelSelection;
+  readonly modelChain: ReadonlyArray<ModelChainEntry>;
+  readonly providers: readonly ServerProvider[];
+  readonly now: number;
+  readonly settings: ServerSettings;
+  readonly projectId: ProjectId | null;
+}): ModelSelection {
+  const group = input.settings.providerInstances[input.own.instanceId]?.seatGroup;
+  const pick = pickBySeatRoom(input.modelChain, (entry) =>
+    chainSeatCandidates(entry, input.providers, input.now, input.settings, group, input.projectId),
+  );
+  return pick === null
+    ? input.own
+    : {
+        instanceId: pick.candidate.instanceId,
+        model: pick.candidate.model,
+        ...(pick.entry.options === undefined ? {} : { options: pick.entry.options }),
+      };
+}
+
+/**
  * A new thread's model: an explicit pick stands; the chain's unpinned first entry takes its
- * group's seat by {@link pickBySeatRoom}, then later entries of that group; a pinned default moves
- * only when full. Without settings no group is known, so the default stands.
+ * group's seat by {@link pickBySeatRoom}, then the chain's other entries of that group from the
+ * top; a pinned default moves only when full. Without settings no group is known, so the default
+ * stands.
  */
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
@@ -214,13 +278,6 @@ export function resolveNewThreadModelSelection(input: {
           instanceId: provider.instanceId,
         };
   if (own.instanceId !== undefined && defaultRoom._tag !== "full") return unchanged;
-  const usable = (seat: ServerProvider) =>
-    seat.enabled &&
-    seat.installed &&
-    seat.auth.status !== "unauthenticated" &&
-    isProviderAvailable(seat) &&
-    groupOf(seat.instanceId) === group &&
-    resolveProjectProviderInstanceEnabled(settings, input.projectId ?? null, seat.instanceId);
   const at = input.modelChain.findIndex(
     (entry) =>
       chainEntryNamesModel(entry, provider.driver, selection.model) &&
@@ -237,22 +294,11 @@ export function resolveNewThreadModelSelection(input: {
           ...(group === undefined ? {} : { seatGroup: group }),
         }
       : own,
-    ...input.modelChain.slice(at + 1),
+    // Entries above the default count too: the move is to a model with room, wherever it sits.
+    ...input.modelChain.filter((_entry, index) => index !== at),
   ];
   const pick = pickBySeatRoom(entries, (entry) =>
-    input.providers.flatMap((seat) => {
-      if (!usable(seat) || !chainEntryServedBy(entry, seat, groupOf(seat.instanceId))) return [];
-      // A seat that has not listed its models yet takes the entry's model as named.
-      const model =
-        seat.models.length === 0
-          ? entry.model
-          : seat.models.find(
-              (candidate) =>
-                candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
-            )?.slug;
-      if (model === undefined) return [];
-      return [{ instanceId: seat.instanceId, model, room: seatModelRoom(seat, model, input.now) }];
-    }),
+    chainSeatCandidates(entry, input.providers, input.now, settings, group, input.projectId),
   );
   if (
     pick === null ||

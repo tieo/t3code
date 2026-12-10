@@ -12,6 +12,7 @@ import type {
 import {
   type ChatAttachment,
   CommandId,
+  DEFAULT_MODEL_BY_PROVIDER,
   isDelegatedAppThread,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
@@ -57,7 +58,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { limitedSendSelection } from "@t3tools/shared/usageLimits";
+import { importedSessionStartSelection, limitedSendSelection } from "@t3tools/shared/usageLimits";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -851,17 +852,54 @@ const make = Effect.gen(function* () {
     }
   };
 
-  // A message to a thread whose model reads full goes where the usage-limit move would take it.
-  const routeLimitedSend = (command: OrchestrationV2ServerCommand) =>
+  /**
+   * An imported session's first message starts on the model list's first entry with room, or on
+   * the seat that recorded it; a message to a thread whose model reads full goes where the
+   * usage-limit move would take it.
+   */
+  const routeSend = (command: OrchestrationV2ServerCommand) =>
     command.type !== "message.dispatch" ||
     command.manualContinuationOfRunId !== undefined ||
     Option.isNone(providerRegistry)
       ? Effect.succeed(command)
       : Effect.gen(function* () {
           const settings = yield* serverSettings.getSettings;
-          if (!settings.continueLimitedThreadsDownModelChain) return command;
           const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
           const current = thread.pendingModelSelection ?? thread.modelSelection;
+          if (
+            thread.historyOrigin === "v1_import" &&
+            (command.modelSelection === undefined ||
+              (command.modelSelection.instanceId === current.instanceId &&
+                command.modelSelection.model === current.model))
+          ) {
+            const { providerThreads } = yield* orchestrator.getThreadRecords(command.threadId, [
+              "providerThreads",
+            ]);
+            if (providerThreads.every((providerThread) => providerThread.lastRunOrdinal === null)) {
+              const recorded = providerThreads.find(
+                (providerThread) => providerThread.nativeThreadRef !== null,
+              );
+              const own =
+                recorded === undefined || recorded.providerInstanceId === current.instanceId
+                  ? current
+                  : {
+                      instanceId: recorded.providerInstanceId,
+                      model: DEFAULT_MODEL_BY_PROVIDER[recorded.driver] ?? current.model,
+                    };
+              const target = importedSessionStartSelection({
+                own,
+                modelChain: settings.modelChain,
+                providers: yield* providerRegistry.value.getProviders,
+                now: DateTime.toEpochMillis(yield* DateTime.now),
+                settings,
+                projectId: thread.projectId,
+              });
+              return target.instanceId === current.instanceId && target.model === current.model
+                ? command
+                : { ...command, modelSelection: target };
+            }
+          }
+          if (!settings.continueLimitedThreadsDownModelChain) return command;
           const target = limitedSendSelection({
             current,
             requested: command.modelSelection,
@@ -888,7 +926,7 @@ const make = Effect.gen(function* () {
         );
 
   const dispatch: ThreadManagementServiceShape["dispatch"] = (input) =>
-    routeLimitedSend(input).pipe(
+    routeSend(input).pipe(
       Effect.flatMap((command) =>
         ensureCommandTranscripts(command).pipe(
           Effect.andThen(assertDispatchTargetEnabled(command)),
