@@ -506,6 +506,8 @@ export const CodexDriver: ProviderDriver<
       displayName,
       accentColor,
       enabled,
+      // The home that holds the sign-in; a shadow home only overlays it.
+      homePath: homeLayout.sharedHomePath,
       snapshot,
       snapshotForCwd,
       consumeResetCredit,

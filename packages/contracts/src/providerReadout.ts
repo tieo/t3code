@@ -15,6 +15,12 @@ export const ProviderReadout = Schema.Struct({
    * instance uses its driver's default home; absent when unknown, as from older servers.
    */
   homePath: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
+  /**
+   * The absolute home folder the instance really uses on its host: the configured one, else the
+   * provider's own default there. Null for a driver without a home per instance; absent when
+   * unknown, as for an instance that did not start or from older servers.
+   */
+  resolvedHomePath: Schema.optionalKey(Schema.NullOr(TrimmedNonEmptyString)),
   status: ServerProviderState,
   auth: Schema.Struct({
     status: ServerProviderAuthStatus,
