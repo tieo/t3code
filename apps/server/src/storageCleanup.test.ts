@@ -251,6 +251,50 @@ describe("V2 storage cleanup eligibility", () => {
   }
 });
 
+describe("storage cleanup sweep summary", () => {
+  const entry = (outcome: "removed" | "kept" | "failed", reason: string) =>
+    ({
+      kind: "worktree",
+      outcome,
+      reason,
+      path: "/w",
+      projectPath: null,
+      threadId: null,
+      threadTitle: null,
+      bytes: null,
+      files: null,
+    }) as const;
+
+  it("carries counts and stable reason keys from a report", () => {
+    expect(
+      StorageCleanup.sweepSummaryFields(
+        "automatic",
+        [
+          entry("removed", "Settled for 3 days"),
+          entry("kept", "Has uncommitted changes (2 files)"),
+          entry("kept", "Has uncommitted changes (1 file)"),
+          entry("kept", "Open terminal"),
+          entry("kept", "Settled moments ago"),
+          entry("failed", "git: boom"),
+        ],
+        1024,
+        57,
+      ),
+    ).toEqual({
+      trigger: "automatic",
+      removed: 1,
+      freedBytes: 1024,
+      keptByReason: {
+        "uncommitted-changes": 2,
+        "open-terminal": 1,
+        "not-settled-yet": 1,
+        failed: 1,
+      },
+      durationMs: 57,
+    });
+  });
+});
+
 describe("merged pull request cleanup", () => {
   const HEAD_SHA = "a".repeat(40);
   const integrated = {
