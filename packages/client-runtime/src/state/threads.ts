@@ -1495,6 +1495,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // attempt beside it, which the wait's own resubscribe would then restart.
   const retryRequests = yield* SubscriptionRef.make(0);
   const waitingToRetry = yield* Ref.make(false);
+  const retryQueued = yield* Ref.make(false);
   // `before` runs once the wait counts as pending, so a retry the user asks for in reaction
   // to it always finds the wait there to end.
   const retryWait = Effect.fn("EnvironmentThreadState.retryWait")(
@@ -1514,9 +1515,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Ending a pending wait lets that wait resubscribe; offering too would restart twice.
     if (yield* Ref.get(waitingToRetry)) {
       yield* SubscriptionRef.update(retryRequests, (count) => count + 1);
-    } else {
-      yield* Queue.offer(resubscribes, undefined);
+      return;
     }
+    // An attempt already queued or still waiting for its answer is the retry.
+    if ((yield* Ref.get(retryQueued)) || (yield* Ref.get(awaitingCompletion))) return;
+    yield* Ref.set(retryQueued, true);
+    yield* Queue.offer(resubscribes, undefined);
   });
   let defectRetries = 0;
   const backOffAfterDefect = Effect.suspend(() => {
@@ -1561,6 +1565,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
 
         const config = yield* Effect.option(session.initialConfig);
         yield* Ref.set(awaitingCompletion, true);
+        yield* Ref.set(retryQueued, false);
         yield* markSynchronizing;
         yield* markSync("request");
         yield* watchForSilence(session.inboundFrames).pipe(Effect.forkIn(syncScope));

@@ -2243,6 +2243,17 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("ignores a retry while an attempt is still waiting for its answer", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ httpSnapshot: { _tag: "unavailable" } });
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* harness.retrySync;
+      yield* harness.retrySync;
+      yield* TestClock.adjust("1 second");
+      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+    }),
+  );
+
   it.effect("publishes a 20-event catch-up as its first arrival and one change at its marker", () =>
     Effect.gen(function* () {
       // Replayed events can predate a backward host clock correction, so only live ones

@@ -115,6 +115,7 @@ import {
   useThreadSyncPresentation,
   useThreadSyncText,
 } from "./ThreadSyncSteps";
+import { syncDetailsOpenFor } from "./syncDetailsOpen";
 import {
   threadErrorText,
   type EnvironmentThreadState,
@@ -682,12 +683,15 @@ function ThreadRouteHeader(
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
   const { project, statusLabel, environmentLabel, originLabel, sync, ...headerProps } = props;
-  const [syncDetailsOpen, setSyncDetailsOpen] = useState(false);
+  const [syncDetailsFor, setSyncDetailsFor] = useState<string | null>(null);
+  const syncThreadKey = scopedThreadKey(sync.environmentId, sync.threadId);
   const retrySync = useAtomCommand(threadEnvironment.retrySync, { reportFailure: false });
   const measured = useThreadSyncPresentation(sync.environmentId, sync.state);
   // The delayed label keeps a quick sync from flashing the steps.
   const presentation = statusLabel === null || sync.overridden ? null : measured;
   const syncText = useThreadSyncText(presentation);
+  const detailsFor = syncDetailsOpenFor(syncDetailsFor, syncThreadKey, presentation !== null);
+  if (detailsFor !== syncDetailsFor) setSyncDetailsFor(detailsFor);
   const projectTitle = project
     ? resolveProjectDisplayTitle(project, projects, projectGroupingSettings)
     : null;
@@ -706,7 +710,7 @@ function ThreadRouteHeader(
             ? {
                 accessibilityLabel: gt`Sync details`,
                 icon: "arrow.clockwise",
-                onPress: () => setSyncDetailsOpen(true),
+                onPress: () => setSyncDetailsFor(syncThreadKey),
               }
             : undefined
         }
@@ -715,17 +719,17 @@ function ThreadRouteHeader(
             <ThreadSyncTitle
               title={headerProps.title}
               presentation={presentation}
-              onPress={() => setSyncDetailsOpen(true)}
+              onPress={() => setSyncDetailsFor(syncThreadKey)}
             />
           )
         }
       />
-      {syncDetailsOpen && presentation !== null ? (
+      {detailsFor !== null && presentation !== null ? (
         <ThreadSyncSheet
           presentation={presentation}
-          onClose={() => setSyncDetailsOpen(false)}
+          onClose={() => setSyncDetailsFor(null)}
           onRetry={() => {
-            setSyncDetailsOpen(false);
+            setSyncDetailsFor(null);
             void retrySync({
               environmentId: sync.environmentId,
               input: { threadId: sync.threadId },
