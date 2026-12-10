@@ -1,0 +1,114 @@
+import * as Schema from "effect/Schema";
+import { IsoDateTime, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+
+export const SessionEditorEntryKind = Schema.Literals([
+  "user",
+  "assistant",
+  "tool_call",
+  "tool_result",
+  "compaction",
+]);
+export type SessionEditorEntryKind = typeof SessionEditorEntryKind.Type;
+
+export const SessionEditorRow = Schema.Struct({
+  uuid: Schema.String,
+  kind: SessionEditorEntryKind,
+  /** At most 1,500 characters; the whole text comes from `sessionEditor.readEntry`. */
+  text: Schema.String,
+  textTruncated: Schema.Boolean,
+  toolName: Schema.NullOr(Schema.String),
+  /** The result of a tool call, or the call of a result: deleting one deletes the other. */
+  pairUuid: Schema.NullOr(Schema.String),
+});
+export type SessionEditorRow = typeof SessionEditorRow.Type;
+
+export const SessionEditorCopy = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  sizeBytes: NonNegativeInt,
+  createdAt: IsoDateTime,
+});
+export type SessionEditorCopy = typeof SessionEditorCopy.Type;
+
+export const SessionEditorOperation = Schema.Union([
+  Schema.TaggedStruct("edit", { uuid: Schema.String, text: Schema.String }),
+  Schema.TaggedStruct("delete", { uuid: Schema.String }),
+  Schema.TaggedStruct("insert", {
+    afterUuid: Schema.String,
+    role: Schema.Literals(["user", "assistant"]),
+    text: Schema.String,
+  }),
+]);
+export type SessionEditorOperation = typeof SessionEditorOperation.Type;
+
+export const SessionEditorReadInput = Schema.Struct({
+  threadId: ThreadId,
+  /** Line cursor from the previous page; absent reads the newest entries. */
+  before: Schema.optional(NonNegativeInt),
+});
+export type SessionEditorReadInput = typeof SessionEditorReadInput.Type;
+
+export const SessionEditorReadResult = Schema.Struct({
+  /** Changes with every write to the file; `apply` refuses a different one. */
+  revision: Schema.String,
+  /** Newest first. */
+  rows: Schema.Array(SessionEditorRow),
+  nextBefore: Schema.NullOr(NonNegativeInt),
+  unparseableLines: NonNegativeInt,
+  copies: Schema.Array(SessionEditorCopy),
+});
+export type SessionEditorReadResult = typeof SessionEditorReadResult.Type;
+
+export const SessionEditorReadEntryInput = Schema.Struct({
+  threadId: ThreadId,
+  uuid: Schema.String,
+});
+export type SessionEditorReadEntryInput = typeof SessionEditorReadEntryInput.Type;
+
+export const SessionEditorReadEntryResult = Schema.Struct({ text: Schema.String });
+export type SessionEditorReadEntryResult = typeof SessionEditorReadEntryResult.Type;
+
+export const SessionEditorApplyInput = Schema.Struct({
+  threadId: ThreadId,
+  revision: Schema.String,
+  operations: Schema.Array(SessionEditorOperation),
+});
+export type SessionEditorApplyInput = typeof SessionEditorApplyInput.Type;
+
+export const SessionEditorApplyResult = Schema.Struct({
+  revision: Schema.String,
+  copy: SessionEditorCopy,
+});
+export type SessionEditorApplyResult = typeof SessionEditorApplyResult.Type;
+
+export const SessionEditorPutBackInput = Schema.Struct({
+  threadId: ThreadId,
+  copyId: TrimmedNonEmptyString,
+});
+export type SessionEditorPutBackInput = typeof SessionEditorPutBackInput.Type;
+
+export const SessionEditorPutBackResult = Schema.Struct({ revision: Schema.String });
+export type SessionEditorPutBackResult = typeof SessionEditorPutBackResult.Type;
+
+export const SessionEditorErrorReason = Schema.Literals([
+  "unsupported-provider",
+  "no-transcript",
+  "running",
+  "conflict",
+  "disk-space",
+  "unknown-entry",
+  "broken-chain",
+  "failed",
+]);
+export type SessionEditorErrorReason = typeof SessionEditorErrorReason.Type;
+
+export class SessionEditorError extends Schema.TaggedError<SessionEditorError>()(
+  "SessionEditorError",
+  {
+    reason: SessionEditorErrorReason,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
