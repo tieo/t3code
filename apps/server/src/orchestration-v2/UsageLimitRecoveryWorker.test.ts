@@ -17,7 +17,9 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -563,6 +565,47 @@ describe("seatMoveCommands", () => {
       }
     });
 
+    it("moves a thread limited on the list's last entry up to the first entry with room", () => {
+      // The user's list: Claude, Claude on Antigravity, Codex, then Gemini on Antigravity last.
+      const live = [
+        { driver: claudeAgent, model: "claude-opus", seatGroup: "personal" },
+        { driver: antigravity, model: "claude-opus", seatGroup: "personal" },
+        { driver: ProviderDriverKind.make("codex"), model: "gpt-sol", seatGroup: "personal" },
+        { driver: antigravity, model: "gemini-neon", seatGroup: "personal" },
+      ];
+      for (const move of [false, true]) {
+        const rule = { move, waitForResetMs: HOUR_MS, chain: live };
+        // Known room on a Claude seat wins over a Claude seat whose readings cannot tell.
+        assert.deepStrictEqual(
+          switchTarget(
+            walk(
+              [
+                agySeat("agy-a", [gemini(100), claude(100)]),
+                provider("claude-a", null),
+                provider("claude-b", [window(30)]),
+              ],
+              { rule },
+            ),
+          ),
+          { instanceId: ProviderInstanceId.make("claude-b"), model: "claude-opus" },
+        );
+        // With no reading showing room it takes the first seat that cannot tell, never a full one.
+        assert.deepStrictEqual(
+          switchTarget(
+            walk(
+              [
+                agySeat("agy-a", [gemini(100), claude(100)]),
+                provider("claude-a", null),
+                provider("claude-b", [window(100)]),
+              ],
+              { rule },
+            ),
+          ),
+          { instanceId: ProviderInstanceId.make("claude-a"), model: "claude-opus" },
+        );
+      }
+    });
+
     it("takes the next model on the same seat while its own quota has room", () => {
       const providers = [agySeat("agy-a", [gemini(100), claude(20)])];
       const commands = walk(providers);
@@ -588,7 +631,7 @@ describe("seatMoveCommands", () => {
       });
     });
 
-    it("finds the thread's own entry by its group, so an entry above it is never taken", () => {
+    it("finds the thread's own entry by its group and takes an entry above it with room", () => {
       const agyWork = ProviderInstanceId.make("agy-work");
       const onWorkGemini = context({
         failedInstanceId: agyWork,
@@ -603,12 +646,15 @@ describe("seatMoveCommands", () => {
         { driver: claudeAgent, model: "claude-opus", seatGroup: "work" },
         { driver: antigravity, model: "gemini-neon", seatGroup: "work" },
       ];
-      assert.isNull(
-        walk([agySeat("agy-work", [gemini(100)]), provider("claude-work", [window(0)])], {
-          context: onWorkGemini,
-          groups: new Map([...seats, ["agy-work", "work"]]),
-          rule: { ...chainOn, chain: byGroup },
-        }),
+      assert.deepStrictEqual(
+        switchTarget(
+          walk([agySeat("agy-work", [gemini(100)]), provider("claude-work", [window(0)])], {
+            context: onWorkGemini,
+            groups: new Map([...seats, ["agy-work", "work"]]),
+            rule: { ...chainOn, chain: byGroup },
+          }),
+        ),
+        { instanceId: ProviderInstanceId.make("claude-work"), model: "claude-opus" },
       );
     });
 
@@ -630,8 +676,8 @@ describe("seatMoveCommands", () => {
       );
     });
 
-    it("walks from the entry after the thread's model, from the top when the chain lacks it", () => {
-      // On Claude of Antigravity: Gemini above it is not taken even with room.
+    it("walks the whole chain from the top, entries above the thread's model included", () => {
+      // On Claude of Antigravity: Gemini above it has room on its own quota.
       const onAgyClaude = context({
         failedInstanceId: agy,
         failedModel: "claude-opus",
@@ -644,7 +690,10 @@ describe("seatMoveCommands", () => {
         agySeat("agy-a", [gemini(20), claude(100)]),
         provider("claude-b", [window(40)]),
       ];
-      assert.equal(switchTarget(walk(providers, { context: onAgyClaude }))?.instanceId, "claude-b");
+      assert.deepStrictEqual(switchTarget(walk(providers, { context: onAgyClaude })), {
+        instanceId: agy,
+        model: "gemini-neon",
+      });
       // A model the chain does not list walks from the top.
       const onHaiku = context({
         failedInstanceId: ProviderInstanceId.make("claude-a"),
@@ -893,6 +942,124 @@ it.effect("a sweep with moveLimitedThreads off never reads seats and arms as bef
     assert.deepStrictEqual(armed, [
       `limit-arm:${thread.id}:${thread.latestRunId}:${Date.parse(thread.usageLimitResetAt!)}`,
     ]);
+  }),
+);
+
+it.effect("a thread already limited moves once the list or a seat's readings give it room", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const thread = failedThread(HOUR_MS, -3 * HOUR_MS);
+    const agy = ProviderInstanceId.make("agy-a");
+    const claudeSeat = ProviderInstanceId.make("claude-a");
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const claudeAgent = ProviderDriverKind.make("claudeAgent");
+    const live: ReadonlyArray<ModelChainEntry> = [
+      { driver: claudeAgent, model: "claude-opus", seatGroup: "personal" },
+      { driver: antigravity, model: "gemini-neon", seatGroup: "personal" },
+    ];
+    const usage = (id: string, usedPercent: number, model: string) => ({
+      id,
+      kind: "session",
+      label: id,
+      usedPercent,
+      modelIds: [model],
+    });
+    const providers = (claudeUsed: number) =>
+      [
+        {
+          instanceId: agy,
+          driver: antigravity,
+          enabled: true,
+          status: "ready",
+          models: [{ slug: "gemini-neon", name: "Gemini 4 Neon", isCustom: false }],
+          usageLimits: {
+            checkedAt: "2026-10-19T11:59:00.000Z",
+            windows: [usage("gemini", 100, "gemini-neon")],
+          },
+        },
+        {
+          instanceId: claudeSeat,
+          driver: claudeAgent,
+          enabled: true,
+          status: "ready",
+          models: [{ slug: "claude-opus", name: "Opus", isCustom: false }],
+          usageLimits: {
+            checkedAt: "2026-10-19T11:59:00.000Z",
+            windows: [usage("claude", claudeUsed, "claude-opus")],
+          },
+        },
+      ] as unknown as ReadonlyArray<ServerProvider>;
+    const chain = yield* Ref.make<ReadonlyArray<ModelChainEntry>>(live.slice(1));
+    const readings = yield* Ref.make(providers(100));
+    const settingsChanged = yield* Queue.unbounded<void>();
+    const readingsChanged = yield* Queue.unbounded<void>();
+    const moved = yield* Queue.unbounded<unknown>();
+    const layer = UsageLimitRecoveryWorker.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Scheduler.layer,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getLimitRecoveryCandidates: () => Effect.succeed([thread]),
+            getLimitRecoveryWakeAt: () => Effect.succeed(null),
+            getSeatMoveContext: () =>
+              Effect.succeed({
+                failedInstanceId: agy,
+                failedModel: "gemini-neon",
+                currentModelSelection: { instanceId: agy, model: "gemini-neon" },
+                limitedInstances: [],
+              }),
+          }),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            dispatch: (command) =>
+              (command.type === "provider.switch"
+                ? Queue.offer(moved, command.modelSelection)
+                : Effect.void) as never,
+          }),
+          Layer.mock(Orchestrator.OrchestratorV2)({ streamDomainEvents: Stream.never }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Ref.get(readings),
+            streamChanges: Stream.fromQueue(readingsChanged) as never,
+          }),
+          noInfoItems,
+          Layer.mock(ServerSettings.ServerSettingsService)({
+            getSettings: Effect.map(
+              Ref.get(chain),
+              (modelChain) =>
+                ({
+                  autoResumeLimitedThreads: false,
+                  snoozeLimitedThreads: false,
+                  moveLimitedThreads: true,
+                  limitWaitForResetMinutes: 60,
+                  modelChain,
+                  continueLimitedThreadsDownModelChain: true,
+                  providerInstances: {
+                    [agy]: { driver: antigravity, seatGroup: "personal" },
+                    [claudeSeat]: { driver: claudeAgent, seatGroup: "personal" },
+                  },
+                  projectSettingsOverrides: {},
+                }) as never,
+            ),
+            streamChanges: Stream.fromQueue(settingsChanged) as never,
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      yield* TestClock.adjust("10 seconds");
+      // The list now holds Claude above the thread's model, but every Claude seat is full.
+      yield* Ref.set(chain, live);
+      yield* Queue.offer(settingsChanged, undefined);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal(yield* Queue.size(moved), 0);
+      // Claude's readings show room again: the thread moves without a new message.
+      yield* Ref.set(readings, providers(30));
+      yield* Queue.offer(readingsChanged, undefined);
+      yield* TestClock.adjust("10 seconds");
+      assert.deepStrictEqual(
+        yield* Queue.poll(moved),
+        Option.some({ instanceId: claudeSeat, model: "claude-opus" }),
+      );
+    }).pipe(Effect.provide(layer));
   }),
 );
 
