@@ -809,17 +809,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
-      yield* (yield* InfoReactor.InfoReactor).start();
-    }),
-  ).pipe(
-    Layer.provide(InfoReactor.layer),
-    Layer.provide(DigestKnownNames.layer.pipe(Layer.provide(PeerLinks.layer))),
-    Layer.provide(InfoItems.layerProvided),
-    Layer.provide(ProjectionStoreV2.layer),
-    Layer.provide(ProjectStore.layer),
-  ),
-  Layer.effectDiscard(
-    Effect.gen(function* () {
       yield* (yield* TurnEndCheckReactor.TurnEndCheckReactor).start();
     }),
   ).pipe(
@@ -1020,6 +1009,19 @@ const layerMakeRoutes = Layer.mergeAll(
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
+  ),
+  // Turns finished turns into cards. It sits with the routes because the judge's known names
+  // read the links, which are provided to them below.
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* InfoReactor.InfoReactor).start();
+    }),
+  ).pipe(
+    Layer.provide(InfoReactor.layer),
+    Layer.provide(DigestKnownNames.layer),
+    Layer.provide(InfoItems.layerProvided),
+    Layer.provide(ProjectionStoreV2.layer),
+    Layer.provide(ProjectStore.layer),
   ),
 ).pipe(
   Layer.provide(
