@@ -14145,6 +14145,7 @@
   "84173d68900b5a55": "Meddelanden",
   "368eb73a01ecd1b4": "Synkronisering",
   "5faf0c9cfdacd037": "Föregående försök",
+  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]],
   "ed38905fcb789a13": ["Din session på ", ["targetName"], " kan inte skapa parkopplingskoder."],
   "1ea17acfdb86b419": "Använd en parkopplingskod i stället",
   "0f383e3376d7de0b": ["Kontrollerar åtkomst på ", ["target"], "…"],

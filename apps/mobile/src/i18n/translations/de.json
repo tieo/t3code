@@ -14344,6 +14344,7 @@
   "84173d68900b5a55": "Nachrichten",
   "368eb73a01ecd1b4": "Synchronisierung",
   "5faf0c9cfdacd037": "Vorheriger Versuch",
+  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]],
   "ed38905fcb789a13": [
     "Deine Sitzung auf ",
     ["targetName"],

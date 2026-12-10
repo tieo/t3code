@@ -14311,6 +14311,7 @@
   "84173d68900b5a55": "Mensajes",
   "368eb73a01ecd1b4": "Sincronización",
   "5faf0c9cfdacd037": "Intento anterior",
+  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]],
   "ed38905fcb789a13": [
     "Tu sesión en ",
     ["targetName"],

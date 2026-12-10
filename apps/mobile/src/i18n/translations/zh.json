@@ -13137,6 +13137,7 @@
   "84173d68900b5a55": "消息",
   "368eb73a01ecd1b4": "同步",
   "5faf0c9cfdacd037": "上一次尝试",
+  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]],
   "ed38905fcb789a13": ["你在 ", ["targetName"], " 上的会话无法创建配对码。"],
   "1ea17acfdb86b419": "改用配对码",
   "0f383e3376d7de0b": ["正在检查 ", ["target"], " 的访问权限…"],
