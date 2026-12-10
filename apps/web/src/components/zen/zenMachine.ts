@@ -173,11 +173,6 @@ export interface ZenClosing {
   readonly commands: Readonly<Record<string, boolean>>;
   /** The item as the user saw it at each command; any change since means the server moved on. */
   readonly revisions: Readonly<Record<string, string>>;
-  /**
-   * Commands sent while connected that this page handed on from the back-forward cache: as a send
-   * still out here, each holds the flag until its entry ends.
-   */
-  readonly handed?: Readonly<Record<string, true>>;
 }
 
 type ZenCommand = (
@@ -964,13 +959,7 @@ export function zenHandOff(state: ZenMachine): ReadonlyArray<ZenOutboxOp> {
         droppedRefused.has(op.entry.commandId) ||
         removedByHandled.has(op.entry.commandId) ||
         takenBackHere.has(op.entry.commandId) ||
-        droppedHere.has(op.entry.commandId) ||
-        // Another window's notes a replacement here dropped still go: the store finds their answer
-        // gone, and the window that takes them on moves them to the message box.
-        ((replacedHere.has(op.entry.commandId) || endedHere.has(op.entry.commandId)) &&
-          (op.entry.kind !== "message" ||
-            op.entry.queuedBy === undefined ||
-            op.entry.queuedBy === state.windowId))
+        droppedHere.has(op.entry.commandId)
       )
         return [];
       const seen = entries[op.entry.id];
@@ -2982,12 +2971,7 @@ function storeFailed(ctx: Ctx, writeId: number, uncertain = false) {
     // a closed page may meet its entry in the store or a stale copy in another window, so it waits.
     if (then.kind === "taken-back")
       // One taken from a hand-off may sit in another page too, as the one that handed it on.
-      return (
-        then.adopted !== true &&
-        onlyHere(outbox, then.id) &&
-        !takesHanded(op) &&
-        outbox.adopted[then.id] === undefined
-      );
+      return onlyHere(outbox, then.id) && !takesHanded(op) && outbox.adopted[then.id] === undefined;
     if (then.kind === "settled") return then.adopted !== true && onlyHere(outbox, then.entry.id);
     const entry = outbox.entries[then.id];
     return entry !== undefined && ownOnlyHere(ctx.s, entry);
@@ -3062,30 +3046,12 @@ function handedOff(ctx: Ctx) {
         from: command.advance,
       };
   }
-  const handedIds = new Set(
-    Object.entries(s.commands).flatMap(([commandId, command]) =>
-      handed.includes(command) ? [commandId] : [],
-    ),
-  );
   patch(ctx, {
     commands: Object.fromEntries(
       Object.entries(s.commands).filter(([, command]) => !handed.includes(command)),
     ),
     dock,
     leaving,
-    closing: Object.fromEntries(
-      Object.entries(s.closing).map(([key, flag]) => {
-        const ids = Object.keys(flag.commands).filter((commandId) => handedIds.has(commandId));
-        if (ids.length === 0) return [key, flag];
-        return [
-          key,
-          {
-            ...flag,
-            handed: { ...flag.handed, ...Object.fromEntries(ids.map((id) => [id, true])) },
-          },
-        ];
-      }),
-    ),
   });
   // Each as this window last saw it, so one it already tried stays tried.
   // A take-back this page already dealt with leaves nothing of its entry to hand on.
@@ -3478,19 +3444,10 @@ function pruneClosing(ctx: Ctx) {
   const queuedIds = new Set(
     Object.values(ctx.s.outbox.entries).map((entry) => entry.commandId as string),
   );
-  const waiting = new Set(
-    Object.values(ctx.s.outbox.entries).flatMap((entry) =>
-      entry.settled === undefined ? [entry.commandId as string] : [],
-    ),
-  );
   const closing = Object.fromEntries(
     Object.entries(ctx.s.closing).filter(([key, flag]) => {
       const commands = Object.entries(flag.commands);
       if (commands.some(([commandId]) => ctx.s.commands[commandId] !== undefined)) return true;
-      if (
-        commands.some(([commandId]) => flag.handed?.[commandId] === true && waiting.has(commandId))
-      )
-        return true;
       // A reply given offline settles once its entry left the outbox, whichever window sent it.
       const settled = commands.every(([commandId, landed]) => landed || !queuedIds.has(commandId));
       const item = live.get(key);

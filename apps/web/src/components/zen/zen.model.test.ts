@@ -2107,9 +2107,17 @@ function backForward(world: World, index: 0 | 1, n: number) {
     // What the page gave up is still on its way, as a closed page's sends are, unheard.
     for (const rpc of [...world.rpcs, ...world.dropped])
       if (rpc.window === index && before.has(rpc.id) && !after.has(rpc.id)) rpc.orphan = true;
-    for (const op of handed)
+    for (const op of handed) {
       if (op.op !== "claim" && op.op !== "release")
         world.givenUp.add(op.op === "queue" ? op.entry.commandId : op.commandId);
+      // An answer the other page now sends may land unseen from here: how its request ended is
+      // unknown to this page, as after a send whose outcome it never heard.
+      if (op.op === "queue" && op.entry.kind === "answer")
+        win.unknown.set(
+          op.entry.requestId,
+          new Set([...(win.unknown.get(op.entry.requestId) ?? []), op.entry.commandId]),
+        );
+    }
     world.handOffs.push(handed);
     adoptHandOffs(world, world.windows[1 - index]!);
   }
@@ -7530,7 +7538,7 @@ const REGRESSIONS: ReadonlyArray<{
   },
   {
     name: "R11: another window's answer and notes replaced here before a reload",
-    rule: "elsewhere",
+    rule: "pins",
     threads: 2,
     script: [
       "storage full#10095",
@@ -7813,6 +7821,47 @@ const REGRESSIONS: ReadonlyArray<{
       "time passes#8379",
       "w1 goes back and forward#8593",
       "new request",
+    ],
+  },
+  {
+    name: "R11: an answer handed on whose hand-off died with its page leaves its request unknown here",
+    rule: "elsewhere",
+    threads: 1,
+    script: [
+      "new request#29970",
+      "new request#107877",
+      "storage full#4992",
+      "new request#212236",
+      "new request#197939",
+      "offline#13841",
+      "online#219118",
+      "w0 hears t1#82398",
+      "offline#44533",
+      "w0 hears detail t1#205046",
+      "online#207238",
+      "w0 picks A in r3#5166",
+      "w1 duplicated#20823",
+      "w0 hears t1#213690",
+      "new request#209678",
+      "new request#12508",
+      "w0 hears detail t1#83800",
+      "w0 approves r1#2322",
+      "storage recovers#7731",
+      "offline#7289",
+      "w0 picks A in r5#9012",
+      "w1 duplicated#20204",
+      "w0 hears t1#199467",
+      "server takes c2#9098",
+      "w0 hears detail t1#60141",
+      "store open fails#1511",
+      "w0 picks A in r5#4307",
+      "online#199218",
+      "offline#105665",
+      "w0 picks A in r6#12180",
+      "w0 picks A in r6#16317",
+      "w0 goes back and forward#11631",
+      "storage full#8679",
+      "w0 duplicated#425",
     ],
   },
 ];
