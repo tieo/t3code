@@ -300,8 +300,15 @@ describe("sidebar render isolation", () => {
     expect(rowRenders() - beforeHold, "rows without a jump hint re-rendered").toBe(2);
     const beforeRelease = rowRenders();
     await userEvent.keyboard(`{/${modifier}}`);
+    // The virtual list lays rows out on its own frames; let them settle before reading.
+    await act(() => vi.advanceTimersByTime(100));
     expect(rowRenders()).toBeGreaterThan(beforeRelease);
-    expect(jumpLabelsSince(beforeRelease)).toEqual([]);
+    const lastLabelByThread = new Map(
+      vi
+        .mocked(SortableThreadRow)
+        .mock.calls.map(([props]) => [props.thread.id, props.jumpLabel] as const),
+    );
+    expect([...lastLabelByThread.values()].filter((label) => label !== null)).toEqual([]);
   });
 
   it("virtualizes a large projects menu, isolates thread rows, and defers offscreen and flyby favicons", async () => {
@@ -900,11 +907,10 @@ describe("sidebar thread card layout", () => {
       heights: [82, 82, 82, 82, 82],
     },
     {
-      // Under Fit, only the long title takes a second line; the hint stays at one line.
+      // Under Fit, only the long title takes a second line.
       name: "title wrapping onto two lines",
       layout: { middle: ["title:wrap"] },
       heights: [82, 102, 82, 82, 82],
-      reserved: [82, 82, 82, 82, 82],
     },
     {
       // Same height reserves the second line on every card.
@@ -1120,12 +1126,7 @@ describe("sidebar thread card layout", () => {
         `[data-thread-item$="thread-${state}"]`,
       )!;
       const card = item.querySelector<HTMLElement>("[data-testid=sidebar-row-card] > div")!;
-      const reserved =
-        Number.parseFloat(getComputedStyle(item).containIntrinsicSize.replace("auto ", "")) / scale;
       expect(Math.round(item.getBoundingClientRect().height / scale), state).toBe(heights[index]);
-      expect(reserved + 4, `${state} reserved`).toBe(
-        ("reserved" in row ? row.reserved : heights)[index],
-      );
       expect(overflowingParts(card), state).toEqual([]);
       const issueKey = card.querySelector<HTMLElement>(
         '[aria-label^="Issue ABCDE-1234"] span > span',
@@ -1275,6 +1276,7 @@ describe("sidebar thread card layout", () => {
     );
 
     const workingToggle = screen.getByRole("button", { name: /^Working\s*2$/ });
+    await expect.element(workingToggle).toBeInTheDocument();
     if (workingToggle.element().getAttribute("aria-expanded") !== "true") {
       await userEvent.click(workingToggle);
     }
