@@ -212,6 +212,10 @@
       "types": "./src/mediaActions.ts",
       "default": "./src/mediaActions.ts"
     },
+    "./errorReporting": {
+      "types": "./src/errorReporting.ts",
+      "default": "./src/errorReporting.ts"
+    },
     "./errors": {
       "types": "./src/errors/index.ts",
       "default": "./src/errors/index.ts"
