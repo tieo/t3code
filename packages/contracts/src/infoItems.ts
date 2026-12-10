@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import { IsoDateTime, NonBlankString, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { OpenItemId, openItemWaitUntilInstant } from "./orchestratorMcp.ts";
+import { ThreadDigest } from "./zenDigest.ts";
 
 /**
  * Info items: what an agent tells the user through `tell_user`, and what T3 keeps for the user
@@ -212,6 +213,8 @@ export type InfoTurnEnd = typeof InfoTurnEnd.Type;
 export const InfoItemsListResult = Schema.Struct({
   items: Schema.Array(InfoItem),
   turnEnds: Schema.Array(InfoTurnEnd),
+  /** The latest digest of each thread whose run completed; absent when there is none. */
+  digests: Schema.optional(Schema.Array(ThreadDigest)),
 });
 export type InfoItemsListResult = typeof InfoItemsListResult.Type;
 
@@ -224,6 +227,7 @@ export const InfoItemsLiveEvent = Schema.Union([
     kind: Schema.Literal("snapshot"),
     items: Schema.Array(InfoItem),
     turnEnds: Schema.Array(InfoTurnEnd),
+    digests: Schema.optional(Schema.Array(ThreadDigest)),
   }),
   Schema.Struct({
     kind: Schema.Literal("delta"),
@@ -231,6 +235,8 @@ export const InfoItemsLiveEvent = Schema.Union([
     removed: Schema.Array(InfoItemId),
     /** The whole turn-end list when it changed; absent when it did not. */
     turnEnds: Schema.optional(Schema.Array(InfoTurnEnd)),
+    /** The digests that changed; each replaces the held digest of its thread. */
+    digests: Schema.optional(Schema.Array(ThreadDigest)),
   }),
 ]);
 export type InfoItemsLiveEvent = typeof InfoItemsLiveEvent.Type;
@@ -240,12 +246,28 @@ export function applyInfoItemsEvent(
   current: InfoItemsListResult | undefined,
   event: InfoItemsLiveEvent,
 ): InfoItemsListResult {
-  if (event.kind === "snapshot") return { items: event.items, turnEnds: event.turnEnds };
+  if (event.kind === "snapshot") {
+    return {
+      items: event.items,
+      turnEnds: event.turnEnds,
+      ...(event.digests === undefined ? {} : { digests: event.digests }),
+    };
+  }
   const base = current ?? { items: [], turnEnds: [] };
   const replaced = new Set([...event.removed, ...event.upserted.map((item) => item.itemId)]);
+  const digests =
+    event.digests === undefined
+      ? base.digests
+      : [
+          ...event.digests,
+          ...(base.digests ?? []).filter(
+            (held) => !event.digests!.some((next) => next.threadId === held.threadId),
+          ),
+        ];
   return {
     items: [...event.upserted, ...base.items.filter((item) => !replaced.has(item.itemId))],
     turnEnds: event.turnEnds ?? base.turnEnds,
+    ...(digests === undefined ? {} : { digests }),
   };
 }
 export const InfoItemsSubscribeInput = Schema.Struct({});

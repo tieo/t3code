@@ -5,9 +5,11 @@
 import {
   CommandId,
   type InfoItem,
+  InfoItemId,
   isListedThreadLineage,
   MessageId,
   type OrchestrationV2DomainEvent,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -48,7 +50,11 @@ import {
   shadowCheckPrompt,
   turnTold,
 } from "./shadowCheck.ts";
+import { buildDigestInput, focusBlocks, isTypedUserMessage, parseDigest } from "./zenDigest.ts";
 
+/** The newest messages a digest reads: enough to reach his last typed ones and what followed. */
+const DIGEST_MESSAGE_WINDOW = 80;
+const DIGEST_TIMEOUT = "60 seconds";
 const OVERDUE_MESSAGE_PREFIX = "message:info-overdue:";
 /** Tries an overdue alert gets before its waits are marked undeliverable on the session. */
 const ALERT_TRIES = 5;
@@ -129,14 +135,15 @@ const make = Effect.gen(function* () {
   // A signed-out or spent text generation provider fails every check; it is left alone with a
   // growing wait, and the user sees one slot for it until it works again.
   const checkStates = new Map<string, CheckState>();
-  const guardedCheck = Effect.fnUntraced(function* (runId: string, reply: string) {
+  // The result check and the card digest share this state: both call the one provider.
+  const guarded = Effect.fnUntraced(function* <A, E>(call: Effect.Effect<A, E>) {
     const { textGenerationModelSelection } = yield* settings.getSettings;
     const instance = textGenerationModelSelection.instanceId;
     const at = DateTime.formatIso(yield* DateTime.now);
     const state = checkStates.get(instance) ?? initialCheckState;
-    if (!checkMayRun(state, at)) return;
-    const outcome = yield* shadowCheck(runId, reply).pipe(
-      Effect.as({ ok: true as const, cause: "" }),
+    if (!checkMayRun(state, at)) return { outcome: "skipped" as const };
+    const outcome = yield* call.pipe(
+      Effect.map((value) => ({ ok: true as const, cause: "", value })),
       Effect.catchCause((cause) =>
         Effect.succeed({ ok: false as const, cause: Cause.pretty(cause).split("\n")[0] ?? "" }),
       ),
@@ -161,6 +168,121 @@ const make = Effect.gen(function* () {
     } else if (next.report === "recovered") {
       yield* Effect.logInfo("info shadow check resumed", { instance });
       yield* infos.endKey(key).pipe(Effect.ignore);
+    }
+    return outcome.ok
+      ? { outcome: "ok" as const, value: outcome.value }
+      : { outcome: "failed" as const };
+  });
+  const guardedCheck = (runId: string, reply: string) => guarded(shadowCheck(runId, reply));
+
+  /**
+   * The card digest of a completed run: his last typed messages and the agent's unread ones go to
+   * the text generation model once, and the answer is stored for clients. Any way it ends short
+   * of a parsed answer stores "failed", so a card never waits on a digest that will not come.
+   */
+  const digestRun = Effect.fn("InfoReactor.digestRun")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+      recentMessageLimit: DIGEST_MESSAGE_WINDOW,
+    });
+    const typed = messages
+      .filter(isTypedUserMessage)
+      .toSorted(
+        (a, b) => DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt),
+      );
+    const lastTyped = typed.at(-1);
+    const unread = messages
+      .filter(
+        (message) =>
+          message.role === "assistant" &&
+          !message.streaming &&
+          message.text.trim() !== "" &&
+          (lastTyped === undefined ||
+            DateTime.toEpochMillis(message.createdAt) >
+              DateTime.toEpochMillis(lastTyped.createdAt)),
+      )
+      .toSorted(
+        (a, b) => DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt),
+      );
+    if (unread.length === 0) return;
+    const runIds = [
+      ...new Set(unread.flatMap((message) => (message.runId === null ? [] : [message.runId]))),
+    ];
+    const runs =
+      runIds.length === 0
+        ? []
+        : (yield* projections.getThreadRecords(threadId, ["runs"], { runIds })).runs;
+    const typedIds = new Set<string>(typed.map((message) => message.id));
+    const startedByTyped = new Map(runs.map((run) => [run.id, typedIds.has(run.userMessageId)]));
+    const decision =
+      lastTyped === undefined
+        ? null
+        : yield* infos.openDecision(threadId, DateTime.formatIso(lastTyped.createdAt));
+    const input = buildDigestInput({
+      typed: typed.map((message) => ({
+        messageId: message.id,
+        at: DateTime.formatIso(message.createdAt),
+        text: message.text,
+      })),
+      unread: unread.map((message) => ({
+        messageId: message.id,
+        text: message.text,
+        startedByTyped: message.runId !== null && startedByTyped.get(message.runId) === true,
+      })),
+      decision: decision ?? undefined,
+    });
+    const claimed = yield* infos.beginDigest({
+      threadId,
+      runId,
+      endedAt: DateTime.formatIso(yield* DateTime.now),
+      messageIds: unread.map((message) => message.id),
+    });
+    if (!claimed) return;
+    const call = Effect.gen(function* () {
+      const { textGenerationModelSelection } = yield* settings.getSettings;
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-zen-digest-" });
+      const generated = yield* textGeneration.generateTranscriptionPostProcessing({
+        cwd,
+        prompt: input.prompt,
+        modelSelection: textGenerationModelSelection,
+      });
+      const model = (generated.ranOn ?? textGenerationModelSelection).model;
+      const parsed = parseDigest(generated.transcription, input);
+      if (parsed === null) {
+        yield* Effect.logWarning("zen digest answered in no known form", {
+          runId,
+          answer: generated.transcription.slice(0, 200),
+        });
+      }
+      return { model, parsed };
+    }).pipe(Effect.scoped, Effect.timeout(DIGEST_TIMEOUT));
+    const ran = yield* guarded(call);
+    const answer = ran.outcome === "ok" ? ran.value.parsed : null;
+    if (ran.outcome !== "ok" || answer === null) {
+      yield* infos.finishDigest({ runId, status: "failed" });
+      return;
+    }
+    const kept = yield* infos.finishDigest({
+      runId,
+      status: "ready",
+      model: ran.value.model,
+      digest: {
+        asks: input.asks,
+        parts: answer.parts,
+        blocks: focusBlocks(answer.parts, input.blocks),
+        ...(answer.decided === null ? {} : { decided: answer.decided }),
+      },
+    });
+    // His reply answered the open decision: it closes with that option, so no card asks it again.
+    if (kept && answer.decided?.option != null) {
+      yield* infos.answer(InfoItemId.make(answer.decided.item), answer.decided.option).pipe(
+        Effect.catchTags({
+          InfoItemRefusedError: (error) =>
+            Effect.logInfo("zen digest decision already closed", { reason: error.reason }),
+        }),
+      );
     }
   });
 
@@ -211,6 +333,9 @@ const make = Effect.gen(function* () {
         (yield* infos.claimCheck(run.id))
       ) {
         yield* guardedCheck(run.id, reply);
+      }
+      if (reply.trim() !== "" && !isTrivialTurn(records.turnItems, reply)) {
+        yield* digestRun(event.threadId, run.id);
       }
     },
     (effect, event) =>

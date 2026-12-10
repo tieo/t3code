@@ -1,0 +1,241 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  type InfoItemId,
+  type OrchestrationV2DomainEvent,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as OpenItems from "../openItems/OpenItems.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as InfoItems from "./InfoItems.ts";
+import * as InfoReactor from "./InfoReactor.ts";
+
+const thread = ThreadId.make("thread-card");
+const run = RunId.make("run-1");
+class SignedOut extends Schema.TaggedError<SignedOut>()("SignedOut", {}) {}
+const at = (ms: number) => DateTime.makeUnsafe(ms);
+
+const message = <F extends Record<string, unknown>>(fields: F) => ({
+  threadId: thread,
+  nodeId: null,
+  attachments: [],
+  streaming: false,
+  ...fields,
+});
+
+// His "y y" is typed; the handoff before it is stamped user/server and is not his.
+const messages = [
+  message({
+    id: "m-handoff",
+    runId: null,
+    role: "user",
+    createdBy: "user",
+    creationSource: "server",
+    text: "[context handoff]",
+    createdAt: at(90_000),
+  }),
+  message({
+    id: "m-typed",
+    runId: run,
+    role: "user",
+    createdBy: "user",
+    creationSource: "web",
+    text: "y y",
+    createdAt: at(60_000),
+  }),
+  message({
+    id: "m-reply",
+    runId: run,
+    role: "assistant",
+    createdBy: "agent",
+    creationSource: "provider",
+    text: "Both applied.\n\nThe tab row moved into the list.",
+    createdAt: at(120_000),
+  }),
+];
+
+const turnItems = [
+  { type: "user_message", ordinal: 1, messageId: "m-typed", createdBy: "user", text: "y y" },
+  { type: "assistant_message", ordinal: 2, messageId: "m-reply" },
+];
+
+const answerWith = (decided: unknown) =>
+  JSON.stringify({
+    parts: [
+      {
+        kind: "answer",
+        answers: "U1",
+        topic: "Both applied",
+        headline: "Both changes are in.",
+        blocks: ["B1"],
+        focus: null,
+        facts: [],
+        state: "done",
+        user_action: null,
+      },
+    ],
+    decided,
+  });
+
+const layerFor = (generate: () => Effect.Effect<string, SignedOut>) => {
+  const stores = InfoItems.layer.pipe(
+    Layer.provideMerge(OpenItems.layer),
+    Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+  );
+  return InfoReactor.layer.pipe(
+    Layer.provideMerge(stores),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(Orchestrator.OrchestratorV2)({}),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadRecords: ((_threadId: ThreadId, fields: ReadonlyArray<string>) =>
+            Effect.succeed(
+              fields.includes("turnItems")
+                ? {
+                    thread: {
+                      archivedAt: null,
+                      deletedAt: null,
+                      lineage: { relationshipToParent: "none", parentThreadId: null },
+                      modelSelection: { model: "model-card" },
+                      providerInstanceId: "dev-card",
+                    },
+                    messages: messages.filter((m) => m.role === "assistant"),
+                    turnItems,
+                  }
+                : fields.includes("runs")
+                  ? { runs: [{ id: run, userMessageId: "m-typed" }] }
+                  : { messages },
+            )) as never,
+        }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(TextGeneration.TextGeneration)({
+          generateTranscriptionPostProcessing: (() =>
+            generate().pipe(
+              Effect.map((transcription) => ({ transcription, ranOn: { model: "haiku-test" } })),
+            )) as never,
+        }),
+        ServerSettings.layerTest(),
+        NodeServices.layer,
+      ),
+    ),
+  );
+};
+
+const holder = { id: "" as InfoItemId };
+
+/** Asks a decision at the clock's epoch, before he typed, then lets a test complete the run. */
+const scenario = <A, E>(
+  generate: (decisionId: InfoItemId) => Effect.Effect<string, SignedOut>,
+  body: (context: {
+    readonly infos: InfoItems.InfoItems["Service"];
+    readonly complete: Effect.Effect<void>;
+  }) => Effect.Effect<A, E>,
+) =>
+  Effect.gen(function* () {
+    const infos = yield* InfoItems.InfoItems;
+    const reactions = yield* InfoReactor.InfoReactor;
+    const told = yield* infos.tell({
+      threadId: thread,
+      input: { kind: "decide", text: "Tab order?", options: ["One row", "Two rows"] },
+    });
+    holder.id = told.itemId;
+    const completed = {
+      type: "run.updated",
+      threadId: thread,
+      payload: { id: run, status: "completed" },
+    } as unknown as OrchestrationV2DomainEvent;
+    return yield* body({ infos, complete: reactions.handle(completed) });
+  }).pipe(Effect.provide(layerFor(() => generate(holder.id))));
+
+const digestOf = (infos: InfoItems.InfoItems["Service"]) =>
+  Effect.map(infos.listLive(), (list) =>
+    list.digests?.find((digest) => digest.threadId === thread),
+  );
+const decideOf = (infos: InfoItems.InfoItems["Service"]) =>
+  Effect.map(infos.listLive(), (list) => list.items.find((item) => item.kind === "decide"));
+
+it.effect("his reply that names an option closes the open decision with it", () =>
+  scenario(
+    (decisionId) => Effect.succeed(answerWith({ item: decisionId, option: "Two rows" })),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        const digest = yield* digestOf(infos);
+        assert.deepStrictEqual(
+          [digest?.status, digest?.model, digest?.messageIds, digest?.asks],
+          ["ready", "haiku-test", ["m-reply"], [{ id: "U1", messageId: "m-typed" }]],
+        );
+        assert.strictEqual(digest?.decided?.option, "Two rows");
+        // Done items leave the live list, so the clients drop the card.
+        assert.isUndefined(yield* decideOf(infos));
+        const again = yield* Effect.flip(infos.answer(holder.id, "One row"));
+        assert.strictEqual(again._tag, "InfoItemRefusedError");
+      }),
+  ),
+);
+
+it.effect("a reply that chose nothing leaves the decision open", () =>
+  scenario(
+    (decisionId) => Effect.succeed(answerWith({ item: decisionId, option: null })),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        assert.strictEqual((yield* digestOf(infos))?.status, "ready");
+        const decide = yield* decideOf(infos);
+        assert.deepStrictEqual([decide?.state, decide?.answer], ["stored", undefined]);
+      }),
+  ),
+);
+
+it.effect("a digest the model leaves unreadable is stored failed and closes nothing", () =>
+  scenario(
+    () => Effect.succeed("I could not do that."),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        const digest = yield* digestOf(infos);
+        assert.deepStrictEqual([digest?.status, digest?.parts], ["failed", []]);
+        assert.strictEqual((yield* decideOf(infos))?.state, "stored");
+      }),
+  ),
+);
+
+it.effect("a model that never answers fails the digest after 60 seconds", () =>
+  scenario(
+    () => Effect.never,
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        const fiber = yield* Effect.forkChild(complete);
+        yield* TestClock.adjust("30 seconds");
+        assert.strictEqual((yield* digestOf(infos))?.status, "pending");
+        yield* TestClock.adjust("31 seconds");
+        yield* Fiber.join(fiber);
+        assert.strictEqual((yield* digestOf(infos))?.status, "failed");
+      }),
+  ),
+);
+
+it.effect("a failing provider fails the digest", () =>
+  scenario(
+    () => Effect.fail(new SignedOut()),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        assert.strictEqual((yield* digestOf(infos))?.status, "failed");
+      }),
+  ),
+);

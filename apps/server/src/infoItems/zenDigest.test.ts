@@ -1,0 +1,213 @@
+// @effect-diagnostics nodeBuiltinImport:off - reads the measured corpus from the mocks checkout when present.
+import * as NodeFS from "node:fs";
+
+import { assert, describe, it } from "@effect/vitest";
+import { MessageId } from "@t3tools/contracts";
+
+import { POWERPROMPT_CARD } from "./zenDigest.fixture.ts";
+import { buildDigestInput, focusBlocks, isTypedUserMessage, parseDigest } from "./zenDigest.ts";
+
+const card = POWERPROMPT_CARD;
+
+const powerPromptInput = (decision?: Parameters<typeof buildDigestInput>[0]["decision"]) =>
+  buildDigestInput({
+    typed: card.user.map((message, index) => ({
+      messageId: MessageId.make(`u${index + 1}`),
+      at: message.at,
+      text: message.text,
+    })),
+    unread: card.agent.map((message, index) => ({
+      messageId: MessageId.make(`a${index + 1}`),
+      text: message.text,
+      startedByTyped: message.startedBy === "the user",
+    })),
+    decision,
+  });
+
+describe("typed messages", () => {
+  const base = { role: "user", createdBy: "user", creationSource: "web" };
+  it("count only from a client the user types in", () => {
+    assert.isTrue(isTypedUserMessage(base));
+    assert.isTrue(isTypedUserMessage({ ...base, creationSource: "mobile" }));
+    for (const creationSource of ["server", "mcp", "provider"]) {
+      assert.isFalse(isTypedUserMessage({ ...base, creationSource }));
+    }
+    assert.isFalse(isTypedUserMessage({ ...base, createdBy: "agent" }));
+    assert.isFalse(isTypedUserMessage({ ...base, scheduledTaskId: "task" }));
+    assert.isFalse(isTypedUserMessage({ ...base, role: "assistant" }));
+  });
+});
+
+describe("digest input", () => {
+  it("numbers his three messages and the unread blocks as the measured card has them", () => {
+    const input = powerPromptInput();
+    assert.deepStrictEqual(
+      input.asks.map((ask) => ask.id),
+      ["U1", "U2", "U3"],
+    );
+    // The corpus card holds the full thread link; the stored fixture message shortens it.
+    const shortLinks = (text: string) =>
+      text.replace(/t3-thread:\/\/v2\/[^)\s]+/g, "t3-thread://v2/x");
+    assert.deepStrictEqual(
+      input.blocks.map(({ id, text }) => ({ id, text })),
+      card.blocks.map(({ id, text }) => ({ id, text: shortLinks(text) })),
+    );
+    // Each block carries who started its turn; B1..B4 came from his message, B5..B9 did not.
+    for (const block of card.blocks) {
+      const line = input.prompt
+        .split("\n")
+        .find((candidate) => candidate.startsWith(`<${block.id} `));
+      assert.include(line ?? "", `started_by="${block.startedBy}"`);
+    }
+    // The head is fixed and first; what changes follows it.
+    assert.isTrue(input.prompt.startsWith("You turn a coding agent's unread messages"));
+    assert.isTrue(input.prompt.indexOf("<U1 ") > input.prompt.indexOf('"decided"'));
+  });
+
+  it("keeps only his last three messages, each cut to 1200 characters", () => {
+    const input = buildDigestInput({
+      typed: ["one", "two", "x".repeat(2000), "four"].map((text, index) => ({
+        messageId: MessageId.make(`m${index}`),
+        at: "2026-12-10T10:00:00.000Z",
+        text,
+      })),
+      unread: [],
+    });
+    assert.deepStrictEqual(
+      input.asks.map((ask) => ask.messageId),
+      ["m1", "m2", "m3"],
+    );
+    assert.include(input.prompt, `<U2 at="2026-12-10T10:00:00.000Z">${"x".repeat(1200)}</U2>`);
+    assert.notInclude(input.prompt, "x".repeat(1201));
+  });
+
+  it("offers an open decision with its options after the blocks", () => {
+    const input = powerPromptInput({
+      itemId: "info:1",
+      text: "Tab order?",
+      options: ["One row", "Two rows"],
+    });
+    assert.include(
+      input.prompt,
+      '<open_decision id="info:1">Tab order?\nOptions: "One row", "Two rows"</open_decision>',
+    );
+    assert.isTrue(input.prompt.lastIndexOf("<open_decision") > input.prompt.indexOf("<B9 "));
+  });
+});
+
+describe("digest answers", () => {
+  const input = powerPromptInput();
+  const answer = JSON.stringify(card.digest);
+
+  it("parses the real answer for the PowerPrompt card, bare or in a transcription string", () => {
+    const bare = parseDigest(answer, input);
+    assert.strictEqual(bare?.parts.length, card.digest.parts.length);
+    assert.deepStrictEqual(
+      bare?.parts.map((part) => part.kind),
+      card.digest.parts.map((part) => part.kind),
+    );
+    assert.deepStrictEqual(parseDigest(JSON.stringify({ transcription: answer }), input), bare);
+    assert.deepStrictEqual(parseDigest(`\`\`\`json\n${answer}\n\`\`\``, input), bare);
+  });
+
+  it("carries the text of the focus block only", () => {
+    const parsed = parseDigest(answer, input)!;
+    const focus = focusBlocks(parsed.parts, input.blocks);
+    assert.deepStrictEqual(
+      focus.map((block) => block.id),
+      parsed.parts.flatMap((part) => (part.focus === null ? [] : [part.focus])),
+    );
+  });
+
+  const part = card.digest.parts[0]!;
+  const broken: ReadonlyArray<[string, string]> = [
+    ["no JSON", "Sure, here is the digest."],
+    ["no parts", "{}"],
+    ["an unknown kind", JSON.stringify({ parts: [{ ...part, kind: "noise" }] })],
+    [
+      "a headline over 80 characters",
+      JSON.stringify({ parts: [{ ...part, headline: "x".repeat(81) }] }),
+    ],
+    [
+      "more than three facts",
+      JSON.stringify({
+        parts: [{ ...part, facts: [1, 2, 3, 4].map((n) => ({ label: `l${n}`, value: "v" })) }],
+      }),
+    ],
+    ["a block the input did not have", JSON.stringify({ parts: [{ ...part, blocks: ["B99"] }] })],
+    [
+      "a message of his the input did not have",
+      JSON.stringify({ parts: [{ ...part, answers: "U9" }] }),
+    ],
+    ["an empty transcription", JSON.stringify({ transcription: "" })],
+  ];
+  it.each(broken)("gives null for %s, never a repaired digest", (_name, text) => {
+    assert.isNull(parseDigest(text, input));
+  });
+
+  describe("a decision", () => {
+    const decision = { itemId: "info:1", text: "Tab order?", options: ["One row", "Two rows"] };
+    const withDecision = powerPromptInput(decision);
+    const said = (decided: unknown) => JSON.stringify({ ...card.digest, decided });
+
+    it("names the option he chose when it is one of the options", () => {
+      assert.deepStrictEqual(
+        parseDigest(said({ item: "info:1", option: "Two rows" }), withDecision)?.decided,
+        { item: "info:1", option: "Two rows" },
+      );
+    });
+    it("keeps no option when he wrote about it but chose none, or the option is not one", () => {
+      for (const option of [null, "Three rows"]) {
+        assert.deepStrictEqual(
+          parseDigest(said({ item: "info:1", option }), withDecision)?.decided,
+          { item: "info:1", option: null },
+        );
+      }
+    });
+    it("ignores a decision that was never offered", () => {
+      assert.isNull(
+        parseDigest(said({ item: "info:1", option: "One row" }), input)?.decided ?? null,
+      );
+      assert.isNull(
+        parseDigest(said({ item: "info:2", option: "One row" }), withDecision)?.decided ?? null,
+      );
+    });
+  });
+});
+
+// The 59 real answers of the measured corpus, when ZEN_DIGEST_CORPUS names its folder.
+const CORPUS = process.env.ZEN_DIGEST_CORPUS ?? "";
+const hasCorpus = CORPUS !== "" && NodeFS.existsSync(`${CORPUS}/digests-v2.json`);
+describe.skipIf(!hasCorpus)("the measured corpus", () => {
+  it("parses every stored real answer against its card", () => {
+    const digests = JSON.parse(NodeFS.readFileSync(`${CORPUS}/digests-v2.json`, "utf8")) as Record<
+      string,
+      { readonly digest: unknown }
+    >;
+    const cards = JSON.parse(NodeFS.readFileSync(`${CORPUS}/cards.json`, "utf8")) as ReadonlyArray<{
+      readonly id: string;
+      readonly user: ReadonlyArray<{ readonly at: string; readonly text: string }>;
+      readonly agent: ReadonlyArray<{ readonly blocks: ReadonlyArray<{ readonly text: string }> }>;
+    }>;
+    let parsed = 0;
+    for (const entry of cards) {
+      const stored = digests[entry.id]?.digest;
+      if (stored === undefined || stored === null) continue;
+      const input = buildDigestInput({
+        typed: entry.user.map((message, index) => ({
+          messageId: MessageId.make(`u${index}`),
+          at: message.at,
+          text: message.text,
+        })),
+        unread: entry.agent.map((message, index) => ({
+          messageId: MessageId.make(`a${index}`),
+          text: message.blocks.map((block) => block.text).join("\n\n"),
+          startedByTyped: true,
+        })),
+      });
+      assert.isNotNull(parseDigest(JSON.stringify(stored), input), entry.id);
+      parsed += 1;
+    }
+    assert.isAbove(parsed, 50);
+  });
+});

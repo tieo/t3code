@@ -13,8 +13,12 @@ import {
   type InfoItemsLiveEvent,
   type InfoItemState,
   type InfoMissRate,
+  MessageId,
   OpenItemId,
+  RunId,
   ThreadId,
+  ThreadDigest,
+  ZenDigestDecided,
   type TellUserInput,
   tellUserRefusal,
   isWebUrl,
@@ -35,6 +39,8 @@ import * as OpenItems from "../openItems/OpenItems.ts";
 
 /** Clients get the whole live list again on each change, so it is bounded. */
 const LIVE_INFO_LIMIT = 200;
+/** Digests are bigger than items, so fewer ride on the stream: the newest threads' cards. */
+const LIVE_DIGEST_LIMIT = 100;
 /** A seen result without a request stays listed this long, so it does not vanish mid-glance. */
 const SEEN_KEPT_HOURS = 24;
 /** Earlier items of a key a slot shows on click. */
@@ -121,6 +127,46 @@ const decodeEtaHistory = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Array(InfoItemEtaChange)),
 );
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeDigestBody = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      asks: Schema.Array(Schema.Struct({ id: Schema.String, messageId: MessageId })),
+      parts: ThreadDigest.fields.parts,
+      blocks: ThreadDigest.fields.blocks,
+      decided: Schema.optional(ZenDigestDecided),
+    }),
+  ),
+);
+const decodeMessageIds = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Array(MessageId)));
+
+const toDigest = (row: {
+  readonly threadId: ThreadId;
+  readonly runId: string;
+  readonly status: ThreadDigest["status"];
+  readonly createdAt: string;
+  readonly model: string | null;
+  readonly messageIdsJson: string;
+  readonly payloadJson: string | null;
+}): ThreadDigest => {
+  const body = row.payloadJson === null ? undefined : decodeDigestBody(row.payloadJson);
+  const messageIds = decodeMessageIds(row.messageIdsJson);
+  // A ready digest whose body cannot be read is a failed one, never a guessed one.
+  const readable = row.status !== "ready" || body?._tag === "Some";
+  return {
+    threadId: row.threadId,
+    runId: RunId.make(row.runId),
+    status: readable ? row.status : "failed",
+    messageIds: messageIds._tag === "Some" ? messageIds.value : [],
+    asks: body?._tag === "Some" ? body.value.asks : [],
+    parts: body?._tag === "Some" ? body.value.parts : [],
+    blocks: body?._tag === "Some" ? body.value.blocks : [],
+    ...(body?._tag === "Some" && body.value.decided !== undefined
+      ? { decided: body.value.decided }
+      : {}),
+    ...(row.model === null ? {} : { model: row.model }),
+    createdAt: row.createdAt,
+  };
+};
 
 const stateOf = (row: Pick<Row, "doneAt" | "seenAt" | "deliveredAt">): InfoItemState =>
   row.doneAt !== null
@@ -364,6 +410,42 @@ export class InfoItems extends Context.Service<
       key: string,
       eta: string,
     ) => Effect.Effect<boolean, InfoItemsStorageError>;
+    /**
+     * Records that a thread's run completed and its digest is being made. False when the run was
+     * recorded already or a newer run's digest holds the thread: the digest is not made.
+     */
+    readonly beginDigest: (input: {
+      readonly threadId: ThreadId;
+      readonly runId: string;
+      readonly endedAt: string;
+      readonly messageIds: ReadonlyArray<MessageId>;
+    }) => Effect.Effect<boolean, InfoItemsStorageError>;
+    /**
+     * Stores the model's answer for the run, or marks it failed. Dropped (false) unless the run's
+     * digest is still the thread's pending one: a newer run's, or an earlier answer, wins.
+     */
+    readonly finishDigest: (
+      input:
+        | { readonly runId: string; readonly status: "failed" }
+        | {
+            readonly runId: string;
+            readonly status: "ready";
+            readonly model: string | undefined;
+            readonly digest: Pick<ThreadDigest, "asks" | "parts" | "blocks" | "decided">;
+          },
+    ) => Effect.Effect<boolean, InfoItemsStorageError>;
+    /** The thread's open decision created before `before`, the newest one. */
+    readonly openDecision: (
+      threadId: ThreadId,
+      before: string,
+    ) => Effect.Effect<
+      {
+        readonly itemId: InfoItemId;
+        readonly text: string;
+        readonly options: ReadonlyArray<string>;
+      } | null,
+      InfoItemsStorageError
+    >;
     /** Drops finished rows older than a month; each key and thread keeps what it still reads. */
     readonly prune: () => Effect.Effect<
       { readonly items: number; readonly turns: number },
@@ -416,6 +498,13 @@ const make = Effect.gen(function* () {
       item_id TEXT PRIMARY KEY, wait_until TEXT NOT NULL
     )`,
     sql`CREATE TABLE IF NOT EXISTS info_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
+    sql`CREATE TABLE IF NOT EXISTS thread_digests (
+      thread_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, status TEXT NOT NULL,
+      ended_at TEXT NOT NULL, created_at TEXT NOT NULL, model TEXT,
+      message_ids_json TEXT NOT NULL, payload_json TEXT
+    )`,
+    sql`CREATE INDEX IF NOT EXISTS thread_digests_run_idx ON thread_digests(run_id)`,
+    sql`CREATE INDEX IF NOT EXISTS thread_digests_ended_idx ON thread_digests(ended_at)`,
   ]).pipe(Effect.mapError(storageError("create the tables for")));
   // Waits that had passed before overdue alerts existed were never promised an alert: the first
   // sweep after an upgrade must not wake every session for them at once.
@@ -1054,7 +1143,10 @@ const make = Effect.gen(function* () {
 
   const endThread = Effect.fn("InfoItems.endThread")(
     function* (threadId: ThreadId, reason: "archived" | "deleted") {
-      if (reason === "deleted") yield* keepEnded(sql.and([sql`thread_id = ${threadId}`]));
+      if (reason === "deleted") {
+        yield* keepEnded(sql.and([sql`thread_id = ${threadId}`]));
+        yield* sql`DELETE FROM thread_digests WHERE thread_id = ${threadId}`;
+      }
       yield* endWhere(
         sql.and([sql`thread_id = ${threadId}`, sql`(step = 'phone' OR kind = 'secret')`]),
         reason === "archived",
@@ -1190,7 +1282,21 @@ const make = Effect.gen(function* () {
           )
         ORDER BY t.ended_at DESC LIMIT ${LIVE_INFO_LIMIT}
       `;
-      return { items, turnEnds };
+      const digestRows = yield* sql<{
+        readonly threadId: ThreadId;
+        readonly runId: string;
+        readonly status: ThreadDigest["status"];
+        readonly createdAt: string;
+        readonly model: string | null;
+        readonly messageIdsJson: string;
+        readonly payloadJson: string | null;
+      }>`
+        SELECT thread_id AS "threadId", run_id AS "runId", status, created_at AS "createdAt", model,
+          message_ids_json AS "messageIdsJson", payload_json AS "payloadJson"
+        FROM thread_digests ORDER BY ended_at DESC LIMIT ${LIVE_DIGEST_LIMIT}
+      `;
+      const digests = digestRows.map(toDigest);
+      return { items, turnEnds, ...(digests.length === 0 ? {} : { digests }) };
     },
     Effect.mapError(storageError("list")),
   );
@@ -1214,6 +1320,7 @@ const make = Effect.gen(function* () {
         let openKey = "";
         let sent: Map<InfoItemId, string> | undefined;
         let sentTurnEnds = "";
+        let sentDigests = new Map<ThreadId, string>();
         return Stream.merge(
           Stream.fromSubscription(subscription),
           openItems.subscribeOpen().pipe(
@@ -1230,7 +1337,15 @@ const make = Effect.gen(function* () {
             if (sent === undefined) {
               sent = next;
               sentTurnEnds = turnEnds;
-              return { kind: "snapshot", items: live.items, turnEnds: live.turnEnds };
+              sentDigests = new Map(
+                (live.digests ?? []).map((digest) => [digest.threadId, encodeJson(digest)]),
+              );
+              return {
+                kind: "snapshot",
+                items: live.items,
+                turnEnds: live.turnEnds,
+                ...(live.digests === undefined ? {} : { digests: live.digests }),
+              };
             }
             const previous = sent;
             const upserted = live.items.filter(
@@ -1238,14 +1353,29 @@ const make = Effect.gen(function* () {
             );
             const removed = [...previous.keys()].filter((itemId) => !next.has(itemId));
             const turnEndsChanged = turnEnds !== sentTurnEnds;
+            const nextDigests = new Map(
+              (live.digests ?? []).map((digest) => [digest.threadId, encodeJson(digest)]),
+            );
+            const digests = (live.digests ?? []).filter(
+              (digest) => sentDigests.get(digest.threadId) !== nextDigests.get(digest.threadId),
+            );
             sent = next;
             sentTurnEnds = turnEnds;
-            if (upserted.length === 0 && removed.length === 0 && !turnEndsChanged) return null;
+            sentDigests = nextDigests;
+            if (
+              upserted.length === 0 &&
+              removed.length === 0 &&
+              !turnEndsChanged &&
+              digests.length === 0
+            ) {
+              return null;
+            }
             return {
               kind: "delta",
               upserted,
               removed,
               ...(turnEndsChanged ? { turnEnds: live.turnEnds } : {}),
+              ...(digests.length === 0 ? {} : { digests }),
             };
           }),
           Stream.filter((event): event is InfoItemsLiveEvent => event !== null),
@@ -1266,6 +1396,84 @@ const make = Effect.gen(function* () {
       return row === undefined || row.eta !== eta;
     },
     Effect.mapError(storageError("read a slot in")),
+  );
+
+  const beginDigest = Effect.fn("InfoItems.beginDigest")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly runId: string;
+      readonly endedAt: string;
+      readonly messageIds: ReadonlyArray<MessageId>;
+    }) {
+      const at = yield* now;
+      // The row is the thread's one digest: a run that completed earlier than the held one never
+      // replaces it, and the same run is recorded once.
+      const claimed = yield* sql`
+        INSERT INTO thread_digests
+          (thread_id, run_id, status, ended_at, created_at, model, message_ids_json, payload_json)
+        VALUES (${input.threadId}, ${input.runId}, 'pending', ${input.endedAt}, ${at}, NULL,
+          ${encodeJson(input.messageIds)}, NULL)
+        ON CONFLICT(thread_id) DO UPDATE SET
+          run_id = excluded.run_id, status = 'pending', ended_at = excluded.ended_at,
+          created_at = excluded.created_at, model = NULL,
+          message_ids_json = excluded.message_ids_json, payload_json = NULL
+        WHERE excluded.ended_at >= thread_digests.ended_at
+          AND excluded.run_id != thread_digests.run_id
+        RETURNING run_id
+      `;
+      if (claimed.length === 0) return false;
+      yield* changed;
+      return true;
+    },
+    Effect.mapError(storageError("begin a digest in")),
+  );
+
+  const finishDigest = Effect.fn("InfoItems.finishDigest")(
+    function* (
+      input:
+        | { readonly runId: string; readonly status: "failed" }
+        | {
+            readonly runId: string;
+            readonly status: "ready";
+            readonly model: string | undefined;
+            readonly digest: Pick<ThreadDigest, "asks" | "parts" | "blocks" | "decided">;
+          },
+    ) {
+      const kept =
+        input.status === "failed"
+          ? yield* sql`
+              UPDATE thread_digests SET status = 'failed'
+              WHERE run_id = ${input.runId} AND status = 'pending' RETURNING run_id`
+          : yield* sql`
+              UPDATE thread_digests SET status = 'ready', model = ${input.model ?? null},
+                payload_json = ${encodeJson(input.digest)}
+              WHERE run_id = ${input.runId} AND status = 'pending' RETURNING run_id`;
+      if (kept.length === 0) return false;
+      yield* changed;
+      return true;
+    },
+    Effect.mapError(storageError("finish a digest in")),
+  );
+
+  const openDecision = Effect.fn("InfoItems.openDecision")(
+    function* (threadId: ThreadId, before: string) {
+      const [row] = yield* selectRows(
+        sql.and([
+          sql`thread_id = ${threadId}`,
+          sql`kind = 'decide'`,
+          sql`replaced_by IS NULL`,
+          sql`ended_at IS NULL`,
+          sql`done_at IS NULL`,
+          sql`created_at < ${before}`,
+        ]),
+        sql`ORDER BY created_at DESC, rowid DESC LIMIT 1`,
+      );
+      if (row === undefined) return null;
+      const options = row.optionsJson === null ? undefined : decodeOptions(row.optionsJson);
+      if (options?._tag !== "Some") return null;
+      return { itemId: row.itemId, text: row.text, options: options.value };
+    },
+    Effect.mapError(storageError("read the open decision of")),
   );
 
   const prune = Effect.fn("InfoItems.prune")(
@@ -1298,6 +1506,7 @@ const make = Effect.gen(function* () {
         DELETE FROM info_turns WHERE ended_at < ${cutoff} AND latest = 0 RETURNING run_id
       `;
       yield* sql`DELETE FROM info_felt_misses WHERE at < ${feltCutoff}`;
+      yield* sql`DELETE FROM thread_digests WHERE ended_at < ${cutoff}`;
       if (items.length > 0 || turns.length > 0) yield* changed;
       return { items: items.length, turns: turns.length };
     },
@@ -1331,6 +1540,9 @@ const make = Effect.gen(function* () {
     restoreThread,
     missRates,
     limitSlotNeeded,
+    beginDigest,
+    finishDigest,
+    openDecision,
     prune,
   });
 });

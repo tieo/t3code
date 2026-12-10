@@ -1,0 +1,120 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { assert, it } from "@effect/vitest";
+import { MessageId, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+
+import * as OpenItems from "../openItems/OpenItems.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as InfoItems from "./InfoItems.ts";
+
+const layer = InfoItems.layer.pipe(
+  Layer.provideMerge(OpenItems.layer),
+  Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+);
+
+const digestBody = {
+  asks: [{ id: "U1", messageId: MessageId.make("m-typed") }],
+  parts: [],
+  blocks: [],
+};
+
+it.effect(
+  "a digest is pending until its run's answer lands, and only the newest run's is kept",
+  () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const thread = ThreadId.make("thread-digest");
+      const begin = (run: string, endedAt: string) =>
+        infos.beginDigest({
+          threadId: thread,
+          runId: run,
+          endedAt,
+          messageIds: [MessageId.make(`m-${run}`)],
+        });
+      const held = Effect.map(infos.listLive(), (list) =>
+        list.digests?.map((digest) => [digest.runId as string, digest.status] as const),
+      );
+      assert.isTrue(yield* begin("run-a", "2026-12-10T10:00:00.000Z"));
+      assert.deepStrictEqual(yield* held, [["run-a", "pending"]]);
+      // The same run twice is recorded once.
+      assert.isFalse(yield* begin("run-a", "2026-12-10T10:00:00.000Z"));
+      // A newer run completes while the first digest is still being made.
+      assert.isTrue(yield* begin("run-b", "2026-12-10T10:05:00.000Z"));
+      // The first run's late answer is dropped; the newest run's answer is kept, once.
+      assert.isFalse(
+        yield* infos.finishDigest({
+          runId: "run-a",
+          status: "ready",
+          model: "m",
+          digest: digestBody,
+        }),
+      );
+      assert.isTrue(
+        yield* infos.finishDigest({
+          runId: "run-b",
+          status: "ready",
+          model: "haiku",
+          digest: digestBody,
+        }),
+      );
+      assert.isFalse(yield* infos.finishDigest({ runId: "run-b", status: "failed" }));
+      assert.deepStrictEqual(yield* held, [["run-b", "ready"]]);
+      // A run that completed earlier than the held one never replaces it.
+      assert.isFalse(yield* begin("run-old", "2026-12-10T09:00:00.000Z"));
+      assert.deepStrictEqual(yield* held, [["run-b", "ready"]]);
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a digest without an answer is stored failed, and a deleted thread loses its digest",
+  () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const thread = ThreadId.make("thread-digest-failed");
+      yield* infos.beginDigest({
+        threadId: thread,
+        runId: "run-f",
+        endedAt: "2026-12-10T10:00:00.000Z",
+        messageIds: [],
+      });
+      assert.isTrue(yield* infos.finishDigest({ runId: "run-f", status: "failed" }));
+      const digest = (yield* infos.listLive()).digests?.find((entry) => entry.threadId === thread);
+      assert.deepStrictEqual([digest?.status, digest?.parts], ["failed", []]);
+      yield* infos.endThread(thread, "deleted");
+      assert.isUndefined(
+        (yield* infos.listLive()).digests?.find((entry) => entry.threadId === thread),
+      );
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a live stream carries a digest once pending and again once ready", () =>
+  Effect.gen(function* () {
+    const infos = yield* InfoItems.InfoItems;
+    const thread = ThreadId.make("thread-digest-stream");
+    const events = yield* infos.subscribeLive().pipe(
+      Stream.takeUntil((event) =>
+        (event.digests ?? []).some((d) => d.threadId === thread && d.status === "ready"),
+      ),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
+    yield* Effect.yieldNow;
+    yield* infos.beginDigest({
+      threadId: thread,
+      runId: "run-s",
+      endedAt: "2026-12-10T10:00:00.000Z",
+      messageIds: [],
+    });
+    yield* Effect.yieldNow;
+    yield* infos.finishDigest({ runId: "run-s", status: "ready", model: "m", digest: digestBody });
+    const got = Array.from(yield* Fiber.join(events));
+    const statuses = got.flatMap((event) =>
+      (event.digests ?? []).filter((d) => d.threadId === thread).map((d) => d.status),
+    );
+    assert.strictEqual(statuses.at(-1), "ready");
+    assert.isTrue(statuses.length <= 2);
+  }).pipe(Effect.provide(layer)),
+);
