@@ -84,6 +84,14 @@ interface SharedTooltipApi {
   yieldToPopup(): void;
 }
 
+/**
+ * A hover card (the glass variant) is a large panel that would cover a popover opened from
+ * elsewhere; a plain tooltip is small and still shows.
+ */
+function coversOpenPopup(content: SharedTooltipContent, anchor: HTMLElement): boolean {
+  return content.variant === "glass" && coveredByOpenPopup(anchor);
+}
+
 function resolvePopupSide(popup: HTMLElement, fallback: SafePolygonSide): SafePolygonSide {
   const side = popup.dataset.side;
   if (side === "top" || side === "bottom" || side === "left" || side === "right") {
@@ -180,7 +188,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
       stopSafePolygon();
       clearTimer();
-      if (coveredByOpenPopup(anchor)) return;
+      if (coversOpenPopup(content, anchor)) return;
       const active = current.current?.open ? current.current : null;
       const next = {
         ...content,
@@ -201,7 +209,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       timer.current = setTimeout(() => {
         const next = pending.current;
         pending.current = null;
-        if (next && !coveredByOpenPopup(next.anchor)) commit(next);
+        if (next && !coversOpenPopup(next, next.anchor)) commit(next);
       }, OPEN_DELAY_MS);
     };
     const hover: SharedTooltipApi["hover"] = (anchor, content, onHover) => {
@@ -355,8 +363,8 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       stopSafePolygon,
       yieldToPopup() {
         const active = current.current;
-        if (pending.current && coveredByOpenPopup(pending.current.anchor)) clearTimer();
-        if (active?.open && coveredByOpenPopup(active.anchor)) {
+        if (pending.current && coversOpenPopup(pending.current, pending.current.anchor)) clearTimer();
+        if (active?.open && coversOpenPopup(active, active.anchor)) {
           stopSafePolygon();
           active.positionAnchor?.freeze();
           commit({ ...active, open: false });

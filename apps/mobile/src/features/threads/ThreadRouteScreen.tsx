@@ -678,6 +678,7 @@ function ThreadRouteHeader(
     };
   },
 ) {
+  const gt = useGT();
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
   const { project, statusLabel, environmentLabel, originLabel, sync, ...headerProps } = props;
@@ -699,6 +700,16 @@ function ThreadRouteHeader(
       <ThreadHeader
         {...headerProps}
         subtitle={subtitle}
+        // The native iOS header takes only a text subtitle, so the details open from a button.
+        syncAction={
+          Platform.OS === "ios" && presentation !== null
+            ? {
+                accessibilityLabel: gt`Sync details`,
+                icon: "arrow.clockwise",
+                onPress: () => setSyncDetailsOpen(true),
+              }
+            : undefined
+        }
         titleContent={
           presentation === null ? undefined : (
             <ThreadSyncTitle

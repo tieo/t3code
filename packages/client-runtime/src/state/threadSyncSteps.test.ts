@@ -3,9 +3,12 @@ import { describe, expect, it } from "@effect/vitest";
 import type { SupervisorConnectionState } from "../connection/model.ts";
 import {
   recordThreadSyncMark,
+  threadSyncRetryFraction,
+  threadSyncSeconds,
   threadSyncTimeline,
   threadSyncView,
   type ThreadSyncAttempt,
+  type ThreadSyncFailure,
   type ThreadSyncRecord,
   type ThreadSyncStep,
 } from "./threadSyncSteps.ts";
@@ -29,7 +32,6 @@ const record = (steps: ReadonlyArray<readonly [ThreadSyncStep, number]>): Thread
 const view = (input: {
   readonly connection: Connection;
   readonly attempt?: ThreadSyncAttempt | undefined;
-  readonly now: number;
   readonly status?: "empty" | "cached" | "synchronizing" | "live" | "deleted";
   readonly hasError?: boolean;
 }) =>
@@ -38,19 +40,18 @@ const view = (input: {
     hasError: input.hasError ?? false,
     connection: input.connection,
     attempt: input.attempt,
-    now: input.now,
   });
 
 describe("threadSyncView", () => {
-  it("shows connecting with seconds since the attempt began", () => {
+  it("shows connecting from when the attempt began", () => {
     const attempt = record([
       ["route", 1_000],
       ["socket", 1_400],
     ]);
-    expect(view({ connection: connecting("opening"), attempt, now: 3_000 })).toEqual({
+    expect(view({ connection: connecting("opening"), attempt })).toEqual({
       kind: "connecting",
       steps: ["active", "pending", "pending"],
-      elapsedMs: 2_000,
+      since: 1_000,
     });
   });
 
@@ -60,10 +61,10 @@ describe("threadSyncView", () => {
       ["socket", 300],
       ["config", 700],
     ]);
-    expect(view({ connection: connecting("synchronizing"), attempt, now: 3_700 })).toEqual({
+    expect(view({ connection: connecting("synchronizing"), attempt })).toEqual({
       kind: "waiting",
       steps: ["done", "active", "pending"],
-      elapsedMs: 3_000,
+      since: 700,
     });
   });
 
@@ -72,64 +73,110 @@ describe("threadSyncView", () => {
       ["config", 1_000],
       ["request", 1_200],
     ]);
-    expect(view({ connection: connected, attempt, now: 4_000 })?.kind).toBe("waiting");
-    expect(view({ connection: connected, attempt, now: 4_000 })).toMatchObject({
-      elapsedMs: 3_000,
+    expect(view({ connection: connected, attempt })).toEqual({
+      kind: "waiting",
+      steps: ["done", "active", "pending"],
+      since: 1_000,
     });
   });
 
-  it("says the host is not answering after five seconds without a reply", () => {
+  it("keeps waiting however long nothing came back, since a large answer may be on its way", () => {
     const attempt = record([["request", 0]]);
-    expect(view({ connection: connected, attempt, now: 4_999 })?.kind).toBe("waiting");
-    expect(view({ connection: connected, attempt, now: 5_000 })).toEqual({
+    expect(view({ connection: connected, attempt })?.kind).toBe("waiting");
+  });
+
+  it("says the host is not answering only once other frames arrived but none for the request", () => {
+    const attempt = record([
+      ["request", 0],
+      ["silent", 5_000],
+    ]);
+    expect(view({ connection: connected, attempt })).toEqual({
       kind: "slow",
       steps: ["done", "slow", "pending"],
-      elapsedMs: 5_000,
+      since: 0,
     });
   });
 
   it("loads messages once this attempt's first items arrived", () => {
     const attempt = record([
       ["request", 0],
+      ["silent", 5_000],
       ["apply", 9_000],
     ]);
-    expect(view({ connection: connected, attempt, now: 9_500 })).toEqual({
+    expect(view({ connection: connected, attempt })).toEqual({
       kind: "loading",
       steps: ["done", "done", "active"],
-      elapsedMs: 500,
+      since: 9_000,
     });
   });
 
-  it("counts down to the supervisor's retry time", () => {
+  it("counts down from the retry wait to the supervisor's retry time", () => {
     const attempt = record([
       ["route", 0],
       ["retry", 10_000],
     ]);
     expect(
-      view({
-        connection: { phase: "backoff", stage: null, retryAt: 14_000 },
-        attempt,
-        now: 11_000,
-      }),
-    ).toEqual({ kind: "retry", retryInMs: 3_000, retryFraction: 0.75 });
+      view({ connection: { phase: "backoff", stage: null, retryAt: 14_000 }, attempt }),
+    ).toEqual({ kind: "retry", retryAt: 14_000, waitFrom: 10_000 });
   });
 
-  it("shows a failed sync while the thread holds an error", () => {
-    expect(view({ connection: connected, attempt: undefined, now: 0, hasError: true })).toEqual({
+  it("puts a failure on the step it belongs to, from what the client observed", () => {
+    const failed = (failure: ThreadSyncFailure) =>
+      view({
+        connection: connected,
+        hasError: true,
+        attempt: recordThreadSyncMark(marks([["request", 0]]), "failed", 10, failure)?.current,
+      });
+    expect(failed("host")).toEqual({
       kind: "failed",
+      failure: "host",
       steps: ["done", "failed", "pending"],
+      retryable: true,
     });
+    expect(failed("auth")).toMatchObject({ steps: ["done", "failed", "pending"] });
+    expect(failed("apply")).toMatchObject({ steps: ["done", "done", "failed"] });
+    expect(failed("unknown")).toMatchObject({ steps: ["done", "pending", "pending"] });
+  });
+
+  it("shows the connection failing, not the host, while the environment is away", () => {
+    for (const phase of ["offline", "backoff", "blocked"] as const) {
+      expect(
+        view({
+          connection: { phase, stage: null, retryAt: null },
+          hasError: true,
+          attempt: record([["request", 0]]),
+        }),
+      ).toEqual({
+        kind: "failed",
+        failure: "unknown",
+        steps: ["failed", "pending", "pending"],
+        retryable: false,
+      });
+    }
   });
 
   it("shows nothing once live, deleted, offline, blocked or unwanted", () => {
     const attempt = record([["request", 0]]);
-    expect(view({ connection: connected, attempt, now: 1, status: "live" })).toBeNull();
-    expect(view({ connection: connected, attempt, now: 1, status: "deleted" })).toBeNull();
+    expect(view({ connection: connected, attempt, status: "live" })).toBeNull();
+    expect(view({ connection: connected, attempt, status: "deleted" })).toBeNull();
     for (const phase of ["offline", "blocked", "available"] as const) {
-      expect(
-        view({ connection: { phase, stage: null, retryAt: null }, attempt, now: 1 }),
-      ).toBeNull();
+      expect(view({ connection: { phase, stage: null, retryAt: null }, attempt })).toBeNull();
     }
+  });
+});
+
+describe("threadSyncSeconds", () => {
+  it("counts whole seconds up from the step's start and down to a retry", () => {
+    expect(
+      threadSyncSeconds({ kind: "waiting", steps: ["done", "active", "pending"], since: 1_000 }, 4_900),
+    ).toBe(3);
+    expect(
+      threadSyncSeconds({ kind: "waiting", steps: ["done", "active", "pending"], since: null }, 4_900),
+    ).toBeNull();
+    const retry = { kind: "retry", retryAt: 14_000, waitFrom: 10_000 } as const;
+    expect(threadSyncSeconds(retry, 11_000)).toBe(3);
+    expect(threadSyncRetryFraction(retry, 11_000)).toBe(0.75);
+    expect(threadSyncRetryFraction({ ...retry, waitFrom: null }, 11_000)).toBe(0);
   });
 });
 
@@ -194,6 +241,18 @@ describe("recordThreadSyncMark", () => {
     ).toEqual({ current: [{ step: "request", at: 9 }] });
   });
 
+  it("keeps a failure's class on its mark and ignores a silence with no request waiting", () => {
+    expect(recordThreadSyncMark(marks([["request", 0]]), "failed", 3, "auth")?.current).toEqual([
+      { step: "request", at: 0 },
+      { step: "failed", at: 3, failure: "auth" },
+    ]);
+    const live = marks([
+      ["request", 0],
+      ["apply", 1],
+    ]);
+    expect(recordThreadSyncMark(live, "silent", 9)).toBe(live);
+  });
+
   it("keeps the record it was given when the step repeats or items come without a request", () => {
     const sync = marks([["request", 0]]);
     expect(recordThreadSyncMark(sync, "request", 5)).toBe(sync);
@@ -227,7 +286,10 @@ describe("threadSyncTimeline", () => {
   });
 
   it("marks the open step slow or failed as the row shows it", () => {
-    const sync = marks([["request", 0]]);
+    const sync = marks([
+      ["request", 0],
+      ["silent", 5_000],
+    ]);
     expect(threadSyncTimeline(sync, 6_000, "slow").rows).toEqual([
       { step: "messages", durationMs: 6_000, state: "slow" },
     ]);

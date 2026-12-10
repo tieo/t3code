@@ -1,8 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
+import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import {
+  threadSyncRetryFraction,
+  threadSyncSeconds,
   threadSyncTimeline,
   threadSyncView,
+  type ThreadSyncRecord,
   type ThreadSyncStepState,
   type ThreadSyncTimelineAttempt,
   type ThreadSyncTimelineStep,
@@ -11,7 +15,7 @@ import {
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
   MessagesSquareIcon,
@@ -135,7 +139,7 @@ function SyncAttempt({
   );
 }
 
-/** The thread's sync steps; mounted only while the thread is not live, so the second tick stops with it. */
+/** The thread's sync steps; only the seconds, the ring and the open details tick. */
 export function ThreadSyncSteps({
   threadRef,
   fallback,
@@ -145,7 +149,7 @@ export function ThreadSyncSteps({
   readonly fallback: ReactNode;
 }) {
   const labels = useSyncLabels();
-  const now = useNowSecond();
+  const m = useMessages();
   const connection = AsyncResult.getOrElse(
     useAtomValue(environmentCatalog.stateAtom(threadRef.environmentId)),
     () => AVAILABLE_CONNECTION_STATE,
@@ -157,11 +161,14 @@ export function ThreadSyncSteps({
     hasError: Option.isSome(state.error),
     connection,
     attempt: state.sync?.current,
-    now,
   });
   if (view === null) return fallback;
-  const timeline = threadSyncTimeline(state.sync, now, view.kind);
   const failed = view.kind === "failed";
+  // A failure no step explains shows in its own words.
+  const label =
+    view.kind === "failed" && view.failure === "unknown" && Option.isSome(state.error)
+      ? threadErrorText(state.error.value, m)
+      : labels.view[view.kind];
   return (
     <div
       className="mx-auto flex w-full min-w-0 max-w-(--chat-content-max-width) items-center gap-2 px-1 text-xs"
@@ -185,7 +192,7 @@ export function ThreadSyncSteps({
           }
         >
           {view.kind === "retry" ? (
-            <RetryRing fraction={view.retryFraction} />
+            <RetryRing view={view} />
           ) : (
             <span aria-hidden className="flex gap-0.5">
               {view.steps.map((step, index) => (
@@ -196,25 +203,14 @@ export function ThreadSyncSteps({
               ))}
             </span>
           )}
-          <span className="truncate">{labels.view[view.kind]}</span>
-          {view.kind === "retry" ? (
-            <span className="tabular-nums opacity-80">
-              {labels.seconds(Math.ceil(view.retryInMs / 1_000) * 1_000)}
-            </span>
-          ) : view.kind === "failed" ? null : (
-            <span className="tabular-nums opacity-80">{labels.seconds(view.elapsedMs)}</span>
-          )}
+          <span className="truncate">{label}</span>
+          <SyncSeconds view={view} />
         </PopoverTrigger>
         <PopoverPopup side="top" align="start" width="sm" aria-label={labels.title}>
-          {timeline.previous ? (
-            <div className="mb-3 border-b pb-3 opacity-70">
-              <SyncAttempt title={labels.previous} attempt={timeline.previous} labels={labels} />
-            </div>
-          ) : null}
-          <SyncAttempt title={labels.title} attempt={timeline} labels={labels} />
+          <SyncDetails sync={state.sync} kind={view.kind} />
         </PopoverPopup>
       </Popover>
-      {failed ? (
+      {view.kind === "failed" && view.retryable ? (
         <Button
           size="xs"
           variant="outline"
@@ -233,7 +229,39 @@ export function ThreadSyncSteps({
   );
 }
 
-function RetryRing({ fraction }: { readonly fraction: number }) {
+/** The seconds beside the label; the only part of the row that ticks. */
+function SyncSeconds({ view }: { readonly view: ThreadSyncView }) {
+  const labels = useSyncLabels();
+  const seconds = threadSyncSeconds(view, useNowSecond());
+  return seconds === null ? null : (
+    <span className="tabular-nums opacity-80">{labels.seconds(seconds * 1_000)}</span>
+  );
+}
+
+/** The popover body, mounted only while it is open, so its durations tick only then. */
+function SyncDetails({
+  sync,
+  kind,
+}: {
+  readonly sync: ThreadSyncRecord | undefined;
+  readonly kind: ThreadSyncView["kind"];
+}) {
+  const labels = useSyncLabels();
+  const timeline = threadSyncTimeline(sync, useNowSecond(), kind);
+  return (
+    <>
+      {timeline.previous ? (
+        <div className="mb-3 border-b pb-3 opacity-70">
+          <SyncAttempt title={labels.previous} attempt={timeline.previous} labels={labels} />
+        </div>
+      ) : null}
+      <SyncAttempt title={labels.title} attempt={timeline} labels={labels} />
+    </>
+  );
+}
+
+function RetryRing({ view }: { readonly view: Extract<ThreadSyncView, { kind: "retry" }> }) {
+  const fraction = threadSyncRetryFraction(view, useNowSecond());
   const radius = 5.5;
   const length = 2 * Math.PI * radius;
   return (

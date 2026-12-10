@@ -13,12 +13,22 @@ export type ThreadSyncStep =
   | "request"
   | "apply"
   | "retry"
+  | "silent"
   | "failed";
+
+/**
+ * Which part of a sync a failure came from: the host refused the request (`auth`), the host
+ * answered it with an error (`host`), this client could not apply what arrived (`apply`), or
+ * nothing tells (`unknown`).
+ */
+export type ThreadSyncFailure = "auth" | "host" | "apply" | "unknown";
 
 export interface ThreadSyncMark {
   readonly step: ThreadSyncStep;
   /** Epoch ms. */
   readonly at: number;
+  /** On a `failed` mark. */
+  readonly failure?: ThreadSyncFailure;
 }
 
 /** One attempt's marks, oldest first. */
@@ -43,13 +53,17 @@ export type ThreadSyncView =
   | {
       readonly kind: "connecting" | "waiting" | "slow" | "loading";
       readonly steps: ThreadSyncSteps;
-      readonly elapsedMs: number;
+      /** Epoch ms the shown step began, or null when no mark tells. */
+      readonly since: number | null;
     }
-  | { readonly kind: "retry"; readonly retryInMs: number; readonly retryFraction: number }
-  | { readonly kind: "failed"; readonly steps: ThreadSyncSteps };
-
-/** The host has had this long to answer once nothing came back; past it the wait is the host's. */
-const HOST_SLOW_AFTER_MS = 5_000;
+  | { readonly kind: "retry"; readonly retryAt: number; readonly waitFrom: number | null }
+  | {
+      readonly kind: "failed";
+      readonly steps: ThreadSyncSteps;
+      readonly failure: ThreadSyncFailure;
+      /** Restarting the thread subscription can help only while the connection is up. */
+      readonly retryable: boolean;
+    };
 
 const ALL_STEPS: ReadonlySet<ThreadSyncStep> = new Set([
   "route",
@@ -58,6 +72,7 @@ const ALL_STEPS: ReadonlySet<ThreadSyncStep> = new Set([
   "request",
   "apply",
   "retry",
+  "silent",
   "failed",
 ]);
 
@@ -68,7 +83,8 @@ const CONTINUES: Record<ThreadSyncStep, ReadonlySet<ThreadSyncStep>> = {
   socket: new Set(["route"]),
   config: new Set(["route", "socket"]),
   request: new Set(["route", "socket", "config"]),
-  apply: new Set(["request"]),
+  apply: new Set(["request", "silent"]),
+  silent: new Set(["request"]),
   retry: ALL_STEPS,
   failed: ALL_STEPS,
 };
@@ -82,15 +98,18 @@ export function recordThreadSyncMark(
   sync: ThreadSyncRecord | undefined,
   step: ThreadSyncStep,
   at: number,
+  failure?: ThreadSyncFailure,
 ): ThreadSyncRecord | undefined {
+  const mark: ThreadSyncMark = failure === undefined ? { step, at } : { step, at, failure };
   const last = sync?.current.at(-1);
   if (sync !== undefined && last?.step === step) return sync;
   if (sync !== undefined && last !== undefined && CONTINUES[step].has(last.step)) {
-    return { ...sync, current: [...sync.current, { step, at }] };
+    return { ...sync, current: [...sync.current, mark] };
   }
-  // Items without a request in this attempt are live updates, not a catch-up.
-  if (step === "apply") return sync;
-  const current = [{ step, at }];
+  // Items without a request in this attempt are live updates, not a catch-up, and a silence
+  // means something only while a request waits.
+  if (step === "apply" || step === "silent") return sync;
+  const current = [mark];
   return sync !== undefined && endedInFailure(sync.current)
     ? { previous: sync.current, current }
     : { current };
@@ -113,58 +132,93 @@ export function connectionSyncStep(
   }
 }
 
-const firstAt = (
-  attempt: ThreadSyncAttempt | undefined,
-  steps: ReadonlyArray<ThreadSyncStep>,
-  now: number,
-) => attempt?.find((mark) => steps.includes(mark.step))?.at ?? now;
+const firstAt = (attempt: ThreadSyncAttempt | undefined, steps: ReadonlyArray<ThreadSyncStep>) =>
+  attempt?.find((mark) => steps.includes(mark.step))?.at ?? null;
 
+function failedView(
+  connection: Pick<SupervisorConnectionState, "phase">,
+  attempt: ThreadSyncAttempt | undefined,
+): ThreadSyncView {
+  const failure = attempt?.findLast((mark) => mark.step === "failed")?.failure ?? "unknown";
+  const connected = connection.phase === "connected";
+  if (!connected) {
+    return {
+      kind: "failed",
+      failure,
+      steps: [connection.phase === "connecting" ? "active" : "failed", "pending", "pending"],
+      retryable: false,
+    };
+  }
+  const steps: ThreadSyncSteps =
+    failure === "host" || failure === "auth"
+      ? ["done", "failed", "pending"]
+      : failure === "apply"
+        ? ["done", "done", "failed"]
+        : ["done", "pending", "pending"];
+  return { kind: "failed", failure, steps, retryable: true };
+}
+
+/** What the sync row shows, from the connection and this attempt's marks only. */
 export function threadSyncView(input: {
   readonly status: EnvironmentThreadStatus;
   readonly hasError: boolean;
   readonly connection: Pick<SupervisorConnectionState, "phase" | "stage" | "retryAt">;
   readonly attempt: ThreadSyncAttempt | undefined;
-  readonly now: number;
 }): ThreadSyncView | null {
-  const { attempt, connection, now } = input;
+  const { attempt, connection } = input;
   if (input.status === "live" || input.status === "deleted") return null;
-  if (input.hasError) return { kind: "failed", steps: ["done", "failed", "pending"] };
-  const since = (steps: ReadonlyArray<ThreadSyncStep>) =>
-    Math.max(0, now - firstAt(attempt, steps, now));
+  if (input.hasError) return failedView(connection, attempt);
   switch (connection.phase) {
     case "offline":
     case "blocked":
     case "available":
       return null;
-    case "backoff": {
-      if (connection.retryAt === null) return null;
-      const retryInMs = Math.max(0, connection.retryAt - now);
-      const waitMs = connection.retryAt - firstAt(attempt, ["retry"], now);
-      return {
-        kind: "retry",
-        retryInMs,
-        retryFraction: waitMs > 0 ? Math.min(1, retryInMs / waitMs) : 0,
-      };
-    }
+    case "backoff":
+      return connection.retryAt === null
+        ? null
+        : { kind: "retry", retryAt: connection.retryAt, waitFrom: firstAt(attempt, ["retry"]) };
     case "connecting":
       return connection.stage === "synchronizing"
-        ? waiting(since(["config"]))
+        ? { kind: "waiting", steps: ["done", "active", "pending"], since: firstAt(attempt, ["config"]) }
         : {
             kind: "connecting",
             steps: ["active", "pending", "pending"],
-            elapsedMs: since(["route", "socket"]),
+            since: firstAt(attempt, ["route", "socket"]),
           };
-    case "connected":
-      return attempt?.at(-1)?.step === "apply"
-        ? { kind: "loading", steps: ["done", "done", "active"], elapsedMs: since(["apply"]) }
-        : waiting(since(["config", "request"]));
+    case "connected": {
+      const last = attempt?.at(-1)?.step;
+      if (last === "apply") {
+        return { kind: "loading", steps: ["done", "done", "active"], since: firstAt(attempt, ["apply"]) };
+      }
+      const since = firstAt(attempt, ["config", "request"]);
+      // Only a frame that came after the request proves the socket was free to carry the
+      // answer; with none, a large answer may still be arriving.
+      return last === "silent"
+        ? { kind: "slow", steps: ["done", "slow", "pending"], since }
+        : { kind: "waiting", steps: ["done", "active", "pending"], since };
+    }
   }
 }
 
-function waiting(elapsedMs: number): ThreadSyncView {
-  return elapsedMs >= HOST_SLOW_AFTER_MS
-    ? { kind: "slow", steps: ["done", "slow", "pending"], elapsedMs }
-    : { kind: "waiting", steps: ["done", "active", "pending"], elapsedMs };
+/** Seconds since `since` for a step that is counting, or until `retryAt` for a retry wait. */
+export function threadSyncSeconds(view: ThreadSyncView, now: number): number | null {
+  switch (view.kind) {
+    case "failed":
+      return null;
+    case "retry":
+      return Math.max(0, Math.ceil((view.retryAt - now) / 1_000));
+    default:
+      return view.since === null ? null : Math.max(0, Math.floor((now - view.since) / 1_000));
+  }
+}
+
+/** How much of the retry wait is left, 1 when it began and 0 at the retry. */
+export function threadSyncRetryFraction(
+  view: Extract<ThreadSyncView, { kind: "retry" }>,
+  now: number,
+): number {
+  const total = view.waitFrom === null ? 0 : view.retryAt - view.waitFrom;
+  return total > 0 ? Math.min(1, Math.max(0, (view.retryAt - now) / total)) : 0;
 }
 
 export type ThreadSyncTimelineStep = "route" | "socket" | "config" | "messages" | "retry";
@@ -192,7 +246,10 @@ function attemptRows(
       failedAt = mark.at;
       break;
     }
-    const step = mark.step === "request" || mark.step === "apply" ? "messages" : mark.step;
+    const step =
+      mark.step === "request" || mark.step === "apply" || mark.step === "silent"
+        ? "messages"
+        : mark.step;
     if (starts.at(-1)?.step !== step) starts.push({ step, at: mark.at });
   }
   const rows = starts.map((start, index): ThreadSyncTimelineRow => {

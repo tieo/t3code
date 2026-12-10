@@ -30,6 +30,8 @@ export function ThreadHeader(props: {
   readonly subtitle: string;
   /** Android draws it in place of the title and subtitle; iOS shows `subtitle`. */
   readonly titleContent?: ReactNode;
+  /** Opens the sync details where the header has no room to show them, on iOS. */
+  readonly syncAction?: AppBarAction;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
@@ -82,6 +84,7 @@ export function ThreadHeader(props: {
       },
     });
   }
+  if (props.syncAction) actions.unshift(props.syncAction);
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
   return (

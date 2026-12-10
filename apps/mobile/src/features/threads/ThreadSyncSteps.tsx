@@ -1,9 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
-import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import {
+  threadErrorText,
+  type EnvironmentThreadState,
+} from "@t3tools/client-runtime/state/threads";
+import {
+  threadSyncRetryFraction,
+  threadSyncSeconds,
   threadSyncTimeline,
   threadSyncView,
+  type ThreadSyncRecord,
   type ThreadSyncStepState,
   type ThreadSyncTimelineAttempt,
   type ThreadSyncTimelineStep,
@@ -12,7 +18,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -28,10 +34,12 @@ import { useVisibleSecondClock } from "./use-visible-second-clock";
 
 export interface ThreadSyncPresentation {
   readonly view: ThreadSyncView;
-  readonly timeline: ReturnType<typeof threadSyncTimeline>;
+  readonly sync: ThreadSyncRecord | undefined;
+  /** The thread's error, shown in its own words when no step explains the failure. */
+  readonly error: string | null;
 }
 
-/** The thread's sync steps, ticking once per second while it is not live. */
+/** The thread's sync steps; it does not tick, only the seconds and the open sheet do. */
 export function useThreadSyncPresentation(
   environmentId: EnvironmentId,
   state: EnvironmentThreadState,
@@ -40,17 +48,13 @@ export function useThreadSyncPresentation(
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
     () => AVAILABLE_CONNECTION_STATE,
   );
-  const syncing = state.status !== "live" && state.status !== "deleted";
-  const now = useVisibleSecondClock(syncing);
-  if (!syncing) return null;
   const view = threadSyncView({
     status: state.status,
     hasError: Option.isSome(state.error),
     connection,
     attempt: state.sync?.current,
-    now,
   });
-  return view === null ? null : { view, timeline: threadSyncTimeline(state.sync, now, view.kind) };
+  return view === null ? null : { view, sync: state.sync, error: Option.getOrNull(state.error) };
 }
 
 const STEP_TONE: Record<ThreadSyncStepState, string> = {
@@ -96,28 +100,34 @@ function useSyncLabels() {
   };
 }
 
-/** The seconds beside the label: the retry countdown, or how long the current step has run. */
-function shownMs(view: ThreadSyncView): number | null {
-  switch (view.kind) {
-    case "retry":
-      return Math.ceil(view.retryInMs / 1_000) * 1_000;
-    case "failed":
-      return null;
-    default:
-      return view.elapsedMs;
-  }
+function syncLabel(
+  presentation: ThreadSyncPresentation,
+  labels: ReturnType<typeof useSyncLabels>,
+  m: ReturnType<typeof useMessages>,
+): string {
+  const { view, error } = presentation;
+  return view.kind === "failed" && view.failure === "unknown" && error !== null
+    ? threadErrorText(error, m)
+    : labels.view[view.kind];
 }
 
-/** The step row as text, for headers that take only a string subtitle. */
+/** The step label as text, for headers that take only a string subtitle. */
 export function useThreadSyncText(presentation: ThreadSyncPresentation | null): string | null {
   const labels = useSyncLabels();
-  if (presentation === null) return null;
-  const { view } = presentation;
-  const ms = shownMs(view);
-  if (ms === null) return labels.view[view.kind];
-  return view.kind === "retry"
-    ? `${labels.view.retry} ${labels.seconds(ms)}`
-    : `${labels.view[view.kind]} · ${labels.seconds(ms)}`;
+  const m = useMessages();
+  return presentation === null ? null : syncLabel(presentation, labels, m);
+}
+
+/** The seconds beside the label; the only part of the header that ticks. */
+function SyncSeconds(props: { readonly view: ThreadSyncView; readonly className: string }) {
+  const labels = useSyncLabels();
+  const counting = props.view.kind !== "failed";
+  const seconds = threadSyncSeconds(props.view, useVisibleSecondClock(counting));
+  return seconds === null ? null : (
+    <Text textRole="label" className={props.className} style={TABULAR}>
+      {labels.seconds(seconds * 1_000)}
+    </Text>
+  );
 }
 
 /** Title and step row for a header that draws its own title. */
@@ -127,8 +137,8 @@ export function ThreadSyncTitle(props: {
   readonly onPress: () => void;
 }) {
   const labels = useSyncLabels();
+  const label = syncLabel(props.presentation, labels, useMessages());
   const { view } = props.presentation;
-  const ms = shownMs(view);
   const tone =
     view.kind === "failed"
       ? "text-danger-foreground"
@@ -142,14 +152,14 @@ export function ThreadSyncTitle(props: {
       </Text>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={labels.view[view.kind]}
+        accessibilityLabel={label}
         accessibilityHint={labels.title}
         hitSlop={8}
         onPress={props.onPress}
         className="flex-row items-center gap-1.5 self-start"
       >
         {view.kind === "retry" ? (
-          <RetryRing fraction={view.retryFraction} />
+          <RetryRing view={view} />
         ) : (
           <View className="flex-row gap-0.5">
             {view.steps.map((step, index) => (
@@ -161,13 +171,9 @@ export function ThreadSyncTitle(props: {
           </View>
         )}
         <Text textRole="label" numberOfLines={1} className={tone}>
-          {labels.view[view.kind]}
+          {label}
         </Text>
-        {ms === null ? null : (
-          <Text textRole="label" className={cn(tone, "opacity-80")} style={TABULAR}>
-            {labels.seconds(ms)}
-          </Text>
-        )}
+        <SyncSeconds view={view} className={cn(tone, "opacity-80")} />
       </Pressable>
     </View>
   );
@@ -175,8 +181,9 @@ export function ThreadSyncTitle(props: {
 
 const TABULAR = { fontVariant: ["tabular-nums" as const] };
 
-function RetryRing({ fraction }: { readonly fraction: number }) {
+function RetryRing({ view }: { readonly view: Extract<ThreadSyncView, { kind: "retry" }> }) {
   const { colors } = useControlTheme();
+  const fraction = threadSyncRetryFraction(view, useVisibleSecondClock(true));
   const radius = 5.5;
   const length = 2 * Math.PI * radius;
   return (
@@ -285,7 +292,9 @@ export function ThreadSyncSheet(props: {
 }) {
   const labels = useSyncLabels();
   const insets = useSafeAreaInsets();
-  const { timeline, view } = props.presentation;
+  const { sync, view } = props.presentation;
+  // The sheet is mounted only while open, so its durations tick only then.
+  const timeline = threadSyncTimeline(sync, useVisibleSecondClock(true), view.kind);
   return (
     <Sheet title={labels.title} onClose={props.onClose}>
       <ScrollView
@@ -302,7 +311,9 @@ export function ThreadSyncSheet(props: {
           </View>
         ) : null}
         <SyncAttempt title={null} attempt={timeline} labels={labels} />
-        {view.kind === "failed" ? <Button label={labels.retry} onPress={props.onRetry} /> : null}
+        {view.kind === "failed" && view.retryable ? (
+          <Button label={labels.retry} onPress={props.onRetry} />
+        ) : null}
       </ScrollView>
     </Sheet>
   );

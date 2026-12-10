@@ -316,6 +316,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
         range,
       ),
     reconcilePendingWork: historyController.reconcilePendingWork(TARGET.environmentId, THREAD_ID),
+    retrySync: historyController.retrySync(TARGET.environmentId, THREAD_ID),
     inputs,
     observed,
     latest,
@@ -2223,6 +2224,23 @@ describe("EnvironmentThreads", () => {
         );
         expect(Option.isNone(recovered.error)).toBe(true);
       }),
+  );
+
+  it.effect("restarts once when the user retries during the automatic wait after a defect", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ httpSnapshot: { _tag: "unavailable" } });
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* Queue.offer(harness.inputs, TEST_DEFECT);
+      const failed = yield* awaitThreadState(harness.observed, (value) =>
+        Option.isSome(value.error),
+      );
+      expect(failed.sync?.current.at(-1)).toMatchObject({ step: "failed", failure: "apply" });
+
+      yield* harness.retrySync;
+      yield* awaitSubscriptionCount(harness, 2);
+      yield* TestClock.adjust("60 seconds");
+      expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+    }),
   );
 
   it.effect("publishes a 20-event catch-up as its first arrival and one change at its marker", () =>
