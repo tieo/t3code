@@ -6,6 +6,7 @@ import {
   issueCommentDraftAtom,
 } from "@t3tools/client-runtime/state/issues";
 import type { EnvironmentId, IssueCommentAudience } from "@t3tools/contracts";
+import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useContext, useRef, useState } from "react";
 import { Platform, View } from "react-native";
@@ -101,6 +102,8 @@ export function IssueCommentComposer(props: {
     onChangeDraftMessage: changeDraft,
     onChangeSelection: setSelection,
   });
+  const navigation = useNavigation();
+  const openVoiceSettings = () => navigation.navigate("SettingsVoice");
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
     voiceInput.elapsedSeconds,
@@ -213,6 +216,8 @@ export function IssueCommentComposer(props: {
       size={chrome.controlSize}
       state={voiceInput.state}
       isAvailable={voiceInput.isAvailable}
+      unavailableReason={voiceInput.unavailableReason}
+      onOpenVoiceSettings={openVoiceSettings}
       disabled={locked}
       onStart={voiceInput.start}
       onCancel={voiceInput.cancel}
@@ -353,6 +358,8 @@ export function IssueCommentComposer(props: {
                         state={voiceInput.state}
                         presentation={voicePresentation}
                         isAvailable={voiceInput.isAvailable}
+                        unavailableReason={voiceInput.unavailableReason}
+                        onOpenVoiceSettings={openVoiceSettings}
                         disabled={locked}
                         onStart={voiceInput.start}
                         onConfirm={voiceInput.stop}

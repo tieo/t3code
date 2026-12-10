@@ -8,6 +8,7 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import { globalVoiceSession, useGlobalVoiceInput } from "../voice/voiceSession.ts";
+import type { VoiceUnavailableReason } from "../voice/voiceUnavailable.ts";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 const EMPTY_LEVELS: ReadonlyArray<number> = [];
@@ -15,6 +16,7 @@ const EMPTY_LEVELS: ReadonlyArray<number> = [];
 export type Dictation = {
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
+  readonly unavailableReason: VoiceUnavailableReason | null;
   readonly levels: ReadonlyArray<number>;
   /** The draft already had text when this recording began. */
   readonly draftHadText: boolean;
@@ -55,12 +57,14 @@ export function useDictation(draft: {
 
   const isOwner = global.ownerKey === draft.ownerKey;
   const state = isOwner ? global.state : IDLE_STATE;
-  const isAvailable = global.isAvailable && (!global.isBusy || isOwner);
+  const busyElsewhere = global.isBusy && !isOwner;
+  const isAvailable = global.isAvailable && !busyElsewhere;
   const pendingSend = global.pendingSend?.ownerKey === draft.ownerKey ? global.pendingSend : null;
 
   return {
     state,
     isAvailable,
+    unavailableReason: global.unavailableReason ?? (busyElsewhere ? "busy" : null),
     levels: isOwner ? global.levels : EMPTY_LEVELS,
     draftHadText: isOwner && global.draftHadText,
     start: () => {

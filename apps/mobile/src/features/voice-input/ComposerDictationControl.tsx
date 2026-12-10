@@ -30,6 +30,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
+import type { VoiceUnavailableReason } from "./VoiceInputProvider";
 import type { VoiceComposerPresentation } from "./voiceInputPresentation";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 
@@ -534,6 +535,8 @@ export function ComposerDictationPrimaryAction({
   readonly state: VoiceInputState;
   readonly presentation: VoiceComposerPresentation;
   readonly isAvailable: boolean;
+  readonly unavailableReason?: VoiceUnavailableReason | null;
+  readonly onOpenVoiceSettings?: () => void;
   readonly disabled?: boolean;
   readonly onStart: () => void;
   readonly onConfirm: () => void;
@@ -571,13 +574,27 @@ export function ComposerDictationButton(props: {
   readonly state: VoiceInputState;
   readonly statusLabel: string | null;
   readonly isAvailable: boolean;
+  readonly unavailableReason?: VoiceUnavailableReason | null;
+  readonly onOpenVoiceSettings?: () => void;
   readonly disabled?: boolean;
   readonly onStart: () => void;
   readonly onStop: () => void;
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
-  if (!props.isAvailable) return null;
+  if (!props.isAvailable) {
+    return (
+      <ComposerDictationStartAction
+        {...(props.size ? { size: props.size } : {})}
+        state={props.state}
+        isAvailable={false}
+        unavailableReason={props.unavailableReason ?? null}
+        {...(props.onOpenVoiceSettings ? { onOpenVoiceSettings: props.onOpenVoiceSettings } : {})}
+        onStart={props.onStart}
+        onCancel={props.onCancel}
+      />
+    );
+  }
 
   const phase = props.state.phase;
   const openSettings = phase === "error" && props.state.errorAction === "settings";
@@ -621,12 +638,36 @@ export function ComposerDictationStartAction({
   readonly size?: "regular" | "large";
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
+  /** With a reason and a way to settings, an unavailable microphone stays and says why. */
+  readonly unavailableReason?: VoiceUnavailableReason | null;
+  readonly onOpenVoiceSettings?: () => void;
   readonly disabled?: boolean;
   readonly onStart: () => void;
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
-  if (!props.isAvailable) return null;
+  if (!props.isAvailable) {
+    const reason = props.unavailableReason;
+    const openVoiceSettings = props.onOpenVoiceSettings;
+    if (!reason || !openVoiceSettings) return null;
+    const busy = reason === "busy";
+    return (
+      <VoiceActionButton
+        ref={ref}
+        size={props.size}
+        accessibilityLabel={
+          reason === "busy"
+            ? gt`Voice input is recording in another draft`
+            : reason === "destination-unreachable"
+              ? gt`Set up voice input: the chosen environment cannot be reached`
+              : gt`Set up voice input: this device cannot transcribe`
+        }
+        disabled={busy}
+        icon="mic.slash"
+        onPress={openVoiceSettings}
+      />
+    );
+  }
   const openSettings = props.state.phase === "error" && props.state.errorAction === "settings";
   return (
     <VoiceActionButton
