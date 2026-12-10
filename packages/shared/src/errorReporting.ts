@@ -1,3 +1,4 @@
+// @effect-diagnostics globalTimers:off globalDate:off - Plain promise code called from error handlers on servers and clients, outside an Effect runtime.
 import { scrubFeedback } from "./scrubFeedback.ts";
 
 /**
