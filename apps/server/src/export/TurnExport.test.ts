@@ -496,6 +496,7 @@ it.effect("links a wake, a subagent call and a background command to what they w
         itemId: "item:bg",
         background: true,
         backgroundTaskId: "btest123",
+        backgroundWakeItemId: "item:wake",
         backgroundFinishedAt: "2026-12-10T10:01:02.000Z",
         backgroundOutcome: "completed",
         backgroundDurationMs: 61_000,
