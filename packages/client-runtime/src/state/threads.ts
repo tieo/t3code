@@ -1497,8 +1497,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const waitingToRetry = yield* Ref.make(false);
   // `before` runs once the wait counts as pending, so a retry the user asks for in reaction
   // to it always finds the wait there to end.
-  const retryWait = (delay: Duration.Input, before: Effect.Effect<void> = Effect.void) =>
-    Effect.gen(function* () {
+  const retryWait = Effect.fn("EnvironmentThreadState.retryWait")(
+    function* (delay: Duration.Input, before: Effect.Effect<void> = Effect.void) {
       yield* Ref.set(waitingToRetry, true);
       const requested = yield* SubscriptionRef.get(retryRequests);
       yield* before;
@@ -1507,10 +1507,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         Stream.runHead,
         Effect.timeoutOrElse({ duration: delay, orElse: () => Effect.void }),
       );
-    }).pipe(Effect.ensuring(Ref.set(waitingToRetry, false)), Effect.asVoid);
+    },
+    (effect) => effect.pipe(Effect.ensuring(Ref.set(waitingToRetry, false)), Effect.asVoid),
+  );
   const retryNow = Effect.gen(function* () {
-    yield* SubscriptionRef.update(retryRequests, (count) => count + 1);
-    if (!(yield* Ref.get(waitingToRetry))) yield* Queue.offer(resubscribes, undefined);
+    // Ending a pending wait lets that wait resubscribe; offering too would restart twice.
+    if (yield* Ref.get(waitingToRetry)) {
+      yield* SubscriptionRef.update(retryRequests, (count) => count + 1);
+    } else {
+      yield* Queue.offer(resubscribes, undefined);
+    }
   });
   let defectRetries = 0;
   const backOffAfterDefect = Effect.suspend(() => {
