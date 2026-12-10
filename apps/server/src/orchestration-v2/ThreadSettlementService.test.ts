@@ -166,6 +166,30 @@ describe("isAutoSettlementCandidate", () => {
     ).toBe(false);
   });
 
+  it("keeps a thread whose last turn ended with its command still running", () => {
+    const latestRunId = RunId.make("run:latest");
+    const command = {
+      taskId: "b7a4yx8j4",
+      kind: "command" as const,
+      description: "first render A/B",
+    };
+    expect(
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({ latestRunId, pendingBackgroundTasks: [{ ...command, runId: latestRunId }] }),
+        NOW_MS,
+      ),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({
+          latestRunId,
+          pendingBackgroundTasks: [{ ...command, runId: RunId.make("run:earlier") }],
+        }),
+        NOW_MS,
+      ),
+    ).toBe(true);
+  });
+
   it("keeps snoozed threads snoozed through failures until the timer", () => {
     const snoozed = shell({
       snoozedUntil: at(60 * 60 * 1_000),
