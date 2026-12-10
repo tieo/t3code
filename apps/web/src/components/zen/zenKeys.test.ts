@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  zenKeyAction,
-  zenKeyBlocked,
-  zenNextQuestion,
-  type ZenKeyContext,
-} from "./zenKeys";
+import { zenKeyAction, zenKeyBlocked, zenNextQuestion, type ZenKeyContext } from "./zenKeys";
 
 const options = (...recommended: boolean[]) => recommended.map((value) => ({ recommended: value }));
 const one: ZenKeyContext = {
@@ -40,6 +35,10 @@ describe("zenKeyAction", () => {
     expect(zenKeyAction("Enter", answered)).toEqual({ type: "send" });
   });
 
+  it("moves focus into the reply with an @ typed, which opens the session picker", () => {
+    expect(zenKeyAction("@", one)).toEqual({ type: "focus-reply", text: "@" });
+  });
+
   it("moves focus into the reply with the letter typed", () => {
     expect(zenKeyAction("w", one)).toEqual({ type: "focus-reply", text: "w" });
   });
@@ -61,9 +60,7 @@ describe("zenKeyAction", () => {
   it("goes back on Backspace only with an answer on record and an empty reply", () => {
     expect(zenKeyAction("Backspace", one)).toBeNull();
     expect(zenKeyAction("Backspace", { ...one, canGoBack: true })).toEqual({ type: "back" });
-    expect(zenKeyAction("Backspace", { ...one, canGoBack: true, replyHasText: true })).toBe(
-      null,
-    );
+    expect(zenKeyAction("Backspace", { ...one, canGoBack: true, replyHasText: true })).toBe(null);
   });
 
   it("opens the board on Escape and steps on the horizontal arrows", () => {

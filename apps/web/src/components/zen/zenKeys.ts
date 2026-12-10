@@ -24,10 +24,7 @@ export type ZenKeyAction =
   | { readonly type: "board" };
 
 /** What a key does on the card at rest, outside every field. Null is no action, on purpose. */
-export function zenKeyAction(
-  key: string,
-  context: ZenKeyContext,
-): ZenKeyAction | null {
+export function zenKeyAction(key: string, context: ZenKeyContext): ZenKeyAction | null {
   const { questions, active } = context;
   const question = questions[active];
   if (/^[1-9]$/.test(key)) {
@@ -55,7 +52,8 @@ export function zenKeyAction(
     case "Escape":
       return { type: "board" };
     default:
-      return /^\p{L}$/u.test(key) ? { type: "focus-reply", text: key } : null;
+      // A letter, or an @ that opens the session picker, goes into the reply.
+      return /^[\p{L}@]$/u.test(key) ? { type: "focus-reply", text: key } : null;
   }
 }
 
