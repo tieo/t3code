@@ -94,10 +94,15 @@ export const make = Effect.gen(function* () {
       yield* isTurnRunning(threadId).pipe(
         Effect.flatMap((running) =>
           running
-            ? Effect.fail(new PendingApply.PendingApplyError({ message: "The turn is still running." }))
+            ? Effect.fail(
+                new PendingApply.PendingApplyError({ message: "The turn is still running." }),
+              )
             : Effect.void,
         ),
-        Effect.retry({ schedule: Schedule.spaced(STOP_POLL), times: Duration.toMillis(STOP_WAIT) / Duration.toMillis(STOP_POLL) }),
+        Effect.retry({
+          schedule: Schedule.spaced(STOP_POLL),
+          times: Duration.toMillis(STOP_WAIT) / Duration.toMillis(STOP_POLL),
+        }),
       );
     }),
     currentRevision: (threadId) =>
@@ -188,9 +193,9 @@ export const make = Effect.gen(function* () {
     ),
   );
   yield* forkParked(
-    pending.recover().pipe(
-      Effect.catch((cause) => Effect.logWarning("session editor recover failed", { cause })),
-    ),
+    pending
+      .recover()
+      .pipe(Effect.catch((cause) => Effect.logWarning("session editor recover failed", { cause }))),
   );
 
   return SessionEditorPending.of({
