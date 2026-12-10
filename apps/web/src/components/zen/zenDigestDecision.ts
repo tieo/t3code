@@ -66,6 +66,7 @@ export function zenSendDigestDecision(
     lines: questions.map((question) => ({
       question: question.ask,
       answer: picks[question.id] ?? "",
+      choices: question.choices.map((choice) => choice.label),
     })),
     at: null,
   });

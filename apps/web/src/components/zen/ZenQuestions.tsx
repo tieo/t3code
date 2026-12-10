@@ -34,6 +34,11 @@ function optionState(
   return picked ? "picked" : "idle";
 }
 
+/** The plain labels of a question's options, without the recommendation mark. */
+export function zenChoiceLabels(question: ThreadUserInputQuestion): ReadonlyArray<string> {
+  return question.options.map((option) => readOptionLabel(option.label).label);
+}
+
 /** What a question's draft answers, in the words of the options. */
 export function zenAnswerLabel(
   question: ThreadUserInputQuestion,

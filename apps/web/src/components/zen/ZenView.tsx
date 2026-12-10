@@ -19,6 +19,7 @@ import { useKeyboardInset } from "./useKeyboardInset";
 import { useZenNow, useZenQueue } from "./useZenQueue";
 import { zenThreadKey } from "./zen.logic";
 import { zenLeft } from "./zenLeft";
+import { zenChoiceLabels } from "./ZenQuestions";
 import { zenKeyAction, zenKeyBlocked, type ZenKeyContext, zenNextQuestion } from "./zenKeys";
 import { zenCanUndo, zenCardView, zenItemActions } from "./zenMachine";
 import { zenDigestNav, zenPickDigestChoice } from "./zenDigestDecision";
@@ -271,6 +272,7 @@ export function ZenView() {
               {
                 question: asked.question,
                 answer: option.label.replace(/\s*\(Recommended.*$/i, ""),
+                choices: zenChoiceLabels(asked),
               },
             ],
             at: null,

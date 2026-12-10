@@ -16,7 +16,12 @@ export interface ZenSentCard {
   readonly item: ZenItem;
   readonly kind: "answer" | "reply";
   /** Each question with the answer given; a reply has one line with no question. */
-  readonly lines: ReadonlyArray<{ readonly question: string | null; readonly answer: string }>;
+  readonly lines: ReadonlyArray<{
+    readonly question: string | null;
+    readonly answer: string;
+    /** The options he chose from, so a correction can offer them again. */
+    readonly choices?: ReadonlyArray<string>;
+  }>;
   /** When the machine confirmed it; null while it is only given. */
   readonly at: string | null;
 }

@@ -15,6 +15,7 @@ import { ZenCardHeader, ZenDigestBody, ZenDoneButton } from "./ZenCardParts";
 import { ZenCornerCount } from "./ZenCorner";
 import { ZenDock } from "./ZenDock";
 import { ZenOption } from "./ZenOption";
+import { ZenSentDock, ZenSentLines } from "./ZenSentCard";
 import { ZenTargetChip } from "./ZenTargetPicker";
 import { ZenQuestions, zenAnswerLabel } from "./ZenQuestions";
 import { ZenStage } from "./ZenStage";
@@ -547,5 +548,74 @@ describe("the target chip", () => {
     expect(fresh.container.textContent).not.toContain("Interrupt now");
     await using session = await render(chip(false), { container: tall(600, 200) });
     expect(session.container.textContent).toContain("After this turn");
+  });
+});
+
+describe("the sent card", () => {
+  const lines = [
+    { question: "Keep it?", answer: "Yes", choices: ["Yes", "No"] },
+    { question: "Which set?", answer: "De Decker", choices: ["CUESOUL", "De Decker"] },
+  ];
+
+  it("says Sent once and offers the options again, the sent one marked, when he corrects", async () => {
+    await using plain = await render(
+      <ZenSentLines
+        lines={lines}
+        when="11:58"
+        correcting={false}
+        picked={null}
+        onPick={() => {}}
+      />,
+      { container: tall(500, 400) },
+    );
+    expect(plain.container.textContent?.match(/Sent/g)).toHaveLength(1);
+    await using fixing = await render(
+      <ZenSentLines lines={lines} when="11:58" correcting picked={null} onPick={() => {}} />,
+      { container: tall(500, 400) },
+    );
+    const options = [...fixing.container.querySelectorAll("[data-zen-option]")];
+    expect(options).toHaveLength(4);
+    const pressed = options.filter((option) => option.getAttribute("aria-pressed") === "true");
+    expect(pressed.map((option) => option.textContent)).toEqual([
+      expect.stringContaining("Yes"),
+      expect.stringContaining("De Decker"),
+    ]);
+    expect(options.every((option) => !(option as HTMLButtonElement).disabled)).toBe(true);
+  });
+
+  it("keeps the dock the same height entering a correction", async () => {
+    const dock = (correcting: boolean) => (
+      <ZenSentDock
+        correcting={correcting}
+        text=""
+        sending={false}
+        onChange={() => {}}
+        onCorrect={() => {}}
+        onCancel={() => {}}
+        onSubmit={() => {}}
+        onNext={() => {}}
+      />
+    );
+    await using rest = await render(dock(false), { container: tall(500, 200) });
+    await using fixing = await render(dock(true), { container: tall(500, 200) });
+    const height = (root: HTMLElement) =>
+      root.querySelector("[data-zen-dock]")!.getBoundingClientRect().height;
+    expect(height(fixing.container)).toBe(height(rest.container));
+  });
+
+  it("lines the header's time up with the right edge of the rows", async () => {
+    const container = tall(500, 100);
+    await using screen = await render(
+      <ZenCardHeader
+        project={null}
+        since={Date.parse("2026-12-10T20:21:00Z")}
+        onOpenProject={() => {}}
+        onOpenThread={() => {}}
+        more={null}
+      />,
+      { container },
+    );
+    const time = screen.container.querySelector("time")!.getBoundingClientRect();
+    expect(Math.abs(time.right - container.getBoundingClientRect().right)).toBeLessThanOrEqual(1);
   });
 });

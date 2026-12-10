@@ -44,7 +44,7 @@ import {
 import { ZenDock } from "./ZenDock";
 import { ZenEnded, ZenProgress, ZenWaiting, ZenWords, ZenYouAsked } from "./ZenItemParts";
 import { ZenMockPane } from "./ZenMockPane";
-import { ZenQuestions, zenAnswerLabel } from "./ZenQuestions";
+import { ZenQuestions, zenAnswerLabel, zenChoiceLabels } from "./ZenQuestions";
 import { ZenStage } from "./ZenStage";
 import { ZenTargetChip, ZenTargetPicker } from "./ZenTargetPicker";
 import {
@@ -743,7 +743,9 @@ function ZenQuestionItem({
   const lines = (answered: ReadonlyArray<PendingUserInputDraftAnswer | undefined>) =>
     questions.flatMap((question, index) => {
       const answer = zenAnswerLabel(question, answered[index]);
-      return answer === null ? [] : [{ question: question.question, answer }];
+      return answer === null
+        ? []
+        : [{ question: question.question, answer, choices: zenChoiceLabels(question) }];
     });
 
   return (
@@ -771,6 +773,7 @@ function ZenQuestionItem({
               {
                 question: question.question,
                 answer: zenAnswerLabel(question, { selectedOptionValues: [value] }) ?? value,
+                choices: zenChoiceLabels(question),
               },
             ],
             at: null,

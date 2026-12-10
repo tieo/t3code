@@ -1,6 +1,6 @@
 import { useGT, useMessages } from "gt-react";
 import { CheckIcon, CornerDownLeftIcon, LoaderCircleIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
@@ -8,6 +8,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { Button } from "../ui/button";
 import type { ProjectFaviconProject } from "../ProjectFavicon";
 import { ZenCardHeader } from "./ZenCardParts";
+import { ZenOption } from "./ZenOption";
 import { ZenStage } from "./ZenStage";
 import { useZenNow } from "./useZenQueue";
 import { useZenSendMessage } from "./useZenSendMessage";
@@ -69,6 +70,7 @@ export function ZenSentCard({
     setState(took ? "sent" : "failed");
   };
 
+  const [picked, setPicked] = useState<string | null>(null);
   const card = (
     <article className="flex flex-col gap-4" data-zen-sent="">
       <ZenCardHeader
@@ -78,26 +80,16 @@ export function ZenSentCard({
         onOpenThread={onOpenThread}
         more={null}
       />
-      <p className="m-0 flex items-center gap-2 text-sm text-muted-foreground">
-        <CheckIcon className="size-4" aria-hidden />
-        <span>{gt`Sent ${{ time: when }}`}</span>
-      </p>
-      <ul className="m-0 flex list-none flex-col gap-3 p-0">
-        {sent.lines.map((line) => (
-          <li key={`${line.question}:${line.answer}`} className="flex flex-col gap-0.5">
-            {line.question === null ? null : (
-              <span className="text-sm text-muted-foreground">{line.question}</span>
-            )}
-            <span className="flex items-start gap-2 text-base text-foreground wrap-anywhere">
-              <CheckIcon className="mt-1 size-4 shrink-0" aria-hidden />
-              <span className="whitespace-pre-wrap">{line.answer}</span>
-              <span className="ms-auto shrink-0 text-xs text-muted-foreground tabular-nums">
-                {gt`sent ${{ time: when }}`}
-              </span>
-            </span>
-          </li>
-        ))}
-      </ul>
+      <ZenSentLines
+        lines={sent.lines}
+        when={when}
+        correcting={correcting}
+        picked={picked}
+        onPick={(label) => {
+          setPicked(label);
+          setText(label);
+        }}
+      />
       {state === "failed" ? (
         <p role="alert" className="m-0 text-sm text-destructive">
           {gt`The correction was not sent`}
@@ -107,47 +99,154 @@ export function ZenSentCard({
   );
 
   const dock = (
+    <ZenSentDock
+      correcting={correcting}
+      text={text}
+      sending={state === "sending"}
+      fieldRef={field}
+      onChange={(next) => {
+        setText(next);
+        setPicked(null);
+      }}
+      onCorrect={() => setCorrecting(true)}
+      onCancel={() => setCorrecting(false)}
+      onSubmit={() => void submit()}
+      onNext={onNext}
+    />
+  );
+
+  return <ZenStage card={card} dock={dock} phone={phone} footer={corner} onSwipe={onSwipe} />;
+}
+
+/**
+ * What he sent, once: the time on top, then each question with the answer marked sent. While he
+ * corrects, the options of a question show again, the sent one marked and the others pickable.
+ */
+export function ZenSentLines({
+  lines,
+  when,
+  correcting,
+  picked,
+  onPick,
+}: {
+  lines: ZenSent["lines"];
+  when: string;
+  correcting: boolean;
+  /** The option picked for the correction. */
+  picked: string | null;
+  onPick: (label: string) => void;
+}) {
+  const gt = useGT();
+  return (
+    <>
+      <p className="m-0 flex items-center gap-2 text-sm text-muted-foreground">
+        <CheckIcon className="size-4" aria-hidden />
+        <span>{gt`Sent ${{ time: when }}`}</span>
+      </p>
+      <ul className="m-0 flex list-none flex-col gap-3 p-0">
+        {lines.map((line) => (
+          <li key={`${line.question}:${line.answer}`} className="flex flex-col gap-1">
+            {line.question === null ? null : (
+              <span className="text-sm text-muted-foreground">{line.question}</span>
+            )}
+            {correcting && line.choices !== undefined && line.choices.length > 0 ? (
+              <div className="flex flex-col" data-zen-correct-options="">
+                {line.choices.map((choice, index) => {
+                  const wasSent = choice === line.answer;
+                  return (
+                    <ZenOption
+                      key={choice}
+                      index={index}
+                      label={choice}
+                      description={wasSent ? gt`Sent` : undefined}
+                      recommended={false}
+                      certainty={null}
+                      multiSelect={false}
+                      state={picked === choice || (picked === null && wasSent) ? "chosen" : "idle"}
+                      disabled={false}
+                      onSelect={() => onPick(choice)}
+                    />
+                  );
+                })}
+              </div>
+            ) : (
+              <span className="flex items-start gap-2 text-base text-foreground wrap-anywhere">
+                <CheckIcon className="mt-1 size-4 shrink-0" aria-hidden />
+                <span className="whitespace-pre-wrap">{line.answer}</span>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/** Correct it and Next, or the correction field; the two states are the same height. */
+export function ZenSentDock({
+  correcting,
+  text,
+  sending,
+  fieldRef,
+  onChange,
+  onCorrect,
+  onCancel,
+  onSubmit,
+  onNext,
+}: {
+  correcting: boolean;
+  text: string;
+  sending: boolean;
+  fieldRef?: RefObject<HTMLTextAreaElement | null>;
+  onChange: (text: string) => void;
+  onCorrect: () => void;
+  onCancel: () => void;
+  onSubmit: () => void;
+  onNext: () => void;
+}) {
+  const gt = useGT();
+  return (
     <div
       data-zen-dock=""
-      className="flex w-full flex-wrap items-end gap-1.5 rounded-2xl border border-border/70 bg-popover py-1.5 ps-4 pe-1.5 shadow-sm"
+      className="flex min-h-12.5 w-full flex-wrap items-center gap-1.5 rounded-2xl border border-border/70 bg-popover py-1.5 ps-4 pe-1.5 shadow-sm"
     >
       {correcting ? (
         <>
-          <span className="self-center rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+          <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
             {gt`Correction`}
           </span>
           {/* An editor surface of the dock, not a standalone field, so it is a raw textarea. */}
           <textarea
-            ref={field}
+            ref={fieldRef}
             autoFocus
             rows={1}
             value={text}
             aria-label={gt`Correction`}
             className="field-sizing-content max-h-[9lh] min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base leading-normal text-foreground outline-none"
-            onChange={(event) => setText(event.currentTarget.value)}
+            onChange={(event) => onChange(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
-                setCorrecting(false);
+                onCancel();
                 return;
               }
               if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
               event.preventDefault();
-              void submit();
+              onSubmit();
             }}
           />
           <Button
             size="sm"
-            disabled={text.trim().length === 0 || state === "sending"}
+            disabled={text.trim().length === 0 || sending}
             title={gt`Send the correction (Enter)`}
-            onClick={() => void submit()}
+            onClick={onSubmit}
           >
-            {state === "sending" ? <LoaderCircleIcon className="animate-spin" /> : null}
+            {sending ? <LoaderCircleIcon className="animate-spin" /> : null}
             {gt`Send correction`}
           </Button>
         </>
       ) : (
         <>
-          <Button size="sm" variant="ghost" onClick={() => setCorrecting(true)}>
+          <Button size="sm" variant="ghost" onClick={onCorrect}>
             {gt`Correct it`}
           </Button>
           <span className="flex-1" />
@@ -165,6 +264,4 @@ export function ZenSentCard({
       )}
     </div>
   );
-
-  return <ZenStage card={card} dock={dock} phone={phone} footer={corner} onSwipe={onSwipe} />;
 }

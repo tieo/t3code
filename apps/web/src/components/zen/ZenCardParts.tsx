@@ -119,7 +119,11 @@ export function ZenCardHeader({
           <button
             type="button"
             onClick={onOpenThread}
-            className="shrink-0 rounded-lg px-2 py-1 text-xs whitespace-nowrap tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className={cn(
+              "shrink-0 rounded-lg px-2 py-1 text-xs whitespace-nowrap tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+              // With no menu after it, the time's own edge meets the right edge of the rows.
+              more === null && "-me-2",
+            )}
           />
         }
       >
