@@ -89,7 +89,7 @@ export const SEAT_READINGS_FRESH_MS = 15 * MINUTE;
  * Whether `window` may meter `model`. Empty modelIds name no model the provider can tell
  * apart, such as an aggregate of per-model spend, so they may meter any of them.
  */
-export function usageWindowMeters(window: ServerProviderUsageWindow, model: string): boolean {
+function usageWindowMeters(window: ServerProviderUsageWindow, model: string): boolean {
   return (
     (window.modelIds === undefined ||
       window.modelIds.length === 0 ||
