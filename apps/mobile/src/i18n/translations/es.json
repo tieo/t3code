@@ -13871,5 +13871,19 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
-  "e438445fb55e1387": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran."
+  "e438445fb55e1387": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Solo respuestas finales también oculta los mensajes del agente anteriores a su respuesta final. Las aprobaciones, preguntas y errores siempre se muestran.",
+  "81637e5d81ca080e": "Conectando",
+  "856411d67be57bfd": "Esperando al host",
+  "ac6304414cd463b7": "El host no responde",
+  "5f6eb55fb8561ce9": "Cargando mensajes",
+  "08e4f118ba567126": "Esperando para reintentar",
+  "93cfd8e31bfc1431": "Detalles de sincronización",
+  "b29e8a539f3e812e": [["seconds"], " s"],
+  "b26e42117423d690": "Reintentando en",
+  "dfc9f9d3c7783a05": "Comprobación de ruta",
+  "005ae91c67986431": "Socket abierto",
+  "d9f51aa633114ebb": "Configuración del host",
+  "84173d68900b5a55": "Mensajes",
+  "368eb73a01ecd1b4": "Sincronización",
+  "5faf0c9cfdacd037": "Intento anterior"
 }

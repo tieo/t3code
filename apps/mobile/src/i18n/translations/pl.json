@@ -14922,5 +14922,19 @@
   "1ab119761e56e578": "Ustawia zarówno jasny, jak i ciemny wygląd",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
-  "e438445fb55e1387": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Tylko ostateczne odpowiedzi ukrywa też wiadomości agenta sprzed jego ostatecznej odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze."
+  "e438445fb55e1387": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Tylko ostateczne odpowiedzi ukrywa też wiadomości agenta sprzed jego ostatecznej odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze.",
+  "81637e5d81ca080e": "Łączenie",
+  "856411d67be57bfd": "Oczekiwanie na hosta",
+  "ac6304414cd463b7": "Host nie odpowiada",
+  "5f6eb55fb8561ce9": "Wczytywanie wiadomości",
+  "08e4f118ba567126": "Oczekiwanie na ponowną próbę",
+  "93cfd8e31bfc1431": "Szczegóły synchronizacji",
+  "b29e8a539f3e812e": [["seconds"], " s"],
+  "b26e42117423d690": "Ponowna próba za",
+  "dfc9f9d3c7783a05": "Sprawdzanie trasy",
+  "005ae91c67986431": "Otwarcie gniazda",
+  "d9f51aa633114ebb": "Konfiguracja hosta",
+  "84173d68900b5a55": "Wiadomości",
+  "368eb73a01ecd1b4": "Synchronizacja",
+  "5faf0c9cfdacd037": "Poprzednia próba"
 }
