@@ -4,7 +4,6 @@
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -29,15 +28,6 @@ const TOOL_TYPES = [
   "web_search",
   "subagent",
 ];
-
-export class ExportNotReadyError extends Schema.TaggedError<ExportNotReadyError>()(
-  "ExportNotReadyError",
-  {},
-) {
-  override get message(): string {
-    return "This machine's database predates the export index; start the server once to migrate it.";
-  }
-}
 
 const parse = (text: string | null | undefined): Json => {
   if (!text) return {};
@@ -142,6 +132,22 @@ const groupBy = <R extends { readonly key: string }>(rows: ReadonlyArray<R>) => 
   return groups;
 };
 
+/** The completed runs of `run.updated` events, one entry per run. */
+const completedRunEntries = (
+  events: ReadonlyArray<{ readonly seq: number; readonly at: string; readonly payload: string }>,
+): ReadonlyArray<Entry> => {
+  const seen = new Set<string>();
+  const entries: Array<Entry> = [];
+  for (const event of events) {
+    const run = parse(event.payload);
+    const id = str(run.id);
+    if (run.status !== "completed" || id === undefined || seen.has(id)) continue;
+    seen.add(id);
+    entries.push({ seq: event.seq, kind: "run", id, at: event.at });
+  }
+  return entries;
+};
+
 /**
  * Every completed run, finished tool call of a thread without runs, and thread stamped after the
  * `since` cursor, as JSON lines in commit order, then a cursor line naming the stamp the next call
@@ -154,9 +160,12 @@ export const exportTurns = (input: {
   Stream.unwrap(
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const [ready] = yield* sql<{ readonly name: string }>`
-        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'orchestration_v2_export_order'`;
-      if (ready === undefined) return yield* new ExportNotReadyError();
+      const until = isoOf(input.until);
+      // Ends a page at the first row past `until`: both orders follow commit order.
+      const page = <R extends { readonly at: string }>(rows: ReadonlyArray<R>) => {
+        const cut = until === undefined ? -1 : rows.findIndex((row) => row.at > until);
+        return { kept: cut === -1 ? rows : rows.slice(0, cut), cut: cut !== -1 };
+      };
 
       // An earlier cursor was an event sequence. Inside the pruned log its time is unknown, so
       // everything the projections keep is read again; later, the event's time says where to resume.
@@ -182,17 +191,52 @@ export const exportTurns = (input: {
           ) AS seq`;
         return resume?.seq ?? 0;
       });
-      const since = yield* resolveSince(input.since);
-      const until = isoOf(input.until);
 
-      const rows = yield* sql<Entry>`
-        SELECT seq, kind, id, at FROM orchestration_v2_export_order
-        WHERE seq > ${since} ORDER BY seq LIMIT ${PAGE_ENTRIES}`;
-      // Stamps follow commit order, so the first one past `until` ends the page.
-      const cut = until === undefined ? -1 : rows.findIndex((row) => row.at > until);
-      const entries = cut === -1 ? rows : rows.slice(0, cut);
-      const more = cut === -1 && rows.length === PAGE_ENTRIES;
-      const next = entries.at(-1)?.seq ?? since;
+      // A database the server has not migrated yet has no stamps: its completed runs come from the
+      // event log, whose sequence is a cursor the migrated export resumes from by time.
+      const readEventPage = Effect.fnUntraced(function* (cursor: number) {
+        yield* Console.error(
+          "The database is not migrated yet, so turns are read from the event log until the server has started once.",
+        );
+        const after = cursor >= EXPORT_SEQ_FLOOR ? 0 : Math.max(cursor, 0);
+        const [head] = yield* sql<{ readonly head: number | null }>`
+          SELECT MAX(sequence) AS head FROM orchestration_events`;
+        const upTo = Math.max(head?.head ?? 0, after);
+        const events = yield* sql<{
+          readonly seq: number;
+          readonly at: string;
+          readonly payload: string;
+        }>`
+          SELECT sequence AS seq, occurred_at AS at, payload_json AS payload
+          FROM orchestration_events
+          WHERE event_type = 'run.updated' AND sequence > ${after} AND sequence <= ${upTo}
+          ORDER BY sequence LIMIT ${PAGE_ENTRIES}`;
+        const { kept, cut } = page(events);
+        const full = !cut && events.length === PAGE_ENTRIES;
+        return {
+          entries: completedRunEntries(kept),
+          more: full,
+          next: full || cut ? (kept.at(-1)?.seq ?? after) : upTo,
+        };
+      });
+
+      const readStampPage = Effect.fnUntraced(function* (cursor: number) {
+        const since = yield* resolveSince(cursor);
+        const rows = yield* sql<Entry>`
+          SELECT seq, kind, id, at FROM orchestration_v2_export_order
+          WHERE seq > ${since} ORDER BY seq LIMIT ${PAGE_ENTRIES}`;
+        const { kept, cut } = page(rows);
+        return {
+          entries: kept,
+          more: !cut && rows.length === PAGE_ENTRIES,
+          next: kept.at(-1)?.seq ?? since,
+        };
+      });
+
+      const [ready] = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'orchestration_v2_export_order'`;
+      const { entries, more, next } =
+        ready === undefined ? yield* readEventPage(input.since) : yield* readStampPage(input.since);
 
       const seenThreads = new Set<string>();
       const readChunk = Effect.fnUntraced(function* (chunk: ReadonlyArray<Entry>) {
