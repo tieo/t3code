@@ -7978,7 +7978,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), mainHead);
           assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), unmerged);
 
-          const resolvedText = `Heading\n=======\n\nresolved${large ? "x".repeat(17 * 1024 * 1024) : ""}\n`;
+          // Past git's 1 MB default output cap, so the marker check must read the file in full;
+          // git re-encodes a UTF-16 file on every step, so a larger one only adds time.
+          const resolvedText = `Heading\n=======\n\nresolved${large ? "x".repeat(2 * 1024 * 1024) : ""}\n`;
           if (conflict) {
             const unresolved = yield* driver
               .commit(commitCwd, "Unresolved merge", "", { stage: {} })
