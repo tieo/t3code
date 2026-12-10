@@ -1,5 +1,3 @@
-import { createHash } from "node:crypto";
-
 import {
   MEMORY_FILE_MAX_BYTES,
   MEMORY_FOLDER_MAX_FILES,
@@ -10,6 +8,8 @@ import {
   type MemoryGroup,
   type MemoryScope,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "node:crypto";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -22,7 +22,11 @@ const MEMORY_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,100}\.md$/;
 export interface MemoryContext {
   readonly memoryDir: string | null;
   readonly globalDir: string | null;
-  readonly rules: ReadonlyArray<{ readonly id: string; readonly path: string; readonly location: string }>;
+  readonly rules: ReadonlyArray<{
+    readonly id: string;
+    readonly path: string;
+    readonly location: string;
+  }>;
   /** Copies live outside every folder an agent reads, so a rules folder never loads them. */
   readonly copiesDir: string;
   /** Absolute paths this thread's agent changed. */
@@ -38,7 +42,8 @@ interface Resolved {
   readonly isIndex: boolean;
 }
 
-const sha = (bytes: Uint8Array | string) => createHash("sha256").update(bytes).digest("hex");
+const sha = (bytes: Uint8Array | string) =>
+  NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 const flat = (id: string) => id.replace(/[^A-Za-z0-9._-]/g, "_");
 const io = (id: string | undefined) => (cause: unknown) =>
   new MemoryFileError({
@@ -47,45 +52,53 @@ const io = (id: string | undefined) => (cause: unknown) =>
     detail: cause instanceof Error ? cause.message : String(cause),
   });
 
-const resolve = (ctx: MemoryContext, path: Path.Path, id: string) => {
+const resolve = Effect.fn("MemoryFiles.resolve")(function* (
+  ctx: MemoryContext,
+  path: Path.Path,
+  id: string,
+) {
   const slash = id.indexOf("/");
   const scope = id.slice(0, slash);
   const name = id.slice(slash + 1);
   if (scope === "rules") {
     const rule = ctx.rules.find((entry) => entry.id === id);
-    if (rule === undefined) return Effect.fail(new MemoryFileError({ reason: "unknown-file", fileId: id }));
-    return Effect.succeed<Resolved>({
+    if (rule === undefined)
+      return yield* new MemoryFileError({ reason: "unknown-file", fileId: id });
+    return {
       id,
       scope: "rules",
       name: rule.location,
       path: rule.path,
       dir: path.dirname(rule.path),
       isIndex: false,
-    });
+    } satisfies Resolved;
   }
   const dir = scope === "project" ? ctx.memoryDir : scope === "global" ? ctx.globalDir : null;
   if (dir === null || (scope !== "project" && scope !== "global")) {
-    return Effect.fail(new MemoryFileError({ reason: "unknown-file", fileId: id }));
+    return yield* new MemoryFileError({ reason: "unknown-file", fileId: id });
   }
   if (!MEMORY_NAME.test(name)) {
-    return Effect.fail(new MemoryFileError({ reason: "invalid-name", fileId: id }));
+    return yield* new MemoryFileError({ reason: "invalid-name", fileId: id });
   }
-  return Effect.succeed<Resolved>({
+  return {
     id,
     scope,
     name,
     path: path.join(dir, name),
     dir,
     isIndex: name === MEMORY_INDEX_NAME,
-  });
-};
+  } satisfies Resolved;
+});
 
 const readIfExists = (fs: FileSystem.FileSystem, filePath: string, id: string) =>
   fs.readFile(filePath).pipe(
-    Effect.map(Option.some),
-    Effect.catchTag("PlatformError", (error) =>
-      error.reason._tag === "NotFound" ? Effect.succeed(Option.none<Uint8Array>()) : Effect.fail(io(id)(error)),
-    ),
+    Effect.asSome,
+    Effect.catchTags({
+      PlatformError: (error) =>
+        error.reason._tag === "NotFound"
+          ? Effect.succeed(Option.none<Uint8Array>())
+          : Effect.fail(io(id)(error)),
+    }),
   );
 
 const textOf = (resolved: Resolved, bytes: Uint8Array): MemoryFileText => ({
@@ -106,27 +119,28 @@ export const makeMemoryFiles = Effect.gen(function* () {
     scope: "project" | "global",
     dir: string | null,
   ) {
-    if (dir === null) return { scope, folder: null, files: [], truncated: false } satisfies MemoryGroup;
-    const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    if (dir === null)
+      return { scope, folder: null, files: [], truncated: false } satisfies MemoryGroup;
+    const names = yield* fs
+      .readDirectory(dir)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     const markdown = names.filter((name) => MEMORY_NAME.test(name)).toSorted();
     const shown = markdown.slice(0, MEMORY_FOLDER_MAX_FILES);
     const files = yield* Effect.forEach(
       shown,
       (name) =>
         fs.stat(path.join(dir, name)).pipe(
-          Effect.map(
-            (info): MemoryFileEntry => ({
-              id: `${scope}/${name}`,
-              scope,
-              name,
-              bytes: Number(info.size),
-              modifiedAt: Option.match(info.mtime, {
-                onNone: () => null,
-                onSome: (date) => date.toISOString() as MemoryFileEntry["modifiedAt"],
-              }),
-              writtenByThread: ctx.writtenPaths.has(path.join(dir, name)),
+          Effect.map((info): MemoryFileEntry => ({
+            id: `${scope}/${name}`,
+            scope,
+            name,
+            bytes: Number(info.size),
+            modifiedAt: Option.match(info.mtime, {
+              onNone: () => null,
+              onSome: (date) => date.toISOString() as MemoryFileEntry["modifiedAt"],
             }),
-          ),
+            writtenByThread: ctx.writtenPaths.has(path.join(dir, name)),
+          })),
           Effect.option,
         ),
       { concurrency: 16 },
@@ -144,20 +158,18 @@ export const makeMemoryFiles = Effect.gen(function* () {
     const global = yield* listDir(ctx, "global", ctx.globalDir);
     const rules = yield* Effect.forEach(ctx.rules, (rule) =>
       fs.stat(rule.path).pipe(
-        Effect.map(
-          (info): MemoryFileEntry => ({
-            id: rule.id,
-            scope: "rules",
-            name: path.basename(rule.path),
-            location: rule.location,
-            bytes: Number(info.size),
-            modifiedAt: Option.match(info.mtime, {
-              onNone: () => null,
-              onSome: (date) => date.toISOString() as MemoryFileEntry["modifiedAt"],
-            }),
-            writtenByThread: ctx.writtenPaths.has(rule.path),
+        Effect.map((info): MemoryFileEntry => ({
+          id: rule.id,
+          scope: "rules",
+          name: path.basename(rule.path),
+          location: rule.location,
+          bytes: Number(info.size),
+          modifiedAt: Option.match(info.mtime, {
+            onNone: () => null,
+            onSome: (date) => date.toISOString() as MemoryFileEntry["modifiedAt"],
           }),
-        ),
+          writtenByThread: ctx.writtenPaths.has(rule.path),
+        })),
         Effect.option,
       ),
     );
@@ -176,9 +188,14 @@ export const makeMemoryFiles = Effect.gen(function* () {
   const read = Effect.fn("MemoryFiles.read")(function* (ctx: MemoryContext, id: string) {
     const resolved = yield* resolve(ctx, path, id);
     const bytes = yield* readIfExists(fs, resolved.path, id);
-    if (Option.isNone(bytes)) return yield* new MemoryFileError({ reason: "unknown-file", fileId: id });
+    if (Option.isNone(bytes))
+      return yield* new MemoryFileError({ reason: "unknown-file", fileId: id });
     if (bytes.value.length > MEMORY_FILE_MAX_BYTES) {
-      return yield* new MemoryFileError({ reason: "too-large", fileId: id, detail: `${bytes.value.length} bytes` });
+      return yield* new MemoryFileError({
+        reason: "too-large",
+        fileId: id,
+        detail: `${bytes.value.length} bytes`,
+      });
     }
     return textOf(resolved, bytes.value);
   });
@@ -189,7 +206,7 @@ export const makeMemoryFiles = Effect.gen(function* () {
     id: string,
     bytes: Uint8Array,
   ) {
-    const copyId = `${Date.now()}__${flat(id)}`;
+    const copyId = `${yield* Clock.currentTimeMillis}-${NodeCrypto.randomUUID().slice(0, 8)}__${flat(id)}`;
     yield* fs.makeDirectory(ctx.copiesDir, { recursive: true }).pipe(Effect.mapError(io(id)));
     yield* fs.writeFile(path.join(ctx.copiesDir, copyId), bytes).pipe(Effect.mapError(io(id)));
     return { id: copyId, bytes: bytes.length };
@@ -202,7 +219,9 @@ export const makeMemoryFiles = Effect.gen(function* () {
     expectedRevision: string | null,
   ) {
     const temp = `${resolved.path}.t3tmp`;
-    yield* fs.makeDirectory(resolved.dir, { recursive: true }).pipe(Effect.mapError(io(resolved.id)));
+    yield* fs
+      .makeDirectory(resolved.dir, { recursive: true })
+      .pipe(Effect.mapError(io(resolved.id)));
     yield* fs.writeFileString(temp, text).pipe(Effect.mapError(io(resolved.id)));
     const now = yield* readIfExists(fs, resolved.path, resolved.id);
     const nowRevision = Option.isSome(now) ? sha(now.value) : null;
@@ -220,7 +239,7 @@ export const makeMemoryFiles = Effect.gen(function* () {
   const indexLineFor = (name: string, text: string) => {
     const description = /^description:\s*(.+)$/m.exec(text)?.[1]?.trim();
     const title = /^name:\s*(.+)$/m.exec(text)?.[1]?.trim() ?? name.replace(/\.md$/, "");
-    return `- [${title}](${name})${description === undefined ? "" : ` — ${description}`}`;
+    return `- [${title}](${name})${description === undefined ? "" : `: ${description}`}`;
   };
 
   /** MEMORY.md follows an add (line appended) and a delete (lines naming the file removed). */
@@ -242,8 +261,11 @@ export const makeMemoryFiles = Effect.gen(function* () {
         ? `${kept.replace(/\n*$/, "")}${kept.trim() === "" ? "" : "\n"}${indexLineFor(resolved.name, change.add)}\n`
         : kept;
     if (after === before) return false;
-    if (Option.isSome(current)) yield* makeCopy(ctx, `${resolved.scope}/${MEMORY_INDEX_NAME}`, current.value);
-    yield* fs.makeDirectory(resolved.dir, { recursive: true }).pipe(Effect.mapError(io(resolved.id)));
+    if (Option.isSome(current))
+      yield* makeCopy(ctx, `${resolved.scope}/${MEMORY_INDEX_NAME}`, current.value);
+    yield* fs
+      .makeDirectory(resolved.dir, { recursive: true })
+      .pipe(Effect.mapError(io(resolved.id)));
     yield* fs.writeFileString(indexPath, after).pipe(Effect.mapError(io(resolved.id)));
     return true;
   });
@@ -257,12 +279,18 @@ export const makeMemoryFiles = Effect.gen(function* () {
     const resolved = yield* resolve(ctx, path, id);
     const size = new TextEncoder().encode(text).length;
     if (size > MEMORY_FILE_MAX_BYTES) {
-      return yield* new MemoryFileError({ reason: "too-large", fileId: id, detail: `${size} bytes` });
+      return yield* new MemoryFileError({
+        reason: "too-large",
+        fileId: id,
+        detail: `${size} bytes`,
+      });
     }
     const current = yield* readIfExists(fs, resolved.path, id);
     if (revision === null) {
-      if (resolved.scope === "rules") return yield* new MemoryFileError({ reason: "unknown-file", fileId: id });
-      if (Option.isSome(current)) return yield* new MemoryFileError({ reason: "already-exists", fileId: id });
+      if (resolved.scope === "rules")
+        return yield* new MemoryFileError({ reason: "unknown-file", fileId: id });
+      if (Option.isSome(current))
+        return yield* new MemoryFileError({ reason: "already-exists", fileId: id });
       yield* writeAt(resolved, text, null);
       const indexUpdated = yield* followIndex(ctx, resolved, { add: text });
       return { file: yield* read(ctx, id), copy: null, indexUpdated };
@@ -279,7 +307,11 @@ export const makeMemoryFiles = Effect.gen(function* () {
     return { file: yield* read(ctx, id), copy, indexUpdated: false };
   });
 
-  const remove = Effect.fn("MemoryFiles.remove")(function* (ctx: MemoryContext, id: string, revision: string) {
+  const remove = Effect.fn("MemoryFiles.remove")(function* (
+    ctx: MemoryContext,
+    id: string,
+    revision: string,
+  ) {
     const resolved = yield* resolve(ctx, path, id);
     if (resolved.scope === "rules" || resolved.isIndex) {
       return yield* new MemoryFileError({ reason: "read-only", fileId: id });
@@ -299,16 +331,25 @@ export const makeMemoryFiles = Effect.gen(function* () {
   });
 
   /** Put back: the current file is copied first, so a put back can itself be put back. */
-  const restore = Effect.fn("MemoryFiles.restore")(function* (ctx: MemoryContext, id: string, copyId: string) {
+  const restore = Effect.fn("MemoryFiles.restore")(function* (
+    ctx: MemoryContext,
+    id: string,
+    copyId: string,
+  ) {
     const resolved = yield* resolve(ctx, path, id);
     if (copyId.includes("/") || !copyId.endsWith(`__${flat(id)}`)) {
       return yield* new MemoryFileError({ reason: "unknown-file", fileId: id, detail: "copy" });
     }
     const saved = yield* readIfExists(fs, path.join(ctx.copiesDir, copyId), id);
-    if (Option.isNone(saved)) return yield* new MemoryFileError({ reason: "unknown-file", fileId: id, detail: "copy" });
+    if (Option.isNone(saved))
+      return yield* new MemoryFileError({ reason: "unknown-file", fileId: id, detail: "copy" });
     const current = yield* readIfExists(fs, resolved.path, id);
     if (Option.isSome(current)) yield* makeCopy(ctx, id, current.value);
-    yield* writeAt(resolved, new TextDecoder().decode(saved.value), Option.isSome(current) ? sha(current.value) : null);
+    yield* writeAt(
+      resolved,
+      new TextDecoder().decode(saved.value),
+      Option.isSome(current) ? sha(current.value) : null,
+    );
     if (Option.isNone(current)) {
       yield* followIndex(ctx, resolved, { add: new TextDecoder().decode(saved.value) });
     }
@@ -333,13 +374,23 @@ export const discoverRules = Effect.fn("MemoryFiles.discoverRules")(function* (i
     }
   });
   const addFolder = Effect.fnUntraced(function* (key: string, dir: string, location: string) {
-    const names = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const names = yield* fs
+      .readDirectory(dir)
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
     for (const name of names.filter((entry) => entry.endsWith(".md")).toSorted()) {
       yield* add(`${key}/${name}`, path.join(dir, name), `${location}/${name}`);
     }
   });
-  yield* add("home:CLAUDE.md", path.join(input.configHome, "CLAUDE.md"), `${input.homeDisplay}/CLAUDE.md`);
-  yield* addFolder("home:rules", path.join(input.configHome, "rules"), `${input.homeDisplay}/rules`);
+  yield* add(
+    "home:CLAUDE.md",
+    path.join(input.configHome, "CLAUDE.md"),
+    `${input.homeDisplay}/CLAUDE.md`,
+  );
+  yield* addFolder(
+    "home:rules",
+    path.join(input.configHome, "rules"),
+    `${input.homeDisplay}/rules`,
+  );
   if (input.cwd !== null) {
     yield* add("project:CLAUDE.md", path.join(input.cwd, "CLAUDE.md"), "CLAUDE.md");
     yield* add("project:AGENTS.md", path.join(input.cwd, "AGENTS.md"), "AGENTS.md");
