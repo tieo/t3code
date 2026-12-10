@@ -254,19 +254,28 @@ describe("zen card sections", () => {
       outcome: (requestId) => (requestId === "A1" ? "cancelled" : "resolved"),
     });
     const answeredHere = (requestId: string) => requestId === "Q1";
-    const sections = shownZenSections(known, { hidden: answeredHere, answeredHere });
+    const sections = shownZenSections(known, { hidden: answeredHere, answeredHere, unknown: none });
     expect(sections.map((section) => [section.requestId, section.ended])).toEqual([
       ["Q2", null],
       ["A1", "cancelled"],
     ]);
     // Should the answer from here turn out refused, Q1 shows how it ended.
     expect(
-      shownZenSections(known, { hidden: none, answeredHere: none }).map((section) => [
-        section.requestId,
-        section.ended,
-      ]),
+      shownZenSections(known, { hidden: none, answeredHere: none, unknown: none }).map(
+        (section) => [section.requestId, section.ended],
+      ),
     ).toEqual([
       ["Q1", "elsewhere"],
+      ["Q2", null],
+      ["A1", "cancelled"],
+    ]);
+    // An answer from here whose outcome was never heard: Q1 stays, saying that is unknown.
+    expect(
+      shownZenSections(known, { hidden: none, answeredHere, unknown: answeredHere }).map(
+        (section) => [section.requestId, section.ended],
+      ),
+    ).toEqual([
+      ["Q1", "unknown"],
       ["Q2", null],
       ["A1", "cancelled"],
     ]);
