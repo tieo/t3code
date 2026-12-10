@@ -7,7 +7,8 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive, RunId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -115,21 +116,55 @@ export function backgroundWorkNeedsUserAction(
 }
 
 /**
- * The agent expects to hear back from this work: it said it waits on it, or the work was still
- * running when the turn that started it ended, which the provider's own completion notice answers.
+ * How long work the last turn left running counts as a wait. Longer-lived work is a server or a
+ * watcher, which must neither hold a thread open nor wake it on every restart.
+ */
+export const LAST_TURN_WAIT_HOLD_MS = 4 * 60 * 60 * 1000;
+
+/** The turn whose work may count as a wait; endedAtMs is null while it still runs. */
+export interface LastTurn {
+  readonly runId: string;
+  readonly endedAtMs: number | null;
+}
+
+/** A thread shell's latest run as the turn whose leftover work may count as a wait. */
+export function shellLastTurn(
+  shell: Pick<OrchestrationV2ThreadShell, "latestRunId" | "latestRunCompletedAt">,
+): LastTurn | undefined {
+  return shell.latestRunId == null
+    ? undefined
+    : {
+        runId: shell.latestRunId,
+        endedAtMs:
+          shell.latestRunCompletedAt == null
+            ? null
+            : DateTime.toEpochMillis(shell.latestRunCompletedAt),
+      };
+}
+
+/**
+ * The agent expects to hear back from this work: it said it waits on it, or the turn that started
+ * it ended less than LAST_TURN_WAIT_HOLD_MS ago with it still running, which the provider's own
+ * completion notice would have answered.
  */
 export function backgroundTaskOwesWake(
   task: Pick<PendingBackgroundWorkTask, "kind" | "awaited" | "runId" | "taskId">,
-  latestRunId: string | null | undefined,
+  lastTurn: LastTurn | undefined,
+  nowMs: number,
 ): boolean {
+  if (backgroundWorkHoldsCompletion([task])) return true;
   return (
-    backgroundWorkHoldsCompletion([task]) ||
-    (task.runId !== undefined && task.runId === latestRunId && !isPullRequestWatchTask(task))
+    lastTurn !== undefined &&
+    task.runId !== undefined &&
+    task.runId === lastTurn.runId &&
+    !isPullRequestWatchTask(task) &&
+    (lastTurn.endedAtMs === null || nowMs - lastTurn.endedAtMs < LAST_TURN_WAIT_HOLD_MS)
   );
 }
 
 // Commands and monitors are as often a dev server or its watchdog as a wait, so they hold
-// only when the agent marks them awaited.
+// completion only when the agent marks them awaited; backgroundTaskOwesWake adds the bounded
+// last-turn case for settling and restart wakes.
 function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind"]): boolean {
   switch (kind) {
     case "command":
@@ -239,6 +274,7 @@ function pendingTaskFromTurnItem(
   const named = {
     taskId,
     ...(description === undefined ? {} : { description }),
+    ...(item.runId == null ? {} : { runId: RunId.make(String(item.runId)) }),
     // Clients find the turn item by this key when the task id is not the item's.
     ...(taskId === (item.nativeItemRef?.nativeId || String(item.id))
       ? {}
