@@ -10,7 +10,7 @@ import {
   resolveHostFilter,
   savedHostFilter,
   toggleHostFilter,
-  unreachableChosenHosts,
+  unreachableShownHosts,
 } from "./hostFilter.ts";
 import type { EnvironmentConnectionSummary } from "./presentation.ts";
 
@@ -129,17 +129,22 @@ describe("hostFilterAdmits", () => {
   });
 });
 
-describe("unreachableChosenHosts", () => {
-  it("names chosen hosts that are not connected, so their threads read as unknown", () => {
-    const options = hostFilterOptions([
-      environment("studio"),
-      environment("desktop", { connectionState: "reconnecting" }),
-      environment("laptop", { connectionState: "offline" }),
-    ]);
-    expect(
-      unreachableChosenHosts([studio, laptop], options).map((option) => option.environmentId),
-    ).toEqual([laptop]);
-    expect(unreachableChosenHosts([], options)).toEqual([]);
+describe("unreachableShownHosts", () => {
+  const options = hostFilterOptions([
+    environment("studio"),
+    environment("desktop", { connectionState: "reconnecting" }),
+    environment("laptop", { connectionState: "offline" }),
+  ]);
+  const ids = (hosts: ReadonlyArray<{ environmentId: string }>) =>
+    hosts.map((option) => option.environmentId);
+
+  it("names every shown host that is not connected while a filter is on", () => {
+    expect(ids(unreachableShownHosts([studio, laptop], options, new Set()))).toEqual([laptop]);
+  });
+
+  it("names unconnected hosts whose threads are listed when nothing is filtered", () => {
+    expect(ids(unreachableShownHosts([], options, new Set([studio, desktop])))).toEqual([desktop]);
+    expect(unreachableShownHosts([], options, new Set())).toEqual([]);
   });
 });
 

@@ -123,12 +123,21 @@ export function isHostReachable(connectionState: EnvironmentConnectionPhase): bo
   return connectionState === "connected";
 }
 
-/** Chosen hosts whose thread list this client cannot know right now. */
-export function unreachableChosenHosts(
+/**
+ * Shown hosts whose thread list this client cannot know right now: with a filter, every host it
+ * shows (an empty list there needs explaining); without one, every host whose last known threads
+ * are listed as if current. A host the filter hides has nothing listed to explain.
+ */
+export function unreachableShownHosts(
   chosen: ReadonlyArray<EnvironmentId>,
   options: ReadonlyArray<HostFilterOption>,
+  hostsWithListedThreads: ReadonlySet<EnvironmentId>,
 ): ReadonlyArray<HostFilterOption> {
   return options.filter(
-    (option) => chosen.includes(option.environmentId) && !isHostReachable(option.connectionState),
+    (option) =>
+      !isHostReachable(option.connectionState) &&
+      (chosen.length > 0
+        ? chosen.includes(option.environmentId)
+        : hostsWithListedThreads.has(option.environmentId)),
   );
 }

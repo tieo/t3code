@@ -77,7 +77,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
-import { unreachableChosenHosts } from "@t3tools/client-runtime/state/host-filter";
+import { unreachableShownHosts } from "@t3tools/client-runtime/state/host-filter";
 
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
@@ -1262,7 +1262,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const hostScopeOptions = hostScope.options.filter((option) =>
     hostScopeIds.includes(option.environmentId),
   );
-  const unreachableHosts = unreachableChosenHosts(hostScopeIds, hostScope.options);
+  const unreachableHosts = unreachableShownHosts(
+    hostScopeIds,
+    hostScope.options,
+    new Set(threads.map((thread) => thread.environmentId)),
+  );
   const scopedProjectGroups = chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = chosenScopeProjectKeys;

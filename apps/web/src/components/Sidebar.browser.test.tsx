@@ -1126,6 +1126,123 @@ describe("sidebar thread card layout", () => {
 });
 
 describe("sidebar host filter", () => {
+  const reconnectingHostSetup = (stack: DisposableStack) => {
+    const server = EnvironmentId.make("studio");
+    const laptop = EnvironmentId.make("laptop");
+    const spare = EnvironmentId.make("spare");
+    const serverProject = { ...project("server-app"), environmentId: server };
+    const laptopProject = { ...project("laptop-app"), environmentId: laptop };
+    vi.mocked(useProjects).mockReturnValue([serverProject, laptopProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      makeThreadFixture({
+        environmentId: server,
+        id: ThreadId.make("server-thread"),
+        projectId: serverProject.id,
+        title: "Server thread",
+      }),
+      makeThreadFixture({
+        environmentId: laptop,
+        id: ThreadId.make("laptop-thread"),
+        projectId: laptopProject.id,
+        title: "Laptop thread",
+      }),
+    ]);
+    vi.mocked(useHostFilterOptions).mockReturnValue([
+      { environmentId: laptop, label: "laptop", connectionState: "reconnecting", isPinned: false },
+      { environmentId: server, label: "studio", connectionState: "connected", isPinned: false },
+      { environmentId: spare, label: "spare", connectionState: "connected", isPinned: false },
+    ]);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: server, projectId: serverProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    stack.defer(() => useUiStateStore.getState().setSidebarHiddenHostIds([]));
+    return { server, laptop, spare };
+  };
+
+  it("shows an unreachable host's state with or without a filter, and never for a hidden host", async () => {
+    using stack = new DisposableStack();
+    const { laptop } = reconnectingHostSetup(stack);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("Laptop thread")).toBeVisible();
+    // Unfiltered, the laptop's listed threads are only its last known ones; the sidebar says so.
+    await expect.element(screen.getByText("Reconnecting", { exact: false })).toBeVisible();
+
+    await act(() => useUiStateStore.getState().setSidebarHiddenHostIds([laptop]));
+    await expect.poll(() => screen.getByText("Reconnecting", { exact: false }).query()).toBeNull();
+  });
+
+  it.each([
+    { name: "narrow", width: 208 },
+    { name: "usual", width: 256 },
+    { name: "wide", width: 480 },
+  ])(
+    "$name sidebar: the filter chip and host card are neither covered nor clipped",
+    async ({ width }) => {
+      using stack = new DisposableStack();
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      stack.defer(() => style.remove());
+      const { spare } = reconnectingHostSetup(stack);
+      useUiStateStore.getState().setSidebarHiddenHostIds([spare]);
+      await using screen = await render(
+        <SidebarProvider>
+          <div className="flex h-[700px] min-w-0 flex-col overflow-hidden" style={{ width }}>
+            <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          </div>
+        </SidebarProvider>,
+      );
+      const chip = screen.getByRole("group", { name: "Filter" });
+      const card = screen.getByText("Reconnecting", { exact: false });
+      await expect.element(chip).toBeVisible();
+      await expect.element(card).toBeVisible();
+      const regions = {
+        search: screen.getByLabelText("Search threads").element().closest<HTMLElement>("div")!,
+        chip: chip.element() as HTMLElement,
+        card: (card.element() as HTMLElement).closest<HTMLElement>('[role="status"]')!,
+      };
+      // Every edge of a region is drawn by the region itself: nothing covers it and no ancestor clips it.
+      for (const [name, element] of Object.entries(regions)) {
+        const box = element.getBoundingClientRect();
+        const inset = 1.5;
+        const points = [
+          [box.left + box.width / 2, box.top + inset],
+          [box.left + box.width / 2, box.bottom - inset],
+          [box.left + inset, box.top + box.height / 2],
+          [box.right - inset, box.top + box.height / 2],
+        ];
+        for (const [x, y] of points) {
+          const hit = document.elementFromPoint(x!, y!);
+          expect(
+            hit !== null && element.contains(hit),
+            `${name} at ${Math.round(x!)},${Math.round(y!)}`,
+          ).toBe(true);
+        }
+      }
+      const boxes = Object.entries(regions).map(
+        ([name, element]) => [name, element.getBoundingClientRect()] as const,
+      );
+      for (const [index, [name, box]] of boxes.entries()) {
+        for (const [otherName, other] of boxes.slice(index + 1)) {
+          const overlap =
+            Math.max(0, Math.min(box.right, other.right) - Math.max(box.left, other.left)) *
+            Math.max(0, Math.min(box.bottom, other.bottom) - Math.max(box.top, other.top));
+          expect(overlap, `${name} overlaps ${otherName}`).toBe(0);
+        }
+      }
+    },
+  );
+
   it("narrows threads to the chosen hosts and keeps an unreachable host's threads unknown", async () => {
     using stack = new DisposableStack();
     const server = EnvironmentId.make("studio");
