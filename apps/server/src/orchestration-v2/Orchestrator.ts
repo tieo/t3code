@@ -206,7 +206,7 @@ import {
   runtimeModeCeilingRefusal,
   threadsStartingWork,
 } from "./DispatchModeLimit.ts";
-import { delegateLimitHolds } from "./DelegatedLimitWait.ts";
+import { type DelegateLimitHold, delegateLimitHold } from "./DelegatedLimitWait.ts";
 import {
   applyToProjection,
   emptyProjection,
@@ -2999,11 +2999,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     messageId: MessageId,
     notification: OrchestrationV2ThreadProjection["messages"][number]["notification"],
   ) {
+    const question = messageId.startsWith("message:delegated-task-question:");
+    // A usage-limit notice is stale once its task ended; other updates never are.
+    const limitNotice = messageId.startsWith("message:delegated-task-limit:");
     if (
       notification?.source.kind !== "delegated_task" ||
       notification.outcome !== "updated" ||
-      // Other updates, such as a usage-limit notice, do not answer to a question.
-      !messageId.startsWith("message:delegated-task-question:")
+      (!question && !limitNotice)
     )
       return false;
     const source = notification.source;
@@ -3020,9 +3022,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const childThreadId = task.childThreadId;
     if (
       childThreadId === null ||
-      ["completed", "failed", "cancelled", "interrupted"].includes(task.status)
+      ["completed", "failed", "cancelled", "interrupted"].includes(task.status) ||
+      task.result !== null
     )
       return true;
+    if (limitNotice) return false;
     const child = yield* projectionStore
       .getThreadRecords(childThreadId, ["runtimeRequests"])
       .pipe(
@@ -17671,12 +17675,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       awaitsRestartContinuation,
     ).pipe(Effect.map((pending) => pending.includes(true)));
 
-  /** A delegated child whose run ended on a usage limit it can come back from keeps its task open. */
-  const childAwaitsLimitContinue = Effect.fnUntraced(function* (
+  /** How a delegated child's usage-limit failure holds its task, or null when it is no such failure. */
+  const delegateLimitHoldOf = Effect.fnUntraced(function* (
     childThreadId: ThreadId,
     resultRun: OrchestrationV2Run,
   ) {
-    if (resultRun.status !== "failed") return false;
+    if (resultRun.status !== "failed") return null;
     const child = yield* projectionStore.getThreadRecords(childThreadId, ["turnItems"], {
       turnItemTypes: ["error"],
       turnItemRunIds: [resultRun.id],
@@ -17688,17 +17692,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       thread.deletedAt !== null ||
       thread.settledOverride === "settled"
     )
-      return false;
+      return null;
     const failure = latestRootProviderFailure(resultRun, child.turnItems);
-    if (failure?.class !== "usage_limit") return false;
-    return delegateLimitHolds({
+    if (failure?.class !== "usage_limit") return null;
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+    return delegateLimitHold({
       runId: resultRun.id,
       endedMs: DateTime.toEpochMillis(resultRun.completedAt ?? resultRun.requestedAt),
       resetAt: failure.resetAt,
       limitRecovery: thread.limitRecovery,
+      autoResume: settings.autoResumeLimitedThreads,
       nowMs: DateTime.toEpochMillis(yield* DateTime.now),
     });
   });
+  /** A delegated child whose run ended on a usage limit it can come back from keeps its task open. */
+  const childAwaitsLimitContinue = (childThreadId: ThreadId, resultRun: OrchestrationV2Run) =>
+    Effect.map(delegateLimitHoldOf(childThreadId, resultRun), (hold) => hold?.holds === true);
 
   const planDelegatedCompletionDelivery = Effect.fn(
     "orchestrationV2.planDelegatedCompletionDelivery",
@@ -18083,11 +18092,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
       // The run T3 continues the task with after the reset, or on another seat, reports it.
-      if (
-        options.task.cancelledRunId === undefined &&
-        (yield* childAwaitsLimitContinue(childThreadId, childRun))
-      )
-        return;
+      let limitHold: DelegateLimitHold | null = null;
+      if (options.task.cancelledRunId === undefined) {
+        limitHold = yield* delegateLimitHoldOf(childThreadId, childRun);
+        if (limitHold?.holds === true) return;
+      }
 
       // A run queued behind the report can end the task without saying anything.
       const reportFrom = { ...childRun, status: outcome };
@@ -18186,7 +18195,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
 
       const now = yield* DateTime.now;
-      const result = subagentResultForRun(childProjection, { ...childRun, status: outcome });
+      const runResult = subagentResultForRun(childProjection, { ...childRun, status: outcome });
+      const result =
+        limitHold?.holds === false && limitHold.reason !== undefined && !cancelled
+          ? { ...runResult, text: `${runResult.text}\n\n${limitHold.reason}` }
+          : runResult;
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
         task,
