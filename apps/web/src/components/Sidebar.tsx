@@ -18,6 +18,7 @@ import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import {
   DndContext,
+  MeasuringStrategy,
   useSensor,
   useSensors,
   type AutoScrollOptions,
@@ -261,6 +262,7 @@ import {
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import {
   SidebarSearchResultRow,
+  sidebarLayoutCardHeightRem,
   SortableThreadRow,
   type SidebarProviderEntry,
   type SidebarSweepAction,
@@ -391,7 +393,28 @@ function scrollSidebarToTop(content: HTMLElement | null) {
 const SIDEBAR_SHELF_SPACER_KEY = "shelf-spacer";
 
 // The height an unmeasured row starts at: a one-line card, the most common row, in px.
-const SIDEBAR_ROW_ESTIMATE = 82;
+// Heights of rows the layout fixes, in rem at the interface font size, before the list measures
+// them. Each list item adds its 1px gap. Cards follow the row layout; drafts, multiline folder
+// rows and the bottom spacer vary, so the list averages what it measures.
+const SIDEBAR_ITEM_ESTIMATE_REM: Readonly<Record<string, number>> = {
+  slim: 2.25,
+  folder: 2.25,
+  more: 2.25,
+  "shelf-header": 2,
+  "folder-header": 2.5,
+  marker: 0,
+};
+// Rows the list mounts while a drag auto-scrolls become drop targets only once measured.
+const SIDEBAR_DND_MEASURING = { droppable: { strategy: MeasuringStrategy.Always } };
+const SIDEBAR_DECORATIVE_ITEM_TYPES = new Set(["marker", "spacer"]);
+let rootFontPx: number | undefined;
+// Read once per load; a later interface font size change only skews first guesses, which the
+// list replaces with measured sizes.
+const remPx = () =>
+  (rootFontPx ??= Math.min(
+    Math.max(Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16, 8),
+    48,
+  ));
 
 function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id">): string {
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
@@ -1233,6 +1256,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   })();
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
+  // Next to the layout: the compiler treats a call taking it as a possible mutation, which would
+  // otherwise rebuild the layout, and with it every row's props, on every render.
+  const cardEstimateRem = sidebarLayoutCardHeightRem(rowLayout) + 0.25;
   const hostScopeOptions = hostScope.options.filter((option) =>
     hostScopeIds.includes(option.environmentId),
   );
@@ -3513,6 +3539,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <DndContext
               sensors={dndSensors}
               autoScroll={isContextDrag ? false : SIDEBAR_AUTO_SCROLL}
+              measuring={SIDEBAR_DND_MEASURING}
               collisionDetection={dndCollisionDetection}
               modifiers={dndModifiers}
               onDragStart={handleThreadDragStart}
@@ -3639,24 +3666,44 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   };
                   const from = isContextDrag ? null : (dragState?.activeSection ?? null);
                   const items: SidebarVirtualListItem[] = [];
-                  const add = (key: string, type: string, render: () => ReactNode) =>
-                    items.push({ key, type, render });
-                  add("draft-sessions", "drafts", () => (
-                    <SidebarDraftBlock
-                      key="draft-sessions"
-                      draftIds={draftIds}
-                      routeDraftComposer={routeDraftComposer}
-                      terminalLabels={draftTerminalLabels}
-                      jumpLabelByDraftId={draftJumpLabelById}
-                      projectByKey={projectByKey}
-                      projectIconFallbacksByKey={projectIconFallbacksByKey}
-                      projectDisplayNameByKey={projectDisplayNameByKey}
-                      routeDraftId={routeDraftIdForRows}
-                      layout={rowLayout}
-                      onNavigateToDraft={navigateToDraft}
-                      onDraftContextMenu={handleDraftContextMenu}
-                    />
-                  ));
+                  const rem = remPx();
+                  const add = (
+                    key: string,
+                    type: string,
+                    render: () => ReactNode,
+                    decorative = SIDEBAR_DECORATIVE_ITEM_TYPES.has(type),
+                  ) => {
+                    const estimateRem = SIDEBAR_ITEM_ESTIMATE_REM[type];
+                    items.push({
+                      key,
+                      type,
+                      node: render(),
+                      decorative,
+                      ...(estimateRem === undefined ? {} : { estimate: estimateRem * rem + 1 }),
+                    });
+                  };
+                  // Always listed: a list whose data starts empty never lays out rows added later.
+                  add(
+                    "draft-sessions",
+                    "drafts",
+                    () => (
+                      <SidebarDraftBlock
+                        key="draft-sessions"
+                        draftIds={draftIds}
+                        routeDraftComposer={routeDraftComposer}
+                        terminalLabels={draftTerminalLabels}
+                        jumpLabelByDraftId={draftJumpLabelById}
+                        projectByKey={projectByKey}
+                        projectIconFallbacksByKey={projectIconFallbacksByKey}
+                        projectDisplayNameByKey={projectDisplayNameByKey}
+                        routeDraftId={routeDraftIdForRows}
+                        layout={rowLayout}
+                        onNavigateToDraft={navigateToDraft}
+                        onDraftContextMenu={handleDraftContextMenu}
+                      />
+                    ),
+                    draftIds.length === 0,
+                  );
                   const rowType = (section: SidebarSection, folderRow?: string) =>
                     folderRow
                       ? folderRowsMultiline
@@ -3912,10 +3959,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   return (
                     <SidebarVirtualList
                       data={items}
-                      estimatedItemSize={SIDEBAR_ROW_ESTIMATE}
-                      // Presentation flattens VoiceOver's list interaction boundary while
-                      // preserving descendant controls.
-                      role="presentation"
+                      estimatedItemSize={cardEstimateRem * rem + 1}
                       fillSpaceKey={shelfSpacerAdded ? SIDEBAR_SHELF_SPACER_KEY : undefined}
                       grow={sidebarListItems.length > 0}
                       retainedKeys={[
@@ -3926,6 +3970,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       // Projected rows (two boundary labels, two hints) extend the scroll range; a range
                       // that shrinks as the target changes clamps scrollTop and flips the target under a
                       // still pointer.
+                      raisedKey={dragState?.activeKey ?? null}
                       footerSpace={dragState !== null ? 120 : 0}
                       className={cn(actionSweep !== null && "**:pointer-events-none")}
                       onViewport={attachTreeRef}
