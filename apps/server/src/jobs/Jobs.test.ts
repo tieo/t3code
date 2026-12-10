@@ -227,6 +227,7 @@ it.live("marks a job lost at once when its runner's pid belongs to another proce
     const dispatched: Array<Dispatched> = [];
     // After a reboot or an OOM kill, the recorded pid can name an unrelated process.
     const stranger = NodeChildProcess.spawn("sleep", ["30"], { stdio: "ignore" });
+    const stoppedUnits: Array<string> = [];
     yield* Effect.gen(function* () {
       const jobs = yield* Jobs.Jobs;
       const started = yield* jobs.start({ threadId, command: "sleep 600", cwd: stateDir });
@@ -240,7 +241,19 @@ it.live("marks a job lost at once when its runner's pid belongs to another proce
       );
       yield* jobs.sweep;
       yield* jobs.sweep;
-    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, launches: false })));
+    }).pipe(
+      Effect.provide(
+        jobsLayer({
+          stateDir,
+          dispatched,
+          launches: false,
+          unit: "t3code-job-lost0000.scope",
+          stoppedUnits,
+        }),
+      ),
+    );
+    // The scope may still hold the dead runner's command; systemd stops only what is in it.
+    assert.deepEqual(stoppedUnits, ["t3code-job-lost0000.scope"]);
     const alive = (() => {
       try {
         process.kill(stranger.pid!, 0);
