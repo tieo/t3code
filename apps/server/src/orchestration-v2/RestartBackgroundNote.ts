@@ -12,7 +12,10 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentProjection";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundTaskOwesWake,
+  backgroundWorkHoldsCompletion,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
@@ -112,7 +115,11 @@ function restartWorkKind(task: OrchestrationV2PendingBackgroundTask): Work["kind
   }
 }
 
-export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTask): Work {
+/** noteRunId: the run the note goes to; work that run left running is a wait it expects to hear from. */
+export function cancelledRosterTaskWork(
+  task: OrchestrationV2PendingBackgroundTask,
+  noteRunId?: OrchestrationV2Run["id"],
+): Work {
   if (task.parentTaskId !== undefined) {
     return {
       kind: "subagent",
@@ -129,7 +136,7 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
         description === undefined ? task.taskId : `${description} (id ${task.taskId})`,
       ) ?? "background task",
     id: task.taskId,
-    ...(task.awaited === true ? { awaited: true as const } : {}),
+    ...(backgroundTaskOwesWake(task, noteRunId) ? { awaited: true as const } : {}),
   };
 }
 
@@ -145,7 +152,7 @@ export function restartCancelledBackgroundWorkNote(
 ): string {
   const omitted = work.length - MAX_NOTE_ENTRIES;
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
+    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own. Output it wrote before then is still where its start said it goes, so read that first, then resume or restart only what you still need and wait for its result:`,
     ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
