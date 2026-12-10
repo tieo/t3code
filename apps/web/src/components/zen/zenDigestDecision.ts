@@ -3,8 +3,15 @@ import type { ThreadUserInputQuestion } from "@t3tools/client-runtime/state/thre
 import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 
 import { zenDigestQuestions, zenDigestReply, type ZenDigestQuestion } from "./zenDigest.logic";
+import { zenCardView } from "./zenMachine";
 import type { ZenQuestionNav } from "./zenQuestionNav";
-import { dispatchZen, giveZenSent, setZenDigestPick, type ZenStoreState } from "./zenStore";
+import {
+  dispatchZen,
+  giveZenSent,
+  setZenDigestPick,
+  useZenStore,
+  type ZenStoreState,
+} from "./zenStore";
 
 /** The digest's questions as the card's question block draws them; a pick's value is its label. */
 export function zenDigestAsQuestions(
@@ -36,14 +43,23 @@ export function zenDigestDrafts(
   );
 }
 
+/** What goes out for a pick: the reply, then the note he had typed in the reply box, if any. */
+export function zenDigestSendText(reply: string, note: string): string {
+  const typed = note.trim();
+  return typed.length === 0 ? reply : `${reply}\n\n${typed}`;
+}
+
 /** Sends his picks as one reply to the thread, as the card's reply box would. */
 export function zenSendDigestDecision(
   item: ZenItem,
   questions: ReadonlyArray<ZenDigestQuestion>,
   picks: Readonly<Record<string, string>>,
 ) {
-  const text = zenDigestReply(questions, picks);
-  if (text.length === 0) return;
+  const reply = zenDigestReply(questions, picks);
+  if (reply.length === 0) return;
+  // His typed note goes out with the pick, never overwritten by it.
+  const machine = useZenStore.getState().machine;
+  const text = zenDigestSendText(reply, machine.dock[zenCardView(machine).dockKey] ?? "");
   giveZenSent({
     item,
     kind: "answer",
