@@ -25,14 +25,15 @@ import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
+const ModelChainList = Schema.Array(ModelChainEntry).annotate({
+  description:
+    "Models in order, each a provider driver and model, served by any seat of that driver in `seatGroup` (or ungrouped seats without one), or only by `instanceId` when set. The first starts new threads; an imported session starts on the first with room. With `continueLimitedThreadsDownModelChain` on, a thread out of usage moves to the first model with room, above or below its own.",
+});
 const PreferenceFields = {
   defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
   newWorktreesStartFromOrigin: ServerSettings.fields.newWorktreesStartFromOrigin,
   enableProviderUpdateChecks: ServerSettings.fields.enableProviderUpdateChecks,
-  modelChain: Schema.Array(ModelChainEntry).annotate({
-    description:
-      "Models in order, each a provider driver and model, served by any seat of that driver in `seatGroup` (or ungrouped seats without one), or only by `instanceId` when set. The first starts new threads; with `continueLimitedThreadsDownModelChain` on, a thread out of usage continues on the next one with room.",
-  }),
+  modelChain: ModelChainList,
   continueLimitedThreadsDownModelChain: ServerSettings.fields.continueLimitedThreadsDownModelChain,
   backgroundActivity: Schema.Struct({ profile: BackgroundActivityProfileSelection }),
   sourceControlWritingStyle: Schema.Struct({
@@ -97,7 +98,7 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
     defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
     newWorktreesStartFromOrigin: ServerSettingsPatch.fields.newWorktreesStartFromOrigin,
     enableProviderUpdateChecks: ServerSettingsPatch.fields.enableProviderUpdateChecks,
-    modelChain: ServerSettingsPatch.fields.modelChain,
+    modelChain: Schema.optionalKey(ModelChainList),
     continueLimitedThreadsDownModelChain:
       ServerSettingsPatch.fields.continueLimitedThreadsDownModelChain,
     backgroundActivity: Schema.optionalKey(Schema.Struct({ profile: BackgroundActivityProfile })),
