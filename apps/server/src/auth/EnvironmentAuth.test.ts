@@ -1123,6 +1123,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       ),
     );
 
+    it.effect("takes a DPoP authorization over this origin's own session cookie", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const key = makeDpopKey();
+        // The page's own session, which the browser also sends to the paths this origin forwards.
+        const page = yield* serverAuth.issueSession({ label: "Owner" });
+        const { access_token: token } = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+          "desktop-bootstrap-token",
+          ["orchestration:read"],
+          requestMetadata,
+          { proofKeyThumbprint: key.thumbprint },
+        );
+        const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+        const url = "/peers/linked/api/auth/websocket-ticket/rpc";
+        const request = {
+          method: "POST",
+          url,
+          originalUrl: url,
+          cookies: { [sessions.cookieName]: page.token },
+          headers: {
+            host: "t3.example.test",
+            "sec-fetch-site": "same-origin",
+            authorization: `DPoP ${token}`,
+            dpop: key.sign({ method: "POST", url: `http://t3.example.test${url}`, token, iat }),
+          },
+        } as never;
+        const verified = yield* serverAuth.authenticateHttpRequest(request);
+        expect(verified.sessionId).not.toBe(page.sessionId);
+        expect(verified.proofKeyThumbprint).toBe(key.thumbprint);
+      }).pipe(
+        Effect.provide(layerEnvironmentAuth({ desktopBootstrapToken: "desktop-bootstrap-token" })),
+      ),
+    );
+
     it.effect("rejects a replayed proof on a bound RPC socket ticket", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
