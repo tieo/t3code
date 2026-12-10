@@ -144,6 +144,7 @@ const decodeDigestBody = Schema.decodeUnknownOption(
       context: ThreadDigest.fields.context,
       contextMissing: ThreadDigest.fields.contextMissing,
       runFailure: ThreadDigest.fields.runFailure,
+      followUpOf: ThreadDigest.fields.followUpOf,
     }),
   ),
 );
@@ -179,6 +180,9 @@ const toDigest = (row: DigestRow): ThreadDigest => {
       ? { decided: body.value.decided }
       : {}),
     ...(body?._tag === "Some" && body.value.title !== undefined ? { title: body.value.title } : {}),
+    ...(body?._tag === "Some" && body.value.followUpOf !== undefined
+      ? { followUpOf: body.value.followUpOf }
+      : {}),
     ...(body?._tag === "Some" && body.value.runFailure !== undefined
       ? { runFailure: body.value.runFailure }
       : {}),
@@ -517,6 +521,7 @@ export class InfoItems extends Context.Service<
               | "startedByHim"
               | "context"
               | "contextMissing"
+              | "followUpOf"
             >;
           },
     ) => Effect.Effect<boolean, InfoItemsStorageError>;
@@ -1644,6 +1649,7 @@ const make = Effect.gen(function* () {
               | "startedByHim"
               | "context"
               | "contextMissing"
+              | "followUpOf"
             >;
           },
     ) {

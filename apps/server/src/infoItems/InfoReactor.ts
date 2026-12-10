@@ -351,7 +351,11 @@ const make = Effect.gen(function* () {
     };
     const carried = yield* infos.earlierDigest(threadId, {
       before: endedAt,
-      since: lastTyped === undefined ? null : DateTime.formatIso(lastTyped.createdAt),
+      // The card a follow-up was asked from ended before the follow-up was typed.
+      since:
+        lastTyped === undefined || followUp !== undefined
+          ? null
+          : DateTime.formatIso(lastTyped.createdAt),
     });
     const input = buildDigestInput({
       carried:
@@ -508,6 +512,16 @@ const make = Effect.gen(function* () {
       digest: {
         asks: input.asks,
         startedByHim,
+        ...(followUp === undefined
+          ? {}
+          : {
+              // The card the follow-up came from, kept for the card to show above the answer.
+              followUpOf: {
+                runId: followUp.runId,
+                ...(carried?.title === undefined ? {} : { title: carried.title }),
+                headlines: carried?.headlines ?? [],
+              },
+            }),
         ...(answer.title === null ? {} : { title: answer.title }),
         ...(answer.context === null ? {} : { context: answer.context }),
         ...(gated.missing.length === 0

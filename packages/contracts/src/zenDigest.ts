@@ -142,10 +142,24 @@ export const ZenDigestRunFailure = Schema.Struct({
 });
 export type ZenDigestRunFailure = typeof ZenDigestRunFailure.Type;
 
+export const ZenDigestFollowUpOf = Schema.Struct({
+  runId: RunId,
+  title: Schema.optional(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_TITLE_LIMIT))),
+  headlines: Schema.Array(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_HEADLINE_LIMIT))).check(
+    Schema.isMaxLength(6),
+  ),
+});
+export type ZenDigestFollowUpOf = typeof ZenDigestFollowUpOf.Type;
+
 export const ThreadDigest = Schema.Struct({
   threadId: ThreadId,
   /** What the card decides or the one thing to know; absent on digests made before v3. */
   title: Schema.optional(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_TITLE_LIMIT))),
+  /**
+   * Set when the run was started by a follow-up asked from a card: the card's own run and what it
+   * said, so the card shows it above the answer. Absent on every other digest.
+   */
+  followUpOf: Schema.optional(ZenDigestFollowUpOf),
   /** Set with status failed when the run itself failed or was interrupted, not the digest. */
   runFailure: Schema.optional(ZenDigestRunFailure),
   /**

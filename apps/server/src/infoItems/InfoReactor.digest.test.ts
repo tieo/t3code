@@ -345,6 +345,59 @@ it.effect("a follow-up whose text equals an option's label leaves the decision o
   ),
 );
 
+it.effect("the digest of a follow-up's run answers the follow-up and keeps the card it came from", () => {
+  prompts.length = 0;
+  return scenario(
+    () => Effect.succeed(answerWith(null)),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        // The card's own digest, made for the run before the follow-up was typed.
+        yield* infos.beginDigest({
+          threadId: thread,
+          runId: "run-card",
+          endedAt: "1970-01-01T00:00:30.000Z",
+          messageIds: [],
+        });
+        yield* infos.finishDigest({
+          runId: "run-card",
+          status: "ready",
+          model: "m",
+          digest: {
+            asks: [],
+            title: "Tab order, two rows",
+            parts: [
+              {
+                kind: "result" as const,
+                answers: null,
+                topic: "Tab order",
+                headline: "Both changes are in.",
+                blocks: [],
+                focus: null,
+                facts: [],
+                state: "done" as const,
+                user_action: null,
+              },
+            ],
+            blocks: [],
+          },
+        });
+        yield* complete;
+        const digest = yield* digestOf(infos);
+        // His follow-up is his newest typed message, so the answer links to it.
+        assert.deepStrictEqual(digest?.asks, [{ id: "U1", messageId: MessageId.make("m-typed") }]);
+        assert.strictEqual(digest?.parts[0]?.answers, "U1");
+        assert.deepStrictEqual(digest?.followUpOf, {
+          runId: RunId.make("run-card"),
+          title: "Tab order, two rows",
+          headlines: ["Both changes are in."],
+        });
+        // The model sees the card as context, never as something to digest again.
+        assert.include(prompts.find((entry) => entry.startsWith("You turn")) ?? "", "<earlier_card>Tab order, two rows\nBoth changes are in.</earlier_card>");
+      }),
+    asFollowUp("why?"),
+  );
+});
+
 it.effect("a run his typed message did not start never closes a decision", () =>
   scenario(
     (decisionId) => Effect.succeed(answerWith({ item: decisionId, option: "Two rows" })),
