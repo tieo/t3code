@@ -606,3 +606,37 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 });
+
+describe("a follow-up asked from a Zen card", () => {
+  it.effect("is dispatched with the card it came from", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({});
+      const zenFollowUp = { runId: RunId.make("run-card"), about: "The SSD offer" };
+      const send = yield* Effect.forkChild(
+        Effect.exit(
+          h.commands.startTurn.run(h.registry, {
+            environmentId: ENVIRONMENT_ID,
+            input: {
+              threadId: THREAD_ID,
+              message: {
+                messageId: MessageId.make("follow-up"),
+                role: "user",
+                text: "Why is it cheaper?",
+                attachments: [],
+                zenFollowUp,
+              },
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              dispatchMode: "auto",
+            },
+          }),
+        ),
+        { startImmediately: true },
+      );
+      const request = yield* Queue.take(h.requests);
+      yield* Deferred.succeed(request.reply, { sequence: 1 });
+      yield* Fiber.join(send);
+      expect(request.command).toMatchObject({ type: "message.dispatch", zenFollowUp });
+    }),
+  );
+});

@@ -216,6 +216,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
     readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
     readonly context?: import("@t3tools/contracts").OrchestrationMessageContext;
     readonly idleCompaction?: import("@t3tools/contracts").OrchestrationV2IdleCompaction;
+    /** Set when the message was asked from a Zen card: the card it is about. */
+    readonly zenFollowUp?: import("@t3tools/contracts").OrchestrationV2ZenFollowUp;
   };
   readonly modelSelection?: ModelSelection;
   /** The thread model the sender saw when it picked `modelSelection`; see `message.dispatch`. */
@@ -952,6 +954,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ...(input.message.idleCompaction === undefined
           ? {}
           : { idleCompaction: input.message.idleCompaction }),
+        ...(input.message.zenFollowUp === undefined
+          ? {}
+          : { zenFollowUp: input.message.zenFollowUp }),
         attachments,
         ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
         ...(input.modelSelection === undefined
@@ -990,6 +995,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       ...(input.message.idleCompaction === undefined
         ? {}
         : { idleCompaction: input.message.idleCompaction }),
+      ...(input.message.zenFollowUp === undefined
+        ? {}
+        : { zenFollowUp: input.message.zenFollowUp }),
       attachments,
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       ...(input.modelSelection === undefined
