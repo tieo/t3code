@@ -1,9 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
-import { ConnectionBlockedError, hasRelayRoute } from "@t3tools/client-runtime/connection";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { hasRelayRoute } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
-import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
@@ -14,11 +12,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
-import {
-  connectExpectedPairingUrl,
-  connectPairingUrl,
-  environmentPresentations,
-} from "../../state/environments.ts";
+import { connectPairingUrl, environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -27,7 +21,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { cameraPermission, QrScanner, requestCameraPermission } from "../../ui/QrScanner.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { confirmAlert, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
+import { dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { CloudEnvironmentRows } from "./EnvironmentRows.tsx";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
@@ -36,8 +30,6 @@ const SCAN_CARD_HEIGHT = 250;
 const SCAN_RETICLE_SIZE = 150;
 const SCAN_RETICLE_TOP = 36;
 const SCAN_RETICLE_RADIUS = 28;
-
-const isConnectionBlockedError = Schema.is(ConnectionBlockedError);
 
 function firstError(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
@@ -136,13 +128,6 @@ export function AddEnvironmentScreen() {
         if (!mountedRef.current) return;
         setConnecting(false);
         if (result._tag !== "Success") {
-          const failure = Cause.squash(result.cause);
-          // The address answers as an environment this app lists; the code is still unspent.
-          const saved = isConnectionBlockedError(failure) ? failure.savedEnvironmentId : undefined;
-          if (saved !== undefined && isConnectionBlockedError(failure)) {
-            void pairListedAgain(saved, buildPairingUrl(host, code), failure.message);
-            return;
-          }
           setError(firstError(result.cause));
           return;
         }
@@ -150,34 +135,6 @@ export function AddEnvironmentScreen() {
         navigation.goBack();
       },
     );
-  };
-
-  const pairListedAgain = async (
-    environmentId: EnvironmentId,
-    pairingUrl: string,
-    message: string,
-  ) => {
-    const label =
-      appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId)?.entry
-        .target.label ?? environmentId;
-    const confirmed = await confirmAlert({
-      title: mNow(msg`Pair ${{ environment: label }} again`),
-      message,
-      confirmTitle: mNow(msg("Pair again")),
-    });
-    if (!confirmed || !mountedRef.current) return;
-    setConnecting(true);
-    const result = await runAtomCommand(appAtomRegistry, connectExpectedPairingUrl, {
-      pairingUrl,
-      expectedEnvironmentId: environmentId,
-    });
-    if (!mountedRef.current) return;
-    setConnecting(false);
-    if (result._tag !== "Success") {
-      setError(firstError(result.cause));
-      return;
-    }
-    if (navigation.isFocused()) navigation.goBack();
   };
 
   const cameraActive = cameraGranted && !scanComplete;
