@@ -179,10 +179,6 @@ export function ZenItem(props: ZenItemProps) {
     ...item.openItems.map((openItem) => ({ at: openItem.createdAt, openItem, section: null })),
     ...sections.map((section) => ({ at: section.createdAt, openItem: null, section })),
   ].toSorted((left, right) => left.at.localeCompare(right.at));
-  // The open question sits on the reply; every other section stays in the card.
-  const dockQuestion =
-    card.active?.kind === "question" && card.active.ended === null ? card.active : null;
-
   const moreMenu = (
     <ZenMoreMenu
       onFullMessage={() => setShowFull((open) => !open)}
@@ -271,7 +267,7 @@ export function ZenItem(props: ZenItemProps) {
                 disabled={!props.online || section.ended !== null}
                 decided={section.ended !== null}
               />
-            ) : section === dockQuestion ? null : (
+            ) : (
               <ZenQuestionItem
                 item={item}
                 machine={machine}
@@ -321,19 +317,6 @@ export function ZenItem(props: ZenItemProps) {
       sectionsWaiting={waitingCount > 0 || loading}
       online={props.online}
       disabled={props.ended}
-      questions={
-        dockQuestion === null ? null : (
-          <ZenQuestionItem
-            item={item}
-            machine={machine}
-            online={props.online}
-            phone={phone}
-            threadRef={threadRef}
-            userInput={dockQuestion.userInput}
-            ended={false}
-          />
-        )
-      }
       done={
         actions.done ? (
           <ZenDoneButton

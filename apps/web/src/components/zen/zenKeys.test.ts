@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { zenKeyAction, zenNextQuestion, type ZenKeyContext } from "./zenKeys";
+import { zenKeyAction, zenNextQuestion, zenTabLabel, type ZenKeyContext } from "./zenKeys";
 
 const options = (...recommended: boolean[]) => recommended.map((value) => ({ recommended: value }));
 const one: ZenKeyContext = {
@@ -68,6 +68,11 @@ describe("zenKeyAction", () => {
     expect(zenKeyAction("ArrowRight", false, one)).toEqual({ type: "step", direction: 1 });
     expect(zenKeyAction("ArrowLeft", false, one)).toEqual({ type: "step", direction: -1 });
   });
+
+  it("moves between the tabs of several questions with the horizontal arrows", () => {
+    expect(zenKeyAction("ArrowRight", false, two)).toEqual({ type: "move", to: 1 });
+    expect(zenKeyAction("ArrowLeft", false, two)).toBeNull();
+  });
 });
 
 describe("zenNextQuestion", () => {
@@ -75,5 +80,13 @@ describe("zenNextQuestion", () => {
     expect(zenNextQuestion([{ answered: true }, { answered: false }], 0)).toBe(1);
     expect(zenNextQuestion([{ answered: true }, { answered: true }], 1)).toBe(1);
     expect(zenNextQuestion([{ answered: false }, { answered: true }], 1)).toBe(0);
+  });
+});
+
+describe("zenTabLabel", () => {
+  it("takes the header, else the first two words of the ask, and at most two words", () => {
+    expect(zenTabLabel("Dartboard order", "Which set?")).toBe("Dartboard order");
+    expect(zenTabLabel("", "Which dartboard set should he order?")).toBe("Which dartboard");
+    expect(zenTabLabel("PCIe 3.0 drive at 185 EUR", "x")).toBe("PCIe 3.0");
   });
 });

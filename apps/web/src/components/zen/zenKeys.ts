@@ -53,9 +53,15 @@ export function zenKeyAction(
       return to === active ? null : { type: "move", to };
     }
     case "ArrowRight":
-      return { type: "step", direction: 1 };
-    case "ArrowLeft":
-      return { type: "step", direction: -1 };
+    case "ArrowLeft": {
+      const forward = key === "ArrowRight";
+      // With several questions the horizontal arrows move between their tabs.
+      if (questions.length > 1) {
+        const to = Math.min(questions.length - 1, Math.max(0, active + (forward ? 1 : -1)));
+        return to === active ? null : { type: "move", to };
+      }
+      return { type: "step", direction: forward ? 1 : -1 };
+    }
     case "Backspace":
       return context.canGoBack && !context.replyHasText ? { type: "back" } : null;
     case "Escape":
@@ -75,4 +81,10 @@ export function zenNextQuestion(
     if (!questions[index]!.answered) return index;
   }
   return picked;
+}
+
+/** The short label of a question's tab: its own header, else the first two words of its ask. */
+export function zenTabLabel(header: string, ask: string): string {
+  const words = (header.trim().length > 0 ? header : ask).trim().split(/\s+/);
+  return words.slice(0, 2).join(" ");
 }
