@@ -105,3 +105,33 @@ it.effect(
       expect(big._tag === "MemoryFileError" && big.reason).toBe("too-large");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("save writes through a symlink to its target, keeps the link and the file mode", () =>
+  Effect.gen(function* () {
+    const { fs, path, ctx, memoryDir, files } = yield* setup;
+    const target = path.join(memoryDir, "real.md");
+    yield* fs.writeFileString(target, "alpha");
+    yield* fs.chmod(target, 0o600);
+    const link = path.join(memoryDir, "linked.md");
+    yield* fs.symlink(target, link);
+    const read = yield* files.read(ctx, "project/linked.md");
+    yield* files.save(ctx, "project/linked.md", "beta", read.revision);
+    expect(yield* fs.readLink(link)).toBe(target);
+    expect(yield* fs.readFileString(target)).toBe("beta");
+    expect((yield* fs.stat(target)).mode & 0o777).toBe(0o600);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("save refuses a symlink that resolves outside the memory and rules folders", () =>
+  Effect.gen(function* () {
+    const { fs, path, ctx, memoryDir, files } = yield* setup;
+    const outside = yield* fs.makeTempDirectoryScoped();
+    const target = path.join(outside, "elsewhere.md");
+    yield* fs.writeFileString(target, "alpha");
+    yield* fs.symlink(target, path.join(memoryDir, "out.md"));
+    const read = yield* files.read(ctx, "project/out.md");
+    const error = yield* files.save(ctx, "project/out.md", "beta", read.revision).pipe(Effect.flip);
+    expect(error._tag === "MemoryFileError" && error.reason).toBe("io");
+    expect(yield* fs.readFileString(target)).toBe("alpha");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

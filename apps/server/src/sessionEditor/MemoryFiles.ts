@@ -14,6 +14,19 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Semaphore from "effect/Semaphore";
+
+const locks = new Map<string, Semaphore.Semaphore>();
+
+/** One writer at a time per path, across every memory service instance. */
+const withEffectPathLock = <A, E, R>(key: string, body: Effect.Effect<A, E, R>) => {
+  let lock = locks.get(key);
+  if (lock === undefined) {
+    lock = Semaphore.makeUnsafe(1);
+    locks.set(key, lock);
+  }
+  return lock.withPermits(1)(body);
+};
 
 const MEMORY_INDEX_NAME = "MEMORY.md";
 const MEMORY_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,100}\.md$/;
@@ -212,29 +225,68 @@ export const makeMemoryFiles = Effect.gen(function* () {
     return { id: copyId, bytes: bytes.length };
   });
 
-  /** Writes beside the target and renames over it, after a second check of the revision. */
-  const writeAt = Effect.fn("MemoryFiles.writeAt")(function* (
+  /** Folders a written file may resolve into: the thread's memory folders and its rules' folders. */
+  const allowedRoots = (ctx: MemoryContext) =>
+    Effect.forEach(
+      [
+        ...(ctx.memoryDir === null ? [] : [ctx.memoryDir]),
+        ...(ctx.globalDir === null ? [] : [ctx.globalDir]),
+        ...ctx.rules.map((rule) => path.dirname(rule.path)),
+      ],
+      (dir) => fs.realPath(dir).pipe(Effect.orElseSucceed(() => dir)),
+    );
+
+  /**
+   * Writes beside the target and renames over it, after a second check of the revision. A link is
+   * followed to the file it points at, which keeps the link; one writer per file at a time.
+   */
+  const writeAt = (
+    ctx: MemoryContext,
     resolved: Resolved,
     text: string,
     expectedRevision: string | null,
-  ) {
-    const temp = `${resolved.path}.t3tmp`;
-    yield* fs
-      .makeDirectory(resolved.dir, { recursive: true })
-      .pipe(Effect.mapError(io(resolved.id)));
-    yield* fs.writeFileString(temp, text).pipe(Effect.mapError(io(resolved.id)));
-    const now = yield* readIfExists(fs, resolved.path, resolved.id);
-    const nowRevision = Option.isSome(now) ? sha(now.value) : null;
-    if (nowRevision !== expectedRevision) {
-      yield* fs.remove(temp).pipe(Effect.ignore);
-      return yield* new MemoryFileConflictError({
-        fileId: resolved.id,
-        current: Option.isSome(now) ? textOf(resolved, now.value) : null,
-        attempted: text,
-      });
-    }
-    yield* fs.rename(temp, resolved.path).pipe(Effect.mapError(io(resolved.id)));
-  });
+  ) =>
+    withEffectPathLock(
+      resolved.path,
+      Effect.gen(function* () {
+        yield* fs
+          .makeDirectory(resolved.dir, { recursive: true })
+          .pipe(Effect.mapError(io(resolved.id)));
+        const target = yield* fs
+          .realPath(resolved.path)
+          .pipe(Effect.orElseSucceed(() => resolved.path));
+        if (target !== resolved.path) {
+          const roots = yield* allowedRoots(ctx);
+          if (!roots.some((root) => target === root || target.startsWith(`${root}${path.sep}`))) {
+            return yield* new MemoryFileError({
+              reason: "io",
+              fileId: resolved.id,
+              detail: `The file is a link to ${target}, outside the memory and rules folders.`,
+            });
+          }
+        }
+        const temp = `${target}.t3tmp.${NodeCrypto.randomUUID()}`;
+        const mode = yield* fs.stat(target).pipe(
+          Effect.map((info) => info.mode & 0o7777),
+          Effect.orElseSucceed(() => null),
+        );
+        const cleanUp = fs.remove(temp, { force: true }).pipe(Effect.ignore);
+        yield* Effect.gen(function* () {
+          yield* fs.writeFileString(temp, text).pipe(Effect.mapError(io(resolved.id)));
+          if (mode !== null) yield* fs.chmod(temp, mode).pipe(Effect.mapError(io(resolved.id)));
+          const now = yield* readIfExists(fs, target, resolved.id);
+          const nowRevision = Option.isSome(now) ? sha(now.value) : null;
+          if (nowRevision !== expectedRevision) {
+            return yield* new MemoryFileConflictError({
+              fileId: resolved.id,
+              current: Option.isSome(now) ? textOf(resolved, now.value) : null,
+              attempted: text,
+            });
+          }
+          yield* fs.rename(temp, target).pipe(Effect.mapError(io(resolved.id)));
+        }).pipe(Effect.onError(() => cleanUp));
+      }),
+    );
 
   const indexLineFor = (name: string, text: string) => {
     const description = /^description:\s*(.+)$/m.exec(text)?.[1]?.trim();
@@ -291,7 +343,7 @@ export const makeMemoryFiles = Effect.gen(function* () {
         return yield* new MemoryFileError({ reason: "unknown-file", fileId: id });
       if (Option.isSome(current))
         return yield* new MemoryFileError({ reason: "already-exists", fileId: id });
-      yield* writeAt(resolved, text, null);
+      yield* writeAt(ctx, resolved, text, null);
       const indexUpdated = yield* followIndex(ctx, resolved, { add: text });
       return { file: yield* read(ctx, id), copy: null, indexUpdated };
     }
@@ -303,7 +355,7 @@ export const makeMemoryFiles = Effect.gen(function* () {
       });
     }
     const copy = yield* makeCopy(ctx, id, current.value);
-    yield* writeAt(resolved, text, revision);
+    yield* writeAt(ctx, resolved, text, revision);
     return { file: yield* read(ctx, id), copy, indexUpdated: false };
   });
 
@@ -346,6 +398,7 @@ export const makeMemoryFiles = Effect.gen(function* () {
     const current = yield* readIfExists(fs, resolved.path, id);
     if (Option.isSome(current)) yield* makeCopy(ctx, id, current.value);
     yield* writeAt(
+      ctx,
       resolved,
       new TextDecoder().decode(saved.value),
       Option.isSome(current) ? sha(current.value) : null,
