@@ -296,13 +296,15 @@ const TellUserTool = Tool.make("tell_user", {
   dependencies: infoItemDependencies,
 })
   .annotate(Tool.Title, "Tell the user")
+  // Claude Code defers MCP tools behind ToolSearch; deferred, agents end turns without calling it.
+  .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   // It changes nothing in the workspace, so Plan mode lets it through without asking, like send_to_user.
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
 
 const InfoMissRatesTool = Tool.make("info_miss_rates", {
   description:
-    "Per model: result turns ending without tell_user over the last 100, false positives, felt misses today, result checks used today of the daily cap, and whether inferred items show.",
+    "Per model: result turns ending without tell_user over the last 100, false positives, felt misses today, result checks used today of the daily cap with their estimated cost, and whether inferred items show.",
   success: InfoMissRatesResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
