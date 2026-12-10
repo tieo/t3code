@@ -148,6 +148,10 @@
       "types": "./src/linkRequest.ts",
       "default": "./src/linkRequest.ts"
     },
+    "./access-repair": {
+      "types": "./src/accessRepair.ts",
+      "default": "./src/accessRepair.ts"
+    },
     "./linked-thread": {
       "types": "./src/linkedThread.ts",
       "default": "./src/linkedThread.ts"
