@@ -171,6 +171,35 @@ describe("createErrorReporter", () => {
     expect(JSON.stringify(post)).not.toContain("/opt/t3code");
   });
 
+  it("keeps a typical server stack readable when it arrives inside the message", async () => {
+    const { posted, reporter } = harness();
+    reporter.report({
+      kind: "logged",
+      message: "Provider instance failed",
+      error: [
+        "ProviderDriverError: Provider driver 'codex' failed for '/opt/t3code/work'",
+        "    at probeSkills (/opt/t3code/apps/server/src/provider/codexSkills.ts:12:3)",
+        "    at Array.map (<anonymous>)",
+        "    at CodexAppServerHelper.withClient (/opt/t3code/apps/server/src/provider/helper.ts:40:9)",
+        "    at /opt/t3code/node_modules/effect/dist/Effect.js:7:1",
+      ].join("\n"),
+    });
+    await reporter.flush();
+    const [exception] = posted[0]?.event.exception.values;
+    expect(exception.type).toBe("ProviderDriverError");
+    expect(exception.value).toBe("Provider driver 'codex' failed for '[redacted]'");
+    expect(
+      exception.stacktrace.frames.map(
+        (frame: { function: string; filename: string; lineno: number }) =>
+          `${frame.function} ${frame.filename}:${frame.lineno}`,
+      ),
+    ).toEqual([
+      "? node_modules/effect/dist/Effect.js:7",
+      "CodexAppServerHelper.withClient apps/server/src/provider/helper.ts:40",
+      "probeSkills apps/server/src/provider/codexSkills.ts:12",
+    ]);
+  });
+
   it("names an Effect tagged error by its tag", async () => {
     const { posted, reporter } = harness();
     reporter.report({ kind: "rpc", error: { _tag: "ProviderSessionError", message: "gone" } });

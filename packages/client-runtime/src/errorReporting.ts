@@ -28,7 +28,11 @@ export interface ClientErrorReportingOptions {
   readonly surface: ClientSurface;
   readonly release: string;
   readonly tags?: Readonly<Record<string, string>>;
-  readonly createReporter?: (dsn: string, sampleRate: number) => ErrorReporter;
+  readonly createReporter?: (
+    dsn: string,
+    sampleRate: number,
+    environment: string | undefined,
+  ) => ErrorReporter;
   readonly now?: () => number;
   /** Returns a cancel function. */
   readonly setTimer?: (run: () => void, ms: number) => () => void;
@@ -64,10 +68,11 @@ export function createClientErrorReporting(
     });
   const createReporter =
     options.createReporter ??
-    ((dsn: string, sampleRate: number) =>
+    ((dsn: string, sampleRate: number, environment: string | undefined) =>
       createErrorReporter({
         dsn,
         sampleRate,
+        ...(environment === undefined ? {} : { environment }),
         release: options.release,
         platform: "javascript",
         tags: { surface: options.surface, ...options.tags },
@@ -140,7 +145,10 @@ export function createClientErrorReporting(
       if (config !== undefined && dsnByEnvironment.get(environmentId) !== config.dsn) {
         dsnByEnvironment.set(environmentId, config.dsn);
         if (!reporters.has(config.dsn)) {
-          reporters.set(config.dsn, createReporter(config.dsn, config.sampleRate));
+          reporters.set(
+            config.dsn,
+            createReporter(config.dsn, config.sampleRate, config.environment),
+          );
         }
       }
     }
