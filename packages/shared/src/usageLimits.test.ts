@@ -21,6 +21,7 @@ import {
   exhaustedUsageWindow,
   importedSessionStartSelection,
   limitedSendSelection,
+  modelUsageState,
   paceOf,
   paceRemainingPercent,
   resolveNewThreadModelSelection,
@@ -1649,5 +1650,40 @@ describe("isUsageLimitFailureText", () => {
     ["Codex CLI exited with code 1.", false],
   ])("%j is a usage limit: %s", (text, expected) => {
     expect(isUsageLimitFailureText(text)).toBe(expected);
+  });
+});
+
+describe("one model's usage state", () => {
+  const antigravity = provider({
+    instanceId: ProviderInstanceId.make("antigravity"),
+    driver: ProviderDriverKind.make("antigravity"),
+    models: [
+      { slug: "gemini-neon", name: "Gemini", isCustom: false, capabilities: null },
+      { slug: "claude-opus", name: "Claude", isCustom: false, capabilities: null },
+    ],
+    usageLimits: {
+      checkedAt: "2026-09-03T11:55:00.000Z",
+      windows: [
+        { ...window, id: "gemini-weekly", usedPercent: 100, resetsAt: "2026-09-07T00:34:00.000Z" },
+        { ...window, id: "3p-weekly", usedPercent: 30, resetsAt: "2026-09-07T00:34:00.000Z" },
+      ],
+    },
+  });
+
+  it("names the reset of a full model, and room for a model of another bucket", () => {
+    expect(modelUsageState(antigravity, "gemini-neon", now)).toEqual({
+      state: "full",
+      resetsAt: "2026-09-07T00:34:00.000Z",
+    });
+    expect(modelUsageState(antigravity, "claude-opus", now)).toEqual({ state: "room" });
+  });
+
+  it("says unknown for readings too old to tell, never full or room", () => {
+    const stale = {
+      ...antigravity,
+      usageLimits: { ...antigravity.usageLimits!, checkedAt: "2026-09-03T10:00:00.000Z" },
+    };
+    expect(modelUsageState(stale, "gemini-neon", now)).toEqual({ state: "unknown" });
+    expect(modelUsageState(provider({}), "gpt-sol", now)).toEqual({ state: "unknown" });
   });
 });
