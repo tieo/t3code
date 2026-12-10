@@ -335,7 +335,16 @@ export function ZenDigestBody({
  * A card whose digest is pending, failed or missing: the first line of the agent's message, with
  * a quiet mark that no summary is known. A click opens the whole message.
  */
-export function ZenUnknownLine({ line, onOpenFull }: { line: string; onOpenFull: () => void }) {
+export function ZenUnknownLine({
+  line,
+  pending = false,
+  onOpenFull,
+}: {
+  line: string;
+  /** The summary is still being made, so the mark is quiet and says so. */
+  pending?: boolean;
+  onOpenFull: () => void;
+}) {
   const gt = useGT();
   return (
     <SharedTooltipTrigger
@@ -348,11 +357,19 @@ export function ZenUnknownLine({ line, onOpenFull }: { line: string; onOpenFull:
         />
       }
     >
-      <CircleDashedIcon
-        className="mt-1 size-4 shrink-0 text-muted-foreground"
-        role="img"
-        aria-label={gt`No summary yet`}
-      />
+      {pending ? (
+        <LoaderIcon
+          className="mt-1 size-4 shrink-0 text-muted-foreground"
+          role="img"
+          aria-label={gt`Summary on its way`}
+        />
+      ) : (
+        <CircleDashedIcon
+          className="mt-1 size-4 shrink-0 text-muted-foreground"
+          role="img"
+          aria-label={gt`No summary yet`}
+        />
+      )}
       <span className="text-xl leading-snug font-medium tracking-tight text-pretty text-foreground">
         {line}
       </span>

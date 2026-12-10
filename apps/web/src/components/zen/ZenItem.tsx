@@ -10,7 +10,11 @@ import {
   type ThreadPendingUserInput,
 } from "@t3tools/client-runtime/state/thread-requests";
 import type { ZenItem as ZenQueueItem } from "@t3tools/client-runtime/state/zen-queue";
-import type { ProviderApprovalDecision, ScopedThreadRef } from "@t3tools/contracts";
+import type {
+  ProviderApprovalDecision,
+  ScopedThreadRef,
+  ThreadDigestStatus,
+} from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { CircleAlertIcon, ClockIcon, LoaderCircleIcon, XIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -51,7 +55,8 @@ import {
   type ZenPin,
   type ZenSection,
 } from "./zen.logic";
-import { zenDigestQuestions, zenDigestView, zenFirstLine } from "./zenDigest.logic";
+import { zenDigestQuestions, zenDigestView } from "./zenDigest.logic";
+import { zenCardWords } from "./zenPlainText";
 import {
   zenDigestAsQuestions,
   zenDigestDrafts,
@@ -94,20 +99,26 @@ function ZenAgentMessage({ threadRef, itemId }: { threadRef: ScopedThreadRef; it
   return <ZenWords text={text} threadRef={threadRef} />;
 }
 
-/** A card with no digest to show: the first line of the agent's message, marked as no summary. */
+/** A card with no digest to show: the message plainly, or its first line marked as no summary. */
 function ZenFirstWords({
   threadRef,
   itemId,
+  status,
   onOpenFull,
 }: {
   threadRef: ScopedThreadRef;
   itemId: string;
+  status: ThreadDigestStatus | null;
   onOpenFull: () => void;
 }) {
   const text = useAssistantMessageText(threadRef, itemId);
-  const line = text === null ? "" : zenFirstLine(text);
-  if (line.length === 0) return null;
-  return <ZenUnknownLine line={line} onOpenFull={onOpenFull} />;
+  if (text === null || text.trim().length === 0) return null;
+  const words = zenCardWords(status, text);
+  if (words.mode === "plain") return <ZenWords text={words.text} threadRef={threadRef} />;
+  if (words.line.length === 0) return null;
+  return (
+    <ZenUnknownLine line={words.line} pending={words.mode === "pending"} onOpenFull={onOpenFull} />
+  );
 }
 
 export interface ZenItemProps {
@@ -247,6 +258,7 @@ export function ZenItem(props: ZenItemProps) {
         <ZenFirstWords
           threadRef={threadRef}
           itemId={firstMessageId}
+          status={item.digest?.status ?? null}
           onOpenFull={() => setShowFull(true)}
         />
       ) : null}
