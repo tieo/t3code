@@ -32,9 +32,25 @@ export type ShadowVerdict =
       readonly inferred: { readonly kind: "result" | "failure"; readonly text: string };
     };
 
+/** Some models put the whole requested JSON object inside its own `transcription` field. */
+function unwrapTranscription(answer: string): string {
+  if (!answer.startsWith("{")) return answer;
+  try {
+    const parsed: unknown = JSON.parse(answer);
+    return typeof parsed === "object" &&
+      parsed !== null &&
+      "transcription" in parsed &&
+      typeof parsed.transcription === "string"
+      ? parsed.transcription.trim()
+      : answer;
+  } catch {
+    return answer;
+  }
+}
+
 /** The check's answer, or null when it is neither form; an unreadable answer labels nothing. */
 export function parseShadowVerdict(answer: string): ShadowVerdict | null {
-  const trimmed = answer.trim().replace(/^["'`]+|["'`]+$/g, "");
+  const trimmed = unwrapTranscription(answer.trim()).replace(/^["'`]+|["'`]+$/g, "");
   if (/^none\.?$/i.test(trimmed)) return { label: "no_miss" };
   const match = /^(result|failure)\s*:\s*([\s\S]+)$/i.exec(trimmed);
   if (match === null) return null;

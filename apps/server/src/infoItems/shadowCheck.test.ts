@@ -33,6 +33,11 @@ describe("shadow check", () => {
       '"Failure: the deploy could not reach the host"',
       { label: "miss", inferred: { kind: "failure", text: "the deploy could not reach the host" } },
     ],
+    [
+      '{"transcription": "result: Pushed the CI fix to main."}',
+      { label: "miss", inferred: { kind: "result", text: "Pushed the CI fix to main." } },
+    ],
+    ['{"transcription":"none"}', { label: "no_miss" }],
     ["maybe a result", null],
     ["result:   ", null],
   ])("reads %j", (answer, verdict) => {
