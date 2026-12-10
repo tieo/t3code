@@ -8,6 +8,8 @@ import {
   type MemoryGroup,
   type MemoryScope,
 } from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+// @effect-diagnostics-next-line nodeBuiltinImport:off - Hashes file bytes synchronously; Effect has no sha256 API.
 import * as NodeCrypto from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -219,7 +221,7 @@ export const makeMemoryFiles = Effect.gen(function* () {
     id: string,
     bytes: Uint8Array,
   ) {
-    const copyId = `${yield* Clock.currentTimeMillis}-${NodeCrypto.randomUUID().slice(0, 8)}__${flat(id)}`;
+    const copyId = `${yield* Clock.currentTimeMillis}-${SecureRandom.uuidV4Unsafe().slice(0, 8)}__${flat(id)}`;
     yield* fs.makeDirectory(ctx.copiesDir, { recursive: true }).pipe(Effect.mapError(io(id)));
     yield* fs.writeFile(path.join(ctx.copiesDir, copyId), bytes).pipe(Effect.mapError(io(id)));
     return { id: copyId, bytes: bytes.length };
@@ -265,7 +267,7 @@ export const makeMemoryFiles = Effect.gen(function* () {
             });
           }
         }
-        const temp = `${target}.t3tmp.${NodeCrypto.randomUUID()}`;
+        const temp = `${target}.t3tmp.${SecureRandom.uuidV4Unsafe()}`;
         const mode = yield* fs.stat(target).pipe(
           Effect.map((info) => info.mode & 0o7777),
           Effect.orElseSucceed(() => null),

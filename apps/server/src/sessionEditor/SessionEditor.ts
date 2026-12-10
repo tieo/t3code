@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off - Copies, locks and the atomic replace are Promise-based file work shared with the stream rewrite.
 import {
   SessionEditorError,
   type SessionEditorApplyInput,
@@ -14,9 +15,12 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -66,7 +70,7 @@ async function copyBeside(path: string): Promise<SessionEditorCopy> {
       `Not enough free disk space for a copy of ${info.size} bytes.`,
     );
   }
-  const id = `${NodePath.basename(path)}.${new Date().toISOString().replace(/[:.]/g, "-")}${COPY_SUFFIX}`;
+  const id = `${NodePath.basename(path)}.${DateTime.formatIso(DateTime.nowUnsafe()).replace(/[:.]/g, "-")}${COPY_SUFFIX}`;
   await NodeFSP.copyFile(
     path,
     NodePath.join(NodePath.dirname(path), id),
@@ -76,7 +80,7 @@ async function copyBeside(path: string): Promise<SessionEditorCopy> {
   return {
     id,
     sizeBytes: copied.size,
-    createdAt: new Date().toISOString() as SessionEditorCopy["createdAt"],
+    createdAt: DateTime.formatIso(DateTime.nowUnsafe()) as SessionEditorCopy["createdAt"],
   };
 }
 
@@ -192,7 +196,9 @@ const make = Effect.gen(function* () {
         copies.push({
           id: name,
           sizeBytes: info.size,
-          createdAt: new Date(info.mtimeMs).toISOString() as SessionEditorCopy["createdAt"],
+          createdAt: DateTime.formatIso(
+            DateTime.makeUnsafe(info.mtimeMs),
+          ) as SessionEditorCopy["createdAt"],
         });
       }
       return copies.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -314,6 +320,7 @@ const make = Effect.gen(function* () {
       );
       if (text !== null) originals.set(uuid, text);
     }
+    const nowMs = yield* Clock.currentTimeMillis;
     const applied = yield* attempt("Writing the transcript", (signal) =>
       writer === undefined
         ? applyToFile({
@@ -329,8 +336,8 @@ const make = Effect.gen(function* () {
             expectedRevision: input.revision,
             operations: input.operations,
             makeCopy: () => copyBeside(path),
-            nowMs: Date.now(),
-            newId: () => crypto.randomUUID(),
+            nowMs,
+            newId: () => SecureRandom.uuidV4Unsafe(),
             signal,
           }),
     );

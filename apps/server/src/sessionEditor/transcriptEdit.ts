@@ -1,11 +1,13 @@
+// @effect-diagnostics nodeBuiltinImport:off - Rewrites transcripts of 700 MB and more as byte streams through file descriptors, which has no Effect equivalent that keeps the line-level pipe.
 // Line-level reading and rewriting of a Claude session transcript (JSONL).
 // A transcript can pass 700 MB, so it is read as bytes in lines and never as one string. Lines
 // an edit does not change are written back byte for byte, unknown line kinds included.
-import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeStream from "node:stream";
 import * as NodeStreamPromises from "node:stream/promises";
+import * as DateTime from "effect/DateTime";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { replaceFile, revisionOf, TranscriptEditRefusal, withPathLock } from "./atomicReplace.ts";
 
@@ -423,7 +425,7 @@ export function planRewrite(
         anchorUuid,
       );
     }
-    const uuid = NodeCrypto.randomUUID();
+    const uuid = SecureRandom.uuidV4Unsafe();
     const parent = chainTail.get(anchorUuid) ?? anchorUuid;
     const children = scan.lines.filter(
       (line) =>
@@ -568,7 +570,7 @@ function newEntryLine(anchor: Json, entry: InsertedEntry): Uint8Array {
     isSidechain: false,
     type: entry.role,
     uuid: entry.uuid,
-    timestamp: new Date().toISOString(),
+    timestamp: DateTime.formatIso(DateTime.nowUnsafe()),
   };
   for (const key of ["sessionId", "cwd", "version", "gitBranch", "userType", "entrypoint"]) {
     if (anchor[key] !== undefined) base[key] = anchor[key];
