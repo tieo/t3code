@@ -1928,8 +1928,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </div>
     );
   const titleLineItems = renderLine("middle", tokensFor("middle"));
-  // Matches the rendered height so content-visibility reserves the right space before a row paints.
-  // A growing title is hinted at one line: a card that has not painted yet can be one line short.
+  // The card's height from its layout: a growing title counts as one line and stretches past it.
   // Summed in px at the 16px default, then set in rem so the card grows with the interface font
   // size like its contents do.
   const cardHeight = `${sidebarCardHeightRem({
@@ -1944,19 +1943,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     const outline = variant === "outline";
     const multiline = variant === "folder-multiline" || outline;
     const inFolder = variant === "folder" || multiline;
-    // content-visibility clips a box's contents to that box, and an outline row's connector crosses
-    // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
-    // sizes the content box, so the surface's hint leaves out its own block padding.
-    const skipOffscreenClassName = cn(
-      "[content-visibility:auto]",
-      metaLine !== null && multiline
-        ? outline
-          ? "[contain-intrinsic-size:auto_--spacing(10.5)]"
-          : "[contain-intrinsic-size:auto_--spacing(13.5)]"
-        : outline
-          ? "[contain-intrinsic-size:auto_--spacing(6)]"
-          : "[contain-intrinsic-size:auto_--spacing(9)]",
-    );
     // Outline rows show no time, so the hover controls take their own room instead of covering
     // the traits at the end of the line.
     const controlsTakeRoom = outline && "group-any-hover/sidebar-row:static";
@@ -1966,8 +1952,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
-          "list-none",
-          !outline && skipOffscreenClassName,
+          "list-none data-drag-lifting:relative data-drag-lifting:z-20 data-drag-lifting:[&_[data-sidebar-row]]:bg-sidebar-row-selected",
           sortable?.isDragging && "relative z-20",
           props.followsGroupDrag && "z-20 bg-sidebar",
           // A dragged row sits at the depth the drop gives it.
@@ -2016,7 +2001,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               aria-busy={isRegeneratingTitle || undefined}
               className={cn(
                 rowSurfaceClassName,
-                outline && skipOffscreenClassName,
                 multiline
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
@@ -2264,14 +2248,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       data-thread-item={threadKey}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
-      // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
-      // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto]",
+        "list-none py-0.5 data-drag-lifting:relative data-drag-lifting:z-20 data-drag-lifting:[&_[data-sidebar-row]]:bg-sidebar-row-selected",
         sortable?.isDragging && "relative z-20",
         props.dragInGroup && "ps-5",
       )}
-      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
+      style={sortableRootProps.style}
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}
