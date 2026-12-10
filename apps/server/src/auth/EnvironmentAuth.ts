@@ -830,7 +830,7 @@ export function selectRequestCredential(
 
 type RequestCredentialSource = NonNullable<ReturnType<typeof selectRequestCredential>>["source"];
 
-export const isBrowserCookieCredential = (source: RequestCredentialSource | "dev-cookie") =>
+const isBrowserCookieCredential = (source: RequestCredentialSource | "dev-cookie") =>
   source === "cookie" || source === "legacy-cookie" || source === "dev-cookie";
 
 function firstHeaderValue(value: string | undefined): string | undefined {
