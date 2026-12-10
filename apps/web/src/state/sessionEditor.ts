@@ -22,3 +22,18 @@ export const sessionEditorPutBack = createEnvironmentRpcCommand(connectionAtomRu
   label: "environment-data:session-editor:put-back",
   tag: WS_METHODS.sessionEditorPutBack,
 });
+
+export const sessionEditorArmApply = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:session-editor:arm-apply",
+  tag: WS_METHODS.sessionEditorArmApply,
+});
+
+export const sessionEditorDisarmApply = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:session-editor:disarm-apply",
+  tag: WS_METHODS.sessionEditorDisarmApply,
+});
+
+export const sessionEditorGetPendingApply = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:session-editor:get-pending-apply",
+  tag: WS_METHODS.sessionEditorGetPendingApply,
+});
