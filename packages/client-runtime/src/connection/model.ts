@@ -133,6 +133,11 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     ...ConnectionFailureFields,
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
+    /**
+     * Set before a pairing code is spent when its address answers as an environment this client
+     * already lists. Pairing again with it as the expected environment updates that entry.
+     */
+    savedEnvironmentId: Schema.optionalKey(EnvironmentId),
   },
 ) {
   override get message(): string {

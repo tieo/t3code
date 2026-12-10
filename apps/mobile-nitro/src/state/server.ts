@@ -3,6 +3,7 @@ import {
   createOutdatedServerDescriptionCommand,
   createOutdatedServerUpdateCommand,
 } from "@t3tools/client-runtime/state/outdatedServerUpdate";
+import { missingStandardScopes } from "@t3tools/client-runtime/access-repair";
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
 import { createEnvironmentSessionAtoms } from "@t3tools/client-runtime/state/session";
 import {
@@ -53,6 +54,25 @@ export function readEnvironmentScope(
 const NO_SESSION_STATE_ATOM = Atom.make(AsyncResult.initial<AuthSessionState>()).pipe(
   Atom.withLabel("nitro:session-state:none"),
 );
+
+const NO_SCOPES: ReadonlyArray<AuthEnvironmentScope> = [];
+
+/**
+ * The standard client permissions this app's session on the environment lacks. Empty until the
+ * host has answered, so nothing offers to widen a session that may already be full.
+ */
+export function useMissingStandardScopes(
+  environmentId: EnvironmentId | null,
+): ReadonlyArray<AuthEnvironmentScope> {
+  const result = useAtomValue(
+    environmentId === null
+      ? NO_SESSION_STATE_ATOM
+      : environmentSession.sessionStateAtom(environmentId),
+  );
+  if (result._tag !== "Success" || !result.value.authenticated) return NO_SCOPES;
+  const missing = missingStandardScopes(result.value);
+  return missing.length === 0 ? NO_SCOPES : missing;
+}
 
 /** Whether this session holds `scope` on the environment; false until the host answers. */
 export function useEnvironmentScope(

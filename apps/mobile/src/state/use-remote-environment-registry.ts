@@ -4,7 +4,9 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { ConnectionBlockedError } from "@t3tools/client-runtime/connection";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { msg, type Msg } from "gt-react-native";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -55,6 +57,8 @@ export interface PairingOutcome {
 }
 
 /** Pairs with the environment behind a pairing link and saves it. */
+const isConnectionBlockedError = Schema.is(ConnectionBlockedError);
+
 export async function pairEnvironment(
   pairingUrl: string,
   expectedEnvironmentId?: EnvironmentId,
@@ -71,6 +75,22 @@ export async function pairEnvironment(
   }
   const error = Cause.squash(result.cause);
   const message = errorDisplayMessage(error, m) ?? m(msg("Failed to pair with the environment."));
+  // The address answers as an environment this app lists; the code is still unspent.
+  const saved = isConnectionBlockedError(error) ? error.savedEnvironmentId : undefined;
+  if (saved !== undefined && expectedEnvironmentId === undefined) {
+    const label =
+      appAtomRegistry.get(environmentPresentations.presentationsAtom).get(saved)?.entry.target
+        .label ?? saved;
+    return new Promise((resolve) =>
+      Dialog.confirm({
+        title: m(msg`Pair ${{ environment: label }} again`),
+        message,
+        confirmText: m(msg("Pair again")),
+        onConfirm: () => void pairEnvironment(pairingUrl, saved).then(resolve),
+        onCancel: () => resolve({ ok: false, error: null }),
+      }),
+    );
+  }
   if (
     error !== null &&
     typeof error === "object" &&
