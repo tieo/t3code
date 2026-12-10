@@ -603,6 +603,11 @@ export const MCP_PEER_LINK_SOFTWARE_ID = "t3code-peer-link";
 export const AuthMcpClientRegistration = Schema.Struct({
   client_name: Schema.optionalKey(Schema.String),
   software_id: Schema.optionalKey(Schema.String),
+  /**
+   * A linking T3 Code environment's own id, bound into its session when the owner approves the
+   * link, so what the link may do as a particular environment never rests on a per-request claim.
+   */
+  t3_environment_id: Schema.optionalKey(Schema.String),
   redirect_uris: Schema.optionalKey(Schema.Array(Schema.String)),
   token_endpoint_auth_method: Schema.optionalKey(Schema.String),
 });

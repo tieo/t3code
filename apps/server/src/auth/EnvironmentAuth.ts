@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   AuthAccessTokenType,
   AuthAccessWriteScope,
   AuthMcpClientAccess,
@@ -103,6 +104,8 @@ export interface McpClientSession {
   readonly access: AuthMcpClientAccess;
   /** Another T3 Code environment's link, whose work here stays within it. */
   readonly peerLink: boolean;
+  /** The environment a peer link named when its owner approved it; absent for older links. */
+  readonly peerEnvironmentId?: EnvironmentId;
   /** When a peer link's session ends unless it is used again; the linking side keeps this. */
   readonly linkExpiresAt?: DateTime.Utc;
 }
@@ -689,6 +692,7 @@ export class EnvironmentAuth extends Context.Service<
       readonly label: string;
       readonly access: AuthMcpClientAccess;
       readonly peerLink: boolean;
+      readonly peerEnvironmentId?: string;
       readonly client: AuthClientMetadata;
       readonly ttl?: Duration.Duration;
       /**
@@ -1749,6 +1753,9 @@ export const make = Effect.gen(function* () {
               ? (session.runtimeModeCeiling ?? "approval-required")
               : "read-only",
             peerLink: session.peerLink === true,
+            ...(session.peerEnvironmentId !== undefined
+              ? { peerEnvironmentId: EnvironmentId.make(session.peerEnvironmentId) }
+              : {}),
           } satisfies McpClientSession;
           if (
             session.peerLink !== true ||
@@ -1795,6 +1802,9 @@ export const make = Effect.gen(function* () {
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
         agentAccess: input.access,
         peerLink: input.peerLink,
+        ...(input.peerEnvironmentId !== undefined
+          ? { peerEnvironmentId: input.peerEnvironmentId }
+          : {}),
         client: { ...input.client, label: input.label, deviceType: "bot" },
       })
       .pipe(
