@@ -1,0 +1,241 @@
+// @effect-diagnostics globalFetch:off globalTimers:off - Reports from error handlers and atom subscriptions, outside an Effect runtime.
+import type { EnvironmentId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
+import {
+  createErrorReporter,
+  trackStuckEpisodes,
+  type ErrorReport,
+  type ErrorReporter,
+  type StuckEpisodes,
+} from "@t3tools/shared/errorReporting";
+
+import type { EnvironmentPresentation } from "./connection/index.ts";
+import { isRpcClientError } from "./rpc/client.ts";
+
+/**
+ * Client error reporting. Clients carry no intake address: each server that has one hands its
+ * DSN out in its configuration, and the client keeps the last one it saw per environment, so an
+ * environment that stopped answering is still reported through its own intake.
+ */
+
+/** How long an environment may keep reconnecting before it is reported. */
+export const RECONNECT_STUCK_BOUND_MS = 5 * 60 * 1000;
+
+export type ClientSurface = "web" | "desktop" | "mobile" | "mobile-nitro";
+
+export interface ClientErrorReportingOptions {
+  readonly surface: ClientSurface;
+  readonly release: string;
+  readonly tags?: Readonly<Record<string, string>>;
+  readonly createReporter?: (dsn: string, sampleRate: number) => ErrorReporter;
+  readonly now?: () => number;
+  /** Returns a cancel function. */
+  readonly setTimer?: (run: () => void, ms: number) => () => void;
+}
+
+export interface ClientErrorReporting {
+  readonly enabled: () => boolean;
+  /** Reports through `environmentId`'s intake when it has one, else through any known one. */
+  readonly report: (report: ErrorReport, environmentId?: EnvironmentId) => void;
+  /** Feeds the current environments; call on every change of their presentations. */
+  readonly observe: (presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>) => void;
+}
+
+interface Watched {
+  readonly episodes: StuckEpisodes;
+  label: string;
+  error: string | null;
+  blocked: boolean;
+  cancelTimer: (() => void) | null;
+}
+
+const minutes = (ms: number) => Math.round(ms / 60_000);
+
+export function createClientErrorReporting(
+  options: ClientErrorReportingOptions,
+): ClientErrorReporting {
+  const now = options.now ?? Date.now;
+  const setTimer =
+    options.setTimer ??
+    ((run: () => void, ms: number) => {
+      const timer = setTimeout(run, ms);
+      return () => clearTimeout(timer);
+    });
+  const createReporter =
+    options.createReporter ??
+    ((dsn: string, sampleRate: number) =>
+      createErrorReporter({
+        dsn,
+        sampleRate,
+        release: options.release,
+        platform: "javascript",
+        tags: { surface: options.surface, ...options.tags },
+        appRoots: [],
+        fetch: (url, init) => fetch(url, init),
+      }));
+  const reporters = new Map<string, ErrorReporter>();
+  const dsnByEnvironment = new Map<EnvironmentId, string>();
+  const watched = new Map<EnvironmentId, Watched>();
+
+  const reporterFor = (environmentId: EnvironmentId | undefined): ErrorReporter | undefined => {
+    const dsn =
+      (environmentId === undefined ? undefined : dsnByEnvironment.get(environmentId)) ??
+      dsnByEnvironment.values().next().value;
+    return dsn === undefined ? undefined : reporters.get(dsn);
+  };
+
+  const report: ClientErrorReporting["report"] = (input, environmentId) => {
+    reporterFor(environmentId)?.report(input);
+  };
+
+  const watch = (environmentId: EnvironmentId, label: string): Watched => {
+    const existing = watched.get(environmentId);
+    if (existing !== undefined) return existing;
+    const created: Watched = {
+      label,
+      error: null,
+      blocked: false,
+      cancelTimer: null,
+      episodes: trackStuckEpisodes({
+        boundMs: RECONNECT_STUCK_BOUND_MS,
+        onStuck: (ms) =>
+          report(
+            {
+              kind: "reconnect-stuck",
+              level: "warning",
+              state: true,
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- goes to the error intake, never shown
+              message: `${created.label} reconnecting for ${minutes(ms)} min${created.error === null ? "" : `: ${created.error}`}`,
+              tags: { environment: created.label },
+            },
+            environmentId,
+          ),
+        onRecovered: (ms) =>
+          report(
+            {
+              kind: "reconnect-recovered",
+              level: "info",
+              state: true,
+              // oxlint-disable-next-line t3code/no-untranslated-copy -- goes to the error intake, never shown
+              message: `${created.label} connected again after ${minutes(ms)} min`,
+              tags: { environment: created.label },
+            },
+            environmentId,
+          ),
+      }),
+    };
+    watched.set(environmentId, created);
+    return created;
+  };
+
+  const stopTimer = (entry: Watched) => {
+    entry.cancelTimer?.();
+    entry.cancelTimer = null;
+  };
+
+  const observe: ClientErrorReporting["observe"] = (presentations) => {
+    for (const [environmentId, presentation] of presentations) {
+      const config = presentation.serverConfig?.observability.errorReporting;
+      if (config !== undefined && dsnByEnvironment.get(environmentId) !== config.dsn) {
+        dsnByEnvironment.set(environmentId, config.dsn);
+        if (!reporters.has(config.dsn)) {
+          reporters.set(config.dsn, createReporter(config.dsn, config.sampleRate));
+        }
+      }
+    }
+    for (const [environmentId, entry] of watched) {
+      if (!presentations.has(environmentId)) {
+        stopTimer(entry);
+        watched.delete(environmentId);
+      }
+    }
+    if (reporters.size === 0) return;
+
+    const at = now();
+    for (const [environmentId, presentation] of presentations) {
+      const { connection } = presentation;
+      const entry = watch(environmentId, presentation.entry.target.label);
+      entry.label = presentation.entry.target.label;
+      if (connection.error !== null) entry.error = connection.error;
+
+      const blocked = connection.phase === "error";
+      if (blocked && !entry.blocked) {
+        report(
+          {
+            kind: "connection-blocked",
+            level: "warning",
+            state: true,
+            // oxlint-disable-next-line t3code/no-untranslated-copy -- goes to the error intake, never shown
+            message: `${entry.label} refused the connection${connection.error === null ? "" : `: ${connection.error}`}`,
+            tags: { environment: entry.label },
+          },
+          environmentId,
+        );
+      }
+      entry.blocked = blocked;
+
+      // A machine that is often offline is expected not to answer; a device waiting for the
+      // host's approval is waiting on a person.
+      const failing =
+        presentation.entry.enabled &&
+        (connection.phase === "connecting" || connection.phase === "reconnecting") &&
+        connection.awaitingApproval !== true &&
+        presentation.serverConfig?.environment.alwaysOn !== false;
+      if (failing) {
+        entry.episodes.failing(at);
+        if (entry.cancelTimer === null) {
+          entry.cancelTimer = setTimer(() => {
+            entry.cancelTimer = null;
+            entry.episodes.failing(now());
+          }, RECONNECT_STUCK_BOUND_MS);
+        }
+      } else {
+        stopTimer(entry);
+        if (connection.phase === "connected") entry.episodes.recovered(at);
+        else entry.episodes.reset();
+        if (connection.phase === "connected") entry.error = null;
+      }
+    }
+  };
+
+  return {
+    enabled: () => reporters.size > 0,
+    report,
+    observe,
+  };
+}
+
+let installed: ClientErrorReporting | null = null;
+
+/** Makes `reportClientError` reach this instance. One per app. */
+export function installClientErrorReporting(reporting: ClientErrorReporting): void {
+  installed = reporting;
+}
+
+/** Cheap when reporting is off: one null check. */
+export function reportClientError(report: ErrorReport, environmentId?: EnvironmentId): void {
+  installed?.report(report, environmentId);
+}
+
+/**
+ * Reports an RPC that ended in a defect or a protocol failure. Declared domain errors are
+ * answers, and an environment that is not connected is the reconnect report's to tell.
+ */
+export function reportRpcExit(
+  method: string,
+  environmentId: EnvironmentId,
+  exit: Exit.Exit<unknown, unknown>,
+): void {
+  if (installed === null || Exit.isSuccess(exit)) return;
+  for (const reason of exit.cause.reasons) {
+    const error = Cause.isDieReason(reason)
+      ? reason.defect
+      : Cause.isFailReason(reason) && isRpcClientError(reason.error)
+        ? reason.error
+        : undefined;
+    if (error === undefined) continue;
+    installed.report({ kind: "rpc", error, tags: { rpc: method } }, environmentId);
+    return;
+  }
+}
