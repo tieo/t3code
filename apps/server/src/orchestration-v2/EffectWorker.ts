@@ -184,7 +184,7 @@ export const layerExecutor: Layer.Layer<
         Effect.catchCauseIf(
           (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
           (cause) =>
-            Effect.logWarning(
+            Effect.logError(
               "Last run start attempt failed",
               { effectId: effect.id, effectType: effect.request.type, runId },
               cause,

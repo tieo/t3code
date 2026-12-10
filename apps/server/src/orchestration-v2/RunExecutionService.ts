@@ -2421,7 +2421,7 @@ export const layer: Layer.Layer<
                       return;
                     }
                   }
-                  yield* Effect.logWarning("orchestration V2 provider event ingestion failed", {
+                  yield* Effect.logError("orchestration V2 provider event ingestion failed", {
                     runId: input.run.id,
                     cause,
                   });

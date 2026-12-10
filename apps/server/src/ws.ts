@@ -1,5 +1,6 @@
 import {
   AgentToolsListError,
+  AuthDiagnosticsReadScope,
   GitCommandError,
   OpenItemsError,
   InfoItemsError,
@@ -2624,6 +2625,16 @@ export const layerWsRpc = (
               hostEnvironment,
               serverSettings.managedPolicy,
             ),
+            ...(config.errorReporting !== undefined &&
+            config.errorReporting.clientDsn !== "" &&
+            currentSession.scopes.includes(AuthDiagnosticsReadScope)
+              ? {
+                  errorReporting: {
+                    dsn: config.errorReporting.clientDsn,
+                    sampleRate: config.errorReporting.sampleRate,
+                  },
+                }
+              : {}),
           },
           settings,
           ...(serverSettings.managedPolicy === undefined
