@@ -1,6 +1,7 @@
 import { useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
+import { revealSidebarRow } from "~/lib/sidebarTree";
 
 // AppSidebarLayout owns this so drawer and Settings remounts scroll to the open thread once;
 // scroll position is lost on remount.
@@ -90,7 +91,7 @@ export function useActiveRowReveal(
       completeSidebarRouteReveal(reveal);
       mountRevealOwed.current = false;
       // Keyboard activation can come from a focused row scrolled out of view.
-      row.scrollIntoView({ block: "nearest" });
+      void revealSidebarRow(row);
     };
     // Defer out of React's commit phase so layout runs once before paint rather than forcing
     // a synchronous reflow mid-commit, while still revealing content-visibility:auto rows.
