@@ -15,6 +15,7 @@ const STALLS = [
   "Next, I will wire the parser into the importer.",
   "First I'll rebuild the index.",
   "I'm moving on to the editor designers.",
+  "I'm starting the mock now.",
   "My own remaining part is about a day. I'll ask dotfiles today to schedule the rules path switch (step 1), because steps 2 and 3 wait on it.",
 ];
 
@@ -32,6 +33,9 @@ const LEGITIMATE_ENDINGS = [
   "Now I'm waiting for desktop's deploy.",
   "The build is green and the release is out. Ctrl+K lists threads first.",
   "I'll start on the parser now.\n\n" + "The parser is done and its tests pass. ".repeat(40),
+  "You paused me, so I'm starting nothing else.",
+  "I'm not starting anything new until you resume me.",
+  "I'm starting no new work now.",
   "",
   'The hook refused my ending because it quoted "I\'ll do X next" while describing your reactor.',
   "> I'll start on the monitor now.\n\nThat is what the session wrote before it stopped.",
