@@ -28,6 +28,7 @@ import {
   rememberMicrophones,
 } from "./microphonePriority.ts";
 import { resolvePendingVoiceSend } from "./voiceInputPresentation.ts";
+import { resolveVoiceUnavailableReason } from "./voiceUnavailable.ts";
 
 const LEVEL_COUNT = 128;
 const METERING_INTERVAL_MS = 80;
@@ -410,6 +411,8 @@ export const globalVoiceSession = new GlobalVoiceSession();
 // and probed again on foreground because a language model can install while the app is away.
 let localSpeechAvailable = false;
 let localSpeechProbed = false;
+/** False until this device has answered once; until then dictation is neither offered nor refused. */
+let localSpeechKnown = false;
 let localSpeechProbeGeneration = 0;
 const localSpeechListeners = new Set<() => void>();
 
@@ -419,7 +422,9 @@ function probeLocalSpeech(): void {
     .then(() => getNativeVoice().hasOnDeviceSpeech())
     .catch(() => false)
     .then((available) => {
-      if (generation !== localSpeechProbeGeneration || available === localSpeechAvailable) return;
+      if (generation !== localSpeechProbeGeneration) return;
+      if (localSpeechKnown && available === localSpeechAvailable) return;
+      localSpeechKnown = true;
       localSpeechAvailable = available;
       for (const listener of localSpeechListeners) listener();
     });
@@ -454,9 +459,15 @@ export function isLocalAppleSpeechAvailable(): boolean {
       } catch {
         localSpeechAvailable = false;
       }
+      localSpeechKnown = true;
     } else probeLocalSpeech();
   }
   return localSpeechAvailable;
+}
+
+function localSpeechState(): "available" | "unavailable" | "unknown" {
+  const available = isLocalAppleSpeechAvailable();
+  return !localSpeechKnown ? "unknown" : available ? "available" : "unavailable";
 }
 
 export function useLocalSpeechAvailable(): boolean {
@@ -475,11 +486,19 @@ export function useGlobalVoiceInput() {
     globalVoiceSession.getSnapshot,
     globalVoiceSession.getSnapshot,
   );
-  const localSpeech = useLocalSpeechAvailable();
-  const isAvailable = enabled && (route !== null ? route.transcriber !== null : localSpeech);
+  const localSpeech = useSyncExternalStore(
+    subscribeLocalSpeech,
+    localSpeechState,
+    localSpeechState,
+  );
+  const isAvailable =
+    enabled && (route !== null ? route.transcriber !== null : localSpeech === "available");
+  // Dictation the user turned off shows no microphone, so it names no reason either.
+  const unavailableReason = enabled ? resolveVoiceUnavailableReason({ route, localSpeech }) : null;
   return {
     ...snapshot,
     isAvailable,
+    unavailableReason,
     isBusy: voiceInputBlocksSubmission(snapshot.state),
     session: globalVoiceSession,
     stop: () => globalVoiceSession.stop(),
