@@ -3,6 +3,10 @@ import {
   type ZenDigestDecided,
   ZEN_DIGEST_HEADLINE_LIMIT,
   ZEN_DIGEST_MAX_FACTS,
+  ZEN_DIGEST_MAX_OPTIONS,
+  ZEN_DIGEST_OPTION_DETAIL_LIMIT,
+  ZEN_DIGEST_OPTION_LABEL_LIMIT,
+  ZEN_DIGEST_TITLE_LIMIT,
   ZEN_DIGEST_USER_MESSAGES,
   ZenDigestOutput,
   type ZenDigestPart,
@@ -11,28 +15,31 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 /**
- * The fixed head of the digest prompt, measured on 59 real cards. It comes first and never
+ * The fixed head of the digest prompt, measured on the real cards. It comes first and never
  * changes, so a provider's prompt cache serves it for every card; the input follows it.
  */
 const ZEN_DIGEST_INSTRUCTIONS = `You turn a coding agent's unread messages into the parts its user needs. The user runs 20 sessions and grasps each card in two seconds; the full text stays one tap away.
 
-Input: the user's recent own messages, numbered U1, U2 (oldest first), and the agent's unread messages cut into numbered blocks B1, B2 (a paragraph, a list, a table each). Each block notes whether the user or something else (a tool, a timer, another agent) started its turn. When the user has an open decision, it follows as <open_decision> with its id, question and options.
+Input: the user's recent own messages, numbered U1, U2 (oldest first), and the agent's unread messages cut into numbered blocks B1, B2 (a paragraph, a list, a table each). Each block notes whether the user or something else (a tool, a timer, another agent) started its turn.
 
-Cut the blocks into parts. A part is one thing the user takes in: an answer to one of his messages, a result he asked for, a failure, a question to him, a thing only he can do, or a state (what the agent is doing, started, or plans).
 Return only JSON:
-{"parts":[{
+{"title": string,   // what the card asks of him or tells him, at most 70 characters: for questions, what he decides ("2 decisions: an SSD offer and the dartboard order"); otherwise the one thing to know
+ "parts":[{
  "kind":"answer"|"result"|"failure"|"question"|"todo"|"state",
  "answers": null | "U1" | "U2" ...,      // only when the part answers or completes that user message
  "topic": string,                         // 2 to 5 words
  "headline": string,                      // the one thing to know, at most 80 characters, plain words, no ids, hashes, paths or markdown
  "blocks": ["B2"],                        // the blocks that carry this part
  "focus": null | "B2",                    // a table or list block worth showing as is, the evidence
- "facts": [{"label":string,"value":string}],  // 0 to 3, a number, name or state that carries meaning; label <=14, value <=32 characters
+ "facts": [{"label":string,"value":string}],  // 0 to 3, a number, name or state that carries meaning, about this part only; label <=14, value <=32 characters
  "state": "done"|"working"|"blocked"|"failed"|"waiting_on_user",
- "user_action": null | {"verb":string,"what":string}
-}],
-"decided": null | {"item": string, "option": string | null}}
-Rules: "answers" may sit on an answer, result or failure part, whenever that part answers or completes that user message. A todo is only something the agent asks him to do; waiting on a device, a deploy, a timer or another session is a state. A step the agent skipped or could not do is a failure only when it changes something for him. Order parts by what the user needs most: a question or todo first, then answers, then results and failures, then states. A state is never an answer. A block may sit in one part only; blocks with nothing for the user (acknowledgements, restated requests) stay out. "decided" is null unless an <open_decision> is given and his newest message is a reply to it: then "item" is its id and "option" is the one option, copied verbatim, his message chose; "option" is null when he wrote about the decision but chose none of its options. Write in English. Put the JSON, as text, in the single "transcription" string of a JSON object. No text outside it.`;
+ "user_action": null | {"verb":string,"what":string},
+ "ask": null | string,                    // question only: the question as he would read it, one plain sentence ending in "?", naming the thing, its price or size, and the catch
+ "options": null | [{"label":string,"detail":string|null,"recommended":boolean}]  // question only: the choices the agent offers or that the question implies, 2 to 5; label <=40 characters; detail <=60 characters (price, size, where, effect)
+}]}
+Rules: every question the agent puts to him becomes a question part, also one asked in passing at the end of a report ("Close this thread?", "Keep X?"); one question part per separate decision; each question carries its own facts and options, never another question's. When the agent compares items (offers, models, plans), they are the options of that question, not facts. Labels and options in everyday words, never shorthand copied from the agent's text. "answers" may sit on an answer, result or failure part, whenever that part answers or completes that user message. A todo is something the agent asks him to do, a test or check included ("then you can test it: ..."); it is not waiting on a device, a deploy, a timer or another session, which is a state. A step the agent skipped or could not do is a failure only when it changes something for him. Order parts by what the user needs most: a question or todo first, then answers, then results and failures, then states. A state is never an answer. A block may sit in one part only; blocks with nothing for the user (acknowledgements, restated requests) stay out. Write in English. No text outside the JSON.
+
+When the input ends with an <open_decision> (its id, question and options) and his newest message is a reply to it, add to the JSON object a top-level "decided": {"item": string, "option": string | null}: "item" is its id and "option" is the one option, copied verbatim, his message chose; "option" is null when he wrote about the decision but chose none of its options. Otherwise leave "decided" out. Put the JSON, as text, in the single "transcription" string of a JSON object.`;
 
 const TYPED_LIMIT = 1_200;
 const BLOCK_LIMIT = 3_000;
@@ -145,6 +152,8 @@ export function buildDigestInput(source: {
 }
 
 interface ParsedDigest {
+  /** What the card decides or the one thing to know; null when the model wrote none. */
+  readonly title: string | null;
   readonly parts: ReadonlyArray<ZenDigestPart>;
   /** Set only for the decision that was offered; an option that is none of its options is null. */
   readonly decided: ZenDigestDecided | null;
@@ -175,14 +184,36 @@ function readJson(answer: string, depth = 0): unknown {
   return parsed;
 }
 
-/** A headline of at most the limit in code points: cut on a word boundary, with an ellipsis. */
-function clipHeadline(headline: string): string {
-  const points = Array.from(headline);
-  if (points.length <= ZEN_DIGEST_HEADLINE_LIMIT) return headline;
-  const room = points.slice(0, ZEN_DIGEST_HEADLINE_LIMIT - 1);
+/** Text of at most `limit` code points: cut on a word boundary, with an ellipsis. */
+function clipText(text: string, limit: number): string {
+  const points = Array.from(text);
+  if (points.length <= limit) return text;
+  const room = points.slice(0, limit - 1);
   const lastSpace = room.findLastIndex((point) => /\s/.test(point));
   const kept = lastSpace > 0 ? room.slice(0, lastSpace) : room;
   return `${kept.join("").trimEnd()}…`;
+}
+
+/** The options of a question, clipped to what the card draws; fewer than two are no choice. */
+function clipOptions(
+  options: ReadonlyArray<{
+    readonly label: string;
+    readonly detail?: string | null | undefined;
+    readonly recommended?: boolean | undefined;
+  }>,
+): ZenDigestPart["options"] {
+  const kept = options
+    .filter((option) => option.label.trim() !== "")
+    .slice(0, ZEN_DIGEST_MAX_OPTIONS)
+    .map((option) => ({
+      label: clipText(option.label.trim(), ZEN_DIGEST_OPTION_LABEL_LIMIT),
+      detail:
+        option.detail == null || option.detail.trim() === ""
+          ? null
+          : clipText(option.detail.trim(), ZEN_DIGEST_OPTION_DETAIL_LIMIT),
+      recommended: option.recommended === true,
+    }));
+  return kept.length >= 2 ? kept : null;
 }
 
 /**
@@ -212,12 +243,20 @@ export function parseDigest(answer: string, input: DigestInput): ParsedDigest | 
               ? said.option.trim()
               : null,
         };
-  const parts = decoded.value.parts.map((part) => ({
+  const parts = decoded.value.parts.map(({ ask, options, ...part }) => ({
     ...part,
-    headline: clipHeadline(part.headline),
+    headline: clipText(part.headline, ZEN_DIGEST_HEADLINE_LIMIT),
     facts: part.facts.slice(0, ZEN_DIGEST_MAX_FACTS),
+    // Only a question carries a choice; the other kinds never show one.
+    ask: part.kind === "question" && ask != null && ask.trim() !== "" ? ask.trim() : null,
+    options: part.kind === "question" && options != null ? clipOptions(options) : null,
   }));
-  return { parts, decided };
+  const title = decoded.value.title?.trim() ?? "";
+  return {
+    title: title === "" ? null : clipText(title, ZEN_DIGEST_TITLE_LIMIT),
+    parts,
+    decided,
+  };
 }
 
 /** The blocks parts name as `focus`: the only block text a digest carries. */

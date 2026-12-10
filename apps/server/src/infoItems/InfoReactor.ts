@@ -309,6 +309,7 @@ const make = Effect.gen(function* () {
       model: ran.value.model,
       digest: {
         asks: input.asks,
+        ...(answer.title === null ? {} : { title: answer.title }),
         parts: answer.parts,
         blocks: focusBlocks(answer.parts, input.blocks),
         ...(answer.decided === null ? {} : { decided: answer.decided }),
@@ -329,21 +330,24 @@ const make = Effect.gen(function* () {
    * Makes the run's digest beside the event stream: it takes up to a minute, and the stream
    * handles events one after another. One digest per run is in flight at a time.
    */
-  const startDigest = (threadId: ThreadId, runId: RunId, resume: boolean) =>
-    Effect.gen(function* () {
-      if (inflight.has(runId)) return;
-      inflight.add(runId);
-      const fiber = yield* digestRun(threadId, runId, resume).pipe(
-        digestGate.withPermits(1),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("zen digest failed", { threadId, runId, cause }),
-        ),
-        Effect.ensuring(Effect.sync(() => inflight.delete(runId))),
-        Effect.forkIn(scope),
-      );
-      digests.add(fiber);
-      fiber.addObserver(() => digests.delete(fiber));
-    });
+  const startDigest = Effect.fn("InfoReactor.startDigest")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    resume: boolean,
+  ) {
+    if (inflight.has(runId)) return;
+    inflight.add(runId);
+    const fiber = yield* digestRun(threadId, runId, resume).pipe(
+      digestGate.withPermits(1),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("zen digest failed", { threadId, runId, cause }),
+      ),
+      Effect.ensuring(Effect.sync(() => inflight.delete(runId))),
+      Effect.forkIn(scope),
+    );
+    digests.add(fiber);
+    fiber.addObserver(() => digests.delete(fiber));
+  });
 
   /**
    * Digests whose run is no longer the thread's latest are failed; the others are made again.

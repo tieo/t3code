@@ -134,6 +134,7 @@ const decodeDigestBody = Schema.decodeUnknownOption(
       parts: ThreadDigest.fields.parts,
       blocks: ThreadDigest.fields.blocks,
       decided: Schema.optional(ZenDigestDecided),
+      title: ThreadDigest.fields.title,
     }),
   ),
 );
@@ -163,6 +164,7 @@ const toDigest = (row: {
     ...(body?._tag === "Some" && body.value.decided !== undefined
       ? { decided: body.value.decided }
       : {}),
+    ...(body?._tag === "Some" && body.value.title !== undefined ? { title: body.value.title } : {}),
     ...(row.model === null ? {} : { model: row.model }),
     createdAt: row.createdAt,
   };
@@ -436,7 +438,7 @@ export class InfoItems extends Context.Service<
             readonly runId: string;
             readonly status: "ready";
             readonly model: string | undefined;
-            readonly digest: Pick<ThreadDigest, "asks" | "parts" | "blocks" | "decided">;
+            readonly digest: Pick<ThreadDigest, "asks" | "parts" | "blocks" | "decided" | "title">;
           },
     ) => Effect.Effect<boolean, InfoItemsStorageError>;
     /** The thread's open decision created before `before`, the newest one. */
@@ -1451,7 +1453,7 @@ const make = Effect.gen(function* () {
             readonly runId: string;
             readonly status: "ready";
             readonly model: string | undefined;
-            readonly digest: Pick<ThreadDigest, "asks" | "parts" | "blocks" | "decided">;
+            readonly digest: Pick<ThreadDigest, "asks" | "parts" | "blocks" | "decided" | "title">;
           },
     ) {
       const kept =

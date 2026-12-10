@@ -30,8 +30,26 @@ export type ZenDigestPartState = typeof ZenDigestPartState.Type;
 export const ZEN_DIGEST_USER_MESSAGES = 3;
 export const ZEN_DIGEST_HEADLINE_LIMIT = 80;
 export const ZEN_DIGEST_MAX_FACTS = 3;
+export const ZEN_DIGEST_TITLE_LIMIT = 70;
+export const ZEN_DIGEST_MAX_OPTIONS = 5;
+export const ZEN_DIGEST_OPTION_LABEL_LIMIT = 40;
+export const ZEN_DIGEST_OPTION_DETAIL_LIMIT = 60;
 
 const ZenDigestFact = Schema.Struct({ label: Schema.String, value: Schema.String });
+
+/** One choice of a question part: his pick sends its label as his reply to the thread. */
+export const ZenDigestOption = Schema.Struct({
+  label: Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_OPTION_LABEL_LIMIT)),
+  detail: Schema.NullOr(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_OPTION_DETAIL_LIMIT))),
+  recommended: Schema.Boolean,
+});
+export type ZenDigestOption = typeof ZenDigestOption.Type;
+
+const ZenDigestModelOption = Schema.Struct({
+  label: Schema.String,
+  detail: Schema.optional(Schema.NullOr(Schema.String)),
+  recommended: Schema.optional(Schema.Boolean),
+});
 
 /** The fields of a part as the model writes them: its overruns are clipped, never rejected. */
 const zenDigestPartFields = {
@@ -49,13 +67,23 @@ const zenDigestPartFields = {
   user_action: Schema.NullOr(Schema.Struct({ verb: Schema.String, what: Schema.String })),
 };
 
-const ZenDigestModelPart = Schema.Struct(zenDigestPartFields);
+const ZenDigestModelPart = Schema.Struct({
+  ...zenDigestPartFields,
+  ask: Schema.optional(Schema.NullOr(Schema.String)),
+  options: Schema.optional(Schema.NullOr(Schema.Array(ZenDigestModelOption))),
+});
 
 /** A stored part, within the limits the card is drawn for. */
 export const ZenDigestPart = Schema.Struct({
   ...zenDigestPartFields,
   headline: Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_HEADLINE_LIMIT)),
   facts: Schema.Array(ZenDigestFact).check(Schema.isMaxLength(ZEN_DIGEST_MAX_FACTS)),
+  /** Question parts only: the question as he reads it, one sentence ending in "?". */
+  ask: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Question parts only: the choices the card shows. Absent on digests made before v3. */
+  options: Schema.optional(
+    Schema.NullOr(Schema.Array(ZenDigestOption).check(Schema.isMaxLength(ZEN_DIGEST_MAX_OPTIONS))),
+  ),
 });
 export type ZenDigestPart = typeof ZenDigestPart.Type;
 
@@ -68,6 +96,7 @@ export type ZenDigestDecided = typeof ZenDigestDecided.Type;
 
 /** What the model returns, before the server clips it to the stored limits. */
 export const ZenDigestOutput = Schema.Struct({
+  title: Schema.optional(Schema.NullOr(Schema.String)),
   parts: Schema.Array(ZenDigestModelPart),
   decided: Schema.optionalKey(Schema.NullOr(ZenDigestDecided)),
 });
@@ -83,6 +112,8 @@ export type ThreadDigestStatus = typeof ThreadDigestStatus.Type;
 
 export const ThreadDigest = Schema.Struct({
   threadId: ThreadId,
+  /** What the card decides or the one thing to know; absent on digests made before v3. */
+  title: Schema.optional(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_TITLE_LIMIT))),
   /** The completed run the digest belongs to; a newer run's digest replaces it. */
   runId: RunId,
   status: ThreadDigestStatus,

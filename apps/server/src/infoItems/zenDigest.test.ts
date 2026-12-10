@@ -5,6 +5,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { MessageId } from "@t3tools/contracts";
 
 import { POWERPROMPT_CARD } from "./zenDigest.fixture.ts";
+import { C08_V3_ANSWER } from "./zenDigest.question.fixture.ts";
 import { buildDigestInput, focusBlocks, isTypedUserMessage, parseDigest } from "./zenDigest.ts";
 
 const card = POWERPROMPT_CARD;
@@ -157,6 +158,94 @@ describe("digest answers", () => {
       input,
     );
     assert.strictEqual(fits?.parts[0]?.headline, "x".repeat(80));
+  });
+
+  describe("a question card", () => {
+    const c08Input = buildDigestInput({
+      typed: ["order the dartboard", "why not the Harrows", "same darts in 24 g"].map(
+        (text, index) => ({
+          messageId: MessageId.make(`u${index + 1}`),
+          at: `2026-12-06T0${index}:00:00.000Z`,
+          text,
+        }),
+      ),
+      unread: [
+        {
+          messageId: MessageId.make("a1"),
+          text: Array.from({ length: 24 }, (_, index) => `Block ${index + 1}`).join("\n\n"),
+          startedByTyped: true,
+        },
+      ],
+    });
+    const parsed = parseDigest(JSON.stringify(C08_V3_ANSWER), c08Input);
+
+    it("keeps its title and parses the stored c08 answer into two questions of their own", () => {
+      assert.strictEqual(parsed?.title, "2 decisions: a dartboard order and the SSD rule");
+      const questions = parsed?.parts.filter((part) => part.kind === "question") ?? [];
+      assert.strictEqual(questions.length, 2);
+      const [darts, ssd] = questions;
+      assert.deepStrictEqual(
+        [darts?.topic, ssd?.topic],
+        ["Dartboard and dart order", "Used SSD rule"],
+      );
+      assert.deepStrictEqual(
+        darts?.options?.map((option) => [option.label, option.recommended]),
+        [
+          ["Go: Blade 6 + CUESOUL 22 g", true],
+          ["De Decker: Blade 6 + 24 g", false],
+        ],
+      );
+      assert.deepStrictEqual(
+        ssd?.options?.map((option) => option.label),
+        ["Keep PCIe 4.0 rule", "Allow PCIe 3.0 with DRAM"],
+      );
+      assert.deepStrictEqual(
+        [darts?.facts.map((fact) => fact.label), ssd?.facts.map((fact) => fact.label)],
+        [
+          ["Board", "Go total", "Other total"],
+          ["Offer price", "eBay median", "Wear used"],
+        ],
+      );
+      assert.match(darts?.ask ?? "", /^Your 24 g CUESOUL is sold out.*\?$/);
+      assert.match(ssd?.ask ?? "", /^Should I allow a PCIe 3\.0.*\?$/);
+      // The other kinds never carry a choice.
+      assert.isTrue(
+        parsed?.parts
+          .filter((part) => part.kind !== "question")
+          .every((part) => part.options === null),
+      );
+    });
+
+    it("clips an overlong title and option, and drops a choice of fewer than two options", () => {
+      const question = C08_V3_ANSWER.parts[0];
+      const answer = (patch: Record<string, unknown>) =>
+        parseDigest(
+          JSON.stringify({ title: "t".repeat(90), parts: [{ ...question, ...patch }] }),
+          c08Input,
+        );
+      const clipped = answer({
+        options: [
+          { label: "l".repeat(60), detail: "d".repeat(80), recommended: false },
+          { label: "short" },
+          { label: "c" },
+          { label: "d" },
+          { label: "e" },
+          { label: "f" },
+        ],
+      });
+      assert.isAtMost(Array.from(clipped?.title ?? "").length, 70);
+      const options = clipped?.parts[0]?.options ?? [];
+      assert.strictEqual(options.length, 5);
+      assert.deepStrictEqual(
+        [
+          Array.from(options[0]?.label ?? "").length <= 40,
+          Array.from(options[0]?.detail ?? "").length <= 60,
+          options[1],
+        ],
+        [true, true, { label: "short", detail: null, recommended: false }],
+      );
+      assert.isNull(answer({ options: [{ label: "only one" }] })?.parts[0]?.options);
+    });
   });
 
   describe("a decision", () => {

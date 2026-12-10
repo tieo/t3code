@@ -118,3 +118,41 @@ it.effect("a live stream carries a digest once pending and again once ready", ()
     assert.isTrue(statuses.length <= 2);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("a ready digest keeps its title and a question's ask and options through storage", () =>
+  Effect.gen(function* () {
+    const infos = yield* InfoItems.InfoItems;
+    const thread = ThreadId.make("thread-digest-question");
+    yield* infos.beginDigest({
+      threadId: thread,
+      runId: "run-q",
+      endedAt: "2026-12-10T10:00:00.000Z",
+      messageIds: [],
+    });
+    const part = {
+      kind: "question" as const,
+      answers: null,
+      topic: "SSD rule",
+      headline: "Allow a PCIe 3.0 drive?",
+      blocks: [],
+      focus: null,
+      facts: [],
+      state: "waiting_on_user" as const,
+      user_action: null,
+      ask: "Should I allow a PCIe 3.0 drive?",
+      options: [
+        { label: "Allow it", detail: "Lets cheaper drives through", recommended: false },
+        { label: "Keep the rule", detail: null, recommended: true },
+      ],
+    };
+    yield* infos.finishDigest({
+      runId: "run-q",
+      status: "ready",
+      model: "m",
+      digest: { ...digestBody, title: "One decision: the SSD rule", parts: [part] },
+    });
+    const digest = (yield* infos.listLive()).digests?.find((entry) => entry.threadId === thread);
+    assert.strictEqual(digest?.title, "One decision: the SSD rule");
+    assert.deepStrictEqual(digest?.parts, [part]);
+  }).pipe(Effect.provide(layer)),
+);
