@@ -31,6 +31,7 @@ export const ZEN_DIGEST_USER_MESSAGES = 3;
 export const ZEN_DIGEST_HEADLINE_LIMIT = 80;
 export const ZEN_DIGEST_MAX_FACTS = 3;
 export const ZEN_DIGEST_TITLE_LIMIT = 70;
+export const ZEN_DIGEST_TAB_LIMIT = 14;
 export const ZEN_DIGEST_MAX_OPTIONS = 5;
 export const ZEN_DIGEST_OPTION_LABEL_LIMIT = 40;
 export const ZEN_DIGEST_OPTION_DETAIL_LIMIT = 60;
@@ -70,6 +71,7 @@ const zenDigestPartFields = {
 const ZenDigestModelPart = Schema.Struct({
   ...zenDigestPartFields,
   ask: Schema.optional(Schema.NullOr(Schema.String)),
+  tab: Schema.optional(Schema.NullOr(Schema.String)),
   options: Schema.optional(Schema.NullOr(Schema.Array(ZenDigestModelOption))),
 });
 
@@ -80,6 +82,10 @@ export const ZenDigestPart = Schema.Struct({
   facts: Schema.Array(ZenDigestFact).check(Schema.isMaxLength(ZEN_DIGEST_MAX_FACTS)),
   /** Question parts only: the question as he reads it, one sentence ending in "?". */
   ask: Schema.optional(Schema.NullOr(Schema.String)),
+  /** Question parts only: 1 or 2 words naming the question on the card's tab row. */
+  tab: Schema.optional(
+    Schema.NullOr(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_TAB_LIMIT))),
+  ),
   /** Question parts only: the choices the card shows. Absent on digests made before v3. */
   options: Schema.optional(
     Schema.NullOr(Schema.Array(ZenDigestOption).check(Schema.isMaxLength(ZEN_DIGEST_MAX_OPTIONS))),

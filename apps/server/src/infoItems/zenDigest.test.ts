@@ -206,6 +206,8 @@ describe("digest answers", () => {
           ["Offer price", "eBay median", "Wear used"],
         ],
       );
+      // The stored c08 answer has no tab: the first two words of each topic name the question.
+      assert.deepStrictEqual([darts?.tab, ssd?.tab], ["Dartboard and", "Used SSD"]);
       assert.match(darts?.ask ?? "", /^Your 24 g CUESOUL is sold out.*\?$/);
       assert.match(ssd?.ask ?? "", /^Should I allow a PCIe 3\.0.*\?$/);
       // The other kinds never carry a choice.
@@ -213,6 +215,24 @@ describe("digest answers", () => {
         parsed?.parts
           .filter((part) => part.kind !== "question")
           .every((part) => part.options === null),
+      );
+    });
+
+    it("keeps the model's tab, clipped to 14 characters, and gives only questions one", () => {
+      const [darts, ssd] = C08_V3_ANSWER.parts;
+      const tabbed = parseDigest(
+        JSON.stringify({
+          parts: [
+            { ...darts, tab: "Dartboard" },
+            { ...ssd, tab: "A very long tab label" },
+            { ...C08_V3_ANSWER.parts[2], tab: "Nope" },
+          ],
+        }),
+        c08Input,
+      );
+      assert.deepStrictEqual(
+        tabbed?.parts.map((part) => part.tab),
+        ["Dartboard", "A very long…", null],
       );
     });
 
