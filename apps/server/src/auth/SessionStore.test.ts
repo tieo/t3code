@@ -376,6 +376,21 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       expect((yield* sessions.verify(uncapped.token)).runtimeModeCeiling).toBeUndefined();
     }).pipe(Effect.provide(layerSessionStore())),
   );
+  it.effect("distinguishes a checked peer from an unverified claim with the same id", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const link = {
+        subject: "mcp-client",
+        method: "bearer-access-token",
+        peerLink: true,
+        peerEnvironmentId: "seed",
+      } as const;
+      const claimed = yield* sessions.issue(link);
+      const verified = yield* sessions.issue({ ...link, verifiedPeer: true });
+      expect((yield* sessions.verify(claimed.token)).verifiedPeer).toBeUndefined();
+      expect((yield* sessions.verify(verified.token)).verifiedPeer).toBe(true);
+    }).pipe(Effect.provide(layerSessionStore())),
+  );
   it.effect("takes scopes from the session record", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;

@@ -240,6 +240,7 @@ const ThreadRowLayoutSchema = Schema.Record(Schema.String, Schema.Array(Schema.S
 
 const Preferences = Schema.Struct({
   /** The client `language` setting: a locale code or "system", as apps/mobile saves it. */
+  personalBaseline: Schema.optionalKey(Schema.String),
   language: Schema.String,
   theme: ThemePreference,
   lightThemeId: ThemeId,
@@ -380,6 +381,9 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ? normalizeCodeFontSize(rawCodeSize)
       : null;
   return {
+    ...(typeof record.personalBaseline === "string"
+      ? { personalBaseline: record.personalBaseline }
+      : {}),
     language: fieldOr(Schema.String, record.language, DEFAULT_PREFERENCES.language),
     theme: fieldOr(ThemePreference, record.theme, DEFAULT_PREFERENCES.theme),
     lightThemeId: fieldOr(ThemeId, record.lightThemeId, DEFAULT_PREFERENCES.lightThemeId),
