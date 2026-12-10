@@ -79,7 +79,10 @@ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import {
+  unsentManualContinuationSource,
+  USAGE_LIMIT_CONTINUE_TEXT,
+} from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
   ContextHandoffBackgroundWorkError,
@@ -923,20 +926,30 @@ export const layer: Layer.Layer<
       }
       const manualResume =
         run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
-      const resumeSource = manualResume
-        ? (unsentManualContinuationSource(run, projection) ??
-          (projection.usageLimitRefusedSource !== undefined &&
-          projection.providerSessions.find(
-            (candidate) => candidate.id === providerThread.providerSessionId,
-          )?.capabilities.turns.supportsNativeResume === false
-            ? projection.usageLimitRefusedSource
-            : undefined))
+      const unsentSource = manualResume
+        ? unsentManualContinuationSource(run, projection)
         : undefined;
+      // A session without native resume has nothing to resume after a usage limit refused a run.
+      const limitRefused =
+        manualResume &&
+        unsentSource === undefined &&
+        projection.usageLimitRefused !== undefined &&
+        projection.providerSessions.find(
+          (candidate) => candidate.id === providerThread.providerSessionId,
+        )?.capabilities.turns.supportsNativeResume === false
+          ? projection.usageLimitRefused
+          : undefined;
+      const resumeSource =
+        unsentSource ?? (limitRefused?.didWork === false ? limitRefused.run : undefined);
       const unsentResumeMessage =
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
+      // Work the refused run did stays in its session; sending its message again would repeat it.
+      const continuesRefusedWork = limitRefused?.didWork === true;
+      const providerMessage =
+        unsentResumeMessage ??
+        (continuesRefusedWork ? { ...message, text: USAGE_LIMIT_CONTINUE_TEXT } : message);
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -2492,6 +2505,7 @@ export const layer: Layer.Layer<
       if (
         manualResume &&
         unsentResumeMessage === undefined &&
+        !continuesRefusedWork &&
         session.resumeTurn === undefined &&
         !carriesPendingContext
       ) {
@@ -3021,7 +3035,7 @@ export const layer: Layer.Layer<
               .filter((turn) => turn.providerThreadId === providerThread.id)
               .map((turn) => turn.ordinal),
           ) + 1,
-        resume: manualResume && unsentResumeMessage === undefined,
+        resume: manualResume && unsentResumeMessage === undefined && !continuesRefusedWork,
         nativeThreadHasTurns:
           nativeInputRunIds.size > 0 ||
           (legacyInputRunIds.size > 0 &&

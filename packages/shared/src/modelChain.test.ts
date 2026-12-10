@@ -109,6 +109,37 @@ describe("model chain patches", () => {
     expect(added.modelChain).toEqual(saved.modelChain);
   });
 
+  it("keeps the seat the user chose for the default while it still serves the entry", () => {
+    const codexPersonal2 = ProviderInstanceId.make("codex_personal_2");
+    const twoPersonal = migrateModelChain(
+      settings({
+        providerInstances: {
+          // Listed first, so a lookup by group alone lands here.
+          [codexPersonal2]: { driver: codex, seatGroup: "personal" },
+          [codexPersonal]: { driver: codex, seatGroup: "personal" },
+        },
+      }),
+    );
+    const chosen = applyServerSettingsPatch(twoPersonal, {
+      defaultModelSelection: { instanceId: codexPersonal, model: "gpt-6" },
+    });
+    expect(chosen.defaultModelSelection).toEqual({ instanceId: codexPersonal, model: "gpt-6" });
+    const added = applyServerSettingsPatch(chosen, {
+      providerInstances: {
+        ...chosen.providerInstances,
+        [alfred]: { driver: claudeAgent, seatGroup: "personal" },
+      },
+    });
+    expect(added.defaultModelSelection).toEqual({ instanceId: codexPersonal, model: "gpt-6" });
+    const moved = applyServerSettingsPatch(added, {
+      providerInstances: {
+        ...added.providerInstances,
+        [codexPersonal]: { driver: codex, seatGroup: "work" },
+      },
+    });
+    expect(moved.defaultModelSelection).toEqual({ instanceId: codexPersonal2, model: "gpt-6" });
+  });
+
   it("keeps the same model in two groups as two entries", () => {
     const next = applyServerSettingsPatch(current, {
       modelChain: [

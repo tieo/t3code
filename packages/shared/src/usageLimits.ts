@@ -199,7 +199,8 @@ export function resolveNewThreadModelSelection(input: {
   const own: ModelChainEntry =
     first !== undefined &&
     first.instanceId === undefined &&
-    chainEntryNamesModel(first, provider.driver, selection.model)
+    chainEntryNamesModel(first, provider.driver, selection.model) &&
+    chainEntryServedBy(first, provider, group)
       ? first
       : {
           driver: provider.driver,
@@ -215,8 +216,10 @@ export function resolveNewThreadModelSelection(input: {
     isProviderAvailable(seat) &&
     groupOf(seat.instanceId) === group &&
     resolveProjectProviderInstanceEnabled(settings, input.projectId ?? null, seat.instanceId);
-  const at = input.modelChain.findIndex((entry) =>
-    chainEntryNamesModel(entry, provider.driver, selection.model),
+  const at = input.modelChain.findIndex(
+    (entry) =>
+      chainEntryNamesModel(entry, provider.driver, selection.model) &&
+      chainEntryServedBy(entry, provider, group),
   );
   const pinnedFull = own.instanceId !== undefined;
   const entries = [

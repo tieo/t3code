@@ -4,7 +4,9 @@ import {
   type ModelChainEntry,
   type ModelSelection,
   type OrchestrationV2Command,
-  type ProviderInstanceId,
+  type ProjectId,
+  ProviderInstanceId,
+  resolveProjectProviderInstanceEnabled,
   type ServerProvider,
 } from "@t3tools/contracts";
 import { chainEntryNamesModel, chainEntryServedBy } from "@t3tools/shared/modelChain";
@@ -109,6 +111,8 @@ export interface LimitedThreadRule {
   readonly waitForResetMs: number;
   /** `modelChain` while `continueLimitedThreadsDownModelChain` is on, else empty. */
   readonly chain?: ReadonlyArray<ModelChainEntry>;
+  /** Whether a seat may run threads of a project; a project can turn seats off. */
+  readonly enabledInProject?: (projectId: ProjectId | undefined, instanceId: string) => boolean;
 }
 
 /**
@@ -154,12 +158,14 @@ function entryCandidates(
   nowMs: number,
   seatGroups: ReadonlyMap<string, string>,
   inGroup: (instanceId: string) => boolean,
+  enabledInProject: LimitedThreadRule["enabledInProject"],
 ): ReadonlyArray<SeatCandidate> {
   return providers.flatMap((provider) => {
     if (
       !inGroup(provider.instanceId) ||
       !chainEntryServedBy(entry, provider, seatGroups.get(provider.instanceId)) ||
-      !seatReady(provider)
+      !seatReady(provider) ||
+      !(enabledInProject?.(context.projectId, provider.instanceId) ?? true)
     )
       return [];
     const model = provider.models.find(
@@ -209,8 +215,9 @@ function limitedThreadTarget(
       (entry) => entry.instanceId === instanceId && Date.parse(entry.resetAt) > nowMs,
     );
   const isCurrent = (entry: ModelChainEntry) =>
-    chainEntryNamesModel(entry, seat.driver, currentModel) ||
-    chainEntryNamesModel(entry, seat.driver, current.model);
+    (chainEntryNamesModel(entry, seat.driver, currentModel) ||
+      chainEntryNamesModel(entry, seat.driver, current.model)) &&
+    chainEntryServedBy(entry, seat, seatGroups.get(seat.instanceId));
   const own =
     rule.move && group !== undefined
       ? [
@@ -227,7 +234,15 @@ function limitedThreadTarget(
     .filter((entry) => !isCurrent(entry))
     .map((entry) => ({ ...entry, sameModel: false }));
   const pick = pickBySeatRoom([...own, ...later], (entry) =>
-    entryCandidates(entry, context, providers, nowMs, seatGroups, inGroup).filter(
+    entryCandidates(
+      entry,
+      context,
+      providers,
+      nowMs,
+      seatGroups,
+      inGroup,
+      rule.enabledInProject,
+    ).filter(
       // The model it hit its limit on, on that seat, is no move.
       (candidate) =>
         !(
@@ -440,6 +455,19 @@ const makeSweep = Effect.gen(function* () {
       move: preferences.moveLimitedThreads,
       waitForResetMs: preferences.limitWaitForResetMinutes * 60_000,
       chain,
+      // A seat the registry runs without a settings entry is on unless its project turns it off.
+      enabledInProject: (projectId, instanceId) =>
+        Object.hasOwn(preferences.providerInstances, instanceId) ||
+        (projectId !== undefined &&
+          preferences.projectSettingsOverrides[projectId]?.providerInstances?.[
+            ProviderInstanceId.make(instanceId)
+          ]?.enabled !== undefined)
+          ? resolveProjectProviderInstanceEnabled(
+              preferences,
+              projectId ?? null,
+              ProviderInstanceId.make(instanceId),
+            )
+          : true,
     } satisfies LimitedThreadRule;
     // With seat moves off and no chain to walk only a seat the user picked can take a thread.
     const readsSeats = (thread: ProjectionStore.ProjectionLimitRecoveryCandidate) =>

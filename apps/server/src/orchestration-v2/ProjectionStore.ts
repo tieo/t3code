@@ -264,6 +264,7 @@ export interface ProjectionSeatMoveContext {
   }>;
   /** The thread's latest model or seat change was a usage-limit move of the server, not a pick. */
   readonly movedByServer?: boolean;
+  readonly projectId?: ProjectId;
 }
 
 /**
@@ -940,8 +941,11 @@ export interface ProjectionStoreV2Shape {
     > & {
       readonly hasConversation: boolean;
       readonly routableSubagents: ReadonlyArray<ProjectionRoutableSubagent>;
-      /** The run whose message a usage limit refused, which this continuation sends again. */
-      readonly usageLimitRefusedSource?: OrchestrationV2Run;
+      /** The run whose message a usage limit refused, and whether it did work before that. */
+      readonly usageLimitRefused?: {
+        readonly run: OrchestrationV2Run;
+        readonly didWork: boolean;
+      };
     },
     ProjectionStoreV2Error
   >;
@@ -6510,6 +6514,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ...(row.failed_model === null ? {} : { failedModel: row.failed_model }),
           currentModelSelection: thread.modelSelection,
           limitedInstances,
+          ...(thread.projectId === undefined ? {} : { projectId: thread.projectId }),
           movedByServer:
             lastCommandId.startsWith(SEAT_MOVE_COMMAND_PREFIX) ||
             lastCommandId.startsWith(LIMIT_CHAIN_COMMAND_PREFIX),
@@ -7004,10 +7009,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     WHERE thread_id = ${threadId} AND run_id IN ${sql.in(continuedRunIds)} AND type = 'error'
                     ORDER BY ordinal ASC, turn_item_id ASC
                   `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
-            const usageLimitRefusedSource = usageLimitRefusedContinuationSource(run, {
+            // Only the kinds of the continued runs' items: whether a run did work, not what.
+            const continuedKinds =
+              continuedErrors.length === 0
+                ? []
+                : yield* sql<{ readonly run_id: string; readonly type: string }>`
+                    SELECT DISTINCT run_id, type FROM orchestration_v2_projection_turn_items
+                    WHERE thread_id = ${threadId} AND run_id IN ${sql.in(continuedRunIds)} AND type <> 'error'
+                  `;
+            const usageLimitRefused = usageLimitRefusedContinuationSource(run, {
               runs,
-              turnItems: continuedErrors,
+              turnItems: [
+                ...continuedErrors,
+                ...continuedKinds.map(
+                  (kind) =>
+                    ({ type: kind.type, runId: kind.run_id }) as unknown as OrchestrationV2TurnItem,
+                ),
+              ],
             });
+            const usageLimitRefusedSource = usageLimitRefused?.run;
             const messageIds = [run, unsentSource, usageLimitRefusedSource].flatMap((source) =>
               source === undefined ? [] : [source.userMessageId],
             );
@@ -7046,7 +7066,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               contextHandoffs,
               contextTransfers,
               turnItems,
-              ...(usageLimitRefusedSource === undefined ? {} : { usageLimitRefusedSource }),
+              ...(usageLimitRefused === undefined ? {} : { usageLimitRefused }),
             };
           }),
         )
