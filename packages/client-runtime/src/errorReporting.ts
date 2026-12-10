@@ -1,4 +1,4 @@
-// @effect-diagnostics globalFetch:off globalTimers:off - Reports from error handlers and atom subscriptions, outside an Effect runtime.
+// @effect-diagnostics globalFetch:off globalTimers:off globalConsole:off - Reports from error handlers and atom subscriptions, outside an Effect runtime.
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
@@ -40,7 +40,11 @@ export interface ClientErrorReportingOptions {
 
 export interface ClientErrorReporting {
   readonly enabled: () => boolean;
-  /** Reports through `environmentId`'s intake when it has one, else through any known one. */
+  /**
+   * Reports through `environmentId`'s own intake, or without one through the intake of the
+   * environment that serves this app. Never through another environment's: that can be someone
+   * else's server.
+   */
   readonly report: (report: ErrorReport, environmentId?: EnvironmentId) => void;
   /** Feeds the current environments; call on every change of their presentations. */
   readonly observe: (presentations: ReadonlyMap<EnvironmentId, EnvironmentPresentation>) => void;
@@ -50,7 +54,8 @@ interface Watched {
   readonly episodes: StuckEpisodes;
   label: string;
   error: string | null;
-  blocked: boolean;
+  /** Reported blocked since it last connected. */
+  blockedReported: boolean;
   cancelTimer: (() => void) | null;
 }
 
@@ -78,15 +83,22 @@ export function createClientErrorReporting(
         tags: { surface: options.surface, ...options.tags },
         appRoots: [],
         fetch: (url, init) => fetch(url, init),
+        onSendFailure: ({ cause, failed }) =>
+          console.debug(
+            failed === 1
+              ? "[error-reporting] reports could not be sent"
+              : `[error-reporting] ${failed} reports could not be sent`,
+            cause ?? "",
+          ),
       }));
   const reporters = new Map<string, ErrorReporter>();
   const dsnByEnvironment = new Map<EnvironmentId, string>();
   const watched = new Map<EnvironmentId, Watched>();
+  let primaryEnvironmentId: EnvironmentId | undefined;
 
   const reporterFor = (environmentId: EnvironmentId | undefined): ErrorReporter | undefined => {
-    const dsn =
-      (environmentId === undefined ? undefined : dsnByEnvironment.get(environmentId)) ??
-      dsnByEnvironment.values().next().value;
+    const owner = environmentId ?? primaryEnvironmentId;
+    const dsn = owner === undefined ? undefined : dsnByEnvironment.get(owner);
     return dsn === undefined ? undefined : reporters.get(dsn);
   };
 
@@ -100,7 +112,7 @@ export function createClientErrorReporting(
     const created: Watched = {
       label,
       error: null,
-      blocked: false,
+      blockedReported: false,
       cancelTimer: null,
       episodes: trackStuckEpisodes({
         boundMs: RECONNECT_STUCK_BOUND_MS,
@@ -140,7 +152,11 @@ export function createClientErrorReporting(
   };
 
   const observe: ClientErrorReporting["observe"] = (presentations) => {
+    primaryEnvironmentId = undefined;
     for (const [environmentId, presentation] of presentations) {
+      if (presentation.entry.target._tag === "PrimaryConnectionTarget") {
+        primaryEnvironmentId = environmentId;
+      }
       const config = presentation.serverConfig?.observability.errorReporting;
       if (config !== undefined && dsnByEnvironment.get(environmentId) !== config.dsn) {
         dsnByEnvironment.set(environmentId, config.dsn);
@@ -167,8 +183,9 @@ export function createClientErrorReporting(
       entry.label = presentation.entry.target.label;
       if (connection.error !== null) entry.error = connection.error;
 
-      const blocked = connection.phase === "error";
-      if (blocked && !entry.blocked) {
+      // Once per time it stops connecting: a host that refuses on every retry reports once.
+      if (connection.phase === "error" && !entry.blockedReported) {
+        entry.blockedReported = true;
         report(
           {
             kind: "connection-blocked",
@@ -181,7 +198,6 @@ export function createClientErrorReporting(
           environmentId,
         );
       }
-      entry.blocked = blocked;
 
       // A machine that is often offline is expected not to answer; a device waiting for the
       // host's approval is waiting on a person.
@@ -202,7 +218,10 @@ export function createClientErrorReporting(
         stopTimer(entry);
         if (connection.phase === "connected") entry.episodes.recovered(at);
         else entry.episodes.reset();
-        if (connection.phase === "connected") entry.error = null;
+        if (connection.phase === "connected") {
+          entry.error = null;
+          entry.blockedReported = false;
+        }
       }
     }
   };
