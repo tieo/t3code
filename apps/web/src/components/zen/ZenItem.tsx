@@ -175,6 +175,7 @@ export function ZenItem(props: ZenItemProps) {
             item.requestId === null ? undefined : machine.card.outcomes.get(item.requestId),
           )}
           onNext={() => dispatchZen({ type: "next" })}
+          onOpenThread={props.onOpenThread}
         />
       ) : null}
       {loading ? <ZenRequestSkeleton /> : null}
@@ -227,7 +228,7 @@ export function ZenItem(props: ZenItemProps) {
             )}
             {/* An ended card's line above already says how its one request ended. */}
             {section.ended !== null && !(props.ended && sections.length === 1) ? (
-              <ZenEnded end={section.ended} />
+              <ZenEnded end={section.ended} onOpenThread={props.onOpenThread} />
             ) : null}
             <ZenRefused
               refused={refused.filter((refusal) => refusal.requestId === section.requestId)}
