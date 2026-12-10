@@ -298,6 +298,8 @@ function build(values: Map<string, string | true>): void {
     "--rm",
     "--cgroups=disabled",
     "--userns=keep-id",
+    // An init reaps orphans as the runner's does, so a killed background process is gone.
+    "--init",
     "--env",
     `HOME=${home}`,
     "--volume",
