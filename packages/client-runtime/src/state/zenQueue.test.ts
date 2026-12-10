@@ -290,7 +290,8 @@ describe("deriveZenQueueView ranking", () => {
       blocks: [],
       focus: null,
       facts: [],
-      state: "done" as const,
+      // A state part reports what is going on; the other kinds are finished.
+      state: kind === "state" ? ("working" as const) : ("done" as const),
       user_action: null,
     })),
     blocks: [],
@@ -333,7 +334,7 @@ describe("deriveZenQueueView ranking", () => {
     expect(left).toBe(0);
   });
 
-  it("holds a reply as quiet only when every part is a done or working state with nothing for him to do", () => {
+  it("holds a reply as quiet only when every part is a state still working with nothing for him to do", () => {
     const withParts = (
       id: string,
       parts: ReadonlyArray<Record<string, unknown>>,
@@ -349,16 +350,17 @@ describe("deriveZenQueueView ranking", () => {
       withParts("action-state", [{ user_action: { verb: "Plug in", what: "the phone" } }]),
       withParts("working", [{ state: "working" }]),
       withParts("done", [{ state: "done" }, { state: "working" }]),
+      withParts("working-twice", [{ state: "working" }, { state: "working" }]),
     ];
     const { items, quiet } = view(
       digests.map((digest) => unread(digest.threadId, "2026-12-07T10:00:00.000Z")),
       digests,
     );
-    expect(new Set(ids(quiet))).toEqual(new Set(["working", "done"]));
+    expect(new Set(ids(quiet))).toEqual(new Set(["working", "working-twice"]));
     expect(new Set(ids(items))).toEqual(
-      new Set(["empty", "failed-state", "blocked-state", "waiting-state", "action-state"]),
+      new Set(["empty", "failed-state", "blocked-state", "waiting-state", "action-state", "done"]),
     );
-    expect(items.map((item) => item.rank)).toEqual([3, 3, 3, 3, 3]);
+    expect(items.map((item) => item.rank)).toEqual([3, 3, 3, 3, 3, 3]);
   });
 
   it("keeps a thread with an open request of his in the queue even when its reply is only state", () => {
