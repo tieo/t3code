@@ -19,7 +19,7 @@ import {
 } from "../../state/sessionEditor";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PendingApplyBar } from "./PendingApplyBar";
@@ -255,21 +255,19 @@ export function SessionEditorView(props: {
       onKeyDown={onKeyDown}
     >
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
-        <div className="relative min-w-40 flex-1">
-          <SearchIcon
-            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
-            aria-hidden
-          />
-          <Input
+        <InputGroup className="min-w-40 flex-1">
+          <InputGroupAddon>
+            <SearchIcon aria-hidden />
+          </InputGroupAddon>
+          <InputGroupInput
             size="sm"
             type="search"
-            className="[&_input]:ps-8"
             aria-label={gt`Search`}
             placeholder={gt`Search`}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
-        </div>
+        </InputGroup>
         <div className="flex gap-1" role="group" aria-label={gt`Show`}>
           {FILTERS.map((kind) => (
             <Button
