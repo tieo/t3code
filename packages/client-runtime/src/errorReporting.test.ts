@@ -56,9 +56,16 @@ function presentation(input: {
   readonly alwaysOn?: boolean;
   readonly awaitingApproval?: true;
   readonly error?: string;
+  readonly primary?: boolean;
 }): EnvironmentPresentation {
   return {
-    entry: { target: { label: input.label ?? "desk" }, enabled: true },
+    entry: {
+      target: {
+        _tag: input.primary === true ? "PrimaryConnectionTarget" : "SavedConnectionTarget",
+        label: input.label ?? "desk",
+      },
+      enabled: true,
+    },
     connection: {
       phase: input.phase,
       error: input.error ?? null,
@@ -85,17 +92,35 @@ describe("createClientErrorReporting", () => {
     expect(reporting.enabled()).toBe(false);
   });
 
-  it("reports through the DSN of the environment the failure belongs to, else any", () => {
+  it("reports an environment's failure only through that environment's own DSN", () => {
     const { sent, reporting } = harness();
     reporting.observe(
       new Map([
         [DESK, presentation({ phase: "connected", dsn: "https://a@i.test/1" })],
-        [NAS, presentation({ label: "nas", phase: "connected", dsn: "https://b@i.test/1" })],
+        [NAS, presentation({ label: "nas", phase: "connected" })],
       ]),
     );
     reporting.report({ kind: "rpc", error: new Error("x") }, NAS);
-    reporting.report({ kind: "unhandled", error: new Error("y") });
-    expect(sent.map((entry) => entry.dsn)).toEqual(["https://b@i.test/1", "https://a@i.test/1"]);
+    reporting.report({ kind: "rpc", error: new Error("y") }, DESK);
+    expect(sent.map((entry) => entry.dsn)).toEqual(["https://a@i.test/1"]);
+  });
+
+  it("reports a page's own errors only through the environment that serves the page", () => {
+    const { sent, reporting } = harness();
+    reporting.observe(
+      new Map([
+        [NAS, presentation({ label: "nas", phase: "connected", dsn: "https://b@i.test/1" })],
+      ]),
+    );
+    reporting.report({ kind: "unhandled", error: new Error("no primary") });
+    reporting.observe(
+      new Map([
+        [DESK, presentation({ phase: "connected", dsn: "https://a@i.test/1", primary: true })],
+        [NAS, presentation({ label: "nas", phase: "connected", dsn: "https://b@i.test/1" })],
+      ]),
+    );
+    reporting.report({ kind: "unhandled", error: new Error("primary") });
+    expect(sent.map((entry) => entry.dsn)).toEqual(["https://a@i.test/1"]);
   });
 
   it("reports a reconnect stuck past the bound once, and its recovery once", () => {
@@ -170,6 +195,19 @@ describe("createClientErrorReporting", () => {
       "connection-blocked",
       "connection-blocked",
     ]);
+  });
+
+  it("reports a host that refuses on every retry once until it connects", () => {
+    const { sent, reporting } = harness();
+    for (let attempt = 0; attempt < 20; attempt++) {
+      reporting.observe(
+        new Map([[DESK, presentation({ phase: "reconnecting", dsn: "https://a@i.test/1" })]]),
+      );
+      reporting.observe(
+        new Map([[DESK, presentation({ phase: "error", dsn: "https://a@i.test/1" })]]),
+      );
+    }
+    expect(sent.map((entry) => entry.report.kind)).toEqual(["connection-blocked"]);
   });
 
   it("stops the episode when the device itself goes offline", () => {

@@ -11,6 +11,23 @@ import {
 } from "./instanceEnvironment.ts";
 
 describe("mergeProviderInstanceEnvironment", () => {
+  it.effect("leaves the server's error reporting settings out of a provider's environment", () =>
+    Effect.gen(function* () {
+      const baseEnv = {
+        PATH: "/usr/bin",
+        T3CODE_ERROR_REPORTING_DSN: "https://key@intake.test/1",
+        T3CODE_ERROR_REPORTING_ENVIRONMENT: "production",
+      };
+      const bare = yield* mergeProviderInstanceEnvironment(undefined, baseEnv);
+      const configured = yield* mergeProviderInstanceEnvironment(
+        [{ name: "CUSTOM_VALUE", value: "1", sensitive: false }],
+        baseEnv,
+      );
+      expect(bare).toEqual({ PATH: "/usr/bin" });
+      expect(configured).toEqual({ PATH: "/usr/bin", CUSTOM_VALUE: "1" });
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect.each([{ value: "~/.account", tail: ".account" }])(
     "expands configured provider homes set to $value",
     ({ value, tail }) =>
