@@ -77,7 +77,9 @@ const progressCommand = Command.make("progress", {
   ),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription("Record progress on an open item."),
+  Command.withDescription(
+    "Record progress on an open item. A progress without --wait-until or --waiting-for clears its wait.",
+  ),
   Command.withHandler((flags) =>
     withThreadTools(
       { ...flags, clientLabel: "t3 open-items cli" },
