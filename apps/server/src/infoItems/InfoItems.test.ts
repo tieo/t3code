@@ -834,3 +834,27 @@ it.effect("result checks stop at a daily cap per model, counted beside its miss 
     );
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("each result check records the model that ran it, shown beside the miss rate", () =>
+  Effect.gen(function* () {
+    const infos = yield* InfoItems.InfoItems;
+    const thread = ThreadId.make("thread-model-fallback");
+    for (const [index, model] of ["gpt-6-luna", "claude-haiku-5-5", "claude-haiku-5-5"].entries()) {
+      const runId = `run-fallback-${index}`;
+      yield* infos.recordTurnEnd({
+        runId,
+        threadId: thread,
+        model: "model-fallback",
+        told: false,
+        lastMessage: "Done.",
+      });
+      assert.isTrue(yield* infos.claimCheck(runId));
+      yield* infos.recordCheckModel({ runId, model });
+    }
+    const rate = (yield* infos.missRates()).find((row) => row.model === "model-fallback");
+    assert.deepStrictEqual(rate?.checkModels, [
+      { model: "claude-haiku-5-5", checks: 2 },
+      { model: "gpt-6-luna", checks: 1 },
+    ]);
+  }).pipe(Effect.provide(layer)),
+);
