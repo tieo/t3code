@@ -54,6 +54,13 @@ export const reportUnstartedSend = Effect.fn("StartFailureReport.reportUnstarted
       .filter((item) => item.type === "error")
       .toSorted((a, b) => a.ordinal - b.ordinal)
       .at(-1);
+    // A delegate's usage limit holds its task open, and its parent hears of the limit from that.
+    if (
+      thread.lineage.relationshipToParent === "subagent" &&
+      failure?.type === "error" &&
+      failure.failure.class === "usage_limit"
+    )
+      return;
     const reason = failure?.type === "error" ? firstLine(failure.failure.message) : "";
     const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
     const link = Option.isSome(environment)

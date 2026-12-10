@@ -19,8 +19,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as InfoItems from "../infoItems/InfoItems.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -30,6 +33,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
+import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import {
   type DelegateLimitPlan,
   delegateLimitHold,
@@ -102,6 +106,12 @@ export function limitRecoveryCommand(
     creationSource: "server",
   };
 }
+
+/** Info item key prefix of a delegate that holds on its usage limit until the user resumes it. */
+const DELEGATE_HOLD_INFO_KEY = "delegate-limit:";
+/** An info item key takes few characters and at most 80; a thread id ends in its unique part. */
+const holdInfoKey = (threadId: string) =>
+  `${DELEGATE_HOLD_INFO_KEY}${threadId.replace(/[^A-Za-z0-9:._/@-]/gu, "-").slice(-60)}`;
 
 const seatReady = (provider: ServerProvider) =>
   provider.enabled &&
@@ -394,6 +404,9 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const infos = yield* InfoItems.InfoItems;
+  // The link in a hold item names this environment; without it the item is left out.
+  const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
   const due = DueHint.make();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
@@ -486,28 +499,36 @@ const makeSweep = Effect.gen(function* () {
         task.result !== null
       )
         return;
-      // A move changes what the parent should expect, so it may wake it; the rest only says the
-      // task waits, which reaches the parent in a turn it runs anyway.
+      // A move changes what the parent should expect and a hold waits on the user, so either may
+      // wake it; a resume or retry only says the task waits, which reaches a turn it runs anyway.
+      const wakes = plan.type === "moved" || plan.type === "hold";
       const activeRun = parent.runs.find((candidate) => candidate.status === "running");
-      if (plan.type !== "moved" && activeRun === undefined) return;
+      if (!wakes && activeRun === undefined) return;
+      const steers = !wakes && activeRun !== undefined;
       yield* threads.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(
-          `server:delegated-task-limit:${key}${activeRun === undefined ? "" : `:${activeRun.id}`}`,
+          `server:delegated-task-limit:${key}${steers ? `:${activeRun.id}` : ""}`,
         ),
         threadId: parentThreadId,
         messageId,
         text: notice.text,
-        notification: {
-          source: { kind: "delegated_task", taskIds: [taskId], childThreadId: thread.id },
-          outcome: "updated",
-          summary: notice.summary,
-        },
+        // Only a queued message carries a notification; a steer joins the running turn as text.
+        ...(steers
+          ? { dispatchMode: { type: "steer_active" as const, targetRunId: activeRun.id } }
+          : {
+              notification: {
+                source: {
+                  kind: "delegated_task" as const,
+                  taskIds: [taskId],
+                  childThreadId: thread.id,
+                },
+                outcome: "updated" as const,
+                summary: notice.summary,
+              },
+              dispatchMode: { type: "queue_after_active" as const },
+            }),
         attachments: [],
-        dispatchMode:
-          plan.type === "moved" || activeRun === undefined
-            ? { type: "queue_after_active" }
-            : { type: "steer_active", targetRunId: activeRun.id },
         createdBy: "agent",
         creationSource: "server",
       });
@@ -521,6 +542,45 @@ const makeSweep = Effect.gen(function* () {
           }),
         ),
       ),
+  );
+  /**
+   * Shows the user each delegate that holds until they resume it, on its parent's session with the
+   * reset time, and takes the item away once it no longer holds.
+   */
+  let holdItemsShown = true;
+  const syncHoldItems = Effect.fn("UsageLimitRecoveryWorker.syncHoldItems")(
+    function* (held: ReadonlyMap<string, ProjectionStore.ProjectionLimitRecoveryCandidate>) {
+      if (held.size === 0 && !holdItemsShown) return;
+      const live = (yield* infos.listLive()).items.filter(
+        (item) => item.source === "t3" && item.key?.startsWith(DELEGATE_HOLD_INFO_KEY) === true,
+      );
+      for (const [key, thread] of held) {
+        if (live.some((item) => item.key === key) || thread.usageLimitResetAt == null) continue;
+        const child = yield* projections.getThreadRecords(thread.id, []);
+        const parentThreadId = child.thread.lineage.parentThreadId;
+        if (parentThreadId === null || Option.isNone(environment)) continue;
+        yield* infos.tell({
+          threadId: parentThreadId,
+          source: "t3",
+          input: {
+            kind: "act",
+            key,
+            text: `Subagent "${child.thread.title}" hit its usage limit and waits for you: resume it after the reset by sending it a message.`,
+            url: hostedThreadLink({
+              environmentId: yield* environment.value.getEnvironmentId,
+              threadId: thread.id,
+            }),
+          },
+          knownEta: thread.usageLimitResetAt,
+        });
+      }
+      for (const item of live)
+        if (item.key !== undefined && !held.has(item.key)) yield* infos.endKey(item.key);
+      holdItemsShown = held.size > 0;
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("orchestration-v2.limit-recovery.hold-items-failed", { cause }),
+    ),
   );
   // A delegate whose wait ended without a resume gets its task ended once per run, per process.
   const endedDelegateRuns = new Set<string>();
@@ -578,6 +638,8 @@ const makeSweep = Effect.gen(function* () {
       return noticeProviders;
     });
     let delegateRecheckAt = Infinity;
+    // Delegates that wait on the user to resume them, by their info item key.
+    const heldForUser = new Map<string, ProjectionStore.ProjectionLimitRecoveryCandidate>();
     for (const thread of candidates) {
       const delegate = thread.delegate === true;
       if (readsSeats(thread)) {
@@ -646,9 +708,10 @@ const makeSweep = Effect.gen(function* () {
           );
           continue;
         }
-        if (!preferences.autoResumeLimitedThreads)
+        if (!preferences.autoResumeLimitedThreads) {
           yield* noticeParent(thread, yield* readNoticeProviders, { type: "hold" });
-        else if (thread.limitRecovery?.runId === runId && thread.limitRecovery.autoResume)
+          heldForUser.set(holdInfoKey(thread.id), thread);
+        } else if (thread.limitRecovery?.runId === runId && thread.limitRecovery.autoResume)
           yield* noticeParent(thread, yield* readNoticeProviders, { type: "resume_at_reset" });
       }
       // A delegate is never snoozed: its recovery choice for a run is then only the resume, or
@@ -682,6 +745,7 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
     }
+    yield* syncHoldItems(heldForUser);
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
