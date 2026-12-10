@@ -119,6 +119,7 @@ export function ZenDock({
       )}
     >
       {above ? <div className="px-3 pt-3 pb-1">{above}</div> : null}
+      {actions ? <div className="px-3 pt-3 pb-1 [&>button]:w-full">{actions}</div> : null}
       <div className="flex flex-wrap items-end gap-1.5 py-1.5 ps-4 pe-1.5">
         {/* An editor surface of the dock, not a standalone field, so it is a raw textarea. */}
         <textarea
@@ -140,7 +141,6 @@ export function ZenDock({
           }}
         />
         {voice}
-        {actions}
         {sendButton}
       </div>
     </div>

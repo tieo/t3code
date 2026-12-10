@@ -1,6 +1,6 @@
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react";
+import { useGT } from "gt-react";
 import {
   CheckIcon,
   CircleDashedIcon,
@@ -16,9 +16,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
-import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
-import { formatDayAwareTimestamp } from "~/timestampFormat";
 import ChatMarkdown from "../ChatMarkdown";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { Button } from "../ui/button";
@@ -36,6 +34,7 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { ZenDigestView } from "./zenDigest.logic";
 import { useZenNow } from "./useZenQueue";
+import { zenCardTime } from "./zenCardTime";
 
 /**
  * The one quiet line above a card: the project, the time it arrived, and the more menu. The topic
@@ -59,9 +58,7 @@ export function ZenCardHeader({
   more: React.ReactNode;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const now = useZenNow();
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const at = new Date(since).toISOString();
   return (
     <div className="-ms-2 flex min-h-9 min-w-0 flex-nowrap items-center gap-1 text-sm text-muted-foreground">
@@ -76,7 +73,7 @@ export function ZenCardHeader({
             />
           }
         >
-          <ProjectFavicon project={project} className="size-3.5 shrink-0 grayscale" />
+          <ProjectFavicon project={project} className="size-5 shrink-0" />
           <span className="truncate text-foreground">{project.title}</span>
         </SharedTooltipTrigger>
       ) : null}
@@ -127,9 +124,7 @@ export function ZenCardHeader({
           />
         }
       >
-        <time dateTime={at}>
-          {formatDayAwareTimestamp(at, timestampFormat, Date.parse(now), undefined, m)}
-        </time>
+        <time dateTime={at}>{zenCardTime(at, Date.parse(now), undefined)}</time>
       </SharedTooltipTrigger>
       {more}
     </div>
@@ -272,7 +267,11 @@ export function ZenDigestBody({
       )}
       {view.focus ? (
         // A click opens the full message; the markdown inside has buttons of its own, so this is no button.
-        <div onClick={onOpenFull} className="w-full cursor-pointer overflow-x-auto rounded-lg">
+        <div
+          onClick={onOpenFull}
+          // The table is the card's evidence: headers muted, and no copy control under it.
+          className="w-full cursor-pointer overflow-x-auto rounded-lg [&_.chat-markdown-table-container>.select-none]:hidden [&_th]:font-normal [&_th]:text-muted-foreground"
+        >
           <ChatMarkdown
             text={view.focus}
             cwd={undefined}

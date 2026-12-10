@@ -1,9 +1,7 @@
-import { useGT, useMessages } from "gt-react";
+import { useGT } from "gt-react";
 import { CheckIcon, CornerDownLeftIcon, LoaderCircleIcon } from "lucide-react";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 
-import { useClientSettings } from "~/hooks/useSettings";
-import { formatDayAwareTimestamp } from "~/timestampFormat";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { Button } from "../ui/button";
 import type { ProjectFaviconProject } from "../ProjectFavicon";
@@ -11,6 +9,7 @@ import { ZenCardHeader } from "./ZenCardParts";
 import { ZenOption } from "./ZenOption";
 import { ZenStage } from "./ZenStage";
 import { useZenNow } from "./useZenQueue";
+import { zenCardTime } from "./zenCardTime";
 import { useZenSendMessage } from "./useZenSendMessage";
 import type { ZenSentCard as ZenSent } from "./zenStore";
 
@@ -40,16 +39,14 @@ export function ZenSentCard({
   onOpenProject: () => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const now = useZenNow();
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const send = useZenSendMessage();
   const [correcting, setCorrecting] = useState(false);
   const [text, setText] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "failed" | "sent">("idle");
   const field = useRef<HTMLTextAreaElement | null>(null);
   const at = sent.at ?? new Date(now).toISOString();
-  const when = formatDayAwareTimestamp(at, timestampFormat, Date.parse(now), undefined, m);
+  const when = zenCardTime(at, Date.parse(now), undefined);
 
   const submit = async () => {
     const value = text.trim();

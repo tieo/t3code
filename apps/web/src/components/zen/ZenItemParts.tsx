@@ -207,6 +207,8 @@ export function ZenProgress({ note, at }: { note: string | null; at: string | nu
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const m = useMessages();
   const now = useZenNow();
+  // With no note and no time there is nothing to say, so no line says so.
+  if (note === null && at === null) return null;
   return (
     <p className="m-0 grid grid-cols-[1.375rem_minmax(0,1fr)_auto] items-start gap-2.5 text-sm text-foreground">
       <CornerDownRightIcon className="mt-0.5 size-4 text-success" aria-hidden />

@@ -15,6 +15,7 @@ import { ZenCardHeader, ZenDigestBody, ZenDoneButton } from "./ZenCardParts";
 import { ZenCornerCount } from "./ZenCorner";
 import { ZenDock } from "./ZenDock";
 import { ZenOption } from "./ZenOption";
+import { ZenProgress } from "./ZenItemParts";
 import { ZenSentDock, ZenSentLines } from "./ZenSentCard";
 import { ZenTargetChip } from "./ZenTargetPicker";
 import { ZenQuestions, zenAnswerLabel } from "./ZenQuestions";
@@ -617,5 +618,77 @@ describe("the sent card", () => {
     );
     const time = screen.container.querySelector("time")!.getBoundingClientRect();
     expect(Math.abs(time.right - container.getBoundingClientRect().right)).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("the card against its mock", () => {
+  it("puts Done above the reply field on both layouts", async () => {
+    for (const phone of [false, true]) {
+      await using screen = await render(
+        <ZenDock
+          phone={phone}
+          value=""
+          onChange={() => {}}
+          onSubmit={() => {}}
+          placeholder="Reply"
+          label="Reply"
+          submitLabel="Send"
+          actions={<ZenDoneButton phone={phone} pending={null} onDone={() => {}} />}
+        />,
+        { container: tall(phone ? 390 : 800, 300) },
+      );
+      const done = screen.container.querySelector("[data-zen-primary]")!.getBoundingClientRect();
+      const field = screen.container.querySelector("textarea")!.getBoundingClientRect();
+      expect(done.bottom).toBeLessThanOrEqual(field.top);
+    }
+  });
+
+  it("draws the project's monogram at the mock's size", async () => {
+    await using screen = await render(
+      <ZenCardHeader
+        project={
+          {
+            environmentId: "e",
+            workspaceRoot: "/w",
+            title: "PowerPrompt",
+            faviconPath: null,
+            projectIcon: { kind: "monogram", text: "PP", color: "blue" },
+          } as never
+        }
+        since={Date.parse("2026-12-10T20:21:00Z")}
+        onOpenProject={() => {}}
+        onOpenThread={() => {}}
+        more={null}
+      />,
+      { container: tall(500, 100) },
+    );
+    const monogram = screen.container
+      .querySelector("[data-slot=project-monogram]")!
+      .getBoundingClientRect();
+    expect(monogram.width).toBeGreaterThanOrEqual(20);
+  });
+
+  it("shows no copy control under a digest table and mutes the table's headers", async () => {
+    const view = zenDigestView(digest, () => null)!;
+    await using screen = await render(
+      <>
+        <ZenDigestBody view={view} threadRef={threadRef} onOpenFull={() => {}} />
+        <span id="muted" className="text-muted-foreground" />
+      </>,
+      { container: tall(700, 600) },
+    );
+    await expect.poll(() => screen.container.querySelector("th")).not.toBeNull();
+    // The copy control may stay in the DOM, but nothing of it is drawn.
+    const copies = [...screen.container.querySelectorAll(".chat-markdown-table-container button")];
+    expect(copies.every((button) => button.getBoundingClientRect().width === 0)).toBe(true);
+    const header = getComputedStyle(screen.container.querySelector("th")!).color;
+    expect(header).toBe(getComputedStyle(screen.container.querySelector("#muted")!).color);
+  });
+
+  it("shows no progress line when there is nothing to say", async () => {
+    await using screen = await render(<ZenProgress note={null} at={null} />, {
+      container: tall(400, 100),
+    });
+    expect(screen.container.textContent).toBe("");
   });
 });
