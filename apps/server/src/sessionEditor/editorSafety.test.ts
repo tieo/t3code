@@ -37,7 +37,7 @@ function fixture(mode = 0o644) {
   return { dir, source };
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
 const leftovers = (dir: string) => NodeFS.readdirSync(dir).filter((name) => name !== "s.jsonl");
 const parsedLines = (path: string) =>
   NodeFS.readFileSync(path, "utf8")
@@ -55,17 +55,26 @@ describe("concurrent applies", () => {
   it("serialise per file: the second one refuses on the revision, the transcript is whole", async () => {
     const { dir, source } = fixture();
     const revision = revisionOf(NodeFS.statSync(source));
+    let open!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
     const run = (text: string) =>
       applyToFile({
         path: source,
         expectedRevision: revision,
         operations: [{ _tag: "edit", uuid: "u2", text }],
         makeCopy: async () => {
-          await sleep(40);
+          await gate;
           return "copy";
         },
       });
-    const settled = await Promise.allSettled([run("first"), run("second")]);
+    const both = Promise.allSettled([run("first"), run("second")]);
+    // both have passed their first revision check and wait at the copy, unless the lock holds one back
+    await turn();
+    await turn();
+    open();
+    const settled = await both;
     expect(settled.map((entry) => entry.status).toSorted()).toEqual(["fulfilled", "rejected"]);
     const rejected = settled.find((entry) => entry.status === "rejected") as PromiseRejectedResult;
     expect(rejected.reason).toBeInstanceOf(TranscriptEditRefusal);
@@ -91,7 +100,6 @@ describe("stopped apply", () => {
       signal: controller.signal,
     });
     await expect(result).rejects.toBeDefined();
-    await sleep(50);
     expect(Buffer.compare(NodeFS.readFileSync(source), before)).toBe(0);
     expect(leftovers(dir)).toEqual([]);
   });

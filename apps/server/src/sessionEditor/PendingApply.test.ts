@@ -279,29 +279,31 @@ it.effect("disarm drops an armed apply so nothing fires", () =>
   }),
 );
 
-it.effect("apply now writes against the file as the stopped turn left it, not the client's older revision", () =>
-  Effect.gen(function* () {
-    const running = { value: true };
-    const revision = { value: "r1" };
-    const h = harness(memoryBackend(), {
-      running,
-      revision,
-      interruptTurn: () =>
-        Effect.sync(() => {
-          // the stopped turn appended to the file
-          revision.value = "r2";
-          running.value = false;
-        }),
-    });
-    const { service } = yield* h.service;
-    const outcome = yield* service.arm({
-      threadId,
-      mode: "now",
-      changes: ["c"],
-      baseRevision: "r1",
-    });
-    assert.equal(outcome._tag, "Fired");
-    assert.equal(h.applied.length, 1);
-    assert.equal(h.applied[0]!.baseRevision, REVISION_AT_TURN_END);
-  }),
+it.effect(
+  "apply now writes against the file as the stopped turn left it, not the client's older revision",
+  () =>
+    Effect.gen(function* () {
+      const running = { value: true };
+      const revision = { value: "r1" };
+      const h = harness(memoryBackend(), {
+        running,
+        revision,
+        interruptTurn: () =>
+          Effect.sync(() => {
+            // the stopped turn appended to the file
+            revision.value = "r2";
+            running.value = false;
+          }),
+      });
+      const { service } = yield* h.service;
+      const outcome = yield* service.arm({
+        threadId,
+        mode: "now",
+        changes: ["c"],
+        baseRevision: "r1",
+      });
+      assert.equal(outcome._tag, "Fired");
+      assert.equal(h.applied.length, 1);
+      assert.equal(h.applied[0]!.baseRevision, REVISION_AT_TURN_END);
+    }),
 );
