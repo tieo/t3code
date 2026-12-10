@@ -491,6 +491,13 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   const exitFile = NodePath.join(stateDir, `${sha.slice(0, 7)}.exit`);
   const active = () =>
     NodeChildProcess.spawnSync("systemctl", ["--user", "is-active", "-q", unit]).status === 0;
+  // Gone only when systemd says so; a call it does not answer (a busy user manager) is no reading.
+  const gone = () =>
+    /^(inactive|failed)$/.test(
+      NodeChildProcess.spawnSync("systemctl", ["--user", "is-active", unit], {
+        encoding: "utf8",
+      }).stdout.trim(),
+    );
   NodeFS.mkdirSync(stateDir, { recursive: true });
   if (active()) {
     log(`Following ${unit}, already running`);
@@ -536,8 +543,13 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
       follow();
       return Number(NodeFS.readFileSync(exitFile, "utf8").trim());
     }
-    if (!active() && !NodeFS.existsSync(exitFile)) {
-      throw new Error(`${unit} ended without a result; its log is ${logFile}`);
+    if (gone()) {
+      // The unit writes its exit code just before it ends; read once more after a pause.
+      await new Promise((resolve) => setTimeout(resolve, WATCH_INTERVAL_MS));
+      if (gone() && !NodeFS.existsSync(exitFile)) {
+        follow();
+        throw new Error(`${unit} ended without a result; its log is ${logFile}`);
+      }
     }
     await new Promise((resolve) => setTimeout(resolve, WATCH_INTERVAL_MS));
   }
