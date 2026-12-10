@@ -71,6 +71,44 @@ describe("seatLimitReading", () => {
   });
 });
 
+describe("seatLimitReading on Antigravity's separate buckets", () => {
+  // `t3 providers --json` on 10 Dec: a delegated Claude task failed on "Gemini Models · Weekly"
+  // while "Claude and GPT models · Weekly" had room; Antigravity was never asked.
+  const live = {
+    instanceId: ProviderInstanceId.make("antigravity"),
+    driver: "antigravity",
+    displayName: "Antigravity",
+    models: [
+      { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+      { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+    ],
+    usageLimits: {
+      checkedAt: "2026-12-09T05:55:00.000Z",
+      windows: [
+        { id: "3p-5h", kind: "session", label: "Claude and GPT models · 5-hour", usedPercent: 0 },
+        { id: "gemini-5h", kind: "session", label: "Gemini Models · 5-hour", usedPercent: 0 },
+        {
+          id: "3p-weekly",
+          kind: "weekly",
+          label: "Claude and GPT models · Weekly",
+          usedPercent: 78.52421551942825,
+          resetsAt: "2026-12-15T16:26:41.000Z",
+        },
+        spentWindow,
+      ],
+    },
+  } as unknown as ServerProvider;
+
+  it("holds only Gemini models spent on the Gemini weekly limit", () => {
+    assert.isUndefined(SeatUsageReadings.seatLimitReading(live, "claude-opus-5-5", nowMs));
+    assert.deepEqual(SeatUsageReadings.seatLimitReading(live, "gemini-4-neon", nowMs), {
+      _tag: "spent",
+      resetAt: resetsAt,
+      seatName: "Antigravity",
+    });
+  });
+});
+
 describe("SeatUsageReadings.spentUntil", () => {
   const withProviders = (answers: Array<ServerProvider>, refreshed: Array<string>) =>
     SeatUsageReadings.layer.pipe(
