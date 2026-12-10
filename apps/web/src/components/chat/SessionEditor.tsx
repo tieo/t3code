@@ -18,7 +18,7 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import {
@@ -56,6 +56,7 @@ interface Loaded {
 export function SessionEditorButton({ environmentId, threadId }: SessionEditorProps) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+  const [opened, setOpened] = useState(0);
   return (
     <>
       <SharedTooltipTrigger
@@ -64,7 +65,10 @@ export function SessionEditorButton({ environmentId, threadId }: SessionEditorPr
             variant="ghost"
             size="icon-sm"
             aria-label={gt`Edit`}
-            onClick={() => setOpen(true)}
+            onClick={() => {
+              setOpened((count) => count + 1);
+              setOpen(true);
+            }}
           />
         }
         label={gt`Edit`}
@@ -73,18 +77,14 @@ export function SessionEditorButton({ environmentId, threadId }: SessionEditorPr
       </SharedTooltipTrigger>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogPopup className="h-[min(90dvh,56rem)] max-w-3xl" bottomStickOnMobile={false}>
-          <SessionEditorBody environmentId={environmentId} threadId={threadId} open={open} />
+          <SessionEditorBody key={opened} environmentId={environmentId} threadId={threadId} />
         </DialogPopup>
       </Dialog>
     </>
   );
 }
 
-function SessionEditorBody({
-  environmentId,
-  threadId,
-  open,
-}: SessionEditorProps & { readonly open: boolean }) {
+function SessionEditorBody({ environmentId, threadId }: SessionEditorProps) {
   const gt = useGT();
   const read = useAtomCommand(sessionEditorRead, { reportFailure: false });
   const readEntry = useAtomCommand(sessionEditorReadEntry, { reportFailure: false });
@@ -98,54 +98,38 @@ function SessionEditorBody({
   const [inserting, setInserting] = useState<{ afterUuid: string; text: string } | null>(null);
   const [working, setWorking] = useState(false);
 
-  const describeFailure = useCallback(
-    (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
-      const failure = squashAtomCommandFailure(result) as Partial<SessionEditorError>;
-      return typeof failure.detail === "string" ? failure.detail : gt`Something went wrong.`;
-    },
-    [gt],
-  );
+  const describeFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
+    const failure = squashAtomCommandFailure(result) as Partial<SessionEditorError>;
+    return typeof failure.detail === "string" ? failure.detail : gt`Something went wrong.`;
+  };
 
-  const load = useCallback(
-    async (before?: number) => {
-      const result = await read({
-        environmentId,
-        input: before === undefined ? { threadId } : { threadId, before },
-      });
-      if (result._tag !== "Success") {
-        setError(describeFailure(result));
-        return;
-      }
-      setError(null);
-      setLoaded((current) => ({
-        revision:
-          before === undefined
-            ? result.value.revision
-            : (current?.revision ?? result.value.revision),
-        rows:
-          before === undefined
-            ? result.value.rows
-            : [...(current?.rows ?? []), ...result.value.rows],
-        nextBefore: result.value.nextBefore,
-        copies: result.value.copies,
-      }));
-    },
-    [read, environmentId, threadId, describeFailure],
-  );
-
-  const loadRef = useRef(load);
-  loadRef.current = load;
-  useEffect(() => {
-    // Opening the editor reads the file from the host: an external system.
-    if (open) void loadRef.current();
-    else {
-      setLoaded(null);
-      setChanges(NO_CHANGES);
-      setEditing(null);
-      setInserting(null);
-      setError(null);
+  const load = async (before?: number) => {
+    const result = await read({
+      environmentId,
+      input: before === undefined ? { threadId } : { threadId, before },
+    });
+    if (result._tag !== "Success") {
+      setError(describeFailure(result));
+      return;
     }
-  }, [open]);
+    setError(null);
+    setLoaded((current) => ({
+      revision:
+        before === undefined ? result.value.revision : (current?.revision ?? result.value.revision),
+      rows:
+        before === undefined ? result.value.rows : [...(current?.rows ?? []), ...result.value.rows],
+      nextBefore: result.value.nextBefore,
+      copies: result.value.copies,
+    }));
+  };
+
+  // Opening the editor reads the transcript from the host: an external system.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads once per open; the body remounts on every open
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- the read settles asynchronously
+    void load();
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- once per mount
+  }, []);
 
   const rows = loaded?.rows ?? [];
   const going = goingUuids(rows, changes);
@@ -354,7 +338,7 @@ function SessionEditorBody({
                   onClick={() => void restoreLastCopy()}
                 />
               }
-              label={`${loaded.copies[0].createdAt} · ${Math.round(loaded.copies[0].sizeBytes / 1024)} KB`}
+              label={gt`${{ time: loaded.copies[0].createdAt }} · ${{ size: Math.round(loaded.copies[0].sizeBytes / 1024) }} KB`}
             >
               <ArchiveRestoreIcon aria-hidden />
               {gt`Put back`}
