@@ -606,6 +606,16 @@ describe("seatMoveCommands", () => {
       }
     });
 
+    it("moves a thread limited on Gemini to Claude on the same seat, whose bucket has room", () => {
+      // Antigravity's live readings name no models; the window ids say which bucket meters what.
+      const bucket = (id: string, usedPercent: number) =>
+        window(usedPercent, { id, resetsAt: thread.usageLimitResetAt! });
+      const providers = [
+        agySeat("agy-a", [bucket("3p-weekly", 78.5), bucket("gemini-weekly", 100)]),
+      ];
+      assert.deepStrictEqual(switchTarget(walk(providers)), toClaude);
+    });
+
     it("takes the next model on the same seat while its own quota has room", () => {
       const providers = [agySeat("agy-a", [gemini(100), claude(20)])];
       const commands = walk(providers);

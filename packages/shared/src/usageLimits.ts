@@ -47,20 +47,8 @@ export function exhaustedUsageWindow(
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
     }
-    case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      // A saved default is an alias of the model the instance advertises as its default.
-      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
-        return (
-          pool === undefined ||
-          family === undefined ||
-          (pool === "gemini") === (family === "gemini")
-        );
-      });
-    }
+    case "antigravity":
+      return exhausted.find((window) => antigravityBucketMeters(provider, window, model));
     case "codex": {
       // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
       const hasPlanWindows = windows.some(
@@ -110,6 +98,36 @@ export function usageWindowMeters(window: ServerProviderUsageWindow, model: stri
   );
 }
 
+/**
+ * `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets, named by the
+ * window id where no window lists its models. A saved default is an alias of the model the
+ * instance advertises as its default.
+ */
+function antigravityBucketMeters(
+  seat: Pick<ServerProvider, "models">,
+  window: ServerProviderUsageWindow,
+  model: string,
+): boolean {
+  const slug = seat.models?.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+  const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
+  const pool = window.id.match(/^(gemini|3p)-/)?.[1];
+  return (
+    pool === undefined || family === undefined || (pool === "gemini") === (family === "gemini")
+  );
+}
+
+/** Whether `window` of `seat` may meter `model`, Antigravity's separate buckets included. */
+export function seatWindowMeters(
+  seat: Pick<ServerProvider, "driver" | "models">,
+  window: ServerProviderUsageWindow,
+  model: string,
+): boolean {
+  return (
+    usageWindowMeters(window, model) &&
+    (seat.driver !== "antigravity" || antigravityBucketMeters(seat, window, model))
+  );
+}
+
 /** Whether a provider's failure text reports a usage or rate limit rather than another error. */
 export function isUsageLimitFailureText(text: string): boolean {
   return /\b(usage|session|weekly|rate) limit\b|\blimit reached\b|\bquota exceeded\b/i.test(text);
@@ -133,7 +151,7 @@ export function seatModelRoom(seat: ServerProvider, model: string, nowMs: number
   if (!(nowMs - Date.parse(limits.checkedAt) <= SEAT_READINGS_FRESH_MS)) return UNKNOWN_ROOM;
   if (limits.zeroSpendCap === true || exhaustedUsageWindow(seat, nowMs, model) !== undefined)
     return { _tag: "full" };
-  const metering = limits.windows.filter((window) => usageWindowMeters(window, model));
+  const metering = limits.windows.filter((window) => seatWindowMeters(seat, window, model));
   if (
     metering.length === 0 ||
     metering.some(
