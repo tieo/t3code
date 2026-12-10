@@ -9324,6 +9324,89 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect("records each streamed model request with its times and usage", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({ settings: DEFAULT_CLAUDE_SETTINGS });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-model-request"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      const frames = [
+        usageStreamFrame({
+          type: "message_start",
+          message: {
+            id: "msg_request_one",
+            usage: {
+              input_tokens: 10,
+              output_tokens: 1,
+              cache_creation_input_tokens: 200,
+              cache_read_input_tokens: 1_000,
+            },
+          },
+        }),
+        usageStreamFrame({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+        usageStreamFrame({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "text_delta", text: "Hi" },
+        }),
+        usageStreamFrame({
+          type: "message_delta",
+          delta: { stop_reason: "end_turn", stop_sequence: null },
+          usage: { input_tokens: null, output_tokens: 42 },
+        }),
+        usageStreamFrame({ type: "message_stop" }),
+        // A second request that never finishes: the turn ends under it.
+        usageStreamFrame({
+          type: "message_start",
+          message: { id: "msg_request_two", usage: { input_tokens: 5, output_tokens: 1 } },
+        }),
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000690", result: "Done." }),
+      ];
+      for (const frame of frames) yield* Queue.offer(harness.sdkMessages, frame);
+      yield* Queue.take(harness.terminalReceipts);
+      const requests = harness.events.flatMap((event) =>
+        event.type === "model_request.recorded" ? [event.request] : [],
+      );
+      assert.deepEqual(
+        requests.map((request) => [request.id, request.status]),
+        [
+          ["msg_request_one", "completed"],
+          ["msg_request_two", "interrupted"],
+        ],
+      );
+      const [first] = requests;
+      assert.deepInclude(first, {
+        inputTokens: 1_210,
+        cachedInputTokens: 1_000,
+        cacheWriteTokens: 200,
+        outputTokens: 42,
+        retry: false,
+      });
+      assert.isDefined(first?.requestedAt);
+      assert.isDefined(first?.firstTokenAt);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { autoCompactWindow: "", model: "claude-sonnet-4-6", threshold: undefined },
     { autoCompactWindow: "150000", model: "claude-sonnet-4-6", threshold: 117_000 },

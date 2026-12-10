@@ -1494,6 +1494,38 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
 });
 export type OrchestrationV2ProviderTurn = typeof OrchestrationV2ProviderTurn.Type;
 
+/**
+ * One model request of a provider turn: what the provider sent to its model and how the answer
+ * streamed back. Stored per request for latency and throughput reads, never sent to clients.
+ */
+export const OrchestrationV2ModelRequest = Schema.Struct({
+  /** Unique within the provider thread; the provider's own message id where it has one. */
+  id: TrimmedNonEmptyString,
+  providerTurnId: ProviderTurnId,
+  driver: ProviderDriverKind,
+  providerInstanceId: ProviderInstanceId,
+  /** The model the provider reported answering. */
+  model: Schema.optional(TrimmedNonEmptyString),
+  /** When the request went out, where the provider reports a point earlier than its first frame. */
+  requestedAt: Schema.optional(Schema.DateTimeUtc),
+  /** When the response began to stream back. */
+  startedAt: Schema.DateTimeUtc,
+  /** When the first output token (text, thinking or tool input) arrived. */
+  firstTokenAt: Schema.optional(Schema.DateTimeUtc),
+  completedAt: Schema.DateTimeUtc,
+  status: Schema.Literals(["completed", "failed", "interrupted"]),
+  /** Input includes cache reads and writes. */
+  inputTokens: Schema.optional(NonNegativeInt),
+  cachedInputTokens: Schema.optional(NonNegativeInt),
+  cacheWriteTokens: Schema.optional(NonNegativeInt),
+  /** Output includes the thinking tokens below where the provider counts them inside it. */
+  outputTokens: Schema.optional(NonNegativeInt),
+  reasoningTokens: Schema.optional(NonNegativeInt),
+  /** The provider sent this request again after a failed or dropped one. */
+  retry: Schema.Boolean,
+});
+export type OrchestrationV2ModelRequest = typeof OrchestrationV2ModelRequest.Type;
+
 export function isDeliveredProviderTurn(
   turn: Pick<OrchestrationV2ProviderTurn, "promptDropped">,
 ): boolean {

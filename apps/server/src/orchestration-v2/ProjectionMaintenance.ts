@@ -13,6 +13,7 @@ import {
   EVENT_LOG_PRUNE_MARK,
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
+import * as ModelRequestStore from "./ModelRequestStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
@@ -597,6 +598,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         if (legacy.legacyReceiptsThrough !== legacyReceiptsThrough) {
           yield* writeMetadata(LEGACY_RECEIPTS_THROUGH, legacy.legacyReceiptsThrough, now);
         }
+
+        // Per-request timing rows are telemetry: they keep a month, whatever happens to the thread.
+        yield* ModelRequestStore.pruneModelRequests(
+          DateTime.makeUnsafe(
+            DateTime.toEpochMillis(now) -
+              Duration.toMillis(ModelRequestStore.MODEL_REQUEST_RETENTION),
+          ),
+        ).pipe(Effect.provideService(SqlClient.SqlClient, sql));
 
         const freelistRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;
         const pageSizeRows = yield* sql<{ readonly page_size: number }>`PRAGMA page_size`;

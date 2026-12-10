@@ -6029,6 +6029,16 @@ interface ActiveClaudeTurnContext {
     usage: ClaudeMessageUsage | null;
   } | null;
   compactionTokens: number | undefined;
+  // The model request streaming now, and when the next one goes out (the prompt, then each batch
+  // of tool results). Claude's frames never show a request leaving.
+  modelRequest: {
+    readonly id: string;
+    readonly startedAt: DateTime.Utc;
+    readonly requestedAt: DateTime.Utc | undefined;
+    firstTokenAt: DateTime.Utc | undefined;
+    readonly retry: boolean;
+  } | null;
+  nextRequestAt: DateTime.Utc | undefined;
   readonly toolCalls: Map<string, ActiveClaudeToolCall>;
   // A successful status can precede the boundary that supplies its token counts.
   compaction: Extract<OrchestrationV2TurnItem, { type: "compaction" }> | null;
@@ -7764,6 +7774,48 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               completedAt: null,
               tokenUsage,
               ...(context.executedModel === undefined ? {} : { model: context.executedModel }),
+            },
+          });
+        });
+
+        // One compact row per model request: the stream's own times and its final usage.
+        const finishModelRequest = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+          status: "completed" | "failed" | "interrupted",
+        ) {
+          const request = context.modelRequest;
+          if (request === null) return;
+          context.modelRequest = null;
+          const usage =
+            context.streamUsage?.messageId === request.id ? context.streamUsage.usage : null;
+          const count = (value: number | null | undefined) => optionalClaudeUsageTokenCount(value);
+          const input = count(usage?.input_tokens);
+          const cacheRead = count(usage?.cache_read_input_tokens);
+          const cacheWrite = count(usage?.cache_creation_input_tokens);
+          const model = context.executedModel;
+          yield* emitProviderEvent({
+            type: "model_request.recorded",
+            driver: CLAUDE_PROVIDER,
+            request: {
+              id: request.id,
+              providerTurnId: context.providerTurnId,
+              driver: CLAUDE_PROVIDER,
+              providerInstanceId: context.input.modelSelection.instanceId,
+              ...(model === undefined ? {} : { model }),
+              ...(request.requestedAt === undefined ? {} : { requestedAt: request.requestedAt }),
+              startedAt: request.startedAt,
+              ...(request.firstTokenAt === undefined ? {} : { firstTokenAt: request.firstTokenAt }),
+              completedAt: yield* DateTime.now,
+              status,
+              ...(input === undefined
+                ? {}
+                : { inputTokens: input + (cacheRead ?? 0) + (cacheWrite ?? 0) }),
+              ...(cacheRead === undefined ? {} : { cachedInputTokens: cacheRead }),
+              ...(cacheWrite === undefined ? {} : { cacheWriteTokens: cacheWrite }),
+              ...(count(usage?.output_tokens) === undefined
+                ? {}
+                : { outputTokens: count(usage?.output_tokens) as number }),
+              retry: request.retry,
             },
           });
         });
@@ -11118,6 +11170,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
           }
 
+          yield* finishModelRequest(
+            input.context,
+            input.status === "failed" ? "failed" : "interrupted",
+          );
           const threadDisposition = input.threadDisposition ?? "reusable";
           const promptDropped = input.status !== "completed" && input.promptDropped === true;
           const terminalEvent: ProviderAdapter.ProviderAdapterV2Event =
@@ -12535,16 +12591,38 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           yield* trackClaudeGoal({ nativeThreadId: liveQuery.nativeThreadId, context, message });
 
+          if (message.type === "user" && !message.parent_tool_use_id) {
+            context.nextRequestAt = yield* DateTime.now;
+          }
           if (message.type === "stream_event" && !message.parent_tool_use_id) {
             const event = message.event;
             const reasoning = context.reasoning;
+            if (
+              event.type === "content_block_delta" &&
+              context.modelRequest !== null &&
+              context.modelRequest.firstTokenAt === undefined
+            ) {
+              context.modelRequest.firstTokenAt = yield* DateTime.now;
+            }
             if (event.type === "message_start") {
+              yield* finishModelRequest(context, "interrupted");
+              const retrying = (yield* Ref.get(providerRetries)).has(context.providerTurnId);
+              context.modelRequest = {
+                id: event.message.id,
+                startedAt: yield* DateTime.now,
+                requestedAt: context.nextRequestAt,
+                firstTokenAt: undefined,
+                retry: retrying,
+              };
+              context.nextRequestAt = undefined;
               reasoning.messageId = event.message.id;
               reasoning.streamBlocks.clear();
               context.assistant.streamBlocks.clear();
               const usage: ClaudeMessageUsage = event.message.usage ?? {};
               context.streamUsage = { messageId: event.message.id, usage };
               yield* emitContextUsage(context, usage, true);
+            } else if (event.type === "message_stop") {
+              yield* finishModelRequest(context, "completed");
             } else if (event.type === "message_delta") {
               const usage: typeof event.usage | null | undefined = event.usage;
               const stream = context.streamUsage;
@@ -15624,6 +15702,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               },
               streamUsage: null,
               compactionTokens: undefined,
+              modelRequest: null,
+              nextRequestAt: startedAt,
               toolCalls: new Map(),
               compaction: null,
               ignoredTaskIds: new Set(),

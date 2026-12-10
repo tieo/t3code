@@ -516,3 +516,58 @@ it.effect("links a wake, a subagent call and a background command to what they w
     ]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+
+it.effect("exports a model request with its first-token latency and output speed", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const sql = yield* SqlClient.SqlClient;
+    yield* insertRun({
+      driver: "claudeAgent",
+      threadId: "thread:requests",
+      runId: "run:requests",
+      startedAt: "2026-12-10T10:00:00.000Z",
+      completedAt: "2026-12-10T10:00:20.000Z",
+      toolMs: 100,
+    });
+    const at = (iso: string) => Date.parse(iso);
+    yield* sql`INSERT INTO orchestration_v2_model_requests ${sql.insert({
+      request_id: "msg_1",
+      provider_turn_id: "provider-turn:run:requests",
+      driver: "claudeAgent",
+      provider_instance_id: "seat-a",
+      model: "claude-opus-5-5",
+      requested_at: at("2026-12-10T10:00:00.000Z"),
+      started_at: at("2026-12-10T10:00:01.000Z"),
+      first_token_at: at("2026-12-10T10:00:03.000Z"),
+      completed_at: at("2026-12-10T10:00:13.000Z"),
+      status: "completed",
+      input_tokens: 1210,
+      cached_input_tokens: 1000,
+      cache_write_tokens: 200,
+      output_tokens: 500,
+      retry: 0,
+    })}`;
+    const lines = yield* exportLines({ since: 0 });
+    expect(kinds(lines, "model_request")).toMatchObject([
+      {
+        requestId: "msg_1",
+        threadId: "thread:requests",
+        runId: "run:requests",
+        driver: "claudeAgent",
+        provider: "seat-a",
+        model: "claude-opus-5-5",
+        startedAt: "2026-12-10T10:00:01.000Z",
+        completedAt: "2026-12-10T10:00:13.000Z",
+        inputTokens: 1210,
+        cachedInputTokens: 1000,
+        cacheWriteTokens: 200,
+        outputTokens: 500,
+        retry: false,
+        durationMs: 12_000,
+        firstTokenMs: 3000,
+        generationMs: 10_000,
+        outputTokensPerSecond: 50,
+      },
+    ]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

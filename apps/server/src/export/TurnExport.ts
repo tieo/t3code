@@ -187,6 +187,69 @@ function toolCallLine(
   };
 }
 
+type ModelRequestRow = {
+  readonly request_pk: number;
+  readonly request_id: string;
+  readonly provider_turn_id: string;
+  readonly thread_id: string | null;
+  readonly run_id: string | null;
+  readonly driver: string;
+  readonly provider_instance_id: string;
+  readonly model: string | null;
+  readonly requested_at: number | null;
+  readonly started_at: number;
+  readonly first_token_at: number | null;
+  readonly completed_at: number;
+  readonly status: string;
+  readonly input_tokens: number | null;
+  readonly cached_input_tokens: number | null;
+  readonly cache_write_tokens: number | null;
+  readonly output_tokens: number | null;
+  readonly reasoning_tokens: number | null;
+  readonly retry: number;
+};
+
+const isoMillis = (ms: number | null): string | undefined =>
+  ms === null ? undefined : DateTime.formatIso(DateTime.makeUnsafe(ms));
+
+/** One model request with the latencies read off its times: first token and generation. */
+function modelRequestLine(row: ModelRequestRow): ExportLine {
+  const firstTokenMs =
+    row.first_token_at === null
+      ? undefined
+      : row.first_token_at - (row.requested_at ?? row.started_at);
+  const generationMs =
+    row.first_token_at === null ? undefined : row.completed_at - row.first_token_at;
+  return {
+    kind: "model_request",
+    threadId: row.thread_id ?? undefined,
+    runId: row.run_id,
+    providerTurnId: row.provider_turn_id,
+    requestId: row.request_id,
+    driver: row.driver,
+    provider: row.provider_instance_id,
+    model: row.model ?? undefined,
+    requestedAt: isoMillis(row.requested_at),
+    startedAt: isoMillis(row.started_at),
+    firstTokenAt: isoMillis(row.first_token_at),
+    completedAt: isoMillis(row.completed_at),
+    status: row.status,
+    inputTokens: row.input_tokens ?? undefined,
+    cachedInputTokens: row.cached_input_tokens ?? undefined,
+    cacheWriteTokens: row.cache_write_tokens ?? undefined,
+    outputTokens: row.output_tokens ?? undefined,
+    reasoningTokens: row.reasoning_tokens ?? undefined,
+    retry: row.retry === 1,
+    durationMs: row.completed_at - row.started_at,
+    firstTokenMs,
+    generationMs,
+    outputTokensPerSecond:
+      row.output_tokens !== null && generationMs !== undefined && generationMs > 0
+        ? Math.round((row.output_tokens / generationMs) * 10_000) / 10
+        : undefined,
+  };
+}
+
 const effortOf = (modelSelection: Json): unknown => {
   const options = Array.isArray(modelSelection.options) ? modelSelection.options : [];
   return options.map(obj).find((option) => /effort|reasoning/i.test(str(option.id) ?? ""))?.value;
@@ -388,6 +451,20 @@ export const exportTurns = (input: {
                 FROM orchestration_v2_projection_messages
                 WHERE message_id IN ${sql.in(finalIds.map((row) => row.id))}`;
         const finalOf = new Map(finals.map((row) => [row.runId, parse(row.payload)]));
+
+        const requestIds = ids("request").map(Number);
+        const requestRows =
+          requestIds.length === 0
+            ? []
+            : yield* sql<ModelRequestRow>`
+                SELECT r.*, pt.thread_id AS thread_id, a.run_id AS run_id
+                FROM orchestration_v2_model_requests r
+                LEFT JOIN orchestration_v2_projection_provider_turns pt
+                  ON pt.provider_turn_id = r.provider_turn_id
+                LEFT JOIN orchestration_v2_projection_run_attempts a
+                  ON a.attempt_id = pt.run_attempt_id
+                WHERE r.request_pk IN ${sql.in(requestIds)}`;
+        const requests = new Map(requestRows.map((row) => [String(row.request_pk), row]));
 
         const orphanIds = ids("item");
         const orphans =
@@ -602,6 +679,9 @@ export const exportTurns = (input: {
             if (final !== undefined) {
               out.push({ kind: "final_message", threadId, runId, text: str(final.text) });
             }
+          } else if (entry.kind === "request") {
+            const request = requests.get(entry.id);
+            if (request !== undefined) out.push(modelRequestLine(request));
           } else if (entry.kind === "item") {
             const orphan = orphans.get(entry.id);
             if (orphan === undefined) continue;
