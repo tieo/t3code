@@ -56,7 +56,7 @@ const make = Effect.fn("ErrorReporting.make")(function* () {
     sampleRate: settings.sampleRate,
     release: `t3code@${packageJson.version}`,
     platform: "node",
-    environment: config.mode,
+    environment: settings.environment,
     serverName: hostname,
     tags: { surface: "server", os: platform },
     appRoots: root === undefined ? [] : [root],
