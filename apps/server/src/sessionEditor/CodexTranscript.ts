@@ -16,6 +16,7 @@ import {
   type JsonRecord,
   parseJsonLine,
 } from "./transcriptLines.ts";
+import * as DateTime from "effect/DateTime";
 
 /**
  * Codex rollout: `response_item` lines are the conversation, `event_msg item_completed` lines
@@ -285,7 +286,7 @@ function newMessageLine(
     timestamp:
       typeof previous?.timestamp === "string"
         ? previous.timestamp
-        : new Date(options.nowMs).toISOString(),
+        : DateTime.formatIso(DateTime.makeUnsafe(options.nowMs)),
     ordinal,
     type: "response_item",
     payload: {

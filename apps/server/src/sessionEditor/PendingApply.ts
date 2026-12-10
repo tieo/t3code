@@ -247,7 +247,7 @@ export interface PendingApplyServiceShape {
 }
 
 class PendingApplyService extends Context.Service<PendingApplyService, PendingApplyServiceShape>()(
-  "t3/session-editor/PendingApply/PendingApplyService",
+  "t3/sessionEditor/PendingApply/PendingApplyService",
 ) {}
 
 const APPLY_TIMEOUT = Duration.seconds(180);
