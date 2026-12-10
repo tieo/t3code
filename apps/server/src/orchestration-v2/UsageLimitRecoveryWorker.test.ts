@@ -8,6 +8,7 @@ import {
   type ModelChainEntry,
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ServerCommand,
   type ServerProvider,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
@@ -1068,4 +1069,163 @@ it.effect(
       assert.deepStrictEqual(armed, []);
       assert.deepStrictEqual(dispatched, [`seat-move-resume:${thread.id}:${thread.latestRunId}`]);
     }),
+);
+
+const delegateSweep = (input: {
+  readonly thread: ProjectionStore.ProjectionLimitRecoveryCandidate;
+  readonly autoResume: boolean;
+  readonly providers?: ReadonlyArray<ServerProvider>;
+}) =>
+  Effect.gen(function* () {
+    const armed: Array<{ readonly commandId: string; readonly autoResume: boolean | undefined }> =
+      [];
+    const dispatched: Array<OrchestrationV2ServerCommand> = [];
+    const layer = UsageLimitRecoveryWorker.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(Scheduler.Scheduler, {
+            register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+              work.pipe(Effect.orDie),
+          }),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getLimitRecoveryCandidates: () => Effect.succeed([input.thread]),
+            getLimitRecoveryWakeAt: () => Effect.succeed(null),
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: {
+                  lineage: { parentThreadId: ThreadId.make("thread:parent") },
+                  forkedFrom: { type: "node", nodeId: "node:task" },
+                },
+                runs: [{ id: input.thread.latestRunId, providerInstanceId: "seat-a" }],
+              } as never),
+          }),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command);
+              }) as never,
+          }),
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.never,
+            autoArmLimitRecovery: (arm) =>
+              Effect.sync(() => {
+                armed.push({ commandId: arm.commandId, autoResume: arm.limitRecovery.autoResume });
+              }) as never,
+          }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed(input.providers ?? []),
+            streamChanges: Stream.never,
+          }),
+          Layer.mock(ServerSettings.ServerSettingsService)({
+            getSettings: Effect.succeed({
+              autoResumeLimitedThreads: input.autoResume,
+              snoozeLimitedThreads: false,
+              moveLimitedThreads: false,
+              limitWaitForResetMinutes: 60,
+              providerInstances: {},
+            } as never),
+            streamChanges: Stream.never,
+          }),
+        ),
+      ),
+    );
+    yield* Layer.build(layer).pipe(Effect.scoped);
+    return { armed, dispatched };
+  });
+
+const parentNotices = (dispatched: ReadonlyArray<OrchestrationV2ServerCommand>) =>
+  dispatched.flatMap((command) =>
+    command.type === "message.dispatch" && command.threadId === "thread:parent"
+      ? [command.text]
+      : [],
+  );
+
+it.effect("a delegate resumes at its reset and its parent hears the limit", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const thread = { ...failedThread(HOUR_MS, -2 * HOUR_MS), delegate: true };
+    const resetAt = thread.usageLimitResetAt!;
+    const { armed, dispatched } = yield* delegateSweep({
+      thread,
+      autoResume: true,
+      providers: [
+        {
+          instanceId: ProviderInstanceId.make("seat-a"),
+          displayName: "Claude (work)",
+          usageLimits: {
+            windows: [
+              { id: "week", kind: "weekly", label: "Weekly", usedPercent: 40 },
+              {
+                id: "five",
+                kind: "session",
+                label: "Session",
+                usedPercent: 100,
+                resetsAt: resetAt,
+              },
+            ],
+          },
+        } as unknown as ServerProvider,
+      ],
+    });
+    assert.deepStrictEqual(armed, [
+      {
+        commandId: `limit-arm:${thread.id}:${thread.latestRunId}:${Date.parse(resetAt)}`,
+        autoResume: true,
+      },
+    ]);
+    const [notice] = parentNotices(dispatched);
+    assert.include(notice, `its "Session" usage limit on Claude (work)`);
+    assert.include(notice, `resets at ${resetAt}. T3 resumes it then.`);
+  }),
+);
+
+it.effect("a delegate holds with auto-resume off and its parent hears it holds", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const thread = { ...failedThread(HOUR_MS, -2 * HOUR_MS), delegate: true };
+    const { armed, dispatched } = yield* delegateSweep({ thread, autoResume: false });
+    assert.deepStrictEqual(armed, []);
+    const notices = parentNotices(dispatched);
+    assert.lengthOf(notices, 1);
+    assert.include(
+      notices[0],
+      `resets at ${thread.usageLimitResetAt}. Resuming limited threads is turned off, so it holds until you resume it`,
+    );
+  }),
+);
+
+it.effect("a delegate the provider refused past its reported reset retries after a pause", () =>
+  Effect.gen(function* () {
+    // The provider reported a reset an hour ago, yet refused the run 20 minutes ago.
+    yield* TestClock.setTime(nowMs);
+    const thread = { ...failedThread(20 * 60_000, HOUR_MS), delegate: true };
+    const { armed, dispatched } = yield* delegateSweep({ thread, autoResume: true });
+    assert.deepStrictEqual(armed, []);
+    assert.deepStrictEqual(
+      dispatched.map((command) => command.commandId),
+      [`limit-retry:${thread.id}:${thread.latestRunId}`],
+    );
+
+    const early = { ...failedThread(5 * 60_000, HOUR_MS), delegate: true };
+    const waiting = yield* delegateSweep({ thread: early, autoResume: true });
+    assert.isFalse(
+      waiting.dispatched.some((command) => "threadId" in command && command.threadId === early.id),
+    );
+    assert.include(
+      parentNotices(waiting.dispatched)[0],
+      `T3 retries it every 15 minutes, next at ${DateTime.formatIso(DateTime.makeUnsafe(nowMs + 10 * 60_000))}`,
+    );
+  }),
+);
+
+it.effect("a thread that is no delegate still needs the auto-resume setting", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(nowMs);
+    const { armed, dispatched } = yield* delegateSweep({
+      thread: failedThread(HOUR_MS, -2 * HOUR_MS),
+      autoResume: false,
+    });
+    assert.deepStrictEqual(armed, []);
+    assert.deepStrictEqual(dispatched, []);
+  }),
 );

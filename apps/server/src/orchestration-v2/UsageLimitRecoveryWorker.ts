@@ -30,8 +30,14 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
-
-export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+import {
+  type DelegateLimitPlan,
+  delegateLimitHolds,
+  delegateRefusedRetryAt,
+  delegateLimitNotice,
+  limitedWindowLabel,
+  MAX_OVERDUE_ARM_MS,
+} from "./DelegatedLimitWait.ts";
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -354,12 +360,13 @@ function earliestChainSeatReset(
 function continueCommand(
   threadId: ProjectionStore.ProjectionLimitRecoveryCandidate["id"],
   runId: NonNullable<ProjectionStore.ProjectionLimitRecoveryCandidate["latestRunId"]>,
+  prefix = "seat-move-resume",
 ): OrchestrationV2Command {
   const identity = `${threadId}:${runId}`;
   return {
     type: "message.dispatch",
-    commandId: CommandId.make(`seat-move-resume:${identity}`),
-    messageId: MessageId.make(`seat-move-resume:${identity}`),
+    commandId: CommandId.make(`${prefix}:${identity}`),
+    messageId: MessageId.make(`${prefix}:${identity}`),
     threadId,
     // The Resume button's continuation: the usage-limit one only fires on the same seat after
     // an armed reset, and this one is refused once the failed run is no longer the latest.
@@ -396,7 +403,10 @@ const makeSweep = Effect.gen(function* () {
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
   // New usage readings can open a seat for a thread that waits on its reset, the user's pick included.
   yield* forkParked(Stream.runForEach(providerRegistry.streamChanges, () => due.invalidate));
-  /** True once the thread was handed to another seat; false leaves it to the reset path. */
+  /**
+   * The seat the thread was handed to, or the seat it continues on, once it left the limited one;
+   * null leaves it to the reset path.
+   */
   const moveSeat = Effect.fn("UsageLimitRecoveryWorker.moveSeat")(
     function* (
       thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -405,13 +415,13 @@ const makeSweep = Effect.gen(function* () {
       seatGroups: ReadonlyMap<string, string>,
       rule: LimitedThreadRule,
     ) {
-      if (thread.latestRunId === null) return false;
+      if (thread.latestRunId === null) return null;
       const context = yield* projections.getSeatMoveContext({
         threadId: thread.id,
         runId: thread.latestRunId,
         now,
       });
-      if (context === null) return false;
+      if (context === null) return null;
       const commands = seatMoveCommands(
         thread,
         context,
@@ -420,9 +430,12 @@ const makeSweep = Effect.gen(function* () {
         seatGroups,
         rule,
       );
-      if (commands === null) return false;
+      if (commands === null) return null;
       for (const command of commands) yield* threads.dispatch(command);
-      return true;
+      const moved = commands.find((command) => command.type === "provider.switch");
+      return moved?.type === "provider.switch"
+        ? moved.modelSelection
+        : context.currentModelSelection;
     },
     (effect, thread) =>
       effect.pipe(
@@ -430,10 +443,67 @@ const makeSweep = Effect.gen(function* () {
           Effect.logWarning("orchestration-v2.limit-recovery.seat-move-failed", {
             threadId: thread.id,
             cause,
-          }).pipe(Effect.as(false)),
+          }).pipe(Effect.as(null)),
         ),
       ),
   );
+
+  /** Tells a delegate's parent which limit stopped it, when it resets, and what T3 does about it. */
+  const noticeParent = Effect.fn("UsageLimitRecoveryWorker.noticeParent")(
+    function* (
+      thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+      providers: ReadonlyArray<ServerProvider>,
+      plan: DelegateLimitPlan,
+    ) {
+      if (thread.latestRunId === null || thread.usageLimitResetAt == null) return;
+      const child = yield* projections.getThreadRecords(thread.id, ["runs"], {
+        runIds: [thread.latestRunId],
+      });
+      const parentThreadId = child.thread.lineage.parentThreadId;
+      const run = child.runs[0];
+      const taskId =
+        run?.delegatedTaskId ??
+        (child.thread.forkedFrom?.type === "node" ? child.thread.forkedFrom.nodeId : undefined);
+      if (parentThreadId === null || run === undefined || taskId === undefined) return;
+      const seat = providers.find((provider) => provider.instanceId === run.providerInstanceId);
+      const notice = delegateLimitNotice({
+        taskId,
+        childThreadId: thread.id,
+        seat: seat?.displayName ?? run.providerInstanceId,
+        limitLabel: limitedWindowLabel(seat, thread.usageLimitResetAt),
+        resetAt: thread.usageLimitResetAt,
+        plan,
+      });
+      const key = `${thread.id}:${thread.usageLimitResetAt}:${plan.type === "moved" ? `moved:${plan.seat}` : "wait"}`;
+      yield* threads.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`server:delegated-task-limit:${key}`),
+        threadId: parentThreadId,
+        messageId: MessageId.make(`message:delegated-task-limit:${key}`),
+        text: notice.text,
+        notification: {
+          source: { kind: "delegated_task", taskIds: [taskId], childThreadId: thread.id },
+          outcome: "updated",
+          summary: notice.summary,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+    },
+    (effect, thread) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.limit-recovery.delegate-notice-failed", {
+            threadId: thread.id,
+            cause,
+          }),
+        ),
+      ),
+  );
+  // A delegate whose wait ended without a resume gets its task ended once per run, per process.
+  const endedDelegateRuns = new Set<string>();
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
@@ -480,18 +550,101 @@ const makeSweep = Effect.gen(function* () {
           )
         : [],
     );
+    // Delegate notices name the limited seat even where seat moves read no seats.
+    let noticeProviders: ReadonlyArray<ServerProvider> | null =
+      providers.length > 0 ? providers : null;
+    const readNoticeProviders = Effect.gen(function* () {
+      noticeProviders ??= yield* providerRegistry.getProviders;
+      return noticeProviders;
+    });
+    let delegateRetryAt = Infinity;
     for (const thread of candidates) {
-      if (readsSeats(thread) && (yield* moveSeat(thread, now, providers, seatGroups, rule))) {
+      const delegate = thread.delegate === true;
+      if (readsSeats(thread)) {
+        const seat = yield* moveSeat(thread, now, providers, seatGroups, rule);
+        if (seat !== null) {
+          acted = true;
+          if (delegate) {
+            const target = providers.find((provider) => provider.instanceId === seat.instanceId);
+            yield* noticeParent(thread, providers, {
+              type: "moved",
+              seat: target?.displayName ?? seat.instanceId,
+              model: seat.model,
+            });
+          }
+          continue;
+        }
+      }
+      // A provider can refuse a delegate past the reset it reported; nothing would arm then.
+      if (
+        delegate &&
+        thread.latestRunId !== null &&
+        thread.usageLimitResetAt != null &&
+        Date.parse(thread.usageLimitResetAt) <=
+          DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt)
+      ) {
+        const runId = thread.latestRunId;
+        const endedMs = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+        const holds = delegateLimitHolds({
+          runId,
+          endedMs,
+          resetAt: thread.usageLimitResetAt,
+          limitRecovery: thread.limitRecovery,
+          nowMs,
+        });
+        if (!holds) {
+          if (endedDelegateRuns.has(runId)) continue;
+          endedDelegateRuns.add(runId);
+          yield* orchestrator.recoverDelegatedTask(thread.id, { sourceRunId: runId }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.limit-recovery.delegate-end-failed", {
+                threadId: thread.id,
+                cause,
+              }),
+            ),
+          );
+          continue;
+        }
+        const retryAt = delegateRefusedRetryAt(endedMs);
+        if (retryAt > nowMs) {
+          yield* noticeParent(thread, yield* readNoticeProviders, {
+            type: "retry",
+            retryAt: DateTime.formatIso(DateTime.makeUnsafe(retryAt)),
+            until: DateTime.formatIso(
+              DateTime.makeUnsafe(Date.parse(thread.usageLimitResetAt) + MAX_OVERDUE_ARM_MS),
+            ),
+          });
+          delegateRetryAt = Math.min(delegateRetryAt, retryAt);
+          continue;
+        }
         acted = true;
+        yield* threads.dispatch(continueCommand(thread.id, runId, "limit-retry")).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.limit-recovery.dispatch-failed", {
+              threadId: thread.id,
+              cause,
+            }),
+          ),
+        );
         continue;
       }
+      // A delegate is never snoozed: its recovery choice for a run is then only the resume, or
+      // the Stop, settle or user choice that turns it off and ends its task.
       const command = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,
         nowMs,
-        preferences.snoozeLimitedThreads,
+        preferences.snoozeLimitedThreads && !delegate,
       );
-      if (command === null) continue;
+      if (command === null) {
+        if (
+          delegate &&
+          !preferences.autoResumeLimitedThreads &&
+          thread.limitRecovery?.runId !== thread.latestRunId
+        )
+          yield* noticeParent(thread, yield* readNoticeProviders, { type: "hold" });
+        continue;
+      }
       acted = true;
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
@@ -500,6 +653,8 @@ const makeSweep = Effect.gen(function* () {
             threadId: command.threadId,
             limitRecovery: command.limitRecovery,
           });
+          if (delegate && command.limitRecovery.autoResume === true)
+            yield* noticeParent(thread, yield* readNoticeProviders, { type: "resume_at_reset" });
         } else {
           yield* threads.dispatch(command);
         }
@@ -518,7 +673,11 @@ const makeSweep = Effect.gen(function* () {
     // A thread waiting on a chain wakes when the first seat of the chain resets.
     const seatResetAt =
       providers.length > 0 ? earliestChainSeatReset(chain, providers, nowMs) : null;
-    yield* due.record(readVersion, Math.min(wakeAt ?? Infinity, seatResetAt ?? Infinity), nowMs);
+    yield* due.record(
+      readVersion,
+      Math.min(wakeAt ?? Infinity, seatResetAt ?? Infinity, delegateRetryAt),
+      nowMs,
+    );
   });
 });
 
