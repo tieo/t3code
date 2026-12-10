@@ -18,6 +18,10 @@ const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 // its parallelism from the CPUs it may run on; sized to the whole busy host from the low
 // priority batch slice, browser tests starved past their timeouts.
 const BUILD_CPUS = 8;
+// A release waits this long for heavy-queue's room at most, then stops with QUEUE_GAVE_UP, so a
+// stuck queue shows well before a caller's two hour wait runs out.
+const MAX_QUEUE_MINUTES = 90;
+const QUEUE_GAVE_UP = 75;
 
 interface BuildResult {
   readonly tag: string;
@@ -568,6 +572,11 @@ async function release(values: Map<string, string | true>): Promise<void> {
         mem,
         "--cpu",
         String(BUILD_CPUS),
+        // Jobs queued behind a release keep off the room it waits for.
+        "--priority",
+        "release",
+        "--max-queue-minutes",
+        String(MAX_QUEUE_MINUTES),
         "--label",
         `fork-release-${sha.slice(0, 7)}`,
         "--",
@@ -586,7 +595,15 @@ async function release(values: Map<string, string | true>): Promise<void> {
     });
     child.on("error", reject);
     child.on("exit", (code) =>
-      code === 0 ? resolve(text) : reject(new Error(`Build on ${host} exited with ${code}`)),
+      code === 0
+        ? resolve(text)
+        : reject(
+            new Error(
+              code === QUEUE_GAVE_UP
+                ? `${host}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
+                : `Build on ${host} exited with ${code}`,
+            ),
+          ),
     );
   });
   const line = output.split("\n").find((l) => l.startsWith(RESULT_PREFIX));
