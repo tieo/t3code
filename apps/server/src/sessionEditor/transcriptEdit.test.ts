@@ -1,14 +1,6 @@
-import {
-  appendFileSync,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  statSync,
-  writeFileSync,
-  rmSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
 import { afterEach, describe, expect, it } from "@effect/vitest";
 
 import {
@@ -24,7 +16,7 @@ import {
 
 const dirs: Array<string> = [];
 afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) NodeFS.rmSync(dir, { recursive: true, force: true });
 });
 
 // Odd spacing and key order on purpose: an untouched line must come back as the same bytes.
@@ -39,11 +31,11 @@ const LINES = [
 ];
 
 function fixture(lines: ReadonlyArray<string> = LINES, trailingNewline = true) {
-  const dir = mkdtempSync(join(tmpdir(), "session-editor-"));
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "session-editor-"));
   dirs.push(dir);
-  const source = join(dir, "s.jsonl");
-  writeFileSync(source, lines.join("\n") + (trailingNewline ? "\n" : ""));
-  return { dir, source, destination: join(dir, "out.jsonl") };
+  const source = NodePath.join(dir, "s.jsonl");
+  NodeFS.writeFileSync(source, lines.join("\n") + (trailingNewline ? "\n" : ""));
+  return { dir, source, destination: NodePath.join(dir, "out.jsonl") };
 }
 
 async function apply(operations: ReadonlyArray<EditOperation>, trailingNewline = true) {
@@ -52,8 +44,8 @@ async function apply(operations: ReadonlyArray<EditOperation>, trailingNewline =
   const plan = planRewrite(scan, operations);
   assertPlanKeepsChain(scan, plan);
   await writeRewritten(source, destination, scan, plan);
-  const original = readFileSync(source);
-  const result = readFileSync(destination);
+  const original = NodeFS.readFileSync(source);
+  const result = NodeFS.readFileSync(destination);
   return { original, result, resultLines: result.toString("utf8").split("\n") };
 }
 
@@ -175,12 +167,12 @@ describe("transcript rewrite", () => {
 
   it("refuses to write at a stale revision and leaves the file and no copy behind", async () => {
     const { source } = fixture();
-    const revision = revisionOf(statSync(source));
-    appendFileSync(
+    const revision = revisionOf(NodeFS.statSync(source));
+    NodeFS.appendFileSync(
       source,
       `{"type":"user","uuid":"u3","parentUuid":"u2","message":{"role":"user","content":"late"}}\n`,
     );
-    const before = readFileSync(source);
+    const before = NodeFS.readFileSync(source);
     let copies = 0;
     await expect(
       applyToFile({
@@ -191,34 +183,34 @@ describe("transcript rewrite", () => {
       }),
     ).rejects.toMatchObject({ reason: "conflict" });
     expect(copies).toBe(0);
-    expect(Buffer.compare(readFileSync(source), before)).toBe(0);
-    expect(existsSync(`${source}.editor-tmp`)).toBe(false);
+    expect(Buffer.compare(NodeFS.readFileSync(source), before)).toBe(0);
+    expect(NodeFS.existsSync(`${source}.editor-tmp`)).toBe(false);
   });
 
   it("applies at the matching revision: copy first, file replaced, new revision returned", async () => {
     const { source } = fixture();
-    const revision = revisionOf(statSync(source));
-    const original = readFileSync(source);
+    const revision = revisionOf(NodeFS.statSync(source));
+    const original = NodeFS.readFileSync(source);
     let copied: Buffer | null = null;
     const result = await applyToFile({
       path: source,
       expectedRevision: revision,
       operations: [{ _tag: "edit", uuid: "u2", text: "changed" }],
       makeCopy: async () => {
-        copied = readFileSync(source);
+        copied = NodeFS.readFileSync(source);
         return "copy-1";
       },
     });
     expect(result.copy).toBe("copy-1");
     expect(Buffer.compare(copied!, original)).toBe(0);
-    expect(result.revision).toBe(revisionOf(statSync(source)));
-    expect(readFileSync(source, "utf8")).toContain('"content":"changed"');
+    expect(result.revision).toBe(revisionOf(NodeFS.statSync(source)));
+    expect(NodeFS.readFileSync(source, "utf8")).toContain('"content":"changed"');
   });
 
   it("refuses a broken result before anything is copied or written", async () => {
     const { source } = fixture();
-    const revision = revisionOf(statSync(source));
-    const before = readFileSync(source);
+    const revision = revisionOf(NodeFS.statSync(source));
+    const before = NodeFS.readFileSync(source);
     let copies = 0;
     await expect(
       applyToFile({
@@ -229,6 +221,6 @@ describe("transcript rewrite", () => {
       }),
     ).rejects.toBeInstanceOf(TranscriptEditRefusal);
     expect(copies).toBe(0);
-    expect(Buffer.compare(readFileSync(source), before)).toBe(0);
+    expect(Buffer.compare(NodeFS.readFileSync(source), before)).toBe(0);
   });
 });
