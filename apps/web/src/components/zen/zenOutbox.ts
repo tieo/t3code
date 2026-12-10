@@ -463,9 +463,6 @@ export function applyZenOutboxOps(
             ? notesOf(current)
             : [];
         const removed = [...remove(current === undefined ? [] : [current.id]), ...remove(others)];
-        // An answer replaced untried never went: a window that gave it reads it as not counted.
-        if (current !== undefined && current.kind === "answer" && canTakeBackZenOutbox(current))
-          gone[`refused:${current.commandId}`] ??= iso(now);
         entries[op.entry.id] = op.entry;
         for (const ended of op.ends ?? [])
           if (!Object.values(entries).some((entry) => entry.commandId === ended))
