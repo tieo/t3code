@@ -36,3 +36,16 @@ Approval cards show exact payloads (expected/actual/workaround, turn outline wit
 Open **Settings → Maintenance → Diagnostics** (per environment) and enter OTLP HTTP endpoints (e.g. `http://localhost:4318/v1/traces`), save, and restart the server. Use **Test** to verify connectivity.
 
 `T3CODE_OTLP_*_URL` and standard `OTEL_EXPORTER_OTLP_*` env vars override saved settings (use `T3CODE_OTLP_HEADERS` / `T3CODE_OTLP_PROTOCOL=http/protobuf` or the standard `OTEL_EXPORTER_OTLP_*` equivalents for auth and protobuf). Saved endpoints are sent without headers (neither `T3CODE_OTLP_HEADERS` nor `OTEL_EXPORTER_OTLP_*HEADERS`). For a collector that needs auth headers, set its endpoint with `T3CODE_OTLP_*_URL` plus `T3CODE_OTLP_HEADERS`, or with `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT` plus the matching `OTEL_EXPORTER_OTLP_[<SIGNAL>_]HEADERS`.
+
+## Report errors to your own Sentry or GlitchTip
+
+A server can report unexpected failures to a Sentry-protocol intake you run (Sentry, GlitchTip). It is off unless you set a DSN before starting the server:
+
+- `T3CODE_ERROR_REPORTING_DSN`: where the server reports its own failures.
+- `T3CODE_ERROR_REPORTING_CLIENT_DSN`: handed to the web, desktop and mobile apps connected to this server, which report to it directly. Use an address they can reach from wherever they run. Defaults to the server's DSN.
+- `T3CODE_ERROR_REPORTING_MIN_LEVEL`: the lowest server log level reported (`Error` by default; `Warn` also reports retried and recovered failures).
+- `T3CODE_ERROR_REPORTING_SAMPLE_RATE`: the share of errors sent, from 0 to 1 (default 1).
+
+The server reports defects and errors it logs, failed provider sessions, deliveries that did not go out, failed updates, and a linked environment unreachable for more than five minutes. Apps report unhandled errors, requests that fail unexpectedly, and an environment that keeps reconnecting for more than five minutes. Each problem is sent once a day with a count of its repeats, and at most 10 reports a minute leave each server or app.
+
+Reports carry the error type, a message with URLs, paths, emails, and secret-shaped strings removed, stack frames relative to T3 Code's own files, the app version and surface, and the server's host name. Prompts, responses, file contents, and credentials are never included. Only sessions that may read diagnostics receive the client DSN.

@@ -606,7 +606,7 @@ const make = Effect.gen(function* () {
             outcome.retryAfterMs ?? 0,
           );
           if (nowMs + delayMs - createdAtMs > RETRY_WINDOW_MS) {
-            yield* Effect.logWarning("web push gave up on a delivery", {
+            yield* Effect.logError("web push gave up on a delivery", {
               host: endpointHost(row.endpoint),
               attempts,
             });
@@ -637,7 +637,7 @@ const make = Effect.gen(function* () {
       Effect.catchCause((cause) =>
         Cause.hasInterruptsOnly(cause)
           ? Effect.void
-          : Effect.logWarning("web push delivery failed", {
+          : Effect.logError("web push delivery failed", {
               outboxId,
               cause: Cause.pretty(cause),
             }),

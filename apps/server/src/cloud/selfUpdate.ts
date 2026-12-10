@@ -320,7 +320,12 @@ export const updateProgressStream = (
       .pipe(
         Effect.flatMap((result) => offer({ type: "complete", result })),
         Effect.catchTags({
-          ServerSelfUpdateError: (error) => Queue.fail(queue, error).pipe(Effect.ignore),
+          ServerSelfUpdateError: (error) =>
+            // A refusal (policy, already running) carries no cause; a failed step does.
+            (error.cause === undefined
+              ? Effect.logInfo("Server update refused", { reason: error.reason })
+              : Effect.logError("Server update failed", { cause: error })
+            ).pipe(Effect.andThen(Queue.fail(queue, error)), Effect.ignore),
         }),
         Effect.andThen(Queue.end(queue).pipe(Effect.ignore)),
         Effect.forkDetach,
