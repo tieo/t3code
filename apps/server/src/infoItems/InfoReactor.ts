@@ -116,6 +116,7 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const digestGate = yield* Semaphore.make(DIGEST_CONCURRENCY);
   const digests = new Set<Fiber.Fiber<void>>();
+  const inflight = new Set<string>();
 
   const shadowCheck = Effect.fn("InfoReactor.shadowCheck")(function* (
     runId: string,
@@ -196,6 +197,7 @@ const make = Effect.gen(function* () {
   const digestRun = Effect.fn("InfoReactor.digestRun")(function* (
     threadId: ThreadId,
     runId: RunId,
+    resume: boolean,
   ) {
     // Two reads by role: a busy agent's messages never push his last typed ones out of the window.
     const { messages: userMessages } = yield* projections.getThreadRecords(threadId, ["messages"], {
@@ -225,7 +227,11 @@ const make = Effect.gen(function* () {
       .toSorted(
         (a, b) => DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt),
       );
-    if (unread.length === 0) return;
+    if (unread.length === 0) {
+      // A resumed digest is already recorded as pending; with nothing to read it never comes.
+      if (resume) yield* infos.finishDigest({ runId, status: "failed" });
+      return;
+    }
     const runIds = [
       ...new Set(unread.flatMap((message) => (message.runId === null ? [] : [message.runId]))),
     ];
@@ -252,12 +258,14 @@ const make = Effect.gen(function* () {
       })),
       decision: decision ?? undefined,
     });
-    const claimed = yield* infos.beginDigest({
-      threadId,
-      runId,
-      endedAt: DateTime.formatIso(yield* DateTime.now),
-      messageIds: unread.map((message) => message.id),
-    });
+    const claimed =
+      resume ||
+      (yield* infos.beginDigest({
+        threadId,
+        runId,
+        endedAt: DateTime.formatIso(yield* DateTime.now),
+        messageIds: unread.map((message) => message.id),
+      }));
     if (!claimed) return;
     const call = Effect.gen(function* () {
       const modelSelection = resolveLightTextGenerationModelSelection(yield* settings.getSettings);
@@ -287,6 +295,9 @@ const make = Effect.gen(function* () {
       return { model, parsed };
     }).pipe(Effect.scoped, Effect.timeout(DIGEST_TIMEOUT));
     const ran = yield* guarded(call);
+    // The provider is paused after failures: the digest stays pending and the sweep makes it once
+    // the pause ends, so a card never shows unknown for a pause.
+    if (ran.outcome === "skipped") return;
     const answer = ran.outcome === "ok" ? ran.value.parsed : null;
     if (ran.outcome !== "ok" || answer === null) {
       yield* infos.finishDigest({ runId, status: "failed" });
@@ -311,6 +322,46 @@ const make = Effect.gen(function* () {
             Effect.logInfo("zen digest decision already closed", { reason: error.reason }),
         }),
       );
+    }
+  });
+
+  /**
+   * Makes the run's digest beside the event stream: it takes up to a minute, and the stream
+   * handles events one after another. One digest per run is in flight at a time.
+   */
+  const startDigest = (threadId: ThreadId, runId: RunId, resume: boolean) =>
+    Effect.gen(function* () {
+      if (inflight.has(runId)) return;
+      inflight.add(runId);
+      const fiber = yield* digestRun(threadId, runId, resume).pipe(
+        digestGate.withPermits(1),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("zen digest failed", { threadId, runId, cause }),
+        ),
+        Effect.ensuring(Effect.sync(() => inflight.delete(runId))),
+        Effect.forkIn(scope),
+      );
+      digests.add(fiber);
+      fiber.addObserver(() => digests.delete(fiber));
+    });
+
+  /**
+   * Digests whose run is no longer the thread's latest are failed; the others are made again.
+   * Nothing resumes them otherwise: a restart ends their call, a provider pause skips it.
+   */
+  const resumePendingDigests = Effect.fnUntraced(function* () {
+    for (const pending of yield* infos.pendingDigests()) {
+      const runId = pending.runId as RunId;
+      if (inflight.has(runId)) continue;
+      const shell = yield* projections
+        .getThreadShell(pending.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (shell === null) continue;
+      if (shell.latestRunId !== runId) {
+        yield* infos.finishDigest({ runId, status: "failed" });
+        continue;
+      }
+      yield* startDigest(pending.threadId, runId, true);
     }
   });
 
@@ -363,17 +414,7 @@ const make = Effect.gen(function* () {
         yield* guardedCheck(run.id, reply);
       }
       if (reply.trim() !== "" && !isTrivialTurn(records.turnItems, reply)) {
-        // A digest takes up to a minute and the stream handles events one after another, so it runs
-        // beside it; beginDigest keeps one digest per run.
-        const fiber = yield* digestRun(event.threadId, run.id).pipe(
-          digestGate.withPermits(1),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("zen digest failed", { threadId: event.threadId, cause }),
-          ),
-          Effect.forkIn(scope),
-        );
-        digests.add(fiber);
-        fiber.addObserver(() => digests.delete(fiber));
+        yield* startDigest(event.threadId, run.id, false);
       }
     },
     (effect, event) =>
@@ -510,6 +551,7 @@ const make = Effect.gen(function* () {
     yield* infos.endPastPhoneSteps();
     yield* alertOverdue();
     yield* syncLimits(yield* registry.getProviders);
+    yield* resumePendingDigests();
   });
 
   const start: InfoReactor["Service"]["start"] = Effect.fn("InfoReactor.start")(function* () {

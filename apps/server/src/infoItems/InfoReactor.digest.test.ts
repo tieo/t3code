@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   type InfoItemId,
+  MessageId,
   type OrchestrationV2DomainEvent,
   RunId,
   ThreadId,
@@ -106,6 +107,7 @@ const layerFor = (
       Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({}),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: (() => Effect.succeed({ latestRunId: latestRun.id })) as never,
           getThreadRecords: ((
             _threadId: ThreadId,
             fields: ReadonlyArray<string>,
@@ -130,10 +132,14 @@ const layerFor = (
                       // The store's own filter: roles first, then the newest `limit` of what is left.
                       messages: stored
                         .filter(
-                          (m) => filter?.messageRoles === undefined || filter.messageRoles.includes(m.role),
+                          (m) =>
+                            filter?.messageRoles === undefined ||
+                            filter.messageRoles.includes(m.role),
                         )
                         .toSorted(
-                          (a, b) => DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt),
+                          (a, b) =>
+                            DateTime.toEpochMillis(a.createdAt) -
+                            DateTime.toEpochMillis(b.createdAt),
                         )
                         .slice(-(filter?.recentMessageLimit ?? stored.length)),
                     },
@@ -153,6 +159,7 @@ const layerFor = (
   );
 };
 
+const latestRun = { id: run as RunId };
 const holder = { id: "" as InfoItemId };
 
 /** Asks a decision at the clock's epoch, before he typed, then lets a test complete the run. */
@@ -164,6 +171,7 @@ const scenario = <A, E>(
     readonly handled: Effect.Effect<void>;
     /** The event handled and the digest it started finished. */
     readonly complete: Effect.Effect<void>;
+    readonly sweep: Effect.Effect<void>;
   }) => Effect.Effect<A, E>,
   stored?: ReadonlyArray<(typeof messages)[number]>,
 ) =>
@@ -184,6 +192,7 @@ const scenario = <A, E>(
       infos,
       handled: reactions.handle(completed),
       complete: reactions.handle(completed).pipe(Effect.andThen(reactions.digestsIdle)),
+      sweep: reactions.sweep().pipe(Effect.orDie, Effect.andThen(reactions.digestsIdle)),
     });
   }).pipe(Effect.provide(layerFor(() => generate(holder.id), stored)));
 
@@ -270,6 +279,73 @@ it.effect("a digest that never answers does not hold the next event of the strea
         assert.strictEqual((yield* digestOf(infos))?.status, "failed");
       }),
   ),
+);
+
+const pend = (infos: InfoItems.InfoItems["Service"], runId: string) =>
+  infos.beginDigest({
+    threadId: thread,
+    runId,
+    endedAt: "2026-12-10T10:00:00.000Z",
+    messageIds: [MessageId.make("m-reply")],
+  });
+
+it.effect("a digest left pending by a restart is made by the next sweep", () =>
+  scenario(
+    () => Effect.succeed(answerWith(null)),
+    ({ infos, sweep }) =>
+      Effect.gen(function* () {
+        // The process died after the run's digest was begun: only the row is left.
+        assert.isTrue(yield* pend(infos, run));
+        assert.strictEqual((yield* digestOf(infos))?.status, "pending");
+        yield* sweep;
+        const digest = yield* digestOf(infos);
+        assert.deepStrictEqual(
+          [digest?.status, digest?.asks],
+          ["ready", [{ id: "U1", messageId: "m-typed" }]],
+        );
+      }),
+  ),
+);
+
+it.effect(
+  "a pending digest of a run that is no longer the thread's latest is failed, not made",
+  () =>
+    scenario(
+      () => Effect.succeed(answerWith(null)),
+      ({ infos, sweep }) =>
+        Effect.gen(function* () {
+          assert.isTrue(yield* pend(infos, "run-older"));
+          yield* sweep;
+          assert.deepStrictEqual(
+            [(yield* digestOf(infos))?.runId, (yield* digestOf(infos))?.status],
+            ["run-older", "failed"],
+          );
+        }),
+    ),
+);
+
+it.effect(
+  "a digest skipped while the provider is paused stays pending and is made after the pause",
+  () => {
+    let signedIn = false;
+    return scenario(
+      () => (signedIn ? Effect.succeed(answerWith(null)) : Effect.fail(new SignedOut())),
+      ({ infos, complete, sweep }) =>
+        Effect.gen(function* () {
+          // The first digest fails and pauses the provider for 5 minutes.
+          yield* complete;
+          assert.strictEqual((yield* digestOf(infos))?.status, "failed");
+          latestRun.id = RunId.make("run-2");
+          assert.isTrue(yield* pend(infos, "run-2"));
+          signedIn = true;
+          yield* sweep;
+          assert.strictEqual((yield* digestOf(infos))?.status, "pending");
+          yield* TestClock.adjust("6 minutes");
+          yield* sweep;
+          assert.strictEqual((yield* digestOf(infos))?.status, "ready");
+        }),
+    );
+  },
 );
 
 it.effect("a failing provider fails the digest", () =>

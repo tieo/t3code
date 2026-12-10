@@ -420,6 +420,11 @@ export class InfoItems extends Context.Service<
       readonly endedAt: string;
       readonly messageIds: ReadonlyArray<MessageId>;
     }) => Effect.Effect<boolean, InfoItemsStorageError>;
+    /** The digests still waiting for an answer, oldest first: after a restart nothing makes them. */
+    readonly pendingDigests: () => Effect.Effect<
+      ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: string }>,
+      InfoItemsStorageError
+    >;
     /**
      * Stores the model's answer for the run, or marks it failed. Dropped (false) unless the run's
      * digest is still the thread's pending one: a newer run's, or an earlier answer, wins.
@@ -1428,6 +1433,16 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("begin a digest in")),
   );
 
+  const pendingDigests = Effect.fn("InfoItems.pendingDigests")(
+    function* () {
+      return yield* sql<{ readonly threadId: ThreadId; readonly runId: string }>`
+        SELECT thread_id AS "threadId", run_id AS "runId" FROM thread_digests
+        WHERE status = 'pending' ORDER BY ended_at
+      `;
+    },
+    Effect.mapError(storageError("read the pending digests of")),
+  );
+
   const finishDigest = Effect.fn("InfoItems.finishDigest")(
     function* (
       input:
@@ -1541,6 +1556,7 @@ const make = Effect.gen(function* () {
     missRates,
     limitSlotNeeded,
     beginDigest,
+    pendingDigests,
     finishDigest,
     openDecision,
     prune,
