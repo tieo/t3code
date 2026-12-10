@@ -373,7 +373,8 @@ it.effect.each(["running", "waiting"])(
           restartCancelledBackgroundWork: [
             { kind: "subagent", label: "Sleeper (id agent-1)", id: "item:native" },
             ...(status === "waiting"
-              ? [{ kind: "shell" as const, label: "ls", id: "item:shell" }]
+              ? // The turn ended with it still running, so it is a wait.
+                [{ kind: "shell" as const, label: "ls", id: "item:shell", awaited: true as const }]
               : []),
           ],
         },
@@ -465,10 +466,11 @@ const backgroundSubagent = {
     id: "turn-item:background-subagent",
   },
 };
+// A dev server an earlier turn started.
 const devServer = {
   turnItem: {
     id: "turn-item:dev-server",
-    runId,
+    runId: RunId.make("run:earlier"),
     nodeId: null,
     providerThreadId,
     providerInstanceId: instanceId,
@@ -676,6 +678,43 @@ it.effect.each([
       }
     }),
 );
+
+it("wakes a settled run for its own leftover command only within the bound and never for a continuation's", () => {
+  const base = makeProjection();
+  const task = {
+    taskId: "dev-or-build",
+    kind: "command",
+    description: "vp run dev",
+    runId,
+  };
+  const settled = (
+    completedAt: DateTime.Utc,
+    restartContinuationOfRunId?: RunId,
+  ): OrchestrationV2ThreadProjection =>
+    ({
+      ...base,
+      runs: [
+        {
+          ...base.runs[0]!,
+          status: "completed",
+          completedAt,
+          ...(restartContinuationOfRunId === undefined ? {} : { restartContinuationOfRunId }),
+        },
+      ],
+      providerThreads: [
+        { ...base.providerThreads[0]!, status: "idle", pendingBackgroundTasks: [task] },
+      ],
+      providerTurns: [{ ...base.providerTurns[0]!, status: "completed" }],
+    }) as unknown as OrchestrationV2ThreadProjection;
+  const hoursAgo = (hours: number) => DateTime.subtract(now, { hours });
+  assert.equal(restartContinuationRun(settled(hoursAgo(1)), now)?.id, runId);
+  // A command that outlived its turn by hours is a server left running, not a wait.
+  assert.isUndefined(restartContinuationRun(settled(hoursAgo(5)), now));
+  // The run a restart woke restarts what the note named; the next restart must not wake it again.
+  assert.isUndefined(
+    restartContinuationRun(settled(hoursAgo(1), RunId.make("run:before-restart")), now),
+  );
+});
 
 it("does not wake a settled run for work left by a session that already stopped", () => {
   const base = makeProjection();
