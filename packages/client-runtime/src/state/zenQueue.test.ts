@@ -334,7 +334,10 @@ describe("deriveZenQueueView ranking", () => {
   });
 
   it("holds a reply as quiet only when every part is a done or working state with nothing for him to do", () => {
-    const withParts = (id: string, parts: ReadonlyArray<Record<string, unknown>>): ThreadDigest => ({
+    const withParts = (
+      id: string,
+      parts: ReadonlyArray<Record<string, unknown>>,
+    ): ThreadDigest => ({
       ...digestOf(id, []),
       parts: parts.map((patch) => ({ ...digestOf(id, [["state", null]]).parts[0]!, ...patch })),
     });
