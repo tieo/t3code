@@ -12,7 +12,7 @@ import type {
   EnvironmentSpeechStatus,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { CircleAlertIcon, MicIcon, RefreshCwIcon } from "lucide-react";
+import { CircleAlertIcon, KeyRoundIcon, MicIcon, RefreshCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -25,7 +25,8 @@ import {
 import { useEnvironment } from "../../state/environments";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
-import { useEnvironmentScope } from "../../state/session";
+import { useEnvironmentScope, useMissingStandardScopes } from "../../state/session";
+import { AccessGauge, EnvironmentAccessDialog } from "../settings/EnvironmentAccessDialog";
 import { languageLabel } from "../settings/SpeechLanguageSelect";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
@@ -54,6 +55,10 @@ export function VoiceInputSetup(props: {
   const environment = useEnvironment(props.environmentId);
   const languageName = props.language ? languageLabel(props.language, locale) : null;
   const canManage = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
+  const missing = useMissingStandardScopes(props.environmentId);
+  // Only once the host has answered without the permission; until then the button just waits.
+  const needsAccess = !canManage && missing.includes(AuthSettingsWriteScope);
+  const [accessOpen, setAccessOpen] = useState(false);
   const order = useClientSettings(microphoneOrder);
   const [microphones, setMicrophones] = useState<BrowserMicrophone[]>([]);
   const selectedEntry = preferredMicrophone(order, microphones);
@@ -166,6 +171,7 @@ export function VoiceInputSetup(props: {
                   <T>Loading transcription models…</T>
                 </p>
               ) : null}
+              {needsAccess ? <AccessGauge missing={missing} need={AuthSettingsWriteScope} /> : null}
               {props.error ? (
                 <p role="alert" className="flex items-start gap-1.5 text-destructive">
                   <CircleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
@@ -259,7 +265,12 @@ export function VoiceInputSetup(props: {
                 <T>Cancel download</T>
               </Button>
             ) : null}
-            {model ? (
+            {model && needsAccess && props.environmentId !== null ? (
+              <Button onClick={() => setAccessOpen(true)}>
+                <KeyRoundIcon className="size-3.5" />
+                {gt`Get access`}
+              </Button>
+            ) : model ? (
               <Button
                 disabled={!canManage || props.downloading || !status}
                 onClick={props.onDownload}
@@ -268,9 +279,7 @@ export function VoiceInputSetup(props: {
                   ? gt`Downloading…`
                   : props.error
                     ? gt`Try again`
-                    : canManage
-                      ? gt`Download model`
-                      : gt`Needs an admin to download`}
+                    : gt`Download model`}
               </Button>
             ) : null}
           </WizardFooter>
@@ -289,6 +298,15 @@ export function VoiceInputSetup(props: {
           </WizardFooter>
         )}
       </WizardPopup>
+      {props.environmentId !== null ? (
+        <EnvironmentAccessDialog
+          environmentId={props.environmentId}
+          label={environment?.label ?? props.environmentId}
+          need={AuthSettingsWriteScope}
+          open={accessOpen}
+          onOpenChange={setAccessOpen}
+        />
+      ) : null}
     </Dialog>
   );
 }

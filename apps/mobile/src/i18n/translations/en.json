@@ -3195,7 +3195,6 @@
   "aff155d2426f4a2d": ["Remove the ", ["provider"], " key from ", ["environment"], "?"],
   "b68080a68e1a8229": "Back to providers",
   "7a9cc9da672fd662": "This environment is not connected, or this connection can't use its voice models.",
-  "b6aae8d6ff8b786e": "This connection can't change this environment's settings.",
   "5ec2998fb2e355f4": "Loading models…",
   "3ac1369d8b4af862": "This environment has no models to list.",
   "d7a188a723ac7d5a": [
@@ -7172,11 +7171,6 @@
   "1519e7e4a83d00bb": "Failed to connect. Reconnecting...",
   "279a88b41264b2ee": "Pull request routing preferences are unavailable on this client.",
   "6321741d2a855181": "This environment does not have a saved connection endpoint.",
-  "d1e6755c9ba29266": [
-    "That address claims to be ",
-    ["host"],
-    ", which is already saved. Add it as a route from that environment's settings instead."
-  ],
   "dbd54874f8c4c135": "The route order must list every saved route once.",
   "35ae3cbd471897be": ["Connection profile ", ["connectionId"], " is not a bearer connection."],
   "da5aa1c1c5cb3638": ["Connection profile ", ["connectionId"], " is not an SSH connection."],
@@ -11932,14 +11926,6 @@
   "7ee572efc5170f66": [["environment"], " didn’t return its model list."],
   "bdd86981622f76e5": "Try another name or language.",
   "53a5d4ef64195bf9": [["environment"], " has no models to list."],
-  "dc16fc958b82f0b8": [
-    "This connection can’t change settings on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
   "8555dc2bbbcff497": "Dictation on this device needs Android 12 or later and Google speech services that support your language. Your keyboard’s voice typing is separate.",
   "f643b88554b29310": "Dictation on this device needs iOS 26 or later, a supported device, and a supported language. Your keyboard’s dictation is separate.",
   "e24e7413a7f190ff": "Voice input uses the first connected microphone in this list. A wired or Bluetooth microphone is added by name the first time you dictate with it connected; until then it falls under Other. Swipe left on a named microphone to forget it. Android may still use a different microphone if the preferred one can’t be routed.",
@@ -13876,5 +13862,16 @@
   "4793864ee3d4fb8e": "Filter hosts",
   "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
   "4e2cda7e59c8b279": "Limited",
-  "c49634c4f3678028": [["picked"], " was out of usage · ran on ", ["ranOn"]]
+  "c49634c4f3678028": [["picked"], " was out of usage · ran on ", ["ranOn"]],
+  "afd8235852fa6162": ["Pair ", ["environment"], " again"],
+  "db4804c2122ac711": "Pair again",
+  "e8e12c7dce4fcfdb": ["Get full access to ", ["environment"]],
+  "3e9397b81893b8ba": [["label"], " did not take that code"],
+  "530d2e601ef5edca": ["Could not pair ", ["environment"], " again"],
+  "79e52df5f75754f4": "Get access",
+  "141eadd710efddaa": "Threads only",
+  "d8ab6e63068e3c94": "Limited access",
+  "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
+  "2145e78a386ae9c7": [["environment"], " needs a pairing code"],
+  "5b10cce68e78cb71": ["Pairing code from ", ["label"]]
 }
