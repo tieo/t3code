@@ -10,6 +10,7 @@ import { codexTranscript } from "./CodexTranscript.ts";
 import { piTranscript } from "./PiTranscript.ts";
 import type { EditorRow, ProviderTranscript, TranscriptChange } from "./ProviderTranscript.ts";
 import { joinLines, splitLines } from "./transcriptLines.ts";
+import { replaceFile, withPathLock } from "./atomicReplace.ts";
 import { PAGE_SIZE, revisionOf, TranscriptEditRefusal } from "./transcriptEdit.ts";
 
 /** Providers whose history file is rewritten through a `ProviderTranscript` writer. */
@@ -102,7 +103,7 @@ const toChange = (operation: SessionEditorOperation): TranscriptChange => {
  * the copy, writes a temporary file beside the original and renames it only while the file is
  * still at that revision.
  */
-export async function applyWithWriter<Copy>(input: {
+export function applyWithWriter<Copy>(input: {
   readonly path: string;
   readonly writer: ProviderTranscript;
   readonly expectedRevision: string;
@@ -110,35 +111,34 @@ export async function applyWithWriter<Copy>(input: {
   readonly makeCopy: () => Promise<Copy>;
   readonly nowMs: number;
   readonly newId: () => string;
+  readonly signal?: AbortSignal | undefined;
 }): Promise<{ readonly revision: string; readonly copy: Copy }> {
-  const { path, expectedRevision } = input;
-  if (revisionOf(await NodeFSP.stat(path)) !== expectedRevision) {
-    throw new TranscriptEditRefusal("conflict", "The transcript changed since it was read.");
-  }
-  const result = input.writer.applyChanges(await readLines(path), input.operations.map(toChange), {
-    nowMs: input.nowMs,
-    newId: input.newId,
-  });
-  if (!result.ok) {
-    throw new TranscriptEditRefusal(
-      "broken-chain",
-      `The provider could not load the result: ${result.issues.map((issue) => issue.message).join("; ")}`,
-    );
-  }
-  const copy = await input.makeCopy();
-  const temporary = `${path}.editor-tmp`;
-  await NodeFSP.rm(temporary, { force: true });
-  try {
-    await NodeFSP.writeFile(temporary, joinLines(result.lines));
+  const { path, expectedRevision, signal } = input;
+  return withPathLock(path, async () => {
     if (revisionOf(await NodeFSP.stat(path)) !== expectedRevision) {
-      throw new TranscriptEditRefusal("conflict", "The transcript changed while it was written.");
+      throw new TranscriptEditRefusal("conflict", "The transcript changed since it was read.");
     }
-    await NodeFSP.rename(temporary, path);
-  } catch (error) {
-    await NodeFSP.rm(temporary, { force: true });
-    throw error;
-  }
-  return { revision: revisionOf(await NodeFSP.stat(path)), copy };
+    const result = input.writer.applyChanges(
+      await readLines(path),
+      input.operations.map(toChange),
+      { nowMs: input.nowMs, newId: input.newId },
+    );
+    if (!result.ok) {
+      throw new TranscriptEditRefusal(
+        "broken-chain",
+        `The provider could not load the result: ${result.issues.map((issue) => issue.message).join("; ")}`,
+      );
+    }
+    const copy = await input.makeCopy();
+    await replaceFile({
+      path,
+      expectedRevision,
+      signal,
+      write: (temporary) =>
+        NodeFSP.writeFile(temporary, joinLines(result.lines), { flag: "wx", mode: 0o600, signal }),
+    });
+    return { revision: revisionOf(await NodeFSP.stat(path)), copy };
+  });
 }
 
 async function findBelow(root: string, matches: (name: string) => boolean, depth: number) {
