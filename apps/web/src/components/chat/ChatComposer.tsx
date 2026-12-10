@@ -484,7 +484,6 @@ export interface ChatComposerProps {
   /** Held-queue Outbox tray docked directly onto the composer card. */
   outboxTray?: ReactNode;
   /** Highlights the model picker subtly in amber when usage limits hold the queue. */
-  highlightModelPicker?: boolean;
   resumeCompactionTokens: number | null;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
@@ -710,7 +709,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     isPreparingWorktree,
     canSteer,
     outboxTray,
-    highlightModelPicker = false,
     environmentUnavailable,
     activePendingApproval: incomingPendingApproval,
     pendingApprovals,
@@ -3121,7 +3119,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         modelPickerOpen={isComposerModelPickerOpen}
         onModelPickerOpenChange={setIsComposerModelPickerOpen}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
-        highlightModelPicker={highlightModelPicker}
         getModelDisabledReason={getModelDisabledReason}
       />
     </RuntimeModeLimitsTargetContext>

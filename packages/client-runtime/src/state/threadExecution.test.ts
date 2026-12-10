@@ -24,6 +24,7 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   isBackgroundWorkStopPending,
+  limitRecoveryTone,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
@@ -440,5 +441,12 @@ describe("isBackgroundWorkStopPending", () => {
     expect(isBackgroundWorkStopPending(accepted, "env:thread", [{ taskId: "next" }], false)).toBe(
       false,
     );
+  });
+});
+
+describe("limitRecoveryTone", () => {
+  it("draws a limit that resumes by itself quiet and one that needs the user as a warning", () => {
+    expect(limitRecoveryTone(true)).toBe("quiet");
+    expect(limitRecoveryTone(false)).toBe("warning");
   });
 });
