@@ -16,9 +16,9 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { copyFile, readdir, rename, rm, stat, statfs } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
-import { constants } from "node:fs";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import {
@@ -38,17 +38,21 @@ const failure = (reason: SessionEditorError["reason"], detail: string) =>
 
 // The copy and the rewritten file both live beside the original until the rename.
 async function copyBeside(path: string): Promise<SessionEditorCopy> {
-  const info = await stat(path);
-  const fsInfo = await statfs(dirname(path));
+  const info = await NodeFSP.stat(path);
+  const fsInfo = await NodeFSP.statfs(NodePath.dirname(path));
   if (fsInfo.bavail * fsInfo.bsize < info.size * 2 + 1_000_000) {
     throw new TranscriptEditRefusal(
       "disk-space",
       `Not enough free disk space for a copy of ${info.size} bytes.`,
     );
   }
-  const id = `${basename(path)}.${new Date().toISOString().replace(/[:.]/g, "-")}${COPY_SUFFIX}`;
-  await copyFile(path, join(dirname(path), id), constants.COPYFILE_EXCL);
-  const copied = await stat(join(dirname(path), id));
+  const id = `${NodePath.basename(path)}.${new Date().toISOString().replace(/[:.]/g, "-")}${COPY_SUFFIX}`;
+  await NodeFSP.copyFile(
+    path,
+    NodePath.join(NodePath.dirname(path), id),
+    NodeFS.constants.COPYFILE_EXCL,
+  );
+  const copied = await NodeFSP.stat(NodePath.join(NodePath.dirname(path), id));
   return {
     id,
     sizeBytes: copied.size,
@@ -106,15 +110,16 @@ const make = Effect.gen(function* () {
     const path = yield* attempt("Locating the transcript", async () => {
       const roots = new Set<string>();
       if (process.env.CLAUDE_CONFIG_DIR) roots.add(process.env.CLAUDE_CONFIG_DIR);
-      for (const entry of await readdir(home).catch(() => [])) {
-        if (entry === ".claude" || entry.startsWith(".claude-")) roots.add(join(home, entry));
+      for (const entry of await NodeFSP.readdir(home).catch(() => [])) {
+        if (entry === ".claude" || entry.startsWith(".claude-"))
+          roots.add(NodePath.join(home, entry));
       }
       let newest: { path: string; mtime: number } | undefined;
       for (const root of roots) {
-        const projectsDir = join(root, "projects");
-        for (const project of await readdir(projectsDir).catch(() => [])) {
-          const candidate = join(projectsDir, project, `${nativeId}.jsonl`);
-          const info = await stat(candidate).catch(() => null);
+        const projectsDir = NodePath.join(root, "projects");
+        for (const project of await NodeFSP.readdir(projectsDir).catch(() => [])) {
+          const candidate = NodePath.join(projectsDir, project, `${nativeId}.jsonl`);
+          const info = await NodeFSP.stat(candidate).catch(() => null);
           if (info?.isFile() && (newest === undefined || info.mtimeMs > newest.mtime)) {
             newest = { path: candidate, mtime: info.mtimeMs };
           }
@@ -130,12 +135,12 @@ const make = Effect.gen(function* () {
 
   const listCopies = (path: string) =>
     attempt("Listing copies", async (): Promise<ReadonlyArray<SessionEditorCopy>> => {
-      const dir = dirname(path);
-      const prefix = `${basename(path)}.`;
+      const dir = NodePath.dirname(path);
+      const prefix = `${NodePath.basename(path)}.`;
       const copies: Array<SessionEditorCopy> = [];
-      for (const name of await readdir(dir)) {
+      for (const name of await NodeFSP.readdir(dir)) {
         if (!name.startsWith(prefix) || !name.endsWith(COPY_SUFFIX)) continue;
-        const info = await stat(join(dir, name));
+        const info = await NodeFSP.stat(NodePath.join(dir, name));
         copies.push({
           id: name,
           sizeBytes: info.size,
@@ -150,7 +155,7 @@ const make = Effect.gen(function* () {
   const read = Effect.fn("SessionEditor.read")(function* (input: SessionEditorReadInput) {
     const { path } = yield* locate(input.threadId);
     return yield* attempt("Reading the transcript", async () => {
-      const before = await stat(path);
+      const before = await NodeFSP.stat(path);
       const scan = await scanTranscript(path);
       const callOwner = new Map<string, string>();
       const resultOwner = new Map<string, string>();
@@ -221,7 +226,7 @@ const make = Effect.gen(function* () {
     const { path, nativeId, running } = yield* locate(input.threadId);
     if (running)
       return yield* failure("running", "The thread has a running turn. Put back when it ends.");
-    const prefix = `${basename(path)}.`;
+    const prefix = `${NodePath.basename(path)}.`;
     if (
       !input.copyId.startsWith(prefix) ||
       !input.copyId.endsWith(COPY_SUFFIX) ||
@@ -229,16 +234,16 @@ const make = Effect.gen(function* () {
     ) {
       return yield* failure("unknown-entry", "That copy does not belong to this thread.");
     }
-    const copyPath = join(dirname(path), input.copyId);
+    const copyPath = NodePath.join(NodePath.dirname(path), input.copyId);
     // The current file is copied first, so a put back can be put back.
     yield* makeCopy(path);
     yield* attempt("Restoring the copy", async () => {
       const temporary = `${path}.editor-tmp`;
-      await copyFile(copyPath, temporary);
-      await rename(temporary, path);
+      await NodeFSP.copyFile(copyPath, temporary);
+      await NodeFSP.rename(temporary, path);
     });
     markTranscriptEdited(nativeId);
-    const after = yield* attempt("Reading the revision", () => stat(path));
+    const after = yield* attempt("Reading the revision", () => NodeFSP.stat(path));
     return { revision: revisionOf(after) };
   });
 

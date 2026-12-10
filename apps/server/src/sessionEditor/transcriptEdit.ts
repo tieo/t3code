@@ -1,10 +1,10 @@
 // Line-level reading and rewriting of a Claude session transcript (JSONL).
 // A transcript can pass 700 MB, so it is read as bytes in lines and never as one string. Lines
 // an edit does not change are written back byte for byte, unknown line kinds included.
-import { createReadStream, createWriteStream } from "node:fs";
-import { rename, rm, stat } from "node:fs/promises";
-import { once } from "node:events";
-import { randomUUID } from "node:crypto";
+import * as NodeCrypto from "node:crypto";
+import * as NodeEvents from "node:events";
+import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 
 export const ENTRY_TEXT_CAP = 1500;
 export const PAGE_SIZE = 5000;
@@ -76,7 +76,7 @@ export async function forEachLine(
   const splitter = new LineSplitter();
   let index = 0;
   let lastByte = 0x0a;
-  const stream = createReadStream(path);
+  const stream = NodeFS.createReadStream(path);
   for await (const chunk of stream) {
     const bytes = chunk as Uint8Array;
     if (bytes.length > 0) lastByte = bytes[bytes.length - 1]!;
@@ -415,7 +415,7 @@ export function planRewrite(
         operation.afterUuid,
       );
     }
-    const uuid = randomUUID();
+    const uuid = NodeCrypto.randomUUID();
     const children = scan.lines.filter(
       (line) =>
         line.uuid !== null &&
@@ -566,9 +566,9 @@ export async function writeRewritten(
 ): Promise<void> {
   const summaries = new Map<number, LineSummary>();
   for (const line of scan.lines) summaries.set(line.index, line);
-  const out = createWriteStream(destination, { flags: "wx" });
+  const out = NodeFS.createWriteStream(destination, { flags: "wx" });
   const write = async (bytes: Uint8Array) => {
-    if (!out.write(bytes)) await once(out, "drain");
+    if (!out.write(bytes)) await NodeEvents.once(out, "drain");
   };
   const newline = new Uint8Array([0x0a]);
   try {
@@ -589,7 +589,7 @@ export async function writeRewritten(
     });
   } finally {
     out.end();
-    await once(out, "close");
+    await NodeEvents.once(out, "close");
   }
 }
 
@@ -608,7 +608,7 @@ export async function applyToFile<Copy>(input: {
   readonly makeCopy: () => Promise<Copy>;
 }): Promise<{ readonly revision: string; readonly copy: Copy }> {
   const { path, expectedRevision } = input;
-  if (revisionOf(await stat(path)) !== expectedRevision) {
+  if (revisionOf(await NodeFSP.stat(path)) !== expectedRevision) {
     throw new TranscriptEditRefusal("conflict", "The transcript changed since it was read.");
   }
   const scan = await scanTranscript(path);
@@ -616,16 +616,16 @@ export async function applyToFile<Copy>(input: {
   assertPlanKeepsChain(scan, plan);
   const copy = await input.makeCopy();
   const temporary = `${path}.editor-tmp`;
-  await rm(temporary, { force: true });
+  await NodeFSP.rm(temporary, { force: true });
   try {
     await writeRewritten(path, temporary, scan, plan);
-    if (revisionOf(await stat(path)) !== expectedRevision) {
+    if (revisionOf(await NodeFSP.stat(path)) !== expectedRevision) {
       throw new TranscriptEditRefusal("conflict", "The transcript changed while it was written.");
     }
-    await rename(temporary, path);
+    await NodeFSP.rename(temporary, path);
   } catch (error) {
-    await rm(temporary, { force: true });
+    await NodeFSP.rm(temporary, { force: true });
     throw error;
   }
-  return { revision: revisionOf(await stat(path)), copy };
+  return { revision: revisionOf(await NodeFSP.stat(path)), copy };
 }
