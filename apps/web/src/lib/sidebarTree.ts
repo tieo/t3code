@@ -1,5 +1,16 @@
 const ROW = "[data-sidebar-row]";
 
+/**
+ * A virtualized list mounts only the rows near its viewport. Home and End dispatch this event
+ * on the tree's root first; a list that handles it scrolls to that edge, cancels the event and
+ * calls `done` once the edge rows are mounted.
+ */
+export const SIDEBAR_TREE_EDGE_EVENT = "sidebar-tree-edge";
+export interface SidebarTreeEdgeDetail {
+  readonly edge: "start" | "end";
+  readonly done: () => void;
+}
+
 /** Ref callback for a sidebar list; installs its keyboard navigation and returns its cleanup. */
 export function attachSidebarTree(element: HTMLElement | null) {
   return element ? installSidebarTree(element) : undefined;
@@ -117,11 +128,30 @@ export function installSidebarTree(root: HTMLElement) {
         target = rows[Math.max(index - 1, 0)];
         break;
       case "Home":
-        target = rows[0];
+      case "End": {
+        const edge = event.key === "Home" ? "start" : "end";
+        const pick = () => {
+          const current = visibleRows();
+          return edge === "start" ? current[0] : current.at(-1);
+        };
+        const detail: SidebarTreeEdgeDetail = {
+          edge,
+          done: () => {
+            const edgeRow = pick();
+            if (edgeRow) focusRow(edgeRow);
+          },
+        };
+        const handled = !root.dispatchEvent(
+          new CustomEvent(SIDEBAR_TREE_EDGE_EVENT, { cancelable: true, detail }),
+        );
+        if (handled) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        target = pick();
         break;
-      case "End":
-        target = rows.at(-1);
-        break;
+      }
       case "ArrowRight":
         if (row.getAttribute("aria-expanded") === "false") row.click();
         else
