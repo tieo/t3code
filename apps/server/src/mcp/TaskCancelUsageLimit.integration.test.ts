@@ -201,7 +201,7 @@ const makeLayer = (
 // A delegated child that fails on a usage limit is armed to continue at the reset.
 // Once its parent cancels the task, nothing is waiting for that continuation.
 it.effect.each([
-  { cancel: "after its limit", cancelStatus: "failed", resumed: false },
+  { cancel: "after its limit", cancelStatus: "cancel_requested", resumed: false },
   { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
   { cancel: "never", cancelStatus: null, resumed: true },
 ] as const)(
@@ -345,6 +345,15 @@ it.effect.each([
           (event) => Queue.offer(child.events, event),
           { discard: true },
         );
+        const taskEnded =
+          cancel === "never"
+            ? undefined
+            : yield* watch(
+                (event) =>
+                  event.type === "subagent.updated" &&
+                  event.payload.id === task.id &&
+                  event.payload.result !== null,
+              );
         let cancelled: string | null = null;
         if (cancel === "as its limit lands") {
           limitInFlight = hitLimit;
@@ -359,6 +368,14 @@ it.effect.each([
         yield* sweep;
         if (cancel === "after its limit") cancelled = yield* cancelTask;
         assert.equal(cancelled, cancelStatus);
+        if (taskEnded !== undefined) {
+          // Cancelled, the task ends as cancelled work, not on the limit it held on.
+          yield* Fiber.join(taskEnded);
+          const ended = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+            (candidate) => candidate.id === task.id,
+          );
+          assert.equal(ended?.status, "interrupted");
+        }
 
         yield* TestClock.adjust("1 minute");
         yield* sweep;
