@@ -13,10 +13,13 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   changedInputCategories,
   compactStepOutput,
+  dependentTests,
+  exportSpecifiers,
   runSteps,
   type InputCategoryDigests,
   type Step,
 } from "./check-changed.ts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
 describe("check:changed", () => {
@@ -435,4 +438,37 @@ it("reports which input category changed when files mutate during a passing run"
   expect(
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
+});
+
+describe("dependent package tests", () => {
+  const repoRoot = NodePath.resolve(import.meta.dirname, "..");
+
+  it("names the subpath specifiers a changed package file is imported by", () => {
+    expect(
+      exportSpecifiers(
+        {
+          name: "@t3tools/shared",
+          exports: {
+            ".": "./src/a.ts",
+            "./a": { types: "./src/a.ts", import: "./src/a.ts" },
+            "./b": "./src/b.ts",
+          },
+        },
+        "src/a.ts",
+      ),
+    ).toEqual(["@t3tools/shared/a"]);
+  });
+
+  it.effect(
+    "a change in packages/shared selects the web tests that import it through a module",
+    () =>
+      Effect.gen(function* () {
+        const selected = [
+          ...(yield* dependentTests(repoRoot, [
+            "packages/shared/src/orchestrationV2PendingBackgroundWork.ts",
+          ])),
+        ];
+        expect(selected).toContain("apps/web/src/components/ChatView.logic.test.ts");
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
