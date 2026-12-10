@@ -71,7 +71,10 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundTaskOwesWake,
+  shellLastTurn,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -1080,11 +1083,17 @@ function threadPullRequests(
   };
 }
 
-// Awaited background work keeps a thread live after its turn ends, as auto-settle and the sidebar treat it.
-function threadStatus(shell: OrchestrationV2ThreadShell): OrchestratorMcpThreadListItem["status"] {
+// Work the agent waits on keeps a thread live after its turn ends, as auto-settle treats it.
+function threadStatus(
+  shell: OrchestrationV2ThreadShell,
+  nowMs: number,
+): OrchestratorMcpThreadListItem["status"] {
   if (shell.activityRunStatus != null) return shell.activityRunStatus;
   if (shell.status === "failed") return shell.status;
-  return backgroundWorkHoldsCompletion(shell.pendingBackgroundTasks ?? [])
+  const lastTurn = shellLastTurn(shell);
+  return (shell.pendingBackgroundTasks ?? []).some((task) =>
+    backgroundTaskOwesWake(task, lastTurn, nowMs),
+  )
     ? "waiting"
     : shell.status;
 }
@@ -1110,7 +1119,7 @@ function listItemFromShell(
     link: threadLinkFor(scope, shell.id, shell.title),
     createdBy: shell.createdBy,
     creationSource: shell.creationSource,
-    status: threadStatus(shell),
+    status: threadStatus(shell, nowMs),
     latestRunId: shell.latestRunId,
     providerInstanceId: shell.modelSelection.instanceId,
     model: shell.modelSelection.model,
@@ -1167,7 +1176,7 @@ function threadDetail(
     link: threadLinkFor(scope, projection.thread.id, projection.thread.title),
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
-    status: threadStatus(shell),
+    status: threadStatus(shell, nowMs),
     latestRunId: shell.latestRunId,
     activeRunId: detailActiveRunId(shell, projection),
     providerInstanceId: projection.thread.modelSelection.instanceId,
@@ -4018,7 +4027,7 @@ const make = Effect.gen(function* () {
         const shells = yield* shellsOf(candidates);
         asking = yield* childrenAsking(scope, shells, nowMs).pipe(Effect.mapError(listFailure));
         const filtered = shells
-          .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
+          .filter((thread) => statuses === null || statuses.has(threadStatus(thread, nowMs)))
           .filter(
             (thread) =>
               input.snoozed === undefined ||

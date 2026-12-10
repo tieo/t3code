@@ -188,6 +188,18 @@ describe("isAutoSettlementCandidate", () => {
         NOW_MS,
       ),
     ).toBe(true);
+    // A task that never ends, such as a dev server, holds only for the bound after its turn.
+    const finishedAgo = (hours: number) =>
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({
+          latestRunId,
+          latestRunCompletedAt: at(-hours * 60 * 60 * 1_000),
+          pendingBackgroundTasks: [{ ...command, runId: latestRunId }],
+        }),
+        NOW_MS,
+      );
+    expect(finishedAgo(3)).toBe(false);
+    expect(finishedAgo(5)).toBe(true);
   });
 
   it("keeps snoozed threads snoozed through failures until the timer", () => {
