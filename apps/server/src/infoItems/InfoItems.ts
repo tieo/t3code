@@ -43,8 +43,8 @@ const ETA_HISTORY_LIMIT = 6;
 /** The quote of a turn's last message a request card shows. */
 const TURN_END_QUOTE_LENGTH = 400;
 /**
- * One result check at the default check model's list price (GPT-6 Luna, $0.10 per million input
- * tokens, $0.50 per million output), counted uncached: Codex's fixed prefix of about 11.3k tokens,
+ * One result check at the check models' list price (GPT-6 Luna and Claude Haiku 5.5 alike: $0.10
+ * per million input tokens, $0.50 per million output), counted uncached: Codex's fixed prefix of about 11.3k tokens,
  * the check prompt of at most about 1.9k, and an answer of about 150.
  */
 const RESULT_CHECK_COST_USD = 0.0014;
@@ -354,6 +354,11 @@ export class InfoItems extends Context.Service<
      * already or its model used up its checks of the last 24 hours.
      */
     readonly claimCheck: (runId: string) => Effect.Effect<boolean, InfoItemsStorageError>;
+    /** Which model answered a claimed check. */
+    readonly recordCheckModel: (input: {
+      readonly runId: string;
+      readonly model: string;
+    }) => Effect.Effect<void, InfoItemsStorageError>;
     /** Whether a slot for this limit should be written: none yet, or its reset moved. */
     readonly limitSlotNeeded: (
       key: string,
@@ -441,6 +446,9 @@ const make = Effect.gen(function* () {
     turnColumns.some(({ name }) => name === "checked_at")
       ? Effect.void
       : sql`ALTER TABLE info_turns ADD COLUMN checked_at TEXT`,
+    turnColumns.some(({ name }) => name === "check_model")
+      ? Effect.void
+      : sql`ALTER TABLE info_turns ADD COLUMN check_model TEXT`,
   ]).pipe(Effect.mapError(storageError("upgrade the tables of")));
   yield* Effect.all(
     [
@@ -712,6 +720,11 @@ const make = Effect.gen(function* () {
       const [checks] = yield* sql<{ readonly count: number }>`
         SELECT COUNT(*) AS count FROM info_turns WHERE model = ${name} AND checked_at >= ${dayAgo}
       `;
+      const checkModels = yield* sql<{ readonly model: string; readonly checks: number }>`
+        SELECT check_model AS model, COUNT(*) AS checks FROM info_turns
+        WHERE model = ${name} AND checked_at >= ${dayAgo} AND check_model IS NOT NULL
+        GROUP BY check_model ORDER BY checks DESC, check_model
+      `;
       const [state] = yield* sql<{
         readonly showing: number;
         readonly since: string | null;
@@ -726,6 +739,10 @@ const make = Effect.gen(function* () {
         checksToday: checks?.count ?? 0,
         checksPerDay: RESULT_CHECKS_PER_DAY,
         checkCostTodayUsd: (checks?.count ?? 0) * RESULT_CHECK_COST_USD,
+        checkModels: checkModels.map(({ model: checkModel, checks: count }) => ({
+          model: checkModel,
+          checks: count,
+        })),
         showing: state?.showing === 1,
         ...(state?.since == null ? {} : { showingSince: state.since }),
         lowSince: state?.lowSince ?? null,
@@ -774,6 +791,13 @@ const make = Effect.gen(function* () {
       return claimed.length > 0;
     },
     Effect.mapError(storageError("claim a result check in")),
+  );
+
+  const recordCheckModel = Effect.fn("InfoItems.recordCheckModel")(
+    function* (input: { readonly runId: string; readonly model: string }) {
+      yield* sql`UPDATE info_turns SET check_model = ${input.model} WHERE run_id = ${input.runId}`;
+    },
+    Effect.mapError(storageError("record a check model in")),
   );
 
   const notAResult = Effect.fn("InfoItems.notAResult")(
@@ -1294,6 +1318,7 @@ const make = Effect.gen(function* () {
     recordTurnEnd,
     recordLabel,
     claimCheck,
+    recordCheckModel,
     recordFeltMiss,
     previousTurnUntold,
     overdue,
