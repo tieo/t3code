@@ -3574,3 +3574,49 @@ it.effect("pending model selection deferred for background work applies once wor
     ),
   );
 });
+
+it.effect.each(["thread.model-selection.set", "provider.switch"] as const)(
+  "a %s pick replaces an imported session's recorded model",
+  (type) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make(`thread:imported-pick:${type}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create-imported-pick:${type}`),
+        threadId,
+        projectId: ProjectId.make("project:imported-pick"),
+        title: "Imported session",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "system",
+        creationSource: "server",
+      });
+      const created = yield* projections.getThreadProjection(threadId);
+      yield* projections.apply({
+        id: EventId.make(`imported-pick:${type}:recorded`),
+        type: "thread.metadata-updated",
+        threadId,
+        occurredAt: created.thread.updatedAt,
+        payload: { ...created.thread, importedModelSelection: true },
+      });
+      assert.equal(
+        (yield* projections.getThreadProjection(threadId)).thread.importedModelSelection,
+        true,
+      );
+      // The UI and t3_thread_configure send one of these; the recorded model itself is a pick too.
+      yield* orchestrator.dispatch({
+        type,
+        commandId: CommandId.make(`pick-imported:${type}`),
+        threadId,
+        modelSelection,
+      });
+      const picked = yield* projections.getThreadProjection(threadId);
+      assert.isUndefined(picked.thread.importedModelSelection);
+      assert.deepEqual(picked.thread.modelSelection, modelSelection);
+    }).pipe(Effect.provide(layerTest)),
+);

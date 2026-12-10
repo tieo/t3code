@@ -1604,7 +1604,7 @@ export const ServerSettings = Schema.Struct({
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** A thread stopped by a usage limit continues on another enabled seat of its driver with room. */
   moveLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  /** A thread stopped by a usage limit continues on the next model of `modelChain` with room. */
+  /** A thread stopped by a usage limit continues on the first model of `modelChain` with room. */
   continueLimitedThreadsDownModelChain: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),

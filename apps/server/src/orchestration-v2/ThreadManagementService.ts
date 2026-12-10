@@ -59,6 +59,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { importedSessionStartSelection, limitedSendSelection } from "@t3tools/shared/usageLimits";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -66,6 +67,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
@@ -651,6 +653,7 @@ const make = Effect.gen(function* () {
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
     (input) =>
@@ -854,7 +857,8 @@ const make = Effect.gen(function* () {
 
   /**
    * An imported session's first message starts on the model list's first entry with room, or on
-   * the seat that recorded it; a message to a thread whose model reads full goes where the
+   * the seat that recorded it, until a pick replaces the recorded model; a message to a thread
+   * whose model reads full, by its seat's readings or the thread's own limits, goes where the
    * usage-limit move would take it.
    */
   const routeSend = (command: OrchestrationV2ServerCommand) =>
@@ -866,12 +870,13 @@ const make = Effect.gen(function* () {
           const settings = yield* serverSettings.getSettings;
           const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
           const current = thread.pendingModelSelection ?? thread.modelSelection;
-          if (
-            thread.historyOrigin === "v1_import" &&
-            (command.modelSelection === undefined ||
-              (command.modelSelection.instanceId === current.instanceId &&
-                command.modelSelection.model === current.model))
-          ) {
+          const now = yield* DateTime.now;
+          const nowMs = DateTime.toEpochMillis(now);
+          const sent = yield* withoutEchoOfMovedPick(command, current);
+          const picksOther =
+            sent.modelSelection !== undefined &&
+            !modelSelectionsEqual(sent.modelSelection, current);
+          if (thread.importedModelSelection === true && !picksOther) {
             const { providerThreads } = yield* orchestrator.getThreadRecords(command.threadId, [
               "providerThreads",
             ]);
@@ -890,31 +895,40 @@ const make = Effect.gen(function* () {
                 own,
                 modelChain: settings.modelChain,
                 providers: yield* providerRegistry.value.getProviders,
-                now: DateTime.toEpochMillis(yield* DateTime.now),
+                now: nowMs,
                 settings,
                 projectId: thread.projectId,
               });
-              return target.instanceId === current.instanceId && target.model === current.model
-                ? command
-                : { ...command, modelSelection: target };
+              return modelSelectionsEqual(target, current)
+                ? sent
+                : {
+                    ...sent,
+                    modelSelection: target,
+                    fullModelPick: current,
+                    fullModelPickReason: "model_list" as const,
+                  };
             }
           }
-          if (!settings.continueLimitedThreadsDownModelChain) return command;
+          if (!settings.continueLimitedThreadsDownModelChain) return sent;
+          const limited = Option.isNone(projections)
+            ? []
+            : yield* projections.value.getThreadUsageLimits({ threadId: command.threadId, now });
           const target = limitedSendSelection({
             current,
-            requested: command.modelSelection,
+            requested: sent.modelSelection,
             modelChain: settings.modelChain,
             providers: yield* providerRegistry.value.getProviders,
-            now: DateTime.toEpochMillis(yield* DateTime.now),
+            now: nowMs,
             settings,
             projectId: thread.projectId,
+            limited,
           });
           return target === null
-            ? command
+            ? sent
             : {
-                ...command,
+                ...sent,
                 modelSelection: target,
-                fullModelPick: command.modelSelection ?? current,
+                fullModelPick: sent.modelSelection ?? current,
               };
         }).pipe(
           Effect.catchCause((cause) =>
@@ -924,6 +938,38 @@ const make = Effect.gen(function* () {
             }).pipe(Effect.as(command)),
           ),
         );
+
+  /**
+   * A send that names the model the server just moved the thread off, from a sender that saw the
+   * thread there (no basis, or the basis is that model), is a composer that has not caught up with
+   * the move, not a pick: it runs on the thread's model.
+   */
+  const withoutEchoOfMovedPick = Effect.fn("ThreadManagementService.withoutEchoOfMovedPick")(
+    function* (
+      command: Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>,
+      current: ModelSelection,
+    ) {
+      const pick = command.modelSelection;
+      if (
+        pick === undefined ||
+        modelSelectionsEqual(pick, current) ||
+        (command.modelPickBasis !== undefined &&
+          !modelSelectionsEqual(command.modelPickBasis, pick))
+      )
+        return command;
+      const { runs } = yield* orchestrator.getThreadRecords(command.threadId, ["runs"], {
+        latestRunLimit: 1,
+      });
+      const latest = runs.at(-1);
+      if (
+        latest?.fullModelPick === undefined ||
+        !modelSelectionsEqual(latest.fullModelPick, pick) ||
+        !modelSelectionsEqual(latest.modelSelection, current)
+      )
+        return command;
+      return { ...command, modelSelection: current };
+    },
+  );
 
   const dispatch: ThreadManagementServiceShape["dispatch"] = (input) =>
     routeSend(input).pipe(
