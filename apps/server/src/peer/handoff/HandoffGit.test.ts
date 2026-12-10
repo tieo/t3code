@@ -1378,14 +1378,13 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         const { laptop, box, outDir } = yield* repos;
         yield* workOnLaptop(laptop);
         const ran = path.join(path.dirname(box), "hook-ran");
+        // A global core.hooksPath would resolve `--git-path hooks` to the machine's own hooks, so
+        // each repository gets a hooks directory of its own first.
         const installHook = (repo: string, name: string) =>
           Effect.gen(function* () {
-            const hooks = yield* sh(repo, [
-              "rev-parse",
-              "--path-format=absolute",
-              "--git-path",
-              "hooks",
-            ]);
+            const gitDir = yield* sh(repo, ["rev-parse", "--absolute-git-dir"]);
+            const hooks = path.join(gitDir, "hooks");
+            yield* sh(repo, ["config", "core.hooksPath", hooks]);
             const hook = path.join(hooks, name);
             yield* fileSystem.makeDirectory(hooks, { recursive: true });
             yield* fileSystem.writeFileString(hook, `#!/bin/sh\ntouch "${ran}"\nexit 1\n`);
