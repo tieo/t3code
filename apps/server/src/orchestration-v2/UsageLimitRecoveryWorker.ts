@@ -203,10 +203,10 @@ function entryCandidates(
 }
 
 /**
- * Where a limited thread goes: with seat moves on, its own model on another seat, then each chain
- * entry after its model (from the top when the chain lacks it), picked by known room first,
- * unknown after, full never. Seats of another group (personal, work), or with a group where the
- * failed seat has none, never take it.
+ * Where a limited thread goes: with seat moves on, its own model on another seat, then every other
+ * chain entry from the top, above its model too, picked by known room first, unknown after, full
+ * never. Seats of another group (personal, work), or with a group where the failed seat has none,
+ * never take it.
  */
 function limitedThreadTarget(
   context: ProjectionStore.ProjectionSeatMoveContext,
@@ -245,11 +245,10 @@ function limitedThreadTarget(
           },
         ]
       : [];
-  const later = chain
-    .slice(chain.findIndex(isCurrent) + 1)
+  const others = chain
     .filter((entry) => !isCurrent(entry))
     .map((entry) => ({ ...entry, sameModel: false }));
-  const pick = pickBySeatRoom([...own, ...later], (entry) =>
+  const pick = pickBySeatRoom([...own, ...others], (entry) =>
     entryCandidates(
       entry,
       context,

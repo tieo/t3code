@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
@@ -175,6 +176,131 @@ it.effect(
     }).pipe(Effect.provide(layerTest));
   },
 );
+
+it.effect.each([
+  { label: "with no run yet starts on the list's first entry with room", runs: null },
+  { label: "with a run already keeps its model", runs: 1 },
+])("an imported session's first message $label", ({ runs }) => {
+  const threadId = ThreadId.make("import:claudeAgent:session");
+  const projectId = ProjectId.make("project:thread-management:import");
+  const claudeAgent = ProviderDriverKind.make("claudeAgent");
+  const antigravity = ProviderDriverKind.make("antigravity");
+  const sent: Array<{ readonly type: string; readonly modelSelection?: { instanceId: string } }> =
+    [];
+  const seat = (instanceId: string, driver: ProviderDriverKind, usedPercent: number) => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver,
+    enabled: true,
+    installed: true,
+    status: "ready",
+    auth: { status: "authenticated" },
+    models: [{ slug: driver === claudeAgent ? "claude-opus" : "gemini-neon", name: "Model" }],
+    usageLimits: {
+      checkedAt: "2026-10-19T11:59:00.000Z",
+      windows: [
+        {
+          id: "session",
+          kind: "session",
+          label: "Session",
+          usedPercent,
+          resetsAt: "2026-10-19T18:00:00.000Z",
+        },
+      ],
+    },
+  });
+  const providerThread = (instanceId: string, driver: ProviderDriverKind, native: boolean) => ({
+    providerInstanceId: ProviderInstanceId.make(instanceId),
+    driver,
+    nativeThreadRef: native ? { driver, nativeId: "session", strength: "strong" } : null,
+    firstRunOrdinal: runs,
+    lastRunOrdinal: native ? null : runs,
+  });
+  const layerTest = ThreadManagementService.layer.pipe(
+    Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+    Layer.provide(
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([
+          seat("antigravity", antigravity, 100),
+          seat("claudeAgent", claudeAgent, 100),
+          seat("seat-b", claudeAgent, 20),
+        ] as never),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        getThreadRecords: () =>
+          Effect.succeed({
+            thread: {
+              id: threadId,
+              projectId,
+              deletedAt: null,
+              historyOrigin: "v1_import",
+              // A stored model the import never chose, on a full seat.
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("antigravity"),
+                model: "gemini-neon",
+              },
+            },
+            providerThreads: [
+              providerThread("claudeAgent", claudeAgent, true),
+              ...(runs === null ? [] : [providerThread("antigravity", antigravity, false)]),
+            ],
+          } as unknown as OrchestrationV2ThreadProjection),
+        dispatch: (command) =>
+          Effect.sync(() => {
+            sent.push(command);
+            return { sequence: 1, storedEvents: [] } as never;
+          }),
+      }),
+    ),
+    Layer.provide(
+      ServerSettings.layerTest({
+        modelChain: [
+          { driver: claudeAgent, model: "claude-opus", seatGroup: "personal" },
+          { driver: antigravity, model: "gemini-neon", seatGroup: "personal" },
+        ],
+        providerInstances: {
+          [ProviderInstanceId.make("claudeAgent")]: {
+            driver: claudeAgent,
+            seatGroup: "personal",
+            enabled: true,
+          },
+          [ProviderInstanceId.make("seat-b")]: {
+            driver: claudeAgent,
+            seatGroup: "personal",
+            enabled: true,
+          },
+          [ProviderInstanceId.make("antigravity")]: {
+            driver: antigravity,
+            seatGroup: "personal",
+            enabled: true,
+          },
+        },
+      }),
+    ),
+    Layer.provideMerge(layerReceiptsTest),
+  );
+
+  return Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-10-19T12:00:00.000Z"));
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("command:thread-management:import-first"),
+      threadId,
+      messageId: MessageId.make("message:thread-management:import-first"),
+      text: "Go on.",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const command = sent[0];
+    expect(
+      command?.type === "message.dispatch" ? command.modelSelection?.instanceId : undefined,
+    ).toBe(runs === null ? "seat-b" : undefined);
+  }).pipe(Effect.provide(layerTest));
+});
 
 it.effect(
   "a replay of an already-accepted command id dispatches despite the instance now being disabled",
