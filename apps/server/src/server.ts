@@ -132,6 +132,9 @@ import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PeerEnvironmentForward from "./peer/PeerEnvironmentForward.ts";
+import * as PersonalSettings from "./personalSettings/PersonalSettings.ts";
+import * as PersonalSettingsSeatGroups from "./personalSettings/seatGroupAdapter.ts";
+import * as PersonalSettingsSync from "./personalSettings/PersonalSettingsSync.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
@@ -928,6 +931,13 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
   ),
 );
 
+// In the runtime services so the exchange route and the sync loop share one instance.
+const layerPersonalSettings = PersonalSettings.layer.pipe(
+  Layer.provide(PersonalSettingsSeatGroups.layer),
+  Layer.provide(layerServerSettings),
+  Layer.provide(layerServerEnvironment),
+);
+
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerUsage),
   Layer.provideMerge(layerBackground),
@@ -942,6 +952,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(RemoteOpenTargets.layer),
   Layer.provideMerge(DirectEndpoints.layer.pipe(Layer.provide(layerServerEnvironment))),
   Layer.provideMerge(ServerLifecycleEvents.layer),
+  Layer.provideMerge(layerPersonalSettings),
   // GitVcsDriver.layer is memoized and some of its build sites live outside this file, so the
   // fetch interval goes in context here, before the first build captures it.
   Layer.provideMerge(VcsAutomaticFetchInterval.layer.pipe(Layer.provide(layerServerSettings))),
@@ -981,6 +992,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
+    PersonalSettingsSync.routeLayer,
     DeviceHubProxy.layer,
     PeerEnvironmentForward.layerRoute,
     AuthHttp.layerForwardedSessionRoutes.pipe(
@@ -1055,6 +1067,8 @@ const layerMakeRoutes = Layer.mergeAll(
       PeerThreadRelay.layer,
       PeerClientPairing.layer,
       PeerEnvironmentForward.layer,
+      // Personal settings follow the person over the same links.
+      PersonalSettingsSync.layer,
     ).pipe(Layer.provideMerge(PeerMcpClient.layer), Layer.provideMerge(PeerLinks.layer)),
   ),
   // Grouped because `.pipe` is only typed up to 20 steps.
