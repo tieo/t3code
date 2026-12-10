@@ -19,6 +19,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  limitedSendSelection,
   paceOf,
   paceRemainingPercent,
   resolveNewThreadModelSelection,
@@ -214,6 +215,73 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+});
+
+describe("a message to a thread whose model reads full", () => {
+  const replay = ProviderDriverKind.make("acpRegistry");
+  const current = { instanceId: ProviderInstanceId.make("replay"), model: "usage-limit" };
+  const seat = (usedPercent: number | null) =>
+    provider({
+      instanceId: current.instanceId,
+      driver: replay,
+      models: ["usage-limit", "showcase"].map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: false,
+        capabilities: null,
+      })),
+      ...(usedPercent === null
+        ? {}
+        : {
+            usageLimits: {
+              checkedAt: "2026-09-03T11:55:00.000Z",
+              windows: [
+                { ...window, id: "limit", usedPercent, modelIds: ["usage-limit"] },
+                { ...window, id: "room", usedPercent: 10, modelIds: ["showcase"] },
+              ],
+            },
+          }),
+    });
+  const send = (overrides: Partial<Parameters<typeof limitedSendSelection>[0]> = {}) =>
+    limitedSendSelection({
+      current,
+      requested: current,
+      modelChain: [
+        { driver: replay, model: "usage-limit", seatGroup: "personal" },
+        { driver: replay, model: "showcase", seatGroup: "personal" },
+      ],
+      providers: [seat(100)],
+      now,
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        continueLimitedThreadsDownModelChain: true,
+        providerInstances: { [current.instanceId]: { driver: replay, seatGroup: "personal" } },
+      },
+      projectId: null,
+      ...overrides,
+    });
+
+  it("goes to the next entry with room", () => {
+    expect(send()).toEqual({ instanceId: current.instanceId, model: "showcase" });
+    expect(send({ requested: undefined })).toEqual({
+      instanceId: current.instanceId,
+      model: "showcase",
+    });
+  });
+
+  it("keeps today's send with the setting off, an explicit other pick, or readings that cannot tell", () => {
+    expect(
+      send({
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: { [current.instanceId]: { driver: replay, seatGroup: "personal" } },
+        },
+      }),
+    ).toBeNull();
+    expect(send({ requested: { instanceId: current.instanceId, model: "other" } })).toBeNull();
+    expect(send({ providers: [seat(null)] })).toBeNull();
+    expect(send({ providers: [seat(40)] })).toBeNull();
+  });
 });
 
 describe("new thread model chain", () => {
