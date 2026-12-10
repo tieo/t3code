@@ -11,9 +11,11 @@ import * as Path from "effect/Path";
 import * as Tracer from "effect/Tracer";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 
 import type { ErrorReport } from "@t3tools/shared/errorReporting";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 
@@ -200,6 +202,46 @@ describe("ServerLogger error reporting", () => {
         reporting,
       );
       assert.deepStrictEqual(reports, []);
+    }),
+  );
+
+  it.effect("takes the intake settings out of the environment agents inherit", () =>
+    Effect.gen(function* () {
+      const environment: NodeJS.ProcessEnv = {
+        PATH: "/usr/bin",
+        T3CODE_ERROR_REPORTING_DSN: "https://k@intake.test/1",
+        T3CODE_ERROR_REPORTING_ENVIRONMENT: "production",
+      };
+      const reporting = yield* Effect.provide(
+        ErrorReporting.ErrorReporting,
+        ErrorReporting.layer.pipe(
+          Layer.provide(layerConfig(errorReportingConfig("Error"))),
+          Layer.provide(layerCollector([])),
+          Layer.provide(Layer.succeed(HostProcess.Environment, environment)),
+        ),
+      );
+      assert.isTrue(reporting.enabled);
+      assert.deepStrictEqual(environment, { PATH: "/usr/bin" });
+    }),
+  );
+
+  it.effect("names an unreachable linked environment by a hash, never its owner's label", () =>
+    Effect.gen(function* () {
+      const { reports, reporting } = capturingReporting();
+      const reachability = yield* ErrorReporting.makePeerReachability().pipe(
+        Effect.provideService(ErrorReporting.ErrorReporting, reporting),
+      );
+      yield* reachability.failed("peer-environment-id");
+      yield* TestClock.adjust("5 minutes");
+      yield* reachability.failed("peer-environment-id");
+      yield* reachability.reached("peer-environment-id");
+      assert.deepStrictEqual(
+        reports.map((report) => report.kind),
+        ["peer-unreachable", "peer-recovered"],
+      );
+      const peer = reports[0]?.tags?.["peer"];
+      assert.match(peer ?? "", /^[0-9a-f]{12}$/u);
+      assert.notInclude(JSON.stringify(reports), "peer-environment-id");
     }),
   );
 
