@@ -1316,3 +1316,48 @@ export class OrchestratorMcpFailure extends Schema.TaggedError<OrchestratorMcpFa
     messageId: Schema.optional(MessageId),
   },
 ) {}
+
+/** Identifies a T3 job; distinct from provider task ids so `t3_background_wait` can tell them apart. */
+export const T3JobId = TrimmedNonEmptyString.check(Schema.isPattern(/^t3job-[0-9a-f]{12}$/)).pipe(
+  Schema.brand("T3JobId"),
+);
+export type T3JobId = typeof T3JobId.Type;
+
+export const T3_JOB_DEFAULT_MAX_RUN_MINUTES = 360;
+export const T3_JOB_MAX_RUN_MINUTES = 24 * 60;
+
+export const OrchestratorMcpJobStartInput = Schema.Struct({
+  command: TrimmedNonEmptyString.check(Schema.isMaxLength(32_000)).annotate({
+    description: "Shell command, run with sh -c (cmd /c on Windows).",
+  }),
+  cwd: TrimmedNonEmptyString.annotate({ description: "Absolute directory to run it in." }),
+  label: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(120)).annotate({
+      description: "Short name for the wake message.",
+    }),
+  ),
+  maxRunMinutes: Schema.optional(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(T3_JOB_MAX_RUN_MINUTES)).annotate({
+      description: `Stopped after this. Default: ${T3_JOB_DEFAULT_MAX_RUN_MINUTES}.`,
+    }),
+  ),
+  threadId: Schema.optional(
+    ThreadId.annotate({ description: "Thread to wake. Default: yours; needed from the CLI." }),
+  ),
+});
+export type OrchestratorMcpJobStartInput = typeof OrchestratorMcpJobStartInput.Type;
+
+export const OrchestratorMcpJobStartResult = Schema.Struct({
+  jobId: T3JobId,
+  outputPath: TrimmedNonEmptyString,
+  maxRunMinutes: PositiveInt,
+});
+export type OrchestratorMcpJobStartResult = typeof OrchestratorMcpJobStartResult.Type;
+
+export const OrchestratorMcpJobStopInput = Schema.Struct({ jobId: T3JobId });
+export type OrchestratorMcpJobStopInput = typeof OrchestratorMcpJobStopInput.Type;
+
+export const OrchestratorMcpJobStopResult = Schema.Struct({
+  state: Schema.Literals(["stopping", "ended"]),
+});
+export type OrchestratorMcpJobStopResult = typeof OrchestratorMcpJobStopResult.Type;
