@@ -580,17 +580,26 @@ export const make = Effect.gen(function* () {
   ) {
     const environmentId = route.target.environmentId;
     const saved = (yield* SubscriptionRef.get(entries)).get(environmentId);
-    // A platform environment ignores registrations, so pairing it here would spend the code.
-    const platform = (yield* Ref.get(platformEnvironmentIds)).has(environmentId);
-    if (
-      platform ||
-      (saved !== undefined && findRouteToSameAddress(connectionRoutes(saved), route) === undefined)
-    ) {
+    // A platform environment ignores registrations, so pairing it here would spend the code. Its
+    // address is not saved here: the caller pairs it again only at the page's own origin.
+    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
       return yield* new ConnectionBlockedError({
         reason: "configuration",
         savedEnvironmentId: environmentId,
         ...translatableDetail(
           msg`That address answers as ${{ host: saved?.target.label ?? route.target.label }}, which this app already lists.`,
+        ),
+      });
+    }
+    // The id is the server's own claim, so a new address joins an entry only by adding a route.
+    if (
+      saved !== undefined &&
+      findRouteToSameAddress(connectionRoutes(saved), route) === undefined
+    ) {
+      return yield* new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(
+          msg`That address claims to be ${{ host: saved.target.label }}, which is already saved. Add it as a route from that environment's settings instead.`,
         ),
       });
     }
