@@ -2,7 +2,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeUrl from "node:url";
+import * as NodeURL from "node:url";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
@@ -20,7 +20,7 @@ import * as Jobs from "./Jobs.ts";
 import { CappedOutput, JOB_FILES, runJob } from "./jobRunner.ts";
 
 const threadId = ThreadId.make("thread:jobs");
-const runnerUrl = NodeUrl.pathToFileURL(NodePath.join(import.meta.dirname, "jobRunner.ts")).href;
+const runnerUrl = NodeURL.pathToFileURL(NodePath.join(import.meta.dirname, "jobRunner.ts")).href;
 
 const tempDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-jobs-"));
 
@@ -70,15 +70,26 @@ const jobsLayer = (input: {
     ),
   );
 
-/** Sweeps until the job's runner reported its end; a real process gives no event to await. */
-const sweepUntilEnded = (jobs: Jobs.JobsShape, dir: string) =>
-  Effect.gen(function* () {
-    for (let attempt = 0; attempt < 200; attempt++) {
-      if (NodeFS.existsSync(NodePath.join(dir, JOB_FILES.status))) break;
-      yield* Effect.sleep("50 millis");
-    }
-    yield* jobs.sweep;
-  });
+/** Resolves once the runner process writes `name` in the job's directory. */
+const fileWritten = (dir: string, name: string) =>
+  Effect.promise(
+    () =>
+      new Promise<void>((resolve) => {
+        const watcher = NodeFS.watch(dir, () => {
+          if (!NodeFS.existsSync(NodePath.join(dir, name))) return;
+          watcher.close();
+          resolve();
+        });
+        if (NodeFS.existsSync(NodePath.join(dir, name))) {
+          watcher.close();
+          resolve();
+        }
+      }),
+  );
+
+/** Sweeps once the job's runner reported its end. */
+const sweepWhenEnded = (jobs: Jobs.JobsShape, dir: string) =>
+  fileWritten(dir, JOB_FILES.status).pipe(Effect.andThen(jobs.sweep));
 
 it.live("wakes its thread once with the exit code and the output's end", () =>
   Effect.gen(function* () {
@@ -92,7 +103,7 @@ it.live("wakes its thread once with the exit code and the output's end", () =>
         cwd: stateDir,
         label: "e2e",
       });
-      yield* sweepUntilEnded(jobs, NodePath.dirname(started.outputPath));
+      yield* sweepWhenEnded(jobs, NodePath.dirname(started.outputPath));
       yield* jobs.sweep;
     }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched })));
     assert.lengthOf(dispatched, 1);
@@ -127,7 +138,7 @@ it.live("wakes once for a job that outlives the server that started it", () =>
             yield* Layer.build(jobsLayer({ stateDir, dispatched })),
             Jobs.Jobs,
           );
-          yield* sweepUntilEnded(jobs, NodePath.dirname(started.outputPath));
+          yield* sweepWhenEnded(jobs, NodePath.dirname(started.outputPath));
         }),
       );
     }
@@ -146,13 +157,10 @@ it.live("stops the job of an archived thread without waking it", () =>
       const jobs = yield* Jobs.Jobs;
       const started = yield* jobs.start({ threadId, command: "sleep 30", cwd: stateDir });
       const dir = NodePath.dirname(started.outputPath);
-      for (let attempt = 0; attempt < 100; attempt++) {
-        if (NodeFS.existsSync(NodePath.join(dir, JOB_FILES.runner))) break;
-        yield* Effect.sleep("50 millis");
-      }
+      yield* fileWritten(dir, JOB_FILES.runner);
       archived = true;
       yield* jobs.sweep;
-      yield* sweepUntilEnded(jobs, dir);
+      yield* sweepWhenEnded(jobs, dir);
       yield* jobs.sweep;
     }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, archived: () => archived })));
     assert.lengthOf(dispatched, 0);
@@ -165,6 +173,7 @@ it.live("stops a command at its time limit and its whole process group with it",
     NodeFS.writeFileSync(
       NodePath.join(dir, JOB_FILES.spec),
       JSON.stringify({
+        platform: "linux",
         command: "sleep 30 & echo started; wait",
         cwd: dir,
         maxRunMs: 300,
