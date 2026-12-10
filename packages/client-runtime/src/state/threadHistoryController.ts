@@ -29,6 +29,8 @@ export type ThreadHistoryHandler = {
     range?: ThreadHistoryRangeRequest,
   ) => Effect.Effect<ThreadHistoryLoadEarlierResult>;
   readonly reconcilePendingWork: () => Effect.Effect<void>;
+  /** Restarts the thread subscription now instead of after its retry wait. */
+  readonly retrySync: () => Effect.Effect<void>;
 };
 
 export type ThreadHistoryRegistration = {
@@ -57,6 +59,7 @@ export class ThreadHistoryController extends Context.Service<
       environmentId: EnvironmentId,
       threadId: ThreadId,
     ) => Effect.Effect<void>;
+    readonly retrySync: (environmentId: EnvironmentId, threadId: ThreadId) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/threadHistoryController") {}
 
@@ -120,6 +123,14 @@ export const layer: Layer.Layer<ThreadHistoryController> = Layer.effect(
           );
         },
       ),
+      retrySync: Effect.fn("ThreadHistoryController.retrySync")(function (environmentId, threadId) {
+        return Ref.get(handlers).pipe(
+          Effect.flatMap(
+            (current) =>
+              current.get(threadKey({ environmentId, threadId }))?.retrySync() ?? Effect.void,
+          ),
+        );
+      }),
     });
   }),
 );
