@@ -375,13 +375,19 @@ it.effect("a provider without a light model never runs the digest on its heavy o
   );
 });
 
-it.effect("a failing provider fails the digest", () =>
+it.effect("a failing provider fails the digest and does not pause the result check", () =>
   scenario(
     () => Effect.fail(new SignedOut()),
     ({ infos, complete }) =>
       Effect.gen(function* () {
         yield* complete;
         assert.strictEqual((yield* digestOf(infos))?.status, "failed");
+        // The result check has its own breaker: a digest failure tells nobody the check paused.
+        const live = yield* infos.listLive();
+        assert.deepStrictEqual(
+          live.items.filter((item) => item.key?.startsWith("check:") === true),
+          [],
+        );
       }),
   ),
 );

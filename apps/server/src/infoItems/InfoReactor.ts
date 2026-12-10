@@ -154,12 +154,17 @@ const make = Effect.gen(function* () {
   // A signed-out or spent text generation provider fails every check; it is left alone with a
   // growing wait, and the user sees one slot for it until it works again.
   const checkStates = new Map<string, CheckState>();
-  // The result check and the card digest share this state: both call the one provider.
-  const guarded = Effect.fnUntraced(function* <A, E>(call: Effect.Effect<A, E>) {
+  // The result check and the card digest each keep their own breaker: a digest that times out must
+  // not pause the result check, which the user sees as a slot.
+  const guarded = Effect.fnUntraced(function* <A, E>(
+    kind: "check" | "digest",
+    call: Effect.Effect<A, E>,
+  ) {
     const { textGenerationModelSelection } = yield* settings.getSettings;
     const instance = textGenerationModelSelection.instanceId;
+    const breaker = `${kind}:${instance}`;
     const at = DateTime.formatIso(yield* DateTime.now);
-    const state = checkStates.get(instance) ?? initialCheckState;
+    const state = checkStates.get(breaker) ?? initialCheckState;
     if (!checkMayRun(state, at)) return { outcome: "skipped" as const };
     const outcome = yield* call.pipe(
       Effect.map((value) => ({ ok: true as const, cause: "", value })),
@@ -168,10 +173,11 @@ const make = Effect.gen(function* () {
       ),
     );
     const next = afterCheck(state, { ok: outcome.ok, at });
-    checkStates.set(instance, next.state);
+    checkStates.set(breaker, next.state);
     const key = `check:${instance}`;
     if (next.report === "failing") {
-      yield* Effect.logWarning("info shadow check paused", { instance, cause: outcome.cause });
+      yield* Effect.logWarning(`info ${kind} paused`, { instance, cause: outcome.cause });
+      if (kind === "digest") return { outcome: "failed" as const };
       yield* infos
         .tell({
           threadId: null,
@@ -185,14 +191,14 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.ignore);
     } else if (next.report === "recovered") {
-      yield* Effect.logInfo("info shadow check resumed", { instance });
-      yield* infos.endKey(key).pipe(Effect.ignore);
+      yield* Effect.logInfo(`info ${kind} resumed`, { instance });
+      if (kind === "check") yield* infos.endKey(key).pipe(Effect.ignore);
     }
     return outcome.ok
       ? { outcome: "ok" as const, value: outcome.value }
       : { outcome: "failed" as const };
   });
-  const guardedCheck = (runId: string, reply: string) => guarded(shadowCheck(runId, reply));
+  const guardedCheck = (runId: string, reply: string) => guarded("check", shadowCheck(runId, reply));
 
   /**
    * The card digest of a completed run: his last typed messages and the agent's unread ones go to
@@ -320,7 +326,7 @@ const make = Effect.gen(function* () {
       }
       return { model, parsed };
     }).pipe(Effect.scoped, Effect.timeout(DIGEST_TIMEOUT));
-    const ran = yield* guarded(call);
+    const ran = yield* guarded("digest", call);
     // The provider is paused after failures: the digest stays pending and the sweep makes it once
     // the pause ends, so a card never shows unknown for a pause.
     if (ran.outcome === "skipped") return;
