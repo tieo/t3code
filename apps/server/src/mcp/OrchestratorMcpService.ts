@@ -70,7 +70,11 @@ import {
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { latestExecutedRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  latestExecutedRun,
+  latestRootProviderFailure,
+  runRanAfter,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   delegatedTaskRollUp,
@@ -3638,8 +3642,17 @@ const make = Effect.gen(function* () {
       }
       const child = yield* loadThreadRecords(childThreadId, ["runs"]);
       // A task held open on its child's usage limit has no run to interrupt; Stop ends the hold.
+      const latestRun = latestExecutedRun(child.runs);
       const heldOnLimit =
-        current.workState === "working" && latestExecutedRun(child.runs)?.status === "failed";
+        current.workState === "working" &&
+        latestRun?.status === "failed" &&
+        latestRootProviderFailure(
+          latestRun,
+          (yield* loadThreadRecords(childThreadId, ["turnItems"], {
+            turnItemTypes: ["error"],
+            turnItemRunIds: [latestRun.id],
+          })).turnItems,
+        )?.class === "usage_limit";
       if (
         !heldOnLimit &&
         current.workState !== "waiting_for_children" &&

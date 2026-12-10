@@ -32,7 +32,7 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 import {
   type DelegateLimitPlan,
-  delegateLimitHolds,
+  delegateLimitHold,
   delegateRefusedRetryAt,
   delegateLimitNotice,
   limitedWindowLabel,
@@ -404,8 +404,8 @@ const makeSweep = Effect.gen(function* () {
   // New usage readings can open a seat for a thread that waits on its reset, the user's pick included.
   yield* forkParked(Stream.runForEach(providerRegistry.streamChanges, () => due.invalidate));
   /**
-   * The seat the thread was handed to, or the seat it continues on, once it left the limited one;
-   * null leaves it to the reset path.
+   * Set once the thread continues off the limited seat, with the seat it was moved to when this
+   * sweep moved it; null leaves it to the reset path.
    */
   const moveSeat = Effect.fn("UsageLimitRecoveryWorker.moveSeat")(
     function* (
@@ -433,9 +433,7 @@ const makeSweep = Effect.gen(function* () {
       if (commands === null) return null;
       for (const command of commands) yield* threads.dispatch(command);
       const moved = commands.find((command) => command.type === "provider.switch");
-      return moved?.type === "provider.switch"
-        ? moved.modelSelection
-        : context.currentModelSelection;
+      return { moved: moved?.type === "provider.switch" ? moved.modelSelection : null };
     },
     (effect, thread) =>
       effect.pipe(
@@ -474,12 +472,31 @@ const makeSweep = Effect.gen(function* () {
         resetAt: thread.usageLimitResetAt,
         plan,
       });
-      const key = `${thread.id}:${thread.usageLimitResetAt}:${plan.type === "moved" ? `moved:${plan.seat}` : "wait"}`;
+      const key = `${thread.id}:${thread.usageLimitResetAt}:${plan.type === "moved" ? `moved:${plan.seat}` : plan.type}`;
+      const messageId = MessageId.make(`message:delegated-task-limit:${key}`);
+      const parent = yield* projections.getThreadRecords(
+        parentThreadId,
+        ["runs", "messages", "subagents"],
+        { messageIds: [messageId], runStatuses: ["running"], subagentIds: [taskId] },
+      );
+      const task = parent.subagents.find((candidate) => candidate.id === taskId);
+      if (
+        parent.messages.some((message) => message.id === messageId) ||
+        task === undefined ||
+        task.result !== null
+      )
+        return;
+      // A move changes what the parent should expect, so it may wake it; the rest only says the
+      // task waits, which reaches the parent in a turn it runs anyway.
+      const activeRun = parent.runs.find((candidate) => candidate.status === "running");
+      if (plan.type !== "moved" && activeRun === undefined) return;
       yield* threads.dispatch({
         type: "message.dispatch",
-        commandId: CommandId.make(`server:delegated-task-limit:${key}`),
+        commandId: CommandId.make(
+          `server:delegated-task-limit:${key}${activeRun === undefined ? "" : `:${activeRun.id}`}`,
+        ),
         threadId: parentThreadId,
-        messageId: MessageId.make(`message:delegated-task-limit:${key}`),
+        messageId,
         text: notice.text,
         notification: {
           source: { kind: "delegated_task", taskIds: [taskId], childThreadId: thread.id },
@@ -487,7 +504,10 @@ const makeSweep = Effect.gen(function* () {
           summary: notice.summary,
         },
         attachments: [],
-        dispatchMode: { type: "queue_after_active" },
+        dispatchMode:
+          plan.type === "moved" || activeRun === undefined
+            ? { type: "queue_after_active" }
+            : { type: "steer_active", targetRunId: activeRun.id },
         createdBy: "agent",
         creationSource: "server",
       });
@@ -557,14 +577,15 @@ const makeSweep = Effect.gen(function* () {
       noticeProviders ??= yield* providerRegistry.getProviders;
       return noticeProviders;
     });
-    let delegateRetryAt = Infinity;
+    let delegateRecheckAt = Infinity;
     for (const thread of candidates) {
       const delegate = thread.delegate === true;
       if (readsSeats(thread)) {
-        const seat = yield* moveSeat(thread, now, providers, seatGroups, rule);
-        if (seat !== null) {
+        const handed = yield* moveSeat(thread, now, providers, seatGroups, rule);
+        if (handed !== null) {
           acted = true;
-          if (delegate) {
+          const seat = handed.moved;
+          if (delegate && seat !== null) {
             const target = providers.find((provider) => provider.instanceId === seat.instanceId);
             yield* noticeParent(thread, providers, {
               type: "moved",
@@ -575,25 +596,20 @@ const makeSweep = Effect.gen(function* () {
           continue;
         }
       }
-      // A provider can refuse a delegate past the reset it reported; nothing would arm then.
-      if (
-        delegate &&
-        thread.latestRunId !== null &&
-        thread.usageLimitResetAt != null &&
-        Date.parse(thread.usageLimitResetAt) <=
-          DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt)
-      ) {
+      if (delegate && thread.latestRunId !== null && thread.usageLimitResetAt != null) {
         const runId = thread.latestRunId;
         const endedMs = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
-        const holds = delegateLimitHolds({
+        const hold = delegateLimitHold({
           runId,
           endedMs,
           resetAt: thread.usageLimitResetAt,
           limitRecovery: thread.limitRecovery,
+          autoResume: preferences.autoResumeLimitedThreads,
           nowMs,
         });
-        if (!holds) {
-          if (endedDelegateRuns.has(runId)) continue;
+        if (!hold.holds) {
+          // Stop and the user's choices end the task themselves; a hold that ran out needs this.
+          if (hold.reason === undefined || endedDelegateRuns.has(runId)) continue;
           endedDelegateRuns.add(runId);
           yield* orchestrator.recoverDelegatedTask(thread.id, { sourceRunId: runId }).pipe(
             Effect.catchCause((cause) =>
@@ -605,28 +621,35 @@ const makeSweep = Effect.gen(function* () {
           );
           continue;
         }
-        const retryAt = delegateRefusedRetryAt(endedMs);
-        if (retryAt > nowMs) {
-          yield* noticeParent(thread, yield* readNoticeProviders, {
-            type: "retry",
-            retryAt: DateTime.formatIso(DateTime.makeUnsafe(retryAt)),
-            until: DateTime.formatIso(
-              DateTime.makeUnsafe(Date.parse(thread.usageLimitResetAt) + MAX_OVERDUE_ARM_MS),
+        delegateRecheckAt = Math.min(delegateRecheckAt, hold.recheckAt);
+        // A provider can refuse a delegate past the reset it reported; nothing would arm then.
+        if (Date.parse(thread.usageLimitResetAt) <= endedMs) {
+          const retryAt = delegateRefusedRetryAt(endedMs);
+          if (retryAt > nowMs) {
+            yield* noticeParent(thread, yield* readNoticeProviders, {
+              type: "retry",
+              retryAt: DateTime.formatIso(DateTime.makeUnsafe(retryAt)),
+              until: DateTime.formatIso(
+                DateTime.makeUnsafe(Date.parse(thread.usageLimitResetAt) + MAX_OVERDUE_ARM_MS),
+              ),
+            });
+            continue;
+          }
+          acted = true;
+          yield* threads.dispatch(continueCommand(thread.id, runId, "limit-retry")).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("orchestration-v2.limit-recovery.dispatch-failed", {
+                threadId: thread.id,
+                cause,
+              }),
             ),
-          });
-          delegateRetryAt = Math.min(delegateRetryAt, retryAt);
+          );
           continue;
         }
-        acted = true;
-        yield* threads.dispatch(continueCommand(thread.id, runId, "limit-retry")).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("orchestration-v2.limit-recovery.dispatch-failed", {
-              threadId: thread.id,
-              cause,
-            }),
-          ),
-        );
-        continue;
+        if (!preferences.autoResumeLimitedThreads)
+          yield* noticeParent(thread, yield* readNoticeProviders, { type: "hold" });
+        else if (thread.limitRecovery?.runId === runId && thread.limitRecovery.autoResume)
+          yield* noticeParent(thread, yield* readNoticeProviders, { type: "resume_at_reset" });
       }
       // A delegate is never snoozed: its recovery choice for a run is then only the resume, or
       // the Stop, settle or user choice that turns it off and ends its task.
@@ -636,15 +659,7 @@ const makeSweep = Effect.gen(function* () {
         nowMs,
         preferences.snoozeLimitedThreads && !delegate,
       );
-      if (command === null) {
-        if (
-          delegate &&
-          !preferences.autoResumeLimitedThreads &&
-          thread.limitRecovery?.runId !== thread.latestRunId
-        )
-          yield* noticeParent(thread, yield* readNoticeProviders, { type: "hold" });
-        continue;
-      }
+      if (command === null) continue;
       acted = true;
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
@@ -675,7 +690,7 @@ const makeSweep = Effect.gen(function* () {
       providers.length > 0 ? earliestChainSeatReset(chain, providers, nowMs) : null;
     yield* due.record(
       readVersion,
-      Math.min(wakeAt ?? Infinity, seatResetAt ?? Infinity, delegateRetryAt),
+      Math.min(wakeAt ?? Infinity, seatResetAt ?? Infinity, delegateRecheckAt),
       nowMs,
     );
   });
