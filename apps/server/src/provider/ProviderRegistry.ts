@@ -26,12 +26,14 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Scope from "effect/Scope";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { ProviderDriverError } from "./Errors.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
@@ -1273,15 +1275,22 @@ export const layer = Layer.effect(
       () => syncLiveSourcesAndContinue,
     ).pipe(Effect.forkScoped);
 
+    const isProviderDriverError = Schema.is(ProviderDriverError);
     const recoverRefreshFailure = Effect.fn("recoverRefreshFailure")(function* (
       cause: Cause.Cause<unknown>,
     ) {
       if (Cause.hasInterruptsOnly(cause)) {
         return yield* Effect.interrupt;
       }
-      yield* Effect.logError("provider registry refresh failed; preserving cached providers", {
-        cause: Cause.pretty(cause),
-      });
+      // A driver that cannot start (not installed, not signed in) is a state its provider card
+      // shows; only other failures are faults.
+      const driverStateOnly = cause.reasons.every(
+        (reason) => Cause.isFailReason(reason) && isProviderDriverError(reason.error),
+      );
+      yield* (driverStateOnly ? Effect.logWarning : Effect.logError)(
+        "provider registry refresh failed; preserving cached providers",
+        { cause: Cause.pretty(cause) },
+      );
       return yield* Ref.get(providersRef);
     });
 
