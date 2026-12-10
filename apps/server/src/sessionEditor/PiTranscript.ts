@@ -1,4 +1,5 @@
 import {
+  type ApplyOptions,
   type ApplyResult,
   type EditorRow,
   type ProviderTranscript,
@@ -65,7 +66,9 @@ function textOf(content: unknown): string {
   if (typeof content === "string") return content;
   return blocksOf(content)
     .flatMap((block) =>
-      isRecord(block) && block.type === "text" && typeof block.text === "string" ? [block.text] : [],
+      isRecord(block) && block.type === "text" && typeof block.text === "string"
+        ? [block.text]
+        : [],
     )
     .join("\n");
 }
@@ -83,7 +86,12 @@ function messageOf(record: JsonRecord): JsonRecord | null {
 function describe(entry: Entry): Omit<EditorRow, "id" | "lines"> | null {
   const { record } = entry;
   const message = messageOf(record);
-  const row = (kind: RowKind, text: string | null, editable: boolean, pairId: string | null = null) => ({
+  const row = (
+    kind: RowKind,
+    text: string | null,
+    editable: boolean,
+    pairId: string | null = null,
+  ) => ({
     kind,
     text,
     pairId,
@@ -135,7 +143,11 @@ function validateRecords(records: ReadonlyArray<JsonRecord | null>): Array<Valid
   const ids = new Set<string>();
   for (const entry of entries) {
     if (ids.has(entry.id)) {
-      issues.push({ key: `duplicate_id:${entry.id}`, line: entry.index, message: `id ${entry.id} appears twice` });
+      issues.push({
+        key: `duplicate_id:${entry.id}`,
+        line: entry.index,
+        message: `id ${entry.id} appears twice`,
+      });
     }
     ids.add(entry.id);
   }
@@ -154,7 +166,8 @@ function validateRecords(records: ReadonlyArray<JsonRecord | null>): Array<Valid
   const results = new Set<string>();
   for (const entry of branch) {
     const message = messageOf(entry.record);
-    if (message?.role === "assistant") for (const id of toolCallIds(message)) calls.set(id, entry.index);
+    if (message?.role === "assistant")
+      for (const id of toolCallIds(message)) calls.set(id, entry.index);
     if (message?.role === "toolResult" && typeof message.toolCallId === "string") {
       results.add(message.toolCallId);
       if (!calls.has(message.toolCallId)) {
@@ -178,7 +191,11 @@ function validateRecords(records: ReadonlyArray<JsonRecord | null>): Array<Valid
   }
   for (const [id, line] of calls) {
     if (!results.has(id)) {
-      issues.push({ key: `orphan_call:${id}`, line, message: `tool call ${id} has no result on the active branch` });
+      issues.push({
+        key: `orphan_call:${id}`,
+        line,
+        message: `tool call ${id} has no result on the active branch`,
+      });
     }
   }
   return issues;
@@ -208,9 +225,9 @@ const ZERO_USAGE = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
 
-function newEntryId(used: Set<string>): string {
+function newEntryId(used: Set<string>, options: ApplyOptions): string {
   for (;;) {
-    const id = crypto.randomUUID().slice(0, 8);
+    const id = options.newId().slice(0, 8);
     if (!used.has(id)) {
       used.add(id);
       return id;
@@ -226,7 +243,8 @@ export const piTranscript: ProviderTranscript = {
     const rows: Array<EditorRow> = [];
     for (const entry of activeBranch(entriesOf(records))) {
       const described = describe(entry);
-      if (described !== null) rows.push({ id: `l${entry.index}`, lines: [entry.index], ...described });
+      if (described !== null)
+        rows.push({ id: `l${entry.index}`, lines: [entry.index], ...described });
     }
     return { rows, unreadableLines: records.filter((record) => record === null).length };
   },
@@ -235,7 +253,7 @@ export const piTranscript: ProviderTranscript = {
     return validateRecords(lines.map(parseJsonLine));
   },
 
-  applyChanges(original, changes: ReadonlyArray<TranscriptChange>): ApplyResult {
+  applyChanges(original, changes: ReadonlyArray<TranscriptChange>, options): ApplyResult {
     const records = original.map(parseJsonLine);
     const entries = entriesOf(records);
     const branch = activeBranch(entries);
@@ -269,7 +287,8 @@ export const piTranscript: ProviderTranscript = {
           if (after === null) return fail("unknown_row", `no row ${change.afterRowId}`);
           // Keep a call's results next to it: insert after the last of the results that follow.
           let position = branch.indexOf(after);
-          while (messageOf(branch[position + 1]?.record ?? {})?.role === "toolResult") position += 1;
+          while (messageOf(branch[position + 1]?.record ?? {})?.role === "toolResult")
+            position += 1;
           after = branch[position] ?? after;
         } else after = branch.at(-1) ?? null;
         const key = after?.id ?? null;
@@ -281,17 +300,21 @@ export const piTranscript: ProviderTranscript = {
       const entry = rowEntry(change.rowId);
       if (entry === null) return fail("unknown_row", `no row ${change.rowId}`);
       const described = describe(entry);
-      if (described === null) return fail("unknown_row", `row ${change.rowId} is not a conversation entry`);
+      if (described === null)
+        return fail("unknown_row", `row ${change.rowId} is not a conversation entry`);
       if (change.type === "delete") {
-        if (!described.canDelete) return fail("not_deletable", `row ${change.rowId} cannot be deleted`);
+        if (!described.canDelete)
+          return fail("not_deletable", `row ${change.rowId} cannot be deleted`);
         deleted.add(entry.id);
         continue;
       }
-      if (!described.canEditText) return fail("not_editable", `row ${change.rowId} cannot be edited`);
+      if (!described.canEditText)
+        return fail("not_editable", `row ${change.rowId} cannot be edited`);
       const record = patch(entry);
       const message = messageOf(record);
       if (message !== null) message.content = setContentText(message.content, change.text, "text");
-      else if (record.type === "custom_message") record.content = setContentText(record.content, change.text, "text");
+      else if (record.type === "custom_message")
+        record.content = setContentText(record.content, change.text, "text");
       else record.summary = change.text;
     }
 
@@ -306,10 +329,11 @@ export const piTranscript: ProviderTranscript = {
     const callEntriesById = new Map<string, Entry>();
     for (const entry of branch) {
       const message = messageOf(entry.record);
-      if (message?.role === "assistant") for (const id of toolCallIds(message)) callEntriesById.set(id, entry);
+      if (message?.role === "assistant")
+        for (const id of toolCallIds(message)) callEntriesById.set(id, entry);
     }
     const strippedCalls = new Map<string, Set<string>>();
-    for (const id of [...deleted]) {
+    for (const id of Array.from(deleted)) {
       const entry = byId.get(id);
       const message = entry === undefined ? null : messageOf(entry.record);
       if (message?.role === "assistant") {
@@ -340,7 +364,7 @@ export const piTranscript: ProviderTranscript = {
       if (rest.length === 0 && !hasText) deleted.add(callEntryId);
     }
     // Labels and context edits that point at a deleted entry have nothing left to point at.
-    for (let grew = true; grew; ) {
+    for (let grew = true; grew;) {
       grew = false;
       for (const entry of entries) {
         const target = entry.record.targetId;
@@ -366,14 +390,16 @@ export const piTranscript: ProviderTranscript = {
     };
     const newParent = new Map<string, string | null>();
     for (const entry of entries) {
-      if (deleted.has(entry.id) || entry.parentId === null || !deleted.has(entry.parentId)) continue;
+      if (deleted.has(entry.id) || entry.parentId === null || !deleted.has(entry.parentId))
+        continue;
       newParent.set(entry.id, keptAncestor(entry.parentId));
     }
     // A compaction that kept from a deleted entry keeps from the next entry on the branch that stays.
     const keptFromPatch = new Map<string, string>();
     for (const entry of branch) {
       const kept = entry.record.firstKeptEntryId;
-      if (entry.record.type !== "compaction" || typeof kept !== "string" || !deleted.has(kept)) continue;
+      if (entry.record.type !== "compaction" || typeof kept !== "string" || !deleted.has(kept))
+        continue;
       const from = branch.findIndex((candidate) => candidate.id === kept);
       const next = branch.slice(from + 1).find((candidate) => !deleted.has(candidate.id));
       keptFromPatch.set(entry.id, next?.id ?? entry.id);
@@ -390,8 +416,8 @@ export const piTranscript: ProviderTranscript = {
       const chain: Array<JsonRecord> = [];
       let parent: string | null = anchor;
       for (const item of list) {
-        const id = newEntryId(used);
-        const now = Date.now();
+        const id = newEntryId(used, options);
+        const now = options.nowMs;
         const message: JsonRecord =
           item.role === "user"
             ? { role: "user", content: item.text, timestamp: now }
@@ -405,7 +431,13 @@ export const piTranscript: ProviderTranscript = {
                 stopReason: "stop",
                 timestamp: now,
               };
-        chain.push({ type: "message", id, parentId: parent, timestamp: new Date(now).toISOString(), message });
+        chain.push({
+          type: "message",
+          id,
+          parentId: parent,
+          timestamp: new Date(now).toISOString(),
+          message,
+        });
         parent = id;
       }
       newEntries.set(anchor, [...(newEntries.get(anchor) ?? []), ...chain]);
@@ -415,7 +447,9 @@ export const piTranscript: ProviderTranscript = {
       const last = chain.at(-1);
       if (last === undefined || typeof last.id !== "string") continue;
       afterAnchor.set(anchor, last.id);
-      const next = surviving.find((entry) => (newParent.get(entry.id) ?? entry.parentId) === anchor);
+      const next = surviving.find(
+        (entry) => (newParent.get(entry.id) ?? entry.parentId) === anchor,
+      );
       if (next !== undefined && anchor !== null) newParent.set(next.id, last.id);
     }
 
@@ -445,7 +479,8 @@ export const piTranscript: ProviderTranscript = {
       }
     });
     // Inserts at the end of the branch follow the last line.
-    for (const added of newEntries.get(null) ?? []) out.push({ line: encodeJsonLine(added), id: String(added.id) });
+    for (const added of newEntries.get(null) ?? [])
+      out.push({ line: encodeJsonLine(added), id: String(added.id) });
 
     // Pi resumes from the last entry: it has to be the end of the branch that stays active.
     const oldLeaf = branch.at(-1);
@@ -459,13 +494,20 @@ export const piTranscript: ProviderTranscript = {
     }
 
     const lines = out.map((item) => item.line);
-    const introduced = introducedIssues(validateRecords(records), validateRecords(lines.map(parseJsonLine)));
+    const introduced = introducedIssues(
+      validateRecords(records),
+      validateRecords(lines.map(parseJsonLine)),
+    );
     if (introduced.length > 0) return { ok: false, issues: introduced };
     return { ok: true, lines };
   },
 };
 
-function keptAncestorOf(id: string, deleted: ReadonlySet<string>, byId: ReadonlyMap<string, Entry>): string | null {
+function keptAncestorOf(
+  id: string,
+  deleted: ReadonlySet<string>,
+  byId: ReadonlyMap<string, Entry>,
+): string | null {
   let current: string | null = id;
   for (let guard = 0; current !== null && deleted.has(current) && guard <= byId.size; guard++) {
     current = byId.get(current)?.parentId ?? null;
