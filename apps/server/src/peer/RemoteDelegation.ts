@@ -35,6 +35,7 @@ import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as ErrorReporting from "../observability/ErrorReporting.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
   providerOptionDescriptors,
@@ -182,6 +183,7 @@ const make = Effect.gen(function* () {
   );
   // Followers live as long as this service, so shutting down stops them.
   const followers = yield* Scope.Scope;
+  const peerReachability = yield* ErrorReporting.makePeerReachability();
 
   // One follower runs per open task and holds what it read across a wait of
   // up to FOLLOW_WAIT_MS, so it reads its own task, never the parent's whole
@@ -802,14 +804,30 @@ const make = Effect.gen(function* () {
       const noDefect = Effect.sync(() => {
         defects = 0;
       });
+      // The linked environment this follower last failed to reach.
+      let unreachable: string | undefined;
+      const reached = Effect.suspend(() => {
+        if (unreachable === undefined) return Effect.void;
+        const environmentId = unreachable;
+        unreachable = undefined;
+        return peerReachability.reached(environmentId);
+      });
       return followOnce(parentThreadId, taskId).pipe(
         Effect.tap(noDefect),
+        Effect.tap(reached),
         // `false` means it is still running there: follow again straight away.
         Effect.repeat({ while: (done) => !done }),
         Effect.catchTags({
           OrchestratorMcpFailure: Effect.fn("RemoteDelegation.followFailed")(function* (error) {
             const reason = yield* finalReason(parentThreadId, taskId, error);
-            if (reason === undefined) return yield* error;
+            if (reason === undefined) {
+              const remote = (yield* readTask(parentThreadId, taskId)).task?.remoteChild;
+              if (remote !== undefined) {
+                unreachable = remote.environmentId;
+                yield* peerReachability.failed(remote.environmentId, remote.label);
+              }
+              return yield* error;
+            }
             // Gone there, or no link to reach it by: nothing left to stop there.
             const { task } = yield* readTask(parentThreadId, taskId);
             const stopCount = task?.remoteChild?.stopCount;
@@ -1201,7 +1219,7 @@ const make = Effect.gen(function* () {
 /** A defect, logged, as a failure, so a retry covers it. */
 const failOnDefect = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.catchDefect(effect, (defect) =>
-    Effect.logWarning("A remote task's follower hit a defect", Cause.die(defect)).pipe(
+    Effect.logError("A remote task's follower hit a defect", Cause.die(defect)).pipe(
       Effect.andThen(Effect.fail(new Cause.UnknownError(defect, "A follower hit a defect."))),
     ),
   );
