@@ -8,8 +8,11 @@ import {
   resolveProjectProviderInstanceEnabled,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
-import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
-import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
+import { isUsageLimitFailureText, seatModelRoom } from "@t3tools/shared/usageLimits";
+import {
+  fallbackTextGenerationModelSelection,
+  textGenerationRoomSelection,
+} from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { TextGenerationError } from "@t3tools/contracts";
@@ -115,17 +118,36 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Could not read fallback model settings.",
-              cause,
-            }),
-        ),
-      );
+    const full =
+      selected !== undefined && seatModelRoom(selected, selection.model, now)._tag === "full";
+    const settings = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(
+        (cause) =>
+          new TextGenerationError({
+            operation,
+            detail: "Could not read fallback model settings.",
+            cause,
+          }),
+      ),
+    );
+    // Whether a seat can run this operation with a model at all, whatever its readings say.
+    const canRun = (provider: (typeof snapshots)[number], driver: string, model: string) =>
+      provider.status !== "error" &&
+      isProviderAvailable(provider) &&
+      isProviderTextGenerationCapable(provider) &&
+      provider.models.find((candidate) => candidate.slug === model)?.supportsTextGeneration !==
+        false &&
+      (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver));
+    const roomPick = (rejected: ModelSelection) =>
+      textGenerationRoomSelection({
+        rejected,
+        providers: snapshots,
+        settings,
+        projectId: projectId ?? null,
+        now,
+        usable: (seat, model) => canRun(seat, seat.driver, model),
+      });
+    if (unusable || full) {
       const rejected = selection;
       const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
@@ -138,19 +160,15 @@ export const make = Effect.gen(function* () {
               resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
               provider.installed &&
               provider.auth.status !== "unauthenticated" &&
-              provider.status !== "error" &&
-              isProviderAvailable(provider) &&
-              isProviderTextGenerationCapable(provider) &&
-              provider.models.find((candidate) => candidate.slug === model)
-                ?.supportsTextGeneration !== false &&
-              (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver)) &&
-              !exhaustedUsageWindow(provider, now, model)
+              canRun(provider, driver, model) &&
+              seatModelRoom(provider, model, now)._tag !== "full"
             );
           },
           { defaultModelSelection: settings.defaultModelSelection },
         );
-      // Another instance first; the rejected instance's other models only when none qualifies.
-      selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
+      // A seat of the same group by room first; then another instance, then the rejected
+      // instance's other models.
+      selection = roomPick(rejected) ?? fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
     }
     if (textGeneratorCannotRun && selection.instanceId === textGeneratorId) {
       return yield* new TextGenerationError({
@@ -166,10 +184,29 @@ export const make = Effect.gen(function* () {
           "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
-    return yield* installationGate.execute(
-      selection.instanceId,
-      resolveInstance(registry, operation, selection.instanceId).pipe(
-        Effect.flatMap((service) => invoke(service, selection)),
+    const run = (on: ModelSelection) =>
+      installationGate.execute(
+        on.instanceId,
+        resolveInstance(registry, operation, on.instanceId).pipe(
+          Effect.flatMap((service) => invoke(service, on)),
+        ),
+      );
+    const first = selection;
+    // Readings lag: a model can refuse on its limit while they still show room. One retry on
+    // the next seat of the group keeps the operation from failing for the whole limit.
+    return yield* run(first).pipe(
+      Effect.catchIf(
+        (error) => error._tag === "TextGenerationError" && isUsageLimitFailureText(error.detail),
+        (error) => {
+          const next = roomPick(first);
+          return next === null
+            ? Effect.fail(error)
+            : Effect.logInfo("text generation moved off a model at its usage limit", {
+                operation,
+                from: `${first.instanceId}/${first.model}`,
+                to: `${next.instanceId}/${next.model}`,
+              }).pipe(Effect.andThen(run(next)));
+        },
       ),
     );
   });
@@ -214,7 +251,9 @@ export const make = Effect.gen(function* () {
         input.modelSelection,
         null,
         (service, modelSelection) =>
-          service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
+          service
+            .generateTranscriptionPostProcessing({ ...input, modelSelection })
+            .pipe(Effect.map((result) => ({ ...result, ranOn: modelSelection }))),
       );
     }),
     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {

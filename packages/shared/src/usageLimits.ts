@@ -110,6 +110,11 @@ export function usageWindowMeters(window: ServerProviderUsageWindow, model: stri
   );
 }
 
+/** Whether a provider's failure text reports a usage or rate limit rather than another error. */
+export function isUsageLimitFailureText(text: string): boolean {
+  return /\b(usage|session|weekly|rate) limit\b|\blimit reached\b|\bquota exceeded\b/i.test(text);
+}
+
 export type SeatModelRoom =
   | { readonly _tag: "room"; readonly percentLeft: number }
   | { readonly _tag: "unknown" }

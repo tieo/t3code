@@ -280,6 +280,8 @@ export const InfoMissRate = Schema.Struct({
   checksPerDay: Schema.Number,
   /** Those checks at the check model's list price, in USD: an estimate, not a bill. */
   checkCostTodayUsd: Schema.Number,
+  /** The models that ran those checks, most first: a check moves off a check model at its limit. */
+  checkModels: Schema.Array(Schema.Struct({ model: Schema.String, checks: Schema.Number })),
   /** Whether inferred items of this model show to the user. */
   showing: Schema.Boolean,
   showingSince: Schema.optional(IsoDateTime),
