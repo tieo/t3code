@@ -479,6 +479,7 @@ export const layerProduction = Layer.mergeAll(
         ProjectionStore.layer,
         layerThreadManagementProvided,
         layerOrchestratorProvided,
+        InfoItems.layerProvided,
       ),
     ),
   ),
