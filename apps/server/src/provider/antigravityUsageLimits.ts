@@ -152,11 +152,13 @@ function antigravityUsageOutputToLimits(stdout: string, checkedAt: string): Anti
     }
   }
   return windows.length > 0
-    ? { limits: {
+    ? {
+        limits: {
           checkedAt,
           windows: sortUsageWindows(ProviderDriverKind.make("antigravity"), windows),
         },
-        modelNames }
+        modelNames,
+      }
     : unread(
         makeUnavailableUsageLimits({
           checkedAt,
