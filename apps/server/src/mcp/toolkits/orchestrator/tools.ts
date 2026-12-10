@@ -179,7 +179,7 @@ const WorkflowStopTool = Tool.make("t3_workflow_stop", {
 
 const BackgroundWaitTool = Tool.make("t3_background_wait", {
   description:
-    "Keep thread Working for background shells/Monitors or T3 jobs (not subagents, dev servers). `waiting=false` clears.",
+    "Keep thread Working for background shells/Monitors (not subagents, dev servers). `waiting=false` clears.",
   parameters: Schema.Struct({
     taskIds: Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMinLength(1),
@@ -194,7 +194,7 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: [...dependencies, Jobs.Jobs],
+  dependencies,
 })
   .annotate(Tool.Title, "Wait on background work")
   // Only marks which tasks keep the thread Working; Claude Plan mode blocks tools without this.

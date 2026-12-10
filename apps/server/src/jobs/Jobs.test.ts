@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the job runner is a real process writing real files.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -9,15 +10,18 @@ import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Jobs from "./Jobs.ts";
-import { CappedOutput, JOB_FILES, runJob } from "./jobRunner.ts";
+import { CappedOutput, JOB_FILES, runJob, windowsTreeKill } from "./jobRunner.ts";
 
 const threadId = ThreadId.make("thread:jobs");
 const runnerUrl = NodeURL.pathToFileURL(NodePath.join(import.meta.dirname, "jobRunner.ts")).href;
@@ -33,6 +37,11 @@ const jobsLayer = (input: {
   readonly stateDir: string;
   readonly dispatched: Array<Dispatched>;
   readonly archived?: () => boolean;
+  /** false: the runner never starts, so a test can write its files itself. */
+  readonly launches?: boolean;
+  readonly unit?: string;
+  readonly stoppedUnits?: Array<string>;
+  readonly dispatchFails?: boolean;
 }) =>
   Jobs.layer.pipe(
     Layer.provide(
@@ -49,9 +58,11 @@ const jobsLayer = (input: {
         }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           dispatch: (command) =>
-            Effect.sync(() => {
+            Effect.suspend(() => {
               input.dispatched.push(command);
-              return {} as never;
+              return input.dispatchFails === true
+                ? Effect.fail(new Error("dispatch refused") as never)
+                : Effect.succeed({} as never);
             }),
         }),
         Layer.succeed(AgentScope, {
@@ -59,12 +70,17 @@ const jobsLayer = (input: {
           wrap: ({ args }) =>
             Effect.succeed({
               command: process.execPath,
-              args: [
-                "--input-type=module",
-                "-e",
-                `const m = await import(${JSON.stringify(runnerUrl)}); await m.runJobRunnerCli([${JSON.stringify(args.at(-1))}]);`,
-              ],
+              args:
+                input.launches === false
+                  ? ["-e", ""]
+                  : [
+                      "--input-type=module",
+                      "-e",
+                      `const m = await import(${JSON.stringify(runnerUrl)}); await m.runJobRunnerCli([${JSON.stringify(args.at(-1))}]);`,
+                    ],
+              ...(input.unit === undefined ? {} : { unit: input.unit }),
             }),
+          stop: (unit) => Effect.sync(() => input.stoppedUnits?.push(unit)),
         }),
       ),
     ),
@@ -200,4 +216,157 @@ it("keeps the first and last half of output past its cap", () => {
     NodeFS.readFileSync(path, "utf8"),
     "0123456789\n[t3 job: 20 bytes of output omitted]\nklmnopqrst",
   );
+});
+
+const wakeTexts = (dispatched: ReadonlyArray<Dispatched>) =>
+  dispatched.flatMap((command) => (command.type === "message.dispatch" ? [command.text] : []));
+
+it.live("marks a job lost at once when its runner's pid belongs to another process now", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    // After a reboot or an OOM kill, the recorded pid can name an unrelated process.
+    const stranger = NodeChildProcess.spawn("sleep", ["30"], { stdio: "ignore" });
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const started = yield* jobs.start({ threadId, command: "sleep 600", cwd: stateDir });
+      NodeFS.writeFileSync(
+        NodePath.join(NodePath.dirname(started.outputPath), JOB_FILES.runner),
+        JSON.stringify({
+          pid: stranger.pid,
+          startedAt: "2026-12-10T00:00:00.000Z",
+          identity: "an-earlier-boot:1",
+        }),
+      );
+      yield* jobs.sweep;
+      yield* jobs.sweep;
+    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, launches: false })));
+    const alive = (() => {
+      try {
+        process.kill(stranger.pid!, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    })();
+    stranger.kill("SIGKILL");
+    assert.isTrue(alive, "the unrelated process was signalled");
+    assert.lengthOf(dispatched, 1);
+    assert.include(wakeTexts(dispatched)[0], "ended without reporting its result");
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.live("stops a job through its scope and its stop file, never a signal to its pid", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    const stoppedUnits: Array<string> = [];
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const started = yield* jobs.start({ threadId, command: "sleep 30", cwd: stateDir });
+      const dir = NodePath.dirname(started.outputPath);
+      yield* fileWritten(dir, JOB_FILES.runner);
+      assert.deepEqual(yield* jobs.stop({ threadId, jobId: started.jobId }), { state: "stopping" });
+      yield* sweepWhenEnded(jobs, dir);
+      const status = JSON.parse(NodeFS.readFileSync(NodePath.join(dir, JOB_FILES.status), "utf8"));
+      assert.isTrue(status.stopped);
+    }).pipe(
+      Effect.provide(
+        jobsLayer({ stateDir, dispatched, unit: "t3code-job-0123abcd.scope", stoppedUnits }),
+      ),
+    );
+    assert.deepEqual(stoppedUnits, ["t3code-job-0123abcd.scope"]);
+    assert.lengthOf(dispatched, 0);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.live("keeps the wake of a job that ended just before its stop arrived", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const started = yield* jobs.start({ threadId, command: "echo done", cwd: stateDir });
+      yield* fileWritten(NodePath.dirname(started.outputPath), JOB_FILES.status);
+      assert.deepEqual(yield* jobs.stop({ threadId, jobId: started.jobId }), { state: "ended" });
+      yield* jobs.sweep;
+    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched })));
+    assert.lengthOf(dispatched, 1);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.live("removes ended jobs and their folders after seven days", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    const sql = yield* SqlClient.SqlClient;
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const old = yield* jobs.start({ threadId, command: "true", cwd: stateDir });
+      const recent = yield* jobs.start({ threadId, command: "true", cwd: stateDir });
+      yield* sweepWhenEnded(jobs, NodePath.dirname(old.outputPath));
+      yield* sweepWhenEnded(jobs, NodePath.dirname(recent.outputPath));
+      const nowAt = yield* DateTime.now;
+      const daysAgo = (days: number) => DateTime.formatIso(DateTime.subtract(nowAt, { days }));
+      yield* sql`UPDATE t3_jobs SET ended_at = ${daysAgo(8)} WHERE job_id = ${old.jobId}`;
+      yield* sql`UPDATE t3_jobs SET ended_at = ${daysAgo(6)} WHERE job_id = ${recent.jobId}`;
+      yield* jobs.sweep;
+      assert.isFalse(NodeFS.existsSync(NodePath.dirname(old.outputPath)));
+      assert.isTrue(NodeFS.existsSync(NodePath.dirname(recent.outputPath)));
+      const rows = yield* sql<{ readonly job_id: string }>`SELECT job_id FROM t3_jobs`;
+      assert.deepEqual(
+        rows.map((row) => row.job_id),
+        [recent.jobId],
+      );
+    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched })));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("gives up a wake that keeps failing after a bounded number of tries", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      const started = yield* jobs.start({ threadId, command: "true", cwd: stateDir });
+      NodeFS.writeFileSync(
+        NodePath.join(NodePath.dirname(started.outputPath), JOB_FILES.status),
+        JSON.stringify({
+          exitCode: 0,
+          signal: null,
+          timedOut: false,
+          stopped: false,
+          endedAt: "1970-01-01T00:00:00.000Z",
+          outputBytes: 0,
+          omittedBytes: 0,
+        }),
+      );
+      for (let round = 0; round < 20; round++) {
+        yield* jobs.sweep;
+        yield* TestClock.adjust("2 hours");
+      }
+    }).pipe(
+      Effect.provide(jobsLayer({ stateDir, dispatched, launches: false, dispatchFails: true })),
+    );
+    assert.lengthOf(dispatched, 8);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("fails a start whose folder cannot be written as a job error, not a defect", () =>
+  Effect.gen(function* () {
+    // A file where the state directory should be: the job's folder cannot be made under it.
+    const stateDir = NodePath.join(tempDir(), "not-a-directory");
+    NodeFS.writeFileSync(stateDir, "");
+    const error = yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      return yield* jobs
+        .start({ threadId, command: "true", cwd: NodeOS.tmpdir() })
+        .pipe(Effect.flip);
+    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched: [], launches: false })));
+    assert.equal(error.reason, "storage");
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it("ends a Windows job's whole process tree", () => {
+  assert.deepEqual(windowsTreeKill(4242), ["taskkill", ["/T", "/F", "/PID", "4242"]]);
 });
