@@ -30,8 +30,24 @@ import {
   TranscriptEditRefusal,
 } from "./transcriptEdit.ts";
 import { markTranscriptEdited } from "./transcriptEditedSignal.ts";
+import {
+  applyWithWriter,
+  findProviderHistoryFile,
+  readEntryWithWriter,
+  readWithWriter,
+  writerForDriver,
+} from "./ProviderFileEditor.ts";
+import { changeRoute, type ChangeRoute } from "./FallbackSession.ts";
 
 const COPY_SUFFIX = ".editor-copy";
+
+// A turn that is starting, running or waiting on an approval may still write the transcript.
+const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
 
 const failure = (reason: SessionEditorError["reason"], detail: string) =>
   new SessionEditorError({ reason, detail });
@@ -75,6 +91,15 @@ export class SessionEditor extends Context.Service<
     readonly putBack: (
       input: SessionEditorPutBackInput,
     ) => Effect.Effect<SessionEditorPutBackResult, SessionEditorError>;
+    /** Where an apply on this thread writes, whether a turn is running, and the file's revision now. */
+    readonly status: (threadId: ThreadId) => Effect.Effect<
+      {
+        readonly route: ChangeRoute;
+        readonly running: boolean;
+        readonly revision: string | null;
+      },
+      SessionEditorError
+    >;
   }
 >()("t3/sessionEditor/SessionEditor") {}
 
@@ -99,15 +124,24 @@ const make = Effect.gen(function* () {
     const providerThread = state.providerThreads.find(
       (candidate) => candidate.appThreadId === threadId && candidate.nativeThreadRef?.nativeId,
     );
-    if (providerThread === undefined || providerThread.driver !== "claudeAgent") {
+    const driver = providerThread?.driver;
+    const writer = driver === undefined ? undefined : writerForDriver(driver);
+    if (
+      providerThread === undefined ||
+      driver === undefined ||
+      (driver !== "claudeAgent" && writer === undefined)
+    ) {
       return yield* failure(
         "unsupported-provider",
         "Editing is not supported for this provider yet.",
       );
     }
     const nativeId = providerThread.nativeThreadRef!.nativeId!;
-    const running = state.runs.some((run) => run.status === "running");
+    const running = state.runs.some((run) => ACTIVE_RUN_STATUSES.has(run.status));
     const path = yield* attempt("Locating the transcript", async () => {
+      if (writer !== undefined) {
+        return findProviderHistoryFile(driver, nativeId, home, process.env);
+      }
       const roots = new Set<string>();
       if (process.env.CLAUDE_CONFIG_DIR) roots.add(process.env.CLAUDE_CONFIG_DIR);
       for (const entry of await NodeFSP.readdir(home).catch(() => [])) {
@@ -130,7 +164,7 @@ const make = Effect.gen(function* () {
     if (path === undefined) {
       return yield* failure("no-transcript", "The transcript file of this thread was not found.");
     }
-    return { path, nativeId, running };
+    return { path, nativeId, running, driver, writer };
   });
 
   const listCopies = (path: string) =>
@@ -153,7 +187,14 @@ const make = Effect.gen(function* () {
   const makeCopy = (path: string) => attempt("Copying the transcript", () => copyBeside(path));
 
   const read = Effect.fn("SessionEditor.read")(function* (input: SessionEditorReadInput) {
-    const { path } = yield* locate(input.threadId);
+    const { path, writer } = yield* locate(input.threadId);
+    if (writer !== undefined) {
+      const result = yield* attempt("Reading the transcript", () =>
+        readWithWriter(path, writer, input.before),
+      );
+      const copies = yield* listCopies(path);
+      return { ...result, copies };
+    }
     return yield* attempt("Reading the transcript", async () => {
       const before = await NodeFSP.stat(path);
       const scan = await scanTranscript(path);
@@ -199,24 +240,41 @@ const make = Effect.gen(function* () {
   const readEntry = Effect.fn("SessionEditor.readEntry")(function* (
     input: SessionEditorReadEntryInput,
   ) {
-    const { path } = yield* locate(input.threadId);
+    const { path, writer } = yield* locate(input.threadId);
+    if (writer !== undefined) {
+      const text = yield* attempt("Reading the entry", () =>
+        readEntryWithWriter(path, writer, input.uuid),
+      );
+      if (text === null) return yield* failure("unknown-entry", `No entry ${input.uuid}.`);
+      return { text };
+    }
     const entry = yield* attempt("Reading the entry", () => readEntryText(path, input.uuid));
     if (entry === null) return yield* failure("unknown-entry", `No entry ${input.uuid}.`);
     return { text: entry.text };
   });
 
   const apply = Effect.fn("SessionEditor.apply")(function* (input: SessionEditorApplyInput) {
-    const { path, nativeId, running } = yield* locate(input.threadId);
+    const { path, nativeId, running, writer } = yield* locate(input.threadId);
     if (running) {
       return yield* failure("running", "The thread has a running turn. Apply when it ends.");
     }
     const applied = yield* attempt("Writing the transcript", () =>
-      applyToFile({
-        path,
-        expectedRevision: input.revision,
-        operations: input.operations,
-        makeCopy: () => copyBeside(path),
-      }),
+      writer === undefined
+        ? applyToFile({
+            path,
+            expectedRevision: input.revision,
+            operations: input.operations,
+            makeCopy: () => copyBeside(path),
+          })
+        : applyWithWriter({
+            path,
+            writer,
+            expectedRevision: input.revision,
+            operations: input.operations,
+            makeCopy: () => copyBeside(path),
+            nowMs: Date.now(),
+            newId: () => crypto.randomUUID(),
+          }),
     );
     markTranscriptEdited(nativeId);
     return applied;
@@ -247,7 +305,13 @@ const make = Effect.gen(function* () {
     return { revision: revisionOf(after) };
   });
 
-  return SessionEditor.of({ read, readEntry, apply, putBack });
+  const status = Effect.fn("SessionEditor.status")(function* (threadId: ThreadId) {
+    const { path, running, driver } = yield* locate(threadId);
+    const info = yield* attempt("Reading the revision", () => NodeFSP.stat(path));
+    return { route: changeRoute(driver), running, revision: revisionOf(info) };
+  });
+
+  return SessionEditor.of({ read, readEntry, apply, putBack, status });
 });
 
 export const layer = Layer.effect(SessionEditor, make);
