@@ -282,6 +282,7 @@ import {
   backgroundWorkNotification,
 } from "@t3tools/provider-core/server/notification";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import { consumeTranscriptEdited } from "../../sessionEditor/transcriptEditedSignal.ts";
 import {
   makeSubagentChildThread,
   makeSubagentConversationArtifacts,
@@ -15124,6 +15125,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
+          // The session editor rewrote the transcript: the live process still holds the old conversation.
+          const editedSinceLive = consumeTranscriptEdited(nativeThreadId);
           let replaceStaleProcess = false;
           if (
             !turnInput.resume &&
@@ -15142,7 +15145,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nativeThreadId,
                 (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [],
               ));
-            if (yield* liveProcessMissedTranscriptMessages(existing)) {
+            if (editedSinceLive || (yield* liveProcessMissedTranscriptMessages(existing))) {
               if (keepsWork) {
                 yield* Effect.logWarning(
                   "orchestration-v2.claude-stale-process-kept-for-background-work",
