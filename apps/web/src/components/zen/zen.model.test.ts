@@ -3064,9 +3064,40 @@ function check(world: World) {
     // Answered elsewhere only for a request answered somewhere else; a request the card showed
     // that ended without an answer from here says how.
     const shown = zenCardView(win.machine).sections;
+    // An outcome stays unknown here until the store says the command was not counted; one
+    // handed on to another page stays unknown only once that page lost it unstored.
+    const unknownOf = (id: string) =>
+      [...(win.unknown.get(id) ?? [])].filter(
+        (commandId) =>
+          world.gone[`refused:${commandId}`] === undefined &&
+          !world.refused.has(commandId) &&
+          (!world.givenUp.has(commandId) || lostWithClosedPage(world, commandId)),
+      );
     for (const section of shown) {
       if (section.ended === null || section.ended === "gone") continue;
       const was = truth(world, section.requestId, win.author);
+      // Only a window that cannot tell says it cannot, and such a window never guesses.
+      if (section.ended === "unknown") {
+        if (was !== "here" && was !== "elsewhere")
+          violate(
+            world,
+            "elsewhere",
+            `${w}: ${section.requestId} shows unknown, but it was ${was}`,
+          );
+        continue;
+      }
+      // Only an answer this window gave marks its card.
+      if (
+        section.ended === "elsewhere" &&
+        unknownOf(section.requestId).some(
+          (commandId) => world.given.get(commandId)?.author === win.author,
+        )
+      )
+        violate(
+          world,
+          "elsewhere",
+          `${w}: ${section.requestId} shows elsewhere, though an answer from here may have taken it`,
+        );
       if (section.ended !== was)
         violate(
           world,
@@ -3091,14 +3122,6 @@ function check(world: World) {
         const was = truth(world, id, win.author);
         if (was === "waiting" || was === "here" || win.detail.pending.includes(id)) continue;
         if (id === card.requestId && banner === was) continue;
-        // An outcome stays unknown here until the store says the command was not counted; one
-        // handed on to another page stays unknown only once that page lost it unstored.
-        const unknown = [...(win.unknown.get(id) ?? [])].filter(
-          (commandId) =>
-            world.gone[`refused:${commandId}`] === undefined &&
-            (!world.givenUp.has(commandId) || lostWithClosedPage(world, commandId)),
-        );
-        if (unknown.length > 0 && was === "elsewhere") continue;
         // The other window's answer took the place of one given here while this one did not look.
         if (was === "elsewhere" && unseenReplacement(world, win, id)) continue;
         // An answer waiting in the outbox may yet be the one that took it, whichever window sends it,
@@ -3134,7 +3157,10 @@ function check(world: World) {
           violate(world, "elsewhere", `${w}: ${id} was ${was}, and nothing on its card says so`);
       }
     if (win.machine.view.ended && card !== null && win.machine.card.pending !== null) {
-      const ended = shown.filter((section) => section.ended !== null && section.ended !== "gone");
+      const ended = shown.filter(
+        (section) =>
+          section.ended !== null && section.ended !== "gone" && section.ended !== "unknown",
+      );
       for (const section of ended)
         if (truth(world, section.requestId, win.author) === "here")
           violate(

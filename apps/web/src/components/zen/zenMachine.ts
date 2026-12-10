@@ -41,6 +41,7 @@ import {
   visibleZenItems,
   zenActiveSection,
   zenAnsweredHere,
+  zenAnswerUnknown,
   zenAnswerHides,
   zenDockSection,
   zenFollowingKey,
@@ -3558,6 +3559,12 @@ function resolveCard(ctx: Ctx) {
       zenAnsweredHere(answer(requestId)) ||
       (thread !== null && outboxAnswer(s, thread, requestId) !== undefined) ||
       (thread !== null && storeMaySend(s, zenOutboxAnswerId(thread.environmentId, requestId))),
+    // Nothing left to hear of it here: the card says so instead of hiding the request.
+    unknown: (requestId) =>
+      zenAnswerUnknown(answer(requestId)) &&
+      thread !== null &&
+      outboxAnswer(s, thread, requestId) === undefined &&
+      !storeMaySend(s, zenOutboxAnswerId(thread.environmentId, requestId)),
   });
   if (!sameZenSections(sections, card.sections)) card = { ...card, sections };
   if (card !== s.card) patch(ctx, { card });
