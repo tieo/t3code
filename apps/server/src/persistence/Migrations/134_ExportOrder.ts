@@ -2,11 +2,9 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 /**
- * `t3 export turns` pages by the order rows were committed, never by a time inside them: a row
- * committed late (a stalled writer, a replay) has an old time and would fall behind a time cursor.
- * Triggers stamp each completed run, finished subagent tool call and thread here, and SQLite's
- * single writer makes the stamps follow commit order. Stamps start above any event sequence, so
- * a cursor from before this table tells the two apart.
+ * `t3 export turns` pages by commit order, which a time inside a row does not give: a late commit
+ * has an old time. Triggers stamp completed runs, finished subagent calls and threads here. Stamps
+ * start above any event sequence so an old cursor is told apart.
  */
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

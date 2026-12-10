@@ -221,7 +221,9 @@ it.effect("the cursor continues after the newest exported work", () =>
     });
     const second = yield* exportLines({ since: cursor });
     expect(kinds(second, "turn").map((turn) => turn.runId)).toEqual(["run:b"]);
-    expect(kinds(yield* exportLines({ since: kinds(second, "cursor")[0]?.next as number }), "turn")).toEqual([]);
+    expect(
+      kinds(yield* exportLines({ since: kinds(second, "cursor")[0]?.next as number }), "turn"),
+    ).toEqual([]);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
@@ -315,37 +317,39 @@ it.effect("more runs than one page on a single millisecond are all read across p
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("an event sequence cursor inside the pruned log reads everything the projections keep", () =>
-  Effect.gen(function* () {
-    yield* TestClock.setTime(NOW);
-    const sql = yield* SqlClient.SqlClient;
-    yield* insertRun({
-      driver: "antigravity",
-      threadId: "thread:pruned",
-      runId: "run:pruned",
-      startedAt: "2026-12-10T10:00:00.000Z",
-      completedAt: "2026-12-10T10:00:10.000Z",
-      toolMs: 100,
-    });
-    // A stream head that pruning kept: newer than the run, though the log around it is gone.
-    yield* sql`INSERT INTO orchestration_events ${sql.insert({
-      sequence: 10,
-      event_id: "event:head",
-      aggregate_kind: "thread",
-      stream_id: "thread:pruned",
-      stream_version: 1,
-      event_type: "thread.created",
-      occurred_at: "2026-12-10T11:00:00.000Z",
-      actor_kind: "system",
-      payload_json: "{}",
-      metadata_json: "{}",
-    })}`;
-    yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_metadata
+it.effect(
+  "an event sequence cursor inside the pruned log reads everything the projections keep",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const sql = yield* SqlClient.SqlClient;
+      yield* insertRun({
+        driver: "antigravity",
+        threadId: "thread:pruned",
+        runId: "run:pruned",
+        startedAt: "2026-12-10T10:00:00.000Z",
+        completedAt: "2026-12-10T10:00:10.000Z",
+        toolMs: 100,
+      });
+      // A stream head that pruning kept: newer than the run, though the log around it is gone.
+      yield* sql`INSERT INTO orchestration_events ${sql.insert({
+        sequence: 10,
+        event_id: "event:head",
+        aggregate_kind: "thread",
+        stream_id: "thread:pruned",
+        stream_version: 1,
+        event_type: "thread.created",
+        occurred_at: "2026-12-10T11:00:00.000Z",
+        actor_kind: "system",
+        payload_json: "{}",
+        metadata_json: "{}",
+      })}`;
+      yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_metadata
       (projection_name, schema_version, last_sequence, updated_at)
       VALUES ('event-log-pruned-through', 2, 100, '2026-12-10T02:00:00.000Z')`;
-    const lines = yield* exportLines({ since: 50 });
-    expect(kinds(lines, "turn").map((turn) => turn.runId)).toEqual(["run:pruned"]);
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+      const lines = yield* exportLines({ since: 50 });
+      expect(kinds(lines, "turn").map((turn) => turn.runId)).toEqual(["run:pruned"]);
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("a subagent tool call without a native ref takes its thread's driver", () =>
