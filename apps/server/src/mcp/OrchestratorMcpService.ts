@@ -94,6 +94,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import { modelUsageState } from "@t3tools/shared/usageLimits";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
@@ -1930,6 +1931,49 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError(threadManagementFailure));
 
+  /**
+   * A child on a model its seat's readings show full would fail at its first turn, so the task is
+   * refused before it starts. Readings too old to tell are read again first, as a turn start does.
+   */
+  const refuseFullTarget = Effect.fn("OrchestratorMcpService.refuseFullTarget")(function* (
+    selection: ModelSelection,
+  ) {
+    const usage = Effect.gen(function* () {
+      const seat = (yield* providerRegistry.getProviders).find(
+        (provider) => provider.instanceId === selection.instanceId,
+      );
+      return seat === undefined
+        ? undefined
+        : {
+            seat,
+            usage: modelUsageState(
+              seat,
+              selection.model,
+              DateTime.toEpochMillis(yield* DateTime.now),
+            ),
+          };
+    });
+    let reading = yield* usage;
+    if (
+      reading?.usage.state === "unknown" &&
+      reading.seat.usageLimits !== undefined &&
+      reading.seat.usageLimits.unavailable === undefined
+    ) {
+      yield* providerRegistry
+        .refreshUsageLimits(selection.instanceId)
+        .pipe(Effect.timeout("15 seconds"), Effect.ignore);
+      reading = yield* usage;
+    }
+    if (reading?.usage.state !== "full") return;
+    const seatName = reading.seat.displayName ?? reading.seat.instanceId;
+    return yield* failure(
+      "provider_unavailable",
+      `${selection.model} on ${seatName} is out of usage${
+        reading.usage.resetsAt === undefined ? "" : ` until ${reading.usage.resetsAt}`
+      }. Pick a model whose usage is room or unknown in orchestrator_capabilities.`,
+    );
+  });
+
   const resolveTargetRechecking = (
     input: Parameters<typeof resolveTarget>[0] & { readonly cwd: string | undefined },
   ) => {
@@ -3170,6 +3214,7 @@ const make = Effect.gen(function* () {
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3224,6 +3269,7 @@ const make = Effect.gen(function* () {
                   : { label: model.name }),
                 ...(options.length === 0 ? {} : { options: options.map(capabilityModelOption) }),
                 ...(isFavorite(model) ? { favorite: true as const } : {}),
+                usage: modelUsageState(provider, model.slug, nowMs),
               };
             }),
             ...(omitted === 0 ? {} : { omittedModels: omitted }),
@@ -3306,6 +3352,7 @@ const make = Effect.gen(function* () {
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
       });
+      if (!isRetryOfAcceptedDelegation) yield* refuseFullTarget(target.modelSelection);
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
