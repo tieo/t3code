@@ -4,6 +4,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  ProjectId,
   type ModelChainEntry,
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
@@ -574,6 +575,48 @@ describe("seatMoveCommands", () => {
         model: "claude-opus",
         options: [{ id: "effort", value: "high" }],
       });
+    });
+
+    it("finds the thread's own entry by its group, so an entry above it is never taken", () => {
+      const agyWork = ProviderInstanceId.make("agy-work");
+      const onWorkGemini = context({
+        failedInstanceId: agyWork,
+        failedModel: "gemini-neon",
+        currentModelSelection: { instanceId: agyWork, model: "gemini-neon" },
+        limitedInstances: [
+          { instanceId: agyWork, resetAt: thread.usageLimitResetAt!, model: "gemini-neon" },
+        ],
+      });
+      const byGroup = [
+        { driver: antigravity, model: "gemini-neon", seatGroup: "personal" },
+        { driver: claudeAgent, model: "claude-opus", seatGroup: "work" },
+        { driver: antigravity, model: "gemini-neon", seatGroup: "work" },
+      ];
+      assert.isNull(
+        walk([agySeat("agy-work", [gemini(100)]), provider("claude-work", [window(0)])], {
+          context: onWorkGemini,
+          groups: new Map([...seats, ["agy-work", "work"]]),
+          rule: { ...chainOn, chain: byGroup },
+        }),
+      );
+    });
+
+    it("never takes a seat turned off for the thread's project", () => {
+      const providers = [
+        agySeat("agy-a", [gemini(100), claude(100)]),
+        provider("claude-a", [window(97)]),
+        provider("claude-b", [window(40)]),
+      ];
+      const inProject = context({ ...onGemini, projectId: ProjectId.make("project-a") });
+      const rule = {
+        ...chainOn,
+        enabledInProject: (projectId: ProjectId | undefined, instanceId: string) =>
+          !(projectId === "project-a" && instanceId === "claude-b"),
+      };
+      assert.equal(
+        switchTarget(walk(providers, { context: inProject, rule }))?.instanceId,
+        "claude-a",
+      );
     });
 
     it("walks from the entry after the thread's model, from the top when the chain lacks it", () => {
