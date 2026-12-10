@@ -14390,6 +14390,54 @@ it.layer(layerSeatReadingsTest)("queued runs after a usage limit", (it) => {
     }),
   );
 
+  it.effect("a send routed off a full model records the pick on its run and turn", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("full-pick:routed");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        createdBy: "user",
+        creationSource: "web",
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Routed send",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:send`),
+        threadId,
+        messageId: MessageId.make(`${threadId}:send`),
+        text: "send",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        modelSelection: switchedSelection,
+        fullModelPick: modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const run = projection.runs.find(
+        (candidate) => candidate.userMessageId === MessageId.make(`${threadId}:send`),
+      );
+      assert.deepEqual(run?.fullModelPick, modelSelection);
+      const item = projection.turnItems.find(
+        (candidate) =>
+          candidate.type === "user_message" &&
+          candidate.messageId === MessageId.make(`${threadId}:send`),
+      );
+      assert.deepEqual(item?.type === "user_message" ? item.fullPick : undefined, {
+        from: modelSelection,
+        to: switchedSelection,
+      });
+    }),
+  );
+
   it.effect("a usage-limit move to another model on the same seat takes the queue along", () =>
     Effect.gen(function* () {
       const { orchestrator, threadId, queuedRun } = yield* limitedWithQueue("same-seat-move");
