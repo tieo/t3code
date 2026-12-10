@@ -818,6 +818,9 @@ it.effect("result checks stop at a daily cap per model, counted beside its miss 
     const rate = (yield* infos.missRates()).find((row) => row.model === "model-cap");
     assert.strictEqual(rate?.checksToday, cap);
     assert.strictEqual(rate?.checksPerDay, cap);
+    // A full day of checks stays within the daily budget and uses most of it.
+    assert.isAtMost(rate?.checkCostTodayUsd ?? Infinity, InfoItems.RESULT_CHECK_BUDGET_USD);
+    assert.isAbove(rate?.checkCostTodayUsd ?? 0, InfoItems.RESULT_CHECK_BUDGET_USD * 0.95);
     // A turn is checked once, however often it is claimed.
     assert.strictEqual(yield* infos.claimCheck("run-cap-0"), false);
 
