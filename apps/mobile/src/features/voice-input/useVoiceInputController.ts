@@ -64,8 +64,10 @@ export function useVoiceInputController(input: {
   }, [session]);
   const state = global.ownerKey === input.ownerKey ? global.state : IDLE_STATE;
   const isBusy = voiceInputBlocksSubmission(state);
+  const busyElsewhere = global.isBusy && global.ownerKey !== input.ownerKey;
   return {
-    isAvailable: global.isAvailable && (!global.isBusy || global.ownerKey === input.ownerKey),
+    isAvailable: global.isAvailable && !busyElsewhere,
+    unavailableReason: global.unavailableReason ?? (busyElsewhere ? ("busy" as const) : null),
     state,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,
