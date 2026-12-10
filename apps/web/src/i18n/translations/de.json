@@ -23761,5 +23761,39 @@
   "40e87b26054f143d": "Bereich schließen",
   "f70a61c9fd84bf3b": "Nach dieser Runde",
   "8d8b4c643b53124b": "Ausstehende Änderungen",
-  "5b7a10450b9b39b8": "Keine Ergebnisse"
+  "5b7a10450b9b39b8": "Keine Ergebnisse",
+  "e43fbe11130a54de": "Umgebung",
+  "d5ea00b7c5e94315": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [" ", "· Angabe der Umgebung, von hier aus nicht verknüpft"]
+    }
+  ],
+  "c04310668e07eede": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "· ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "5e6b352829dca448": "Persönliche Einstellungen synchronisieren",
+  "ad386c6ab6e5fc9a": "Synchronisierung nicht verfügbar",
+  "20fbfc4bcd6c8d30": "Keine ausgehenden Verknüpfungen",
+  "ef115591e2c5baa3": "Erste Synchronisierung steht aus"
 }

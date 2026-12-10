@@ -1,3 +1,4 @@
+import { Atom } from "effect/reactivity";
 import {
   DEFAULT_CLIENT_SETTINGS,
   PERSONAL_CLIENT_SETTING_KEYS,
@@ -19,6 +20,8 @@ import {
   refreshTheme,
   setAppearanceMode,
   setTheme,
+  setThemeHalf,
+  readThemeHalvesRaw,
   subscribeRenderedAppearance,
 } from "./hooks/useTheme";
 import {
@@ -27,9 +30,33 @@ import {
   isKnownThemePreference,
 } from "./themePalette";
 import { appAtomRegistry } from "./rpc/atomRegistry";
+import { environmentCatalog } from "./connection/catalog";
+import { isHostedStaticApp } from "./hostedPairing";
 import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
 import { serverEnvironment } from "./state/server";
 
+const syncEnvironmentAtom = Atom.make((get) => {
+  const local = get(localEnvironmentIdAtom);
+  if (local !== null || !isHostedStaticApp()) return local;
+  for (const [id, entry] of get(environmentCatalog.catalogValueAtom).entries) {
+    if (entry.enabled && !entry.unsupportedReason) return id;
+  }
+  return null;
+});
+
+const canSyncAtom = Atom.make((get) =>
+  get(serverEnvironment.recordPersonalSettings.permissionAtom(get(syncEnvironmentAtom))),
+);
+
+type LinkStatus = {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly lastSyncedAt: string | null;
+  readonly problem: string | null;
+};
+export const personalSyncStatusAtom = Atom.make<readonly LinkStatus[] | "unavailable" | null>(
+  null,
+).pipe(Atom.keepAlive);
 const BASELINE_STORAGE_PREFIX = "t3code:personal-settings-baseline:v1:";
 /** The environment hears other machines' edits on its own schedule; this is how often it is asked. */
 const REFRESH_INTERVAL_MS = 60_000;
@@ -40,9 +67,11 @@ const THEME_KEY = "theme.theme";
 const APPEARANCE_MODE_KEY = "theme.themeAppearanceMode";
 
 const CLIENT_KEYS = PERSONAL_CLIENT_SETTING_KEYS.map(personalClientKey);
-const SYNCED_KEYS = [THEME_KEY, APPEARANCE_MODE_KEY, ...CLIENT_KEYS];
+const SYNCED_KEYS = [THEME_KEY, APPEARANCE_MODE_KEY, "theme.light", "theme.dark", ...CLIENT_KEYS];
 
 const DEFAULTS: Record<string, unknown> = {
+  "theme.light": null,
+  "theme.dark": null,
   [THEME_KEY]: "system",
   [APPEARANCE_MODE_KEY]: "system",
   ...Object.fromEntries(
@@ -55,8 +84,11 @@ const DEFAULTS: Record<string, unknown> = {
 
 function readLocalValues(): Record<string, unknown> {
   const theme = getThemeSnapshot();
+  const halves = readThemeHalvesRaw();
   const settings = getClientSettings();
   return {
+    "theme.light": halves.light ?? null,
+    "theme.dark": halves.dark ?? null,
     [THEME_KEY]: theme.theme,
     [APPEARANCE_MODE_KEY]: theme.appearanceMode,
     ...Object.fromEntries(
@@ -90,6 +122,12 @@ function writeBaseline(environmentId: EnvironmentId, baseline: Record<string, un
 
 /** Writes one synced value into this client; false when this client refuses it. */
 function applyLocalValue(key: string, value: unknown): boolean {
+  if (key === "theme.light" || key === "theme.dark") {
+    return (
+      (value === null || (typeof value === "string" && isKnownThemePreference(value))) &&
+      setThemeHalf(key === "theme.light" ? "light" : "dark", value)
+    );
+  }
   if (key === THEME_KEY)
     return typeof value === "string" && isKnownThemePreference(value) && setTheme(value);
   if (key === APPEARANCE_MODE_KEY) {
@@ -103,6 +141,10 @@ function applyLocalValue(key: string, value: unknown): boolean {
 }
 
 async function syncOnce(environmentId: EnvironmentId): Promise<void> {
+  if (!appAtomRegistry.get(canSyncAtom)) {
+    appAtomRegistry.set(personalSyncStatusAtom, "unavailable");
+    return;
+  }
   await ensureClientSettingsHydrated();
   const fetched = await runAtomCommand(
     appAtomRegistry,
@@ -110,7 +152,12 @@ async function syncOnce(environmentId: EnvironmentId): Promise<void> {
     { environmentId, input: {} },
     { reportFailure: false },
   );
-  if (fetched._tag !== "Success") return;
+  if (environmentId !== appAtomRegistry.get(syncEnvironmentAtom)) return;
+  if (fetched._tag !== "Success") {
+    appAtomRegistry.set(personalSyncStatusAtom, "unavailable");
+    return;
+  }
+  appAtomRegistry.set(personalSyncStatusAtom, fetched.value.links ?? null);
   const remote = Object.fromEntries(
     Object.entries(fetched.value.entries).map(([key, entry]) => [key, entry.value]),
   );
@@ -139,7 +186,16 @@ async function syncOnce(environmentId: EnvironmentId): Promise<void> {
     else delete baseline[THEME_KEY];
   }
   for (const [key, value] of Object.entries(plan.apply)) {
-    if (applyLocalValue(key, value)) baseline[key] = value;
+    if (applyLocalValue(key, value)) {
+      baseline[key] = value;
+      // setTheme clears both overrides, including unchanged halves the planner skipped.
+      if (key === THEME_KEY) {
+        for (const half of ["theme.light", "theme.dark"]) {
+          if (!(half in plan.apply) && baseline[half] != null)
+            applyLocalValue(half, baseline[half]);
+        }
+      }
+    }
   }
   if (Object.keys(push).length > 0) {
     const recorded = await runAtomCommand(
@@ -149,6 +205,7 @@ async function syncOnce(environmentId: EnvironmentId): Promise<void> {
       { reportFailure: false },
     );
     if (recorded._tag !== "Success") {
+      appAtomRegistry.set(personalSyncStatusAtom, "unavailable");
       // Nothing landed: the edits stay edits and go out with the next run.
       for (const key of Object.keys(push)) {
         if (Object.hasOwn(stored, key)) baseline[key] = stored[key];
@@ -171,8 +228,11 @@ export function startPersonalSettingsSync(): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const run = async () => {
-    const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
-    if (environmentId === null) return;
+    const environmentId = appAtomRegistry.get(syncEnvironmentAtom);
+    if (environmentId === null) {
+      appAtomRegistry.set(personalSyncStatusAtom, null);
+      return;
+    }
     if (running) {
       again = true;
       return;
@@ -181,7 +241,8 @@ export function startPersonalSettingsSync(): () => void {
     try {
       do {
         again = false;
-        await syncOnce(environmentId);
+        const current = appAtomRegistry.get(syncEnvironmentAtom);
+        if (current !== null) await syncOnce(current);
       } while (again);
     } catch (error) {
       console.warn("[personal-settings] sync failed", error);
@@ -198,7 +259,8 @@ export function startPersonalSettingsSync(): () => void {
   };
 
   const unsubscribes = [
-    appAtomRegistry.subscribe(localEnvironmentIdAtom, schedule),
+    appAtomRegistry.subscribe(syncEnvironmentAtom, schedule),
+    appAtomRegistry.subscribe(canSyncAtom, schedule),
     subscribeClientSettings(schedule),
     subscribeRenderedAppearance(schedule),
     subscribeToCustomThemes(schedule),

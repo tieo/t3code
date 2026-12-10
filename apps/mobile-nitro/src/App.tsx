@@ -1,3 +1,4 @@
+import { installPersonalSettingsSync } from "./state/personalSettingsSync.ts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
@@ -154,6 +155,7 @@ export function App() {
   // Restore saved preferences and unsent threads once navigation mounts.
   useEffect(() => {
     void loadPreferences();
+    const stopSettingsSync = installPersonalSettingsSync();
     installAppLinks();
     void startThreadOutbox();
     const stopShortcuts = installAppShortcuts();
@@ -162,6 +164,7 @@ export function App() {
     const stopModelPicks = installComposerModelPickReconciliation();
     const stopErrorReporting = installErrorReporting();
     return () => {
+      stopSettingsSync();
       stopErrorReporting();
       stopModelPicks();
       stopShortcuts();

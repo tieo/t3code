@@ -1,8 +1,15 @@
 import { it } from "@effect/vitest";
-import { EnvironmentId, PeerLinkError, type PersonalSettingsDocument } from "@t3tools/contracts";
+import {
+  mergePersonalSettings,
+  EnvironmentId,
+  PeerLinkError,
+  type PersonalSettingsDocument,
+  PersonalSettingsSyncResponse,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpClient, HttpClientError, HttpClientResponse, HttpRouter } from "effect/http";
@@ -15,6 +22,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { layer as syncLayer, PersonalSettingsSync, routeLayer } from "./PersonalSettingsSync.ts";
 
+const decodeExchange = Schema.decodeUnknownEffect(PersonalSettingsSyncResponse);
 const PEER = EnvironmentId.make("peer");
 const SELF = EnvironmentId.make("self");
 
@@ -212,7 +220,12 @@ describe("personal settings exchange route", () => {
   const SEED = EnvironmentId.make("seed");
   const LAPTOP = EnvironmentId.make("laptop");
 
-  it.effect("takes the sender from the link's session, never from what the request says", () =>
+  /** Sends one exchange as a full-access link whose session names `named`; returns who merge saw. */
+  const exchangeAs = (
+    named: EnvironmentId,
+    linkedFromHere: ReadonlyArray<EnvironmentId>,
+    verified = true,
+  ) =>
     Effect.gen(function* () {
       const senders: Array<EnvironmentId | null> = [];
       const { handler, dispose } = HttpRouter.toWebHandler(
@@ -221,10 +234,14 @@ describe("personal settings exchange route", () => {
             Layer.succeed(PersonalSettings, {
               document: Effect.succeed({ entries: {} }),
               seed: Effect.succeed(SEED),
-              merge: (_remote, from) =>
+              merge: (remote, from) =>
                 Effect.sync(() => {
                   senders.push(from);
-                  return { entries: {} };
+                  return mergePersonalSettings({ entries: {} }, remote, {
+                    seed: SEED,
+                    from,
+                    nowMs: 1_000_000_000,
+                  }).document;
                 }),
               recordClientEdits: () => Effect.succeed({ entries: {} }),
               changes: Stream.empty,
@@ -235,10 +252,11 @@ describe("personal settings exchange route", () => {
               authenticateMcpClient: () =>
                 Effect.succeed({
                   sessionId: "session",
-                  label: "T3 Code · laptop",
+                  label: "T3 Code · peer",
                   access: "full-access",
                   peerLink: true,
-                  peerEnvironmentId: LAPTOP,
+                  peerEnvironmentId: named,
+                  verifiedPeer: verified,
                 }),
             } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
           ),
@@ -246,6 +264,19 @@ describe("personal settings exchange route", () => {
             Layer.succeed(ServerSettings.ServerSettingsService, {
               getSettings: Effect.succeed({ linkedEnvironmentsEnabled: true }),
             } as unknown as ServerSettings.ServerSettingsService["Service"]),
+          ),
+          Layer.provideMerge(
+            Layer.succeed(PeerLinks.PeerLinks, {
+              names: Effect.succeed(
+                linkedFromHere.map((environmentId) => ({ environmentId, label: "linked" })),
+              ),
+            } as unknown as PeerLinks.PeerLinks["Service"]),
+          ),
+          Layer.provideMerge(
+            Layer.succeed(ServerEnvironment.ServerEnvironment, {
+              getEnvironmentId: Effect.succeed(SELF),
+              getDescriptor: Effect.die("unused"),
+            }),
           ),
         ),
         { disableLogger: true },
@@ -256,13 +287,50 @@ describe("personal settings exchange route", () => {
           new Request("http://localhost/api/links/personal-settings", {
             method: "POST",
             headers: { authorization: "Bearer token", "content-type": "application/json" },
-            // A full-access link that is not the seed claims to be it.
-            body: JSON.stringify({ from: SEED, document: { entries: {} } }),
+            // Whatever the body says about its sender is ignored.
+            body: JSON.stringify({
+              from: SEED,
+              document: {
+                entries: {
+                  "server.defaultRuntimeMode": {
+                    value: "full-access",
+                    setAt: "000001000000000.000000",
+                    by: SEED,
+                  },
+                },
+              },
+            }),
           }),
         ),
       );
       expect(response.status).toBe(200);
-      expect(senders).toEqual([LAPTOP]);
-    }).pipe(Effect.scoped),
+      const body = yield* Effect.promise(() => response.json()).pipe(
+        Effect.flatMap(decodeExchange),
+      );
+      expect(body.document.entries["server.defaultRuntimeMode"]?.value).toBe(
+        named === SEED && verified && linkedFromHere.includes(SEED) ? "full-access" : undefined,
+      );
+      return senders;
+    }).pipe(Effect.scoped);
+
+  it.effect("takes the sender from the link's session, never from what the request says", () =>
+    exchangeAs(LAPTOP, [LAPTOP]).pipe(Effect.map((senders) => expect(senders).toEqual([LAPTOP]))),
+  );
+
+  it.effect(
+    "counts a link that names the seed as nobody when this server does not link there",
+    () => exchangeAs(SEED, []).pipe(Effect.map((senders) => expect(senders).toEqual([null]))),
+  );
+
+  it.effect("counts the seed when this server's own link to it answered as the seed", () =>
+    exchangeAs(SEED, [SEED]).pipe(Effect.map((senders) => expect(senders).toEqual([SEED]))),
+  );
+
+  it.effect("a reverse link made later does not upgrade an older session", () =>
+    exchangeAs(SEED, [SEED], false).pipe(Effect.map((senders) => expect(senders).toEqual([null]))),
+  );
+
+  it.effect("never takes a link that names this server itself", () =>
+    exchangeAs(SELF, [SELF]).pipe(Effect.map((senders) => expect(senders).toEqual([null]))),
   );
 });
