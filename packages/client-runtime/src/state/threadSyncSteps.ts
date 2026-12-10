@@ -179,7 +179,11 @@ export function threadSyncView(input: {
         : { kind: "retry", retryAt: connection.retryAt, waitFrom: firstAt(attempt, ["retry"]) };
     case "connecting":
       return connection.stage === "synchronizing"
-        ? { kind: "waiting", steps: ["done", "active", "pending"], since: firstAt(attempt, ["config"]) }
+        ? {
+            kind: "waiting",
+            steps: ["done", "active", "pending"],
+            since: firstAt(attempt, ["config"]),
+          }
         : {
             kind: "connecting",
             steps: ["active", "pending", "pending"],
@@ -188,7 +192,11 @@ export function threadSyncView(input: {
     case "connected": {
       const last = attempt?.at(-1)?.step;
       if (last === "apply") {
-        return { kind: "loading", steps: ["done", "done", "active"], since: firstAt(attempt, ["apply"]) };
+        return {
+          kind: "loading",
+          steps: ["done", "done", "active"],
+          since: firstAt(attempt, ["apply"]),
+        };
       }
       const since = firstAt(attempt, ["config", "request"]);
       // Only a frame that came after the request proves the socket was free to carry the

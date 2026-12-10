@@ -168,10 +168,16 @@ describe("threadSyncView", () => {
 describe("threadSyncSeconds", () => {
   it("counts whole seconds up from the step's start and down to a retry", () => {
     expect(
-      threadSyncSeconds({ kind: "waiting", steps: ["done", "active", "pending"], since: 1_000 }, 4_900),
+      threadSyncSeconds(
+        { kind: "waiting", steps: ["done", "active", "pending"], since: 1_000 },
+        4_900,
+      ),
     ).toBe(3);
     expect(
-      threadSyncSeconds({ kind: "waiting", steps: ["done", "active", "pending"], since: null }, 4_900),
+      threadSyncSeconds(
+        { kind: "waiting", steps: ["done", "active", "pending"], since: null },
+        4_900,
+      ),
     ).toBeNull();
     const retry = { kind: "retry", retryAt: 14_000, waitFrom: 10_000 } as const;
     expect(threadSyncSeconds(retry, 11_000)).toBe(3);

@@ -1530,17 +1530,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const watchForSilence = Effect.fn("EnvironmentThreadState.watchForSilence")(function* (
     inboundFrames: Effect.Effect<number>,
   ) {
-      const generation = ++requestGeneration;
-      const before = yield* inboundFrames;
-      yield* Effect.sleep(HOST_SILENCE_AFTER);
-      while (generation === requestGeneration && (yield* Ref.get(awaitingCompletion))) {
-        if ((yield* inboundFrames) > before) {
-          yield* markSync("silent");
-          return;
-        }
-        yield* Effect.sleep(HOST_SILENCE_POLL);
+    const generation = ++requestGeneration;
+    const before = yield* inboundFrames;
+    yield* Effect.sleep(HOST_SILENCE_AFTER);
+    while (generation === requestGeneration && (yield* Ref.get(awaitingCompletion))) {
+      if ((yield* inboundFrames) > before) {
+        yield* markSync("silent");
+        return;
       }
-    });
+      yield* Effect.sleep(HOST_SILENCE_POLL);
+    }
+  });
   const followThread = (): Effect.Effect<
     void,
     never,

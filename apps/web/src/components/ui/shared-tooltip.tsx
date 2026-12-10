@@ -363,7 +363,8 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
       stopSafePolygon,
       yieldToPopup() {
         const active = current.current;
-        if (pending.current && coversOpenPopup(pending.current, pending.current.anchor)) clearTimer();
+        if (pending.current && coversOpenPopup(pending.current, pending.current.anchor))
+          clearTimer();
         if (active?.open && coversOpenPopup(active, active.anchor)) {
           stopSafePolygon();
           active.positionAnchor?.freeze();

@@ -174,7 +174,11 @@ it("shows hover cards again once an open popover unmounts without closing", asyn
     return (
       <SharedTooltipProvider>
         <div className="flex flex-col gap-8 p-4">
-          <SharedTooltipTrigger label="Thread card" variant="glass" render={<button type="button" />}>
+          <SharedTooltipTrigger
+            label="Thread card"
+            variant="glass"
+            render={<button type="button" />}
+          >
             Thread row
           </SharedTooltipTrigger>
           <button type="button" onClick={() => setOpen(false)}>
