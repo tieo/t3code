@@ -21,6 +21,8 @@ import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
+import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+import { EnvironmentAccessDialogHost } from "../components/settings/EnvironmentAccessDialog";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ZenEffects } from "../components/zen/ZenEffects";
@@ -211,6 +213,7 @@ function RootRouteBranch() {
       <ConfirmDialogHost />
       <WorktreeLayoutApprovalDialogHost />
       <CustomSnoozeDialogHost />
+      <EnvironmentAccessDialogHost />
       <GuestShareDialogHost />
       <ThreadHandoffDialogHost />
       <ThreadWorkspaceDialogHost />

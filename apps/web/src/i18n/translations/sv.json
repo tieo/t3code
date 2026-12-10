@@ -2887,6 +2887,11 @@
   "279a88b41264b2ee": "Inställningar för routning av pull requests är inte tillgängliga i den här klienten.",
   "6321741d2a855181": "Den här miljön har ingen sparad anslutningsslutpunkt.",
   "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
+  "d1e6755c9ba29266": [
+    "That address claims to be ",
+    ["host"],
+    ", which is already saved. Add it as a route from that environment's settings instead."
+  ],
   "dbd54874f8c4c135": "Ruttordningen måste ta med varje sparad rutt en gång.",
   "35ae3cbd471897be": ["Anslutningsprofilen ", ["connectionId"], " är ingen bearer-anslutning."],
   "da5aa1c1c5cb3638": ["Anslutningsprofilen ", ["connectionId"], " är ingen SSH-anslutning."],
@@ -7405,7 +7410,7 @@
   "dd2ac2de2ccbf08b": "Starta utan projekt",
   "b811b5f23bd8c714": ["Behörigheterna har ändrats för ", ["label"]],
   "84e3d9146dd3e79f": "Den här anslutningen använder fortfarande de gamla behörigheterna, så vissa åtgärder kanske inte längre är tillgängliga. Parkoppla igen med en ny länk med de behörigheter du behöver.",
-  "0456cc6a5159b7f9": "Öppna Delning och åtkomst",
+  "79e52df5f75754f4": "Get access",
   "5f1f54e42cd5b57a": "Föregående worktree",
   "68b22e747355ffc4": ["Klonar ", ["name"]],
   "744985ab3a0d1e4e": "Avbryt",
@@ -11234,7 +11239,6 @@
   "b526890a6850ee95": "Uppdatera mikrofoner",
   "9ed5508f0bc1e2fa": "Andra modeller",
   "0bd010593ad7eac7": "Välj en modell",
-  "79e52df5f75754f4": "Get access",
   "a749074814609067": "Ladda ned modell",
   "efd1be7cc04dd85d": [
     "Rekommenderas för ",

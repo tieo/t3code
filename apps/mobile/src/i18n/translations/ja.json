@@ -13276,7 +13276,6 @@
   "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
   "4e2cda7e59c8b279": "Limited",
   "c49634c4f3678028": [["picked"], " was out of usage · ran on ", ["ranOn"]],
-  "afd8235852fa6162": ["Pair ", ["environment"], " again"],
   "db4804c2122ac711": "Pair again",
   "e8e12c7dce4fcfdb": ["Get full access to ", ["environment"]],
   "3e9397b81893b8ba": [["label"], " did not take that code"],
@@ -13285,6 +13284,10 @@
   "141eadd710efddaa": "Threads only",
   "d8ab6e63068e3c94": "Limited access",
   "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
-  "2145e78a386ae9c7": [["environment"], " needs a pairing code"],
-  "5b10cce68e78cb71": ["Pairing code from ", ["label"]]
+  "5b10cce68e78cb71": ["Pairing code from ", ["label"]],
+  "d1e6755c9ba29266": [
+    "That address claims to be ",
+    ["host"],
+    ", which is already saved. Add it as a route from that environment's settings instead."
+  ]
 }
