@@ -10,6 +10,7 @@ import {
   type SessionEditorReadInput,
   type SessionEditorReadResult,
   type SessionEditorRow,
+  type ProviderSessionId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -21,6 +22,8 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import { replaceFile, withPathLock } from "./atomicReplace.ts";
 import {
   applyToFile,
   PAGE_SIZE,
@@ -29,7 +32,7 @@ import {
   scanTranscript,
   TranscriptEditRefusal,
 } from "./transcriptEdit.ts";
-import { markTranscriptEdited } from "./transcriptEditedSignal.ts";
+import { liveWorkOf, markTranscriptEdited } from "./transcriptEditedSignal.ts";
 import {
   applyWithWriter,
   findProviderHistoryFile,
@@ -106,10 +109,12 @@ export class SessionEditor extends Context.Service<
 
 const make = Effect.gen(function* () {
   const projection = yield* ProjectionStore.ProjectionStoreV2;
+  const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const home = yield* HostProcess.HomeDirectory;
   const transcriptRecord = yield* SessionEditorRecord;
 
-  const attempt = <A>(what: string, run: () => Promise<A>) =>
+  // The signal aborts when the calling fiber is interrupted (a timed-out apply), which stops the write.
+  const attempt = <A>(what: string, run: (signal: AbortSignal) => Promise<A>) =>
     Effect.tryPromise({
       try: run,
       catch: (cause) =>
@@ -166,7 +171,14 @@ const make = Effect.gen(function* () {
     if (path === undefined) {
       return yield* failure("no-transcript", "The transcript file of this thread was not found.");
     }
-    return { path, nativeId, running, driver, writer };
+    return {
+      path,
+      nativeId,
+      running,
+      driver,
+      writer,
+      providerSessionId: providerThread.providerSessionId,
+    };
   });
 
   const listCopies = (path: string) =>
@@ -185,8 +197,6 @@ const make = Effect.gen(function* () {
       }
       return copies.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
     });
-
-  const makeCopy = (path: string) => attempt("Copying the transcript", () => copyBeside(path));
 
   const read = Effect.fn("SessionEditor.read")(function* (input: SessionEditorReadInput) {
     const { path, writer } = yield* locate(input.threadId);
@@ -255,10 +265,42 @@ const make = Effect.gen(function* () {
     return { text: entry.text };
   });
 
+  // Codex and Pi hold the old conversation in a live process; ending the thread's session makes the
+  // next turn resume from the rewritten file. Claude replaces its own process (markTranscriptEdited).
+  const endLiveSession = (threadId: ThreadId, providerSessionId: ProviderSessionId | null) =>
+    providerSessionId === null
+      ? Effect.void
+      : providerSessions
+          .detach({
+            providerSessionId,
+            threadId,
+            detail: "The session editor rewrote the transcript.",
+          })
+          .pipe(
+            Effect.mapError((cause) =>
+              failure(
+                "failed",
+                `The live session could not be ended before the rewrite: ${cause.message}`,
+              ),
+            ),
+          );
+
   const apply = Effect.fn("SessionEditor.apply")(function* (input: SessionEditorApplyInput) {
-    const { path, nativeId, running, writer } = yield* locate(input.threadId);
+    const { path, nativeId, running, writer, providerSessionId } = yield* locate(input.threadId);
     if (running) {
       return yield* failure("running", "The thread has a running turn. Apply when it ends.");
+    }
+    if (writer === undefined) {
+      // A Claude process that keeps background work or a scheduled wakeup is never replaced, so the
+      // edit would not reach it.
+      if (yield* liveWorkOf(nativeId)) {
+        return yield* failure(
+          "running",
+          "Apply is refused while the agent has background work or a scheduled wakeup.",
+        );
+      }
+    } else {
+      yield* endLiveSession(input.threadId, providerSessionId ?? null);
     }
     // T3's own timeline finds the changed messages again by the text they had before the write.
     const originals = new Map<string, string>();
@@ -272,13 +314,14 @@ const make = Effect.gen(function* () {
       );
       if (text !== null) originals.set(uuid, text);
     }
-    const applied = yield* attempt("Writing the transcript", () =>
+    const applied = yield* attempt("Writing the transcript", (signal) =>
       writer === undefined
         ? applyToFile({
             path,
             expectedRevision: input.revision,
             operations: input.operations,
             makeCopy: () => copyBeside(path),
+            signal,
           })
         : applyWithWriter({
             path,
@@ -288,6 +331,7 @@ const make = Effect.gen(function* () {
             makeCopy: () => copyBeside(path),
             nowMs: Date.now(),
             newId: () => crypto.randomUUID(),
+            signal,
           }),
     );
     markTranscriptEdited(nativeId);
@@ -301,7 +345,7 @@ const make = Effect.gen(function* () {
   });
 
   const putBack = Effect.fn("SessionEditor.putBack")(function* (input: SessionEditorPutBackInput) {
-    const { path, nativeId, running } = yield* locate(input.threadId);
+    const { path, nativeId, running, writer, providerSessionId } = yield* locate(input.threadId);
     if (running)
       return yield* failure("running", "The thread has a running turn. Put back when it ends.");
     const prefix = `${NodePath.basename(path)}.`;
@@ -312,14 +356,31 @@ const make = Effect.gen(function* () {
     ) {
       return yield* failure("unknown-entry", "That copy does not belong to this thread.");
     }
+    if (writer === undefined) {
+      if (yield* liveWorkOf(nativeId)) {
+        return yield* failure(
+          "running",
+          "Put back is refused while the agent has background work or a scheduled wakeup.",
+        );
+      }
+    } else {
+      yield* endLiveSession(input.threadId, providerSessionId ?? null);
+    }
     const copyPath = NodePath.join(NodePath.dirname(path), input.copyId);
-    // The current file is copied first, so a put back can be put back.
-    yield* makeCopy(path);
-    yield* attempt("Restoring the copy", async () => {
-      const temporary = `${path}.editor-tmp`;
-      await NodeFSP.copyFile(copyPath, temporary);
-      await NodeFSP.rename(temporary, path);
-    });
+    yield* attempt("Restoring the copy", (signal) =>
+      withPathLock(path, async () => {
+        // The current file is copied first, so a put back can be put back.
+        const before = await NodeFSP.stat(path);
+        await copyBeside(path);
+        await replaceFile({
+          path,
+          expectedRevision: revisionOf(before),
+          signal,
+          write: (temporary) =>
+            NodeFSP.copyFile(copyPath, temporary, NodeFS.constants.COPYFILE_EXCL),
+        });
+      }),
+    );
     markTranscriptEdited(nativeId);
     const after = yield* attempt("Reading the revision", () => NodeFSP.stat(path));
     return { revision: revisionOf(after) };

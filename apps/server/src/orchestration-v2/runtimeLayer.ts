@@ -254,7 +254,11 @@ const layerSessionEditorRecord = SessionEditorRecord.layer.pipe(
   Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerEventSink, IdAllocator.layer)),
 );
 const layerSessionEditor = SessionEditor.layer.pipe(
-  Layer.provide(Layer.merge(ProjectionStore.layer, layerSessionEditorRecord)),
+  Layer.provide(Layer.mergeAll(
+      ProjectionStore.layer,
+      layerSessionEditorRecord,
+      layerProviderSessionManagerProvided,
+    )),
 );
 
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
