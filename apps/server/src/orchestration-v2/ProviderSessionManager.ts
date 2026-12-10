@@ -1582,7 +1582,10 @@ export const layerWithOptions = (
           const lost = [
             ...lostTasks.map((task) => ({
               providerThreadId: released.providerThreadId,
-              work: cancelledRosterTaskWork(task),
+              work: cancelledRosterTaskWork(
+                task,
+                latestStartedRun(runs, released.providerThreadId)?.id,
+              ),
             })),
             ...turnItems.flatMap((item) => {
               const work = lostItemIds.has(item.id) ? cancelledTurnItemWork(item) : undefined;
