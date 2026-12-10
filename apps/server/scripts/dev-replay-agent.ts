@@ -75,6 +75,8 @@ export const SCENARIOS = [
   // Every prompt fails with a usage limit, for the model chain.
   { id: "usage-limit", name: "Usage limit", file: null },
   { id: "usage-limit-2", name: "Usage limit 2", file: null },
+  // Runs a tool and answers in part before the limit refuses the rest of the turn.
+  { id: "usage-limit-after-work", name: "Usage limit after work", file: null },
 ] as const;
 
 // Past the default wait for a reset, so a limited thread moves instead of waiting.
@@ -368,6 +370,37 @@ function runAgent(): void {
         const sessionId = String(params.sessionId);
         const session = sessions.get(sessionId);
         if (session === undefined) throw new Error(`Unknown session ${sessionId}`);
+        if (process.env.T3CODE_REPLAY_PROMPT_LOG !== undefined) {
+          NodeFS.appendFileSync(
+            process.env.T3CODE_REPLAY_PROMPT_LOG,
+            `${JSON.stringify({ sessionId, model: session.model, prompt: params.prompt })}\n`,
+          );
+        }
+        if (session.model === "usage-limit-after-work") {
+          const toolCallId = `work-${NodeCrypto.randomUUID()}`;
+          for (const update of [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId,
+              title: "Run the tests",
+              kind: "execute",
+              status: "in_progress",
+            },
+            {
+              sessionUpdate: "tool_call_update",
+              toolCallId,
+              status: "completed",
+              content: [{ type: "content", content: { type: "text", text: "12 passed" } }],
+            },
+            {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "The tests pass; now updating the changelog." },
+            },
+          ]) {
+            send({ method: "session/update", params: { sessionId, update } });
+            await new Promise((resolve) => setTimeout(resolve, FRAME_DELAY_MS));
+          }
+        }
         if (limitedScenario(session.model)) {
           await new Promise((resolve) => setTimeout(resolve, LIMIT_FAILURE_DELAY_MS));
           throw Object.assign(new Error("You have reached your usage limit for this model."), {
