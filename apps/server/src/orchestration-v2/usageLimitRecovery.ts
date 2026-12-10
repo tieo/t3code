@@ -2,7 +2,9 @@ import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/cont
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
-export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+import { MAX_OVERDUE_ARM_MS } from "./DelegatedLimitWait.ts";
+
+export { MAX_OVERDUE_ARM_MS };
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
