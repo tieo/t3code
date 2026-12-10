@@ -17,6 +17,7 @@ import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as SessionEditor from "../sessionEditor/SessionEditor.ts";
 import * as SessionEditorPending from "../sessionEditor/SessionEditorPending.ts";
+import * as SessionEditorRecord from "../sessionEditor/TranscriptRecord.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../project/AgentSessionScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -251,6 +252,11 @@ const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
 
 const layerSessionEditor = SessionEditor.layer.pipe(
   Layer.provide(Layer.merge(ProjectionStore.layer, layerProviderSessionManagerProvided)),
+const layerSessionEditorRecord = SessionEditorRecord.layer.pipe(
+  Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerEventSink, IdAllocator.layer)),
+);
+const layerSessionEditor = SessionEditor.layer.pipe(
+  Layer.provide(Layer.merge(ProjectionStore.layer, layerSessionEditorRecord)),
 );
 
 const layerOrchestratorProvided = Orchestrator.layer.pipe(

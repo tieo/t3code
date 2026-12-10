@@ -398,64 +398,86 @@ export function SessionEditorView(props: {
         </div>
       </div>
 
-      <div
-        role="listbox"
-        aria-multiselectable
-        className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
-      >
-        {loaded === null && error === null ? (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <Spinner />
-          </div>
-        ) : (
-          <LegendList<SessionEditorRow>
-            ref={listRef}
-            className="h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]"
-            showsHorizontalScrollIndicator={false}
-            data={rows}
-            extraData={`${state.version}:${picked.size}:${focusedUuid}:${field?.kind}:${field?.uuid}:${field?.loading}`}
-            keyExtractor={(row) => row.uuid}
-            estimatedItemSize={72}
-            initialScrollAtEnd
-            maintainVisibleContentPosition
-            recycleItems={false}
-            onStartReached={loadEarlier}
-            renderItem={({ item: row, index }) => (
-              <EditorRow
-                row={row}
-                index={index}
-                focused={
-                  focusedUuid === row.uuid || (focusedUuid === null && index === rows.length - 1)
-                }
-                picked={picked.has(row.uuid)}
-                going={going.has(row.uuid)}
-                notRead={unread.has(row.uuid)}
-                editedText={changes.edits.get(row.uuid)}
-                inserts={changes.inserts.filter((insert) => insert.afterUuid === row.uuid)}
-                field={
-                  field !== null && field.uuid === row.uuid
-                    ? { kind: field.kind, text: field.text, loading: field.loading }
-                    : null
-                }
-                onFocusRow={() => {
-                  focusedRef.current = row.uuid;
-                  setFocusedUuid(row.uuid);
-                }}
-                onPick={(shift) => pick(row.uuid, shift)}
-                onEdit={() => void startEdit(row)}
-                onDelete={() => deleteRows([row.uuid])}
-                onInsert={() =>
-                  setField({ kind: "insert", uuid: row.uuid, text: "", loading: false })
-                }
-                onGoBackHere={() => deleteRows(uuidsAfter(all, row.uuid))}
-                onUndo={() => dispatch({ type: "undoRow", uuid: row.uuid, pairUuid: row.pairUuid })}
-                onUndoInsert={(key) => dispatch({ type: "undoInsert", key })}
-                onFieldCommit={commitField}
-                onFieldCancel={() => setField(null)}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          role="listbox"
+          aria-multiselectable
+          className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+        >
+          {loaded === null && error === null ? (
+            <div className="absolute inset-0 flex items-center justify-center">
+              <Spinner />
+            </div>
+          ) : (
+            <LegendList<SessionEditorRow>
+              ref={listRef}
+              className="h-full min-h-0 overflow-x-hidden overscroll-y-contain [overflow-anchor:none]"
+              showsHorizontalScrollIndicator={false}
+              data={rows}
+              extraData={`${state.version}:${picked.size}:${focusedUuid}:${field?.kind}:${field?.uuid}:${field?.loading}`}
+              keyExtractor={(row) => row.uuid}
+              estimatedItemSize={72}
+              initialScrollAtEnd
+              maintainVisibleContentPosition
+              recycleItems={false}
+              onStartReached={loadEarlier}
+              renderItem={({ item: row, index }) => (
+                <EditorRow
+                  row={row}
+                  index={index}
+                  focused={
+                    focusedUuid === row.uuid || (focusedUuid === null && index === rows.length - 1)
+                  }
+                  picked={picked.has(row.uuid)}
+                  going={going.has(row.uuid)}
+                  notRead={unread.has(row.uuid)}
+                  editedText={changes.edits.get(row.uuid)}
+                  inserts={changes.inserts.filter((insert) => insert.afterUuid === row.uuid)}
+                  field={
+                    field !== null && field.uuid === row.uuid
+                      ? { kind: field.kind, text: field.text, loading: field.loading }
+                      : null
+                  }
+                  onFocusRow={() => {
+                    focusedRef.current = row.uuid;
+                    setFocusedUuid(row.uuid);
+                  }}
+                  onPick={(shift) => pick(row.uuid, shift)}
+                  onEdit={() => void startEdit(row)}
+                  onDelete={() => deleteRows([row.uuid])}
+                  onInsert={() =>
+                    setField({ kind: "insert", uuid: row.uuid, text: "", loading: false })
+                  }
+                  onGoBackHere={() => deleteRows(uuidsAfter(all, row.uuid))}
+                  onUndo={() =>
+                    dispatch({ type: "undoRow", uuid: row.uuid, pairUuid: row.pairUuid })
+                  }
+                  onUndoInsert={(key) => dispatch({ type: "undoInsert", key })}
+                  onFieldCommit={commitField}
+                  onFieldCancel={() => setField(null)}
+                />
+              )}
+            />
+          )}
+        </div>
+
+        {panel !== null ? (
+          <div
+            className="absolute inset-y-0 right-0 z-10 flex w-[min(24rem,100%)] flex-col border-l bg-background shadow-lg/10"
+            data-testid="editor-side-panel"
+          >
+            {panel === "memory" ? (
+              <MemoryTab environmentId={environmentId} threadId={threadId} />
+            ) : (
+              <MessagesTab
+                environmentId={environmentId}
+                threadId={threadId}
+                onShowInLog={showInLog}
+                onOpenThread={openThread}
               />
             )}
-          />
-        )}
+          </div>
+        ) : null}
       </div>
 
       {error ? (
@@ -486,24 +508,6 @@ export function SessionEditorView(props: {
             <Trash2Icon aria-hidden />
             {gt`Delete`}
           </Button>
-        </div>
-      ) : null}
-
-      {panel !== null ? (
-        <div
-          className="absolute inset-y-0 right-0 z-10 flex w-[min(24rem,100%)] flex-col border-l bg-background shadow-lg/10"
-          data-testid="editor-side-panel"
-        >
-          {panel === "memory" ? (
-            <MemoryTab environmentId={environmentId} threadId={threadId} />
-          ) : (
-            <MessagesTab
-              environmentId={environmentId}
-              threadId={threadId}
-              onShowInLog={showInLog}
-              onOpenThread={openThread}
-            />
-          )}
         </div>
       ) : null}
 

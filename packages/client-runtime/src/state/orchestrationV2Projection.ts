@@ -462,6 +462,19 @@ export function applyOrchestrationV2ProjectionEvent(
       return { ...base, runtimeRequests: upsertEntity(base.runtimeRequests, event.payload) };
     case "message.updated":
       return { ...base, messages: upsertEntity(base.messages, event.payload) };
+    case "transcript.edited": {
+      const goneItems = new Set<string>(event.payload.deletedTurnItemIds);
+      const goneMessages = new Set<string>(event.payload.deletedMessageIds);
+      return {
+        ...base,
+        messages: base.messages.filter((message) => !goneMessages.has(message.id)),
+        turnItems: base.turnItems.filter((item) => !goneItems.has(item.id)),
+        visibleTurnItems: event.payload.deletedTurnItemIds.reduce(
+          (rows, id) => removeVisibleItem(rows, id),
+          base.visibleTurnItems,
+        ),
+      };
+    }
     case "plan.updated":
       return { ...base, plans: upsertEntity(base.plans, event.payload) };
     case "turn-item.updated": {
