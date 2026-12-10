@@ -143,20 +143,13 @@ const handlers = {
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();
       const caller = yield* McpInvocationContext.requireThreadScope(scope, "t3_background_wait");
-      // A T3 job always wakes its thread once it ends, so naming one only confirms it is this thread's.
-      const jobs = yield* (yield* Jobs.Jobs)
-        .matchThreadJobs({ threadId: caller.thread.threadId, ids: input.taskIds })
-        .pipe(Effect.mapError(jobFailure));
-      const taskIds = input.taskIds.filter((id) => !jobs.includes(id));
-      if (taskIds.length === 0) return { matched: jobs, unmatched: [] };
       return yield* threads
         .awaitBackgroundTasks({
           threadId: caller.thread.threadId,
-          taskIds,
+          taskIds: input.taskIds,
           awaited: input.waiting ?? true,
         })
         .pipe(
-          Effect.map((result) => ({ ...result, matched: [...jobs, ...result.matched] })),
           Effect.mapError(
             (cause) =>
               new OrchestratorMcpFailure({

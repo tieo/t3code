@@ -10,6 +10,8 @@ export const JOB_FILES = {
   runner: "runner.json",
   output: "output.log",
   status: "status.json",
+  /** The server's stop request: the runner watches for it, so the server never signals a pid. */
+  stop: "stop",
 } as const;
 
 export interface JobSpec {
@@ -24,7 +26,31 @@ export interface JobSpec {
 export interface JobRunnerRecord {
   readonly pid: number;
   readonly startedAt: string;
+  /** Linux: the process start time and boot, so a reused pid is never taken for the runner. */
+  readonly identity?: string;
 }
+
+/** Linux only: the pid's start time on this boot, or undefined where it cannot be read. */
+export const processIdentity = (pid: number): string | undefined => {
+  try {
+    const stat = NodeFS.readFileSync(`/proc/${pid}/stat`, "utf8");
+    // After the parenthesised command name: state, ppid, … starttime (field 22, index 19).
+    const startTime = stat
+      .slice(stat.lastIndexOf(")") + 2)
+      .trim()
+      .split(/\s+/)[19];
+    const boot = NodeFS.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    return startTime === undefined ? undefined : `${boot}:${startTime}`;
+  } catch {
+    return undefined;
+  }
+};
+
+/** Windows has no process groups; taskkill /T ends the command's whole tree. */
+export const windowsTreeKill = (pid: number): [string, ReadonlyArray<string>] => [
+  "taskkill",
+  ["/T", "/F", "/PID", String(pid)],
+];
 
 export interface JobStatus {
   readonly exitCode: number | null;
@@ -144,8 +170,10 @@ export function runJob(jobDir: string): Promise<JobStatus> {
     const signalGroup = (signal: NodeJS.Signals) => {
       if (child.pid === undefined) return;
       try {
-        if (spec.platform === "win32") child.kill(signal);
-        else process.kill(-child.pid, signal);
+        if (spec.platform === "win32") {
+          const [command, args] = windowsTreeKill(child.pid);
+          NodeChildProcess.spawnSync(command, args, { windowsHide: true });
+        } else process.kill(-child.pid, signal);
       } catch {}
     };
     const end = (reason: "timeout" | "stop") => {
@@ -158,16 +186,24 @@ export function runJob(jobDir: string): Promise<JobStatus> {
     for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) {
       process.on(signal, () => end("stop"));
     }
+    const stopPath = NodePath.join(jobDir, JOB_FILES.stop);
+    const stopWatcher = NodeFS.watch(jobDir, () => {
+      if (NodeFS.existsSync(stopPath)) end("stop");
+    });
+    if (NodeFS.existsSync(stopPath)) end("stop");
     // Only now may the server signal this process: without these handlers a stop would kill the
     // runner before it records the command's end.
+    const identity = spec.platform === "linux" ? processIdentity(process.pid) : undefined;
     writeJsonAtomic(NodePath.join(jobDir, JOB_FILES.runner), {
       pid: process.pid,
       startedAt: new Date().toISOString(),
+      ...(identity === undefined ? {} : { identity }),
     } satisfies JobRunnerRecord);
     child.stdout.on("data", (chunk: Buffer) => output.write(chunk));
     child.stderr.on("data", (chunk: Buffer) => output.write(chunk));
     const finish = (status: Omit<JobStatus, "endedAt" | "outputBytes" | "omittedBytes">) => {
       clearTimeout(limit);
+      stopWatcher.close();
       if (escalation !== undefined) clearTimeout(escalation);
       const omittedBytes = output.finish();
       NodeFS.closeSync(fd);
