@@ -4155,6 +4155,20 @@ describe("OrchestratorMcpService thread list", () => {
       ],
     },
     shell("thread:c-snoozed-child-asks", "project:c", true),
+    // A command its latest turn left running is a wait; one an earlier turn started is a server.
+    ...(["latest", "earlier"] as const).map((started) => ({
+      ...shell(`thread:e-${started}-turn-command`, "project:e", false),
+      activityRunStatus: null,
+      latestRunId: RunId.make("run:e-latest"),
+      latestRunCompletedAt: null,
+      pendingBackgroundTasks: [
+        {
+          taskId: "build",
+          kind: "command" as const,
+          runId: RunId.make(`run:e-${started}`),
+        },
+      ],
+    })),
     {
       ...shell("thread:c-snoozed-remote-asks", "project:c", true),
       pendingBackgroundTasks: [
@@ -4461,6 +4475,20 @@ describe("OrchestratorMcpService thread list", () => {
       assert.deepStrictEqual(
         listed.threads.map((thread) => thread.threadId),
         ["thread:a-awaiting-command"],
+      );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("counts a command the latest turn left running as live, as settling does", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, {
+        projectId: ProjectId.make("project:e"),
+        statuses: ["waiting"],
+      });
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => thread.threadId),
+        ["thread:e-latest-turn-command"],
       );
     }).pipe(Effect.provide(service)),
   );

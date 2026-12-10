@@ -1295,7 +1295,9 @@ const PendingBackgroundTaskFields = {
   runId: Schema.optional(RunId),
   /**
    * The agent declared it resumes when this work ends, so the thread holds like it does for a
-   * subagent. Only the agent knows whether a command is a wait or a dev server it left running.
+   * subagent. Without it, a command or monitor counts as a wait only while it was started by the
+   * thread's latest run and that run ended under LAST_TURN_WAIT_HOLD_MS ago (shared
+   * orchestrationV2PendingBackgroundWork); older ones are taken for a server left running.
    */
   awaited: Schema.optional(Schema.Literal(true)),
 };

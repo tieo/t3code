@@ -15,6 +15,7 @@ import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentP
 import {
   backgroundTaskOwesWake,
   backgroundWorkHoldsCompletion,
+  type LastTurn,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -42,10 +43,31 @@ function labelWithId(name: unknown, fallback: string, suffix: string): string {
   return `${compactLabel(name, budget) ?? compactLabel(fallback, budget)}${suffix}`;
 }
 
+/** Work the note's run left running counts as a wait for this long after it ended. */
+export interface WaitContext {
+  readonly lastTurn: LastTurn | undefined;
+  readonly nowMs: number;
+}
+
+/**
+ * The turn whose leftover work counts as a wait. A restart continuation's own work never does, so
+ * a server it restarts cannot wake the thread again on the next restart.
+ */
+export function lastTurnOf(
+  run: Pick<OrchestrationV2Run, "id" | "completedAt" | "restartContinuationOfRunId"> | undefined,
+): LastTurn | undefined {
+  if (run === undefined || run.restartContinuationOfRunId !== undefined) return undefined;
+  return {
+    runId: run.id,
+    endedAtMs: run.completedAt == null ? null : DateTime.toEpochMillis(run.completedAt),
+  };
+}
+
 /** resumeId overrides the item id for native resume, such as Codex's child provider-thread id. */
 export function cancelledTurnItemWork(
   item: OrchestrationV2TurnItem,
   resumeId?: string,
+  wait?: WaitContext,
 ): Work | undefined {
   switch (item.type) {
     case "subagent": {
@@ -70,7 +92,20 @@ export function cancelledTurnItemWork(
         kind: item.monitor === true ? "monitor" : "shell",
         label: compactLabel(item.input) ?? compactLabel(item.title) ?? "background command",
         id: item.id,
-        ...(item.completionWake === "always" ? { awaited: true as const } : {}),
+        ...(item.completionWake === "always" ||
+        (wait !== undefined &&
+          item.runId !== null &&
+          backgroundTaskOwesWake(
+            {
+              kind: item.monitor === true ? "monitor" : "command",
+              taskId: item.id,
+              runId: item.runId,
+            },
+            wait.lastTurn,
+            wait.nowMs,
+          ))
+          ? { awaited: true as const }
+          : {}),
       };
     case "dynamic_tool": {
       const monitor =
@@ -115,10 +150,9 @@ function restartWorkKind(task: OrchestrationV2PendingBackgroundTask): Work["kind
   }
 }
 
-/** noteRunId: the run the note goes to; work that run left running is a wait it expects to hear from. */
 export function cancelledRosterTaskWork(
   task: OrchestrationV2PendingBackgroundTask,
-  noteRunId?: OrchestrationV2Run["id"],
+  wait?: WaitContext,
 ): Work {
   if (task.parentTaskId !== undefined) {
     return {
@@ -136,7 +170,12 @@ export function cancelledRosterTaskWork(
         description === undefined ? task.taskId : `${description} (id ${task.taskId})`,
       ) ?? "background task",
     id: task.taskId,
-    ...(backgroundTaskOwesWake(task, noteRunId) ? { awaited: true as const } : {}),
+    ...(task.awaited === true ||
+    ((kind === "shell" || kind === "monitor") &&
+      wait !== undefined &&
+      backgroundTaskOwesWake(task, wait.lastTurn, wait.nowMs))
+      ? { awaited: true as const }
+      : {}),
   };
 }
 

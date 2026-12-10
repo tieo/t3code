@@ -40,6 +40,7 @@ import {
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
   mergeRestartCancelledBackgroundWork,
+  lastTurnOf,
   latestStartedRun,
   neverStarted,
 } from "./RestartBackgroundNote.ts";
@@ -371,6 +372,10 @@ export const make = Effect.gen(function* () {
         const work = cancelledTurnItemWork(
           item,
           ownProviderThread?.nativeThreadRef?.nativeId ?? undefined,
+          {
+            lastTurn: lastTurnOf(latestStartedRun(projection.runs, awaitingId ?? null)),
+            nowMs: DateTime.toEpochMillis(now),
+          },
         );
         if (work === undefined) return;
         const nativeId = item.nativeItemRef?.nativeId;
@@ -982,10 +987,10 @@ export const make = Effect.gen(function* () {
             cancelledBackgroundNativeIds.add(task.taskId);
             recordCancelledBackgroundWork(
               providerThread.id,
-              cancelledRosterTaskWork(
-                task,
-                latestStartedRun(projection.runs, providerThread.id)?.id,
-              ),
+              cancelledRosterTaskWork(task, {
+                lastTurn: lastTurnOf(latestStartedRun(projection.runs, providerThread.id)),
+                nowMs: DateTime.toEpochMillis(now),
+              }),
             );
           }
         }
