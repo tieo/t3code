@@ -251,10 +251,7 @@ export const make = (
       return yield* refuse(claimed, "A turn started before the changes were applied.");
     const revision = yield* Effect.result(ports.currentRevision(claimed.threadId));
     if (revision._tag === "Failure") return yield* refuse(claimed, revision.failure.message);
-    if (
-      claimed.baseRevision !== REVISION_AT_TURN_END &&
-      revision.success !== claimed.baseRevision
-    )
+    if (claimed.baseRevision !== REVISION_AT_TURN_END && revision.success !== claimed.baseRevision)
       return yield* refuse(claimed, "The conversation changed since it was read.");
     const written = yield* Effect.result(
       ports.apply(claimed).pipe(
