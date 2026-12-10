@@ -15,7 +15,8 @@ import {
   type SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
 
-import { act, render, stubGlobal } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
+import { ComposerSpeechUnavailableButton } from "../components/chat/ComposerSpeechButton";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
@@ -60,6 +61,14 @@ const mocks = vi.hoisted(() => ({
   draft: "",
   appleSpeech: false,
   storedDraft: "",
+  reported: [] as Array<[string | null, string | null]>,
+  phases: new Map<string, string>(),
+}));
+
+vi.mock("./reportVoiceUnavailable", () => ({
+  reportVoiceUnavailable: (reason: string | null, environmentId: string | null) => {
+    mocks.reported.push([reason, environmentId]);
+  },
 }));
 
 vi.mock("../components/sidebar/mainAppLocation", () => ({
@@ -79,22 +88,27 @@ vi.mock("../state/session", async (importOriginal) => ({
     return Option.some(prepared);
   },
 }));
+const environmentOf = (environmentId: string) => ({
+  environmentId,
+  label: environmentId,
+  connection: { phase: mocks.phases.get(environmentId) ?? "connected" },
+  serverConfig: {
+    environment: {
+      capabilities: {
+        voiceTranscription: mocks.voiceCapable.has(environmentId),
+        cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
+      },
+    },
+  },
+});
 vi.mock("../state/environments", () => ({
   usePrimaryEnvironmentId: () => mocks.primaryEnvironmentId,
+  // An environment this window knows stays listed while its connection is down.
   useEnvironment: (environmentId: string | null) =>
-    environmentId && mocks.connected.has(environmentId)
-      ? {
-          environmentId,
-          serverConfig: {
-            environment: {
-              capabilities: {
-                voiceTranscription: mocks.voiceCapable.has(environmentId),
-                cloudVoiceTranscription: mocks.cloudVoiceCapable.has(environmentId),
-              },
-            },
-          },
-        }
+    environmentId && (mocks.connected.has(environmentId) || mocks.phases.has(environmentId))
+      ? environmentOf(environmentId)
       : null,
+  useEnvironments: () => ({ environments: [...mocks.connected].map(environmentOf) }),
 }));
 vi.mock("../hooks/useSettings", () => ({
   updateClientSettings: vi.fn(),
@@ -259,6 +273,8 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.draft = "";
   mocks.appleSpeech = false;
   mocks.storedDraft = "";
+  mocks.reported = [];
+  mocks.phases = new Map();
 }
 
 function setDestination(environmentId: string | null) {
@@ -274,6 +290,7 @@ function Probe(props: {
   readonly showWizard?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
+  readonly showMicrophone?: boolean;
 }) {
   const value = useEnvironmentSpeechInput({
     environmentId: THREAD_ENV as EnvironmentId,
@@ -299,6 +316,10 @@ function Probe(props: {
   useLayoutEffect(() => {
     mocks.voice = value;
   });
+  if (props.showMicrophone)
+    return value.unavailable ? (
+      <ComposerSpeechUnavailableButton unavailable={value.unavailable} />
+    ) : null;
   return props.showWizard ? (
     <VoiceInputSetup
       {...value.setup}
@@ -376,6 +397,81 @@ it.each([
     expect(mocks.voice.available).toBe(false);
   },
 );
+
+// The draft lives on a second, remotely added environment while audio goes elsewhere: the
+// microphone must stay on screen and name why it cannot record, never vanish.
+it.each([
+  [
+    "the chosen environment is not in this window",
+    "environment-missing",
+    () => mocks.connected.delete("env-a"),
+  ],
+  [
+    "this connection may not operate there",
+    "no-permission",
+    () => mocks.canDictate.delete("env-a"),
+  ],
+  [
+    "the chosen environment cannot transcribe",
+    "environment-unsupported",
+    () => mocks.voiceCapable.delete("env-a"),
+  ],
+])(
+  "keeps the microphone with a reason when %s, choosing another destination over the field",
+  async (_, reason, breakDestination) => {
+    setup({ destination: "env-a" });
+    breakDestination();
+    await using screen = await render(<Probe showMicrophone />);
+    const before = screen.router?.state.location.pathname;
+    expect(mocks.voice.available).toBe(false);
+    expect(mocks.voice.unavailable?.reason).toBe(reason);
+    expect(mocks.reported.at(-1)).toEqual([reason, "env-a"]);
+    const button = page.getByRole("button", { name: /transcribe/i });
+    await expect.element(button).toHaveAttribute("data-voice-unavailable", reason);
+    await button.click();
+    // The choice opens over the field; a draft typed there is never navigated away from.
+    await page.getByRole("button", { name: "env-b" }).click();
+    expect(screen.router?.state.location.pathname).toBe(before);
+    await expect.element(button).not.toBeInTheDocument();
+    expect(mocks.voice.available).toBe(true);
+    expect(mocks.voice.transcriptionEnvironmentId).toBe("env-b");
+    // Choosing prepares the new destination; nothing records until the person starts.
+    expect(mocks.microphoneRequests).toEqual([]);
+    expect(mocks.transcribeCalls).toEqual([]);
+  },
+);
+
+it("hides the microphone when voice was turned off on purpose", async () => {
+  setup({ destination: "env-a" });
+  setDestination(null);
+  await using _screen = await render(<Probe showMicrophone />);
+  expect(mocks.voice.available).toBe(false);
+  expect(mocks.voice.unavailable).toBeNull();
+  expect(mocks.reported.filter(([reason]) => reason !== null)).toEqual([]);
+});
+
+it("says a secure address is needed once, where the browser cannot record", async () => {
+  setup({ destination: "env-a" });
+  using _worklet = stubGlobal("AudioWorkletNode", undefined);
+  await using _screen = await render(<Probe showMicrophone />);
+  expect(mocks.voice.unavailable?.reason).toBe("browser");
+  await expect
+    .element(page.getByRole("button", { name: /secure address/i }))
+    .toHaveAttribute("data-voice-unavailable", "browser");
+});
+
+it("waits for a reconnecting destination to settle before calling it offline", async () => {
+  using _timers = fakeTimers();
+  setup({ destination: "env-a" });
+  mocks.connected.delete("env-a");
+  mocks.phases.set("env-a", "reconnecting");
+  await using _screen = await render(<Probe showMicrophone />);
+  expect(mocks.voice.unavailable).toBeNull();
+  expect(mocks.reported.filter(([reason]) => reason !== null)).toEqual([]);
+  await act(() => vi.advanceTimersByTimeAsync(5_000));
+  expect(mocks.voice.unavailable?.reason).toBe("environment-offline");
+  expect(mocks.reported.at(-1)).toEqual(["environment-offline", "env-a"]);
+});
 
 it.each([["revoked", null]])(
   "abandons an in-progress recording when consent is %s",

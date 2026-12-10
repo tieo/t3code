@@ -5,6 +5,7 @@ import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import {
   ComposerSpeechButton,
   ComposerSpeechRecordingPill,
+  ComposerSpeechUnavailableButton,
 } from "~/components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -105,6 +106,8 @@ export function TextFieldSpeechControls({
           disabled={disabled}
           onStart={() => void speech.start()}
         />
+      ) : speech.unavailable ? (
+        <ComposerSpeechUnavailableButton size="compact" unavailable={speech.unavailable} />
       ) : null}
       <VoiceInputSetup
         environmentId={speech.transcriptionEnvironmentId}
