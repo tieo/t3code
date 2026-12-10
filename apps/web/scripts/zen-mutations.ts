@@ -157,8 +157,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        "        onlyHere(outbox, then.id) &&\n        !takesHanded(op) &&\n        outbox.adopted[then.id] === undefined\n",
-        "        true\n",
+        "      return onlyHere(outbox, then.id) && !takesHanded(op) && outbox.adopted[then.id] === undefined;",
+        "      return true;",
       ],
     ],
   },
@@ -706,8 +706,8 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     file: "zenMachine.ts",
     edits: [
       [
-        "        droppedHere.has(op.entry.commandId) ||",
-        "        (droppedHere.has(op.entry.commandId) && false) ||",
+        "        droppedHere.has(op.entry.commandId)\n      )",
+        "        (droppedHere.has(op.entry.commandId) && false)\n      )",
       ],
     ],
   },
@@ -866,10 +866,10 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     ],
   },
   {
-    name: "R84 a handed on take-back forgets what it removed",
+    name: "R84 a take-back forgets what it took back",
     rule: "pins reach the agent",
     file: "zenMachine.ts",
-    edits: [["        return [held.length > 0 ? { ...op, held } : op];", "        return [op];"]],
+    edits: [["        ...(held.length > 0 ? { held } : {}),\n", ""]],
   },
   {
     name: "R85 a queueing the store turned down reads as maybe landed",
@@ -973,7 +973,12 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     name: "R98 a take-back of notes handed on ends here while the store refuses it",
     rule: "delivered once",
     file: "zenMachine.ts",
-    edits: [["        !takesHanded(op) &&\n        outbox.adopted", "        outbox.adopted"]],
+    edits: [
+      [
+        "onlyHere(outbox, then.id) && !takesHanded(op) && outbox",
+        "onlyHere(outbox, then.id) && outbox",
+      ],
+    ],
   },
   {
     name: "R101 a take-back where the store holds another answer leaves a late copy free",
@@ -996,12 +1001,7 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
     name: "R103 a take-back of an entry taken from a hand-off ends here while the store refuses it",
     rule: "pins reach the agent",
     file: "zenMachine.ts",
-    edits: [
-      [
-        "        !takesHanded(op) &&\n        outbox.adopted[then.id] === undefined\n",
-        "        !takesHanded(op)\n",
-      ],
-    ],
+    edits: [["!takesHanded(op) && outbox.adopted[then.id] === undefined;", "!takesHanded(op);"]],
   },
   {
     name: "R104 a take-back the store never held leaves the notes it took back free",
