@@ -6,12 +6,12 @@ import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
-export const ENTRY_TEXT_CAP = 1500;
+const ENTRY_TEXT_CAP = 1500;
 export const PAGE_SIZE = 5000;
 
-export type EntryKind = "user" | "assistant" | "tool_call" | "tool_result" | "compaction";
+type EntryKind = "user" | "assistant" | "tool_call" | "tool_result" | "compaction";
 
-export interface LineSummary {
+interface LineSummary {
   /** 0-based index of the line in the file. */
   readonly index: number;
   readonly uuid: string | null;
@@ -25,7 +25,7 @@ export interface LineSummary {
   readonly toolName: string | null;
 }
 
-export interface TranscriptScan {
+interface TranscriptScan {
   readonly lines: ReadonlyArray<LineSummary>;
   readonly unparseableLines: number;
   readonly lineCount: number;
@@ -33,7 +33,7 @@ export interface TranscriptScan {
 }
 
 /** Splits a byte stream on 0x0A; a line keeps no terminator, the final line may lack one. */
-export class LineSplitter {
+class LineSplitter {
   private pending: Array<Uint8Array> = [];
   private pendingLength = 0;
 
@@ -68,7 +68,7 @@ export class LineSplitter {
   }
 }
 
-export async function forEachLine(
+async function forEachLine(
   path: string,
   onLine: (line: Uint8Array, index: number) => void | Promise<void>,
   onEndsWithNewline?: (endsWithNewline: boolean) => void,
@@ -139,7 +139,7 @@ interface Classified {
   readonly toolName: string | null;
 }
 
-export function classifyRecord(record: Json): Classified {
+function classifyRecord(record: Json): Classified {
   const none: Classified = {
     kind: null,
     fullText: "",
@@ -200,7 +200,7 @@ export function classifyRecord(record: Json): Classified {
 
 const decoder = new TextDecoder("utf-8");
 
-export function summarizeLine(line: Uint8Array, index: number): LineSummary | "unparseable" {
+function summarizeLine(line: Uint8Array, index: number): LineSummary | "unparseable" {
   if (line.length === 0) return "unparseable";
   let parsed: unknown;
   try {
@@ -288,14 +288,14 @@ export class TranscriptEditRefusal extends Error {
   }
 }
 
-export interface InsertedEntry {
+interface InsertedEntry {
   readonly uuid: string;
   readonly parentUuid: string;
   readonly role: "user" | "assistant";
   readonly text: string;
 }
 
-export interface RewritePlan {
+interface RewritePlan {
   readonly editedText: ReadonlyMap<string, string>;
   readonly deleted: ReadonlySet<string>;
   /** uuid -> replacement parentUuid (null = root). */
@@ -306,7 +306,7 @@ export interface RewritePlan {
 }
 
 /** Every entry that goes with the entries a user deletes: tool calls and their results. */
-export function expandDeletion(
+function expandDeletion(
   lines: ReadonlyArray<LineSummary>,
   uuids: ReadonlyArray<string>,
 ): ReadonlySet<string> {
@@ -432,7 +432,7 @@ export function planRewrite(
 }
 
 /** Chain problems of a transcript state, by entry: a parent that is gone, a result without its call. */
-export function chainProblems(
+function chainProblems(
   lines: ReadonlyArray<LineSummary>,
   plan: RewritePlan | null,
 ): ReadonlyArray<string> {
