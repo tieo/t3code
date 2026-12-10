@@ -1,5 +1,6 @@
 import type { ProviderInstanceEnvironment } from "@t3tools/contracts";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
+import { withoutErrorReportingEnv } from "@t3tools/shared/errorReporting";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { vendorCliInstallDirectories } from "@t3tools/shared/vendorCliInstall";
 import * as Effect from "effect/Effect";
@@ -43,8 +44,9 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   environment: ProviderInstanceEnvironment | undefined,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ) {
-  // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's.
-  const hostEnv = stripAppImageRuntimeEnv(baseEnv);
+  // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the
+  // system's, and the server's error intake must not receive an agent's dev servers.
+  const hostEnv = withoutErrorReportingEnv(stripAppImageRuntimeEnv(baseEnv));
   if (!environment || environment.length === 0) {
     return hostEnv;
   }

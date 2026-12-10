@@ -248,17 +248,25 @@ describe("createErrorReporter", () => {
     expect(posted[0]?.event.message).toEqual({ formatted: "desk reconnecting for 5 min" });
   });
 
-  it("reports a failed post to onSendFailure and never to itself", async () => {
-    const failures: unknown[] = [];
+  it("tells of failing posts once when they start and once with the count when they stop", async () => {
+    const failures: Array<{ readonly cause: unknown; readonly failed: number }> = [];
+    let online = false;
     const { reporter } = harness({
       fetch: async () => {
-        throw new Error("offline");
+        if (!online) throw new Error("offline");
+        return new Response(null, { status: 200 });
       },
-      onSendFailure: (cause) => failures.push(cause),
+      onSendFailure: (failure) => failures.push(failure),
     });
-    reporter.report({ kind: "rpc", error: new Error("x") });
+    for (let index = 0; index < 3; index++) {
+      reporter.report({ kind: "rpc", error: new Error(`failure ${"x".repeat(index)}`) });
+      await reporter.flush();
+    }
+    online = true;
+    reporter.report({ kind: "rpc", error: new Error("after") });
     await reporter.flush();
-    expect(failures).toHaveLength(1);
+    expect(failures.map((failure) => failure.failed)).toEqual([1, 3]);
+    expect(String(failures[0]?.cause)).toContain("offline");
   });
 });
 
