@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 /** How long a read that names a seen revision waits for a change before it answers anyway. */
@@ -41,12 +42,16 @@ const configuredHome = (
 function providersReadout(
   providers: ReadonlyArray<ServerProvider>,
   instances: ProviderInstanceConfigMap | undefined,
+  resolvedHomes: ReadonlyMap<string, string | null>,
 ): ProvidersReadout {
   const entries = providers.map((provider): ProviderReadoutEntry => ({
     instanceId: provider.instanceId,
     driver: provider.driver,
     enabled: provider.enabled,
     ...configuredHome(instances, provider.instanceId),
+    ...(resolvedHomes.has(provider.instanceId)
+      ? { resolvedHomePath: resolvedHomes.get(provider.instanceId) ?? null }
+      : {}),
     status: provider.status,
     auth: {
       status: provider.auth.status,
@@ -93,8 +98,25 @@ const make = Effect.gen(function* () {
     ),
     Effect.orElseSucceed(() => undefined),
   );
+  const instanceRegistry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  // Only an instance that started knows its home; one that did not is left out as unknown.
+  const resolvedHomes = (providers: ReadonlyArray<ServerProvider>) =>
+    Effect.forEach(providers, (provider) =>
+      Effect.map(instanceRegistry.getInstance(provider.instanceId), (instance) =>
+        instance === undefined
+          ? undefined
+          : ([provider.instanceId, instance.homePath ?? null] as const),
+      ),
+    ).pipe(
+      Effect.map(
+        (entries) =>
+          new Map(entries.filter((entry): entry is NonNullable<typeof entry> => !!entry)),
+      ),
+    );
   const readout = (providers: ReadonlyArray<ServerProvider>) =>
-    Effect.map(instances, (configs) => providersReadout(providers, configs));
+    Effect.zipWith(instances, resolvedHomes(providers), (configs, homes) =>
+      providersReadout(providers, configs, homes),
+    );
   const current = Effect.flatMap(registry.getProviders, readout);
 
   const read = Effect.fn("ProviderReadout.read")(function* (input: { readonly after?: string }) {
