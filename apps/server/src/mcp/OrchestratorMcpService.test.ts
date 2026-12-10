@@ -2525,7 +2525,7 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
-  it.effect("lists each model's usage and refuses a task on a model that is out of usage", () =>
+  it.effect("lists each model's usage and refuses a task or a prompted thread on a full model", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-12-10T12:00:00.000Z"));
       const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
@@ -2654,6 +2654,16 @@ describe("OrchestratorMcpService provider resolution", () => {
           .pipe(Effect.flip);
         assert.equal(error.code, "provider_unavailable");
         assert.include(error.message, "out of usage until 2026-12-14T00:34:56.000Z");
+        assert.deepEqual(yield* Ref.get(dispatched), []);
+        const target = { providerInstanceId: antigravityInstanceId, model: "gemini-neon" };
+        const threadError = yield* service
+          .createThreads(scope, {
+            threads: [{ prompt: "Summarize the diff.", target }],
+            clientRequestId: "threads-full-target",
+          })
+          .pipe(Effect.flip);
+        assert.equal(threadError.code, "provider_unavailable");
+        assert.include(threadError.message, "out of usage until 2026-12-14T00:34:56.000Z");
         assert.deepEqual(yield* Ref.get(dispatched), []);
 
         const result = yield* service.delegateTask(scope, {

@@ -3794,6 +3794,10 @@ const make = Effect.gen(function* () {
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                 skipAgentModeRefusal: isRetryOfAcceptedCreation,
               });
+              // A first prompt starts a run at once; a thread without one starts nothing yet.
+              if (request.prompt !== undefined && !isRetryOfAcceptedCreation) {
+                yield* refuseFullTarget(target.modelSelection);
+              }
               const runtimeMode = yield* resolveRuntimeMode(
                 parent.thread.runtimeMode,
                 request.runtimeMode,
