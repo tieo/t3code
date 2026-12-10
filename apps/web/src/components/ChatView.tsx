@@ -438,6 +438,7 @@ import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
+import { ThreadSyncSteps } from "./chat/ThreadSyncSteps";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
 import { useTimelineFollow } from "./chat/useTimelineFollow";
@@ -4058,8 +4059,13 @@ export default function ChatView(props: ChatViewProps) {
                   isPreparingWorktree={isPreparingWorktree}
                   footer={timelineFooter}
                   footerStatus={
-                    shownThreadSyncPhase === null ? null : (
+                    shownThreadSyncPhase === null ? null : routeThreadDetailRef === null ? (
                       <ThreadSyncStatus phase={shownThreadSyncPhase} />
+                    ) : (
+                      <ThreadSyncSteps
+                        threadRef={routeThreadDetailRef}
+                        fallback={<ThreadSyncStatus phase={shownThreadSyncPhase} />}
+                      />
                     )
                   }
                   listRef={legendListRef}

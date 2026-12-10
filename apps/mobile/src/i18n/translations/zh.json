@@ -12904,5 +12904,19 @@
     "That address claims to be ",
     ["host"],
     ", which is already saved. Add it as a route from that environment's settings instead."
-  ]
+  ],
+  "81637e5d81ca080e": "正在连接",
+  "856411d67be57bfd": "正在等待主机",
+  "ac6304414cd463b7": "主机未响应",
+  "5f6eb55fb8561ce9": "正在加载消息",
+  "08e4f118ba567126": "等待重试",
+  "93cfd8e31bfc1431": "同步详情",
+  "b29e8a539f3e812e": [["seconds"], " 秒"],
+  "b26e42117423d690": "重试倒计时",
+  "dfc9f9d3c7783a05": "路由检查",
+  "005ae91c67986431": "打开套接字",
+  "d9f51aa633114ebb": "主机配置",
+  "84173d68900b5a55": "消息",
+  "368eb73a01ecd1b4": "同步",
+  "5faf0c9cfdacd037": "上一次尝试"
 }

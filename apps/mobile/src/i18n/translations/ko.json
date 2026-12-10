@@ -13208,5 +13208,19 @@
     "That address claims to be ",
     ["host"],
     ", which is already saved. Add it as a route from that environment's settings instead."
-  ]
+  ],
+  "81637e5d81ca080e": "연결 중",
+  "856411d67be57bfd": "호스트 대기 중",
+  "ac6304414cd463b7": "호스트가 응답하지 않음",
+  "5f6eb55fb8561ce9": "메시지 불러오는 중",
+  "08e4f118ba567126": "다시 시도 대기 중",
+  "93cfd8e31bfc1431": "동기화 세부 정보",
+  "b29e8a539f3e812e": [["seconds"], " 초"],
+  "b26e42117423d690": "다시 시도까지",
+  "dfc9f9d3c7783a05": "경로 확인",
+  "005ae91c67986431": "소켓 열기",
+  "d9f51aa633114ebb": "호스트 구성",
+  "84173d68900b5a55": "메시지",
+  "368eb73a01ecd1b4": "동기화",
+  "5faf0c9cfdacd037": "이전 시도"
 }

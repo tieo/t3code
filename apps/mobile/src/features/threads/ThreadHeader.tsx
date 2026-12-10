@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
+import type { ReactNode } from "react";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
@@ -27,6 +28,10 @@ import {
 export function ThreadHeader(props: {
   readonly title: string;
   readonly subtitle: string;
+  /** Android draws it in place of the title and subtitle; iOS shows `subtitle`. */
+  readonly titleContent?: ReactNode;
+  /** Opens the sync details where the header has no room to show them, on iOS. */
+  readonly syncAction?: AppBarAction;
   readonly gitControls: ThreadGitControlsProps;
   readonly onReturnToThread?: () => void;
   readonly draft?: boolean;
@@ -79,12 +84,14 @@ export function ThreadHeader(props: {
       },
     });
   }
+  if (props.syncAction) actions.unshift(props.syncAction);
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
   return (
     <AppBar
       title={props.title}
       subtitle={props.subtitle}
+      titleContent={props.titleContent}
       onBackToList={goBack}
       onCompose={props.draft ? undefined : startNewTask}
       backInSplitView={

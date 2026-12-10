@@ -1,9 +1,12 @@
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
+import { useState } from "react";
+
 import "~/index.css";
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import { SharedTooltipProvider, SharedTooltipTrigger } from "./shared-tooltip";
+import { Popover, PopoverPopup, PopoverTrigger } from "./popover";
 import { Tooltip, TooltipPopup, TooltipScrollDismissArea, TooltipTrigger } from "./tooltip";
 
 function TimelineAction({ shared }: { shared: boolean }) {
@@ -111,4 +114,86 @@ it("closes a nested tooltip when exiting both nested and enclosing triggers dire
 
   await userEvent.hover(screen.getByRole("button", { name: "Outside" }));
   await expect.element(page.getByText("Settle thread")).not.toBeInTheDocument();
+});
+
+it("opens no hover card from outside an open popover over it", async () => {
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <div className="flex flex-col gap-8 p-4">
+        <SharedTooltipTrigger label="Thread card" variant="glass" render={<button type="button" />}>
+          Thread row
+        </SharedTooltipTrigger>
+        <SharedTooltipTrigger label="Plain hint" render={<button type="button" />}>
+          Plain
+        </SharedTooltipTrigger>
+        <Popover>
+          <PopoverTrigger render={<button type="button" />}>Sync details</PopoverTrigger>
+          <PopoverPopup>
+            <SharedTooltipTrigger label="Step tooltip" render={<button type="button" />}>
+              Step
+            </SharedTooltipTrigger>
+          </PopoverPopup>
+        </Popover>
+        <span>Elsewhere</span>
+      </div>
+    </SharedTooltipProvider>,
+  );
+
+  await userEvent.hover(screen.getByText("Elsewhere"));
+  screen.getByRole("button", { name: "Sync details" }).element().focus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(page.getByRole("button", { name: "Step" })).toBeVisible();
+
+  {
+    using _timers = fakeTimers();
+    // A row that moves under a resting pointer while the popover is open, as a list re-render does.
+    await userEvent.hover(screen.getByRole("button", { name: "Thread row" }));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(document.body.textContent).not.toContain("Thread card");
+  }
+
+  await userEvent.hover(page.getByRole("button", { name: "Step" }));
+  await expect.element(page.getByText("Step tooltip")).toBeVisible();
+
+  // A plain tooltip is small and still shows beside the popover.
+  await userEvent.hover(screen.getByRole("button", { name: "Plain" }));
+  await expect.element(page.getByText("Plain hint")).toBeVisible();
+});
+
+it("shows hover cards again once an open popover unmounts without closing", async () => {
+  function Panel({ open }: { readonly open: boolean }) {
+    return open ? (
+      <Popover defaultOpen>
+        <PopoverTrigger render={<button type="button" />}>Details</PopoverTrigger>
+        <PopoverPopup>Inside</PopoverPopup>
+      </Popover>
+    ) : null;
+  }
+  function Harness() {
+    const [open, setOpen] = useState(true);
+    return (
+      <SharedTooltipProvider>
+        <div className="flex flex-col gap-8 p-4">
+          <SharedTooltipTrigger
+            label="Thread card"
+            variant="glass"
+            render={<button type="button" />}
+          >
+            Thread row
+          </SharedTooltipTrigger>
+          <button type="button" onClick={() => setOpen(false)}>
+            Remove panel
+          </button>
+          <Panel open={open} />
+        </div>
+      </SharedTooltipProvider>
+    );
+  }
+  await using screen = await render(<Harness />);
+  await expect.element(page.getByText("Inside")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Remove panel" }));
+  await expect.element(page.getByText("Inside")).not.toBeInTheDocument();
+
+  await userEvent.hover(screen.getByRole("button", { name: "Thread row" }));
+  await expect.element(page.getByText("Thread card")).toBeVisible();
 });

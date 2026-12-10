@@ -26,6 +26,7 @@ import {
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
+import { useThreadSyncStatus } from "./threadSyncStatus.ts";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   buildThreadFeed,
@@ -922,7 +923,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       };
 
   // apps/mobile shows these beside its floating working control; here they are header buttons.
+  const syncStatus = useThreadSyncStatus(threadRef, m);
+  const canRetrySync = syncStatus?.view.kind === "failed" && syncStatus.view.retryable;
   const headerActions = [
+    ...(canRetrySync
+      ? [{ id: "sync-retry", title: m(msg("Retry")), systemImage: "arrow.clockwise" }]
+      : []),
     ...(inspectorPreview === undefined
       ? []
       : [
@@ -1367,6 +1373,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               // A running git action shows here, like apps/mobile's progress toast.
               subtitle:
                 gitMenu.busy ??
+                syncStatus?.label ??
                 (environmentLabel !== undefined
                   ? `${projectTitle} · ${environmentLabel}`
                   : projectTitle),
@@ -1399,7 +1406,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   actions: {
                     items: headerActions,
                     onSelect: (id) => {
-                      if (id === "maximize") {
+                      if (id === "sync-retry") {
+                        void runAtomCommand(appAtomRegistry, threadEnvironment.retrySync, {
+                          environmentId,
+                          input: { threadId },
+                        });
+                      } else if (id === "maximize") {
                         inspectorPreview?.onMaximize();
                       } else if (id === "host-pressure" && hostPressure !== null) {
                         showThreadHostPressureNote(hostPressure);
