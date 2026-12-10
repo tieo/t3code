@@ -2581,157 +2581,159 @@ describe("OrchestratorMcpService provider resolution", () => {
     }),
   );
 
-  it.effect("lists each model's usage and refuses a task or a prompted thread on a full model", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse("2026-12-10T12:00:00.000Z"));
-      const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
-      const task = {
-        id: taskId,
-        threadId: parentThreadId,
-        runId: parentRunId,
-        parentNodeId,
-        origin: "app_owned",
-        createdBy: "agent",
-        driver: ProviderDriverKind.make("codex"),
-        providerInstanceId: codexInstanceId,
-        providerThreadId: null,
-        childThreadId,
-        nativeTaskRef: null,
-        prompt: "Summarize the diff.",
-        title: null,
-        model: "gpt-5.4",
-        status: "running",
-        result: null,
-        startedAt: null,
-        completedAt: null,
-      };
-      const reading = (usedPercent: number) => ({
-        checkedAt: "2026-12-10T11:59:00.000Z",
-        windows: [
-          {
-            id: "weekly",
-            kind: "weekly" as const,
-            label: "Weekly",
-            usedPercent,
-            resetsAt: "2026-12-14T00:34:56.000Z",
-          },
-        ],
-      });
-      let delegated = false;
-      const layerDependencies = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          hasReceipt: () => Effect.succeed(false),
-          assertProviderInstanceEnabled: () => Effect.void,
-          isProviderInstanceEnabledForProject: () => Effect.succeed(true),
-          getThreadRecords: (threadId) =>
-            Effect.succeed(
-              threadId === parentThreadId
-                ? parentProjection(delegated ? [task] : [])
-                : childProjection,
-            ),
-          dispatch: (command) =>
-            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
-              Effect.andThen(
-                Effect.sync(() => {
-                  delegated = true;
-                }),
+  it.effect(
+    "lists each model's usage and refuses a task or a prompted thread on a full model",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-10T12:00:00.000Z"));
+        const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
+        const task = {
+          id: taskId,
+          threadId: parentThreadId,
+          runId: parentRunId,
+          parentNodeId,
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: codexInstanceId,
+          providerThreadId: null,
+          childThreadId,
+          nativeTaskRef: null,
+          prompt: "Summarize the diff.",
+          title: null,
+          model: "gpt-5.4",
+          status: "running",
+          result: null,
+          startedAt: null,
+          completedAt: null,
+        };
+        const reading = (usedPercent: number) => ({
+          checkedAt: "2026-12-10T11:59:00.000Z",
+          windows: [
+            {
+              id: "weekly",
+              kind: "weekly" as const,
+              label: "Weekly",
+              usedPercent,
+              resetsAt: "2026-12-14T00:34:56.000Z",
+            },
+          ],
+        });
+        let delegated = false;
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            hasReceipt: () => Effect.succeed(false),
+            assertProviderInstanceEnabled: () => Effect.void,
+            isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+            getThreadRecords: (threadId) =>
+              Effect.succeed(
+                threadId === parentThreadId
+                  ? parentProjection(delegated ? [task] : [])
+                  : childProjection,
               ),
-              Effect.as({
-                sequence: 1,
-                storedEvents: [
-                  {
-                    sequence: 1,
-                    commandId: null,
-                    event: { type: "subagent.updated", payload: task },
-                  },
-                ],
-              } as never),
-            ),
-        }),
-        providerRegistryLayer([
-          {
-            ...providerSnapshot({
-              instanceId: codexInstanceId,
-              driver: ProviderDriverKind.make("codex"),
-              model: "gpt-5.4",
-            }),
-            usageLimits: reading(20),
-          },
-          {
-            ...providerSnapshot({
-              instanceId: antigravityInstanceId,
-              driver: ProviderDriverKind.make("antigravity"),
-              model: "gemini-neon",
-            }),
-            usageLimits: reading(100),
-          },
-          providerSnapshot({
-            instanceId: ProviderInstanceId.make("opencode"),
-            driver: ProviderDriverKind.make("opencode"),
-            model: "oc-model",
+            dispatch: (command) =>
+              Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    delegated = true;
+                  }),
+                ),
+                Effect.as({
+                  sequence: 1,
+                  storedEvents: [
+                    {
+                      sequence: 1,
+                      commandId: null,
+                      event: { type: "subagent.updated", payload: task },
+                    },
+                  ],
+                } as never),
+              ),
           }),
-        ]),
-        adapterRegistryLayer([
-          codexInstanceId,
-          antigravityInstanceId,
-          ProviderInstanceId.make("opencode"),
-        ]),
-        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        ServerSettings.layerTest(),
-      );
-
-      yield* Effect.gen(function* () {
-        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const capabilities = yield* service.capabilities(scope);
-        const usage = Object.fromEntries(
-          capabilities.providers.map((provider) => [
-            provider.providerInstanceId,
-            provider.models[0]?.usage,
+          providerRegistryLayer([
+            {
+              ...providerSnapshot({
+                instanceId: codexInstanceId,
+                driver: ProviderDriverKind.make("codex"),
+                model: "gpt-5.4",
+              }),
+              usageLimits: reading(20),
+            },
+            {
+              ...providerSnapshot({
+                instanceId: antigravityInstanceId,
+                driver: ProviderDriverKind.make("antigravity"),
+                model: "gemini-neon",
+              }),
+              usageLimits: reading(100),
+            },
+            providerSnapshot({
+              instanceId: ProviderInstanceId.make("opencode"),
+              driver: ProviderDriverKind.make("opencode"),
+              model: "oc-model",
+            }),
           ]),
+          adapterRegistryLayer([
+            codexInstanceId,
+            antigravityInstanceId,
+            ProviderInstanceId.make("opencode"),
+          ]),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ServerSettings.layerTest(),
         );
-        assert.deepEqual(usage, {
-          [codexInstanceId]: { state: "room" },
-          [antigravityInstanceId]: { state: "full", resetsAt: "2026-12-14T00:34:56.000Z" },
-          opencode: { state: "unknown" },
-        });
 
-        const error = yield* service
-          .delegateTask(scope, {
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const capabilities = yield* service.capabilities(scope);
+          const usage = Object.fromEntries(
+            capabilities.providers.map((provider) => [
+              provider.providerInstanceId,
+              provider.models[0]?.usage,
+            ]),
+          );
+          assert.deepEqual(usage, {
+            [codexInstanceId]: { state: "room" },
+            [antigravityInstanceId]: { state: "full", resetsAt: "2026-12-14T00:34:56.000Z" },
+            opencode: { state: "unknown" },
+          });
+
+          const error = yield* service
+            .delegateTask(scope, {
+              task: "Summarize the diff.",
+              target: { providerInstanceId: antigravityInstanceId, model: "gemini-neon" },
+              mode: "async",
+              clientRequestId: "delegate-full-target",
+            })
+            .pipe(Effect.flip);
+          assert.equal(error.code, "provider_unavailable");
+          assert.include(error.message, "out of usage until 2026-12-14T00:34:56.000Z");
+          assert.deepEqual(yield* Ref.get(dispatched), []);
+          const target = { providerInstanceId: antigravityInstanceId, model: "gemini-neon" };
+          const threadError = yield* service
+            .createThreads(scope, {
+              threads: [{ prompt: "Summarize the diff.", target }],
+              clientRequestId: "threads-full-target",
+            })
+            .pipe(Effect.flip);
+          assert.equal(threadError.code, "provider_unavailable");
+          assert.include(threadError.message, "out of usage until 2026-12-14T00:34:56.000Z");
+          assert.deepEqual(yield* Ref.get(dispatched), []);
+
+          const result = yield* service.delegateTask(scope, {
             task: "Summarize the diff.",
-            target: { providerInstanceId: antigravityInstanceId, model: "gemini-neon" },
+            target: { providerInstanceId: codexInstanceId },
             mode: "async",
-            clientRequestId: "delegate-full-target",
-          })
-          .pipe(Effect.flip);
-        assert.equal(error.code, "provider_unavailable");
-        assert.include(error.message, "out of usage until 2026-12-14T00:34:56.000Z");
-        assert.deepEqual(yield* Ref.get(dispatched), []);
-        const target = { providerInstanceId: antigravityInstanceId, model: "gemini-neon" };
-        const threadError = yield* service
-          .createThreads(scope, {
-            threads: [{ prompt: "Summarize the diff.", target }],
-            clientRequestId: "threads-full-target",
-          })
-          .pipe(Effect.flip);
-        assert.equal(threadError.code, "provider_unavailable");
-        assert.include(threadError.message, "out of usage until 2026-12-14T00:34:56.000Z");
-        assert.deepEqual(yield* Ref.get(dispatched), []);
-
-        const result = yield* service.delegateTask(scope, {
-          task: "Summarize the diff.",
-          target: { providerInstanceId: codexInstanceId },
-          mode: "async",
-          clientRequestId: "delegate-room-target",
-        });
-        assert.equal(result.status, "running");
-        assert.equal((yield* Ref.get(dispatched)).length, 1);
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
-    }),
+            clientRequestId: "delegate-room-target",
+          });
+          assert.equal(result.status, "running");
+          assert.equal((yield* Ref.get(dispatched)).length, 1);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+      }),
   );
 
   it.effect.each(["async", "wait"] as const)(
