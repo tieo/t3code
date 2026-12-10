@@ -2724,6 +2724,9 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       "overlapping",
       "after-cancel",
       "cancelled",
+      // The child's own background command finished after it reported: its completion notice
+      // starts a run, which the parent gets as one more result, never the original's again.
+      "background-notice",
     ] as const;
     it.effect.each(outcomes)(
       "delivers a %s follow-up independently of the original task",
@@ -2808,19 +2811,38 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             ],
           });
           const messageId = MessageId.make(`message:followup-${outcome}`);
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            createdBy: outcome === "failed" ? "user" : "agent",
-            creationSource: outcome === "failed" ? "web" : "mcp",
-            commandId: CommandId.make(`command:followup-send-${outcome}`),
-            threadId: child.childThreadId,
-            // `t3 thread send` and unscoped MCP sessions carry no sender thread.
-            ...(outcome === "completed" ? {} : { senderThreadId: parentThreadId }),
-            messageId,
-            text: "Check the same work again.",
-            attachments: [],
-            dispatchMode: { type: "start_immediately" },
-          });
+          yield* orchestrator.dispatch(
+            outcome === "background-notice"
+              ? {
+                  type: "message.dispatch",
+                  createdBy: "agent",
+                  creationSource: "server",
+                  commandId: CommandId.make(`command:followup-send-${outcome}`),
+                  threadId: child.childThreadId,
+                  messageId,
+                  text: "Background command completed: vp build",
+                  attachments: [],
+                  notification: {
+                    source: { kind: "command" },
+                    outcome: "completed",
+                    summary: "Background command completed",
+                  },
+                  dispatchMode: { type: "queue_after_active" },
+                }
+              : {
+                  type: "message.dispatch",
+                  createdBy: outcome === "failed" ? "user" : "agent",
+                  creationSource: outcome === "failed" ? "web" : "mcp",
+                  commandId: CommandId.make(`command:followup-send-${outcome}`),
+                  threadId: child.childThreadId,
+                  // `t3 thread send` and unscoped MCP sessions carry no sender thread.
+                  ...(outcome === "completed" ? {} : { senderThreadId: parentThreadId }),
+                  messageId,
+                  text: "Check the same work again.",
+                  attachments: [],
+                  dispatchMode: { type: "start_immediately" },
+                },
+          );
           const childProjection = yield* orchestrator.getThreadProjection(child.childThreadId);
           let run = childProjection.runs.find((row) => row.userMessageId === messageId)!;
           assert.isDefined(run.delegatedTaskId);
@@ -2960,7 +2982,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                       : outcome === "restarted" ||
                           outcome === "overlapping" ||
                           outcome === "after-cancel" ||
-                          outcome === "cancelled"
+                          outcome === "cancelled" ||
+                          outcome === "background-notice"
                         ? "completed"
                         : outcome,
                   startedAt: now,
@@ -2996,7 +3019,10 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             followup.status,
             outcome === "stopped" || outcome === "cancelled"
               ? "interrupted"
-              : outcome === "restarted" || outcome === "overlapping" || outcome === "after-cancel"
+              : outcome === "restarted" ||
+                  outcome === "overlapping" ||
+                  outcome === "after-cancel" ||
+                  outcome === "background-notice"
                 ? "completed"
                 : outcome,
           );
