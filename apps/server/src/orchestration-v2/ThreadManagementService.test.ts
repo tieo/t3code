@@ -177,16 +177,69 @@ it.effect(
   },
 );
 
+const agyGemini = { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini-neon" };
+const seatBOpus = { instanceId: ProviderInstanceId.make("seat-b"), model: "claude-opus" };
+
 it.effect.each([
-  { label: "with no run yet starts on the list's first entry with room", runs: null },
-  { label: "with a run already keeps its model", runs: 1 },
-])("an imported session's first message $label", ({ runs }) => {
+  {
+    label: "an imported session's first message starts on the list's first entry with room",
+    thread: { importedModelSelection: true, modelSelection: agyGemini },
+    runs: null,
+    expected: {
+      modelSelection: seatBOpus,
+      fullModelPick: agyGemini,
+      fullModelPickReason: "model_list",
+    },
+  },
+  {
+    label: "an imported session's first message keeps its model once a run exists",
+    agyUsed: 10,
+    thread: { importedModelSelection: true, modelSelection: agyGemini },
+    runs: 1,
+    expected: { modelSelection: undefined, fullModelPick: undefined },
+  },
+  {
+    label: "an imported session's model picked in the UI or by t3_thread_configure wins",
+    agyUsed: 10,
+    thread: { modelSelection: agyGemini },
+    runs: null,
+    expected: { modelSelection: undefined, fullModelPick: undefined },
+  },
+  {
+    label:
+      "a composer still on the model the server moved the thread off runs on the thread's model",
+    thread: { modelSelection: seatBOpus },
+    runs: 1,
+    latestRun: { modelSelection: seatBOpus, fullModelPick: agyGemini },
+    send: { modelSelection: agyGemini },
+    expected: { modelSelection: seatBOpus, fullModelPick: undefined },
+  },
+  {
+    label: "a pick of that model made over the model the thread moved to still switches back",
+    thread: { modelSelection: seatBOpus },
+    runs: 1,
+    latestRun: { modelSelection: seatBOpus, fullModelPick: agyGemini },
+    send: { modelSelection: agyGemini, modelPickBasis: seatBOpus },
+    expected: { modelSelection: agyGemini, fullModelPick: undefined },
+  },
+  {
+    label:
+      "a send to a model the thread hit its limit on goes elsewhere though its readings are stale",
+    thread: { modelSelection: agyGemini },
+    runs: 1,
+    limited: [
+      { instanceId: "antigravity", model: "gemini-neon", resetAt: "2026-10-19T18:00:00.000Z" },
+    ],
+    readingsAt: "2026-10-19T09:00:00.000Z",
+    expected: { modelSelection: seatBOpus, fullModelPick: agyGemini },
+  },
+] as const)("$label", (scenario) => {
   const threadId = ThreadId.make("import:claudeAgent:session");
   const projectId = ProjectId.make("project:thread-management:import");
   const claudeAgent = ProviderDriverKind.make("claudeAgent");
   const antigravity = ProviderDriverKind.make("antigravity");
-  const sent: Array<{ readonly type: string; readonly modelSelection?: { instanceId: string } }> =
-    [];
+  const runs = scenario.runs;
+  const sent: Array<Record<string, unknown>> = [];
   const seat = (instanceId: string, driver: ProviderDriverKind, usedPercent: number) => ({
     instanceId: ProviderInstanceId.make(instanceId),
     driver,
@@ -196,7 +249,10 @@ it.effect.each([
     auth: { status: "authenticated" },
     models: [{ slug: driver === claudeAgent ? "claude-opus" : "gemini-neon", name: "Model" }],
     usageLimits: {
-      checkedAt: "2026-10-19T11:59:00.000Z",
+      checkedAt:
+        driver === antigravity && "readingsAt" in scenario
+          ? scenario.readingsAt
+          : "2026-10-19T11:59:00.000Z",
       windows: [
         {
           id: "session",
@@ -212,7 +268,7 @@ it.effect.each([
     providerInstanceId: ProviderInstanceId.make(instanceId),
     driver,
     nativeThreadRef: native ? { driver, nativeId: "session", strength: "strong" } : null,
-    firstRunOrdinal: runs,
+    firstRunOrdinal: native ? null : runs,
     lastRunOrdinal: native ? null : runs,
   });
   const layerTest = ThreadManagementService.layer.pipe(
@@ -220,10 +276,20 @@ it.effect.each([
     Layer.provide(
       Layer.mock(ProviderRegistry.ProviderRegistry)({
         getProviders: Effect.succeed([
-          seat("antigravity", antigravity, 100),
+          seat(
+            "antigravity",
+            antigravity,
+            "agyUsed" in scenario || "readingsAt" in scenario ? 10 : 100,
+          ),
           seat("claudeAgent", claudeAgent, 100),
           seat("seat-b", claudeAgent, 20),
         ] as never),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getThreadUsageLimits: () =>
+          Effect.succeed(("limited" in scenario ? scenario.limited : []) as never),
       }),
     ),
     Layer.provide(
@@ -235,26 +301,24 @@ it.effect.each([
               projectId,
               deletedAt: null,
               historyOrigin: "v1_import",
-              // A stored model the import never chose, on a full seat.
-              modelSelection: {
-                instanceId: ProviderInstanceId.make("antigravity"),
-                model: "gemini-neon",
-              },
+              ...scenario.thread,
             },
             providerThreads: [
               providerThread("claudeAgent", claudeAgent, true),
               ...(runs === null ? [] : [providerThread("antigravity", antigravity, false)]),
             ],
+            runs: "latestRun" in scenario ? [scenario.latestRun] : [],
           } as unknown as OrchestrationV2ThreadProjection),
         dispatch: (command) =>
           Effect.sync(() => {
-            sent.push(command);
+            sent.push(command as never);
             return { sequence: 1, storedEvents: [] } as never;
           }),
       }),
     ),
     Layer.provide(
       ServerSettings.layerTest({
+        continueLimitedThreadsDownModelChain: true,
         modelChain: [
           { driver: claudeAgent, model: "claude-opus", seatGroup: "personal" },
           { driver: antigravity, model: "gemini-neon", seatGroup: "personal" },
@@ -294,11 +358,12 @@ it.effect.each([
       dispatchMode: { type: "start_immediately" },
       createdBy: "agent",
       creationSource: "mcp",
+      ...("send" in scenario ? scenario.send : {}),
     });
-    const command = sent[0];
-    expect(
-      command?.type === "message.dispatch" ? command.modelSelection?.instanceId : undefined,
-    ).toBe(runs === null ? "seat-b" : undefined);
+    expect(sent[0]).toMatchObject({ type: "message.dispatch" });
+    for (const [key, value] of Object.entries(scenario.expected)) {
+      expect(sent[0]?.[key]).toEqual(value);
+    }
   }).pipe(Effect.provide(layerTest));
 });
 
