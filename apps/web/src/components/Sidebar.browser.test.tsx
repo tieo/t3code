@@ -58,7 +58,7 @@ import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
-import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
+import { sidebarLayoutCardHeightRem, SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
 
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
@@ -299,15 +299,10 @@ describe("sidebar render isolation", () => {
     expect(rowRenders() - beforeHold, "rows without a jump hint re-rendered").toBe(2);
     const beforeRelease = rowRenders();
     await userEvent.keyboard(`{/${modifier}}`);
-    // The virtual list lays rows out on its own frames; let them settle before reading.
+    // Rows the virtual list renders on its own frames after the release must not bring labels back.
     await act(() => vi.advanceTimersByTime(100));
     expect(rowRenders()).toBeGreaterThan(beforeRelease);
-    const lastLabelByThread = new Map(
-      vi
-        .mocked(SortableThreadRow)
-        .mock.calls.map(([props]) => [props.thread.id, props.jumpLabel] as const),
-    );
-    expect([...lastLabelByThread.values()].filter((label) => label !== null)).toEqual([]);
+    expect(jumpLabelsSince(beforeRelease)).toEqual([]);
   });
 
   it("virtualizes a large projects menu, isolates thread rows, and defers offscreen and flyby favicons", async () => {
@@ -906,10 +901,11 @@ describe("sidebar thread card layout", () => {
       heights: [82, 82, 82, 82, 82],
     },
     {
-      // Under Fit, only the long title takes a second line.
+      // Under Fit, only the long title takes a second line; the list reserves one line.
       name: "title wrapping onto two lines",
       layout: { middle: ["title:wrap"] },
       heights: [82, 102, 82, 82, 82],
+      reserved: 82,
     },
     {
       // Same height reserves the second line on every card.
@@ -1120,6 +1116,17 @@ describe("sidebar thread card layout", () => {
     if (!("hidden" in layout && layout.hidden.includes("pullRequest"))) {
       await expect.element(screen.getByRole("link", { name: /PR #4242/ })).toBeInTheDocument();
     }
+    // The list reserves a typical card's height before measuring any: the most common height here,
+    // or one line for a title that grows.
+    const typical = heights.toSorted(
+      (a, b) =>
+        heights.filter((height) => height === b).length -
+        heights.filter((height) => height === a).length,
+    )[0];
+    expect(
+      sidebarLayoutCardHeightRem(resolveSidebarRowLayout(layout)) * 16 + 4,
+      "reserved card height",
+    ).toBe("reserved" in row ? row.reserved : typical);
     for (const [index, state] of states.entries()) {
       const item = screen.container.querySelector<HTMLElement>(
         `[data-thread-item$="thread-${state}"]`,
