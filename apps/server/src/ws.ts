@@ -6,6 +6,7 @@ import {
   InfoItemsError,
   type InfoItemId,
   OrchestrationDispatchCommandError,
+  ProviderInstanceId,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -352,6 +353,7 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import { makeSessionEditorTabs } from "./sessionEditor/SessionEditorTabs.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as SessionEditor from "./sessionEditor/SessionEditor.ts";
+import * as SessionEditorPending from "./sessionEditor/SessionEditorPending.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 
@@ -2166,6 +2168,7 @@ export const layerWsRpc = (
       const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
       const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
       const sessionEditor = yield* SessionEditor.SessionEditor;
+      const sessionEditorPending = yield* SessionEditorPending.SessionEditorPending;
       const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
       const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
       const keybindings = yield* Keybindings.Keybindings;
@@ -2213,7 +2216,7 @@ export const layerWsRpc = (
         claudeHomes: (instanceId) =>
           serverSettings.getSettings.pipe(
             Effect.map((settings) => {
-              const instance = settings.providerInstances[instanceId];
+              const instance = settings.providerInstances[ProviderInstanceId.make(instanceId)];
               const environment = instance?.environment?.findLast(
                 (variable) => variable.name === "CLAUDE_CONFIG_DIR",
               )?.value;
@@ -4220,6 +4223,11 @@ export const layerWsRpc = (
         [WS_METHODS.sessionEditorReadEntry]: (input) => sessionEditor.readEntry(input),
         [WS_METHODS.sessionEditorApply]: (input) => sessionEditor.apply(input),
         [WS_METHODS.sessionEditorPutBack]: (input) => sessionEditor.putBack(input),
+        [WS_METHODS.sessionEditorArmApply]: (input) => sessionEditorPending.arm(input),
+        [WS_METHODS.sessionEditorDisarmApply]: (input) =>
+          sessionEditorPending.disarm(input.threadId).pipe(Effect.map((disarmed) => ({ disarmed }))),
+        [WS_METHODS.sessionEditorGetPendingApply]: (input) =>
+          sessionEditorPending.get(input.threadId),
         [WS_METHODS.assetsCreateUrl]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
