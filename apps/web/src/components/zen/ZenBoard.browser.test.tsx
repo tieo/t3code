@@ -40,7 +40,7 @@ const board: Board = {
     { id: "quiet", rows: [] },
   ],
   counts: { all: 2, need: 2, new: 0, working: 0 },
-  usage: { known: true, seats: [], firstBack: null },
+  usage: { seats: [], limited: [], firstBack: null, attention: false },
 };
 
 function setup() {
@@ -155,11 +155,54 @@ describe("Zen board rows", () => {
     await expect.element(page.getByText("Working", { exact: true }).first()).toBeVisible();
   });
 
-  it("shows usage as unknown while no provider has reported it", async () => {
+  it("shows usage as not fully read while a seat has not been read", async () => {
     await using _screen = await render(
-      ui(withRows([], { known: false, seats: [], firstBack: null })),
+      ui(withRows([], {
+          seats: [
+            {
+              environmentId: env,
+              instanceId: "claude",
+              name: "Claude",
+              reading: { state: "notYet" },
+            },
+          ],
+          limited: [],
+          firstBack: null,
+          attention: true,
+        })),
       { router: false },
     );
-    await expect.element(page.getByText("Usage not read yet")).toBeVisible();
+    await expect.element(page.getByText("Usage not fully read")).toBeVisible();
+  });
+
+  it("lists every seat with the state of its reading when the pill opens", async () => {
+    const seat = (name: string, reading: Board["usage"]["seats"][number]["reading"]) => ({
+      environmentId: env,
+      instanceId: name,
+      name,
+      reading,
+    });
+    const seats = [
+      seat("seat-not-yet", { state: "notYet" }),
+      seat("seat-unsupported", { state: "unsupported" }),
+      seat("seat-access", { state: "needsAccess" }),
+      seat("seat-failed", { state: "failed", failedAt: "2026-12-10T10:00:00.000Z", reason: "probe timed out" }),
+      seat("seat-free", { state: "read", readAt: "2026-12-10T11:00:00.000Z", limited: false }),
+      seat("seat-limited", { state: "read", readAt: "2026-12-10T11:00:00.000Z", limited: true }),
+    ];
+    await using _screen = await render(
+      ui(withRows([], { seats, limited: [seats[5]!], firstBack: null, attention: true })),
+      { router: false },
+    );
+    await page.getByRole("button", { name: /1 seat limited/ }).click();
+    for (const text of [
+      "Not read yet",
+      "Not reporting usage",
+      "Allow usage access",
+      "probe timed out",
+      "Not limited",
+    ]) {
+      await expect.element(page.getByText(text, { exact: true })).toBeVisible();
+    }
   });
 });

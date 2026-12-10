@@ -107,22 +107,24 @@ const board: Board = {
     new: sections[2]!.rows.length,
     working: sections[3]!.rows.length,
   },
-  usage: {
-    known: true,
-    seats: [
+  usage: (() => {
+    const seats = [
       "Anthropic Claude seat of a person with a very long name",
       "Antigravity Claude Opus 5.5 on the second account",
       "OpenAI Codex seat",
-    ].map((provider, index) => ({
+    ].map((name, index) => ({
       environmentId: env,
-      key: `limit:${index}`,
-      provider,
-      eta: iso(-3 - index * 40),
-      etaKind: "known" as const,
-      item: {} as never,
-    })),
-    firstBack: iso(-3),
-  },
+      instanceId: `seat-${index}`,
+      name,
+      reading: {
+        state: "read" as const,
+        readAt: iso(0.1),
+        limited: true,
+        limitedUntil: iso(-3 - index * 40),
+      },
+    }));
+    return { seats, limited: seats, firstBack: iso(-3), attention: false };
+  })(),
 };
 
 const root = document.getElementById("board-root");

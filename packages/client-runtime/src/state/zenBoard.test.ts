@@ -10,7 +10,12 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { ClientInfoItem } from "./infoItems.ts";
-import { deriveZenBoard, zenLeftAfterThis, type ZenBoardAnswered } from "./zenBoard.ts";
+import {
+  deriveZenBoard,
+  zenLeftAfterThis,
+  type ZenBoardAnswered,
+  type ZenBoardSeat,
+} from "./zenBoard.ts";
 import { deriveZenOverview, type ZenOverviewThread } from "./zenOverview.ts";
 import { deriveZenQueueView, type ZenOpenItem } from "./zenQueue.ts";
 
@@ -139,6 +144,7 @@ function board(input: {
   infoItems?: ReadonlyArray<ClientInfoItem>;
   digests?: ReadonlyArray<ThreadDigest>;
   answered?: ReadonlyArray<ZenBoardAnswered>;
+  seats?: ReadonlyArray<ZenBoardSeat>;
 }) {
   const digests = new Map(input.digests?.map((entry) => [`${env}:${entry.threadId}`, entry]));
   const overview = deriveZenOverview({
@@ -162,6 +168,7 @@ function board(input: {
       queue,
       digests,
       ...(input.answered === undefined ? {} : { answered: input.answered }),
+      ...(input.seats === undefined ? {} : { seats: input.seats }),
       now: NOW,
     }),
   };
@@ -314,30 +321,46 @@ describe("deriveZenBoard", () => {
     expect(zenLeftAfterThis(queue.items.length)).toBe(Math.max(0, queue.items.length - 1));
   });
 
-  it("states usage as one pill: the seats limited and the first back", () => {
-    const seat = (key: string, eta: string): ClientInfoItem => ({
+  describe("usage, one seat per reading state", () => {
+    const seat = (name: string, reading: ZenBoardSeat["reading"]): ZenBoardSeat => ({
       environmentId: env,
-      itemId: `limit-${key}` as never,
-      kind: "status",
-      text: key,
-      source: "t3",
-      key: `limit:${key}`,
-      threadId: null,
-      state: "delivered",
-      createdAt: at("09:00"),
-      eta,
-      etaKind: "known",
+      instanceId: name,
+      name,
+      reading,
     });
-    const { board: result } = board({
-      threads: [thread("a", "p1")],
-      infoItems: [seat("a", at("19:00")), seat("b", at("17:00")), seat("c", at("18:00"))],
+    const usage = (seats: ReadonlyArray<ZenBoardSeat>) =>
+      board({ threads: [thread("a", "p1")], seats }).board.usage;
+
+    it("counts only the seats read and limited, with the first limit that lifts", () => {
+      const result = usage([
+        seat("notYet", { state: "notYet" }),
+        seat("unsupported", { state: "unsupported" }),
+        seat("needsAccess", { state: "needsAccess" }),
+        seat("failed", { state: "failed", failedAt: at("10:00"), reason: "probe timed out" }),
+        seat("free", { state: "read", readAt: at("11:00"), limited: false }),
+        seat("late", { state: "read", readAt: at("11:00"), limited: true, limitedUntil: at("19:00") }),
+        seat("soon", { state: "read", readAt: at("11:00"), limited: true, limitedUntil: at("17:00") }),
+        seat("passed", { state: "read", readAt: at("11:00"), limited: true, limitedUntil: at("11:30") }),
+      ]);
+      expect(result.seats).toHaveLength(8);
+      expect(result.limited.map((entry) => entry.name)).toEqual(["late", "soon"]);
+      expect(result.firstBack).toBe(at("17:00"));
+      expect(result.attention).toBe(true);
     });
-    expect(result.usage.seats).toHaveLength(3);
-    expect(result.usage.firstBack).toBe(at("17:00"));
-    expect(board({ threads: [thread("a", "p1")] }).board.usage).toEqual({
-      known: true,
-      seats: [],
-      firstBack: null,
+
+    it("counts a seat limited with no known reset, without a time to come back", () => {
+      const result = usage([seat("a", { state: "read", readAt: at("11:00"), limited: true })]);
+      expect(result.limited).toHaveLength(1);
+      expect(result.firstBack).toBeNull();
+    });
+
+    it("needs no attention when every seat that reports is read and none is limited", () => {
+      const result = usage([
+        seat("unsupported", { state: "unsupported" }),
+        seat("free", { state: "read", readAt: at("11:00"), limited: false }),
+      ]);
+      expect(result.limited).toHaveLength(0);
+      expect(result.attention).toBe(false);
     });
   });
 
@@ -402,25 +425,6 @@ describe("deriveZenBoard", () => {
   it("never leaves a row without words: no message shows the session's state", () => {
     const { board: result } = board({ threads: [thread("a", "p-a", working(at("11:00")))] });
     expect(rowOf(result, "p-a").headline).toEqual({ kind: "state", state: "working" });
-  });
-
-  it("tells whether usage was read at all, so an unread usage is unknown, not absent", () => {
-    const base = board({ threads: [thread("a", "p1")] });
-    expect(base.board.usage.known).toBe(true);
-    const overview = deriveZenOverview({
-      threads: [thread("a", "p1")],
-      openItems: [],
-      infoItems: [],
-      turnEnds: [],
-      now: NOW,
-    });
-    const unread = deriveZenBoard({
-      overview,
-      queue: base.queue,
-      usageRead: false,
-      now: NOW,
-    });
-    expect(unread.usage.known).toBe(false);
   });
 
   it("counts the cards left after the one in view, never below zero", () => {

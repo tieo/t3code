@@ -1,6 +1,7 @@
 import { hostFilterAdmits } from "@t3tools/client-runtime/state/host-filter";
 import type { ClientThreadDigest } from "@t3tools/client-runtime/state/info-items";
-import { deriveZenBoard } from "@t3tools/client-runtime/state/zen-board";
+import { deriveZenBoard, type ZenBoardSeat } from "@t3tools/client-runtime/state/zen-board";
+import { deriveUsageReading } from "@t3tools/shared/usageLimits";
 import { deriveZenQueueView } from "@t3tools/client-runtime/state/zen-queue";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -16,16 +17,19 @@ import { useZenOverview } from "./useZenOverview";
 import { zenAnsweredFromSent } from "./zenBoard.logic";
 import { useZenStore } from "./zenStore";
 
-// Whether any provider of these environments reported its usage: until one has, no seat is known.
-const usageReadAtom = Atom.family((key: string) =>
-  Atom.make((get) =>
+// Every provider seat of these environments with the state of its usage reading.
+const seatsAtom = Atom.family((key: string) =>
+  Atom.make((get): ReadonlyArray<ZenBoardSeat> =>
     key
       .split("\n")
       .filter(Boolean)
-      .some((id) =>
-        (get(serverEnvironment.providersValueAtom(id as EnvironmentId)) ?? []).some(
-          (provider) => provider.usageLimits !== undefined,
-        ),
+      .flatMap((id) =>
+        (get(serverEnvironment.providersValueAtom(id as EnvironmentId)) ?? []).map((provider) => ({
+          environmentId: id as EnvironmentId,
+          instanceId: provider.instanceId,
+          name: provider.displayName ?? provider.instanceId,
+          reading: provider.usageReading ?? deriveUsageReading(provider),
+        })),
       ),
   ),
 );
@@ -62,12 +66,12 @@ export function useZenBoard() {
   const now = useZenNow();
   const sent = useZenStore((state) => state.sent);
   const { environments } = useEnvironments();
-  const usageRead = useAtomValue(
-    usageReadAtom(environments.map(({ environmentId }) => environmentId).sort().join("\n")),
+  const seats = useAtomValue(
+    seatsAtom(environments.map(({ environmentId }) => environmentId).sort().join("\n")),
   );
   const shown = hosts.chosen.join("\n");
   const { board } = boardOf({
-    deps: [overview, threads, open.items, info.items, info.digests, now, shown, sent, usageRead],
+    deps: [overview, threads, open.items, info.items, info.digests, now, shown, sent, seats],
     derive: () => {
       const digests = new Map<string, ClientThreadDigest>(
         info.digests.map((digest) => [`${digest.environmentId}:${digest.threadId}`, digest]),

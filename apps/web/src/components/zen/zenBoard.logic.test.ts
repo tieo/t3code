@@ -39,7 +39,7 @@ const board: ZenBoard = {
     { id: "quiet", rows: [row("e", "quiet")] },
   ],
   counts: { all: 5, need: 2, new: 1, working: 1 },
-  usage: { known: true, seats: [], firstBack: null },
+  usage: { seats: [], limited: [], firstBack: null, attention: false },
 };
 
 describe("zen board tabs and keys", () => {

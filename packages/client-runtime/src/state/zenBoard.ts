@@ -4,11 +4,12 @@ import type {
   EnvironmentId,
   ProjectId,
   ScopedThreadRef,
+  ServerProviderUsageReading,
   ThreadDigest,
   ZenDigestPart,
 } from "@t3tools/contracts";
 
-import type { ZenLimitPill, ZenOverview, ZenOverviewRow, ZenRowItem } from "./zenOverview.ts";
+import type { ZenOverview, ZenOverviewRow, ZenRowItem } from "./zenOverview.ts";
 import type { ZenItem } from "./zenQueue.ts";
 
 /**
@@ -65,6 +66,14 @@ export interface ZenBoardRequest {
   readonly item: ZenRowItem;
 }
 
+/** A provider seat and the state of its usage reading, as the server reports it. */
+export interface ZenBoardSeat {
+  readonly environmentId: EnvironmentId;
+  readonly instanceId: string;
+  readonly name: string;
+  readonly reading: ServerProviderUsageReading;
+}
+
 /** A thread a usage limit holds that continues by itself: a quiet clock line, never a card. */
 export interface ZenBoardLimitLine {
   readonly thread: ScopedThreadRef;
@@ -119,12 +128,15 @@ export interface ZenBoard {
     readonly new: number;
     readonly working: number;
   };
-  /** Seats a usage limit holds, and when the first is back. */
   readonly usage: {
-    /** False while no provider has reported its usage yet: the seats are then unknown, not none. */
-    readonly known: boolean;
-    readonly seats: ReadonlyArray<ZenLimitPill>;
+    /** Every seat with the state of its usage reading. */
+    readonly seats: ReadonlyArray<ZenBoardSeat>;
+    /** The seats read and limited now. */
+    readonly limited: ReadonlyArray<ZenBoardSeat>;
+    /** When the first limited seat is back; null when none is limited or none says. */
     readonly firstBack: string | null;
+    /** A seat that reports usage has not been read: not yet, failed or waiting for access. */
+    readonly attention: boolean;
   };
 }
 
@@ -202,8 +214,7 @@ export function deriveZenBoard(input: {
   };
   readonly digests?: ReadonlyMap<string, ThreadDigest>;
   readonly answered?: ReadonlyArray<ZenBoardAnswered>;
-  /** Whether any provider reported its usage; absent counts as read. */
-  readonly usageRead?: boolean;
+  readonly seats?: ReadonlyArray<ZenBoardSeat>;
   readonly now: string;
 }): ZenBoard {
   const now = Date.parse(input.now);
@@ -358,7 +369,14 @@ export function deriveZenBoard(input: {
         : section.rows,
   }));
   const count = (id: ZenBoardSectionId) => sections.find((s) => s.id === id)!.rows.length;
-  const seats = input.overview.limits;
+  const seats = input.seats ?? [];
+  // Limited as of the client's clock: a reset that has passed no longer limits.
+  const limited = seats.filter(
+    (seat) =>
+      seat.reading.state === "read" &&
+      seat.reading.limited &&
+      (seat.reading.limitedUntil === undefined || Date.parse(seat.reading.limitedUntil) > now),
+  );
   return {
     sections,
     counts: {
@@ -368,10 +386,22 @@ export function deriveZenBoard(input: {
       working: count("working"),
     },
     usage: {
-      known: input.usageRead ?? true,
       seats,
+      limited,
       firstBack:
-        seats.flatMap((seat) => (seat.eta === undefined ? [] : [seat.eta])).sort()[0] ?? null,
+        limited
+          .flatMap((seat) =>
+            seat.reading.state === "read" && seat.reading.limitedUntil !== undefined
+              ? [seat.reading.limitedUntil]
+              : [],
+          )
+          .sort()[0] ?? null,
+      attention: seats.some(
+        (seat) =>
+          seat.reading.state === "notYet" ||
+          seat.reading.state === "needsAccess" ||
+          seat.reading.state === "failed",
+      ),
     },
   };
 }
