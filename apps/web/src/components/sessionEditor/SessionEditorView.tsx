@@ -236,6 +236,7 @@ export function SessionEditorView(props: {
   // The server decides when an armed apply fires, so the view asks the host: an external system.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the host for the turn and the armed apply
   useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- the read settles asynchronously
     void onPoll();
     const timer = setInterval(() => void onPoll(), 2000);
     return () => clearInterval(timer);
