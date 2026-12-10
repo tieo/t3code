@@ -150,7 +150,13 @@ const capturingReporting = () => {
 const errorReportingConfig = (
   minLevel: ServerConfig.ErrorReportingConfig["minLevel"],
 ): Partial<ServerConfig.ServerConfig["Service"]> => ({
-  errorReporting: { dsn: "https://k@intake.test/1", clientDsn: "", sampleRate: 1, minLevel },
+  errorReporting: {
+    dsn: "https://k@intake.test/1",
+    clientDsn: "",
+    sampleRate: 1,
+    minLevel,
+    environment: "production",
+  },
 });
 
 describe("ServerLogger error reporting", () => {
