@@ -62,12 +62,82 @@ const durationMs = (startedAt: unknown, completedAt: unknown): number | undefine
   return Number.isFinite(start) && Number.isFinite(end) ? end - start : undefined;
 };
 
+type BackgroundFinish = {
+  readonly at: string;
+  readonly outcome: string | undefined;
+  readonly wakeId: string | undefined;
+};
+
+const BACKGROUND_ACK = /^Command running in background with ID: (\S+?)\.?(?:\s|$)/;
+
+/** The id of the background task a shell command started: its output is the launch's receipt. */
+const backgroundTaskIdOf = (item: Json): string | undefined =>
+  str(item.type) === "command_execution"
+    ? BACKGROUND_ACK.exec(str(item.output) ?? "")?.[1]
+    : undefined;
+
+/** The wake that ends each background command: the first one with its text after it launched. */
+function matchBackgroundFinishes(
+  commands: ReadonlyArray<Json>,
+  wakes: ReadonlyArray<Json>,
+): ReadonlyMap<string, BackgroundFinish> {
+  const finishes = new Map<string, BackgroundFinish>();
+  const used = new Set<Json>();
+  const byEnd = [...commands].sort((a, b) =>
+    (str(a.completedAt) ?? "").localeCompare(str(b.completedAt) ?? ""),
+  );
+  for (const command of byEnd) {
+    const id = str(command.id);
+    const wake = wakes.find(
+      (candidate) =>
+        !used.has(candidate) &&
+        candidate.threadId === command.threadId &&
+        candidate.detail === command.input &&
+        (str(candidate.updatedAt) ?? "") >= (str(command.completedAt) ?? ""),
+    );
+    if (id === undefined || wake === undefined) continue;
+    used.add(wake);
+    finishes.set(id, {
+      at: str(wake.updatedAt) ?? "",
+      outcome: str(wake.outcome),
+      wakeId: str(wake.id),
+    });
+  }
+  return finishes;
+}
+
+/** A wake line from a notification item: what woke the run, with the links the item holds. */
+function wakeLine(
+  threadId: string,
+  runId: string,
+  item: Json,
+  launched: { readonly commandItemId: string; readonly taskId: string | undefined } | undefined,
+): ExportLine {
+  const source = obj(item.source);
+  return {
+    kind: "wake",
+    threadId,
+    runId,
+    itemId: str(item.id),
+    at: str(item.startedAt),
+    source: str(source.kind),
+    childThreadId: str(source.childThreadId),
+    taskIds: source.taskIds,
+    outcome: str(item.outcome),
+    summary: str(item.summary),
+    detail: str(item.detail)?.slice(0, INPUT_LIMIT),
+    commandItemId: launched?.commandItemId,
+    backgroundTaskId: launched?.taskId,
+  };
+}
+
 /** A tool call line from a turn item, or null for items that are no tool call. */
 function toolCallLine(
   threadId: string,
   runId: string | null,
   item: Json,
   runDriver?: string,
+  finished?: BackgroundFinish,
 ): ExportLine | null {
   const type = str(item.type);
   const input =
@@ -97,6 +167,19 @@ function toolCallLine(
     status: str(item.status),
     exitCode: item.exitCode,
     durationMs: durationMs(item.startedAt, item.completedAt),
+    ...(type === "subagent"
+      ? { childThreadId: str(item.childThreadId), subagentId: str(item.subagentId) }
+      : {}),
+    completionWake: str(item.completionWake),
+    ...(backgroundTaskIdOf(item) === undefined
+      ? {}
+      : {
+          background: true,
+          backgroundTaskId: backgroundTaskIdOf(item),
+          backgroundFinishedAt: finished?.at,
+          backgroundOutcome: finished?.outcome,
+          backgroundDurationMs: finished && durationMs(item.startedAt, finished.at),
+        }),
     ...(result === undefined
       ? {}
       : { resultBytes: Buffer.byteLength(result), resultHead: result.slice(0, RESULT_HEAD) }),
@@ -282,7 +365,7 @@ export const exportTurns = (input: {
                   SELECT run_id AS key, payload_json AS payload
                   FROM orchestration_v2_projection_turn_items
                   WHERE run_id IN ${sql.in(runIds)}
-                    AND type IN ${sql.in(TOOL_TYPES)}
+                    AND type IN ${sql.in([...TOOL_TYPES, "notification"])}
                   ORDER BY run_id, ordinal`,
               );
         const finalIds =
@@ -319,6 +402,54 @@ export const exportTurns = (input: {
                   FROM orchestration_v2_projection_turn_items
                   WHERE turn_item_id IN ${sql.in(orphanIds)}`).map((row) => [row.id, row]),
               );
+
+        // A background command ends with a wake in a later run of its thread, so those are read
+        // thread-wide and matched by the command's text.
+        const parsedRunItems = new Map(
+          [...runItems].map(([runId, rows]) => [runId, rows.map((row) => parse(row.payload))]),
+        );
+        const parsedOrphans = new Map(
+          [...orphans].map(([itemId, orphan]) => [itemId, parse(orphan.payload)]),
+        );
+        const backgroundCommands = [...parsedRunItems.values(), [...parsedOrphans.values()]]
+          .flat()
+          .filter((item) => backgroundTaskIdOf(item) !== undefined);
+        const wakeRows =
+          backgroundCommands.length === 0
+            ? []
+            : yield* sql<{ readonly payload: string }>`
+                SELECT payload_json AS payload FROM orchestration_v2_projection_turn_items
+                WHERE thread_id IN ${sql.in([
+                  ...new Set(backgroundCommands.flatMap((command) => str(command.threadId) ?? [])),
+                ])}
+                  AND type = 'notification'
+                  AND json_extract(payload_json, '$.source.kind') = 'background_command'
+                  AND updated_at >= ${backgroundCommands.reduce(
+                    (earliest, command) =>
+                      (str(command.completedAt) ?? earliest) < earliest
+                        ? (str(command.completedAt) ?? earliest)
+                        : earliest,
+                    "9999",
+                  )}
+                ORDER BY updated_at`;
+        const finishes = matchBackgroundFinishes(
+          backgroundCommands,
+          wakeRows.map((row) => parse(row.payload)),
+        );
+
+        const launchedBy = new Map(
+          backgroundCommands.flatMap((command) => {
+            const wakeId = finishes.get(str(command.id) ?? "")?.wakeId;
+            return wakeId === undefined
+              ? []
+              : [
+                  [
+                    wakeId,
+                    { commandItemId: str(command.id) ?? "", taskId: backgroundTaskIdOf(command) },
+                  ] as const,
+                ];
+          }),
+        );
 
         const wantedThreads = new Set<string>(ids("thread"));
         for (const run of runs.values()) {
@@ -452,8 +583,18 @@ export const exportTurns = (input: {
                 text: str(message.text),
               });
             }
-            for (const row of runItems.get(runId) ?? []) {
-              const line = toolCallLine(threadId, runId, parse(row.payload), driver);
+            for (const item of parsedRunItems.get(runId) ?? []) {
+              if (str(item.type) === "notification") {
+                out.push(wakeLine(threadId, runId, item, launchedBy.get(str(item.id) ?? "")));
+                continue;
+              }
+              const line = toolCallLine(
+                threadId,
+                runId,
+                item,
+                driver,
+                finishes.get(str(item.id) ?? ""),
+              );
               if (line !== null) out.push(line);
             }
             const final = finalOf.get(runId);
@@ -464,11 +605,13 @@ export const exportTurns = (input: {
             const orphan = orphans.get(entry.id);
             if (orphan === undefined) continue;
             threadLine(orphan.threadId);
+            const item = parsedOrphans.get(entry.id) ?? {};
             const line = toolCallLine(
               orphan.threadId,
               null,
-              parse(orphan.payload),
+              item,
               threadDriver(orphan.threadId),
+              finishes.get(str(item.id) ?? ""),
             );
             if (line !== null) out.push(line);
           }
