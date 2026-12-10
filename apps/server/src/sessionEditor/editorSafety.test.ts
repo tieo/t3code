@@ -1,4 +1,5 @@
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeStream from "node:stream";
@@ -37,7 +38,10 @@ function fixture(mode = 0o644) {
   return { dir, source };
 }
 
-const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+// Filesystem round trips give a competing apply time to reach the copy step, with no clock wait.
+const turns = async (path: string) => {
+  for (let i = 0; i < 25; i += 1) await NodeFSP.stat(path);
+};
 const leftovers = (dir: string) => NodeFS.readdirSync(dir).filter((name) => name !== "s.jsonl");
 const parsedLines = (path: string) =>
   NodeFS.readFileSync(path, "utf8")
@@ -71,8 +75,7 @@ describe("concurrent applies", () => {
       });
     const both = Promise.allSettled([run("first"), run("second")]);
     // both have passed their first revision check and wait at the copy, unless the lock holds one back
-    await turn();
-    await turn();
+    await turns(source);
     open();
     const settled = await both;
     expect(settled.map((entry) => entry.status).toSorted()).toEqual(["fulfilled", "rejected"]);
