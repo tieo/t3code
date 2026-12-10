@@ -106,7 +106,7 @@ const answerWith = (decided: unknown) =>
   });
 
 const layerFor = (
-  generate: () => Effect.Effect<string, SignedOut>,
+  generate: (prompt: string) => Effect.Effect<string, SignedOut>,
   stored: ReadonlyArray<(typeof messages)[number]> = messages,
   options: {
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
@@ -190,7 +190,7 @@ const layerFor = (
         Layer.mock(TextGeneration.TextGeneration)({
           generateTranscriptionPostProcessing: ((input: { prompt: string }) =>
             Effect.sync(() => prompts.push(input.prompt)).pipe(
-              Effect.andThen(generate()),
+              Effect.andThen(generate(input.prompt)),
               Effect.map((transcription) => ({ transcription, ranOn: { model: "haiku-test" } })),
             )) as never,
         }),
@@ -206,7 +206,7 @@ const holder = { id: "" as InfoItemId };
 
 /** Asks a decision at the clock's epoch, before he typed, then lets a test complete the run. */
 const scenario = <A, E>(
-  generate: (decisionId: InfoItemId) => Effect.Effect<string, SignedOut>,
+  generate: (decisionId: InfoItemId, prompt: string) => Effect.Effect<string, SignedOut>,
   body: (context: {
     readonly infos: InfoItems.InfoItems["Service"];
     /** The run's event handled, as the event stream hands it over. */
@@ -218,7 +218,7 @@ const scenario = <A, E>(
     readonly openRequest: (text: string) => Effect.Effect<void>;
     /** A run's end event, as the stream hands it over, then its digest finished. */
     readonly endRun: (runId: string, endedAtMs: number) => Effect.Effect<void>;
-  }) => Effect.Effect<A, E>,
+  }) => Effect.Effect<A, E, ServerSettings.ServerSettingsService>,
   stored?: ReadonlyArray<(typeof messages)[number]>,
   options?: Parameters<typeof layerFor>[2],
 ) =>
@@ -255,7 +255,7 @@ const scenario = <A, E>(
           .pipe(Effect.andThen(reactions.digestsIdle)),
       sweep: reactions.sweep().pipe(Effect.orDie, Effect.andThen(reactions.digestsIdle)),
     });
-  }).pipe(Effect.provide(layerFor(() => generate(holder.id), stored, options)));
+  }).pipe(Effect.provide(layerFor((prompt) => generate(holder.id, prompt), stored, options)));
 
 const digestOf = (infos: InfoItems.InfoItems["Service"]) =>
   Effect.map(infos.listLive(), (list) =>
@@ -516,7 +516,7 @@ it.effect(
         Effect.gen(function* () {
           yield* complete;
           yield* endRun("run-2", 2_000_000);
-          const prompt = prompts.at(-1) ?? "";
+          const prompt = prompts.findLast((entry) => entry.startsWith("You turn")) ?? "";
           assert.include(prompt, "Only this is new.");
           // The first turn's text stays in the earlier talk; it is never a block again.
           assert.notMatch(prompt, /<B\d+ [^>]*>[^<]*The tab row moved into the list\./);
@@ -547,7 +547,7 @@ it.effect(
         Effect.gen(function* () {
           yield* openRequest("cheap 2 TB NVMe for the NAS");
           yield* complete;
-          const prompt = prompts.at(-1) ?? "";
+          const prompt = prompts.findLast((entry) => entry.startsWith("You turn")) ?? "";
           assert.include(prompt, '<session project="Darts shop" title="Slide log cleanup"/>');
           assert.match(
             prompt,
@@ -575,17 +575,19 @@ it.effect(
     };
     return scenario<void, InfoItems.InfoItemsStorageError>(
       () => Effect.sync(() => (calls += 1)).pipe(Effect.andThen(Effect.fail(new SignedOut()))),
-      ({ infos, complete, endRun }) =>
+      ({ complete, endRun }) =>
         Effect.gen(function* () {
           // Muse has no light model: the digest runs on claude and fails, pausing claude.
           yield* complete;
           assert.strictEqual(calls, 1);
           // Another thread's turn on a different configured seat (Pi) would borrow claude too.
           const settings = yield* ServerSettings.ServerSettingsService;
-          yield* settings.updateSettings({
-            providerInstances: { pi: { driver: "pi", enabled: true, config: {} } },
-            textGenerationModelSelection: { instanceId: "pi", model: "pi-heavy" },
-          } as never);
+          yield* settings
+            .updateSettings({
+              providerInstances: { pi: { driver: "pi", enabled: true, config: {} } },
+              textGenerationModelSelection: { instanceId: "pi", model: "pi-heavy" },
+            } as never)
+            .pipe(Effect.orDie);
           yield* endRun("run-pi", 3_000_000);
           // Paused seat: no second call, whichever seat is configured.
           assert.strictEqual(calls, 1);
@@ -612,6 +614,116 @@ it.effect(
     );
   },
 );
+
+// The context gate: a digest is judged by two runs; flagged terms send it back once, then it is
+// judged again, and what is still flagged is stored as contextMissing.
+const questionWith = (ask: string) =>
+  JSON.stringify({
+    parts: [
+      {
+        kind: "question",
+        answers: null,
+        topic: "Mandate check",
+        headline: "A choice is open.",
+        blocks: ["B1"],
+        focus: null,
+        facts: [],
+        state: "waiting_on_user",
+        user_action: null,
+        for: null,
+        ask,
+        options: [
+          { label: "Yes", detail: null, recommended: true },
+          { label: "No", detail: null, recommended: false },
+        ],
+      },
+    ],
+  });
+const flags = (terms: ReadonlyArray<string>) =>
+  JSON.stringify({ undefined: terms.map((term) => ({ term, why: "never stated", blocks: true })) });
+const isJudge = (prompt: string) => prompt.startsWith("You check one card");
+const gateCalls = () => ({
+  digests: prompts.filter((entry) => entry.startsWith("You turn")).length,
+  judges: prompts.filter(isJudge).length,
+  regenerations: prompts.filter((entry) => entry.includes("<card_review>")).length,
+});
+
+it.effect(
+  "a card that stays unclear after one regeneration is stored with its missing terms",
+  () => {
+    prompts.length = 0;
+    return scenario(
+      (_id, prompt) =>
+        Effect.succeed(
+          isJudge(prompt) ? flags(["your mandate"]) : questionWith("Widen your mandate?"),
+        ),
+      ({ infos, complete }) =>
+        Effect.gen(function* () {
+          yield* complete;
+          const digest = yield* digestOf(infos);
+          assert.deepStrictEqual(
+            [digest?.status, digest?.contextMissing],
+            ["ready", ["your mandate"]],
+          );
+          // One more digest with the terms named, and each judging twice: at most 2 judge calls a round.
+          assert.deepStrictEqual(gateCalls(), { digests: 2, judges: 4, regenerations: 1 });
+          const note = prompts.find((entry) => entry.includes("<card_review>")) ?? "";
+          assert.include(note, '"your mandate"');
+        }),
+    );
+  },
+);
+
+it.effect("a regeneration that says the term plainly stores no mark", () => {
+  prompts.length = 0;
+  return scenario(
+    (_id, prompt) =>
+      Effect.succeed(
+        isJudge(prompt)
+          ? prompt.includes("Widen your mandate?")
+            ? flags(["your mandate"])
+            : flags([])
+          : prompt.includes("<card_review>")
+            ? questionWith("Widen the rule that only PCIe 4.0 drives are bought?")
+            : questionWith("Widen your mandate?"),
+      ),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        const digest = yield* digestOf(infos);
+        assert.isUndefined(digest?.contextMissing);
+        assert.include(digest?.parts[0]?.ask ?? "", "only PCIe 4.0 drives");
+        assert.deepStrictEqual(gateCalls(), { digests: 2, judges: 4, regenerations: 1 });
+      }),
+  );
+});
+
+it.effect("a card that stands on its own is judged twice and never regenerated", () => {
+  prompts.length = 0;
+  return scenario(
+    (_id, prompt) =>
+      Effect.succeed(isJudge(prompt) ? flags([]) : questionWith("Close this thread?")),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        assert.isUndefined((yield* digestOf(infos))?.contextMissing);
+        assert.deepStrictEqual(gateCalls(), { digests: 1, judges: 2, regenerations: 0 });
+      }),
+  );
+});
+
+it.effect("the judge never runs for a digest that failed", () => {
+  prompts.length = 0;
+  return scenario(
+    () => Effect.succeed("I could not do that."),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        assert.strictEqual((yield* digestOf(infos))?.status, "failed");
+        assert.deepStrictEqual(gateCalls(), { digests: 1, judges: 0, regenerations: 0 });
+      }),
+  );
+});
 
 it.effect("a failing provider fails the digest and does not pause the result check", () =>
   scenario(

@@ -141,6 +141,7 @@ const decodeDigestBody = Schema.decodeUnknownOption(
       title: ThreadDigest.fields.title,
       startedByHim: ThreadDigest.fields.startedByHim,
       context: ThreadDigest.fields.context,
+      contextMissing: ThreadDigest.fields.contextMissing,
     }),
   ),
 );
@@ -176,6 +177,9 @@ const toDigest = (row: DigestRow): ThreadDigest => {
       ? { decided: body.value.decided }
       : {}),
     ...(body?._tag === "Some" && body.value.title !== undefined ? { title: body.value.title } : {}),
+    ...(body?._tag === "Some" && body.value.contextMissing !== undefined
+      ? { contextMissing: body.value.contextMissing }
+      : {}),
     ...(body?._tag === "Some" && body.value.context !== undefined
       ? { context: body.value.context }
       : {}),
@@ -481,7 +485,14 @@ export class InfoItems extends Context.Service<
             readonly model: string | undefined;
             readonly digest: Pick<
               ThreadDigest,
-              "asks" | "parts" | "blocks" | "decided" | "title" | "startedByHim" | "context"
+              | "asks"
+              | "parts"
+              | "blocks"
+              | "decided"
+              | "title"
+              | "startedByHim"
+              | "context"
+              | "contextMissing"
             >;
           },
     ) => Effect.Effect<boolean, InfoItemsStorageError>;
@@ -1547,7 +1558,14 @@ const make = Effect.gen(function* () {
             readonly model: string | undefined;
             readonly digest: Pick<
               ThreadDigest,
-              "asks" | "parts" | "blocks" | "decided" | "title" | "startedByHim" | "context"
+              | "asks"
+              | "parts"
+              | "blocks"
+              | "decided"
+              | "title"
+              | "startedByHim"
+              | "context"
+              | "contextMissing"
             >;
           },
     ) {

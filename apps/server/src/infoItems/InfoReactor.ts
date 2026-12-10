@@ -4,6 +4,8 @@
 // run.updated, and the check runs on the text generation model the user chose.
 import {
   CommandId,
+  ZEN_DIGEST_MAX_MISSING,
+  ZEN_DIGEST_MISSING_TERM_LIMIT,
   type InfoItem,
   InfoItemId,
   isListedThreadLineage,
@@ -63,11 +65,15 @@ import {
 } from "./shadowCheck.ts";
 import {
   buildDigestInput,
+  cardReviewNote,
+  digestCardText,
+  digestJudgePrompt,
   digestWorthy,
   focusBlocks,
   isTypedUserMessage,
   matchDecisionOption,
   parseDigest,
+  parseJudgeTerms,
 } from "./zenDigest.ts";
 
 /** The newest of his messages a digest reads, among which his last typed ones sit. */
@@ -77,6 +83,8 @@ const DIGEST_MESSAGE_WINDOW = 80;
 /** The newest messages of any role read for the conversation before the unread part. */
 const DIGEST_EARLIER_WINDOW = 60;
 const DIGEST_TIMEOUT = "60 seconds";
+/** The whole gate: two judge runs, one more digest, two judge runs again. */
+const DIGEST_GATE_TIMEOUT = "150 seconds";
 /** Digests that call the model at once; the rest wait, so a burst of turn ends is not a burst of calls. */
 const DIGEST_CONCURRENCY = 2;
 const OVERDUE_MESSAGE_PREFIX = "message:info-overdue:";
@@ -383,15 +391,18 @@ const make = Effect.gen(function* () {
       yield* infos.finishDigest({ runId, status: "failed" });
       return;
     }
-    const call = Effect.gen(function* () {
-      // The cwd prefix names these calls in provider transcripts, so the usage scan prices them.
-      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-zen-digest-" });
-      const startedAt = yield* Clock.currentTimeMillis;
-      const generated = yield* textGeneration.generateTranscriptionPostProcessing({
+    // The cwd prefix names these calls in provider transcripts, so the usage scan prices them.
+    const ask = Effect.fnUntraced(function* (prompt: string, prefix: string) {
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix });
+      return yield* textGeneration.generateTranscriptionPostProcessing({
         cwd,
-        prompt: input.prompt,
+        prompt,
         modelSelection,
       });
+    });
+    const call = Effect.gen(function* () {
+      const startedAt = yield* Clock.currentTimeMillis;
+      const generated = yield* ask(input.prompt, "t3-zen-digest-");
       const model = (generated.ranOn ?? modelSelection).model;
       yield* Effect.logInfo("zen digest answered", {
         runId,
@@ -413,11 +424,57 @@ const make = Effect.gen(function* () {
     // The provider is paused after failures: the digest stays pending and the sweep makes it once
     // the pause ends, so a card never shows unknown for a pause.
     if (ran.outcome === "skipped") return;
-    const answer = ran.outcome === "ok" ? ran.value.parsed : null;
-    if (ran.outcome !== "ok" || answer === null) {
+    const first = ran.outcome === "ok" ? ran.value.parsed : null;
+    if (ran.outcome !== "ok" || first === null) {
       yield* infos.finishDigest({ runId, status: "failed" });
       return;
     }
+    // Only a digest that parsed is judged: two judge runs, and when they find terms a cold reader
+    // cannot follow, the digest is made once more with those named, then judged again. A gate that
+    // cannot answer leaves the card as digested, so the failure is logged and costs the card nothing.
+    const judgeCard = (parsed: typeof first) =>
+      digestCardText({
+        project: session.project,
+        seenMinutesBefore: session.seenMinutesBefore,
+        context: parsed.context,
+        title: parsed.title,
+        parts: parsed.parts,
+      });
+    const judgeOnce = (card: string) =>
+      ask(digestJudgePrompt(card), "t3-zen-judge-").pipe(
+        Effect.map((judged) => parseJudgeTerms(judged.transcription)),
+      );
+    const judgeTwice = (card: string) =>
+      Effect.all([judgeOnce(card), judgeOnce(card)], { concurrency: 2 }).pipe(
+        Effect.map(([a, b]) => [...new Set([...(a ?? []), ...(b ?? [])])]),
+        Effect.scoped,
+      );
+    const gated = yield* Effect.gen(function* () {
+      const flagged = yield* judgeTwice(judgeCard(first));
+      if (flagged.length === 0) return { answer: first, missing: flagged, regenerated: false };
+      const again = yield* ask(`${input.prompt}\n${cardReviewNote(flagged)}`, "t3-zen-digest-");
+      const second = parseDigest(again.transcription, input);
+      if (second === null) return { answer: first, missing: flagged, regenerated: true };
+      return {
+        answer: second,
+        missing: yield* judgeTwice(judgeCard(second)),
+        regenerated: true,
+      };
+    }).pipe(
+      Effect.scoped,
+      Effect.timeout(DIGEST_GATE_TIMEOUT),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("zen digest gate failed", { runId, cause }).pipe(
+          Effect.as({ answer: first, missing: [] as Array<string>, regenerated: false }),
+        ),
+      ),
+    );
+    const answer = gated.answer;
+    yield* Effect.logInfo("zen digest gate", {
+      runId,
+      regenerated: gated.regenerated,
+      missing: gated.missing,
+    });
     const closing =
       decision === null || !answersDecision || lastTyped === undefined
         ? null
@@ -441,6 +498,13 @@ const make = Effect.gen(function* () {
         startedByHim,
         ...(answer.title === null ? {} : { title: answer.title }),
         ...(answer.context === null ? {} : { context: answer.context }),
+        ...(gated.missing.length === 0
+          ? {}
+          : {
+              contextMissing: gated.missing
+                .slice(0, ZEN_DIGEST_MAX_MISSING)
+                .map((term) => term.slice(0, ZEN_DIGEST_MISSING_TERM_LIMIT)),
+            }),
         parts: answer.parts,
         blocks: focusBlocks(answer.parts, input.blocks),
         ...(decided === null ? {} : { decided }),

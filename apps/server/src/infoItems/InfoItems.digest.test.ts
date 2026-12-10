@@ -237,15 +237,16 @@ it.effect("a digest deleted with its thread is sent as removed in the next delta
       endedAt: "2026-12-10T10:00:00.000Z",
       messageIds: [],
     });
-    const events = yield* infos.subscribeLive({ digests: true }).pipe(
-      Stream.take(2),
-      Stream.runCollect,
-      Effect.forkChild,
-    );
+    const events = yield* infos
+      .subscribeLive({ digests: true })
+      .pipe(Stream.take(2), Stream.runCollect, Effect.forkChild);
     yield* Effect.yieldNow;
     yield* infos.endThread(thread, "archived");
     const [snapshot, delta] = Array.from(yield* Fiber.join(events));
-    assert.deepStrictEqual(snapshot?.digests?.map((entry) => entry.threadId), [thread]);
+    assert.deepStrictEqual(
+      snapshot?.digests?.map((entry) => entry.threadId),
+      [thread],
+    );
     assert.deepStrictEqual(delta?.kind === "delta" ? delta.removedDigests : undefined, [thread]);
   }).pipe(Effect.provide(layer)),
 );

@@ -37,6 +37,8 @@ export const ZEN_DIGEST_BLOCK_TEXT_LIMIT = 4_000;
 export const ZEN_DIGEST_TITLE_LIMIT = 70;
 export const ZEN_DIGEST_SHORT_LIMIT = 14;
 export const ZEN_DIGEST_FOR_LIMIT = 200;
+export const ZEN_DIGEST_MAX_MISSING = 8;
+export const ZEN_DIGEST_MISSING_TERM_LIMIT = 80;
 export const ZEN_DIGEST_CONTEXT_LIMIT = 240;
 export const ZEN_DIGEST_MAX_OPTIONS = 5;
 export const ZEN_DIGEST_OPTION_LABEL_LIMIT = 40;
@@ -94,7 +96,9 @@ export const ZenDigestPart = Schema.Struct({
     Schema.NullOr(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_SHORT_LIMIT))),
   ),
   /** Question parts only: what this question is for, from its own request or earlier choice. */
-  for: Schema.optional(Schema.NullOr(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_FOR_LIMIT)))),
+  for: Schema.optional(
+    Schema.NullOr(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_FOR_LIMIT))),
+  ),
   /** Question parts only: the choices the card shows. Absent on digests made before v3. */
   options: Schema.optional(
     Schema.NullOr(Schema.Array(ZenDigestOption).check(Schema.isMaxLength(ZEN_DIGEST_MAX_OPTIONS))),
@@ -130,6 +134,15 @@ export const ThreadDigest = Schema.Struct({
   threadId: ThreadId,
   /** What the card decides or the one thing to know; absent on digests made before v3. */
   title: Schema.optional(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_TITLE_LIMIT))),
+  /**
+   * Terms a reader arriving cold still cannot understand after the digest was made once more;
+   * the card shows a quiet mark. Absent when the card stands on its own or was never judged.
+   */
+  contextMissing: Schema.optional(
+    Schema.Array(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_MISSING_TERM_LIMIT))).check(
+      Schema.isMaxLength(ZEN_DIGEST_MAX_MISSING),
+    ),
+  ),
   /** First line of a card without a question: what it is for. Absent on a card with one. */
   context: Schema.optional(Schema.String.check(Schema.isMaxLength(ZEN_DIGEST_CONTEXT_LIMIT))),
   /**
