@@ -369,6 +369,8 @@ const make = Effect.gen(function* () {
     const pastDeadline = nowMs - createdMs > row.max_run_ms + DEADLINE_GRACE_MS;
     if (gone || pastDeadline) {
       if (!gone) yield* requestStop(row);
+      // A dead runner can leave its command running in the scope, which systemd still knows as ours.
+      else if (row.unit !== null) yield* agentScope.stop(row.unit);
       // The runner may have written its status since the read above; that status wins.
       if (NodeFS.existsSync(statusPath)) return;
       return yield* finish(row, { state: "lost", exitCode: null, endedAt: yield* now });
