@@ -301,6 +301,7 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
       layerCommandReceiptStoreProvided,
       layerProviderSessionManagerProvided,
       layerThreadWorktreeRestore,
+      ProjectionStore.layer,
     ),
   ),
 );

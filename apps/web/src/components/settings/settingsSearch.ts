@@ -560,7 +560,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "continue-limited-threads-down-model-chain",
-    title: msg("Continue on the next model in the list"),
+    title: msg("Continue on a model of the list with room"),
     to: "/settings/threads",
     searchTerms: [
       msg("usage quota rate limit fallback model order chain provider switch continue"),

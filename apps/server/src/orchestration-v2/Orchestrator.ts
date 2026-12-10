@@ -1370,6 +1370,12 @@ function withoutQueueRetry(run: OrchestrationV2Run): OrchestrationV2Run {
   return rest;
 }
 
+function withoutImportedModelSelection(thread: OrchestrationV2AppThread): OrchestrationV2AppThread {
+  if (thread.importedModelSelection === undefined) return thread;
+  const { importedModelSelection: _picked, ...rest } = thread;
+  return rest;
+}
+
 function withoutPendingModelSelection(thread: OrchestrationV2AppThread): OrchestrationV2AppThread {
   if (thread.pendingModelSelection === undefined) return thread;
   const { pendingModelSelection: _cleared, ...rest } = thread;
@@ -3921,7 +3927,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(activeHandoff === null ? modelSwitchSince(projection, queuedRun.modelSelection) : {}),
         ...(queuedRun.fullModelPick === undefined
           ? {}
-          : { fullPick: { from: queuedRun.fullModelPick, to: queuedRun.modelSelection } }),
+          : {
+              fullPick: {
+                from: queuedRun.fullModelPick,
+                to: queuedRun.modelSelection,
+                ...(queuedRun.fullModelPickReason === undefined
+                  ? {}
+                  : { reason: queuedRun.fullModelPickReason }),
+              },
+            }),
       };
       const handoffTurnItem: OrchestrationV2TurnItem | null =
         activeHandoff === null
@@ -7147,13 +7161,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "provider.switch":
           if (deferModelSelection) {
             return {
-              ...thread,
+              ...withoutImportedModelSelection(thread),
               pendingModelSelection: command.modelSelection,
               updatedAt: now,
             };
           }
           return {
-            ...withoutPendingModelSelection(thread),
+            ...withoutImportedModelSelection(withoutPendingModelSelection(thread)),
             providerInstanceId: command.modelSelection.instanceId,
             modelSelection: command.modelSelection,
             updatedAt: now,
@@ -10238,6 +10252,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : {}),
         ...(ignoredModelPick === undefined ? {} : { ignoredModelPick }),
         ...(command.fullModelPick === undefined ? {} : { fullModelPick: command.fullModelPick }),
+        ...(command.fullModelPickReason === undefined
+          ? {}
+          : { fullModelPickReason: command.fullModelPickReason }),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         ...queuedHoldFields,
         queuePosition:
@@ -10707,6 +10724,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuePosition: null,
         ...(ignoredModelPick === undefined ? {} : { ignoredModelPick }),
         ...(command.fullModelPick === undefined ? {} : { fullModelPick: command.fullModelPick }),
+        ...(command.fullModelPickReason === undefined
+          ? {}
+          : { fullModelPickReason: command.fullModelPickReason }),
         requestedAt: now,
         startedAt: null,
         completedAt: null,
@@ -10817,7 +10837,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(run.contextHandoffId === null ? modelSwitchSince(projection, modelSelection) : {}),
         ...(command.fullModelPick === undefined
           ? {}
-          : { fullPick: { from: command.fullModelPick, to: modelSelection } }),
+          : {
+              fullPick: {
+                from: command.fullModelPick,
+                to: modelSelection,
+                ...(command.fullModelPickReason === undefined
+                  ? {}
+                  : { reason: command.fullModelPickReason }),
+              },
+            }),
       };
       const preparationTurnItem: OrchestrationV2TurnItem | null =
         dispatchMode.type === "defer_start"
@@ -11563,6 +11591,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       status: "starting",
       queuePosition: null,
       ...(command.fullModelPick === undefined ? {} : { fullModelPick: command.fullModelPick }),
+      ...(command.fullModelPickReason === undefined
+        ? {}
+        : { fullModelPickReason: command.fullModelPickReason }),
       requestedAt: now,
       startedAt: null,
       completedAt: null,
@@ -11679,7 +11710,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : {}),
       ...(command.fullModelPick === undefined
         ? {}
-        : { fullPick: { from: command.fullModelPick, to: modelSelection } }),
+        : {
+            fullPick: {
+              from: command.fullModelPick,
+              to: modelSelection,
+              ...(command.fullModelPickReason === undefined
+                ? {}
+                : { reason: command.fullModelPickReason }),
+            },
+          }),
     };
     // A side chat's "Context from" divider already marks its copied context.
     const activeHandoff =

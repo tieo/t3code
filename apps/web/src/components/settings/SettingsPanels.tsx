@@ -581,7 +581,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       : []),
     ...(settings.continueLimitedThreadsDownModelChain !==
     DEFAULT_UNIFIED_SETTINGS.continueLimitedThreadsDownModelChain
-      ? [gt`Continue on the next model in the list`]
+      ? [gt`Continue on a model of the list with room`]
       : []),
     ...(settings.limitWaitForResetMinutes !== DEFAULT_UNIFIED_SETTINGS.limitWaitForResetMinutes
       ? [gt`Wait for usage limit reset`]
@@ -2147,7 +2147,7 @@ export function ThreadsSettingsPanel() {
         <SettingsRow
           serverScoped
           {...setting("continue-limited-threads-down-model-chain")}
-          description={gt`A thread that hit its usage limit continues on the next model in Models, in order, that has room.`}
+          description={gt`A thread that hit its usage limit continues on the first model in Models, in order, that has room, above or below its own.`}
           settingKeys={["continueLimitedThreadsDownModelChain"]}
           control={
             <ScopedSwitch
@@ -2156,7 +2156,7 @@ export function ThreadsSettingsPanel() {
               onCheckedChange={(checked) =>
                 updateSettings({ continueLimitedThreadsDownModelChain: Boolean(checked) })
               }
-              aria-label={gt`Continue on the next model in the list`}
+              aria-label={gt`Continue on a model of the list with room`}
             />
           }
         />
