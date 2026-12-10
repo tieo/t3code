@@ -458,3 +458,83 @@ export function matchDecisionOption(input: {
   const said = input.said === null ? null : unquote(input.said.trim());
   return said !== null && candidates.includes(said) ? said : null;
 }
+
+/**
+ * The fixed head of the context judge's prompt, measured on the corpus. It lists the terms a card
+ * uses that a reader arriving cold cannot understand from the card itself.
+ */
+const ZEN_DIGEST_JUDGE = `You check one card shown to a busy user who arrives at it cold, from twenty other sessions, unless the card says he wrote in this session minutes ago.
+
+He knows: his own projects, hosts and devices (his desktop, his servers, the laptop, his phone), his tools and services (T3, Neuland, NeuBuy, Codeguard and the like), shops, brands, product names and ordinary technical words, and every request of his the card quotes.
+
+List only references whose meaning he needs to act or understand the card, and that the card itself never gives: a rule, plan or earlier choice named but not stated ("your mandate", "the plan we picked"), a person, agent or session referred to by a name whose role the card does not say ("Dealer"), "the X" or "that one" for a thing the card never introduced, an internal id or code name, or a question whose purpose the card never says. Also list a "For:" line that is about a different subject than the question under it. When he wrote in this session less than 30 minutes ago, references to what he just wrote are fine. Do not list a fact label, a number, or a detail he could skip without misunderstanding the card.
+
+For each, say whether it blocks: true when without it he cannot tell what he is asked to decide or do, or what happened to something he asked for, and always true for a rule, plan, person, agent or session named in a question or its options without saying what it is; false when it is a detail he can skip.
+
+Return only JSON: {"undefined": [{"term": string, "why": string, "blocks": boolean}]}, an empty list when the card stands on its own.`;
+
+/** The judge's prompt: its fixed head, then the card as the reader sees it. */
+export function digestJudgePrompt(cardText: string): string {
+  return `${ZEN_DIGEST_JUDGE} Put the JSON, as text, in the single "transcription" string of a JSON object.\n\n${cardText}`;
+}
+
+/**
+ * A digest as its reader sees it, for the judge: the project, when he last wrote, each question's
+ * for, ask, facts and options, and the context or title of a card without a question.
+ */
+export function digestCardText(input: {
+  readonly project: string;
+  readonly seenMinutesBefore: number | null;
+  readonly context: string | null;
+  readonly title: string | null;
+  readonly parts: ReadonlyArray<ZenDigestPart>;
+}): string {
+  const lines: Array<string> = [];
+  if (input.seenMinutesBefore !== null) {
+    lines.push(`[He last wrote in this session ${input.seenMinutesBefore} minutes before this card.]`);
+  }
+  if (input.project !== "") lines.push(`Project: ${input.project}`);
+  const hasQuestion = input.parts.some((part) => part.kind === "question");
+  if (input.context !== null && !hasQuestion) lines.push(input.context);
+  if (!hasQuestion && input.title !== null) lines.push(input.title);
+  for (const part of input.parts) {
+    if (part.kind === "question") {
+      if (part.for != null && part.for !== "") lines.push(`For: ${part.for}`);
+      lines.push(part.ask ?? part.headline);
+      for (const fact of part.facts) lines.push(`${fact.label}: ${fact.value}`);
+      for (const option of part.options ?? []) {
+        lines.push(`( ) ${option.label}${option.detail === null ? "" : ` · ${option.detail}`}`);
+      }
+    } else {
+      lines.push(part.headline);
+      for (const fact of part.facts) lines.push(`${fact.label}: ${fact.value}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+const JudgeAnswer = Schema.Struct({
+  undefined: Schema.Array(
+    Schema.Struct({ term: Schema.String, blocks: Schema.optional(Schema.Boolean) }),
+  ),
+});
+const decodeJudge = Schema.decodeUnknownOption(JudgeAnswer);
+
+/**
+ * The terms a judge run says block a cold reader. Null when the answer is in no known form: a
+ * judge that did not answer says nothing about the card.
+ */
+export function parseJudgeTerms(answer: string): ReadonlyArray<string> | null {
+  const decoded = decodeJudge(readJson(answer));
+  if (Option.isNone(decoded)) return null;
+  return decoded.value.undefined.flatMap((entry) =>
+    entry.blocks === true && entry.term.trim() !== "" ? [entry.term.trim()] : [],
+  );
+}
+
+/** What the digest is asked once more, naming what the last version left a cold reader without. */
+export function cardReviewNote(terms: ReadonlyArray<string>): string {
+  return `<card_review>A reader arriving cold could not understand these on the last version of this card: ${terms
+    .map((term) => JSON.stringify(term))
+    .join(", ")}. Say each plainly where it is used, or leave it out.</card_review>`;
+}

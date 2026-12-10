@@ -8,11 +8,15 @@ import { POWERPROMPT_CARD } from "./zenDigest.fixture.ts";
 import { C08_V3_ANSWER } from "./zenDigest.question.fixture.ts";
 import {
   buildDigestInput,
+  cardReviewNote,
+  digestCardText,
+  digestJudgePrompt,
   digestWorthy,
   focusBlocks,
   isTypedUserMessage,
   matchDecisionOption,
   parseDigest,
+  parseJudgeTerms,
 } from "./zenDigest.ts";
 
 const card = POWERPROMPT_CARD;
@@ -104,6 +108,72 @@ describe("what is worth a digest", () => {
     assert.isAtMost(total, 8_000);
     assert.strictEqual(input.blocks.at(-1)?.text.startsWith("11:"), true);
     assert.strictEqual(input.blocks[0]?.id, "B1");
+  });
+});
+
+describe("the context judge", () => {
+  const parsed = parseDigest(JSON.stringify({ title: "Two decisions", parts: C08_V3_ANSWER.parts }), buildDigestInput({
+    typed: ["one", "two", "three"].map((text, index) => ({
+      messageId: MessageId.make(`u${index + 1}`),
+      at: `2026-12-06T0${index}:00:00.000Z`,
+      text,
+    })),
+    unread: [
+      {
+        messageId: MessageId.make("a1"),
+        text: Array.from({ length: 24 }, (_, index) => `Block ${index + 1}`).join("\n\n"),
+        startedByTyped: true,
+      },
+    ],
+  }));
+
+  it("shows a question card as its reader sees it: for, ask, facts and options", () => {
+    const text = digestCardText({
+      project: "Darts shop",
+      seenMinutesBefore: 42,
+      context: "ignored beside questions",
+      title: "ignored beside questions",
+      parts: (parsed?.parts ?? []).map((part) => ({ ...part, for: part.kind === "question" ? `For ${part.topic}` : null })),
+    });
+    const lines = text.split("\n");
+    assert.strictEqual(lines[0], "[He last wrote in this session 42 minutes before this card.]");
+    assert.strictEqual(lines[1], "Project: Darts shop");
+    assert.include(lines, "For: For Dartboard and dart order");
+    assert.include(lines, "( ) Keep PCIe 4.0 rule · Buy nothing; the mandate stays as it is");
+    assert.notInclude(text, "ignored beside questions");
+  });
+
+  it("shows the context and title of a card without a question", () => {
+    const text = digestCardText({
+      project: "",
+      seenMinutesBefore: null,
+      context: "For your request",
+      title: "Drive ordered",
+      parts: [],
+    });
+    assert.strictEqual(text, "For your request\nDrive ordered");
+  });
+
+  it("reads only the blocking terms of a judge answer, bare or wrapped", () => {
+    const answer = JSON.stringify({
+      undefined: [
+        { term: "your mandate", why: "never stated", blocks: true },
+        { term: "the X", why: "detail", blocks: false },
+      ],
+    });
+    assert.deepStrictEqual(parseJudgeTerms(answer), ["your mandate"]);
+    assert.deepStrictEqual(parseJudgeTerms(JSON.stringify({ transcription: answer })), ["your mandate"]);
+    assert.deepStrictEqual(parseJudgeTerms('{"undefined": []}'), []);
+    assert.isNull(parseJudgeTerms("The card is fine."));
+  });
+
+  it("asks the digest once more with the terms named, and judges with the fixed head first", () => {
+    assert.strictEqual(
+      cardReviewNote(["your mandate", "Dealer"]),
+      '<card_review>A reader arriving cold could not understand these on the last version of this card: "your mandate", "Dealer". Say each plainly where it is used, or leave it out.</card_review>',
+    );
+    assert.isTrue(digestJudgePrompt("Card text").startsWith("You check one card shown to a busy user"));
+    assert.isTrue(digestJudgePrompt("Card text").endsWith("\n\nCard text"));
   });
 });
 
