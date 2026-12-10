@@ -13139,6 +13139,7 @@
   "4793864ee3d4fb8e": "筛选主机",
   "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
   "4e2cda7e59c8b279": "Limited",
+  "c49634c4f3678028": [["picked"], " was out of usage · ran on ", ["ranOn"]],
   "ed38905fcb789a13": ["你在 ", ["targetName"], " 上的会话无法创建配对码。"],
   "1ea17acfdb86b419": "改用配对码",
   "0f383e3376d7de0b": ["正在检查 ", ["target"], " 的访问权限…"],

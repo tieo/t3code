@@ -1,3 +1,4 @@
+import { sameModelSwitch } from "@t3tools/client-runtime/handoff";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -104,6 +105,7 @@ import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
   ContextDividerLabel,
   ThreadHandoffRow,
+  ThreadFullPickDivider,
   ThreadModelSwitchDivider,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
@@ -440,9 +442,12 @@ const UserMessage = memo(function UserMessage(props: {
       />
     );
   }
+  const userItem =
+    message.projectedItem?.item.type === "user_message" ? message.projectedItem.item : undefined;
+  // The full-pick row names both models when the switch is the one it explains.
   const modelSwitch =
-    message.projectedItem?.item.type === "user_message"
-      ? message.projectedItem.item.modelSwitch
+    userItem !== undefined && !sameModelSwitch(userItem.modelSwitch, userItem.fullPick)
+      ? userItem.modelSwitch
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
   const body = splitUserMessageFileQuotes(presentation.text, message.context?.records);
@@ -481,6 +486,12 @@ const UserMessage = memo(function UserMessage(props: {
         <ThreadModelSwitchDivider
           environmentId={threadRef.environmentId}
           modelSwitch={modelSwitch}
+        />
+      ) : null}
+      {userItem?.fullPick ? (
+        <ThreadFullPickDivider
+          environmentId={threadRef.environmentId}
+          fullPick={userItem.fullPick}
         />
       ) : null}
       <View layout={USER_OUTER_LAYOUT}>
