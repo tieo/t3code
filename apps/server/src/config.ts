@@ -67,6 +67,8 @@ export interface ErrorReportingConfig {
   readonly sampleRate: number;
   /** Logs at this level and above are reported. */
   readonly minLevel: LogLevel.LogLevel;
+  /** Tags every report, the clients' too: `production` unless named. */
+  readonly environment: string;
 }
 
 export interface DeriveServerPathsOptions {
