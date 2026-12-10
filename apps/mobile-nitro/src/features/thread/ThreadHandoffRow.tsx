@@ -178,6 +178,29 @@ export function ThreadModelSwitchDivider(props: {
   );
 }
 
+/** A turn that went to the next model in the list because the picked one was out of usage. */
+export function ThreadFullPickDivider(props: {
+  readonly environmentId: EnvironmentId;
+  readonly fullPick: OrchestrationV2ModelSwitch;
+}) {
+  const m = useMessages();
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
+  const name = (selection: ModelSelection) => {
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+    return (
+      (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
+      model?.name ??
+      selection.model
+    );
+  };
+  const picked = name(props.fullPick.from);
+  const ranOn = name(props.fullPick.to);
+  return (
+    <ThreadContextDivider label={m(msg`${{ picked }} was out of usage · ran on ${{ ranOn }}`)} />
+  );
+}
+
 /** A context handoff row in the feed, showing the models handed off between. */
 export function ThreadHandoffRow(props: {
   readonly environmentId: EnvironmentId;

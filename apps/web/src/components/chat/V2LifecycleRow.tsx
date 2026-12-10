@@ -49,6 +49,7 @@ import {
   ArrowRightLeftIcon,
   ArrowRightIcon,
   EraserIcon,
+  GaugeIcon,
   GitForkIcon,
   MessageSquareIcon,
 } from "lucide-react";
@@ -691,6 +692,28 @@ export function ModelSwitchRow(props: {
   return (
     <TimelineSystemDivider
       label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
+    />
+  );
+}
+
+/** A turn that went to the next model in the list because the picked one was out of usage. */
+export function FullPickRow(props: {
+  readonly environmentId: EnvironmentId;
+  readonly fullPick: OrchestrationV2ModelSwitch;
+}) {
+  const gt = useGT();
+  const providers =
+    useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ??
+    EMPTY_SERVER_PROVIDERS;
+  const name = (selection: ModelSelection) => {
+    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
+    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
+    return model ? getTriggerDisplayModelName(model, provider?.driver) : selection.model;
+  };
+  return (
+    <TimelineSystemDivider
+      icon={GaugeIcon}
+      label={gt`${{ picked: name(props.fullPick.from) }} was out of usage · ran on ${{ ranOn: name(props.fullPick.to) }}`}
     />
   );
 }

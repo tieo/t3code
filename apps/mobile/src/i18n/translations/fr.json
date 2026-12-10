@@ -13915,5 +13915,6 @@
   "4d76c55c33a91e34": [["count"], " de plus"],
   "70130c3d39a795b0": "Marquer comme lu",
   "da21e8a6df0a5531": "Ouvre la vue d’ensemble de Zen",
-  "4793864ee3d4fb8e": "Filtrer les hôtes"
+  "4793864ee3d4fb8e": "Filtrer les hôtes",
+  "c49634c4f3678028": [["picked"], " was out of usage · ran on ", ["ranOn"]]
 }
