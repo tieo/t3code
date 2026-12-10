@@ -56,6 +56,7 @@ export function ZenSentCard({
     setState("sending");
     const took = await send({
       thread: sent.item.thread,
+      newIn: null,
       text: value,
       runtimeMode: thread.runtimeMode,
       interactionMode: thread.interactionMode,

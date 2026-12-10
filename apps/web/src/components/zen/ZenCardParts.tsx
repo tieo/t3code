@@ -218,7 +218,7 @@ export function ZenDigestBody({
             phone ? "text-2xl leading-7.25" : "text-xl leading-snug",
           )}
         >
-          {lead.headline}
+          {view.title}
         </h2>
       )}
       {view.focus ? (

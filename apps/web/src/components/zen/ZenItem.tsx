@@ -928,12 +928,33 @@ function ZenItemDock({
   const picking = text.startsWith("@") || reopened;
   const matches = picking
     ? zenTargetMatches(
-        [...threads.values()].map((shell) => ({
-          ref: { environmentId: shell.environmentId, threadId: shell.id },
-          title: shell.title,
-          project: projects.get(`${shell.environmentId}:${shell.projectId}`)?.title ?? null,
-          state: shell.latestRun?.status ?? null,
-        })),
+        [
+          ...[...threads.values()].map((shell) => ({
+            ref: { environmentId: shell.environmentId, threadId: shell.id },
+            newIn: null,
+            title: shell.title,
+            project: projects.get(`${shell.environmentId}:${shell.projectId}`)?.title ?? null,
+            state: shell.latestRun?.status ?? null,
+          })),
+          // A project can start a thread only when it names the model to start it with.
+          ...[...projects.values()].flatMap((project) =>
+            project.defaultModelSelection === null
+              ? []
+              : [
+                  {
+                    ref: null,
+                    newIn: {
+                      environmentId: project.environmentId,
+                      projectId: project.id,
+                      modelSelection: project.defaultModelSelection,
+                    },
+                    title: gt`New thread in ${{ project: project.title }}`,
+                    project: project.title,
+                    state: null,
+                  },
+                ],
+          ),
+        ],
         text.startsWith("@") ? text.slice(1) : "",
       )
     : [];
@@ -954,14 +975,17 @@ function ZenItemDock({
 
   const submitToTarget = async () => {
     const value = text.trim();
+    if (target === null || value.length === 0) return;
+    // A new thread starts from this card's own modes; a session keeps its own.
     const shell =
-      target === null
-        ? undefined
+      target.ref === null
+        ? thread
         : threads.get(`${target.ref.environmentId}:${target.ref.threadId}`);
-    if (target === null || shell === undefined || value.length === 0) return;
+    if (shell === undefined || shell === null) return;
     setSentToTarget("sending");
     const took = await sendMessage({
       thread: target.ref,
+      newIn: target.newIn,
       text: value,
       runtimeMode: shell.runtimeMode,
       interactionMode: shell.interactionMode,

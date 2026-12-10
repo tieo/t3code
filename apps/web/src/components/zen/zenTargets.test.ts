@@ -5,7 +5,15 @@ import { zenTargetMatches, type ZenTarget } from "./zenTargets";
 
 const target = (title: string, project: string | null): ZenTarget => ({
   ref: { environmentId: "e", threadId: title } as unknown as ScopedThreadRef,
+  newIn: null,
   title,
+  project,
+  state: null,
+});
+const fresh = (project: string): ZenTarget => ({
+  ref: null,
+  newIn: { environmentId: "e", projectId: project, modelSelection: {} } as never,
+  title: `New thread in ${project}`,
   project,
   state: null,
 });
@@ -27,5 +35,13 @@ describe("zenTargetMatches", () => {
     ]);
     expect(zenTargetMatches(all, "power cost")).toHaveLength(1);
     expect(zenTargetMatches(all, "nothing")).toHaveLength(0);
+  });
+
+  it("lists the new thread rows after the sessions, for the projects that match", () => {
+    const rows = zenTargetMatches([fresh("Hexkeys"), ...all, fresh("PowerPrompt")], "hexkeys");
+    expect(rows.map((entry) => entry.title)).toEqual([
+      "Hexkeys slide log",
+      "New thread in Hexkeys",
+    ]);
   });
 });

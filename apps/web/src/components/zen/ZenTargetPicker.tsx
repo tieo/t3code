@@ -28,7 +28,11 @@ export function ZenTargetPicker({
     >
       {matches.map((target, index) => (
         <li
-          key={`${target.ref.environmentId}:${target.ref.threadId}`}
+          key={
+            target.ref === null
+              ? `new:${target.newIn?.projectId}`
+              : `${target.ref.environmentId}:${target.ref.threadId}`
+          }
           role="option"
           aria-selected={index === highlighted}
         >

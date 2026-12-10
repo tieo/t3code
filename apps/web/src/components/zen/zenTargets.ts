@@ -1,17 +1,27 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ModelSelection, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 
 /** A session the reply can be written to with @. */
 export interface ZenTarget {
-  readonly ref: ScopedThreadRef;
+  /** The session; null for a new thread, which `newIn` names the project of. */
+  readonly ref: ScopedThreadRef | null;
+  readonly newIn: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly modelSelection: ModelSelection;
+  } | null;
   readonly title: string;
   readonly project: string | null;
   /** The state as its source words it; null when the thread has no run. */
   readonly state: string | null;
 }
 
-const MAX_MATCHES = 8;
+const MAX_SESSIONS = 6;
+const MAX_NEW = 3;
 
-/** Sessions whose project or title contains every word of the query, titles starting with it first. */
+/**
+ * Sessions whose project or title contains every word of the query, titles starting with it
+ * first, then "New thread in <project>" rows for the projects that match.
+ */
 export function zenTargetMatches(
   targets: ReadonlyArray<ZenTarget>,
   query: string,
@@ -27,8 +37,11 @@ export function zenTargetMatches(
       rank: first !== undefined && target.title.toLowerCase().startsWith(first) ? 0 : 1,
     });
   }
-  return scored
+  const ordered = scored
     .toSorted((left, right) => left.rank - right.rank)
-    .slice(0, MAX_MATCHES)
     .map((entry) => entry.target);
+  return [
+    ...ordered.filter((target) => target.newIn === null).slice(0, MAX_SESSIONS),
+    ...ordered.filter((target) => target.newIn !== null).slice(0, MAX_NEW),
+  ];
 }
