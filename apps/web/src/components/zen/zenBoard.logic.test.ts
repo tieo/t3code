@@ -1,8 +1,13 @@
 import type { ZenBoard, ZenBoardRow } from "@t3tools/client-runtime/state/zen-board";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { zenBoardKeyRows, zenBoardMoveSelection, zenBoardVisible } from "./zenBoard.logic";
+import {
+  zenAnsweredFromSent,
+  zenBoardKeyRows,
+  zenBoardMoveSelection,
+  zenBoardVisible,
+} from "./zenBoard.logic";
 
 const row = (key: string, section: ZenBoardRow["section"]): ZenBoardRow => ({
   key,
@@ -60,5 +65,31 @@ describe("zen board tabs and keys", () => {
     expect(zenBoardMoveSelection(rows, null, 1)).toBe("a");
     expect(zenBoardMoveSelection(rows, null, -1)).toBe("d");
     expect(zenBoardMoveSelection([], "a", 1)).toBeNull();
+  });
+});
+
+describe("zenAnsweredFromSent", () => {
+  const sent = (id: string, at: string | null, answers: ReadonlyArray<string>) => ({
+    item: {
+      thread: { environmentId: EnvironmentId.make("e"), threadId: ThreadId.make(id) },
+    } as never,
+    kind: "answer" as const,
+    lines: answers.map((answer) => ({ question: null, answer })),
+    at,
+  });
+
+  it("lists each confirmed answer with its time and the answers in his words", () => {
+    expect(
+      zenAnsweredFromSent({
+        a: sent("a", "2026-12-10T11:58:00.000Z", ["Fine, widen the mandate", "go"]),
+        b: sent("b", null, ["not confirmed yet"]),
+      }),
+    ).toEqual([
+      {
+        thread: { environmentId: "e", threadId: "a" },
+        at: "2026-12-10T11:58:00.000Z",
+        text: "Fine, widen the mandate; go",
+      },
+    ]);
   });
 });

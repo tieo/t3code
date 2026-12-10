@@ -7,6 +7,8 @@ import { useVisibleThreadShells } from "~/state/entities";
 import { useInfoItems } from "../infoItems/useInfoItems";
 import { useOpenRequests, useZenNow } from "./useZenQueue";
 import { useZenOverview } from "./useZenOverview";
+import { zenAnsweredFromSent } from "./zenBoard.logic";
+import { useZenStore } from "./zenStore";
 
 type Input = {
   readonly deps: ReadonlyArray<unknown>;
@@ -38,9 +40,10 @@ export function useZenBoard() {
   const open = useOpenRequests();
   const info = useInfoItems({ digests: true });
   const now = useZenNow();
+  const sent = useZenStore((state) => state.sent);
   const shown = hosts.chosen.join("\n");
   const { board } = boardOf({
-    deps: [overview, threads, open.items, info.items, info.digests, now, shown],
+    deps: [overview, threads, open.items, info.items, info.digests, now, shown, sent],
     derive: () => {
       const digests = new Map<string, ClientThreadDigest>(
         info.digests.map((digest) => [`${digest.environmentId}:${digest.threadId}`, digest]),
@@ -54,7 +57,16 @@ export function useZenBoard() {
         digests,
         now,
       });
-      return { queue, board: deriveZenBoard({ overview, queue, digests, now }) };
+      return {
+        queue,
+        board: deriveZenBoard({
+          overview,
+          queue,
+          digests,
+          answered: zenAnsweredFromSent(sent),
+          now,
+        }),
+      };
     },
   });
   return { board, unknown, hosts };
