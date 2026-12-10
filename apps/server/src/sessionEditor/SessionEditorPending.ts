@@ -114,7 +114,9 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError(asPendingError),
       ),
-    apply: Effect.fn("SessionEditorPending.apply")(function* (entry: PendingApply.PendingApplyEntry) {
+    apply: Effect.fn("SessionEditorPending.apply")(function* (
+      entry: PendingApply.PendingApplyEntry,
+    ) {
       const revision =
         entry.baseRevision === PendingApply.REVISION_AT_TURN_END
           ? ((yield* editor.status(entry.threadId)).revision ?? entry.baseRevision)

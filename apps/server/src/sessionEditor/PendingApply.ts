@@ -222,10 +222,9 @@ export interface PendingApplyServiceShape {
   readonly get: (threadId: ThreadId) => Effect.Effect<PendingApplyEntry | null, PendingApplyError>;
 }
 
-class PendingApplyService extends Context.Service<
-  PendingApplyService,
-  PendingApplyServiceShape
->()("t3/session-editor/PendingApply/PendingApplyService") {}
+class PendingApplyService extends Context.Service<PendingApplyService, PendingApplyServiceShape>()(
+  "t3/session-editor/PendingApply/PendingApplyService",
+) {}
 
 const APPLY_TIMEOUT = Duration.seconds(180);
 
