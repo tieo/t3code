@@ -100,6 +100,7 @@ import sym_lock_open from "./android/lock-open.svg";
 import sym_server from "./android/server.svg";
 import sym_search from "./android/search.svg";
 import sym_microphone from "./android/microphone.svg";
+import sym_microphone_off from "./android/microphone-off.svg";
 import sym_minus from "./android/minus.svg";
 import sym_circle_minus from "./android/circle-minus.svg";
 import sym_moon from "./android/moon.svg";
@@ -284,6 +285,7 @@ export const androidSymbolIcons: Record<string, ImageLoader> = {
   macstudio: sym_device_desktop,
   magnifyingglass: sym_search,
   mic: sym_microphone,
+  "mic.slash": sym_microphone_off,
   minus: sym_minus,
   "minus.circle": sym_circle_minus,
   moon: sym_moon,

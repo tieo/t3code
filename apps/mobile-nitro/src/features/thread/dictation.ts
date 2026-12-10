@@ -7,12 +7,14 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { useIsFocused } from "../../lib/screenState.ts";
 import { globalVoiceSession, useGlobalVoiceInput } from "../voice/voiceSession.ts";
+import type { VoiceUnavailableReason } from "../voice/voiceUnavailable.ts";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
 export type Dictation = {
   readonly state: VoiceInputState;
   readonly isAvailable: boolean;
+  readonly unavailableReason: VoiceUnavailableReason | null;
   readonly elapsedSeconds: number;
   readonly levels: ReadonlyArray<number>;
   readonly start: () => void;
@@ -46,11 +48,13 @@ export function useDictation(draft: {
 
   const isOwner = global.ownerKey === draft.ownerKey;
   const state = isOwner ? global.state : IDLE_STATE;
-  const isAvailable = global.isAvailable && (!global.isBusy || isOwner);
+  const busyElsewhere = global.isBusy && !isOwner;
+  const isAvailable = global.isAvailable && !busyElsewhere;
 
   return {
     state,
     isAvailable,
+    unavailableReason: global.unavailableReason ?? (busyElsewhere ? "busy" : null),
     elapsedSeconds: isOwner ? global.elapsedSeconds : 0,
     levels: isOwner ? global.levels : [],
     start: () => {
