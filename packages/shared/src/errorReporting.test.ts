@@ -185,7 +185,7 @@ describe("createErrorReporter", () => {
       ].join("\n"),
     });
     await reporter.flush();
-    const [exception] = posted[0]?.event.exception.values;
+    const exception = posted[0]?.event.exception?.values[0];
     expect(exception.type).toBe("ProviderDriverError");
     expect(exception.value).toBe("Provider driver 'codex' failed for '[redacted]'");
     expect(
