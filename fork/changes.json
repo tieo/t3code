@@ -320,6 +320,18 @@
         "https://github.com/pingdotgg/t3code/pull/8530",
         "https://github.com/pingdotgg/t3code/discussions/6955"
       ]
+    },
+    {
+      "id": "sidebar-virtual-list",
+      "summary": "Sidebar thread list virtualized with LegendList: only rows near the viewport mount; drag sorts mounted rows with auto-scroll, row motion and the shift guard key by list key, Home/End scroll the list to its edge first",
+      "terms": [
+        "virtualize sidebar",
+        "sidebar virtual list",
+        "LegendList sidebar",
+        "sidebar DOM nodes",
+        "many threads sidebar slow"
+      ],
+      "upstream": ["https://github.com/pingdotgg/t3code/pull/10136"]
     }
   ]
 }

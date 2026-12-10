@@ -27,6 +27,7 @@ export class SidebarPointerSensor {
   private readonly pointer: PointerEvent;
   private readonly document: Document;
   private readonly window: Window;
+  private liftedRow: HTMLElement | null = null;
 
   constructor(private readonly props: Omit<SensorProps<Options>, "activeNode" | "context">) {
     this.pointer = props.event as PointerEvent;
@@ -86,6 +87,12 @@ export class SidebarPointerSensor {
       this.document.addEventListener("click", this.suppressClick, { capture: true });
       this.document.addEventListener("selectionchange", this.clearSelection);
       this.clearSelection();
+      // The row shows as lifted at once; the drag state React commits next can take a few frames.
+      this.liftedRow =
+        this.pointer.target instanceof Element
+          ? this.pointer.target.closest<HTMLElement>("[data-thread-item]")
+          : null;
+      this.liftedRow?.setAttribute("data-drag-lifting", "");
       this.props.onStart(this.coordinates());
     }
     if (this.phase === "dragging") {
@@ -123,6 +130,7 @@ export class SidebarPointerSensor {
     if (this.phase === "finished") return;
     const aborted = this.phase === "pending";
     this.phase = "finished";
+    this.liftedRow?.removeAttribute("data-drag-lifting");
     this.document.removeEventListener("pointermove", this.move, { capture: true });
     this.document.removeEventListener("pointerup", this.end, { capture: true });
     this.document.removeEventListener("pointercancel", this.pointerCancel, { capture: true });
