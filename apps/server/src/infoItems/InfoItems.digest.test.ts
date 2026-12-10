@@ -226,3 +226,26 @@ it.effect("an archived thread loses its digest, and a digest older than 7 days i
     assert.deepStrictEqual(yield* held, ["fresh"]);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("a digest deleted with its thread is sent as removed in the next delta", () =>
+  Effect.gen(function* () {
+    const infos = yield* InfoItems.InfoItems;
+    const thread = ThreadId.make("thread-digest-removed");
+    yield* infos.beginDigest({
+      threadId: thread,
+      runId: "run-removed",
+      endedAt: "2026-12-10T10:00:00.000Z",
+      messageIds: [],
+    });
+    const events = yield* infos.subscribeLive({ digests: true }).pipe(
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
+    yield* Effect.yieldNow;
+    yield* infos.endThread(thread, "archived");
+    const [snapshot, delta] = Array.from(yield* Fiber.join(events));
+    assert.deepStrictEqual(snapshot?.digests?.map((entry) => entry.threadId), [thread]);
+    assert.deepStrictEqual(delta?.kind === "delta" ? delta.removedDigests : undefined, [thread]);
+  }).pipe(Effect.provide(layer)),
+);

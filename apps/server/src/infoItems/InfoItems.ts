@@ -1419,6 +1419,7 @@ const make = Effect.gen(function* () {
             const digests = (rows ?? [])
               .filter((row) => sentDigests.get(row.threadId) !== nextDigests.get(row.threadId))
               .map(toDigest);
+            const removedDigests = [...sentDigests.keys()].filter((id) => !nextDigests.has(id));
             sent = next;
             sentTurnEnds = turnEnds;
             sentDigests = nextDigests;
@@ -1426,7 +1427,8 @@ const make = Effect.gen(function* () {
               upserted.length === 0 &&
               removed.length === 0 &&
               !turnEndsChanged &&
-              digests.length === 0
+              digests.length === 0 &&
+              removedDigests.length === 0
             ) {
               return null;
             }
@@ -1436,6 +1438,7 @@ const make = Effect.gen(function* () {
               removed,
               ...(turnEndsChanged ? { turnEnds: live.turnEnds } : {}),
               ...(digests.length === 0 ? {} : { digests }),
+              ...(removedDigests.length === 0 ? {} : { removedDigests }),
             };
           }),
           Stream.filter((event): event is InfoItemsLiveEvent => event !== null),

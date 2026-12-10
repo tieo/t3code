@@ -237,6 +237,8 @@ export const InfoItemsLiveEvent = Schema.Union([
     turnEnds: Schema.optional(Schema.Array(InfoTurnEnd)),
     /** The digests that changed; each replaces the held digest of its thread. */
     digests: Schema.optional(Schema.Array(ThreadDigest)),
+    /** Threads whose digest is gone (archived, deleted, pruned); the client drops theirs. */
+    removedDigests: Schema.optional(Schema.Array(ThreadId)),
   }),
 ]);
 export type InfoItemsLiveEvent = typeof InfoItemsLiveEvent.Type;
@@ -255,13 +257,15 @@ export function applyInfoItemsEvent(
   }
   const base = current ?? { items: [], turnEnds: [] };
   const replaced = new Set([...event.removed, ...event.upserted.map((item) => item.itemId)]);
+  const gone = new Set(event.removedDigests ?? []);
+  const held = (base.digests ?? []).filter((digest) => !gone.has(digest.threadId));
   const digests =
-    event.digests === undefined
+    event.digests === undefined && event.removedDigests === undefined
       ? base.digests
       : [
-          ...event.digests,
-          ...(base.digests ?? []).filter(
-            (held) => !event.digests!.some((next) => next.threadId === held.threadId),
+          ...(event.digests ?? []),
+          ...held.filter(
+            (digest) => !(event.digests ?? []).some((next) => next.threadId === digest.threadId),
           ),
         ];
   return {

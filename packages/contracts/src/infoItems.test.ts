@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
-import { TellUserInput, tellUserRefusal } from "./infoItems.ts";
+import { applyInfoItemsEvent, TellUserInput, tellUserRefusal } from "./infoItems.ts";
 
 const now = "2026-12-09T12:00:00.000Z";
 
@@ -128,5 +128,25 @@ describe("TellUserInput", () => {
       { kind: "status", text: "Running" },
     ];
     expect(sent.map((input) => decodeTellUserInput(input)._tag)).toEqual(["None", "Some"]);
+  });
+});
+
+describe("applyInfoItemsEvent", () => {
+  const digest = (threadId: string) =>
+    ({ threadId, runId: `run-${threadId}`, status: "ready" }) as never;
+  it("drops the digest of a thread the server says is gone, and keeps the others", () => {
+    const held = applyInfoItemsEvent(undefined, {
+      kind: "snapshot",
+      items: [],
+      turnEnds: [],
+      digests: [digest("a"), digest("b")],
+    });
+    const next = applyInfoItemsEvent(held, {
+      kind: "delta",
+      upserted: [],
+      removed: [],
+      removedDigests: ["a" as never],
+    });
+    expect(next.digests?.map((entry) => entry.threadId)).toEqual(["b"]);
   });
 });
