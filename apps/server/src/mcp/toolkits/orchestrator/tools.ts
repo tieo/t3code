@@ -21,6 +21,10 @@ import {
   OrchestratorMcpFailure,
   OrchestratorMcpListScheduledTasksInput,
   OrchestratorMcpListScheduledTasksResult,
+  OrchestratorMcpJobStartInput,
+  OrchestratorMcpJobStartResult,
+  OrchestratorMcpJobStopInput,
+  OrchestratorMcpJobStopResult,
   OrchestratorMcpOpenItem,
   OrchestratorMcpOpenItemCloseInput,
   OrchestratorMcpOpenItemCreateInput,
@@ -58,6 +62,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
 import * as InfoItems from "../../../infoItems/InfoItems.ts";
+import * as Jobs from "../../../jobs/Jobs.ts";
 import * as OpenItems from "../../../openItems/OpenItems.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -174,7 +179,7 @@ const WorkflowStopTool = Tool.make("t3_workflow_stop", {
 
 const BackgroundWaitTool = Tool.make("t3_background_wait", {
   description:
-    "Keep thread Working for background shells/Monitors (not subagents, dev servers). `waiting=false` clears.",
+    "Keep thread Working for background shells/Monitors or T3 jobs (not subagents, dev servers). `waiting=false` clears.",
   parameters: Schema.Struct({
     taskIds: Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMinLength(1),
@@ -189,7 +194,7 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
   }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies,
+  dependencies: [...dependencies, Jobs.Jobs],
 })
   .annotate(Tool.Title, "Wait on background work")
   // Only marks which tasks keep the thread Working; Claude Plan mode blocks tools without this.
@@ -198,6 +203,30 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
   // Claude Code defers MCP tools behind ToolSearch; agents that call this without loading guess `taskId`.
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true })
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutBackgroundWait);
+
+const JobStartTool = Tool.make("t3_job_start", {
+  description:
+    "Run a long command (a test suite, build, render: minutes or more) as a T3 job instead of your own background shell. It survives T3 restarts and wakes this thread once when it ends, with its exit code, output file and last lines. Quick commands: run them yourself. Do not poll or wait for it.",
+  parameters: OrchestratorMcpJobStartInput,
+  success: OrchestratorMcpJobStartResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, Jobs.Jobs],
+})
+  .annotate(Tool.Title, "Run a T3 job")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true);
+
+const JobStopTool = Tool.make("t3_job_stop", {
+  description: "Stop a T3 job by `jobId`. It does not wake the thread.",
+  parameters: OrchestratorMcpJobStopInput,
+  success: OrchestratorMcpJobStopResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [...dependencies, Jobs.Jobs],
+})
+  .annotate(Tool.Title, "Stop a T3 job")
+  .annotate(Tool.Destructive, true);
 
 const ScheduleTaskTool = Tool.make("schedule_task", {
   description:
@@ -509,6 +538,8 @@ export const OrchestratorToolkit = Toolkit.make(
   TaskCancelTool,
   WorkflowStopTool,
   BackgroundWaitTool,
+  JobStartTool,
+  JobStopTool,
   ScheduleTaskTool,
   ListScheduledTasksTool,
   DeleteScheduledTaskTool,

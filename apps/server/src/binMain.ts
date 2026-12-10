@@ -7,6 +7,7 @@ import { enableCliCompileCache } from "./cliCompileCache.ts";
 const TOOLS_CLI_COMMANDS: ReadonlySet<string | undefined> = new Set([
   "thread",
   "open-items",
+  "job",
   "export",
 ]);
 
@@ -47,6 +48,9 @@ export async function runCliCommand() {
   } else if (command === "__peer-name-lookup") {
     const { runPeerNameLookupWorker } = await import("./peer/peerNameLookupWorker.ts");
     runPeerNameLookupWorker();
+  } else if (command === "__job-runner") {
+    const { runJobRunnerCli } = await import("./jobs/jobRunner.ts");
+    await runJobRunnerCli(process.argv.slice(3));
   } else if (command === "__speech-worker") {
     const mode = process.argv[3];
     if (mode === "synthesis") {
