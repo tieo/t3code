@@ -117,6 +117,47 @@ const ORPHAN_WORKTREE_GRACE_MS = 60 * 60 * 1_000;
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const REPORT_ENTRY_LIMIT = 200;
+
+// Stable keys for the free-text reasons a sweep keeps something, so journal readers can count them.
+const KEPT_REASON_CATEGORIES: ReadonlyArray<readonly [string, RegExp]> = [
+  ["submodule", /submodule/],
+  ["uncommitted-changes", /uncommitted changes|local changes exceed/],
+  ["local-files", /local files|ignored files/],
+  ["open-terminal", /terminal/],
+  ["settle-script-queued", /settle script/],
+  ["running", /running or has pending work|session is still open/],
+  ["not-settled-yet", /^(settled moments ago|inactive for|settled for|not settled)/],
+  ["deletion-pending", /deletion is still pending/],
+  ["shared", /^shared by/],
+  ["changed-since-check", /changed since check/],
+  ["unmerged-commits", /commits beyond|commits not on/],
+  ["no-rules", /no rules apply|no remote is configured/],
+  ["unavailable", /unavailable/],
+  ["inspection-limit", /inspection limit|inspected/],
+];
+
+function keptReasonCategory(reason: string) {
+  const text = reason.toLowerCase();
+  return KEPT_REASON_CATEGORIES.find(([, pattern]) => pattern.test(text))?.[0] ?? "other";
+}
+
+export function sweepSummaryFields(
+  trigger: StorageCleanupReport["trigger"],
+  entries: ReadonlyArray<StorageCleanupReportEntry>,
+  freedBytes: number,
+  durationMs: number,
+) {
+  const keptByReason: Record<string, number> = {};
+  let removed = 0;
+  for (const entry of entries) {
+    if (entry.outcome === "removed") removed++;
+    else {
+      const category = entry.outcome === "failed" ? "failed" : keptReasonCategory(entry.reason);
+      keptByReason[category] = (keptByReason[category] ?? 0) + 1;
+    }
+  }
+  return { trigger, removed, freedBytes, keptByReason, durationMs };
+}
 const isGitCommandError = Schema.is(GitCommandError);
 const errorCode = (error: PlatformError) =>
   error.cause instanceof Error && "code" in error.cause ? error.cause.code : undefined;
@@ -2452,6 +2493,20 @@ const make = Effect.gen(function* () {
       omittedCount: Math.max(0, entries.length - REPORT_ENTRY_LIMIT),
     };
     yield* SubscriptionRef.set(reportRef, latestReport);
+    const summary = sweepSummaryFields(
+      trigger,
+      entries,
+      bytesFreed,
+      (yield* Clock.currentTimeMillis) - now,
+    );
+    for (const entry of entries) {
+      if (entry.outcome === "kept")
+        yield* Effect.logDebug("storage cleanup kept worktree", {
+          threadId: entry.threadId,
+          reason: entry.reason,
+        });
+    }
+    if (entries.length > 0) yield* Effect.logInfo("storage cleanup sweep finished", summary);
     return latestReport;
   });
   const automaticSweepQueued = yield* Ref.make(false);
