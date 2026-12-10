@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { CheckIcon, ClockIcon, LoaderCircleIcon, StarIcon } from "lucide-react";
+import { CheckIcon, ClockIcon, CornerDownLeftIcon, LoaderCircleIcon, StarIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -85,6 +85,7 @@ export function ZenOption({
   state,
   disabled,
   phone = false,
+  digitsDim = false,
   onSelect,
 }: {
   index: number;
@@ -97,6 +98,8 @@ export function ZenOption({
   disabled: boolean;
   /** The phone's row: 56 px high, 16 px text, no digit. */
   phone?: boolean;
+  /** A reply is being typed, so the digits no longer pick and their keycaps dim. */
+  digitsDim?: boolean;
   onSelect: () => void;
 }) {
   const gt = useGT();
@@ -113,7 +116,7 @@ export function ZenOption({
           disabled={disabled}
           onClick={onSelect}
           className={cn(
-            phone ? "min-h-14 py-3" : "min-h-9 rounded-lg py-2",
+            phone ? "min-h-14 py-2" : "min-h-9 rounded-lg py-2",
             "grid w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-2.5 px-3 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
             state === "idle" &&
               !disabled &&
@@ -157,28 +160,50 @@ export function ZenOption({
           {label}
           {state === "queued" ? <span className="sr-only">{gt`, waiting to send`}</span> : null}
         </span>
-        {phone && recommended ? (
-          <span className="mt-0.5 flex items-center gap-1 text-sm text-primary">
-            <StarIcon className="size-3.5 fill-current" aria-hidden />
-            {certainty === null ? gt`Recommended` : gt`Recommended, ${{ certainty }} % sure`}
-          </span>
-        ) : null}
-        {description && description !== label ? (
+        {(phone && recommended) || (description && description !== label) ? (
           <span
             className={cn(
-              "mt-0.5 block leading-snug text-muted-foreground",
+              "mt-0.5 flex min-w-0 items-center gap-1 leading-snug",
               phone ? "text-sm" : "text-xs",
             )}
-            dir={textDirection(description)}
           >
-            {description}
+            {phone && recommended ? (
+              <span className="flex shrink-0 items-center gap-1 text-primary">
+                <StarIcon className="size-3.5 fill-current" aria-hidden />
+                {certainty === null ? gt`Recommended` : gt`Recommended, ${{ certainty }} % sure`}
+              </span>
+            ) : null}
+            {description && description !== label ? (
+              <span
+                className="min-w-0 truncate text-muted-foreground"
+                dir={textDirection(description)}
+              >
+                {description}
+              </span>
+            ) : null}
           </span>
         ) : null}
       </span>
       <span className="mt-px flex items-center gap-2">
-        {recommended && !phone ? <ZenCertainty certainty={certainty} /> : null}
+        {recommended && !phone && certainty !== null ? (
+          <ZenCertainty certainty={certainty} />
+        ) : null}
+        {recommended && !phone ? (
+          <kbd
+            data-zen-enter-key=""
+            aria-label={gt`Enter`}
+            className="grid size-5 place-items-center rounded border border-border text-muted-foreground max-sm:hidden"
+          >
+            <CornerDownLeftIcon className="size-3" aria-hidden />
+          </kbd>
+        ) : null}
         {index < 9 && !phone ? (
-          <kbd className="grid size-5 place-items-center rounded border border-border font-mono text-xs text-muted-foreground max-sm:hidden">
+          <kbd
+            className={cn(
+              "grid size-5 place-items-center rounded border border-border font-mono text-xs text-muted-foreground max-sm:hidden",
+              digitsDim && "opacity-40",
+            )}
+          >
             {index + 1}
           </kbd>
         ) : null}

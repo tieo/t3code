@@ -745,6 +745,7 @@ function ZenQuestionItem({
     <ZenQuestions
       part={part}
       phone={phone}
+      digitsDim={(machine.dock[zenCardView(machine).dockKey] ?? "").length > 0}
       queued={state.queued}
       questions={questions}
       drafts={drafts}
@@ -812,12 +813,14 @@ function ZenDigestDecisionItem({
   threadRef: ScopedThreadRef;
 }) {
   const state = useZenStore((value) => value.digestPicks[item.key]);
+  const typing = useZenStore((value) => (value.machine.dock[item.key] ?? "").length > 0);
   const picks = state?.picks ?? {};
   const firstOpen = questions.findIndex((question) => picks[question.id] === undefined);
   return (
     <ZenQuestions
       part={part}
       phone={phone}
+      digitsDim={typing}
       facts={Object.fromEntries(questions.map((question) => [question.id, question.facts]))}
       purposes={Object.fromEntries(questions.map((question) => [question.id, question.purpose]))}
       questions={zenDigestAsQuestions(questions)}

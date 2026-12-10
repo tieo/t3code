@@ -14,6 +14,7 @@ import "../../index.css";
 import { ZenCardHeader, ZenDigestBody, ZenDoneButton } from "./ZenCardParts";
 import { ZenCornerCount } from "./ZenCorner";
 import { ZenDock } from "./ZenDock";
+import { ZenOption } from "./ZenOption";
 import { ZenQuestions, zenAnswerLabel } from "./ZenQuestions";
 import { ZenStage } from "./ZenStage";
 import { zenDigestView } from "./zenDigest.logic";
@@ -284,9 +285,7 @@ describe("what each question is for", () => {
       const line = root.querySelector("[data-zen-for]");
       const ask = root.querySelector("[data-zen-ask]");
       expect(line?.textContent).toBe(purposes[id]);
-      expect(
-        line!.compareDocumentPosition(ask!) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy();
+      expect(line!.compareDocumentPosition(ask!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       // The other question's for is never on this card.
       expect(root.textContent).not.toContain(purposes[id === "q1" ? "q2" : "q1"]);
     }
@@ -298,7 +297,17 @@ describe("what each question is for", () => {
         status: "ready",
         context: "For your request cheap 2 TB NVMe",
         title: "Drive is on the way",
-        parts: [{ kind: "result", answers: null, headline: "Ordered", focus: null, facts: [], user_action: null, state: "done" }],
+        parts: [
+          {
+            kind: "result",
+            answers: null,
+            headline: "Ordered",
+            focus: null,
+            facts: [],
+            user_action: null,
+            state: "done",
+          },
+        ],
         asks: [],
         blocks: [],
       } as unknown as ThreadDigest,
@@ -311,7 +320,9 @@ describe("what each question is for", () => {
     const context = root.querySelector("[data-zen-context]");
     const title = root.querySelector("h2");
     expect(context?.textContent).toBe("For your request cheap 2 TB NVMe");
-    expect(context!.compareDocumentPosition(title!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      context!.compareDocumentPosition(title!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });
 
@@ -457,4 +468,51 @@ describe("the card header", () => {
       expect(new Set(middles).size).toBe(1);
     },
   );
+});
+
+describe("an option row", () => {
+  const row = (phone: boolean, over: Partial<Parameters<typeof ZenOption>[0]> = {}) => (
+    <ZenOption
+      index={0}
+      label="Yes, widen the mandate"
+      description="Sells used for 201 EUR median"
+      recommended
+      certainty={null}
+      multiSelect={false}
+      state="idle"
+      disabled={false}
+      phone={phone}
+      onSelect={() => {}}
+      {...over}
+    />
+  );
+
+  it("shows the Enter keycap on the recommended one and a certainty only when it is known", async () => {
+    await using unknown = await render(row(false), { container: tall(600, 300) });
+    expect(unknown.container.querySelector("[data-zen-enter-key]")).not.toBeNull();
+    // No dashed "?" ring for a certainty nobody gave.
+    expect(unknown.container.querySelector("circle[stroke-dasharray]")).toBeNull();
+    expect(unknown.container.textContent).not.toContain("?");
+    await using known = await render(row(false, { certainty: 75 }), { container: tall(600, 300) });
+    expect(known.container.textContent).toContain("75%");
+  });
+
+  it("dims the digit keycaps while a reply is being typed", async () => {
+    await using screen = await render(row(false, { digitsDim: true }), {
+      container: tall(600, 300),
+    });
+    const digit = screen.container.querySelector("kbd:not([data-zen-enter-key])")!;
+    expect(Number(getComputedStyle(digit).opacity)).toBeLessThan(1);
+  });
+
+  it("says Recommended once on the phone and stays about 56 px high", async () => {
+    await using screen = await render(row(true, { certainty: 75 }), { container: tall(390, 300) });
+    const text = screen.container.textContent ?? "";
+    expect(text.match(/Recommended/g)).toHaveLength(1);
+    expect(text).toContain("75 % sure");
+    const height = screen.container
+      .querySelector("[data-zen-option]")!
+      .getBoundingClientRect().height;
+    expect(height).toBeLessThanOrEqual(64);
+  });
 });

@@ -123,8 +123,11 @@ export function ZenQuestionOptions({
   threadRef,
   onPick,
   after,
+  digitsDim = false,
   children,
 }: {
+  /** A reply is being typed: the digit keycaps dim. */
+  digitsDim?: boolean;
   multiSelect: boolean;
   options: ReadonlyArray<ZenBoxOption>;
   disabled: boolean;
@@ -152,6 +155,7 @@ export function ZenQuestionOptions({
                 state={option.state}
                 disabled={disabled}
                 phone={phone}
+                digitsDim={digitsDim}
                 onSelect={() => onPick(option.value)}
               />
               {option.preview ? (
@@ -193,9 +197,11 @@ export function ZenQuestions({
   onToggle,
   onCustomAnswer,
   onSend,
+  digitsDim = false,
   queued = false,
 }: {
   part: "ask" | "options";
+  digitsDim?: boolean;
   /** What each question is for, by question id; shown above its ask. */
   purposes?: Readonly<Record<string, string | null>> | undefined;
   /** What each question says under its ask, by question id. */
@@ -270,6 +276,7 @@ export function ZenQuestions({
       phone={phone}
       threadRef={threadRef}
       onPick={(value) => onToggle(question.id, value)}
+      digitsDim={digitsDim}
       after={needsSend && answers === undefined && !several ? sendButton : undefined}
       options={question.options.map((option) => {
         const value = option.value ?? option.label;
