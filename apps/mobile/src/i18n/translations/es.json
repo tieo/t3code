@@ -2221,8 +2221,6 @@
   "82d9625338708d43": "Abrir Ajustes",
   "01b45ad6a6f25940": "Código QR no válido",
   "67fd501fd7aa6a46": "No se reconoció el código QR escaneado.",
-  "afd8235852fa6162": ["Pair ", ["environment"], " again"],
-  "db4804c2122ac711": "Pair again",
   "43f4881f5172b3f8": "Toca para escanear",
   "fe7ed9a799b19956": [
     "Escanea el código de ",
@@ -2325,6 +2323,7 @@
   "b7a9f45c51f95881": ["Inicia sesión en tu cuenta de T3 para configurar ", ["product"], "."],
   "ec88a8212d95fe67": "No volver a mostrar",
   "e8e12c7dce4fcfdb": ["Get full access to ", ["environment"]],
+  "db4804c2122ac711": "Pair again",
   "3e9397b81893b8ba": [["label"], " did not take that code"],
   "530d2e601ef5edca": ["Could not pair ", ["environment"], " again"],
   "79e52df5f75754f4": "Get access",
@@ -7404,6 +7403,11 @@
   "279a88b41264b2ee": "Las preferencias de enrutamiento de pull requests no están disponibles en este cliente.",
   "6321741d2a855181": "Este entorno no tiene un endpoint de conexión guardado.",
   "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
+  "d1e6755c9ba29266": [
+    "That address claims to be ",
+    ["host"],
+    ", which is already saved. Add it as a route from that environment's settings instead."
+  ],
   "dbd54874f8c4c135": "El orden de rutas debe incluir cada ruta guardada una vez.",
   "35ae3cbd471897be": ["El perfil de conexión ", ["connectionId"], " no es una conexión bearer."],
   "da5aa1c1c5cb3638": ["El perfil de conexión ", ["connectionId"], " no es una conexión SSH."],
@@ -10728,6 +10732,12 @@
     ["service"],
     " e inténtalo de nuevo."
   ],
+  "063bcb497a48e505": [
+    "Crea un código de emparejamiento en ",
+    ["environment"],
+    ", en sus Ajustes → Compartir y acceso o con `t3 auth pairing create`, e introdúcelo aquí."
+  ],
+  "5b10cce68e78cb71": ["Pairing code from ", ["label"]],
   "aa738d5fa6a52e05": "Esta conexión no puede cambiar los adjuntos.",
   "887ada5ce3e05577": "Quita los adjuntos del cuadro de mensaje antes de editar este mensaje.",
   "3326a14ee3ac5341": "Añadir al chat",
@@ -11248,11 +11258,6 @@
   "ce40c21be0818962": "Copia el ID de traza",
   "c084c4ddc415080e": ["Copiar ID de traza ", ["traceId"]],
   "5cfe84c84ebab779": ["Conectar con ", ["environment"]],
-  "063bcb497a48e505": [
-    "Crea un código de emparejamiento en ",
-    ["environment"],
-    ", en sus Ajustes → Compartir y acceso o con `t3 auth pairing create`, e introdúcelo aquí."
-  ],
   "7faad0b047fe4aa9": "Escanear código QR",
   "b39cfcc77695cca9": "O introdúcelo",
   "5aecefdf7630f733": "Toca para escanear",
@@ -12060,8 +12065,6 @@
   "b42f1e77c4462130": "Todos los que la usen para el dictado perderán el acceso.",
   "ecfde332cd778baf": "Quitar clave",
   "a2f4d7c36423bbe5": "Ningún modelo de transcripción coincide.",
-  "2145e78a386ae9c7": [["environment"], " needs a pairing code"],
-  "5b10cce68e78cb71": ["Pairing code from ", ["label"]],
   "13ae98076a9970ef": ["¿Quitar ", ["route"], "?"],
   "78901263cee625c0": "Tus permisos",
   "d1df54e97a50d299": [["scope"], ": permitido"],

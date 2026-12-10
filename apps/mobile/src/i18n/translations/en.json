@@ -2207,8 +2207,6 @@
   "82d9625338708d43": "Open Settings",
   "01b45ad6a6f25940": "Invalid QR code",
   "67fd501fd7aa6a46": "Scanned QR code was not recognized.",
-  "afd8235852fa6162": ["Pair ", ["environment"], " again"],
-  "db4804c2122ac711": "Pair again",
   "43f4881f5172b3f8": "Tap to scan",
   "fe7ed9a799b19956": ["Scan the code from ", ["command"], " or desktop Connections settings"],
   "aa07e5e83f9b1045": "Or enter it",
@@ -2307,6 +2305,7 @@
   "b7a9f45c51f95881": ["Sign in to your T3 account to set up ", ["product"], "."],
   "ec88a8212d95fe67": "Don't show this again",
   "e8e12c7dce4fcfdb": ["Get full access to ", ["environment"]],
+  "db4804c2122ac711": "Pair again",
   "3e9397b81893b8ba": [["label"], " did not take that code"],
   "530d2e601ef5edca": ["Could not pair ", ["environment"], " again"],
   "79e52df5f75754f4": "Get access",
@@ -7294,6 +7293,11 @@
   "279a88b41264b2ee": "Pull request routing preferences are unavailable on this client.",
   "6321741d2a855181": "This environment does not have a saved connection endpoint.",
   "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
+  "d1e6755c9ba29266": [
+    "That address claims to be ",
+    ["host"],
+    ", which is already saved. Add it as a route from that environment's settings instead."
+  ],
   "dbd54874f8c4c135": "The route order must list every saved route once.",
   "35ae3cbd471897be": ["Connection profile ", ["connectionId"], " is not a bearer connection."],
   "da5aa1c1c5cb3638": ["Connection profile ", ["connectionId"], " is not an SSH connection."],
@@ -10538,6 +10542,12 @@
     ["service"],
     " and try again."
   ],
+  "063bcb497a48e505": [
+    "Create a pairing code on ",
+    ["environment"],
+    ", in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here."
+  ],
+  "5b10cce68e78cb71": ["Pairing code from ", ["label"]],
   "aa738d5fa6a52e05": "This connection cannot change attachments.",
   "887ada5ce3e05577": "Remove attachments from the composer before editing this message.",
   "3326a14ee3ac5341": "Add to chat",
@@ -11051,11 +11061,6 @@
   "ce40c21be0818962": "Copies the trace ID",
   "c084c4ddc415080e": ["Copy trace ID ", ["traceId"]],
   "5cfe84c84ebab779": ["Connect to ", ["environment"]],
-  "063bcb497a48e505": [
-    "Create a pairing code on ",
-    ["environment"],
-    ", in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here."
-  ],
   "7faad0b047fe4aa9": "Scan QR code",
   "b39cfcc77695cca9": "Or enter it",
   "5aecefdf7630f733": "Tap to scan",
@@ -11870,8 +11875,6 @@
   "b42f1e77c4462130": "Everyone using it for dictation will lose access.",
   "ecfde332cd778baf": "Remove key",
   "a2f4d7c36423bbe5": "No transcription model matches.",
-  "2145e78a386ae9c7": [["environment"], " needs a pairing code"],
-  "5b10cce68e78cb71": ["Pairing code from ", ["label"]],
   "13ae98076a9970ef": ["Remove ", ["route"], "?"],
   "78901263cee625c0": "Your permissions",
   "d1df54e97a50d299": [["scope"], ": Allowed"],

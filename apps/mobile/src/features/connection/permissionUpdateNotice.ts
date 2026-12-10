@@ -6,6 +6,7 @@ import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
 import { whenProtectedDataAvailable } from "../../lib/protectedData";
+import { askForEnvironmentAccess } from "../../state/accessRepair";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { projectEnvironmentPresentation } from "../../state/environments";
 import { environmentPresentations } from "../../state/presentation";
@@ -73,7 +74,20 @@ export function installPermissionUpdateNotice(): () => void {
           "This connection still uses the old permissions, so some actions may no longer be available. Pair again using a new link with the permissions you need.",
         ),
       ),
-      [{ text: m(msg("Got it")), onPress: dismiss }],
+      [
+        { text: m(msg("Got it")), onPress: dismiss },
+        {
+          text: m(msg("Get access")),
+          // Not a dismissal: if the user stops short of pairing, the notice returns next launch.
+          onPress: () => {
+            showing = false;
+            askForEnvironmentAccess({
+              environmentId: environment.environmentId,
+              label: environment.label,
+            });
+          },
+        },
+      ],
       { cancelable: false },
     );
   };
