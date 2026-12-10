@@ -50,6 +50,7 @@ import { installComposerModelPickReconciliation } from "./state/threads.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { workspaceConnections } from "./state/threadList.ts";
 import { startThreadOutbox } from "./state/threadOutbox.ts";
+import { installErrorReporting } from "./state/errorReporting.ts";
 import { t3Platform } from "./platform/native.ts";
 import { androidSymbolIcons } from "./ui/icons/androidSymbols.ts";
 import { buildAndroidChromeConfigJson, useTheme } from "./ui/theme.ts";
@@ -159,7 +160,9 @@ export function App() {
     const stopShares = installIncomingShareRuntime();
     const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
     const stopModelPicks = installComposerModelPickReconciliation();
+    const stopErrorReporting = installErrorReporting();
     return () => {
+      stopErrorReporting();
       stopModelPicks();
       stopShortcuts();
       stopShares();

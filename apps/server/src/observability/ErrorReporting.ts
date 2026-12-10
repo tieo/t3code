@@ -1,0 +1,172 @@
+import * as NodeURL from "node:url";
+
+import * as SharedErrorReporting from "@t3tools/shared/errorReporting";
+import type { ErrorReport } from "@t3tools/shared/errorReporting";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
+import * as LogLevel from "effect/LogLevel";
+import * as Option from "effect/Option";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+
+import packageJson from "../../package.json" with { type: "json" };
+import * as ServerConfig from "../config.ts";
+
+/** Sends unexpected failures to the operator's Sentry-protocol intake, when one is configured. */
+export class ErrorReporting extends Context.Service<
+  ErrorReporting,
+  {
+    readonly enabled: boolean;
+    /** Synchronous, never fails, and does nothing when reporting is off. */
+    readonly report: (report: ErrorReport) => void;
+    readonly flush: () => Promise<void>;
+  }
+>()("t3/observability/ErrorReporting") {}
+
+export const disabled: ErrorReporting["Service"] = ErrorReporting.of({
+  enabled: false,
+  ...SharedErrorReporting.disabledErrorReporter,
+});
+
+// Stack paths are sent relative to the checkout or install that holds apps/server.
+function appRoot(): string | undefined {
+  const file = NodeURL.fileURLToPath(import.meta.url);
+  const at = file.lastIndexOf("/apps/server/");
+  return at === -1 ? undefined : file.slice(0, at);
+}
+
+const make = Effect.fn("ErrorReporting.make")(function* () {
+  const config = yield* ServerConfig.ServerConfig;
+  const settings = config.errorReporting;
+  if (settings === undefined || settings.dsn === "") return disabled;
+  const hostname = yield* HostProcess.Hostname;
+  const home = yield* HostProcess.HomeDirectory;
+  const username = yield* HostProcess.Username;
+  const platform = yield* HostProcess.Platform;
+  const root = appRoot();
+  const http = yield* HttpClient.HttpClient;
+  const context = yield* Effect.context<never>();
+  const reporter = SharedErrorReporting.createErrorReporter({
+    dsn: settings.dsn,
+    sampleRate: settings.sampleRate,
+    release: `t3code@${packageJson.version}`,
+    platform: "node",
+    environment: config.mode,
+    serverName: hostname,
+    tags: { surface: "server", os: platform },
+    appRoots: root === undefined ? [] : [root],
+    sensitive: [home, ...(username === null ? [] : [username])],
+    fetch: (url, init) =>
+      Effect.runPromiseWith(context)(
+        http
+          .execute(
+            HttpClientRequest.post(url).pipe(
+              HttpClientRequest.bodyText(String(init.body), "application/x-sentry-envelope"),
+            ),
+          )
+          .pipe(
+            Effect.map((response) => new Response(null, { status: response.status })),
+            Effect.timeout("5 seconds"),
+          ),
+      ),
+  });
+  return ErrorReporting.of({ enabled: true, ...reporter });
+});
+
+export const layer = Layer.effect(ErrorReporting, make());
+
+const isCause = (value: unknown): value is Cause.Cause<unknown> => Cause.isCause(value);
+
+function firstCause(message: unknown, cause: Cause.Cause<unknown>): Cause.Cause<unknown> {
+  if (cause.reasons.length > 0) return cause;
+  const parts = Array.isArray(message) ? message : [message];
+  for (const part of parts) {
+    if (isCause(part)) return part;
+    if (typeof part === "object" && part !== null && "cause" in part) {
+      const nested = (part as { readonly cause: unknown }).cause;
+      if (isCause(nested)) return nested;
+      if (nested !== undefined) return Cause.fail(nested);
+    }
+  }
+  return cause;
+}
+
+function logText(message: unknown): string | undefined {
+  const parts = Array.isArray(message) ? message : [message];
+  const text = parts.find((part): part is string => typeof part === "string");
+  return text;
+}
+
+/** Reports every log at `minLevel` or above, a defect as `defect`. */
+export const logger = (
+  reporting: ErrorReporting["Service"],
+  minLevel: LogLevel.LogLevel,
+): Logger.Logger<unknown, void> =>
+  Logger.make((options) => {
+    if (!LogLevel.isGreaterThanOrEqualTo(options.logLevel, minLevel)) return;
+    const cause = firstCause(options.message, options.cause);
+    const defect = cause.reasons.find(Cause.isDieReason);
+    const failure = cause.reasons.find(Cause.isFailReason);
+    const error = defect?.defect ?? failure?.error;
+    const message = logText(options.message);
+    reporting.report({
+      kind: defect !== undefined ? "defect" : "logged",
+      level:
+        options.logLevel === "Fatal" ? "fatal" : options.logLevel === "Error" ? "error" : "warning",
+      ...(error === undefined ? {} : { error }),
+      ...(message === undefined ? {} : { message }),
+    });
+  });
+
+/** How long a linked environment may stay unreachable before it is reported. */
+const PEER_UNREACHABLE_BOUND_MS = 5 * 60 * 1000;
+
+/**
+ * Turns failed attempts to reach linked environments into one report when one has stayed
+ * unreachable past the bound, and one when it answers again.
+ */
+export const makePeerReachability = Effect.fn("ErrorReporting.makePeerReachability")(function* () {
+  const reporting = Option.getOrElse(yield* Effect.serviceOption(ErrorReporting), () => disabled);
+  const episodes = new Map<string, SharedErrorReporting.StuckEpisodes>();
+  const minutes = (ms: number) => Math.round(ms / 60_000);
+  const episodesFor = (environmentId: string, label: string) => {
+    const existing = episodes.get(environmentId);
+    if (existing !== undefined) return existing;
+    const created = SharedErrorReporting.trackStuckEpisodes({
+      boundMs: PEER_UNREACHABLE_BOUND_MS,
+      onStuck: (ms) =>
+        reporting.report({
+          kind: "peer-unreachable",
+          level: "warning",
+          state: true,
+          message: `Linked environment ${label} unreachable for ${minutes(ms)} min`,
+          fingerprint: ["peer-unreachable", environmentId],
+          tags: { peer: label },
+        }),
+      onRecovered: (ms) =>
+        reporting.report({
+          kind: "peer-recovered",
+          level: "info",
+          state: true,
+          message: `Linked environment ${label} reachable again after ${minutes(ms)} min`,
+          fingerprint: ["peer-recovered", environmentId],
+          tags: { peer: label },
+        }),
+    });
+    episodes.set(environmentId, created);
+    return created;
+  };
+  return {
+    failed: (environmentId: string, label: string) =>
+      Clock.currentTimeMillis.pipe(
+        Effect.map((at) => episodesFor(environmentId, label).failing(at)),
+      ),
+    reached: (environmentId: string) =>
+      Clock.currentTimeMillis.pipe(Effect.map((at) => episodes.get(environmentId)?.recovered(at))),
+  };
+});

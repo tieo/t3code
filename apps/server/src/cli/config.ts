@@ -105,6 +105,27 @@ export const traceMaxFilesConfig = Config.Int("T3CODE_TRACE_MAX_FILES").pipe(
   Config.withDefault(200),
 );
 
+// Unset or blank DSNs leave reporting off; the client DSN falls back to the server's own.
+function errorReportingConfig(env: {
+  readonly errorReportingDsn: string | undefined;
+  readonly errorReportingClientDsn: string | undefined;
+  readonly errorReportingSampleRate: number;
+  readonly errorReportingMinLevel: LogLevel.LogLevel;
+}): { readonly errorReporting?: ServerConfig.ErrorReportingConfig } {
+  const dsn = env.errorReportingDsn?.trim() || undefined;
+  const clientDsn = env.errorReportingClientDsn?.trim() || dsn;
+  if (dsn === undefined && clientDsn === undefined) return {};
+  const sampleRate = Math.min(1, Math.max(0, env.errorReportingSampleRate));
+  return {
+    errorReporting: {
+      dsn: dsn ?? "",
+      clientDsn: clientDsn ?? "",
+      sampleRate,
+      minLevel: env.errorReportingMinLevel,
+    },
+  };
+}
+
 const EnvServerConfig = Config.all({
   logLevel: Config.LogLevel("T3CODE_LOG_LEVEL").pipe(Config.withDefault("Info")),
   traceMinLevel: Config.LogLevel("T3CODE_TRACE_MIN_LEVEL").pipe(Config.withDefault("Info")),
@@ -134,6 +155,20 @@ const EnvServerConfig = Config.all({
   ),
   otlpProtocol: Config.schema(OtlpProtocol, "T3CODE_OTLP_PROTOCOL").pipe(
     Config.withDefault("http/json"),
+  ),
+  errorReportingDsn: Config.String("T3CODE_ERROR_REPORTING_DSN").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
+  errorReportingClientDsn: Config.String("T3CODE_ERROR_REPORTING_CLIENT_DSN").pipe(
+    Config.option,
+    Config.map(Option.getOrUndefined),
+  ),
+  errorReportingSampleRate: Config.Number("T3CODE_ERROR_REPORTING_SAMPLE_RATE").pipe(
+    Config.withDefault(1),
+  ),
+  errorReportingMinLevel: Config.LogLevel("T3CODE_ERROR_REPORTING_MIN_LEVEL").pipe(
+    Config.withDefault("Error"),
   ),
   mode: Config.schema(ServerConfig.RuntimeMode, "T3CODE_MODE").pipe(
     Config.option,
@@ -535,6 +570,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     ...(logs !== undefined ? { otlpLogsSource: logs.source } : {}),
     ...(logs?.variable !== undefined ? { otlpLogsVariable: logs.variable } : {}),
     otelEnvironment: otel,
+    ...errorReportingConfig(env),
     mode,
     port,
     cwd,
