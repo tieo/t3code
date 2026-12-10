@@ -130,7 +130,10 @@ function errorReportingConfig(
       dsn: dsn ?? "",
       clientDsn: clientDsn ?? "",
       sampleRate,
-      minLevel: env.errorReportingMinLevel,
+      // Below Info every routine line would go out, the reporter's own debug lines among them.
+      minLevel: LogLevel.isGreaterThanOrEqualTo(env.errorReportingMinLevel, "Info")
+        ? env.errorReportingMinLevel
+        : "Info",
       environment: environment ?? "production",
     },
   };
