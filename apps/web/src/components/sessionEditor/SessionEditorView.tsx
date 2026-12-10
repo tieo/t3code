@@ -8,11 +8,25 @@ import type {
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { useGT } from "gt-react";
-import { ArchiveRestoreIcon, SearchIcon, Trash2Icon, Undo2Icon, XIcon } from "lucide-react";
-import { useEffect, useReducer, useRef, useState } from "react";
+import {
+  ArchiveRestoreIcon,
+  BookOpenIcon,
+  MessagesSquareIcon,
+  SearchIcon,
+  Trash2Icon,
+  Undo2Icon,
+  XIcon,
+} from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { ThreadId as ThreadIdSchema } from "@t3tools/contracts";
+import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 
 import {
   sessionEditorApply,
+  sessionEditorArmApply,
+  sessionEditorDisarmApply,
+  sessionEditorGetPendingApply,
   sessionEditorPutBack,
   sessionEditorRead,
   sessionEditorReadEntry,
@@ -22,8 +36,11 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { buildThreadRouteParams } from "../../threadRoutes";
+import { MemoryTab } from "./MemoryTab";
+import { MessagesTab } from "./MessagesTab";
 import { PendingApplyBar } from "./PendingApplyBar";
-import type { PendingApplyRefusal } from "./pendingApplyBar.logic";
+import type { ApplyMode, PendingApplyRefusal } from "./pendingApplyBar.logic";
 import { EditorRow } from "./SessionEditorRow";
 import { changeCount, goingUuids, toOperations } from "./sessionEditorChanges";
 import {
@@ -64,12 +81,21 @@ export function SessionEditorView(props: {
   const readEntry = useAtomCommand(sessionEditorReadEntry, { reportFailure: false });
   const apply = useAtomCommand(sessionEditorApply, { reportFailure: false });
   const putBack = useAtomCommand(sessionEditorPutBack, { reportFailure: false });
+  const arm = useAtomCommand(sessionEditorArmApply, { reportFailure: false });
+  const disarm = useAtomCommand(sessionEditorDisarmApply, { reportFailure: false });
+  const getPending = useAtomCommand(sessionEditorGetPendingApply, { reportFailure: false });
+  const navigate = useNavigate();
 
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<{ reason: string; detail: string } | null>(null);
   const [state, dispatch] = useReducer(editorReducer, NO_EDITOR_CHANGES);
   const [field, setField] = useState<Field | null>(null);
   const [working, setWorking] = useState(false);
+  const [route, setRoute] = useState<"in_place" | "fallback">("in_place");
+  const [turnRunning, setTurnRunning] = useState(false);
+  const [armed, setArmed] = useState<ApplyMode | null>(null);
+  const [armRefusal, setArmRefusal] = useState<PendingApplyRefusal | null>(null);
+  const [panel, setPanel] = useState<"memory" | "messages" | null>(null);
   const [filter, setFilter] = useState<KindFilter>("all");
   const [query, setQuery] = useState("");
   const [focusedUuid, setFocusedUuid] = useState<string | null>(null);
@@ -186,6 +212,66 @@ export function SessionEditorView(props: {
     await load();
   };
 
+  const onPoll = useEffectEvent(async () => {
+    const result = await getPending({ environmentId, input: { threadId } });
+    if (result._tag !== "Success") return;
+    setRoute(result.value.route);
+    setTurnRunning(result.value.turnRunning);
+    const pending = result.value.pending;
+    if (pending === null) {
+      // The server wrote the armed changes: show the new conversation.
+      if (armed !== null) {
+        setArmed(null);
+        await afterApply();
+      }
+      return;
+    }
+    if (pending.state === "armed") setArmed(pending.mode);
+    if (pending.state === "refused") {
+      setArmed(null);
+      setArmRefusal({ kind: "failed" });
+    }
+  });
+
+  // The server decides when an armed apply fires, so the view asks the host: an external system.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the host for the turn and the armed apply
+  useEffect(() => {
+    void onPoll();
+    const timer = setInterval(() => void onPoll(), 2000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const armChanges = async (mode: ApplyMode) => {
+    if (loaded === null || count === 0) return;
+    setArmRefusal(null);
+    const result = await arm({
+      environmentId,
+      input: { threadId, mode, revision: loaded.revision, operations: toOperations(changes) },
+    });
+    if (result._tag !== "Success") return setError(describeFailure(result));
+    if (result.value.refusedReason !== null) return setArmRefusal({ kind: "failed" });
+    if (result.value.fired) return await afterApply();
+    setArmed(mode);
+  };
+
+  const cancelArmed = async () => {
+    await disarm({ environmentId, input: { threadId } });
+    setArmed(null);
+  };
+
+  const showInLog = (message: { readonly firstWords: string }) => {
+    const target = all.find((row) => row.text.startsWith(message.firstWords));
+    setPanel(null);
+    if (target !== undefined) focusRow(target.uuid);
+  };
+
+  const openThread = (message: { readonly otherThreadId: string }) => {
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(environmentId, ThreadIdSchema.make(message.otherThreadId))),
+    });
+  };
+
   const applyChanges = async () => {
     if (loaded === null || count === 0) return;
     setWorking(true);
@@ -235,13 +321,14 @@ export function SessionEditorView(props: {
   };
 
   const refusal: PendingApplyRefusal | null =
-    error === null || error.reason === "unsupported-provider" || error.reason === "no-transcript"
+    armRefusal ??
+    (error === null || error.reason === "unsupported-provider" || error.reason === "no-transcript"
       ? null
       : error.reason === "conflict"
         ? { kind: "conflict" }
         : error.reason === "running"
           ? { kind: "turn_started" }
-          : { kind: "failed" };
+          : { kind: "failed" });
 
   const loadEarlier = () => {
     if (loaded?.nextBefore == null || loadingMore.current) return;
@@ -287,6 +374,24 @@ export function SessionEditorView(props: {
                     : gt`Errors`}
             </Button>
           ))}
+          <Button
+            size="icon-xs"
+            variant={panel === "memory" ? "secondary" : "ghost"}
+            aria-pressed={panel === "memory"}
+            aria-label={gt`Memory`}
+            onClick={() => setPanel(panel === "memory" ? null : "memory")}
+          >
+            <BookOpenIcon aria-hidden />
+          </Button>
+          <Button
+            size="icon-xs"
+            variant={panel === "messages" ? "secondary" : "ghost"}
+            aria-pressed={panel === "messages"}
+            aria-label={gt`Messages`}
+            onClick={() => setPanel(panel === "messages" ? null : "messages")}
+          >
+            <MessagesSquareIcon aria-hidden />
+          </Button>
         </div>
       </div>
 
@@ -381,19 +486,37 @@ export function SessionEditorView(props: {
         </div>
       ) : null}
 
+      {panel !== null ? (
+        <div
+          className="absolute inset-y-0 right-0 z-10 flex w-[min(24rem,100%)] flex-col border-l bg-background shadow-lg/10"
+          data-testid="editor-side-panel"
+        >
+          {panel === "memory" ? (
+            <MemoryTab environmentId={environmentId} threadId={threadId} />
+          ) : (
+            <MessagesTab
+              environmentId={environmentId}
+              threadId={threadId}
+              onShowInLog={showInLog}
+              onOpenThread={openThread}
+            />
+          )}
+        </div>
+      ) : null}
+
       {count > 0 || refusal !== null || working ? (
         <div className="flex items-center gap-2 border-t px-4 py-2.5" data-testid="changes-bar">
           <div className="flex-1">
             <PendingApplyBar
               pendingCount={count}
-              turnRunning={false}
-              armed={null}
+              turnRunning={turnRunning}
+              armed={armed}
               applying={working}
               refusal={refusal}
-              route="in_place"
+              route={route}
               onApply={() => void applyChanges()}
-              onArm={() => void applyChanges()}
-              onCancel={() => {}}
+              onArm={(mode) => void armChanges(mode)}
+              onCancel={() => void cancelArmed()}
             />
           </div>
           <Button
