@@ -1,9 +1,5 @@
-import type {
-  ProviderInstanceId,
-  ServerProvider,
-  ServerProviderUsageWindow,
-} from "@t3tools/contracts";
-import { SEAT_READINGS_FRESH_MS } from "@t3tools/shared/usageLimits";
+import type { ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
+import { SEAT_READINGS_FRESH_MS, seatWindowMeters } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -15,19 +11,6 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 const REFRESH_TIMEOUT = "20 seconds";
 const REFRESH_BACKOFF_MS = 5 * 60_000;
 
-/**
- * Whether `window` may meter `model`. Empty modelIds name no model the provider can tell
- * apart, such as an aggregate of per-model spend, so they may meter any of them.
- */
-function windowMeters(window: ServerProviderUsageWindow, model: string): boolean {
-  return (
-    (window.modelIds === undefined ||
-      window.modelIds.length === 0 ||
-      window.modelIds.includes(model)) &&
-    (window.providerIds === undefined || window.providerIds.includes(model.split("/")[0] ?? ""))
-  );
-}
-
 /** The seat's readings show a window metering `model` spent and not yet reset. */
 function seatSpentFor(provider: ServerProvider, model: string, nowMs: number): boolean {
   const limits = provider.usageLimits;
@@ -35,7 +18,7 @@ function seatSpentFor(provider: ServerProvider, model: string, nowMs: number): b
   if (limits.zeroSpendCap === true) return true;
   return limits.windows.some(
     (window) =>
-      windowMeters(window, model) &&
+      seatWindowMeters(provider, window, model) &&
       window.usedPercent >= 100 &&
       (window.resetsAt === undefined || !(Date.parse(window.resetsAt) <= nowMs)),
   );
@@ -59,7 +42,7 @@ export function seatLimitReading(
   if (limits === undefined || limits.unavailable !== undefined) return undefined;
   let resetAt: string | undefined;
   for (const window of limits.windows) {
-    if (!windowMeters(window, model) || window.usedPercent < 100) continue;
+    if (!seatWindowMeters(provider, window, model) || window.usedPercent < 100) continue;
     if (window.resetsAt === undefined) continue;
     const resetMs = Date.parse(window.resetsAt);
     if (!(resetMs > nowMs)) continue;
