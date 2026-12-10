@@ -162,9 +162,17 @@ function rankDigest(digest: ThreadDigest | null): DigestRank {
   const kinds = new Set(digest.parts.map((part) => part.kind));
   if (kinds.has("question") || kinds.has("todo")) return 1;
   if (digest.parts.some((part) => part.answers !== null)) return 2;
-  // A ready digest with no part, or only state parts, holds nothing he has to take in.
-  if (digest.parts.every((part) => part.kind === "state")) return "quiet";
-  return 3;
+  // Only state parts that are done or working, with nothing for him to do, hold nothing he has to
+  // take in; an empty digest is a digest that told nothing, never a quiet one.
+  const onlyQuietState =
+    digest.parts.length > 0 &&
+    digest.parts.every(
+      (part) =>
+        part.kind === "state" &&
+        (part.state === "done" || part.state === "working") &&
+        part.user_action === null,
+    );
+  return onlyQuietState ? "quiet" : 3;
 }
 
 /** The digest of the run an item shows; a digest of an earlier run is stale and left out. */

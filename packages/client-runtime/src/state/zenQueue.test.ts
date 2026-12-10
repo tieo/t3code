@@ -297,6 +297,31 @@ describe("deriveZenQueueView ranking", () => {
     expect(left).toBe(0);
   });
 
+  it("holds a reply as quiet only when every part is a done or working state with nothing for him to do", () => {
+    const withParts = (id: string, parts: ReadonlyArray<Record<string, unknown>>): ThreadDigest => ({
+      ...digestOf(id, []),
+      parts: parts.map((patch) => ({ ...digestOf(id, [["state", null]]).parts[0]!, ...patch })),
+    });
+    const digests = [
+      withParts("empty", []),
+      withParts("failed-state", [{ state: "failed" }]),
+      withParts("blocked-state", [{ state: "blocked" }]),
+      withParts("waiting-state", [{ state: "waiting_on_user" }]),
+      withParts("action-state", [{ user_action: { verb: "Plug in", what: "the phone" } }]),
+      withParts("working", [{ state: "working" }]),
+      withParts("done", [{ state: "done" }, { state: "working" }]),
+    ];
+    const { items, quiet } = view(
+      digests.map((digest) => unread(digest.threadId, "2026-12-07T10:00:00.000Z")),
+      digests,
+    );
+    expect(new Set(ids(quiet))).toEqual(new Set(["working", "done"]));
+    expect(new Set(ids(items))).toEqual(
+      new Set(["empty", "failed-state", "blocked-state", "waiting-state", "action-state"]),
+    );
+    expect(items.map((item) => item.rank)).toEqual([3, 3, 3, 3, 3]);
+  });
+
   it("keeps a thread with an open request of his in the queue even when its reply is only state", () => {
     const { items } = view(
       [unread("t", "2026-12-07T10:00:00.000Z")],
