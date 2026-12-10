@@ -23,6 +23,9 @@ import { useEffect, useState } from "react";
 import { cn } from "~/lib/utils";
 import {
   sessionEditorApply,
+  sessionEditorArmApply,
+  sessionEditorDisarmApply,
+  sessionEditorGetPendingApply,
   sessionEditorPutBack,
   sessionEditorRead,
   sessionEditorReadEntry,
@@ -30,6 +33,8 @@ import {
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { PendingApplyBar } from "../sessionEditor/PendingApplyBar";
+import type { ApplyMode, PendingApplyRefusal } from "../sessionEditor/pendingApplyBar.logic";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
@@ -90,6 +95,9 @@ function SessionEditorBody({ environmentId, threadId }: SessionEditorProps) {
   const readEntry = useAtomCommand(sessionEditorReadEntry, { reportFailure: false });
   const apply = useAtomCommand(sessionEditorApply, { reportFailure: false });
   const putBack = useAtomCommand(sessionEditorPutBack, { reportFailure: false });
+  const arm = useAtomCommand(sessionEditorArmApply, { reportFailure: false });
+  const disarm = useAtomCommand(sessionEditorDisarmApply, { reportFailure: false });
+  const getPending = useAtomCommand(sessionEditorGetPendingApply, { reportFailure: false });
 
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -97,6 +105,10 @@ function SessionEditorBody({ environmentId, threadId }: SessionEditorProps) {
   const [editing, setEditing] = useState<{ uuid: string; text: string } | null>(null);
   const [inserting, setInserting] = useState<{ afterUuid: string; text: string } | null>(null);
   const [working, setWorking] = useState(false);
+  const [route, setRoute] = useState<"in_place" | "fallback">("in_place");
+  const [turnRunning, setTurnRunning] = useState(false);
+  const [armed, setArmed] = useState<ApplyMode | null>(null);
+  const [refusal, setRefusal] = useState<PendingApplyRefusal | null>(null);
 
   const describeFailure = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
     const failure = squashAtomCommandFailure(result) as Partial<SessionEditorError>;
@@ -186,6 +198,61 @@ function SessionEditorBody({ environmentId, threadId }: SessionEditorProps) {
       ],
     });
     setInserting(null);
+  };
+
+  const refreshPending = async () => {
+    const result = await getPending({ environmentId, input: { threadId } });
+    if (result._tag !== "Success") return;
+    setRoute(result.value.route);
+    setTurnRunning(result.value.turnRunning);
+    const pending = result.value.pending;
+    if (pending === null) {
+      // The armed changes were written by the server: show the new conversation.
+      if (armed !== null) {
+        setArmed(null);
+        setChanges(NO_CHANGES);
+        setLoaded(null);
+        await load();
+      }
+      return;
+    }
+    if (pending.state === "armed") setArmed(pending.mode);
+    if (pending.state === "refused") {
+      setArmed(null);
+      setRefusal({ kind: "failed" });
+    }
+  };
+
+  // The server decides when an armed apply fires, so the dialog asks again while one is armed or a
+  // turn may end. This reads an external system, not React state.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls the host while armed or running
+  useEffect(() => {
+    void refreshPending();
+    const timer = setInterval(() => void refreshPending(), 2000);
+    return () => clearInterval(timer);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- refreshPending reads the latest state on each tick
+  }, [armed]);
+
+  const armChanges = async (mode: ApplyMode) => {
+    if (loaded === null || count === 0) return;
+    setRefusal(null);
+    const result = await arm({
+      environmentId,
+      input: { threadId, mode, revision: loaded.revision, operations: toOperations(changes) },
+    });
+    if (result._tag !== "Success") return setError(describeFailure(result));
+    if (result.value.refusedReason !== null) return setRefusal({ kind: "failed" });
+    setArmed(result.value.fired ? null : mode);
+    if (result.value.fired) {
+      setChanges(NO_CHANGES);
+      setLoaded(null);
+      await load();
+    }
+  };
+
+  const cancelArmed = async () => {
+    await disarm({ environmentId, input: { threadId } });
+    setArmed(null);
   };
 
   const applyChanges = async () => {
@@ -321,10 +388,17 @@ function SessionEditorBody({ environmentId, threadId }: SessionEditorProps) {
               {gt`Undo`}
             </Button>
             <div className="flex-1" />
-            <Button disabled={working} onClick={() => void applyChanges()}>
-              <CheckIcon aria-hidden />
-              {gt`Apply`}
-            </Button>
+            <PendingApplyBar
+              pendingCount={count}
+              turnRunning={turnRunning}
+              armed={armed}
+              applying={working}
+              refusal={refusal}
+              route={route}
+              onApply={() => void applyChanges()}
+              onArm={(mode) => void armChanges(mode)}
+              onCancel={() => void cancelArmed()}
+            />
           </>
         ) : loaded?.copies[0] ? (
           <>
