@@ -424,7 +424,11 @@ export class InfoItems extends Context.Service<
     }) => Effect.Effect<boolean, InfoItemsStorageError>;
     /** The digests still waiting for an answer, oldest first: after a restart nothing makes them. */
     readonly pendingDigests: () => Effect.Effect<
-      ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: string }>,
+      ReadonlyArray<{
+        readonly threadId: ThreadId;
+        readonly runId: string;
+        readonly endedAt: string;
+      }>,
       InfoItemsStorageError
     >;
     /**
@@ -1437,8 +1441,12 @@ const make = Effect.gen(function* () {
 
   const pendingDigests = Effect.fn("InfoItems.pendingDigests")(
     function* () {
-      return yield* sql<{ readonly threadId: ThreadId; readonly runId: string }>`
-        SELECT thread_id AS "threadId", run_id AS "runId" FROM thread_digests
+      return yield* sql<{
+        readonly threadId: ThreadId;
+        readonly runId: string;
+        readonly endedAt: string;
+      }>`
+        SELECT thread_id AS "threadId", run_id AS "runId", ended_at AS "endedAt" FROM thread_digests
         WHERE status = 'pending' ORDER BY ended_at
       `;
     },

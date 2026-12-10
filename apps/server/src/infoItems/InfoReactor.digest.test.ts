@@ -178,6 +178,8 @@ const scenario = <A, E>(
     /** The event handled and the digest it started finished. */
     readonly complete: Effect.Effect<void>;
     readonly sweep: Effect.Effect<void>;
+    /** A run's end event, as the stream hands it over, then its digest finished. */
+    readonly endRun: (runId: string, endedAtMs: number) => Effect.Effect<void>;
   }) => Effect.Effect<A, E>,
   stored?: ReadonlyArray<(typeof messages)[number]>,
   options?: Parameters<typeof layerFor>[2],
@@ -199,6 +201,14 @@ const scenario = <A, E>(
       infos,
       handled: reactions.handle(completed),
       complete: reactions.handle(completed).pipe(Effect.andThen(reactions.digestsIdle)),
+      endRun: (runId, endedAtMs) =>
+        reactions
+          .handle({
+            type: "run.updated",
+            threadId: thread,
+            payload: { id: RunId.make(runId), status: "completed", completedAt: at(endedAtMs) },
+          } as unknown as OrchestrationV2DomainEvent)
+          .pipe(Effect.andThen(reactions.digestsIdle)),
       sweep: reactions.sweep().pipe(Effect.orDie, Effect.andThen(reactions.digestsIdle)),
     });
   }).pipe(Effect.provide(layerFor(() => generate(holder.id), stored, options)));
@@ -374,6 +384,20 @@ it.effect("a provider without a light model never runs the digest on its heavy o
     },
   );
 });
+
+it.effect("an older run's digest, finishing later, never replaces a newer run's", () =>
+  scenario(
+    () => Effect.succeed(answerWith(null)),
+    ({ infos, endRun }) =>
+      Effect.gen(function* () {
+        // The newer run's digest starts first; the older run's is only started after it.
+        yield* endRun("run-new", 2_000_000);
+        yield* endRun("run-old", 1_000_000);
+        const digest = yield* digestOf(infos);
+        assert.deepStrictEqual([digest?.runId, digest?.status], ["run-new", "ready"]);
+      }),
+  ),
+);
 
 it.effect("a failing provider fails the digest and does not pause the result check", () =>
   scenario(

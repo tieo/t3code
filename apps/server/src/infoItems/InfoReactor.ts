@@ -208,6 +208,7 @@ const make = Effect.gen(function* () {
   const digestRun = Effect.fn("InfoReactor.digestRun")(function* (
     threadId: ThreadId,
     runId: RunId,
+    endedAt: string,
     resume: boolean,
   ) {
     // Two reads by role: a busy agent's messages never push his last typed ones out of the window.
@@ -274,7 +275,7 @@ const make = Effect.gen(function* () {
       (yield* infos.beginDigest({
         threadId,
         runId,
-        endedAt: DateTime.formatIso(yield* DateTime.now),
+        endedAt,
         messageIds: unread.map((message) => message.id),
       }));
     if (!claimed) return;
@@ -365,11 +366,12 @@ const make = Effect.gen(function* () {
   const startDigest = Effect.fn("InfoReactor.startDigest")(function* (
     threadId: ThreadId,
     runId: RunId,
+    endedAt: string,
     resume: boolean,
   ) {
     if (inflight.has(runId)) return;
     inflight.add(runId);
-    const fiber = yield* digestRun(threadId, runId, resume).pipe(
+    const fiber = yield* digestRun(threadId, runId, endedAt, resume).pipe(
       digestGate.withPermits(1),
       Effect.catchCause((cause) =>
         Effect.logWarning("zen digest failed", { threadId, runId, cause }),
@@ -397,7 +399,7 @@ const make = Effect.gen(function* () {
         yield* infos.finishDigest({ runId, status: "failed" });
         continue;
       }
-      yield* startDigest(pending.threadId, runId, true);
+      yield* startDigest(pending.threadId, runId, pending.endedAt, true);
     }
   });
 
@@ -450,7 +452,9 @@ const make = Effect.gen(function* () {
         yield* guardedCheck(run.id, reply);
       }
       if (reply.trim() !== "" && !isTrivialTurn(records.turnItems, reply)) {
-        yield* startDigest(event.threadId, run.id, false);
+        // The run's own end orders digests: a slow older one never replaces a newer run's.
+        const endedAt = DateTime.formatIso(run.completedAt ?? (yield* DateTime.now));
+        yield* startDigest(event.threadId, run.id, endedAt, false);
       }
     },
     (effect, event) =>
