@@ -250,13 +250,10 @@ const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
   Layer.provide(Layer.merge(layerCheckpointCaptureServiceProvided, ProjectionStore.layer)),
 );
 
-const layerSessionEditor = SessionEditor.layer.pipe(
-  Layer.provide(Layer.merge(ProjectionStore.layer, layerProviderSessionManagerProvided)),
 const layerSessionEditorRecord = SessionEditorRecord.layer.pipe(
   Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerEventSink, IdAllocator.layer)),
 );
 const layerSessionEditor = SessionEditor.layer.pipe(
-  Layer.provide(Layer.merge(ProjectionStore.layer, layerSessionEditorRecord)),
   Layer.provide(
     Layer.mergeAll(
       ProjectionStore.layer,
