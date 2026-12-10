@@ -1806,6 +1806,75 @@ describe("EnvironmentRegistry routes", () => {
     }),
   );
 
+  it.effect("pairing a listed environment at a new address names it instead of adding it", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness(
+        [LAN_TARGET],
+        [LAN_PROFILE],
+        [[LAN_TARGET.connectionId, BEARER_CREDENTIAL]],
+      );
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        const forwarded = new BearerConnectionTarget({
+          ...LAN_TARGET,
+          connectionId: "bearer:forward",
+        });
+        const forwardedProfile = new BearerConnectionProfile({
+          ...LAN_PROFILE,
+          connectionId: forwarded.connectionId,
+          httpBaseUrl: "https://t3.example.test/peers/env/",
+          wsBaseUrl: "wss://t3.example.test/peers/env/",
+        });
+        const refused = yield* Effect.flip(
+          registry.register(lanRegistration(forwarded, forwardedProfile), {
+            knownAddressOnly: true,
+          }),
+        );
+        expect(refused).toMatchObject({ savedEnvironmentId: LAN_TARGET.environmentId });
+        expect(routesOf(yield* Ref.get(harness.storedTargets), LAN_TARGET.environmentId)).toEqual([
+          LAN_TARGET,
+        ]);
+
+        // Pairing again for that environment joins the address to the one entry.
+        yield* registry.register(lanRegistration(forwarded, forwardedProfile));
+        expect((yield* SubscriptionRef.get(registry.entries)).size).toBe(1);
+        const routes = routesOf(yield* Ref.get(harness.storedTargets), LAN_TARGET.environmentId);
+        expect(routes).toHaveLength(2);
+        expect(routes).toEqual(expect.arrayContaining([forwarded, LAN_TARGET]));
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("pairing the platform environment by address fails before the code is spent", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([]);
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.reconcilePlatform([new PrimaryConnectionRegistration({ target: TARGET })]);
+        const pairedTarget = new BearerConnectionTarget({
+          environmentId: TARGET.environmentId,
+          label: TARGET.label,
+          connectionId: "bearer:self",
+        });
+        const refused = yield* Effect.flip(
+          registry.assertKnownAddress({
+            target: pairedTarget,
+            profile: Option.some(
+              new BearerConnectionProfile({
+                connectionId: pairedTarget.connectionId,
+                environmentId: pairedTarget.environmentId,
+                label: pairedTarget.label,
+                httpBaseUrl: "https://t3.example.test/",
+                wsBaseUrl: "wss://t3.example.test/",
+              }),
+            ),
+          }),
+        );
+        expect(refused).toMatchObject({ savedEnvironmentId: TARGET.environmentId });
+      }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
   it.effect("signing out of T3 Connect keeps an environment that still has a LAN route", () =>
     Effect.gen(function* () {
       // Paired with a code minted over Connect, so it belongs to the signed-in account.

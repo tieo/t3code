@@ -25,7 +25,7 @@ import {
   formatSessionList,
 } from "../cliAuthFormat.ts";
 import * as ServerConfig from "../config.ts";
-import { authScopesFlag } from "./authScopes.ts";
+import { authScopesFlag, narrowPairingNote } from "./authScopes.ts";
 import {
   authLocationFlags,
   type CliAuthLocationFlags,
@@ -128,6 +128,9 @@ const pairingCreateCommand = Command.make("create", {
             ...(Option.isSome(flags.baseUrl) ? { baseUrl: flags.baseUrl.value.href } : {}),
           });
           yield* Console.log(output);
+          const narrow = narrowPairingNote(flags.scopes);
+          // stderr, so scripts that read the token from stdout are unaffected.
+          if (narrow !== null && !flags.json) yield* Console.error(`Note: ${narrow}`);
         }),
       {
         quietLogs: flags.json,
