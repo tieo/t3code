@@ -141,6 +141,7 @@ export function shouldPublishAgentAwarenessEvent(
           turnItemCanChangeUserWait(event.payload))
       );
     case "message.updated":
+    case "transcript.edited":
     case "plan.updated":
     case "checkpoint-scope.created":
     case "checkpoint.captured":
