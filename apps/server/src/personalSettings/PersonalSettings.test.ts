@@ -1,0 +1,371 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  type ModelChainEntry,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerSettings,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
+import { describe, expect } from "vite-plus/test";
+
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettingsModule from "../serverSettings.ts";
+import { PersonalSettings, layer as personalSettingsLayer } from "./PersonalSettings.ts";
+import { layer as seatGroupAdapterLayer } from "./seatGroupAdapter.ts";
+
+const claudePersonal: ModelChainEntry = {
+  driver: ProviderDriverKind.make("claudeAgent"),
+  model: "claude-opus-5-5",
+  seatGroup: "personal",
+};
+const antigravityPersonal: ModelChainEntry = {
+  driver: ProviderDriverKind.make("antigravity"),
+  model: "claude-opus-5-5",
+  seatGroup: "personal",
+};
+const codexPersonal: ModelChainEntry = {
+  driver: ProviderDriverKind.make("codex"),
+  model: "gpt-6.2-sol",
+  seatGroup: "personal",
+};
+const geminiPersonal: ModelChainEntry = {
+  driver: ProviderDriverKind.make("antigravity"),
+  model: "gemini-4-neon",
+  seatGroup: "personal",
+};
+const serverChain = [claudePersonal, antigravityPersonal, codexPersonal, geminiPersonal];
+
+const instances = (
+  record: Record<string, ServerSettings["providerInstances"][ProviderInstanceId]>,
+) => record as ServerSettings["providerInstances"];
+
+const serverSettings: Partial<ServerSettings> = {
+  providerInstances: instances({
+    [ProviderInstanceId.make("claudePersonal")]: {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      seatGroup: "personal",
+    },
+    [ProviderInstanceId.make("antigravityPersonal")]: {
+      driver: ProviderDriverKind.make("antigravity"),
+      seatGroup: "personal",
+      enabled: true,
+    },
+    [ProviderInstanceId.make("codexPersonal")]: {
+      driver: ProviderDriverKind.make("codex"),
+      seatGroup: "personal",
+    },
+  }),
+  modelChain: serverChain,
+  continueLimitedThreadsDownModelChain: true,
+};
+
+// The work laptop: only Claude Work and Claude Home run there; codex is left unconfigured.
+const laptopSettings: Partial<ServerSettings> = {
+  providerInstances: instances({
+    [ProviderInstanceId.make("claudeWork")]: {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      seatGroup: "work",
+    },
+    [ProviderInstanceId.make("claudeHome")]: {
+      driver: ProviderDriverKind.make("claudeAgent"),
+      seatGroup: "personal",
+    },
+  }),
+};
+
+/** Server settings with a live change stream, as the real service has. */
+class Refused extends Schema.TaggedError<Refused>()("Refused", { key: Schema.String }) {}
+
+/** Server settings with a live change stream, as the real service has. `refuse` fails a patch naming that key. */
+const fakeServerSettings = (initial: Partial<ServerSettings>, refuse?: keyof ServerSettings) =>
+  Layer.effect(
+    ServerSettingsModule.ServerSettingsService,
+    Effect.gen(function* () {
+      const current = yield* Ref.make<ServerSettings>({ ...DEFAULT_SERVER_SETTINGS, ...initial });
+      const changes = yield* PubSub.unbounded<ServerSettings>();
+      const updateSettings = (
+        patch: Partial<ServerSettings>,
+      ): Effect.Effect<ServerSettings, Refused> =>
+        refuse !== undefined && refuse in patch
+          ? Effect.fail(new Refused({ key: refuse }))
+          : Ref.updateAndGet(current, (settings) => ({ ...settings, ...patch })).pipe(
+              Effect.tap((next) => PubSub.publish(changes, next)),
+            );
+      return {
+        getSettings: Ref.get(current),
+        updateSettings,
+        updateSettingsIf: (
+          patch: Partial<ServerSettings>,
+          unchanged: (settings: ServerSettings) => boolean,
+        ): Effect.Effect<Option.Option<ServerSettings>, Refused> =>
+          Ref.get(current).pipe(
+            Effect.flatMap((settings) =>
+              unchanged(settings) ? Effect.asSome(updateSettings(patch)) : Effect.succeedNone,
+            ),
+          ),
+        subscribeChanges: PubSub.subscribe(changes).pipe(Effect.map(Stream.fromSubscription)),
+        streamChanges: Stream.fromPubSub(changes),
+      } as unknown as ServerSettingsModule.ServerSettingsService["Service"];
+    }),
+  );
+
+const SEED = { personalSettingsSeedEnvironmentId: EnvironmentId.make("server") };
+
+const machine = (
+  id: string,
+  settings: Partial<ServerSettings>,
+  options: {
+    readonly config?: Layer.Layer<ServerConfig.ServerConfig, never, never>;
+    readonly refuse?: keyof ServerSettings;
+  } = {},
+) =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(
+      personalSettingsLayer.pipe(
+        Layer.provideMerge(fakeServerSettings({ ...SEED, ...settings }, options.refuse)),
+        Layer.provide(seatGroupAdapterLayer),
+        Layer.provideMerge(
+          options.config ??
+            ServerConfig.layerTest(process.cwd(), { prefix: `t3-personal-${id}-` }).pipe(
+              Layer.provide(NodeServices.layer),
+            ),
+        ),
+        Layer.provide(
+          Layer.succeed(ServerEnvironment.ServerEnvironment, {
+            getEnvironmentId: Effect.succeed(EnvironmentId.make(id)),
+            getDescriptor: Effect.die("unused"),
+          }),
+        ),
+        Layer.provide(NodeServices.layer),
+      ),
+    );
+    return {
+      personal: yield* Effect.provide(PersonalSettings, context),
+      settings: yield* Effect.provide(ServerSettingsModule.ServerSettingsService, context),
+      config: yield* Effect.provide(ServerConfig.ServerConfig, context),
+    };
+  });
+
+const SERVER = EnvironmentId.make("server");
+
+const CUT_SHORT_FILE = JSON.stringify({
+  entries: {
+    "server.modelChain": { value: serverChain, setAt: "000001000000000.000000", by: "server" },
+  },
+  applied: { modelChain: [] },
+});
+const LAPTOP = EnvironmentId.make("laptop");
+
+/** Lets the forked watcher take the change events already published. */
+const drain = Effect.repeat(Effect.yieldNow, { times: 20 });
+
+const runsOnLaptop = (entry: ModelChainEntry) => entry.driver === "claudeAgent";
+
+describe("personal settings between server and the work laptop", () => {
+  it.live("gives the laptop server's model list, without a step the laptop has no seat for", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* machine("server", serverSettings);
+        const laptop = yield* machine("laptop", laptopSettings);
+
+        yield* laptop.personal.merge(yield* server.personal.document, SERVER);
+        yield* drain;
+
+        const applied = yield* laptop.settings.getSettings;
+        expect(applied.modelChain).toEqual([claudePersonal]);
+        expect(applied.continueLimitedThreadsDownModelChain).toBe(true);
+        expect(applied.modelChain.every(runsOnLaptop)).toBe(true);
+        // The laptop keeps the whole list for the machines it passes it on to.
+        const document = yield* laptop.personal.document;
+        expect(document.entries["server.modelChain"]?.value).toEqual(serverChain);
+        expect(document.entries["server.modelChain"]?.by).toBe("server");
+      }),
+    ),
+  );
+
+  it.live("never gives the laptop an Antigravity or Codex step it could run", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // Unpinned steps and a codex step with no seat group: the default codex instance the
+        // laptop has unconfigured must not take them.
+        const server = yield* machine("server", {
+          ...serverSettings,
+          modelChain: [
+            { driver: ProviderDriverKind.make("codex"), model: "gpt-6.2-sol" },
+            { driver: ProviderDriverKind.make("antigravity"), model: "gemini-4-neon" },
+            claudePersonal,
+          ],
+        });
+        const laptop = yield* machine("laptop", laptopSettings);
+        yield* laptop.personal.merge(yield* server.personal.document, SERVER);
+        yield* drain;
+        const applied = yield* laptop.settings.getSettings;
+        expect(applied.modelChain.map((entry) => entry.driver)).toEqual(["claudeAgent"]);
+      }),
+    ),
+  );
+
+  it.live("carries an edit made on the laptop back to server without losing server's steps", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* machine("server", serverSettings);
+        const laptop = yield* machine("laptop", laptopSettings);
+        yield* laptop.personal.merge(yield* server.personal.document, SERVER);
+        yield* drain;
+
+        const sonnet: ModelChainEntry = {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          model: "claude-sonnet-5-5",
+          seatGroup: "personal",
+        };
+        yield* laptop.settings.updateSettings({ modelChain: [sonnet, claudePersonal] });
+        yield* drain;
+        yield* server.personal.merge(yield* laptop.personal.document, LAPTOP);
+        yield* drain;
+
+        const onServer = yield* server.settings.getSettings;
+        expect(onServer.modelChain).toEqual([
+          sonnet,
+          claudePersonal,
+          antigravityPersonal,
+          codexPersonal,
+          geminiPersonal,
+        ]);
+      }),
+    ),
+  );
+
+  it.live("lets the seed environment's values win on first sync, whatever the ids", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const sonnet: ModelChainEntry = {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          model: "claude-sonnet-5-5",
+          seatGroup: "personal",
+        };
+        // An id above the server's, so without the seed mark the laptop's list would win the tie.
+        const server = yield* machine("server", serverSettings);
+        const laptop = yield* machine("zz-laptop", { ...laptopSettings, modelChain: [sonnet] });
+
+        yield* server.personal.merge(yield* laptop.personal.document, LAPTOP);
+        yield* laptop.personal.merge(yield* server.personal.document, SERVER);
+        yield* drain;
+
+        expect((yield* server.settings.getSettings).modelChain).toEqual(serverChain);
+        expect((yield* laptop.settings.getSettings).modelChain).toEqual([claudePersonal]);
+      }),
+    ),
+  );
+
+  it.live("does not stamp a value it applied from sync as a new edit", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* machine("server", serverSettings);
+        const laptop = yield* machine("laptop", laptopSettings);
+        const sent = yield* server.personal.document;
+        yield* laptop.personal.merge(sent, SERVER);
+        yield* drain;
+        const after = yield* laptop.personal.document;
+        expect(after.entries["server.modelChain"]).toEqual(sent.entries["server.modelChain"]);
+        expect(after.entries["server.continueLimitedThreadsDownModelChain"]).toEqual(
+          sent.entries["server.continueLimitedThreadsDownModelChain"],
+        );
+      }),
+    ),
+  );
+
+  it.live("finishes a sync a restart cut short instead of sending the old value back", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const configContext = yield* Layer.build(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-personal-restart-" }).pipe(
+            Layer.provide(NodeServices.layer),
+          ),
+        );
+        const shared = Layer.succeedContext(configContext);
+        const first = yield* machine("laptop", laptopSettings, { config: shared });
+        // The server's chain was saved here, and the server went down before applying it.
+        yield* Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* fs.writeFileString(
+            path.join(path.dirname(first.config.settingsPath), "personal-settings.json"),
+            CUT_SHORT_FILE,
+          );
+        }).pipe(Effect.provide(NodeServices.layer));
+        const restarted = yield* machine("laptop", laptopSettings, { config: shared });
+        yield* drain;
+        expect((yield* restarted.settings.getSettings).modelChain).toEqual([claudePersonal]);
+        const entry = (yield* restarted.personal.document).entries["server.modelChain"];
+        expect(entry?.by).toBe("server");
+        expect(entry?.value).toEqual(serverChain);
+      }),
+    ),
+  );
+
+  it.live("applies each synced key on its own and leaves a refused one unstamped", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* machine("server", {
+          ...serverSettings,
+          limitWaitForResetMinutes: 30,
+        });
+        const laptop = yield* machine("laptop", laptopSettings, {
+          refuse: "limitWaitForResetMinutes",
+        });
+        const sent = yield* server.personal.document;
+        yield* laptop.personal.merge(sent, SERVER);
+        yield* drain;
+        const applied = yield* laptop.settings.getSettings;
+        expect(applied.continueLimitedThreadsDownModelChain).toBe(true);
+        expect(applied.limitWaitForResetMinutes).toBe(
+          DEFAULT_SERVER_SETTINGS.limitWaitForResetMinutes,
+        );
+        // Kept as the server set it, not stamped back as the laptop's own value.
+        expect(
+          (yield* laptop.personal.document).entries["server.limitWaitForResetMinutes"],
+        ).toEqual(sent.entries["server.limitWaitForResetMinutes"]);
+      }),
+    ),
+  );
+
+  it.live("drops what agents are told or allowed when a non-seed link claims the seed's edit", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const target = yield* machine("target", laptopSettings);
+        yield* target.personal.merge(
+          {
+            entries: {
+              "server.defaultRuntimeMode": {
+                value: "full-access",
+                setAt: "000001000000000.000000",
+                by: SERVER,
+              },
+            },
+          },
+          // The sender as its link was approved: the laptop, whatever the document says.
+          LAPTOP,
+        );
+        yield* drain;
+        expect((yield* target.settings.getSettings).defaultRuntimeMode).toBe(
+          DEFAULT_SERVER_SETTINGS.defaultRuntimeMode,
+        );
+        expect(
+          (yield* target.personal.document).entries["server.defaultRuntimeMode"],
+        ).toBeUndefined();
+      }),
+    ),
+  );
+});

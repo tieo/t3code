@@ -357,6 +357,7 @@ const make = Effect.gen(function* () {
             client_name: clientName,
             redirect_uris: [LINK_REDIRECT_URI],
             software_id: MCP_PEER_LINK_SOFTWARE_ID,
+            t3_environment_id: yield* environment.getEnvironmentId,
           },
         })
         .pipe(
