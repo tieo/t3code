@@ -35,6 +35,7 @@ import {
   type ZenToast,
 } from "./zenMachine";
 import { useZenNow, useZenQueue } from "./useZenQueue";
+import { sameZenQueueInput, type ZenQueueSnapshot } from "./zenQueueSync";
 import { openZenDraftStore } from "./zenDraftStore";
 import { openZenOutboxStore } from "./zenOutboxStore";
 import { dispatchZen, setZenRunner, useZenStore, ZEN_OFFLINE } from "./zenStore";
@@ -493,49 +494,6 @@ export function ZenEffects() {
   useEffect(() => onThreadUndo((thread) => dispatchZen({ type: "thread-undone", thread })), []);
 
   return <ZenQueueSync />;
-}
-
-interface ZenQueueSnapshot {
-  readonly items: ReturnType<typeof useZenQueue>["items"];
-  readonly threads: ReadonlyMap<string, ZenThreadInfo>;
-}
-
-function sameZenQueueInput(a: ZenQueueSnapshot | null, b: ZenQueueSnapshot): boolean {
-  if (a === null) return false;
-  if (a.items.length !== b.items.length || a.threads.size !== b.threads.size) return false;
-  for (let i = 0; i < a.items.length; i++) {
-    const left = a.items[i]!;
-    const right = b.items[i]!;
-    if (
-      left.key !== right.key ||
-      left.kind !== right.kind ||
-      left.revision !== right.revision ||
-      left.requestId !== right.requestId ||
-      left.since !== right.since ||
-      left.repliedWithoutAnswer !== right.repliedWithoutAnswer ||
-      left.openItems.length !== right.openItems.length
-    )
-      return false;
-    for (let j = 0; j < left.openItems.length; j++) {
-      const l = left.openItems[j]!;
-      const r = right.openItems[j]!;
-      if (l.itemId !== r.itemId || l.lastProgressAt !== r.lastProgressAt) return false;
-    }
-  }
-  for (const [key, left] of a.threads) {
-    const right = b.threads.get(key);
-    if (
-      right === undefined ||
-      left.runtimeMode !== right.runtimeMode ||
-      left.interactionMode !== right.interactionMode ||
-      left.waiting !== right.waiting ||
-      left.snoozed !== right.snoozed ||
-      left.pinned !== right.pinned ||
-      left.canSnooze !== right.canSnooze
-    )
-      return false;
-  }
-  return true;
 }
 
 /** Keeps Zen's machine up to date with the live queue from the root, even after leaving Zen. */
