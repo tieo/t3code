@@ -312,13 +312,73 @@ describe("deriveZenBoard", () => {
     const { board: result, queue } = board({ threads: [limited, thread("other", "p-lim")] });
     const row = rowOf(result, "p-lim");
     expect(row.limitLines).toEqual([
-      { thread: ref("lim"), title: "lim", resumesAt: "2026-12-10T17:00:00.000Z" },
+      { thread: ref("lim"), title: "lim", resumesAt: "2026-12-10T17:00:00.000Z", resumes: true },
     ]);
     expect(row.sessions.find((session) => session.thread.threadId === "lim")!.state).toBe(
       "limited",
     );
     // The queue counts cards only; a limit line never adds one.
     expect(zenLeftAfterThis(queue.items.length)).toBe(Math.max(0, queue.items.length - 1));
+  });
+
+  describe("a thread whose turn failed on a usage limit", () => {
+    const failedOnLimit = (patch: Partial<NonNullable<ZenOverviewThread["runtime"]>> = {}) =>
+      ({
+        runtime: {
+          status: "failed",
+          activeRunId: null,
+          providerInstanceId: "replay" as never,
+          providerName: null,
+          lastError: "Replay (dev) is out of usage",
+          lastErrorClass: "usage_limit",
+          updatedAt: at("11:00"),
+          ...patch,
+        },
+      }) as Partial<ZenOverviewThread>;
+
+    it("shows a quiet line with the reset from its own runtime, with no recovery set", () => {
+      const { board: result } = board({
+        threads: [
+          thread("lim", "p-lim", failedOnLimit({ usageLimitResetAt: "2026-12-10T17:00:00.000Z" })),
+        ],
+      });
+      const row = rowOf(result, "p-lim");
+      expect(row.limitLines).toEqual([
+        { thread: ref("lim"), title: "lim", resumesAt: "2026-12-10T17:00:00.000Z", resumes: false },
+      ]);
+      expect(row.sessions[0]!.state).toBe("limited");
+    });
+
+    it("shows paused with no reset when the limit names none", () => {
+      const { board: result } = board({ threads: [thread("lim", "p-lim", failedOnLimit())] });
+      expect(rowOf(result, "p-lim").limitLines).toEqual([
+        { thread: ref("lim"), title: "lim", resumesAt: null, resumes: false },
+      ]);
+    });
+
+    it("shows the limit that holds its queue", () => {
+      const { board: result } = board({
+        threads: [
+          thread("lim", "p-lim", {
+            heldQueue: {
+              count: 1,
+              earliestHeldAt: at("11:00"),
+              reason: "usageLimit",
+              firstPreview: null,
+              usageLimitResetAt: "2026-12-10T17:00:00.000Z",
+            },
+          }),
+        ],
+      });
+      expect(rowOf(result, "p-lim").limitLines[0]?.resumesAt).toBe("2026-12-10T17:00:00.000Z");
+    });
+
+    it("shows nothing once its reset has passed and nothing resumes it", () => {
+      const { board: result } = board({
+        threads: [thread("lim", "p-lim", failedOnLimit({ usageLimitResetAt: at("11:30") }))],
+      });
+      expect(rowOf(result, "p-lim").limitLines).toEqual([]);
+    });
   });
 
   describe("usage, one seat per reading state", () => {

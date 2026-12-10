@@ -79,6 +79,11 @@ export type ZenRowActivity =
   | { readonly kind: "waiting"; readonly since: string }
   | { readonly kind: "idle"; readonly since: string | null };
 
+export interface ZenRowLimit {
+  readonly resetAt: string | null;
+  readonly resumes: boolean;
+}
+
 export interface ZenOverviewRow {
   readonly key: string;
   readonly thread: ScopedThreadRef;
@@ -98,8 +103,8 @@ export interface ZenOverviewRow {
   readonly sessionEnded: "archived" | "deleted" | null;
   /** The session's latest turn ended telling the user nothing. */
   readonly turnEnd: ClientTurnEnd | null;
-  /** Set while a usage limit holds the session and it continues by itself at this time. */
-  readonly resumesAt: string | null;
+  /** A usage limit holds the session: when it lifts, if known, and whether it continues by itself. */
+  readonly limit: ZenRowLimit | null;
   /** The session's last change, for ordering projects on the board. */
   readonly updatedAt: string | null;
 }
@@ -128,7 +133,7 @@ export interface ZenOverview {
 }
 
 export type ZenOverviewThread = ZenQueueThread &
-  Pick<EnvironmentThreadShell, "projectId" | "title" | "limitRecovery">;
+  Pick<EnvironmentThreadShell, "projectId" | "title" | "limitRecovery" | "heldQueue">;
 
 const MINUTE = 60_000;
 const STALE_MINUTES = 24 * 60;
@@ -250,6 +255,22 @@ function compareItems(left: ZenRowItem, right: ZenRowItem): number {
     default:
       return byNewest(left, right);
   }
+}
+
+/**
+ * What holds a session on a usage limit now: a recovery set for it, a queue the limit holds, or a
+ * turn that failed on one. A reset that has passed holds nothing.
+ */
+function limitOf(thread: ZenOverviewThread, now: number): ZenRowLimit | null {
+  const recovery = thread.limitRecovery ?? null;
+  const held = thread.heldQueue?.reason === "usageLimit" ? thread.heldQueue : null;
+  const failed =
+    thread.runtime?.lastErrorClass === "usage_limit" && !threadRuntimeIsActive(thread.runtime);
+  if (recovery === null && held === null && !failed) return null;
+  const resetAt =
+    recovery?.resetAt ?? thread.runtime?.usageLimitResetAt ?? held?.usageLimitResetAt ?? null;
+  if (resetAt !== null && !(Date.parse(resetAt) > now)) return null;
+  return { resetAt, resumes: recovery?.autoResume === true };
 }
 
 function activityOf(thread: ZenOverviewThread | undefined): ZenRowActivity {
@@ -449,10 +470,7 @@ export function deriveZenOverview(input: {
       snoozed,
       sessionEnded,
       turnEnd: turnEnds.get(key) ?? null,
-      resumesAt:
-        sessionEnded === null && thread?.limitRecovery?.autoResume === true
-          ? thread.limitRecovery.resetAt
-          : null,
+      limit: sessionEnded === null && thread !== undefined ? limitOf(thread, now) : null,
       updatedAt: thread?.updatedAt ?? null,
     });
   }
@@ -507,7 +525,9 @@ function sameRow(left: ZenOverviewRow, right: ZenOverviewRow): boolean {
     left.title === right.title &&
     left.projectId === right.projectId &&
     left.snoozed === right.snoozed &&
-    left.resumesAt === right.resumesAt &&
+    left.limit?.resetAt === right.limit?.resetAt &&
+    left.limit?.resumes === right.limit?.resumes &&
+    (left.limit === null) === (right.limit === null) &&
     left.updatedAt === right.updatedAt &&
     left.sessionEnded === right.sessionEnded &&
     left.activity.kind === right.activity.kind &&

@@ -199,7 +199,7 @@ export function QuietLine({
   );
 }
 
-/** The quiet clock line of a limited session that continues by itself. */
+/** The quiet clock line of a session held by a usage limit. */
 export function LimitLine({
   line,
   onOpen,
@@ -209,12 +209,15 @@ export function LimitLine({
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const at = new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(
-    Date.parse(line.resumesAt),
-  );
+  const at =
+    line.resumesAt === null
+      ? null
+      : new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(
+          Date.parse(line.resumesAt),
+        );
   return (
     <SharedTooltipTrigger
-      label={gt`Open this session, which continues by itself`}
+      label={line.resumes ? gt`Open this session, which continues by itself` : gt`Open this session`}
       render={
         <button
           type="button"
@@ -225,9 +228,19 @@ export function LimitLine({
     >
       <ClockIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
       <span className="min-w-0 wrap-anywhere">
-        <T context="a session held by a usage limit continues by itself at a time">
-          <Var>{line.title ?? "-"}</Var> · limited, continues at <Var>{at}</Var>
-        </T>
+        {at === null ? (
+          <T context="a session held by a usage limit, with no known end">
+            <Var>{line.title ?? "-"}</Var> · paused, reset unknown
+          </T>
+        ) : line.resumes ? (
+          <T context="a session held by a usage limit continues by itself at a time">
+            <Var>{line.title ?? "-"}</Var> · limited, continues at <Var>{at}</Var>
+          </T>
+        ) : (
+          <T context="a session held by a usage limit that lifts at a time">
+            <Var>{line.title ?? "-"}</Var> · limited until <Var>{at}</Var>
+          </T>
+        )}
       </span>
     </SharedTooltipTrigger>
   );

@@ -78,7 +78,10 @@ export interface ZenBoardSeat {
 export interface ZenBoardLimitLine {
   readonly thread: ScopedThreadRef;
   readonly title: string | null;
-  readonly resumesAt: string;
+  /** When the limit lifts; null when no source says. */
+  readonly resumesAt: string | null;
+  /** The thread continues by itself at that time. */
+  readonly resumes: boolean;
 }
 
 /** A reply the queue holds back because it only reports work in progress. */
@@ -171,7 +174,6 @@ function headlineOf(
   item: ZenItem | null,
   digest: ThreadDigest | null,
   row: ZenOverviewRow | undefined,
-  now: number,
 ): { headline: ZenBoardHeadline; topic: string | null } {
   const lead = digest?.status === "ready" ? leadPart(digest) : null;
   if (lead !== null) {
@@ -184,15 +186,15 @@ function headlineOf(
   const line = firstLine(own);
   if (line === "") {
     return {
-      headline: { kind: "state", state: row === undefined ? "idle" : sessionStateOf(row, now) },
+      headline: { kind: "state", state: row === undefined ? "idle" : sessionStateOf(row) },
       topic: null,
     };
   }
   return { headline: { kind: "line", text: line, pending }, topic: null };
 }
 
-const sessionStateOf = (row: ZenOverviewRow, now: number): ZenBoardSessionState => {
-  if (row.resumesAt !== null && Date.parse(row.resumesAt) > now) return "limited";
+const sessionStateOf = (row: ZenOverviewRow): ZenBoardSessionState => {
+  if (row.limit !== null) return "limited";
   if (row.snoozed) return "snoozed";
   if (row.activity.kind === "working") return "working";
   if (row.activity.kind === "waiting") return "waiting";
@@ -258,7 +260,7 @@ export function deriveZenBoard(input: {
     const part = item.digest?.parts[0];
     const headline: ZenBoardHeadline =
       part === undefined
-        ? headlineOf(item, null, rowsOfThread.get(threadKey(item.thread)), now).headline
+        ? headlineOf(item, null, rowsOfThread.get(threadKey(item.thread))).headline
         : { kind: "digest", text: part.headline };
     quietOf.set(key, [
       ...(quietOf.get(key) ?? []),
@@ -277,7 +279,7 @@ export function deriveZenBoard(input: {
     const sessions: ZenBoardSession[] = sessionRows.map((row) => ({
       thread: row.thread,
       title: row.title,
-      state: sessionStateOf(row, now),
+      state: sessionStateOf(row),
     }));
     const working = sessions.filter((session) => session.state === "working").length;
     const requests: ZenBoardRequest[] = entry.rows.flatMap((row) =>
@@ -297,9 +299,18 @@ export function deriveZenBoard(input: {
       ),
     );
     const requestsQuietSince = requests.map((request) => request.lastProgressAt).sort()[0] ?? null;
-    const limitLines: ZenBoardLimitLine[] = sessionRows
-      .filter((row) => row.resumesAt !== null && Date.parse(row.resumesAt) > now)
-      .map((row) => ({ thread: row.thread, title: row.title, resumesAt: row.resumesAt! }));
+    const limitLines: ZenBoardLimitLine[] = sessionRows.flatMap((row) =>
+      row.limit === null
+        ? []
+        : [
+            {
+              thread: row.thread,
+              title: row.title,
+              resumesAt: row.limit.resetAt,
+              resumes: row.limit.resumes,
+            },
+          ],
+    );
     const top = best.get(key) ?? null;
     const latest = latestOf(sessionRows);
     const answered = answeredOf.get(key) ?? null;
@@ -310,7 +321,6 @@ export function deriveZenBoard(input: {
       top?.item ?? null,
       digestOf(subject),
       subject === undefined ? undefined : rowsOfThread.get(threadKey(subject)),
-      now,
     );
     const section: ZenBoardSectionId =
       answered !== null

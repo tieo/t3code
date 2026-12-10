@@ -7,6 +7,7 @@ import "~/index.css";
 import { render } from "../../../test/render";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ZenBoard } from "./ZenBoard";
+import { ZenDoneButton } from "./ZenCardParts";
 
 const env = EnvironmentId.make("e");
 const thread = (id: string) => ({ environmentId: env, threadId: ThreadId.make(id) });
@@ -204,5 +205,37 @@ describe("Zen board rows", () => {
     ]) {
       await expect.element(page.getByText(text, { exact: true })).toBeVisible();
     }
+  });
+
+  it("words a limit line by what is known: continues at, limited until, or reset unknown", async () => {
+    const limits = [
+      { thread: thread("a"), title: "Alpha", resumesAt: "2026-12-10T17:00:00.000Z", resumes: true },
+      { thread: thread("b"), title: "Beta", resumesAt: "2026-12-10T18:00:00.000Z", resumes: false },
+      { thread: thread("c"), title: "Gamma", resumesAt: null, resumes: false },
+    ];
+    const held = { ...row("eps", "working", null), limitLines: limits };
+    await using _screen = await render(ui(withRows([held])), { router: false });
+    await expect.element(page.getByText(/Alpha · limited, continues at/)).toBeVisible();
+    await expect.element(page.getByText(/Beta · limited until/)).toBeVisible();
+    await expect.element(page.getByText("Gamma · paused, reset unknown")).toBeVisible();
+  });
+
+  it("draws Done and Resume Zen in the same rest palette", async () => {
+    await using screen = await render(
+      <div>
+        <ZenDoneButton pending={null} onDone={() => {}} />
+        {ui(withRows([]))}
+      </div>,
+      { router: false },
+    );
+    const paint = (element: Element) => {
+      const style = getComputedStyle(element);
+      return [style.backgroundColor, style.color, style.borderTopColor];
+    };
+    const done = screen.container.querySelector("[data-zen-primary]")!;
+    const resume = [...screen.container.querySelectorAll("button")].find((button) =>
+      /Resume Zen/.test(button.textContent ?? ""),
+    )!;
+    expect(paint(resume)).toEqual(paint(done));
   });
 });

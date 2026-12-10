@@ -85,7 +85,7 @@ const rows: ZenBoardRow[] = Array.from({ length: 60 }, (_, index): ZenBoardRow =
     updatedAt: iso(index / 2),
     limitLines:
       index === 2 || index === 4
-        ? [{ thread, title: "Laptop: pull dotfiles and switch", resumesAt: iso(-5) }]
+        ? [{ thread, title: "Laptop: pull dotfiles and switch", resumesAt: iso(-5), resumes: true }]
         : [],
     quiet:
       index === 40
