@@ -176,6 +176,7 @@ function toolCallLine(
       : {
           background: true,
           backgroundTaskId: backgroundTaskIdOf(item),
+          backgroundWakeItemId: finished?.wakeId,
           backgroundFinishedAt: finished?.at,
           backgroundOutcome: finished?.outcome,
           backgroundDurationMs: finished && durationMs(item.startedAt, finished.at),
