@@ -59,7 +59,13 @@ import {
   shadowCheckPrompt,
   turnTold,
 } from "./shadowCheck.ts";
-import { buildDigestInput, focusBlocks, isTypedUserMessage, parseDigest } from "./zenDigest.ts";
+import {
+  buildDigestInput,
+  focusBlocks,
+  isTypedUserMessage,
+  matchDecisionOption,
+  parseDigest,
+} from "./zenDigest.ts";
 
 /** The newest of his messages a digest reads, among which his last typed ones sit. */
 const DIGEST_USER_WINDOW = 40;
@@ -245,7 +251,10 @@ const make = Effect.gen(function* () {
       return;
     }
     const runIds = [
-      ...new Set(unread.flatMap((message) => (message.runId === null ? [] : [message.runId]))),
+      ...new Set([
+        runId,
+        ...unread.flatMap((message) => (message.runId === null ? [] : [message.runId])),
+      ]),
     ];
     const runs =
       runIds.length === 0
@@ -253,6 +262,10 @@ const make = Effect.gen(function* () {
         : (yield* projections.getThreadRecords(threadId, ["runs"], { runIds })).runs;
     const typedIds = new Set<string>(typed.map((message) => message.id));
     const startedByTyped = new Map(runs.map((run) => [run.id, typedIds.has(run.userMessageId)]));
+    // A decision closes only on his own words: the run must have been started by his newest typed
+    // message, which then has to pick one of the options by itself.
+    const answersDecision =
+      lastTyped !== undefined && runs.some((run) => run.id === runId && run.userMessageId === lastTyped.id);
     const decision =
       lastTyped === undefined
         ? null
@@ -336,6 +349,20 @@ const make = Effect.gen(function* () {
       yield* infos.finishDigest({ runId, status: "failed" });
       return;
     }
+    const closing =
+      decision === null || !answersDecision || lastTyped === undefined
+        ? null
+        : matchDecisionOption({
+            reply: lastTyped.text,
+            options: decision.options,
+            said: answer.decided?.option ?? null,
+          });
+    const decided =
+      decision === null || !answersDecision
+        ? null
+        : closing === null && answer.decided === null
+          ? null
+          : { item: decision.itemId, option: closing };
     const kept = yield* infos.finishDigest({
       runId,
       status: "ready",
@@ -345,12 +372,12 @@ const make = Effect.gen(function* () {
         ...(answer.title === null ? {} : { title: answer.title }),
         parts: answer.parts,
         blocks: focusBlocks(answer.parts, input.blocks),
-        ...(answer.decided === null ? {} : { decided: answer.decided }),
+        ...(decided === null ? {} : { decided }),
       },
     });
     // His reply answered the open decision: it closes with that option, so no card asks it again.
-    if (kept && answer.decided?.option != null) {
-      yield* infos.answer(InfoItemId.make(answer.decided.item), answer.decided.option).pipe(
+    if (kept && decision !== null && closing !== null) {
+      yield* infos.answer(InfoItemId.make(decision.itemId), closing).pipe(
         Effect.catchTags({
           InfoItemRefusedError: (error) =>
             Effect.logInfo("zen digest decision already closed", { reason: error.reason }),

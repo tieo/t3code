@@ -39,7 +39,7 @@ const message = <F extends Record<string, unknown>>(fields: F) => ({
   ...fields,
 });
 
-// His "y y" is typed; the handoff before it is stamped user/server and is not his.
+// His "Two rows" is typed; the handoff before it is stamped user/server and is not his.
 const messages = [
   message({
     id: "m-handoff",
@@ -56,7 +56,7 @@ const messages = [
     role: "user",
     createdBy: "user",
     creationSource: "web",
-    text: "y y",
+    text: "Two rows",
     createdAt: at(60_000),
   }),
   message({
@@ -71,7 +71,7 @@ const messages = [
 ];
 
 const turnItems = [
-  { type: "user_message", ordinal: 1, messageId: "m-typed", createdBy: "user", text: "y y" },
+  { type: "user_message", ordinal: 1, messageId: "m-typed", createdBy: "user", text: "Two rows" },
   { type: "assistant_message", ordinal: 2, messageId: "m-reply" },
 ];
 
@@ -99,6 +99,8 @@ const layerFor = (
   options: {
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly providers?: ReadonlyArray<unknown>;
+    /** The message that started the run; his typed one unless a test says otherwise. */
+    readonly startedBy?: string;
   } = {},
 ) => {
   const stores = InfoItems.layer.pipe(
@@ -131,7 +133,7 @@ const layerFor = (
                     turnItems,
                   }
                 : fields.includes("runs")
-                  ? { runs: [{ id: run, userMessageId: "m-typed" }] }
+                  ? { runs: [{ id: run, userMessageId: options.startedBy ?? "m-typed" }] }
                   : {
                       // The store's own filter: roles first, then the newest `limit` of what is left.
                       messages: stored
@@ -240,9 +242,11 @@ it.effect("his reply that names an option closes the open decision with it", () 
   ),
 );
 
-it.effect("a reply that chose nothing leaves the decision open", () =>
+const typedAs = (text: string) => messages.map((m) => (m.id === "m-typed" ? { ...m, text } : m));
+
+it.effect("a reply that chose nothing leaves the decision open, whatever the model says", () =>
   scenario(
-    (decisionId) => Effect.succeed(answerWith({ item: decisionId, option: null })),
+    (decisionId) => Effect.succeed(answerWith({ item: decisionId, option: "Two rows" })),
     ({ infos, complete }) =>
       Effect.gen(function* () {
         yield* complete;
@@ -250,6 +254,32 @@ it.effect("a reply that chose nothing leaves the decision open", () =>
         const decide = yield* decideOf(infos);
         assert.deepStrictEqual([decide?.state, decide?.answer], ["stored", undefined]);
       }),
+    typedAs("what about three rows?"),
+  ),
+);
+
+it.effect("a reply that matches an option closes the decision without the model naming it", () =>
+  scenario(
+    () => Effect.succeed(answerWith(null)),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        assert.isUndefined(yield* decideOf(infos));
+      }),
+    typedAs("  one ROW! "),
+  ),
+);
+
+it.effect("a run his typed message did not start never closes a decision", () =>
+  scenario(
+    (decisionId) => Effect.succeed(answerWith({ item: decisionId, option: "Two rows" })),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        assert.strictEqual((yield* decideOf(infos))?.state, "stored");
+      }),
+    undefined,
+    { startedBy: "m-handoff" },
   ),
 );
 

@@ -48,6 +48,13 @@ const BLOCK_LIMIT = 3_000;
 const MAX_BLOCKS = 60;
 const FOCUS_TEXT_LIMIT = 6_000;
 
+/**
+ * Quoted text is data: its `<` becomes `&lt;`, so no message can close one of our tags or open
+ * another (`</B1>`, `<open_decision`). The model's copies of an option are unescaped to compare.
+ */
+const quote = (text: string) => text.replaceAll("<", "&lt;");
+const unquote = (text: string) => text.replaceAll("&lt;", "<");
+
 const clip = (text: string, limit: number) => Array.from(text).slice(0, limit).join("");
 
 /**
@@ -131,19 +138,19 @@ export function buildDigestInput(source: {
   const blocks = cut.map((block, index) => ({ ...block, id: `B${index + 1}` }));
   const userLines = typed.map(
     (message, index) =>
-      `<U${index + 1} at="${message.at}">${clip(message.text, TYPED_LIMIT)}</U${index + 1}>`,
+      `<U${index + 1} at="${message.at}">${quote(clip(message.text, TYPED_LIMIT))}</U${index + 1}>`,
   );
   const blockLines = blocks.map(
     (block) =>
-      `<${block.id} started_by="${block.startedByTyped ? "the user" : "a tool, timer or another agent"}">${block.text}</${block.id}>`,
+      `<${block.id} started_by="${block.startedByTyped ? "the user" : "a tool, timer or another agent"}">${quote(block.text)}</${block.id}>`,
   );
   const decisionLines =
     source.decision === undefined
       ? []
       : [
-          `<open_decision id="${source.decision.itemId}">${source.decision.text}\nOptions: ${source.decision.options
-            .map((option) => JSON.stringify(option))
-            .join(", ")}</open_decision>`,
+          `<open_decision id="${quote(source.decision.itemId)}">${quote(source.decision.text)}\nOptions: ${quote(
+            source.decision.options.map((option) => JSON.stringify(option)).join(", "),
+          )}</open_decision>`,
         ];
   return {
     prompt: `${ZEN_DIGEST_INSTRUCTIONS}\n\n${[...userLines, ...blockLines, ...decisionLines].join("\n")}`,
@@ -248,8 +255,8 @@ export function parseDigest(answer: string, input: DigestInput): ParsedDigest | 
       : {
           item: decision.itemId,
           option:
-            said.option !== null && decision.options.includes(said.option.trim())
-              ? said.option.trim()
+            said.option !== null && decision.options.includes(unquote(said.option.trim()))
+              ? unquote(said.option.trim())
               : null,
         };
   const parts = decoded.value.parts.map(({ ask, options, tab, ...part }) => ({
@@ -278,4 +285,55 @@ export function focusBlocks(
   return blocks
     .filter((block) => wanted.has(block.id))
     .map((block) => ({ ...block, text: clip(block.text, FOCUS_TEXT_LIMIT) }));
+}
+
+const foldReply = (text: string) =>
+  text
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+const AFFIRMING = new Set(["yes", "y", "yep", "ok", "okay", "sure", "go", "do it", "approve"]);
+
+/**
+ * The option his typed reply picks. Only his words decide: the options his reply matches by
+ * normalised exact text, a unique prefix, its number, or a plain yes against the one affirming
+ * option are the candidates. One candidate closes; with several, the model's pick settles it
+ * only when it is one of them; with none, nothing closes whatever the model says.
+ */
+export function matchDecisionOption(input: {
+  readonly reply: string;
+  readonly options: ReadonlyArray<string>;
+  /** The option the model says he chose, verbatim; null when it named none. */
+  readonly said: string | null;
+}): string | null {
+  const reply = foldReply(input.reply);
+  if (reply === "") return null;
+  const folded = input.options.map((option) => [option, foldReply(option)] as const);
+  const exact = folded.filter(([, text]) => text === reply);
+  const number = /^\d{1,2}$/.test(reply) ? input.options[Number(reply) - 1] : undefined;
+  const affirming = AFFIRMING.has(reply)
+    ? folded.filter(([, text]) => AFFIRMING.has(text))
+    : [];
+  const wording = folded.filter(
+    ([, text]) => text !== "" && (text.startsWith(reply) || reply.startsWith(`${text} `)),
+  );
+  const candidates = [
+    ...new Set(
+      (exact.length > 0
+        ? exact
+        : number !== undefined
+          ? [[number, ""] as const]
+          : wording.length > 0
+            ? wording
+            : affirming
+      ).map(([option]) => option),
+    ),
+  ];
+  if (candidates.length === 1) return candidates[0] ?? null;
+  const said = input.said === null ? null : unquote(input.said.trim());
+  return said !== null && candidates.includes(said) ? said : null;
 }
