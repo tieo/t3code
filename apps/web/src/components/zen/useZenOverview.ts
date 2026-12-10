@@ -25,7 +25,7 @@ interface ZenOverviewState {
 export function useZenOverview(): ZenOverviewState {
   const threads = useVisibleThreadShells();
   const open = useOpenRequests();
-  const info = useInfoItems();
+  const info = useInfoItems({ digests: true });
   const now = useZenNow();
   const hosts = useHostScope();
   const overview = overviewOf({

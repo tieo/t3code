@@ -164,7 +164,7 @@ export function useZenQueue(): ZenQueueState {
     hostScope.chosen.length === 0
       ? shells
       : shells.filter((shell) => hostFilterAdmits(hostScope.chosen, shell.environmentId));
-  const info = useInfoItems();
+  const info = useInfoItems({ digests: true });
   const digests = new Map(
     info.digests.map((digest) => [`${digest.environmentId}:${digest.threadId}`, digest]),
   );

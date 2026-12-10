@@ -23,8 +23,10 @@ export interface InfoItemsState {
 
 const EMPTY: InfoItemsState = { items: [], turnEnds: [], digests: [], unknown: [] };
 
-// What each machine last sent, kept across reconnects so its items stay on screen.
-let lastKnownInfo: ReadonlyMap<EnvironmentId, InfoItemsListResult> = new Map();
+// What each machine last sent, kept across reconnects so its items stay on screen; one per
+// subscription kind, since a stream with digests and one without carry different lists.
+const lastKnownInfo = new Map<boolean, ReadonlyMap<EnvironmentId, InfoItemsListResult>>();
+const DIGESTS_KEY = "digests\n";
 
 /**
  * Info items of every known machine, keyed like Zen's open items: `id:1` for a connected machine,
@@ -34,8 +36,10 @@ let lastKnownInfo: ReadonlyMap<EnvironmentId, InfoItemsListResult> = new Map();
 const infoItemsAtom = Atom.family((key: string) => {
   let previous = EMPTY;
   let previousSources = new Map<EnvironmentId, InfoItemsListResult>();
+  const digests = key.startsWith(DIGESTS_KEY);
   return Atom.make((get) => {
     const machines = key
+      .slice(digests ? DIGESTS_KEY.length : 0)
       .split("\n")
       .filter(Boolean)
       .map((entry) => {
@@ -43,7 +47,9 @@ const infoItemsAtom = Atom.family((key: string) => {
         if (!entry.endsWith(":1")) {
           return { environmentId, result: { _tag: "waiting" } as InfoItemsMachineResult };
         }
-        const result = get(serverEnvironment.infoItemsLive({ environmentId, input: {} }));
+        const result = get(
+          serverEnvironment.infoItemsLive({ environmentId, input: digests ? { digests } : {} }),
+        );
         const machine: InfoItemsMachineResult = AsyncResult.isSuccess(result)
           ? { _tag: "loaded", result: result.value }
           : AsyncResult.isFailure(result)
@@ -51,8 +57,8 @@ const infoItemsAtom = Atom.family((key: string) => {
             : { _tag: "waiting" };
         return { environmentId, result: machine };
       });
-    const next = readInfoItems({ machines, lastKnown: lastKnownInfo });
-    lastKnownInfo = next.lastKnown;
+    const next = readInfoItems({ machines, lastKnown: lastKnownInfo.get(digests) ?? new Map() });
+    lastKnownInfo.set(digests, next.lastKnown);
     const sameSources =
       next.lastKnown.size === previousSources.size &&
       [...next.lastKnown].every(([id, known]) => previousSources.get(id) === known);
@@ -73,14 +79,18 @@ const infoItemsAtom = Atom.family((key: string) => {
   });
 });
 
-/** Info items and turn ends of every machine, with the machines whose info is unknown. */
-export function useInfoItems(): InfoItemsState {
+/**
+ * Info items and turn ends of every machine, with the machines whose info is unknown. `digests`
+ * also streams each thread's card digest, which only Zen shows, so other callers leave it off.
+ */
+export function useInfoItems(options: { readonly digests?: boolean } = {}): InfoItemsState {
   const connectedIds = useConnectedEnvironmentIds();
   const { environments } = useEnvironments();
   const connected = new Set(connectedIds);
   return useAtomValue(
     infoItemsAtom(
-      environments
+      (options.digests === true ? DIGESTS_KEY : "") +
+        environments
         .map(({ environmentId }) => `${environmentId}:${connected.has(environmentId) ? 1 : 0}`)
         .sort()
         .join("\n"),
