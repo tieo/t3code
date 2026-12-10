@@ -3,6 +3,7 @@ import * as NodeURL from "node:url";
 import * as SharedErrorReporting from "@t3tools/shared/errorReporting";
 import type { ErrorReport } from "@t3tools/shared/errorReporting";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -42,6 +43,8 @@ function appRoot(): string | undefined {
 
 const make = Effect.fn("ErrorReporting.make")(function* () {
   const config = yield* ServerConfig.ServerConfig;
+  // Read once by the config; agent processes this server starts must not inherit them.
+  SharedErrorReporting.removeErrorReportingEnv(yield* HostProcess.Environment);
   const settings = config.errorReporting;
   if (settings === undefined || settings.dsn === "") return disabled;
   const hostname = yield* HostProcess.Hostname;
@@ -73,6 +76,13 @@ const make = Effect.fn("ErrorReporting.make")(function* () {
             Effect.map((response) => new Response(null, { status: response.status })),
             Effect.timeout("5 seconds"),
           ),
+      ),
+    // Debug only: the reporter's own failures are never reported, which would loop.
+    onSendFailure: ({ cause, failed }) =>
+      Effect.runForkWith(context)(
+        failed === 1
+          ? Effect.logDebug("Error reports could not be sent", { cause: String(cause) })
+          : Effect.logDebug(`${failed} error reports could not be sent`),
       ),
   });
   return ErrorReporting.of({ enabled: true, ...reporter });
@@ -153,7 +163,9 @@ export const makePeerReachability = Effect.fn("ErrorReporting.makePeerReachabili
   const reporting = Option.getOrElse(yield* Effect.serviceOption(ErrorReporting), () => disabled);
   const episodes = new Map<string, SharedErrorReporting.StuckEpisodes>();
   const minutes = (ms: number) => Math.round(ms / 60_000);
-  const episodesFor = (environmentId: string, label: string) => {
+  // The peer's name is its owner's; this server's intake gets a stable hash of its id instead.
+  const episodesFor = (environmentId: string) => {
+    const peer = hashTelemetryId(environmentId).slice(0, 12);
     const existing = episodes.get(environmentId);
     if (existing !== undefined) return existing;
     const created = SharedErrorReporting.trackStuckEpisodes({
@@ -163,28 +175,26 @@ export const makePeerReachability = Effect.fn("ErrorReporting.makePeerReachabili
           kind: "peer-unreachable",
           level: "warning",
           state: true,
-          message: `Linked environment ${label} unreachable for ${minutes(ms)} min`,
-          fingerprint: ["peer-unreachable", environmentId],
-          tags: { peer: label },
+          message: `Linked environment ${peer} unreachable for ${minutes(ms)} min`,
+          fingerprint: ["peer-unreachable", peer],
+          tags: { peer },
         }),
       onRecovered: (ms) =>
         reporting.report({
           kind: "peer-recovered",
           level: "info",
           state: true,
-          message: `Linked environment ${label} reachable again after ${minutes(ms)} min`,
-          fingerprint: ["peer-recovered", environmentId],
-          tags: { peer: label },
+          message: `Linked environment ${peer} reachable again after ${minutes(ms)} min`,
+          fingerprint: ["peer-recovered", peer],
+          tags: { peer },
         }),
     });
     episodes.set(environmentId, created);
     return created;
   };
   return {
-    failed: (environmentId: string, label: string) =>
-      Clock.currentTimeMillis.pipe(
-        Effect.map((at) => episodesFor(environmentId, label).failing(at)),
-      ),
+    failed: (environmentId: string) =>
+      Clock.currentTimeMillis.pipe(Effect.map((at) => episodesFor(environmentId).failing(at))),
     reached: (environmentId: string) =>
       Clock.currentTimeMillis.pipe(Effect.map((at) => episodes.get(environmentId)?.recovered(at))),
   };

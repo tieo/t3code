@@ -191,7 +191,11 @@ export interface ErrorReporterOptions {
   readonly fetch: (url: string, init: RequestInit) => Promise<Response>;
   readonly now?: () => number;
   readonly random?: () => number;
-  readonly onSendFailure?: (cause: unknown) => void;
+  /**
+   * Called when posts start failing (`failed` 1, with the cause) and once they succeed again
+   * (`failed` the run's total), never once per post.
+   */
+  readonly onSendFailure?: (failure: { readonly cause: unknown; readonly failed: number }) => void;
 }
 
 export interface ErrorReporter {
@@ -285,6 +289,16 @@ export function createErrorReporter(options: ErrorReporterOptions): ErrorReporte
     return lastMinute < PER_MINUTE && sentAt.length < PER_HOUR;
   };
 
+  let failedInRow = 0;
+  const sendFailed = (cause: unknown) => {
+    failedInRow++;
+    if (failedInRow === 1) options.onSendFailure?.({ cause, failed: 1 });
+  };
+  const sendSucceeded = () => {
+    if (failedInRow > 1) options.onSendFailure?.({ cause: undefined, failed: failedInRow });
+    failedInRow = 0;
+  };
+
   const post = (body: string) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), SEND_TIMEOUT_MS);
@@ -297,9 +311,10 @@ export function createErrorReporter(options: ErrorReporterOptions): ErrorReporte
         signal: controller.signal,
       })
       .then((response) => {
-        if (!response.ok) options.onSendFailure?.(new Error(`intake answered ${response.status}`));
+        if (response.ok) sendSucceeded();
+        else sendFailed(new Error(`intake answered ${response.status}`));
       })
-      .catch((cause: unknown) => options.onSendFailure?.(cause))
+      .catch(sendFailed)
       .finally(() => {
         clearTimeout(timer);
         pending.delete(sent);
@@ -383,7 +398,7 @@ export function createErrorReporter(options: ErrorReporterOptions): ErrorReporte
       try {
         report(input);
       } catch (cause) {
-        options.onSendFailure?.(cause);
+        sendFailed(cause);
       }
     },
     flush: async () => {
@@ -430,4 +445,27 @@ export function trackStuckEpisodes(input: {
       reported = false;
     },
   };
+}
+
+const ERROR_REPORTING_ENV_PREFIX = "T3CODE_ERROR_REPORTING_";
+
+/**
+ * The server's own intake settings. Agent processes must not inherit them, or a dev server an
+ * agent starts would report into the operator's production project.
+ */
+export function withoutErrorReportingEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const names = Object.keys(env).filter((name) =>
+    name.toUpperCase().startsWith(ERROR_REPORTING_ENV_PREFIX),
+  );
+  if (names.length === 0) return env;
+  const next = { ...env };
+  for (const name of names) delete next[name];
+  return next;
+}
+
+/** Removes them from this process's own environment, once read, so no child can inherit them. */
+export function removeErrorReportingEnv(env: NodeJS.ProcessEnv): void {
+  for (const name of Object.keys(env)) {
+    if (name.toUpperCase().startsWith(ERROR_REPORTING_ENV_PREFIX)) delete env[name];
+  }
 }
