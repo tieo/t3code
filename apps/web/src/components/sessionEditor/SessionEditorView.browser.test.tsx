@@ -39,6 +39,9 @@ vi.mock(
       sessionEditorReadEntry: { name: "read-entry" },
       sessionEditorApply: { name: "apply" },
       sessionEditorPutBack: { name: "put-back" },
+      sessionEditorArmApply: { name: "arm" },
+      sessionEditorDisarmApply: { name: "disarm" },
+      sessionEditorGetPendingApply: { name: "get-pending" },
     }) as never,
 );
 
@@ -55,6 +58,9 @@ vi.mock(import("../../state/use-atom-command"), () => ({
           _tag: "Success",
           value: { revision: "r2", copy: { id: "c", sizeBytes: 1, createdAt: "t" } },
         };
+      }
+      if (command.name === "get-pending") {
+        return { _tag: "Success", value: { route: "in_place", turnRunning: false, pending: null } };
       }
       if (command.name === "put-back") return { _tag: "Success", value: { revision: "r3" } };
       return {
