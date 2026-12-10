@@ -427,6 +427,12 @@ const make = Effect.gen(function* () {
         ms: (yield* Clock.currentTimeMillis) - startedAt,
       });
       const parsed = parseDigest(generated.transcription, input);
+      if (parsed !== null && parsed.droppedUrls.length > 0) {
+        yield* Effect.logWarning("zen digest dropped urls the messages never held", {
+          runId,
+          urls: parsed.droppedUrls,
+        });
+      }
       if (parsed === null) {
         yield* Effect.logWarning("zen digest answered in no known form", {
           runId,

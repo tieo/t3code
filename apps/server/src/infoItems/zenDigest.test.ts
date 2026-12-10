@@ -210,6 +210,122 @@ describe("the context judge", () => {
   });
 });
 
+describe("links in a digest", () => {
+  const LISTING = "https://www.kleinanzeigen.de/s-anzeige/dart-set/123";
+  const SOLD = "https://www.ebay.de/sch/i.html?_nkw=samsung+970&LH_Sold=1";
+  const ORDER = "https://shop.example/orders/4711";
+  const input = buildDigestInput({
+    typed: [{ messageId: MessageId.make("u1"), at: "2026-12-06T00:00:00.000Z", text: "order it" }],
+    unread: [
+      {
+        messageId: MessageId.make("a1"),
+        text: `Found it: ${LISTING}.\n\nSold list (${SOLD}) puts the median at 201 EUR.\n\nOrdered, see [order](${ORDER}), also ${ORDER}1, ${ORDER}2 and ${ORDER}3.`,
+        startedByTyped: true,
+      },
+    ],
+  });
+  const question = (urls: { option: string | null; fact: string | null }) => ({
+    kind: "question",
+    answers: null,
+    topic: "Dart set",
+    headline: "Buy the set?",
+    blocks: ["B1"],
+    focus: null,
+    facts: [{ label: "Median", value: "201 EUR", url: urls.fact }],
+    state: "waiting_on_user",
+    user_action: null,
+    for: null,
+    ask: "Buy the dart set?",
+    short: "Darts",
+    options: [
+      { label: "Buy it", detail: null, recommended: true, url: urls.option },
+      { label: "Skip it", detail: null, recommended: false },
+    ],
+  });
+  const result = (links: ReadonlyArray<{ label: string; url: string }>) => ({
+    kind: "result",
+    answers: null,
+    topic: "Order",
+    headline: "Ordered",
+    blocks: ["B3"],
+    focus: null,
+    facts: [],
+    state: "done",
+    user_action: null,
+    links,
+  });
+  const parse = (parts: ReadonlyArray<unknown>) => parseDigest(JSON.stringify({ parts }), input);
+
+  it("keeps a url the messages hold, trailing punctuation trimmed", () => {
+    // The model copies the listing with the sentence's full stop, the order from a markdown link.
+    const parsed = parse([
+      question({ option: `${LISTING}.`, fact: SOLD }),
+      result([{ label: "Order", url: ORDER }]),
+    ]);
+    const [ask, done] = parsed?.parts ?? [];
+    assert.strictEqual(ask?.options?.[0]?.url, LISTING);
+    assert.isUndefined(ask?.options?.[1]?.url);
+    assert.strictEqual(ask?.facts[0]?.url, SOLD);
+    assert.deepStrictEqual(done?.links, [{ label: "Order", url: ORDER }]);
+    assert.deepStrictEqual(parsed?.droppedUrls, []);
+  });
+
+  it("drops a url the messages never held, and says which", () => {
+    const invented = "https://www.kleinanzeigen.de/s-anzeige/dart-set/999";
+    const parsed = parse([
+      question({ option: invented, fact: null }),
+      result([
+        { label: "Order", url: "https://shop.example/orders/9999" },
+        { label: "Real", url: ORDER },
+      ]),
+    ]);
+    const [ask, done] = parsed?.parts ?? [];
+    assert.isUndefined(ask?.options?.[0]?.url);
+    assert.deepStrictEqual(done?.links, [{ label: "Real", url: ORDER }]);
+    assert.deepStrictEqual(parsed?.droppedUrls, [invented, "https://shop.example/orders/9999"]);
+  });
+
+  it("drops a javascript: url even when the messages hold it, and any other scheme", () => {
+    const hostile = buildDigestInput({
+      typed: [],
+      unread: [
+        {
+          messageId: MessageId.make("a1"),
+          text: "Click javascript:alert(1) or data:text/html;base64,AAAA or ftp://x.example/f",
+          startedByTyped: true,
+        },
+      ],
+    });
+    const parsed = parseDigest(
+      JSON.stringify({
+        parts: [
+          {
+            ...result([
+              { label: "a", url: "javascript:alert(1)" },
+              { label: "b", url: "data:text/html;base64,AAAA" },
+              { label: "c", url: "ftp://x.example/f" },
+            ]),
+            blocks: ["B1"],
+          },
+        ],
+      }),
+      hostile,
+    );
+    assert.isUndefined(parsed?.parts[0]?.links);
+    assert.strictEqual(parsed?.droppedUrls.length, 3);
+  });
+
+  it("keeps at most three links, and none on a question or a state", () => {
+    const many = ["", "1", "2", "3"].map((n) => ({ label: `l${n}`, url: `${ORDER}${n}` }));
+    const parsed = parse([
+      result(many),
+      { ...question({ option: null, fact: null }), links: many },
+    ]);
+    assert.deepStrictEqual(parsed?.parts[0]?.links, many.slice(0, 3));
+    assert.isUndefined(parsed?.parts[1]?.links);
+  });
+});
+
 describe("matching his reply to a decision's options", () => {
   const options = ["One row", "Two rows", "Two tabs"];
   const decide = (reply: string, said: string | null = null, offered = options) =>

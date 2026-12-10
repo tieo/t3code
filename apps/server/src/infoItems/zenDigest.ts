@@ -7,7 +7,9 @@ import {
   ZEN_DIGEST_HEADLINE_LIMIT,
   ZEN_DIGEST_MAX_BLOCKS,
   ZEN_DIGEST_MAX_PARTS,
+  ZEN_DIGEST_LINK_LABEL_LIMIT,
   ZEN_DIGEST_MAX_FACTS,
+  ZEN_DIGEST_MAX_LINKS,
   ZEN_DIGEST_MAX_OPTIONS,
   ZEN_DIGEST_OPTION_DETAIL_LIMIT,
   ZEN_DIGEST_OPTION_LABEL_LIMIT,
@@ -15,6 +17,7 @@ import {
   ZEN_DIGEST_TITLE_LIMIT,
   ZEN_DIGEST_USER_MESSAGES,
   ZenDigestOutput,
+  type ZenDigestLink,
   type ZenDigestPart,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -158,6 +161,8 @@ interface DigestSession {
 interface DigestInput {
   /** The prompt: the fixed head, then what changes. */
   readonly prompt: string;
+  /** Every http(s) address the messages hold, as written: the only ones a digest may point at. */
+  readonly urls: ReadonlySet<string>;
   readonly asks: ReadonlyArray<{ readonly id: string; readonly messageId: MessageId }>;
   readonly blocks: ReadonlyArray<{
     readonly id: string;
@@ -252,7 +257,14 @@ export function buildDigestInput(source: {
             source.decision.options.map((option) => JSON.stringify(option)).join(", "),
           )}</open_decision>`,
         ];
+  const urls = urlsIn([
+    ...typed.map((message) => clip(message.text, TYPED_LIMIT)),
+    ...blocks.map((block) => block.text),
+    ...(session?.requests ?? []).map((request) => clip(request.text, REQUEST_LIMIT)),
+    ...(session?.earlier ?? []).map((line) => clip(line.text, EARLIER_LINE_LIMIT)),
+  ]);
   return {
+    urls,
     prompt: `${ZEN_DIGEST_INSTRUCTIONS}\n\n${[...sessionLines, ...userLines, ...blockLines, ...carriedLines, ...decisionLines].join("\n")}`,
     asks,
     blocks: blocks.map(({ id, messageId, text }) => ({ id, messageId, text })),
@@ -261,6 +273,8 @@ export function buildDigestInput(source: {
 }
 
 interface ParsedDigest {
+  /** Addresses the model wrote that the messages never held, left out of the digest. */
+  readonly droppedUrls: ReadonlyArray<string>;
   /** First line of a card without a question: what it is for; null when none or a question leads. */
   readonly context: string | null;
   /** What the card decides or the one thing to know; null when the model wrote none. */
@@ -318,13 +332,68 @@ function shortOf(short: string | null | undefined, topic: string): string | null
   return label === "" ? null : clipText(label, ZEN_DIGEST_SHORT_LIMIT);
 }
 
+const URL_IN_TEXT = /https?:\/\/[^\s<>"'`]+/gi;
+const URL_TRAILING = /[.,;:!?)\]}>'"]+$/;
+
+/** An address as a sentence leaves it: without the punctuation that follows it. */
+const trimUrl = (raw: string) => raw.trim().replace(URL_TRAILING, "");
+
+/** The http(s) addresses in `texts`, trimmed of trailing punctuation. */
+function urlsIn(texts: ReadonlyArray<string>): Set<string> {
+  const found = new Set<string>();
+  for (const text of texts) {
+    for (const match of text.matchAll(URL_IN_TEXT)) found.add(trimUrl(match[0]));
+  }
+  return found;
+}
+
+/**
+ * The address to keep: http or https, and written exactly so in the messages. Anything else, an
+ * invented address or another scheme, is left out and noted in `dropped`.
+ */
+function keepUrl(
+  raw: string | null | undefined,
+  allowed: ReadonlySet<string>,
+  dropped: Array<string>,
+): string | undefined {
+  if (raw == null || raw.trim() === "") return undefined;
+  const url = trimUrl(raw);
+  const web = /^https?:\/\//i.test(url) && URL.canParse(url);
+  if (web && allowed.has(url)) return url;
+  dropped.push(raw.trim());
+  return undefined;
+}
+
+const withUrl = (url: string | undefined) => (url === undefined ? {} : { url });
+
+/** An answer or result's links: at most three pages the messages named; others carry none. */
+function pageLinks(
+  kind: string,
+  links: ReadonlyArray<{ readonly label: string; readonly url: string }> | null | undefined,
+  allowed: ReadonlySet<string>,
+  dropped: Array<string>,
+): { readonly links?: ReadonlyArray<ZenDigestLink> } {
+  if ((kind !== "answer" && kind !== "result") || links == null) return {};
+  const kept: Array<ZenDigestLink> = [];
+  for (const link of links) {
+    const url = keepUrl(link.url, allowed, dropped);
+    if (url === undefined || kept.some((entry) => entry.url === url)) continue;
+    const label = link.label.trim() === "" ? new URL(url).hostname : link.label.trim();
+    kept.push({ label: clipText(label, ZEN_DIGEST_LINK_LABEL_LIMIT), url });
+  }
+  return kept.length === 0 ? {} : { links: kept.slice(0, ZEN_DIGEST_MAX_LINKS) };
+}
+
 /** The options of a question, clipped to what the card draws; fewer than two are no choice. */
 function clipOptions(
   options: ReadonlyArray<{
     readonly label: string;
     readonly detail?: string | null | undefined;
     readonly recommended?: boolean | undefined;
+    readonly url?: string | null | undefined;
   }>,
+  allowed: ReadonlySet<string>,
+  dropped: Array<string>,
 ): ZenDigestPart["options"] {
   const kept = options
     .filter((option) => option.label.trim() !== "")
@@ -336,6 +405,7 @@ function clipOptions(
           ? null
           : clipText(option.detail.trim(), ZEN_DIGEST_OPTION_DETAIL_LIMIT),
       recommended: option.recommended === true,
+      ...withUrl(keepUrl(option.url, allowed, dropped)),
     }));
   return kept.length >= 2 ? kept : null;
 }
@@ -375,14 +445,24 @@ export function parseDigest(answer: string, input: DigestInput): ParsedDigest | 
       ZEN_DIGEST_MAX_BLOCKS,
     ),
   );
-  const parts = kept.map(({ ask, options, short, for: purpose, ...part }) => ({
+  const dropped: Array<string> = [];
+  const parts = kept.map(({ ask, options, short, for: purpose, links, ...part }) => ({
     ...part,
+    // A source address on a fact or a listing on an option stands only when the messages gave it.
+    facts: part.facts.slice(0, ZEN_DIGEST_MAX_FACTS).map((fact) => ({
+      label: fact.label,
+      value: fact.value,
+      ...withUrl(keepUrl(fact.url, input.urls, dropped)),
+    })),
+    ...pageLinks(part.kind, links, input.urls, dropped),
     focus: part.focus !== null && shown.has(part.focus) ? part.focus : null,
     headline: clipText(part.headline, ZEN_DIGEST_HEADLINE_LIMIT),
-    facts: part.facts.slice(0, ZEN_DIGEST_MAX_FACTS),
     // Only a question carries a choice; the other kinds never show one.
     ask: part.kind === "question" && ask != null && ask.trim() !== "" ? ask.trim() : null,
-    options: part.kind === "question" && options != null ? clipOptions(options) : null,
+    options:
+      part.kind === "question" && options != null
+        ? clipOptions(options, input.urls, dropped)
+        : null,
     short: part.kind === "question" ? shortOf(short, part.topic) : null,
     for: part.kind === "question" ? forOf(purpose) : null,
   }));
@@ -397,6 +477,7 @@ export function parseDigest(answer: string, input: DigestInput): ParsedDigest | 
     title: title === "" ? null : clipText(title, ZEN_DIGEST_TITLE_LIMIT),
     parts,
     decided,
+    droppedUrls: dropped,
   };
 }
 
