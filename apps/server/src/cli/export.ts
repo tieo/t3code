@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { Command, Flag, GlobalFlag } from "effect/cli";
 
 import * as ServerConfig from "../config.ts";
@@ -26,7 +27,7 @@ const exportTurnsCommand = Command.make("turns", {
   ...authLocationFlags,
   since: Flag.Int("since").pipe(
     Flag.withDescription(
-      "The cursor the previous run printed last (a time in epoch milliseconds); 0 reads every turn this machine still keeps.",
+      "The cursor the previous run printed last (an export stamp, not a time); 0 reads every turn this machine still keeps.",
     ),
     Flag.withDefault(0),
   ),
@@ -44,21 +45,25 @@ const exportTurnsCommand = Command.make("turns", {
         const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
           quietLogs: true,
         });
-        const lines = yield* Effect.gen(function* () {
+        yield* Effect.gen(function* () {
           const { dbPath } = yield* ServerConfig.ServerConfig;
           const fs = yield* FileSystem.FileSystem;
-          if (!(yield* fs.exists(dbPath))) return [{ kind: "cursor", next: flags.since }];
+          if (!(yield* fs.exists(dbPath))) {
+            return yield* Console.log(toJsonLine({ kind: "cursor", next: flags.since }));
+          }
           // The export reads through the orchestrator's projections, the CLI's largest module graph.
           const { exportTurns } = yield* Effect.promise(() => import("../export/TurnExport.ts"));
-          return yield* exportTurns({
+          yield* exportTurns({
             since: flags.since,
             until: Option.getOrUndefined(flags.until),
-          }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })));
+          }).pipe(
+            Stream.runForEach((line) => Console.log(toJsonLine(line))),
+            Effect.provide(NodeSqliteClient.layer({ filename: dbPath, readonly: true })),
+          );
         }).pipe(
           Effect.provide(ServerConfig.layer(config)),
           Effect.provideService(References.MinimumLogLevel, "Error"),
         );
-        for (const line of lines) yield* Console.log(toJsonLine(line));
       },
       Effect.catch((error) => {
         const detail = `Could not export this machine's turns: ${String(error.message ?? error._tag).split("\n")[0]}`;
