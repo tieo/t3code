@@ -7,12 +7,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeStream from "node:stream";
 import * as NodeStreamPromises from "node:stream/promises";
 
-import {
-  replaceFile,
-  revisionOf,
-  TranscriptEditRefusal,
-  withPathLock,
-} from "./atomicReplace.ts";
+import { replaceFile, revisionOf, TranscriptEditRefusal, withPathLock } from "./atomicReplace.ts";
 
 export { revisionOf, TranscriptEditRefusal };
 
@@ -474,7 +469,11 @@ function chainProblems(
 
 export function assertPlanKeepsChain(scan: TranscriptScan, plan: RewritePlan): void {
   for (const line of scan.lines) {
-    if (line.uuid === null || !plan.relinked.has(line.uuid) || plan.relinked.get(line.uuid) !== null) {
+    if (
+      line.uuid === null ||
+      !plan.relinked.has(line.uuid) ||
+      plan.relinked.get(line.uuid) !== null
+    ) {
       continue;
     }
     if (line.kind === "tool_call" || line.kind === "tool_result") {

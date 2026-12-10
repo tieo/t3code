@@ -196,8 +196,6 @@ const make = Effect.gen(function* () {
       return copies.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
     });
 
-  const makeCopy = (path: string) => attempt("Copying the transcript", () => copyBeside(path));
-
   const read = Effect.fn("SessionEditor.read")(function* (input: SessionEditorReadInput) {
     const { path, writer } = yield* locate(input.threadId);
     if (writer !== undefined) {
