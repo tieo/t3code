@@ -273,6 +273,8 @@ const make = Effect.gen(function* () {
     if (unread.length === 0) {
       // A resumed digest is already recorded as pending; with nothing to read it never comes.
       if (resume) yield* infos.finishDigest({ runId, status: "failed" });
+      else yield* infos.skipDigest({ threadId, runId, endedAt });
+      yield* Effect.logInfo("zen digest skipped", { runId, reason: "no unread agent text" });
       return;
     }
     const runIds = [
@@ -622,10 +624,22 @@ const make = Effect.gen(function* () {
       const snoozed =
         thread.snoozedUntil != null &&
         DateTime.toEpochMillis(thread.snoozedUntil) > DateTime.toEpochMillis(now);
-      if (thread.settledOverride !== "settled" && !snoozed && digestWorthy(reply)) {
-        // The run's own end orders digests: a slow older one never replaces a newer run's.
-        const endedAt = DateTime.formatIso(run.completedAt ?? (yield* DateTime.now));
+      // The run's own end orders digests: a slow older one never replaces a newer run's.
+      const endedAt = DateTime.formatIso(run.completedAt ?? now);
+      const skipReason =
+        thread.settledOverride === "settled"
+          ? "the thread is settled"
+          : snoozed
+            ? "the thread is snoozed"
+            : digestWorthy(reply)
+              ? null
+              : "a short one-line reply";
+      if (skipReason === null) {
         yield* startDigest(event.threadId, run.id, endedAt, false);
+      } else {
+        // Stored, so its card reads "no summary coming" and never waits on one.
+        yield* infos.skipDigest({ threadId: event.threadId, runId: run.id, endedAt });
+        yield* Effect.logInfo("zen digest skipped", { runId: run.id, reason: skipReason });
       }
     },
     (effect, event) =>

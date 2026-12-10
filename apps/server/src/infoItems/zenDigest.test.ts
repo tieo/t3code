@@ -246,7 +246,10 @@ describe("digest input", () => {
     const { prompt } = powerPromptInput();
     assert.include(prompt, "he arrives cold from twenty other sessions");
     assert.include(prompt, 'The context and "for" lines follow the same rule');
-    assert.include(prompt, "The ask names the choice in one or two short sentences; prices, sizes and other details stay on the options.");
+    assert.include(
+      prompt,
+      "The ask names the choice in one or two short sentences; prices, sizes and other details stay on the options.",
+    );
     assert.include(prompt, "Earlier unread messages of the same thread");
   });
 

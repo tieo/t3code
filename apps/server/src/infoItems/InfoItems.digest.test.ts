@@ -69,6 +69,51 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("a skipped turn is recorded with its run, and a newer run's digest replaces it", () =>
+  Effect.gen(function* () {
+    const infos = yield* InfoItems.InfoItems;
+    const thread = ThreadId.make("thread-digest-skipped");
+    const held = Effect.map(infos.listLive(), (list) =>
+      list.digests
+        ?.filter((digest) => digest.threadId === thread)
+        .map((digest) => [digest.runId as string, digest.status] as const),
+    );
+    assert.isTrue(
+      yield* infos.skipDigest({
+        threadId: thread,
+        runId: "run-s1",
+        endedAt: "2026-12-10T10:00:00.000Z",
+      }),
+    );
+    assert.deepStrictEqual(yield* held, [["run-s1", "skipped"]]);
+    // The same run twice, and an older run, change nothing.
+    assert.isFalse(
+      yield* infos.skipDigest({
+        threadId: thread,
+        runId: "run-s1",
+        endedAt: "2026-12-10T10:00:00.000Z",
+      }),
+    );
+    assert.isFalse(
+      yield* infos.skipDigest({
+        threadId: thread,
+        runId: "run-s0",
+        endedAt: "2026-12-10T09:00:00.000Z",
+      }),
+    );
+    // A later run that is digested takes the thread.
+    assert.isTrue(
+      yield* infos.beginDigest({
+        threadId: thread,
+        runId: "run-s2",
+        endedAt: "2026-12-10T11:00:00.000Z",
+        messageIds: [],
+      }),
+    );
+    assert.deepStrictEqual(yield* held, [["run-s2", "pending"]]);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "a digest without an answer is stored failed, and a deleted thread loses its digest",
   () =>

@@ -123,11 +123,10 @@ export const ZenDigestOutput = Schema.Struct({
 export type ZenDigestOutput = typeof ZenDigestOutput.Type;
 
 /**
- * pending: its run completed and the model has not answered. ready: parsed. failed: the model
- * never answered or answered in no known form; the client shows the message's first line with an
- * unknown mark, never a guessed digest.
+ * pending: the model has not answered. ready: parsed. failed: no answer in a known form, shown
+ * with an unknown mark. skipped: not digested on purpose, shown as the message's first line.
  */
-export const ThreadDigestStatus = Schema.Literals(["pending", "ready", "failed"]);
+export const ThreadDigestStatus = Schema.Literals(["pending", "ready", "failed", "skipped"]);
 export type ThreadDigestStatus = typeof ThreadDigestStatus.Type;
 
 export const ThreadDigest = Schema.Struct({

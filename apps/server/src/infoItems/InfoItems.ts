@@ -448,6 +448,15 @@ export class InfoItems extends Context.Service<
       readonly endedAt: string;
       readonly messageIds: ReadonlyArray<MessageId>;
     }) => Effect.Effect<boolean, InfoItemsStorageError>;
+    /**
+     * Records that a thread's run was not digested on purpose, so its card reads "no summary
+     * coming" instead of waiting. The same rule as beginDigest decides which run holds the thread.
+     */
+    readonly skipDigest: (input: {
+      readonly threadId: ThreadId;
+      readonly runId: string;
+      readonly endedAt: string;
+    }) => Effect.Effect<boolean, InfoItemsStorageError>;
     /** The digests still waiting for an answer, oldest first: after a restart nothing makes them. */
     readonly pendingDigests: () => Effect.Effect<
       ReadonlyArray<{
@@ -1502,6 +1511,32 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("begin a digest in")),
   );
 
+  const skipDigest = Effect.fn("InfoItems.skipDigest")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly runId: string;
+      readonly endedAt: string;
+    }) {
+      const at = yield* now;
+      const claimed = yield* sql`
+        INSERT INTO thread_digests
+          (thread_id, run_id, status, ended_at, created_at, model, message_ids_json, payload_json)
+        VALUES (${input.threadId}, ${input.runId}, 'skipped', ${input.endedAt}, ${at}, NULL, '[]', NULL)
+        ON CONFLICT(thread_id) DO UPDATE SET
+          run_id = excluded.run_id, status = 'skipped', ended_at = excluded.ended_at,
+          created_at = excluded.created_at, model = NULL,
+          message_ids_json = '[]', payload_json = NULL
+        WHERE excluded.ended_at >= thread_digests.ended_at
+          AND excluded.run_id != thread_digests.run_id
+        RETURNING run_id
+      `;
+      if (claimed.length === 0) return false;
+      yield* changed;
+      return true;
+    },
+    Effect.mapError(storageError("record a skipped digest in")),
+  );
+
   const pendingDigests = Effect.fn("InfoItems.pendingDigests")(
     function* () {
       return yield* sql<{
@@ -1687,6 +1722,7 @@ const make = Effect.gen(function* () {
     missRates,
     limitSlotNeeded,
     beginDigest,
+    skipDigest,
     pendingDigests,
     earlierDigest,
     openRequests,

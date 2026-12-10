@@ -479,6 +479,25 @@ it.effect("an older run's digest, finishing later, never replaces a newer run's"
   ),
 );
 
+it.effect("a short one-line reply is skipped, and the wire says so with its run", () => {
+  prompts.length = 0;
+  const short = messages.map((entry) =>
+    entry.id === "m-reply" ? { ...entry, text: "Done." } : entry,
+  );
+  return scenario(
+    () => Effect.succeed(answerWith(null)),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        const live = yield* infos.listLive();
+        const digest = live.digests?.find((entry) => entry.threadId === thread);
+        assert.deepStrictEqual([digest?.status, digest?.runId], ["skipped", run]);
+        assert.strictEqual(prompts.length, 0);
+      }),
+    short,
+  );
+});
+
 it.effect("a thread he settled or snoozed is not digested", () => {
   let calls = 0;
   const generate = () => Effect.sync(() => (calls += 1)).pipe(Effect.as(answerWith(null)));
@@ -492,7 +511,12 @@ it.effect("a thread he settled or snoozed is not digested", () => {
         ({ infos, complete }) =>
           Effect.gen(function* () {
             yield* complete;
-            assert.isUndefined(yield* digestOf(infos));
+            // The card is told no digest is coming, never left waiting on one.
+            const digest = yield* digestOf(infos);
+            assert.deepStrictEqual(
+              [digest?.status, digest?.runId, digest?.parts],
+              ["skipped", run, []],
+            );
           }),
         undefined,
         { thread },
