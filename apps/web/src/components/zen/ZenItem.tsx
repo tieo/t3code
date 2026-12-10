@@ -35,13 +35,8 @@ import { ZenRequestInfo } from "../infoItems/ZenRequestInfo";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
 import { ZenApproval } from "./ZenApproval";
-import {
-  ZenCardHeader,
-  ZenDigestBody,
-  ZenDoneButton,
-  ZenMoreMenu,
-  ZenUnknownLine,
-} from "./ZenCardParts";
+import { ZenCardHeader, ZenDoneButton, ZenMoreMenu, ZenUnknownLine } from "./ZenCardParts";
+import { ZenDigestContent, ZenDigestDecisionItem } from "./ZenDigestContent";
 import { ZenDock } from "./ZenDock";
 import { ZenEnded, ZenProgress, ZenWaiting, ZenWords, ZenYouAsked } from "./ZenItemParts";
 import { ZenMockPane } from "./ZenMockPane";
@@ -59,12 +54,7 @@ import {
 } from "./zen.logic";
 import { zenDigestQuestions, zenDigestView } from "./zenDigest.logic";
 import { zenCardWords } from "./zenPlainText";
-import {
-  zenDigestAsQuestions,
-  zenDigestDrafts,
-  zenPickDigestChoice,
-  zenSendDigestDecision,
-} from "./zenDigestDecision";
+import { zenDoneOffered } from "./zenDigestDecision";
 import {
   zenCanTakeBack,
   zenCardView,
@@ -252,14 +242,12 @@ export function ZenItem(props: ZenItemProps) {
         />
       ) : null}
       {digestView !== null ? (
-        <ZenDigestBody
+        <ZenDigestContent
+          view={digestView}
+          questions={digestQuestions}
+          item={item}
+          online={props.online}
           phone={phone}
-          hideHeadline={questionLive}
-          view={
-            digestQuestions.length > 0
-              ? { ...digestView, lead: { ...digestView.lead, facts: [], user_action: null } }
-              : digestView
-          }
           threadRef={threadRef}
           onOpenFull={() => setShowFull(true)}
         />
@@ -269,16 +257,6 @@ export function ZenItem(props: ZenItemProps) {
           itemId={firstMessageId}
           status={item.digest?.status ?? null}
           onOpenFull={() => setShowFull(true)}
-        />
-      ) : null}
-      {digestQuestions.length > 0 ? (
-        <ZenDigestDecisionItem
-          part="ask"
-          item={item}
-          questions={digestQuestions}
-          online={props.online}
-          phone={phone}
-          threadRef={threadRef}
         />
       ) : null}
       {showFull && words.length > 0 ? <div className="flex flex-col gap-3">{words}</div> : null}
@@ -392,7 +370,7 @@ export function ZenItem(props: ZenItemProps) {
         )
       }
       done={
-        actions.done ? (
+        zenDoneOffered(actions.done, digestQuestions.length) ? (
           <ZenDoneButton
             phone={phone}
             pending={leaving}
@@ -829,46 +807,6 @@ function ZenSessionPeekOf({
     )
     .map((request) => request.text);
   return <ZenSessionPeek headline={summary.headline} state={summary.state} requests={requests} />;
-}
-
-/** The questions of a digest as the card shows them; a pick sends its label as his reply. */
-function ZenDigestDecisionItem({
-  part,
-  item,
-  questions,
-  online,
-  phone,
-  threadRef,
-}: {
-  part: "ask" | "options";
-  item: ZenQueueItem;
-  questions: ReturnType<typeof zenDigestQuestions>;
-  online: boolean;
-  phone: boolean;
-  threadRef: ScopedThreadRef;
-}) {
-  const state = useZenStore((value) => value.digestPicks[item.key]);
-  const typing = useZenStore((value) => (value.machine.dock[item.key] ?? "").length > 0);
-  const picks = state?.picks ?? {};
-  const firstOpen = questions.findIndex((question) => picks[question.id] === undefined);
-  return (
-    <ZenQuestions
-      part={part}
-      phone={phone}
-      digitsDim={typing}
-      facts={Object.fromEntries(questions.map((question) => [question.id, question.facts]))}
-      purposes={Object.fromEntries(questions.map((question) => [question.id, question.purpose]))}
-      questions={zenDigestAsQuestions(questions)}
-      drafts={zenDigestDrafts(picks)}
-      sending={false}
-      disabled={!online}
-      active={state?.active ?? (firstOpen === -1 ? questions.length - 1 : firstOpen)}
-      threadRef={threadRef}
-      onToggle={(questionId, value) => zenPickDigestChoice(item, questions, questionId, value)}
-      onCustomAnswer={() => {}}
-      onSend={() => zenSendDigestDecision(item, questions, picks)}
-    />
-  );
 }
 
 function ZenApprovalItem({

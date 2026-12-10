@@ -117,3 +117,8 @@ export function zenDigestNav(state: ZenStoreState): (ZenQuestionNav & { item: Ze
     next: questions[active + 1]?.short ?? null,
   };
 }
+
+/** Done marks a card to read; a card that asks questions is answered, never marked done. */
+export function zenDoneOffered(doneAvailable: boolean, decisionQuestions: number): boolean {
+  return doneAvailable && decisionQuestions === 0;
+}

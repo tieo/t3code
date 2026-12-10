@@ -74,7 +74,10 @@ export function ZenCorner({
   hostScope = [],
   onClearHostScope,
   phone,
+  next = null,
 }: {
+  /** The short ask of the question that follows the one he is on, while one does. */
+  next?: string | null;
   left: number;
   canGoBack: boolean;
   onBoard: () => void;
@@ -97,7 +100,13 @@ export function ZenCorner({
       style={{ paddingInlineStart: "calc(var(--workspace-controls-left) + 0.5rem)" }}
     >
       {phone ? null : (
-        <ZenCornerCount left={left} canGoBack={canGoBack} onBoard={onBoard} onBack={onBack} />
+        <ZenCornerCount
+          left={left}
+          canGoBack={canGoBack}
+          onBoard={onBoard}
+          onBack={onBack}
+          next={next}
+        />
       )}
       <span className="flex-1" />
       {hostScope.length > 0 && onClearHostScope ? (

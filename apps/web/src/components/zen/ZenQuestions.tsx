@@ -119,6 +119,41 @@ export function ZenQuestionAsk({
   );
 }
 
+/** After the last answer: what he is about to send, each ask with the answer he gave. */
+export function ZenQuestionReview({
+  rows,
+  phone,
+}: {
+  rows: ReadonlyArray<{ readonly id: string; readonly ask: string; readonly answer: string }>;
+  phone: boolean;
+}) {
+  const gt = useGT();
+  return (
+    <div data-zen-review="" className="flex flex-col gap-3">
+      <h2
+        className={cn(
+          "m-0 font-medium tracking-tight text-pretty text-foreground",
+          phone ? "text-2xl leading-7.25" : "text-xl leading-snug",
+        )}
+      >
+        {gt`Send your ${{ count: rows.length }} answers?`}
+      </h2>
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {rows.map((row) => (
+          <li key={row.id} className="flex flex-col">
+            <span className={cn("text-muted-foreground", phone ? "text-base" : "text-sm")}>
+              {row.ask}
+            </span>
+            <span className={cn("text-foreground", phone ? "text-base" : "text-sm")}>
+              {row.answer}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** The options of one question as radio rows on one left edge. */
 export function ZenQuestionOptions({
   multiSelect,
@@ -234,6 +269,27 @@ export function ZenQuestions({
   const index = Math.min(Math.max(0, active), questions.length - 1);
   const question = questions[index];
   if (question === undefined) return null;
+  const answeredAll = questions.every(
+    (entry) => resolvePendingUserInputAnswer(entry, drafts[entry.id]) !== null,
+  );
+  // Once every question is answered he reviews the answers instead of reading a question.
+  if (
+    part === "ask" &&
+    several &&
+    answeredAll &&
+    index === questions.length - 1 &&
+    answers === undefined
+  )
+    return (
+      <ZenQuestionReview
+        phone={phone}
+        rows={questions.map((entry) => ({
+          id: entry.id,
+          ask: entry.question,
+          answer: zenAnswerLabel(entry, drafts[entry.id]) ?? "",
+        }))}
+      />
+    );
   if (part === "ask")
     return (
       <ZenQuestionAsk

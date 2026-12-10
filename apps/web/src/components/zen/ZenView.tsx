@@ -372,6 +372,7 @@ export function ZenView() {
         hostScope={queue.hostScope}
         onClearHostScope={queue.clearHostScope}
         phone={phone}
+        next={nextQuestion}
       />
       {showSent && sent !== null ? (
         <div data-zen-current="" className="relative flex min-h-0 flex-1">
