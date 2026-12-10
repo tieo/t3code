@@ -1,4 +1,5 @@
 import { useGT } from "gt-react";
+import { useRef, useState } from "react";
 import { CheckIcon, ClockIcon, CornerDownLeftIcon, LoaderCircleIcon, StarIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
@@ -12,6 +13,8 @@ import { textDirection } from "~/textDirection";
  * was the answer.
  */
 export type ZenOptionState = "idle" | "picked" | "sending" | "queued" | "chosen" | "muted";
+
+const LONG_PRESS_MS = 500;
 
 const RING = 2 * Math.PI * 8;
 
@@ -104,6 +107,14 @@ export function ZenOption({
 }) {
   const gt = useGT();
   const marked = state === "picked" || state === "chosen";
+  // A long press shows the option's whole text and picks nothing: the press that ends it is no tap.
+  const [whole, setWhole] = useState(false);
+  const pressTimer = useRef<number | null>(null);
+  const held = useRef(false);
+  const endPress = () => {
+    if (pressTimer.current !== null) window.clearTimeout(pressTimer.current);
+    pressTimer.current = null;
+  };
   return (
     <SharedTooltipTrigger
       label={gt`Take this answer back. It waits to send until the machine is back.`}
@@ -115,6 +126,24 @@ export function ZenOption({
           aria-pressed={marked || state === "queued"}
           disabled={disabled}
           onClick={onSelect}
+          onPointerDown={(event) => {
+            if (event.pointerType === "mouse") return;
+            held.current = false;
+            endPress();
+            pressTimer.current = window.setTimeout(() => {
+              held.current = true;
+              setWhole(true);
+            }, LONG_PRESS_MS);
+          }}
+          onPointerUp={endPress}
+          onPointerCancel={endPress}
+          onPointerLeave={endPress}
+          onClickCapture={(event) => {
+            if (!held.current) return;
+            held.current = false;
+            event.preventDefault();
+            event.stopPropagation();
+          }}
           className={cn(
             phone ? "min-h-14 py-2" : "min-h-9 rounded-lg py-2",
             "grid w-full grid-cols-[1.25rem_minmax(0,1fr)_auto] items-start gap-2.5 px-3 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
@@ -154,7 +183,10 @@ export function ZenOption({
       </span>
       <span className="min-w-0">
         <span
-          className={cn("block leading-snug text-foreground", phone ? "text-base" : "text-sm")}
+          className={cn(
+            "block text-foreground",
+            phone ? "text-base leading-5.5" : "text-sm leading-snug",
+          )}
           dir={textDirection(label)}
         >
           {label}
@@ -163,8 +195,8 @@ export function ZenOption({
         {(phone && recommended) || (description && description !== label) ? (
           <span
             className={cn(
-              "mt-0.5 flex min-w-0 items-center gap-1 leading-snug",
-              phone ? "text-sm" : "text-xs",
+              "flex min-w-0 items-center gap-1",
+              phone ? "text-sm leading-4.5" : "mt-0.5 text-xs leading-snug",
             )}
           >
             {phone && recommended ? (
@@ -175,7 +207,8 @@ export function ZenOption({
             ) : null}
             {description && description !== label ? (
               <span
-                className="min-w-0 truncate text-muted-foreground"
+                data-zen-detail=""
+                className={cn("min-w-0 text-muted-foreground", !whole && "truncate")}
                 dir={textDirection(description)}
               >
                 {description}

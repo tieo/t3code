@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { ArrowUpIcon, ClockIcon, LoaderCircleIcon } from "lucide-react";
-import type { KeyboardEvent, ReactNode, RefObject } from "react";
+import { useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -58,6 +58,7 @@ export function ZenDock({
   className?: string;
 }) {
   const gt = useGT();
+  const [typing, setTyping] = useState(false);
   const ready = (value.trim().length > 0 || sendsAlone) && !disabled && !pending;
   const sendButton = (
     <Button
@@ -82,8 +83,9 @@ export function ZenDock({
   if (phone)
     return (
       <div data-zen-dock="" className={cn("flex w-full flex-col gap-2", className)}>
-        {above}
-        {actions}
+        {/* With the keyboard up the options and Done fold away; the reply rides on top. */}
+        {typing ? null : above}
+        {typing || !actions ? null : <div className="flex">{actions}</div>}
         <div className="flex items-end gap-1.5 rounded-2xl bg-card py-1.5 ps-4 pe-1.5 focus-within:ring-1 focus-within:ring-ring/60 focus-within:ring-inset">
           {/* An editor surface of the dock, not a standalone field, so it is a raw textarea. */}
           <textarea
@@ -94,8 +96,14 @@ export function ZenDock({
             placeholder={placeholder}
             aria-label={label}
             className="field-sizing-content max-h-[9lh] min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base leading-normal text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground disabled:opacity-60"
-            onFocus={() => onFocusChange?.(true)}
-            onBlur={() => onFocusChange?.(false)}
+            onFocus={() => {
+              setTyping(true);
+              onFocusChange?.(true);
+            }}
+            onBlur={() => {
+              setTyping(false);
+              onFocusChange?.(false);
+            }}
             onChange={(event) => onChange(event.currentTarget.value)}
             onKeyDown={(event) => {
               if (onKeyDown?.(event) === true) return;
@@ -130,8 +138,14 @@ export function ZenDock({
           placeholder={placeholder}
           aria-label={label}
           className="field-sizing-content max-h-[9lh] min-h-9 min-w-0 flex-1 resize-none bg-transparent py-1.5 text-base leading-normal text-foreground outline-none wrap-anywhere placeholder:text-muted-foreground disabled:opacity-60"
-          onFocus={() => onFocusChange?.(true)}
-          onBlur={() => onFocusChange?.(false)}
+          onFocus={() => {
+            setTyping(phone);
+            onFocusChange?.(true);
+          }}
+          onBlur={() => {
+            setTyping(false);
+            onFocusChange?.(false);
+          }}
           onChange={(event) => onChange(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (onKeyDown?.(event) === true) return;

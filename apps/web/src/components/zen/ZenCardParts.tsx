@@ -75,7 +75,7 @@ export function ZenCardHeader({
             />
           }
         >
-          <ProjectFavicon project={project} className="size-5 shrink-0" />
+          <ProjectFavicon project={project} className="size-5 shrink-0 [&_svg]:grayscale" />
           <span className="truncate text-foreground">{project.title}</span>
         </SharedTooltipTrigger>
       ) : null}
@@ -396,10 +396,9 @@ export function ZenDoneButton({
   const gt = useGT();
   return (
     <Button
-      size={phone ? "xl" : "sm"}
+      size={phone ? "lg" : "sm"}
       data-zen-primary=""
       disabled={pending !== null}
-      className={phone ? "w-full" : undefined}
       variant="secondary"
       title={gt`Mark as read and go on (Enter)`}
       onClick={onDone}
