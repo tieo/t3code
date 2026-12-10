@@ -982,7 +982,13 @@ export const make = Effect.gen(function* () {
             )
               continue;
             cancelledBackgroundNativeIds.add(task.taskId);
-            recordCancelledBackgroundWork(providerThread.id, cancelledRosterTaskWork(task));
+            recordCancelledBackgroundWork(
+              providerThread.id,
+              cancelledRosterTaskWork(
+                task,
+                latestStartedRun(projection.runs, providerThread.id)?.id,
+              ),
+            );
           }
         }
         events.push({
