@@ -21,6 +21,7 @@ import {
   modelFavoriteChanges,
   modelPreferencesMigrationPatch,
   resolveModelFavoriteSlug,
+  lightTextGenerationRoomSelection,
   resolveLightTextGenerationModelSelection,
   resolveModelPreferences,
   isModelSelectionProviderEnabled,
@@ -787,6 +788,79 @@ describe("resolveLightTextGenerationModelSelection", () => {
         textGenerationModelSelection: light,
       }),
     ).toBe(light);
+  });
+});
+
+describe("a provider without a light model", () => {
+  const muse = createModelSelection(ProviderInstanceId.make("muse"), "muse-heavy");
+  const settings = { ...DEFAULT_SERVER_SETTINGS, textGenerationModelSelection: muse };
+  const now = Date.parse("2026-12-10T08:00:00.000Z");
+  const seat = (instanceId: string, driver: string, usedPercent?: number): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(instanceId),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-12-10T07:59:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+    ...(usedPercent === undefined
+      ? {}
+      : {
+          usageLimits: {
+            checkedAt: "2026-12-10T07:59:00.000Z",
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session" as const,
+                label: "Session",
+                usedPercent,
+                windowDurationMins: 300,
+                resetsAt: "2026-12-10T12:00:00.000Z",
+              },
+            ],
+          },
+        }),
+  });
+  const pick = (providers: ReadonlyArray<ServerProvider>) =>
+    lightTextGenerationRoomSelection({
+      rejected: muse,
+      providers,
+      settings,
+      now,
+      usable: () => true,
+    });
+
+  it("has none to resolve, so its heavy model is never the light one", () => {
+    expect(resolveLightTextGenerationModelSelection(settings)).toBeNull();
+    for (const driver of ["grok", "kiro", "pi", "fx"]) {
+      const instanceId = ProviderInstanceId.make(driver);
+      expect(
+        resolveLightTextGenerationModelSelection({
+          ...settings,
+          providerInstances: {
+            [instanceId]: { driver: ProviderDriverKind.make(driver), enabled: true, config: {} },
+          },
+          textGenerationModelSelection: createModelSelection(instanceId, "heavy"),
+        }),
+      ).toBeNull();
+    }
+  });
+
+  it("takes the light model of the other seat with room, never a heavy one", () => {
+    expect(
+      pick([
+        seat("muse", "muse"),
+        seat("pi", "pi"),
+        seat("codex", "codex", 100),
+        seat("claudeAgent", "claudeAgent", 30),
+      ]),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-haiku-5-5" });
+    expect(pick([seat("muse", "muse"), seat("pi", "pi")])).toBeNull();
+    expect(pick([seat("codex", "codex", 100)])).toBeNull();
   });
 });
 

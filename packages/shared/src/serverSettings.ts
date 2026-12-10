@@ -227,9 +227,12 @@ export function resolveReviewGuideModelSelection(
 /**
  * The text generation provider's light model, for work that runs on every finished turn: a heavy
  * model the user picked for titles and commits would cost that on every turn. A text generator
- * (an endpoint with its own model) and a provider without a light model keep the selection.
+ * (an endpoint with its own model) keeps the selection. Null when the provider has no light model:
+ * see {@link lightTextGenerationRoomSelection} for where that work goes instead.
  */
-export function resolveLightTextGenerationModelSelection(settings: ServerSettings): ModelSelection {
+export function resolveLightTextGenerationModelSelection(
+  settings: ServerSettings,
+): ModelSelection | null {
   const selection = settings.textGenerationModelSelection;
   if (textGeneratorForSelection(settings, selection.instanceId) !== undefined) return selection;
   const driver =
@@ -239,9 +242,49 @@ export function resolveLightTextGenerationModelSelection(settings: ServerSetting
       .find((kind) => defaultInstanceIdForDriver(kind) === selection.instanceId);
   const light =
     driver === undefined ? undefined : DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[driver];
-  return light === undefined || light === selection.model
-    ? selection
-    : { instanceId: selection.instanceId, model: light };
+  if (light === undefined) return null;
+  return light === selection.model ? selection : { instanceId: selection.instanceId, model: light };
+}
+
+/**
+ * The light model of another seat, for per turn work whose own provider has none: each driver that
+ * has a light text generation model, in the fallback order, by the room rule (a seat with room
+ * first, then one whose readings cannot tell, never a full one). Never a heavy model; null when
+ * no seat qualifies.
+ */
+export function lightTextGenerationRoomSelection(input: {
+  readonly rejected: ModelSelection;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly settings: ServerSettings;
+  readonly now: number;
+  readonly usable: (seat: ServerProvider, model: string) => boolean;
+}): ModelSelection | null {
+  const drivers = TEXT_GENERATION_FALLBACK_DRIVERS.filter(
+    (driver) => DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[driver] !== undefined,
+  );
+  const pick = pickBySeatRoom(drivers, (driver) => {
+    const model = DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[driver];
+    return model === undefined
+      ? []
+      : input.providers.flatMap((seat) =>
+          seat.driver === driver &&
+          seat.instanceId !== input.rejected.instanceId &&
+          seat.enabled &&
+          seat.installed &&
+          seat.auth.status !== "unauthenticated" &&
+          resolveProjectProviderInstanceEnabled(input.settings, null, seat.instanceId) &&
+          input.usable(seat, model)
+            ? [
+                {
+                  instanceId: seat.instanceId,
+                  selection: { instanceId: seat.instanceId, model },
+                  room: seatModelRoom(seat, model, input.now),
+                },
+              ]
+            : [],
+        );
+  });
+  return pick?.candidate.selection ?? null;
 }
 
 /** Transcript cleanup follows the text generation model unless its own usable model is set. */

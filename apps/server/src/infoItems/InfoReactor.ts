@@ -7,6 +7,8 @@ import {
   type InfoItem,
   InfoItemId,
   isListedThreadLineage,
+  isProviderAvailable,
+  isProviderTextGenerationCapable,
   MessageId,
   type OrchestrationV2DomainEvent,
   type RunId,
@@ -27,7 +29,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
-import { resolveLightTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
+import {
+  lightTextGenerationRoomSelection,
+  resolveLightTextGenerationModelSelection,
+} from "@t3tools/shared/serverSettings";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -267,8 +272,29 @@ const make = Effect.gen(function* () {
         messageIds: unread.map((message) => message.id),
       }));
     if (!claimed) return;
+    // Per turn work never runs on a heavy model: a provider without a light one lends the work to
+    // another seat's, and with none the card shows its first line.
+    const current = yield* settings.getSettings;
+    const modelSelection =
+      resolveLightTextGenerationModelSelection(current) ??
+      lightTextGenerationRoomSelection({
+        rejected: current.textGenerationModelSelection,
+        providers: yield* registry.getProviders,
+        settings: current,
+        now: yield* Clock.currentTimeMillis,
+        usable: (seat, model) =>
+          seat.status !== "error" &&
+          isProviderAvailable(seat) &&
+          isProviderTextGenerationCapable(seat) &&
+          seat.models.find((candidate) => candidate.slug === model)?.supportsTextGeneration !==
+            false,
+      });
+    if (modelSelection === null) {
+      yield* Effect.logInfo("zen digest skipped, no light text generation model", { runId });
+      yield* infos.finishDigest({ runId, status: "failed" });
+      return;
+    }
     const call = Effect.gen(function* () {
-      const modelSelection = resolveLightTextGenerationModelSelection(yield* settings.getSettings);
       // The cwd prefix names these calls in provider transcripts, so the usage scan prices them.
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-zen-digest-" });
       const startedAt = yield* Clock.currentTimeMillis;

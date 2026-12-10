@@ -96,6 +96,10 @@ const answerWith = (decided: unknown) =>
 const layerFor = (
   generate: () => Effect.Effect<string, SignedOut>,
   stored: ReadonlyArray<(typeof messages)[number]> = messages,
+  options: {
+    readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+    readonly providers?: ReadonlyArray<unknown>;
+  } = {},
 ) => {
   const stores = InfoItems.layer.pipe(
     Layer.provideMerge(OpenItems.layer),
@@ -145,14 +149,16 @@ const layerFor = (
                     },
             )) as never,
         }),
-        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed(options.providers ?? []) as never,
+        }),
         Layer.mock(TextGeneration.TextGeneration)({
           generateTranscriptionPostProcessing: (() =>
             generate().pipe(
               Effect.map((transcription) => ({ transcription, ranOn: { model: "haiku-test" } })),
             )) as never,
         }),
-        ServerSettings.layerTest(),
+        ServerSettings.layerTest(options.settings),
         NodeServices.layer,
       ),
     ),
@@ -174,6 +180,7 @@ const scenario = <A, E>(
     readonly sweep: Effect.Effect<void>;
   }) => Effect.Effect<A, E>,
   stored?: ReadonlyArray<(typeof messages)[number]>,
+  options?: Parameters<typeof layerFor>[2],
 ) =>
   Effect.gen(function* () {
     const infos = yield* InfoItems.InfoItems;
@@ -194,7 +201,7 @@ const scenario = <A, E>(
       complete: reactions.handle(completed).pipe(Effect.andThen(reactions.digestsIdle)),
       sweep: reactions.sweep().pipe(Effect.orDie, Effect.andThen(reactions.digestsIdle)),
     });
-  }).pipe(Effect.provide(layerFor(() => generate(holder.id), stored)));
+  }).pipe(Effect.provide(layerFor(() => generate(holder.id), stored, options)));
 
 const digestOf = (infos: InfoItems.InfoItems["Service"]) =>
   Effect.map(infos.listLive(), (list) =>
@@ -347,6 +354,26 @@ it.effect(
     );
   },
 );
+
+it.effect("a provider without a light model never runs the digest on its heavy one", () => {
+  let calls = 0;
+  return scenario(
+    () => Effect.sync(() => (calls += 1)).pipe(Effect.as(answerWith(null))),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        assert.strictEqual(calls, 0);
+        assert.strictEqual((yield* digestOf(infos))?.status, "failed");
+      }),
+    undefined,
+    {
+      settings: {
+        providerInstances: { muse: { driver: "muse", enabled: true, config: {} } },
+        textGenerationModelSelection: { instanceId: "muse", model: "muse-heavy" },
+      },
+    },
+  );
+});
 
 it.effect("a failing provider fails the digest", () =>
   scenario(
