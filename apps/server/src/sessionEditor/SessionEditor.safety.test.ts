@@ -36,7 +36,12 @@ const setup = async (driver: "codex" | "claudeAgent") => {
   return { home, path };
 };
 
-const editorLayer = (home: string, detached: Array<string>, detachFails: boolean, driver: string) => {
+const editorLayer = (
+  home: string,
+  detached: Array<string>,
+  detachFails: boolean,
+  driver: string,
+) => {
   const projection = {
     getThreadProjection: () =>
       Effect.succeed({

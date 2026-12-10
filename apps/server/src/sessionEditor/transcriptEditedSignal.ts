@@ -22,10 +22,9 @@ export const registerLiveWorkProbe = (probe: LiveWorkProbe): (() => void) => {
   return () => void probes.delete(probe);
 };
 
-export const liveWorkOf = (nativeThreadId: string): Effect.Effect<boolean> =>
-  Effect.gen(function* () {
-    for (const probe of probes) {
-      if (yield* probe(nativeThreadId)) return true;
-    }
-    return false;
-  });
+export const liveWorkOf = Effect.fn("SessionEditor.liveWorkOf")(function* (nativeThreadId: string) {
+  for (const probe of probes) {
+    if (yield* probe(nativeThreadId)) return true;
+  }
+  return false;
+});
