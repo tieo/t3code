@@ -211,15 +211,15 @@ describe("heldQueue selectors", () => {
       nowMs,
       formatClock: format24,
     });
-    expect(limit.tone).toBe("warning");
-    expect(limit.icon).toBe("gauge");
+    expect(limit.tone).toBe("quiet");
+    expect(limit.icon).toBe("clock");
     expect(limit.reasonLabel).toBe("Limit · 19:00");
     expect(limit.reasonShort).toBe("Limit 19:00");
     expect(limit.primaryKind).toBe("switchModel");
     expect(limit.primaryLabel).toBe("Switch model");
     expect(limit.showSecondarySend).toBe(true);
     expect(limit.sidebarBadge).toBe("Limit · 2");
-    expect(limit.sidebarMeta).toBe("Resets 19:00 · 14h");
+    expect(limit.sidebarMeta).toBe("19:00");
 
     const sending = resolveHeldQueuePresentation({
       summary: {
@@ -233,7 +233,7 @@ describe("heldQueue selectors", () => {
       nowMs,
       formatClock: format24,
     });
-    expect(sending.tone).toBe("info");
+    expect(sending.tone).toBe("quiet");
     expect(sending.icon).toBe("loader");
     expect(sending.primaryKind).toBe("sending");
     expect(sending.primaryLabel).toBe("Sending…");
@@ -270,5 +270,21 @@ describe("heldQueue selectors", () => {
         },
       ]),
     ).toBe("error");
+  });
+
+  it("keeps the outbox shelf quiet while every hold resolves by itself", () => {
+    const limited = {
+      heldQueue: {
+        count: 1,
+        earliestHeldAt: null,
+        reason: "usageLimit" as const,
+        firstPreview: null,
+        usageLimitResetAt: null,
+      },
+    };
+    expect(resolveOutboxShelfTone([limited])).toBe("quiet");
+    expect(
+      resolveOutboxShelfTone([limited, { heldQueue: { ...limited.heldQueue, reason: "stop" } }]),
+    ).toBe("warning");
   });
 });
