@@ -12,7 +12,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import "../../index.css";
 
-import { ZenDigestBody, ZenDoneButton } from "./ZenCardParts";
+import { ZenCardHeader, ZenDigestBody, ZenDoneButton } from "./ZenCardParts";
 import { ZenDock } from "./ZenDock";
 import { ZenQuestions, zenAnswerLabel } from "./ZenQuestions";
 import { ZenStage } from "./ZenStage";
@@ -247,4 +247,39 @@ describe("the keys of a card with several decisions", () => {
     await expect.poll(() => field.value).toBe("w");
     expect(document.activeElement).toBe(field);
   });
+});
+
+describe("the card header", () => {
+  it.each(["NeuBuy", "A project whose name runs on and on, sixty characters long!!"])(
+    "stays one line at 412 for the project %s",
+    async (title) => {
+      const container = document.createElement("div");
+      container.style.cssText = "position:fixed;top:0;left:0;width:412px;padding:0 32px";
+      const project = {
+        environmentId: "e",
+        workspaceRoot: "/w",
+        title,
+        faviconPath: null,
+        projectIcon: { kind: "monogram", text: "NB", color: "blue" },
+      } as never;
+      await using _screen = await render(
+        <ZenCardHeader
+          project={project}
+          since={Date.parse("2026-12-10T20:21:00Z")}
+          onOpenProject={() => {}}
+          onOpenThread={() => {}}
+          more={null}
+        />,
+        { container },
+      );
+      const row = container.querySelector("div")!.getBoundingClientRect();
+      // One text line of 16 px text: nothing wraps and the topic the title already says is gone.
+      expect(row.height).toBeLessThanOrEqual(40);
+      const middles = [...container.querySelectorAll("button")].map((button) => {
+        const box = button.getBoundingClientRect();
+        return Math.round((box.top + box.bottom) / 2);
+      });
+      expect(new Set(middles).size).toBe(1);
+    },
+  );
 });

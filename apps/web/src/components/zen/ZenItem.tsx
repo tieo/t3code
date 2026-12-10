@@ -201,9 +201,7 @@ export function ZenItem(props: ZenItemProps) {
     <article className="flex flex-col gap-4">
       <ZenCardHeader
         project={props.project}
-        topic={thread?.title ?? gt`Thread`}
         since={item.since}
-        phone={phone}
         onOpenProject={props.onOpenProject}
         onOpenThread={props.onOpenThread}
         more={phone ? null : moreMenu}

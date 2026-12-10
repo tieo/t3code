@@ -35,19 +35,18 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { ZenDigestView } from "./zenDigest.logic";
 import { useZenNow } from "./useZenQueue";
 
-/** The one quiet line above a card: project, topic, the time it arrived, and the more menu. */
+/**
+ * The one quiet line above a card: the project, the time it arrived, and the more menu. The topic
+ * is not here: the card's title already says it. It never wraps.
+ */
 export function ZenCardHeader({
   project,
-  topic,
   since,
   onOpenProject,
   onOpenThread,
   more,
-  phone = false,
 }: {
   project: ProjectFaviconProject | null;
-  topic: string;
-  phone?: boolean;
   /** When the item arrived, in epoch milliseconds. */
   since: number;
   onOpenProject: () => void;
@@ -60,12 +59,7 @@ export function ZenCardHeader({
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const at = new Date(since).toISOString();
   return (
-    <div
-      className={cn(
-        "-ms-2 flex min-h-9 min-w-0 gap-1 text-muted-foreground",
-        phone ? "items-start text-base" : "items-center text-sm",
-      )}
-    >
+    <div className="-ms-2 flex min-h-9 min-w-0 flex-nowrap items-center gap-1 text-sm text-muted-foreground">
       {project ? (
         <SharedTooltipTrigger
           label={gt`Show what waits in ${{ project: project.title }}`}
@@ -81,21 +75,6 @@ export function ZenCardHeader({
           <span className="truncate text-foreground">{project.title}</span>
         </SharedTooltipTrigger>
       ) : null}
-      <SharedTooltipTrigger
-        label={gt`Open the thread at this message`}
-        render={
-          <button
-            type="button"
-            onClick={onOpenThread}
-            className={cn(
-              "min-w-0 shrink rounded-lg px-2 py-1 text-start outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-              !phone && "truncate",
-            )}
-          />
-        }
-      >
-        {topic}
-      </SharedTooltipTrigger>
       <span className="flex-1" />
       <SharedTooltipTrigger
         label={gt`Open the thread at this message`}
@@ -103,7 +82,7 @@ export function ZenCardHeader({
           <button
             type="button"
             onClick={onOpenThread}
-            className="shrink-0 rounded-lg px-2 py-1 text-xs tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            className="shrink-0 rounded-lg px-2 py-1 text-xs whitespace-nowrap tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
           />
         }
       >

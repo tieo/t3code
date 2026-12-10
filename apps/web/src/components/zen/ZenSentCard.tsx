@@ -72,7 +72,6 @@ export function ZenSentCard({
     <article className="flex flex-col gap-4" data-zen-sent="">
       <ZenCardHeader
         project={project}
-        topic={thread?.title ?? gt`Thread`}
         since={sent.item.since}
         onOpenProject={onOpenProject}
         onOpenThread={onOpenThread}
