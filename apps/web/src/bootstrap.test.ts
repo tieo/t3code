@@ -61,7 +61,8 @@ describe("bootstrap", () => {
 
   it("shows the boot error when the main chunk fails again after the reload", async () => {
     const { reload, showBootError } = await bootWithFailingMainChunk(
-      createStorageStub({ "t3code:chunk-load-reloaded": import.meta.env.APP_VERSION }),
+      // The guard's key for this build: its version and entry script, which the fake page lacks.
+      createStorageStub({ "t3code:chunk-load-reloaded": `${import.meta.env.APP_VERSION}:` }),
     );
 
     expect(reload).not.toHaveBeenCalled();
