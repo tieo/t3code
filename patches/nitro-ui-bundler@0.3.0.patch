@@ -11,3 +11,37 @@ index e64f989..7b51223 100644
      preserveEntrySignatures: false,
      experimental: {
        devMode: {
+diff --git a/src/nativeAssets.ts b/src/nativeAssets.ts
+index 048ee91..3635c54 100644
+--- a/src/nativeAssets.ts
++++ b/src/nativeAssets.ts
+@@ -133,13 +133,26 @@ export { default } from ${serializedModuleId};
+   }
+ }
+ 
+-// Registers the font when the module runs, so `Text` can use it right away.
++// Registers the font when the module runs, so `Text` can use it right away. The bytes travel as
++// one base64 string: Hermes compiles the dev bundle from source, and an array literal with an
++// element per byte made a 2.6 MB font cost it over 1 GB while compiling.
+ function devFontModule(name: string, data: Buffer) {
+   const serializedName = JSON.stringify(name)
+-  const bytes = Array.from(data).join(',')
+   const code = `
+ import { Fonts } from 'nitro-ui-renderer/hybrids';
+-Fonts.registerFont(${serializedName}, new Uint8Array([${bytes}]).buffer);
++const base64 = ${JSON.stringify(data.toString('base64'))};
++const lookup = new Uint8Array(128);
++const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
++for (let index = 0; index < alphabet.length; index++) lookup[alphabet.charCodeAt(index)] = index;
++const bytes = new Uint8Array(${data.length});
++let offset = 0;
++for (let index = 0; index < base64.length; index += 4) {
++  const word = (lookup[base64.charCodeAt(index)] << 18) | (lookup[base64.charCodeAt(index + 1)] << 12) | (lookup[base64.charCodeAt(index + 2)] << 6) | lookup[base64.charCodeAt(index + 3)];
++  if (offset < bytes.length) bytes[offset++] = word >> 16;
++  if (offset < bytes.length) bytes[offset++] = (word >> 8) & 255;
++  if (offset < bytes.length) bytes[offset++] = word & 255;
++}
++Fonts.registerFont(${serializedName}, bytes.buffer);
+ export default ${serializedName};
+ `.trim()
+   return { code: code }
