@@ -173,7 +173,7 @@ describe("Antigravity usage limits", () => {
             },
           },
         };
-        const limits = yield* probeWith({
+        const { limits } = yield* probeWith({
           script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
         });
         expect(limits.windows.map((window) => [window.id, window.label])).toEqual([
