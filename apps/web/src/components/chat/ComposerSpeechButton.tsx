@@ -1,9 +1,12 @@
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
-import { CheckIcon, MicIcon, XIcon } from "lucide-react";
+import { CheckIcon, MicIcon, MicOffIcon, XIcon } from "lucide-react";
 import { useEffect, useState, type PointerEvent, type ReactElement } from "react";
 
+import type { VoiceUnavailable } from "../../speech/useEnvironmentSpeechInput";
+import { VoiceDestinationQuickPick } from "../../speech/VoiceDestinationQuickPick";
+import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 import { VoiceInputErrorPill } from "./VoiceInputErrorPill";
 import { VoiceInputPill, VoiceWaveform } from "./VoiceInputPill";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -148,6 +151,70 @@ export function ComposerSpeechButton(props: {
         <MicIcon />
       </Button>
     </ShortcutTooltip>
+  );
+}
+
+/** Why voice input cannot record here, as the popover over the microphone says it. */
+function voiceUnavailableReasonText(
+  unavailable: VoiceUnavailable,
+  resolve: MessageResolver = m,
+): string {
+  const destination = unavailable.destinationLabel ?? resolve(msg("the chosen environment"));
+  switch (unavailable.reason) {
+    case "browser":
+      return resolve(msg("Voice input needs a secure address (https or localhost)."));
+    case "apple-speech-unavailable":
+      return resolve(msg("Apple Speech is not available on this device."));
+    case "environment-missing":
+      return resolve(msg`${{ destination }} is not connected in this window.`);
+    case "environment-offline":
+      return resolve(msg`${{ destination }} is offline.`);
+    case "environment-unsupported":
+      return resolve(msg`${{ destination }} cannot transcribe.`);
+    case "no-permission":
+      return resolve(msg`This connection may not use voice on ${{ destination }}.`);
+    case "busy":
+      return resolve(msg("Voice input is recording in another draft."));
+  }
+}
+
+/**
+ * The microphone of a field that cannot record now. It stays where the microphone is and opens
+ * the transcription choice over the field, so a draft typed there is never left behind.
+ */
+export function ComposerSpeechUnavailableButton(props: {
+  unavailable: VoiceUnavailable;
+  size?: "default" | "compact";
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const reason = voiceUnavailableReasonText(props.unavailable, resolve);
+  const busy = props.unavailable.reason === "busy";
+  const choosable = props.unavailable.reason !== "browser" && !busy;
+  const label = choosable ? gt`Choose where to transcribe. ${{ reason }}` : reason;
+  const button = (
+    <Button
+      type="button"
+      size={props.size === "compact" ? "icon-xs" : "icon-sm"}
+      variant="ghost-muted"
+      aria-label={label}
+      aria-disabled={busy}
+      data-voice-unavailable={props.unavailable.reason}
+      onPointerDown={keepFocus}
+      className="shrink-0"
+    >
+      <MicOffIcon />
+    </Button>
+  );
+  if (busy) return <SharedTooltipTrigger label={label} render={button} />;
+  return (
+    <Popover>
+      <PopoverTrigger render={button} />
+      <PopoverPopup side="top" align="end" className="w-72">
+        <PopoverTitle>{reason}</PopoverTitle>
+        {choosable ? <VoiceDestinationQuickPick /> : null}
+      </PopoverPopup>
+    </Popover>
   );
 }
 

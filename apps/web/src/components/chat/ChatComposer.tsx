@@ -175,11 +175,12 @@ import {
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
+import { useEnvironmentSpeechInput, type VoiceInputPersistentDraft } from "../../speech/useEnvironmentSpeechInput";
 import {
-  useEnvironmentSpeechInput,
-  type VoiceInputPersistentDraft,
-} from "../../speech/useEnvironmentSpeechInput";
-import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
+  ComposerSpeechButton,
+  ComposerSpeechRecordingPill,
+  ComposerSpeechUnavailableButton,
+} from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import {
@@ -4875,6 +4876,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           onStart={() => void speechInput.start()}
                         />
                       </>
+                    ) : speechInput.unavailable ? (
+                      <ComposerSpeechUnavailableButton unavailable={speechInput.unavailable} />
                     ) : null}
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
