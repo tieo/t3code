@@ -91,7 +91,10 @@ const answerWith = (decided: unknown) =>
     decided,
   });
 
-const layerFor = (generate: () => Effect.Effect<string, SignedOut>) => {
+const layerFor = (
+  generate: () => Effect.Effect<string, SignedOut>,
+  stored: ReadonlyArray<(typeof messages)[number]> = messages,
+) => {
   const stores = InfoItems.layer.pipe(
     Layer.provideMerge(OpenItems.layer),
     Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
@@ -102,7 +105,11 @@ const layerFor = (generate: () => Effect.Effect<string, SignedOut>) => {
       Layer.mergeAll(
         Layer.mock(Orchestrator.OrchestratorV2)({}),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getThreadRecords: ((_threadId: ThreadId, fields: ReadonlyArray<string>) =>
+          getThreadRecords: ((
+            _threadId: ThreadId,
+            fields: ReadonlyArray<string>,
+            filter?: { messageRoles?: ReadonlyArray<string>; recentMessageLimit?: number },
+          ) =>
             Effect.succeed(
               fields.includes("turnItems")
                 ? {
@@ -113,12 +120,22 @@ const layerFor = (generate: () => Effect.Effect<string, SignedOut>) => {
                       modelSelection: { model: "model-card" },
                       providerInstanceId: "dev-card",
                     },
-                    messages: messages.filter((m) => m.role === "assistant"),
+                    messages: stored.filter((m) => m.role === "assistant"),
                     turnItems,
                   }
                 : fields.includes("runs")
                   ? { runs: [{ id: run, userMessageId: "m-typed" }] }
-                  : { messages },
+                  : {
+                      // The store's own filter: roles first, then the newest `limit` of what is left.
+                      messages: stored
+                        .filter(
+                          (m) => filter?.messageRoles === undefined || filter.messageRoles.includes(m.role),
+                        )
+                        .toSorted(
+                          (a, b) => DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt),
+                        )
+                        .slice(-(filter?.recentMessageLimit ?? stored.length)),
+                    },
             )) as never,
         }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
@@ -144,6 +161,7 @@ const scenario = <A, E>(
     readonly infos: InfoItems.InfoItems["Service"];
     readonly complete: Effect.Effect<void>;
   }) => Effect.Effect<A, E>,
+  stored?: ReadonlyArray<(typeof messages)[number]>,
 ) =>
   Effect.gen(function* () {
     const infos = yield* InfoItems.InfoItems;
@@ -159,7 +177,7 @@ const scenario = <A, E>(
       payload: { id: run, status: "completed" },
     } as unknown as OrchestrationV2DomainEvent;
     return yield* body({ infos, complete: reactions.handle(completed) });
-  }).pipe(Effect.provide(layerFor(() => generate(holder.id))));
+  }).pipe(Effect.provide(layerFor(() => generate(holder.id), stored)));
 
 const digestOf = (infos: InfoItems.InfoItems["Service"]) =>
   Effect.map(infos.listLive(), (list) =>
@@ -237,5 +255,47 @@ it.effect("a failing provider fails the digest", () =>
         yield* complete;
         assert.strictEqual((yield* digestOf(infos))?.status, "failed");
       }),
+  ),
+);
+
+// A busy thread: 100 agent messages after his last typed one push it out of a window that counts
+// every role, but his own messages are read by their own filter.
+const busy = [
+  messages[1]!,
+  ...Array.from({ length: 99 }, (_, index) =>
+    message({
+      id: `m-step-${index}`,
+      runId: run,
+      role: "assistant",
+      createdBy: "agent",
+      creationSource: "provider",
+      text: `Step ${index} done.`,
+      createdAt: at(100_000 + index * 1000),
+    }),
+  ),
+  message({
+    id: "m-reply",
+    runId: run,
+    role: "assistant",
+    createdBy: "agent",
+    creationSource: "provider",
+    text: "Both applied.\n\nThe tab row moved into the list.",
+    createdAt: at(300_000),
+  }),
+];
+
+it.effect("his last typed message is read even with 100 agent messages after it", () =>
+  scenario(
+    () => Effect.succeed(answerWith(null)),
+    ({ infos, complete }) =>
+      Effect.gen(function* () {
+        yield* complete;
+        const digest = yield* digestOf(infos);
+        assert.deepStrictEqual(
+          [digest?.status, digest?.asks],
+          ["ready", [{ id: "U1", messageId: "m-typed" }]],
+        );
+      }),
+    busy,
   ),
 );

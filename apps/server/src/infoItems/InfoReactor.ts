@@ -54,7 +54,9 @@ import {
 } from "./shadowCheck.ts";
 import { buildDigestInput, focusBlocks, isTypedUserMessage, parseDigest } from "./zenDigest.ts";
 
-/** The newest messages a digest reads: enough to reach his last typed ones and what followed. */
+/** The newest of his messages a digest reads, among which his last typed ones sit. */
+const DIGEST_USER_WINDOW = 40;
+/** The newest agent messages a digest reads; the blocks cut from them are capped further. */
 const DIGEST_MESSAGE_WINDOW = 80;
 const DIGEST_TIMEOUT = "60 seconds";
 const OVERDUE_MESSAGE_PREFIX = "message:info-overdue:";
@@ -186,10 +188,16 @@ const make = Effect.gen(function* () {
     threadId: ThreadId,
     runId: RunId,
   ) {
+    // Two reads by role: a busy agent's messages never push his last typed ones out of the window.
+    const { messages: userMessages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+      messageRoles: ["user"],
+      recentMessageLimit: DIGEST_USER_WINDOW,
+    });
     const { messages } = yield* projections.getThreadRecords(threadId, ["messages"], {
+      messageRoles: ["assistant"],
       recentMessageLimit: DIGEST_MESSAGE_WINDOW,
     });
-    const typed = messages
+    const typed = userMessages
       .filter(isTypedUserMessage)
       .toSorted(
         (a, b) => DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt),
