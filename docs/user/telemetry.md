@@ -45,6 +45,7 @@ A server can report unexpected failures to a Sentry-protocol intake you run (Sen
 - `T3CODE_ERROR_REPORTING_CLIENT_DSN`: handed to the web, desktop and mobile apps connected to this server, which report to it directly. Use an address they can reach from wherever they run. Defaults to the server's DSN.
 - `T3CODE_ERROR_REPORTING_MIN_LEVEL`: the lowest server log level reported (`Error` by default; `Warn` also reports retried and recovered failures).
 - `T3CODE_ERROR_REPORTING_SAMPLE_RATE`: the share of errors sent, from 0 to 1 (default 1).
+- `T3CODE_ERROR_REPORTING_ENVIRONMENT`: the environment reports are filed under (default `production`). Development and CI servers report only when it is set.
 
 The server reports defects and errors it logs, failed provider sessions, deliveries that did not go out, failed updates, and a linked environment unreachable for more than five minutes. Apps report unhandled errors, requests that fail unexpectedly, and an environment that keeps reconnecting for more than five minutes. Each problem is sent once a day with a count of its repeats, and at most 10 reports a minute leave each server or app.
 

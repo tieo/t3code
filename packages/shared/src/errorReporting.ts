@@ -217,7 +217,24 @@ interface Described {
   readonly stack: string | undefined;
 }
 
+// A pretty-printed cause carries its stack inside the message.
+const EMBEDDED_STACK = /\n\s+at /u;
+const NAMED_MESSAGE = /^([A-Za-z_$][\w$]*): ([\s\S]*)$/u;
+
 function describe(error: unknown): Described {
+  const raw = describeRaw(error);
+  const at = raw.message.search(EMBEDDED_STACK);
+  if (at === -1) return raw;
+  const head = raw.message.slice(0, at);
+  const named = raw.type === "Error" ? NAMED_MESSAGE.exec(head) : null;
+  return {
+    type: named?.[1] ?? raw.type,
+    message: named?.[2] ?? head,
+    stack: raw.stack ?? raw.message.slice(at + 1),
+  };
+}
+
+function describeRaw(error: unknown): Described {
   if (error instanceof Error) {
     const tag = (error as { readonly _tag?: unknown })._tag;
     return {
