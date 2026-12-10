@@ -110,3 +110,42 @@ describe("new thread rows", () => {
     expect(zenNewThreadTargets(bare, null, label)).toEqual([]);
   });
 });
+
+describe("the @ picker's order", () => {
+  const model = { instanceId: "i", model: "m" } as never;
+  const project = (id: string, title: string) =>
+    ({ environmentId: "e", id, title, defaultModelSelection: model }) as never;
+  const empty = (title: string): ZenTarget => ({ ...target(title, "Hexkeys"), empty: true });
+
+  it("puts a new thread in the card's project first, before every session, and an empty thread after the real ones", () => {
+    const fresh = zenNewThreadTargets(
+      [project("p1", "PowerPrompt")],
+      model,
+      (title) => `New thread in ${title}`,
+    );
+    const shown = zenTargetMatches(
+      [empty("New thread"), target("Hexkeys slide log", "Hexkeys"), ...fresh],
+      "",
+      "p1",
+    );
+    expect(shown.map((entry) => entry.title)).toEqual([
+      "New thread in PowerPrompt",
+      "Hexkeys slide log",
+      "New thread",
+    ]);
+  });
+
+  it("marks a thread with no run and no message as empty", () => {
+    const base = { environmentId: "e", id: "t", title: "New thread" };
+    expect(
+      zenTargetOfSession({ ...base, latestRun: null, latestUserMessageAt: null } as never, "P")
+        .empty,
+    ).toBe(true);
+    expect(
+      zenTargetOfSession(
+        { ...base, latestRun: { status: "completed" }, latestUserMessageAt: null } as never,
+        "P",
+      ).empty,
+    ).toBeUndefined();
+  });
+});

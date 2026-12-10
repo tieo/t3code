@@ -50,7 +50,11 @@ export function ZenTargetPicker({
             {target.summary ? (
               <span className="min-w-0 shrink truncate text-xs">{target.summary}</span>
             ) : null}
-            {target.state ? <span className="shrink-0 text-xs">{target.state}</span> : null}
+            {target.empty === true ? (
+              <span className="shrink-0 text-xs">{gt`No messages`}</span>
+            ) : target.state ? (
+              <span className="shrink-0 text-xs">{target.state}</span>
+            ) : null}
           </button>
         </li>
       ))}

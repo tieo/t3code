@@ -19,6 +19,8 @@ export interface ZenTarget {
   readonly state: string | null;
   /** What the session did or decides, from its digest; null when none is known. */
   readonly summary?: string | null;
+  /** A thread with no run and no message: it is listed after the real sessions. */
+  readonly empty?: boolean;
 }
 
 const MAX_SESSIONS = 6;
@@ -59,15 +61,26 @@ export function zenTargetMatches(
   const ordered = scored
     .toSorted((left, right) => left.rank - right.rank)
     .map((entry) => entry.target);
+  const isCardProject = (target: ZenTarget) =>
+    target.newIn !== null && target.newIn.projectId === cardProjectId;
+  const sessions = ordered.filter((target) => target.newIn === null);
   return [
-    ...ordered.filter((target) => target.newIn === null).slice(0, MAX_SESSIONS),
-    ...ordered.filter((target) => target.newIn !== null).slice(0, MAX_NEW),
+    // A new thread in the card's own project is the first thing Enter sends to.
+    ...ordered.filter(isCardProject),
+    ...sessions.filter((target) => target.empty !== true).slice(0, MAX_SESSIONS),
+    ...sessions.filter((target) => target.empty === true).slice(0, MAX_SESSIONS),
+    ...ordered
+      .filter((target) => target.newIn !== null && !isCardProject(target))
+      .slice(0, MAX_NEW),
   ];
 }
 
 /** A session as the card's @ reply names it. */
 export function zenTargetOfSession(
-  shell: Pick<EnvironmentThreadShell, "environmentId" | "id" | "title" | "latestRun">,
+  shell: Pick<
+    EnvironmentThreadShell,
+    "environmentId" | "id" | "title" | "latestRun" | "latestUserMessageAt"
+  >,
   project: string | null,
   summary: string | null = null,
 ): ZenTarget {
@@ -78,6 +91,7 @@ export function zenTargetOfSession(
     project,
     state: shell.latestRun?.status ?? null,
     ...(summary === null ? {} : { summary }),
+    ...(shell.latestRun === null && shell.latestUserMessageAt == null ? { empty: true } : {}),
   };
 }
 
