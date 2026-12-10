@@ -179,6 +179,15 @@ import {
   SessionEditorReadResult,
 } from "./sessionEditor.ts";
 import {
+  SESSION_EDITOR_PENDING_METHODS,
+  SessionEditorArmApplyInput,
+  SessionEditorArmApplyResult,
+  SessionEditorDisarmApplyInput,
+  SessionEditorDisarmApplyResult,
+  SessionEditorGetPendingApplyInput,
+  SessionEditorGetPendingApplyResult,
+} from "./sessionEditorPending.ts";
+import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetCreateUrlResult,
@@ -602,6 +611,8 @@ export const WS_METHODS = {
   sessionEditorReadEntry: "sessionEditor.readEntry",
   sessionEditorApply: "sessionEditor.apply",
   sessionEditorPutBack: "sessionEditor.putBack",
+  ...SESSION_EDITOR_TAB_METHODS,
+  ...SESSION_EDITOR_PENDING_METHODS,
   assetsCreateUrl: "assets.createUrl",
   assetsPersistChatAttachments: "assets.persistChatAttachments",
   attachmentsCreateUploadUrl: "attachments.createUploadUrl",
@@ -2036,6 +2047,24 @@ const WsAgentSessionsImportRpc = Rpc.make(WS_METHODS.agentSessionsImport, {
   ]),
 });
 
+const WsSessionEditorArmApplyRpc = Rpc.make(WS_METHODS.sessionEditorArmApply, {
+  payload: SessionEditorArmApplyInput,
+  success: SessionEditorArmApplyResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorDisarmApplyRpc = Rpc.make(WS_METHODS.sessionEditorDisarmApply, {
+  payload: SessionEditorDisarmApplyInput,
+  success: SessionEditorDisarmApplyResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
+const WsSessionEditorGetPendingApplyRpc = Rpc.make(WS_METHODS.sessionEditorGetPendingApply, {
+  payload: SessionEditorGetPendingApplyInput,
+  success: SessionEditorGetPendingApplyResult,
+  error: Schema.Union([SessionEditorError, EnvironmentAuthorizationError]),
+});
+
 const WsSessionEditorMemoryListRpc = Rpc.make(WS_METHODS.sessionEditorMemoryList, {
   payload: MemoryListInput,
   success: MemoryListResult,
@@ -2063,7 +2092,7 @@ const WsSessionEditorMemoryDeleteRpc = Rpc.make(WS_METHODS.sessionEditorMemoryDe
 const WsSessionEditorMemoryRestoreRpc = Rpc.make(WS_METHODS.sessionEditorMemoryRestore, {
   payload: MemoryRestoreInput,
   success: MemoryRestoreResult,
-  error: Schema.Union([MemoryFileError, EnvironmentAuthorizationError]),
+  error: Schema.Union([MemoryFileConflictError, MemoryFileError, EnvironmentAuthorizationError]),
 });
 
 const WsSessionEditorMessagesListRpc = Rpc.make(WS_METHODS.sessionEditorMessagesList, {
@@ -3122,6 +3151,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
+  WsSessionEditorReadRpc,
+  WsSessionEditorReadEntryRpc,
+  WsSessionEditorApplyRpc,
+  WsSessionEditorPutBackRpc,
+  WsSessionEditorArmApplyRpc,
+  WsSessionEditorDisarmApplyRpc,
+  WsSessionEditorGetPendingApplyRpc,
   WsSessionEditorMemoryListRpc,
   WsSessionEditorMemoryReadRpc,
   WsSessionEditorMemorySaveRpc,

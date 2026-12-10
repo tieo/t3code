@@ -46,9 +46,9 @@ export type MemoryGroup = typeof MemoryGroup.Type;
 
 export const MemoryListInput = Schema.Struct({ threadId: ThreadId });
 export const MemoryListResult = Schema.Union([
-  Schema.Struct({ _tag: Schema.Literal("known"), groups: Schema.Array(MemoryGroup) }),
+  Schema.TaggedStruct("known", { groups: Schema.Array(MemoryGroup) }),
   /** The thread's provider keeps no memory files T3 knows. */
-  Schema.Struct({ _tag: Schema.Literal("unknown") }),
+  Schema.TaggedStruct("unknown", {}),
 ]);
 export type MemoryListResult = typeof MemoryListResult.Type;
 

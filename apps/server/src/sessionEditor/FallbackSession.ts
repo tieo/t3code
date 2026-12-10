@@ -14,7 +14,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 /** Providers whose own history file the editor rewrites. Every other provider goes through the fallback. */
-export const IN_PLACE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent"]);
+export const IN_PLACE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "pi"]);
 
 export type ChangeRoute = "in_place" | "fallback";
 

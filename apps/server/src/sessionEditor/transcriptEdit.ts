@@ -2,7 +2,7 @@
 // A transcript can pass 700 MB, so it is read as bytes in lines and never as one string. Lines
 // an edit does not change are written back byte for byte, unknown line kinds included.
 import * as NodeCrypto from "node:crypto";
-import * as NodeEvents from "node:events";
+import { once as onceEvent } from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
@@ -568,7 +568,7 @@ export async function writeRewritten(
   for (const line of scan.lines) summaries.set(line.index, line);
   const out = NodeFS.createWriteStream(destination, { flags: "wx" });
   const write = async (bytes: Uint8Array) => {
-    if (!out.write(bytes)) await NodeEvents.once(out, "drain");
+    if (!out.write(bytes)) await onceEvent(out, "drain");
   };
   const newline = new Uint8Array([0x0a]);
   try {
@@ -589,7 +589,7 @@ export async function writeRewritten(
     });
   } finally {
     out.end();
-    await NodeEvents.once(out, "close");
+    await onceEvent(out, "close");
   }
 }
 
