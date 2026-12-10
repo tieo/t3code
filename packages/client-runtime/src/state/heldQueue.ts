@@ -356,7 +356,9 @@ export function resolveHeldQueuePresentation(input: {
             })`Limit ${{ time: resetClock }}`,
           )
         : resolve(msg({ context: "outbox hold reason: usage limit reached" })`Limit`);
-      const resetsLabel = resolve(msg({ context: "outbox hold reason: usage limit reached" })`Limit`);
+      const resetsLabel = resolve(
+        msg({ context: "outbox hold reason: usage limit reached" })`Limit`,
+      );
       return {
         tone,
         icon,
