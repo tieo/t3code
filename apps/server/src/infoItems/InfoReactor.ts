@@ -13,6 +13,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,6 +25,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import { resolveLightTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -241,14 +243,23 @@ const make = Effect.gen(function* () {
     });
     if (!claimed) return;
     const call = Effect.gen(function* () {
-      const { textGenerationModelSelection } = yield* settings.getSettings;
+      const modelSelection = resolveLightTextGenerationModelSelection(yield* settings.getSettings);
+      // The cwd prefix names these calls in provider transcripts, so the usage scan prices them.
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-zen-digest-" });
+      const startedAt = yield* Clock.currentTimeMillis;
       const generated = yield* textGeneration.generateTranscriptionPostProcessing({
         cwd,
         prompt: input.prompt,
-        modelSelection: textGenerationModelSelection,
+        modelSelection,
       });
-      const model = (generated.ranOn ?? textGenerationModelSelection).model;
+      const model = (generated.ranOn ?? modelSelection).model;
+      yield* Effect.logInfo("zen digest answered", {
+        runId,
+        model,
+        promptChars: input.prompt.length,
+        answerChars: generated.transcription.length,
+        ms: (yield* Clock.currentTimeMillis) - startedAt,
+      });
       const parsed = parseDigest(generated.transcription, input);
       if (parsed === null) {
         yield* Effect.logWarning("zen digest answered in no known form", {

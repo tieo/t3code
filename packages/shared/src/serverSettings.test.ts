@@ -21,6 +21,7 @@ import {
   modelFavoriteChanges,
   modelPreferencesMigrationPatch,
   resolveModelFavoriteSlug,
+  resolveLightTextGenerationModelSelection,
   resolveModelPreferences,
   isModelSelectionProviderEnabled,
   resolveReviewGuideModelSelection,
@@ -755,6 +756,37 @@ describe("synchronized model preferences", () => {
         setModelFavorites: modelFavoriteChanges(providers, unstarred.favorites ?? [], row, true),
       }).favorites,
     ).toEqual([favorites[3], favorites[4], row]);
+  });
+});
+
+describe("resolveLightTextGenerationModelSelection", () => {
+  it("runs per turn work on the provider's light model, whatever model titles use", () => {
+    const heavy = createModelSelection(ProviderInstanceId.make("claudeAgent"), "claude-opus-5-5", [
+      { id: "effort", value: "high" },
+    ]);
+    expect(
+      resolveLightTextGenerationModelSelection({
+        ...DEFAULT_SERVER_SETTINGS,
+        textGenerationModelSelection: heavy,
+      }),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-haiku-5-5" });
+    const seat = ProviderInstanceId.make("seat-personal");
+    expect(
+      resolveLightTextGenerationModelSelection({
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: {
+          [seat]: { driver: ProviderDriverKind.make("claudeAgent"), enabled: true, config: {} },
+        },
+        textGenerationModelSelection: createModelSelection(seat, "claude-opus-5-5"),
+      }),
+    ).toEqual({ instanceId: seat, model: "claude-haiku-5-5" });
+    const light = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");
+    expect(
+      resolveLightTextGenerationModelSelection({
+        ...DEFAULT_SERVER_SETTINGS,
+        textGenerationModelSelection: light,
+      }),
+    ).toBe(light);
   });
 });
 

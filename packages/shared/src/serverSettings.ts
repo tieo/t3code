@@ -224,6 +224,26 @@ export function resolveReviewGuideModelSelection(
     : resolveSourceControlWriterModelSelection(settings, providers, projectId);
 }
 
+/**
+ * The text generation provider's light model, for work that runs on every finished turn: a heavy
+ * model the user picked for titles and commits would cost that on every turn. A text generator
+ * (an endpoint with its own model) and a provider without a light model keep the selection.
+ */
+export function resolveLightTextGenerationModelSelection(settings: ServerSettings): ModelSelection {
+  const selection = settings.textGenerationModelSelection;
+  if (textGeneratorForSelection(settings, selection.instanceId) !== undefined) return selection;
+  const driver =
+    settings.providerInstances[selection.instanceId]?.driver ??
+    Object.keys(DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER)
+      .map((kind) => ProviderDriverKind.make(kind))
+      .find((kind) => defaultInstanceIdForDriver(kind) === selection.instanceId);
+  const light =
+    driver === undefined ? undefined : DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[driver];
+  return light === undefined || light === selection.model
+    ? selection
+    : { instanceId: selection.instanceId, model: light };
+}
+
 /** Transcript cleanup follows the text generation model unless its own usable model is set. */
 export function resolveSpeechPostProcessingModelSelection(
   settings: ServerSettings,
