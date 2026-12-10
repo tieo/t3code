@@ -144,10 +144,11 @@ export const make = Effect.gen(function* () {
   const get: Context.Service.Shape<typeof SessionEditorPending>["get"] = Effect.fn(
     "SessionEditorPending.get",
   )(function* (threadId) {
-    const { route } = yield* editor.status(threadId);
+    const { route, running } = yield* editor.status(threadId);
     const entry = yield* pending.get(threadId).pipe(Effect.mapError(failed));
     return {
       route,
+      turnRunning: running,
       pending:
         entry === null
           ? null

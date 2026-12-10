@@ -57,6 +57,7 @@ export type SessionEditorPendingApply = typeof SessionEditorPendingApply.Type;
 export const SessionEditorGetPendingApplyResult = Schema.Struct({
   pending: Schema.NullOr(SessionEditorPendingApply),
   route: SessionEditorRoute,
+  turnRunning: Schema.Boolean,
 });
 export type SessionEditorGetPendingApplyResult = typeof SessionEditorGetPendingApplyResult.Type;
 
