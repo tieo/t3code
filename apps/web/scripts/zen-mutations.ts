@@ -1033,6 +1033,17 @@ const MUTATIONS: ReadonlyArray<Mutation> = [
       ],
     ],
   },
+  {
+    name: "R106 a page back from the back-forward cache counts an answer it saw land as handed on",
+    rule: "delivered once",
+    file: "zenMachine.ts",
+    edits: [
+      [
+        "tookBackHere.has(op.entry.commandId) || landedHere.has(op.entry.commandId)",
+        "tookBackHere.has(op.entry.commandId)",
+      ],
+    ],
+  },
 ];
 
 const web = NodePath.join(import.meta.dirname, "..");
