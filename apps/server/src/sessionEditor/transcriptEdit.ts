@@ -2,9 +2,19 @@
 // A transcript can pass 700 MB, so it is read as bytes in lines and never as one string. Lines
 // an edit does not change are written back byte for byte, unknown line kinds included.
 import * as NodeCrypto from "node:crypto";
-import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeStream from "node:stream";
+import * as NodeStreamPromises from "node:stream/promises";
+
+import {
+  replaceFile,
+  revisionOf,
+  TranscriptEditRefusal,
+  withPathLock,
+} from "./atomicReplace.ts";
+
+export { revisionOf, TranscriptEditRefusal };
 
 const ENTRY_TEXT_CAP = 1500;
 export const PAGE_SIZE = 5000;
@@ -274,20 +284,6 @@ export type EditOperation =
       readonly text: string;
     };
 
-export class TranscriptEditRefusal extends Error {
-  readonly reason: "unknown-entry" | "not-editable" | "broken-chain" | "disk-space" | "conflict";
-  readonly entry: string | null;
-  constructor(
-    reason: "unknown-entry" | "not-editable" | "broken-chain" | "disk-space" | "conflict",
-    message: string,
-    entry: string | null = null,
-  ) {
-    super(message);
-    this.reason = reason;
-    this.entry = entry;
-  }
-}
-
 interface InsertedEntry {
   readonly uuid: string;
   readonly parentUuid: string;
@@ -402,9 +398,11 @@ export function planRewrite(
     }
   }
 
-  // An inserted entry sits between its anchor and the anchor's first kept child.
+  // An inserted entry sits between its anchor and the anchor's first kept child; several inserts
+  // after one anchor chain, each after the one before.
   const inserted = new Map<number, Array<InsertedEntry>>();
   const insertedUuids = new Set<string>();
+  const chainTail = new Map<string, string>();
   for (const operation of insertOps) {
     const anchor = nearestKept(operation.afterUuid);
     const anchorLine = anchor === null ? null : byUuid.get(anchor);
@@ -415,18 +413,35 @@ export function planRewrite(
         operation.afterUuid,
       );
     }
+    const anchorUuid = anchorLine.uuid!;
+    if (
+      anchorLine.toolUseIds.some((id) =>
+        scan.lines.some(
+          (line) =>
+            line.uuid !== null && !deleted.has(line.uuid) && line.toolResultIds.includes(id),
+        ),
+      )
+    ) {
+      throw new TranscriptEditRefusal(
+        "broken-chain",
+        "A message cannot go between a tool call and its result.",
+        anchorUuid,
+      );
+    }
     const uuid = NodeCrypto.randomUUID();
+    const parent = chainTail.get(anchorUuid) ?? anchorUuid;
     const children = scan.lines.filter(
       (line) =>
         line.uuid !== null &&
         !deleted.has(line.uuid) &&
-        (relinked.get(line.uuid) ?? line.parentUuid) === anchorLine.uuid,
+        (relinked.get(line.uuid) ?? line.parentUuid) === parent,
     );
     for (const child of children) relinked.set(child.uuid!, uuid);
     const list = inserted.get(anchorLine.index) ?? [];
-    list.push({ uuid, parentUuid: anchorLine.uuid!, role: operation.role, text: operation.text });
+    list.push({ uuid, parentUuid: parent, role: operation.role, text: operation.text });
     inserted.set(anchorLine.index, list);
     insertedUuids.add(uuid);
+    chainTail.set(anchorUuid, uuid);
   }
   return { editedText, deleted, relinked, inserted, insertedUuids };
 }
@@ -458,6 +473,18 @@ function chainProblems(
 }
 
 export function assertPlanKeepsChain(scan: TranscriptScan, plan: RewritePlan): void {
+  for (const line of scan.lines) {
+    if (line.uuid === null || !plan.relinked.has(line.uuid) || plan.relinked.get(line.uuid) !== null) {
+      continue;
+    }
+    if (line.kind === "tool_call" || line.kind === "tool_result") {
+      throw new TranscriptEditRefusal(
+        "broken-chain",
+        "The conversation would start with a tool call or a tool result.",
+        line.uuid,
+      );
+    }
+  }
   const before = new Set(chainProblems(scan.lines, null));
   const after = chainProblems(scan.lines, plan).filter((problem) => !before.has(problem));
   if (after.length > 0) {
@@ -556,19 +583,45 @@ function newEntryLine(anchor: Json, entry: InsertedEntry): Uint8Array {
 
 /**
  * Streams `source` to `destination` applying `plan`. Lines the plan does not touch are copied
- * byte for byte, with their original terminator.
+ * byte for byte, with their original terminator. A stream error (a full disk) or a stopped
+ * `signal` ends the write with an error; the caller removes the destination.
  */
 export async function writeRewritten(
   source: string,
   destination: string,
   scan: TranscriptScan,
   plan: RewritePlan,
+  options?: {
+    readonly signal?: AbortSignal | undefined;
+    readonly openStream?: (destination: string) => NodeStream.Writable;
+  },
 ): Promise<void> {
   const summaries = new Map<number, LineSummary>();
   for (const line of scan.lines) summaries.set(line.index, line);
-  const out = NodeFS.createWriteStream(destination, { flags: "wx" });
+  const out =
+    options?.openStream?.(destination) ??
+    NodeFS.createWriteStream(destination, { flags: "wx", mode: 0o600 });
+  let streamError: Error | null = null;
+  out.on("error", (error: Error) => {
+    streamError ??= error;
+  });
+  const waitForDrain = () =>
+    new Promise<void>((resolve, reject) => {
+      const onDrain = () => {
+        out.off("error", onError);
+        resolve();
+      };
+      const onError = (error: Error) => {
+        out.off("drain", onDrain);
+        reject(error);
+      };
+      out.once("drain", onDrain);
+      out.once("error", onError);
+    });
   const write = async (bytes: Uint8Array) => {
-    if (!out.write(bytes)) await NodeEvents.EventEmitter.once(out, "drain");
+    if (streamError !== null) throw streamError;
+    options?.signal?.throwIfAborted();
+    if (!out.write(bytes)) await waitForDrain();
   };
   const newline = new Uint8Array([0x0a]);
   try {
@@ -589,43 +642,40 @@ export async function writeRewritten(
     });
   } finally {
     out.end();
-    await NodeEvents.EventEmitter.once(out, "close");
+    await NodeStreamPromises.finished(out).catch((error: Error) => {
+      streamError ??= error;
+    });
   }
+  if (streamError !== null) throw streamError;
 }
-
-export const revisionOf = (info: { readonly size: number; readonly mtimeMs: number }): string =>
-  `${info.size}:${info.mtimeMs}`;
 
 /**
  * Applies operations to the file as it was read at `expectedRevision`: refuses when the file
  * changed since, takes the copy, writes a temporary file beside it and renames it over the
- * original only when the file is still at that revision.
+ * original only when the file is still at that revision. One write per file at a time.
  */
-export async function applyToFile<Copy>(input: {
+export function applyToFile<Copy>(input: {
   readonly path: string;
   readonly expectedRevision: string;
   readonly operations: ReadonlyArray<EditOperation>;
   readonly makeCopy: () => Promise<Copy>;
+  readonly signal?: AbortSignal | undefined;
 }): Promise<{ readonly revision: string; readonly copy: Copy }> {
-  const { path, expectedRevision } = input;
-  if (revisionOf(await NodeFSP.stat(path)) !== expectedRevision) {
-    throw new TranscriptEditRefusal("conflict", "The transcript changed since it was read.");
-  }
-  const scan = await scanTranscript(path);
-  const plan = planRewrite(scan, input.operations);
-  assertPlanKeepsChain(scan, plan);
-  const copy = await input.makeCopy();
-  const temporary = `${path}.editor-tmp`;
-  await NodeFSP.rm(temporary, { force: true });
-  try {
-    await writeRewritten(path, temporary, scan, plan);
+  const { path, expectedRevision, signal } = input;
+  return withPathLock(path, async () => {
     if (revisionOf(await NodeFSP.stat(path)) !== expectedRevision) {
-      throw new TranscriptEditRefusal("conflict", "The transcript changed while it was written.");
+      throw new TranscriptEditRefusal("conflict", "The transcript changed since it was read.");
     }
-    await NodeFSP.rename(temporary, path);
-  } catch (error) {
-    await NodeFSP.rm(temporary, { force: true });
-    throw error;
-  }
-  return { revision: revisionOf(await NodeFSP.stat(path)), copy };
+    const scan = await scanTranscript(path);
+    const plan = planRewrite(scan, input.operations);
+    assertPlanKeepsChain(scan, plan);
+    const copy = await input.makeCopy();
+    await replaceFile({
+      path,
+      expectedRevision,
+      signal,
+      write: (temporary) => writeRewritten(path, temporary, scan, plan, { signal }),
+    });
+    return { revision: revisionOf(await NodeFSP.stat(path)), copy };
+  });
 }
