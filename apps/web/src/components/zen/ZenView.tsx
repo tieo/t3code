@@ -18,6 +18,7 @@ import { ZenSentCard } from "./ZenSentCard";
 import { useKeyboardInset } from "./useKeyboardInset";
 import { useZenNow, useZenQueue } from "./useZenQueue";
 import { zenThreadKey } from "./zen.logic";
+import { zenLeft } from "./zenLeft";
 import { zenKeyAction, zenKeyBlocked, type ZenKeyContext, zenNextQuestion } from "./zenKeys";
 import { zenCanUndo, zenCardView, zenItemActions } from "./zenMachine";
 import { zenDigestNav, zenPickDigestChoice } from "./zenDigestDecision";
@@ -332,7 +333,7 @@ export function ZenView() {
     lastUndo !== null && lastUndo.action !== "answered" && lastUndo.action !== "replied"
       ? lastUndo
       : null;
-  const left = Math.max(0, items.length - (current !== null && !keptShown ? 1 : 0));
+  const left = keptShown ? items.length : zenLeft(items, current?.key ?? null);
 
   const back = () => {
     const state = useZenStore.getState();
