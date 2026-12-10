@@ -74,9 +74,11 @@ function groupDragOver(
 export function restrictBelowSidebarLabel(
   { transform, containerNodeRect, draggingNodeRect }: Parameters<Modifier>[0],
   offset: number,
+  // The list's content origin; a virtual list's rows sit in containers, not at its own top.
+  listTop = containerNodeRect?.top,
 ) {
-  if (!containerNodeRect || !draggingNodeRect) return transform;
-  const minimumY = containerNodeRect.top + offset - draggingNodeRect.top;
+  if (listTop === undefined || !draggingNodeRect) return transform;
+  const minimumY = listTop + offset - draggingNodeRect.top;
   return transform.y < minimumY ? { ...transform, y: minimumY } : transform;
 }
 
