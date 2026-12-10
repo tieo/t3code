@@ -186,6 +186,23 @@ describe("ServerLogger error reporting", () => {
     }),
   );
 
+  it.effect("leaves out interruptions, which shutdown and cancelled requests cause", () =>
+    Effect.gen(function* () {
+      const { reports, reporting } = capturingReporting();
+      yield* logInSpanThrough(
+        errorReportingConfig("Warn"),
+        Effect.gen(function* () {
+          yield* Effect.logError("refresh failed", Cause.interrupt());
+          yield* Effect.logWarning("stream failed", {
+            cause: "InterruptError: All fibers interrupted without error",
+          });
+        }),
+        reporting,
+      );
+      assert.deepStrictEqual(reports, []);
+    }),
+  );
+
   it.effect("reports warnings when the minimum level is Warn", () =>
     Effect.gen(function* () {
       const { reports, reporting } = capturingReporting();

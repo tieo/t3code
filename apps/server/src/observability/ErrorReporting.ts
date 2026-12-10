@@ -96,6 +96,24 @@ function firstCause(message: unknown, cause: Cause.Cause<unknown>): Cause.Cause<
   return cause;
 }
 
+// Shutdown and cancelled requests interrupt fibers; a pretty-printed cause keeps only its text.
+function isInterruption(cause: Cause.Cause<unknown>): boolean {
+  if (cause.reasons.length > 0 && Cause.hasInterruptsOnly(cause)) return true;
+  return cause.reasons.some((reason) => {
+    const value = Cause.isFailReason(reason)
+      ? reason.error
+      : Cause.isDieReason(reason)
+        ? reason.defect
+        : undefined;
+    if (typeof value === "string") return value.startsWith("InterruptError:");
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      (value as { readonly name?: unknown }).name === "InterruptError"
+    );
+  });
+}
+
 function logText(message: unknown): string | undefined {
   const parts = Array.isArray(message) ? message : [message];
   const text = parts.find((part): part is string => typeof part === "string");
@@ -110,6 +128,7 @@ export const logger = (
   Logger.make((options) => {
     if (!LogLevel.isGreaterThanOrEqualTo(options.logLevel, minLevel)) return;
     const cause = firstCause(options.message, options.cause);
+    if (isInterruption(cause)) return;
     const defect = cause.reasons.find(Cause.isDieReason);
     const failure = cause.reasons.find(Cause.isFailReason);
     const error = defect?.defect ?? failure?.error;
