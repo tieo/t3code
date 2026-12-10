@@ -16,6 +16,7 @@ import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
 import * as InfoItems from "../../../infoItems/InfoItems.ts";
+import * as Jobs from "../../../jobs/Jobs.ts";
 import * as OpenItems from "../../../openItems/OpenItems.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
@@ -65,6 +66,34 @@ const recordSend = Effect.fnUntraced(function* (
       ),
     );
   return recorded.openItemId === undefined ? sent : { ...sent, openItemId: recorded.openItemId };
+});
+
+const jobFailure = (error: Jobs.JobsError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error.reason === "not_found"
+        ? "task_not_found"
+        : error.reason === "invalid"
+          ? "invalid_request"
+          : "orchestration_error",
+    message: error.message,
+  });
+
+/** A thread runs jobs for itself; a client outside a thread, such as the CLI, names the thread. */
+const jobThread = Effect.fn("jobThread")(function* (threadId: ThreadId | undefined) {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  if (scope.thread !== undefined) {
+    if (threadId === undefined || threadId === scope.thread.threadId) return scope.thread.threadId;
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: "A thread starts T3 jobs only for itself; leave threadId out.",
+    });
+  }
+  if (threadId !== undefined) return threadId;
+  return yield* new OrchestratorMcpFailure({
+    code: "target_required",
+    message: "Pass the thread to wake: threadId, or T3CODE_THREAD_ID for `t3 job run`.",
+  });
 });
 
 const handlers = {
@@ -121,14 +150,21 @@ const handlers = {
     Effect.gen(function* () {
       const { scope, threads } = yield* readCaller();
       const caller = yield* McpInvocationContext.requireThreadScope(scope, "t3_background_wait");
+      // A T3 job always wakes its thread once it ends, so naming one only confirms it is this thread's.
+      const jobs = yield* (yield* Jobs.Jobs)
+        .matchThreadJobs({ threadId: caller.thread.threadId, ids: input.taskIds })
+        .pipe(Effect.mapError(jobFailure));
+      const taskIds = input.taskIds.filter((id) => !jobs.includes(id));
+      if (taskIds.length === 0) return { matched: jobs, unmatched: [] };
       return yield* threads
         .awaitBackgroundTasks({
           threadId: caller.thread.threadId,
-          taskIds: input.taskIds,
+          taskIds,
           awaited: input.waiting ?? true,
           needsUserAction: input.needsUserAction === true,
         })
         .pipe(
+          Effect.map((result) => ({ ...result, matched: [...jobs, ...result.matched] })),
           Effect.mapError(
             (cause) =>
               new OrchestratorMcpFailure({
@@ -142,6 +178,28 @@ const handlers = {
               }),
           ),
         );
+    }),
+  ),
+  t3_job_start: McpToolAccess.writesOwnerWork("run commands on this machine", (input) =>
+    Effect.gen(function* () {
+      const threadId = yield* jobThread(input.threadId);
+      return yield* (yield* Jobs.Jobs)
+        .start({
+          threadId,
+          command: input.command,
+          cwd: input.cwd,
+          label: input.label,
+          maxRunMinutes: input.maxRunMinutes,
+        })
+        .pipe(Effect.mapError(jobFailure));
+    }),
+  ),
+  t3_job_stop: McpToolAccess.writesOwnerWork("stop commands on this machine", (input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      return yield* (yield* Jobs.Jobs)
+        .stop({ threadId: scope.thread?.threadId, jobId: input.jobId })
+        .pipe(Effect.mapError(jobFailure));
     }),
   ),
   schedule_task: McpToolAccess.either(
