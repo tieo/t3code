@@ -6,6 +6,7 @@ import {
   ComposerDictationLevel,
   ComposerDictationLevelPill,
   ComposerSpeechControls,
+  ComposerSpeechUnavailableButton,
 } from "~/components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import { cn } from "~/lib/utils";
@@ -97,6 +98,8 @@ export function TextFieldSpeechControls({
           onCancel={speech.cancel}
           onSkipPostProcessing={speech.skipPostProcessing}
         />
+      ) : speech.unavailable ? (
+        <ComposerSpeechUnavailableButton size="compact" unavailable={speech.unavailable} />
       ) : null}
       <VoiceInputSetup
         environmentId={speech.transcriptionEnvironmentId}
