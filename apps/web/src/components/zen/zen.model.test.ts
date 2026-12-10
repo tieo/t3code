@@ -3091,7 +3091,14 @@ function check(world: World) {
         const was = truth(world, id, win.author);
         if (was === "waiting" || was === "here" || win.detail.pending.includes(id)) continue;
         if (id === card.requestId && banner === was) continue;
-        if ((win.unknown.get(id)?.size ?? 0) > 0 && was === "elsewhere") continue;
+        // An outcome stays unknown here until the store says the command was not counted; one
+        // handed on to another page stays unknown only once that page lost it unstored.
+        const unknown = [...(win.unknown.get(id) ?? [])].filter(
+          (commandId) =>
+            world.gone[`refused:${commandId}`] === undefined &&
+            (!world.givenUp.has(commandId) || lostWithClosedPage(world, commandId)),
+        );
+        if (unknown.length > 0 && was === "elsewhere") continue;
         // The other window's answer took the place of one given here while this one did not look.
         if (was === "elsewhere" && unseenReplacement(world, win, id)) continue;
         // An answer waiting in the outbox may yet be the one that took it, whichever window sends it,
