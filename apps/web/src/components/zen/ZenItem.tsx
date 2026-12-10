@@ -78,7 +78,12 @@ import {
 import { zenNextQuestion } from "./zenKeys";
 import type { ZenOutboxEntry } from "./zenOutbox";
 import { createZenTargetDraft, zenSubmitToTarget } from "./zenTargetSend";
-import { zenTargetMatches, zenTargetOfSession, type ZenTarget } from "./zenTargets";
+import {
+  zenNewThreadTargets,
+  zenTargetMatches,
+  zenTargetOfSession,
+  type ZenTarget,
+} from "./zenTargets";
 import { useZenNow } from "./useZenQueue";
 import { useZenSendMessage, type ZenSendTiming } from "./useZenSendMessage";
 import {
@@ -959,33 +964,20 @@ function ZenItemDock({
   const matches = picking
     ? zenTargetMatches(
         [
-          ...[...threads.values()].map((shell) => ({
-            ref: { environmentId: shell.environmentId, threadId: shell.id },
-            newIn: null,
-            title: shell.title,
-            project: projects.get(`${shell.environmentId}:${shell.projectId}`)?.title ?? null,
-            state: shell.latestRun?.status ?? null,
-          })),
-          // A project can start a thread only when it names the model to start it with.
-          ...[...projects.values()].flatMap((project) =>
-            project.defaultModelSelection === null
-              ? []
-              : [
-                  {
-                    ref: null,
-                    newIn: {
-                      environmentId: project.environmentId,
-                      projectId: project.id,
-                      modelSelection: project.defaultModelSelection,
-                    },
-                    title: gt`New thread in ${{ project: project.title }}`,
-                    project: project.title,
-                    state: null,
-                  },
-                ],
+          ...[...threads.values()].map((shell) =>
+            zenTargetOfSession(
+              shell,
+              projects.get(`${shell.environmentId}:${shell.projectId}`)?.title ?? null,
+            ),
+          ),
+          ...zenNewThreadTargets(
+            [...projects.values()],
+            thread?.modelSelection ?? null,
+            (title) => gt`New thread in ${{ project: title }}`,
           ),
         ],
         text.startsWith("@") ? text.slice(1) : "",
+        thread?.projectId ?? null,
       )
     : [];
   const pick = (next: ZenTarget) => {

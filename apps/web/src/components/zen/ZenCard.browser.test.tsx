@@ -15,6 +15,7 @@ import { ZenCardHeader, ZenDigestBody, ZenDoneButton } from "./ZenCardParts";
 import { ZenCornerCount } from "./ZenCorner";
 import { ZenDock } from "./ZenDock";
 import { ZenOption } from "./ZenOption";
+import { ZenTargetChip } from "./ZenTargetPicker";
 import { ZenQuestions, zenAnswerLabel } from "./ZenQuestions";
 import { ZenStage } from "./ZenStage";
 import { zenDigestView } from "./zenDigest.logic";
@@ -514,5 +515,37 @@ describe("an option row", () => {
       .querySelector("[data-zen-option]")!
       .getBoundingClientRect().height;
     expect(height).toBeLessThanOrEqual(64);
+  });
+});
+
+describe("the target chip", () => {
+  const chip = (newIn: boolean) => (
+    <ZenTargetChip
+      target={
+        {
+          ref: newIn ? null : ({ environmentId: "e", threadId: "t" } as never),
+          newIn: newIn
+            ? ({ environmentId: "e", projectId: "p", modelSelection: {} } as never)
+            : null,
+          title: newIn ? "New thread in PowerPrompt" : "Hexkeys",
+          project: "PowerPrompt",
+          state: null,
+        } as never
+      }
+      timing="after"
+      sent={false}
+      onTiming={() => {}}
+      onReopen={() => {}}
+      onClear={() => {}}
+    />
+  );
+
+  it("names the project for a new thread and has no timing switch there", async () => {
+    await using fresh = await render(chip(true), { container: tall(600, 200) });
+    expect(fresh.container.textContent).toContain("New thread in PowerPrompt");
+    expect(fresh.container.textContent).not.toContain("After this turn");
+    expect(fresh.container.textContent).not.toContain("Interrupt now");
+    await using session = await render(chip(false), { container: tall(600, 200) });
+    expect(session.container.textContent).toContain("After this turn");
   });
 });

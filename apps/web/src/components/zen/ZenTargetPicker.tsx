@@ -88,22 +88,24 @@ export function ZenTargetChip({
         <span className="truncate">{target.title}</span>
         {sent ? <CheckIcon className="size-3.5 shrink-0" aria-label={gt`Sent`} /> : null}
       </SharedTooltipTrigger>
-      <span className="inline-flex rounded-md border border-border/60 p-0.5" role="group">
-        {(["after", "interrupt"] as const).map((value) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={timing === value}
-            onClick={() => onTiming(value)}
-            className={cn(
-              "rounded px-2 py-0.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-              timing === value ? "bg-accent text-foreground" : "text-muted-foreground",
-            )}
-          >
-            {value === "after" ? gt`After this turn` : gt`Interrupt now`}
-          </button>
-        ))}
-      </span>
+      {target.newIn !== null ? null : (
+        <span className="inline-flex rounded-md border border-border/60 p-0.5" role="group">
+          {(["after", "interrupt"] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={timing === value}
+              onClick={() => onTiming(value)}
+              className={cn(
+                "rounded px-2 py-0.5 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+                timing === value ? "bg-accent text-foreground" : "text-muted-foreground",
+              )}
+            >
+              {value === "after" ? gt`After this turn` : gt`Interrupt now`}
+            </button>
+          ))}
+        </span>
+      )}
       <Button
         size="icon-sm"
         variant="ghost-muted"

@@ -1,7 +1,12 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { zenTargetMatches, zenTargetOfSession, type ZenTarget } from "./zenTargets";
+import {
+  zenNewThreadTargets,
+  zenTargetMatches,
+  zenTargetOfSession,
+  type ZenTarget,
+} from "./zenTargets";
 
 const target = (title: string, project: string | null): ZenTarget => ({
   ref: { environmentId: "e", threadId: title } as unknown as ScopedThreadRef,
@@ -65,5 +70,43 @@ describe("zenTargetOfSession", () => {
       project: "PowerPrompt",
       state: "running",
     });
+  });
+});
+
+describe("new thread rows", () => {
+  const project = (id: string, title: string, model: unknown) =>
+    ({ environmentId: "e", id, title, defaultModelSelection: model }) as never;
+  const model = { instanceId: "i", model: "m" } as never;
+
+  it("offers the card's project first and no other project until he types", () => {
+    const rows = zenNewThreadTargets(
+      [project("p1", "PowerPrompt", model), project("p2", "Hexkeys", model)],
+      model,
+      (title) => `New thread in ${title}`,
+    );
+    const shown = zenTargetMatches([...all, ...rows], "", "p1");
+    expect(shown.filter((entry) => entry.newIn !== null).map((entry) => entry.title)).toEqual([
+      "New thread in PowerPrompt",
+    ]);
+  });
+
+  it("lists other projects as he types, the card's own first", () => {
+    const rows = zenNewThreadTargets(
+      [project("p1", "Hex tools", model), project("p2", "Hexkeys", model)],
+      model,
+      (title) => `New thread in ${title}`,
+    );
+    const shown = zenTargetMatches(rows, "hex", "p2");
+    expect(shown.map((entry) => entry.title)).toEqual([
+      "New thread in Hexkeys",
+      "New thread in Hex tools",
+    ]);
+  });
+
+  it("starts a project with no default model on the given fallback, or offers none", () => {
+    const bare = [project("p1", "PowerPrompt", null)];
+    const label = (title: string) => `New thread in ${title}`;
+    expect(zenNewThreadTargets(bare, model, label)[0]?.newIn?.modelSelection).toBe(model);
+    expect(zenNewThreadTargets(bare, null, label)).toEqual([]);
   });
 });

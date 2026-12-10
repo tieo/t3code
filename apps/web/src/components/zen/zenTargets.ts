@@ -1,4 +1,7 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, ModelSelection, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 
 /** A session the reply can be written to with @. */
@@ -26,16 +29,29 @@ const MAX_NEW = 3;
 export function zenTargetMatches(
   targets: ReadonlyArray<ZenTarget>,
   query: string,
+  cardProjectId: string | null = null,
 ): ReadonlyArray<ZenTarget> {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const scored: Array<{ target: ZenTarget; rank: number }> = [];
   for (const target of targets) {
+    // Another project starts a thread only once he types its name; the card's own is always there.
+    if (
+      target.newIn !== null &&
+      words.length === 0 &&
+      (cardProjectId === null || target.newIn.projectId !== cardProjectId)
+    )
+      continue;
     const haystack = `${target.project ?? ""} ${target.title}`.toLowerCase();
     if (!words.every((word) => haystack.includes(word))) continue;
     const first = words[0];
     scored.push({
       target,
-      rank: first !== undefined && target.title.toLowerCase().startsWith(first) ? 0 : 1,
+      rank:
+        target.newIn !== null && target.newIn.projectId === cardProjectId
+          ? -1
+          : first !== undefined && target.title.toLowerCase().startsWith(first)
+            ? 0
+            : 1,
     });
   }
   const ordered = scored
@@ -59,4 +75,36 @@ export function zenTargetOfSession(
     project,
     state: shell.latestRun?.status ?? null,
   };
+}
+
+/**
+ * "New thread in <project>" rows. A project starts a thread on its default model, else on the
+ * given fallback (the card's own thread's); with neither it offers none, since nothing says what
+ * to start it with.
+ */
+export function zenNewThreadTargets(
+  projects: ReadonlyArray<
+    Pick<EnvironmentProject, "environmentId" | "id" | "title" | "defaultModelSelection">
+  >,
+  fallback: ModelSelection | null,
+  label: (project: string) => string,
+): ReadonlyArray<ZenTarget> {
+  return projects.flatMap((project) => {
+    const modelSelection = project.defaultModelSelection ?? fallback;
+    return modelSelection === null
+      ? []
+      : [
+          {
+            ref: null,
+            newIn: {
+              environmentId: project.environmentId,
+              projectId: project.id,
+              modelSelection,
+            },
+            title: label(project.title),
+            project: project.title,
+            state: null,
+          },
+        ];
+  });
 }
