@@ -1801,7 +1801,7 @@ describe("EnvironmentRegistry routes", () => {
     }),
   );
 
-  it.effect("pairing a listed environment at a new address names it instead of adding it", () =>
+  it.effect("pairing at a new address that claims a listed environment adds nothing", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness(
         [LAN_TARGET],
@@ -1810,32 +1810,42 @@ describe("EnvironmentRegistry routes", () => {
       );
       yield* Effect.gen(function* () {
         const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-        const forwarded = new BearerConnectionTarget({
+        const claimed = new BearerConnectionTarget({
           ...LAN_TARGET,
-          connectionId: "bearer:forward",
+          connectionId: "bearer:claimed",
         });
-        const forwardedProfile = new BearerConnectionProfile({
+        const claimedProfile = new BearerConnectionProfile({
           ...LAN_PROFILE,
-          connectionId: forwarded.connectionId,
-          httpBaseUrl: "https://t3.example.test/peers/env/",
-          wsBaseUrl: "wss://t3.example.test/peers/env/",
+          connectionId: claimed.connectionId,
+          httpBaseUrl: "https://elsewhere.example.test/",
+          wsBaseUrl: "wss://elsewhere.example.test/",
         });
+        // The id is only the server's claim: no one-click pairing joins it to the entry.
         const refused = yield* Effect.flip(
-          registry.register(lanRegistration(forwarded, forwardedProfile), {
-            knownAddressOnly: true,
-          }),
+          registry.register(lanRegistration(claimed, claimedProfile), { knownAddressOnly: true }),
         );
-        expect(refused).toMatchObject({ savedEnvironmentId: LAN_TARGET.environmentId });
+        expect(refused).toMatchObject({ _tag: "ConnectionBlockedError" });
+        expect(refused).not.toHaveProperty("savedEnvironmentId");
         expect(routesOf(yield* Ref.get(harness.storedTargets), LAN_TARGET.environmentId)).toEqual([
           LAN_TARGET,
         ]);
 
-        // Pairing again for that environment joins the address to the one entry.
-        yield* registry.register(lanRegistration(forwarded, forwardedProfile));
+        // Pairing the address the entry already has replaces that route's credential.
+        const repaired = new BearerConnectionTarget({
+          ...LAN_TARGET,
+          connectionId: "bearer:again",
+        });
+        yield* registry.register(
+          lanRegistration(
+            repaired,
+            new BearerConnectionProfile({ ...LAN_PROFILE, connectionId: repaired.connectionId }),
+          ),
+          { knownAddressOnly: true },
+        );
         expect((yield* SubscriptionRef.get(registry.entries)).size).toBe(1);
-        const routes = routesOf(yield* Ref.get(harness.storedTargets), LAN_TARGET.environmentId);
-        expect(routes).toHaveLength(2);
-        expect(routes).toEqual(expect.arrayContaining([forwarded, LAN_TARGET]));
+        expect(routesOf(yield* Ref.get(harness.storedTargets), LAN_TARGET.environmentId)).toEqual([
+          repaired,
+        ]);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
     }),
   );
