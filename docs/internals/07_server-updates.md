@@ -42,3 +42,6 @@ backend.
 - Cap consecutive crash recoveries per unfinished turn so a crashing turn cannot loop forever.
 - Never auto-continue a turn that is archived, settled, snoozed, user-stopped, or waiting on a
   blocking user action (approval, question, or secret).
+- A provider's own background shells die with its process. T3 jobs (`t3_job_start`, `t3 job run`)
+  run in a detached runner instead, which a restart leaves running; whichever server sees the job
+  end wakes its thread once, keyed by the job's command id so a second server never repeats it.
