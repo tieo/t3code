@@ -617,6 +617,7 @@ const make = Effect.gen(function* () {
           title: title === "" ? "Untitled thread" : title,
           providerInstanceId: thread.providerInstanceId,
           modelSelection: { instanceId: thread.providerInstanceId, model },
+          importedModelSelection: true,
           runtimeMode,
           interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
           branch: outcome.worktree?.branch ?? null,
