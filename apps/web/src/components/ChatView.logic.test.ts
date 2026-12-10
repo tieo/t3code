@@ -932,7 +932,10 @@ describe("deriveThreadPendingBackgroundTasks", () => {
             },
           },
         ),
-      ).toEqual([{ taskId: "shell-1", description: "sleep 600", kind: "command" }]);
+      ).toEqual([
+        // The run that started it decides whether it is a wait the last turn left running.
+        { taskId: "shell-1", description: "sleep 600", kind: "command", runId: "run-1" },
+      ]);
     },
   );
 });
