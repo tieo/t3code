@@ -166,6 +166,35 @@ it.effect("sets the selected browser session cookies through the HTTP route", ()
           expect(restrictedCookies).toHaveLength(1);
           expect(restrictedCookies[0]).toMatch(/^t3_session_/);
           expect(restrictedCookies[0]).not.toContain("t3_dev_session_");
+
+          // Pairing this browser again replaces its cookie session, even beside a header.
+          const restrictedCookieHeader = restrictedCookies[0]?.split(";", 1)[0] ?? "";
+          const nextPairing = (await (
+            await environmentA.handler(
+              postJson(
+                "/api/auth/pairing-token",
+                { scopes: ["orchestration:read"] },
+                { cookie: devCookieHeader },
+              ),
+              requestContext,
+            )
+          ).json()) as { credential: string };
+          const repairedResponse = await environmentA.handler(
+            postJson(
+              "/api/auth/browser-session",
+              { credential: nextPairing.credential },
+              { cookie: restrictedCookieHeader, authorization: "Bearer unrelated-session" },
+            ),
+            requestContext,
+          );
+          expect(repairedResponse.status).toBe(200);
+          const replacedSession = await environmentA.handler(
+            new Request("http://127.0.0.1/api/auth/session", {
+              headers: { cookie: restrictedCookieHeader },
+            }),
+            requestContext,
+          );
+          expect(await replacedSession.json()).toMatchObject({ authenticated: false });
         }),
       ([environmentA, environmentB]) =>
         Effect.promise(() => Promise.all([environmentA.dispose(), environmentB.dispose()])),
