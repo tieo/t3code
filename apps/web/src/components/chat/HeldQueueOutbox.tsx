@@ -44,7 +44,6 @@ import {
   CalendarClockIcon,
   CircleStopIcon,
   ClockIcon,
-  GaugeIcon,
   InboxIcon,
   MessagesSquareIcon,
   PencilIcon,
@@ -102,9 +101,9 @@ function updateSendingThreadKeys(
 }
 
 const TONE_ACCENT_CLASS: Record<HeldQueueTone, string> = {
+  quiet: "text-muted-foreground",
   warning: "text-warning-foreground",
   error: "text-error-foreground",
-  info: "text-info-foreground",
 };
 
 export function HeldQueueStatusIcon({
@@ -121,8 +120,8 @@ export function HeldQueueStatusIcon({
       return <CircleStopIcon aria-hidden className={cn("size-3 shrink-0", className)} />;
     case "triangle-alert":
       return <TriangleAlertIcon aria-hidden className={cn("size-3 shrink-0", className)} />;
-    case "gauge":
-      return <GaugeIcon aria-hidden className={cn("size-3 shrink-0", className)} />;
+    case "clock":
+      return <ClockIcon aria-hidden className={cn("size-3 shrink-0", className)} />;
     case "loader":
       return <Spinner size="xs" aria-hidden className={className} />;
     case "inbox":
@@ -252,7 +251,7 @@ function HeldQueueOutboxView({
 
   const content = (
     <ComposerBanner.Surface
-      variant={presentation.tone}
+      variant={presentation.tone === "quiet" ? "default" : presentation.tone}
       dashed
       detached={detached}
       data-held-queue-outbox="true"
