@@ -7,6 +7,7 @@ import { enableCliCompileCache } from "./cliCompileCache.ts";
 const TOOLS_CLI_COMMANDS: ReadonlySet<string | undefined> = new Set([
   "thread",
   "open-items",
+  "job",
   "export",
 ]);
 
@@ -44,6 +45,9 @@ export async function runCliCommand() {
   } else if (command === "acp-mcp-bridge" || command === "acp-mcp-call") {
     const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");
     await runAcpMcpCliFastPath(command, process.argv.slice(3));
+  } else if (command === "__job-runner") {
+    const { runJobRunnerCli } = await import("./jobs/jobRunner.ts");
+    await runJobRunnerCli(process.argv.slice(3));
   } else if (command === "__speech-worker") {
     const mode = process.argv[3];
     if (mode === "synthesis") {
