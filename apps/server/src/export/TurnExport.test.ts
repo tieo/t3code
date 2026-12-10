@@ -1,10 +1,12 @@
 import { expect, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { runMigrations } from "../persistence/Migrations.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { exportTurns } from "./TurnExport.ts";
 
@@ -393,4 +395,41 @@ it.effect("a thread created or deleted after the cursor is named by the next cal
       ]),
     );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "a database the server has not migrated yet is read from the event log, and the cursor stays an event sequence",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 133 });
+      yield* insertRun({
+        driver: "codex",
+        threadId: "thread:behind",
+        runId: "run:behind",
+        startedAt: "2026-12-10T10:00:00.000Z",
+        completedAt: "2026-12-10T10:00:10.000Z",
+        toolMs: 100,
+      });
+      yield* sql`INSERT INTO orchestration_events ${sql.insert({
+        sequence: 7,
+        event_id: "event:completed",
+        aggregate_kind: "thread",
+        stream_id: "thread:behind",
+        stream_version: 1,
+        event_type: "run.updated",
+        occurred_at: "2026-12-10T10:00:10.000Z",
+        actor_kind: "system",
+        payload_json: JSON.stringify({
+          id: "run:behind",
+          threadId: "thread:behind",
+          status: "completed",
+        }),
+        metadata_json: "{}",
+      })}`;
+      const lines = yield* exportLines({ since: 0 });
+      expect(kinds(lines, "turn").map((turn) => turn.runId)).toEqual(["run:behind"]);
+      expect(kinds(lines, "cursor")).toEqual([{ kind: "cursor", next: 7, more: false }]);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );
