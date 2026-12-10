@@ -62,8 +62,6 @@ export * from "./project.ts";
 export * from "./workspaceFolders.ts";
 export * from "./filesystem.ts";
 export * from "./agentSessions.ts";
-export * from "./sessionEditorTabs.ts";
-export * from "./sessionEditor.ts";
 export * from "./sessionEditor.ts";
 export * from "./sessionEditorTabs.ts";
 export * from "./sessionEditorPending.ts";
