@@ -42,8 +42,16 @@ const EARLIER_LIMIT = 3;
 const ETA_HISTORY_LIMIT = 6;
 /** The quote of a turn's last message a request card shows. */
 const TURN_END_QUOTE_LENGTH = 400;
+/**
+ * One result check at the default check model's list price (GPT-6 Luna, $0.10 per million input
+ * tokens, $0.50 per million output), counted uncached: Codex's fixed prefix of about 11.3k tokens,
+ * the check prompt of at most about 1.9k, and an answer of about 150.
+ */
+const RESULT_CHECK_COST_USD = 0.0014;
+/** What one model's result checks may cost in 24 hours, in USD. */
+export const RESULT_CHECK_BUDGET_USD = 0.5;
 /** Result checks one model's turns may cost in 24 hours; beyond it its turns go unchecked. */
-export const RESULT_CHECKS_PER_DAY = 100;
+export const RESULT_CHECKS_PER_DAY = Math.floor(RESULT_CHECK_BUDGET_USD / RESULT_CHECK_COST_USD);
 /** How long finished rows are kept. */
 const KEEP_DAYS = 30;
 /** Rows each key keeps past that, for its history and how long its runs took. */
@@ -717,6 +725,7 @@ const make = Effect.gen(function* () {
         feltMissesToday: felt?.count ?? 0,
         checksToday: checks?.count ?? 0,
         checksPerDay: RESULT_CHECKS_PER_DAY,
+        checkCostTodayUsd: (checks?.count ?? 0) * RESULT_CHECK_COST_USD,
         showing: state?.showing === 1,
         ...(state?.since == null ? {} : { showingSince: state.since }),
         lowSince: state?.lowSince ?? null,
