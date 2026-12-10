@@ -345,7 +345,7 @@ export function ZenDoneButton({
         <ClockIcon />
       )}
       {gt`Done`}
-      <CornerDownLeftIcon />
+      {phone ? null : <CornerDownLeftIcon />}
     </Button>
   );
 }
