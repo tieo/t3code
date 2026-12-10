@@ -1,9 +1,11 @@
 // `t3 export turns` reads the local database read-only, so a monitor follows every provider's
 // turns without each provider's transcript format. It reads the projections, never the event log,
-// which keeps about a day; its cursor is a completion time, the same for every driver.
-import * as Clock from "effect/Clock";
+// which keeps about a day, and pages by commit order (see migration 134), not by any time.
+import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { turnCheckOf } from "../orchestration-v2/TurnEndCheckReactor.ts";
@@ -11,14 +13,31 @@ import { turnCheckOf } from "../orchestration-v2/TurnEndCheckReactor.ts";
 type Json = Record<string, unknown>;
 type ExportLine = Json & { readonly kind: string };
 
-const BATCH_RUNS = 2000;
-const BATCH_ITEMS = 5000;
+/** Export stamps one call reads at most. */
+const PAGE_ENTRIES = 3000;
+/** Rows whose payloads one batch of queries reads. */
+const CHUNK = 200;
 const INPUT_LIMIT = 20_000;
 const RESULT_HEAD = 2000;
-/** A row written this recently may belong to a transaction still committing, so the cursor stays behind it. */
-const SETTLE_MS = 5000;
-/** Cursors below this are event sequences of the version that read the event log; times are above it. */
-const EVENT_SEQUENCE_CURSOR_BELOW = 100_000_000_000;
+/** Stamps start above this; a cursor below it is an event sequence of the version before them. */
+const EXPORT_SEQ_FLOOR = 1_000_000_000_000;
+const TOOL_TYPES = [
+  "command_execution",
+  "dynamic_tool",
+  "file_change",
+  "file_search",
+  "web_search",
+  "subagent",
+];
+
+export class ExportNotReadyError extends Schema.TaggedError<ExportNotReadyError>()(
+  "ExportNotReadyError",
+  {},
+) {
+  override get message(): string {
+    return "This machine's database predates the export index; start the server once to migrate it.";
+  }
+}
 
 const parse = (text: string | null | undefined): Json => {
   if (!text) return {};
@@ -99,214 +118,314 @@ const effortOf = (modelSelection: Json): unknown => {
   return options.map(obj).find((option) => /effort|reasoning/i.test(str(option.id) ?? ""))?.value;
 };
 
-const isoOf = (epochMs: number): string => DateTime.formatIso(DateTime.makeUnsafe(epochMs));
-const epochOf = (iso: string): number => Date.parse(iso);
+const isoOf = (iso: string | undefined): string | undefined => {
+  const ms = Date.parse(iso ?? "");
+  return Number.isFinite(ms) ? DateTime.formatIso(DateTime.makeUnsafe(ms)) : undefined;
+};
+
+const chunksOf = <A>(items: ReadonlyArray<A>, size: number): ReadonlyArray<ReadonlyArray<A>> =>
+  Array.from({ length: Math.ceil(items.length / size) }, (_, index) =>
+    items.slice(index * size, (index + 1) * size),
+  );
+
+type Entry = { readonly seq: number; readonly kind: string; readonly id: string; readonly at: string };
+type Row = { readonly key: string; readonly payload: string };
+
+const groupBy = <R extends { readonly key: string }>(rows: ReadonlyArray<R>) => {
+  const groups = new Map<string, Array<R>>();
+  for (const row of rows) groups.set(row.key, [...(groups.get(row.key) ?? []), row]);
+  return groups;
+};
 
 /**
- * Cuts a batch that filled (`limit + 1` rows came back) at an instant boundary, so a later call
- * reading after `upTo` never skips a row that shares its time with one already read.
+ * Every completed run, finished tool call of a thread without runs, and thread stamped after the
+ * `since` cursor, as JSON lines in commit order, then a cursor line naming the stamp the next call
+ * continues after. A cursor from the event-sequence version continues from that event's time.
  */
-function trimToInstant<Row>(
-  rows: ReadonlyArray<Row>,
-  limit: number,
-  instantOf: (row: Row) => string,
-): { readonly kept: ReadonlyArray<Row>; readonly upTo: string | null } {
-  if (rows.length <= limit) return { kept: rows, upTo: null };
-  const firstUnread = instantOf(rows[limit] as Row);
-  const kept = rows.slice(0, limit).filter((row) => instantOf(row) < firstUnread);
-  // A batch inside one instant cannot be split, so it is read whole.
-  if (kept.length === 0) return { kept: rows.slice(0, limit), upTo: instantOf(rows[0] as Row) };
-  return { kept, upTo: instantOf(kept.at(-1) as Row) };
-}
-
-/**
- * Every run that completed after the `since` cursor (and by `until`, when given) and every
- * finished tool call of a thread without runs, as JSON lines in completion order, then a cursor
- * line naming the time the next call continues after. A cursor from the event-sequence version
- * continues from that event's time.
- */
-export const exportTurns = Effect.fn("TurnExport.exportTurns")(function* (input: {
+export const exportTurns = (input: {
   readonly since: number;
   readonly until?: string | undefined;
-}) {
-  const sql = yield* SqlClient.SqlClient;
-  const lines: Array<ExportLine> = [];
-  const now = yield* Clock.currentTimeMillis;
+}) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const [ready] = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'orchestration_v2_export_order'`;
+      if (ready === undefined) return yield* new ExportNotReadyError();
 
-  // An earlier version's cursor was an event sequence: continue from the time of that event.
-  const cursorTime = Effect.fnUntraced(function* (cursor: number) {
-    if (cursor <= 0 || cursor >= EVENT_SEQUENCE_CURSOR_BELOW) return Math.max(cursor, 0);
-    const [event] = yield* sql<{ readonly at: string }>`
-      SELECT occurred_at AS at FROM orchestration_events
-      WHERE sequence <= ${cursor} ORDER BY sequence DESC LIMIT 1`;
-    return event === undefined ? 0 : epochOf(event.at);
-  });
-  const sinceMs = yield* cursorTime(input.since);
-  const sinceIso = sinceMs === 0 ? "" : isoOf(sinceMs);
-  const settledIso = isoOf(now - SETTLE_MS);
-  const untilMs = input.until === undefined ? Number.NaN : epochOf(input.until);
-  const boundIso = untilMs < now - SETTLE_MS ? isoOf(untilMs) : settledIso;
-
-  const runRows = yield* sql<{
-    readonly runId: string;
-    readonly completedAt: string;
-    readonly payload: string;
-  }>`
-    SELECT run_id AS "runId", completed_at AS "completedAt", payload_json AS payload
-    FROM orchestration_v2_projection_runs
-    WHERE status = 'completed' AND completed_at > ${sinceIso} AND completed_at <= ${boundIso}
-    ORDER BY completed_at, run_id LIMIT ${BATCH_RUNS + 1}`;
-  const runBatch = trimToInstant(runRows, BATCH_RUNS, (row) => row.completedAt);
-
-  // Items of a thread without runs (a subagent's) name no run, so they are read by their own time.
-  const itemRows = yield* sql<{
-    readonly threadId: string;
-    readonly updatedAt: string;
-    readonly payload: string;
-  }>`
-    SELECT thread_id AS "threadId", updated_at AS "updatedAt", payload_json AS payload
-    FROM orchestration_v2_projection_turn_items
-    WHERE run_id IS NULL AND status IN ('completed', 'failed', 'cancelled', 'interrupted')
-      AND type IN ('command_execution', 'dynamic_tool', 'file_change', 'file_search', 'web_search', 'subagent')
-      AND updated_at > ${sinceIso} AND updated_at <= ${runBatch.upTo ?? boundIso}
-    ORDER BY updated_at, turn_item_id LIMIT ${BATCH_ITEMS + 1}`;
-  const itemBatch = trimToInstant(itemRows, BATCH_ITEMS, (row) => row.updatedAt);
-
-  const upToIso = itemBatch.upTo ?? runBatch.upTo ?? boundIso;
-  const runs = runBatch.kept.filter((row) => row.completedAt <= upToIso);
-  const orphans = itemBatch.kept.filter((row) => row.updatedAt <= upToIso);
-  const more = runBatch.upTo !== null || itemBatch.upTo !== null;
-
-  const seenThreads = new Set<string>();
-  const threadLine = Effect.fnUntraced(function* (threadId: string) {
-    seenThreads.add(threadId);
-    const [thread] = yield* sql<{
-      readonly payload: string;
-      readonly folder: string | null;
-      readonly deletedAt: string | null;
-    }>`
-      SELECT t.payload_json AS payload, p.workspace_root AS folder, t.deleted_at AS "deletedAt"
-      FROM orchestration_v2_projection_threads t
-      LEFT JOIN projection_projects p ON p.project_id = t.project_id
-      WHERE t.thread_id = ${threadId}`;
-    const natives = yield* sql<{ readonly payload: string }>`
-      SELECT payload_json AS payload FROM orchestration_v2_projection_provider_threads
-      WHERE thread_id = ${threadId}`;
-    const shell = parse(thread?.payload);
-    const lineage = obj(shell.lineage);
-    return {
-      kind: "thread",
-      threadId,
-      projectId: str(shell.projectId),
-      title: str(shell.title),
-      projectFolder: str(shell.worktreePath) ?? thread?.folder ?? undefined,
-      parentThreadId: str(lineage.parentThreadId),
-      relationshipToParent: str(lineage.relationshipToParent),
-      ...(thread?.deletedAt ? { deleted: true } : {}),
-      nativeThreadIds: natives
-        .map((row) => obj(parse(row.payload).nativeThreadRef))
-        .map((ref) => ({ driver: str(ref.driver), nativeId: str(ref.nativeId) }))
-        .filter((ref) => ref.nativeId !== undefined),
-    } satisfies ExportLine;
-  });
-
-  // The first call names every thread, later calls the threads created or deleted since the
-  // cursor, so a monitor can map every session to its thread without a turn in this window.
-  const changedThreads = yield* sql<{ readonly threadId: string }>`
-    SELECT thread_id AS "threadId" FROM orchestration_v2_projection_threads
-    WHERE (created_at > ${sinceIso} AND created_at <= ${upToIso})
-      OR (deleted_at > ${sinceIso} AND deleted_at <= ${upToIso})
-    ORDER BY created_at`;
-  for (const { threadId } of changedThreads) lines.push(yield* threadLine(threadId));
-
-  for (const row of runs) {
-    const run = parse(row.payload);
-    const runId = row.runId;
-    const threadId = str(run.threadId);
-    if (threadId === undefined) continue;
-
-    if (!seenThreads.has(threadId)) lines.push(yield* threadLine(threadId));
-
-    const [starter] = yield* sql<{ readonly payload: string }>`
-      SELECT payload_json AS payload FROM orchestration_v2_projection_messages
-      WHERE message_id = ${str(run.userMessageId) ?? ""}`;
-    const message = parse(starter?.payload);
-    const providerTurns = yield* sql<{ readonly payload: string }>`
-      SELECT pt.payload_json AS payload FROM orchestration_v2_projection_provider_turns pt
-      JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = pt.run_attempt_id
-      WHERE a.run_id = ${runId} ORDER BY pt.ordinal`;
-    const nativeTurns = providerTurns.map((turn) => parse(turn.payload));
-    const modelSelection = obj(run.modelSelection);
-    const turnCheck = turnCheckOf(str(run.userMessageId));
-    const driver = nativeTurns.map((turn) => str(obj(turn.nativeTurnRef).driver)).find(Boolean);
-    lines.push({
-      kind: "turn",
-      threadId,
-      runId,
-      provider: str(modelSelection.instanceId) ?? str(run.provider),
-      providerInstanceId: str(run.providerInstanceId),
-      driver,
-      model: str(modelSelection.model),
-      effort: effortOf(modelSelection),
-      startedAt: str(run.startedAt),
-      completedAt: str(run.completedAt),
-      durationMs: durationMs(run.startedAt, run.completedAt),
-      status: "completed",
-      startedBy: {
-        messageId: str(run.userMessageId),
-        createdBy: str(message.createdBy),
-        creationSource: str(message.creationSource),
-        senderThreadId: str(message.senderThreadId),
-        scheduledTaskId: str(message.scheduledTaskId),
-        // The user's own words come as a human_message line; any other starter's text names
-        // what woke the turn (a turn check, another session, a scheduled task).
-        ...(str(message.createdBy) === "user" ? {} : { text: str(message.text)?.slice(0, 2000) }),
-        ...(turnCheck === null ? {} : { turnCheck }),
-      },
-      providerTurns: nativeTurns.map((turn) => ({
-        providerTurnId: str(turn.id),
-        model: str(turn.model),
-        startedAt: str(turn.startedAt),
-        completedAt: str(turn.completedAt),
-        durationMs: durationMs(turn.startedAt, turn.completedAt),
-        status: str(turn.status),
-        tokenUsage: turn.tokenUsage,
-        turnTokenUsage: turn.turnTokenUsage,
-      })),
-    });
-    if (str(message.createdBy) === "user") {
-      lines.push({
-        kind: "human_message",
-        threadId,
-        runId,
-        at: str(message.createdAt),
-        text: str(message.text),
+      // An earlier cursor was an event sequence. Inside the pruned log its time is unknown, so
+      // everything the projections keep is read again; later, the event's time says where to resume.
+      const resolveSince = Effect.fnUntraced(function* (cursor: number) {
+        if (cursor <= 0 || cursor >= EXPORT_SEQ_FLOOR) return Math.max(cursor, 0);
+        const [pruned] = yield* sql<{ readonly through: number }>`
+          SELECT last_sequence AS through FROM orchestration_v2_projection_metadata
+          WHERE projection_name = 'event-log-pruned-through'`;
+        const [event] = yield* sql<{ readonly at: string }>`
+          SELECT occurred_at AS at FROM orchestration_events
+          WHERE sequence <= ${cursor} ORDER BY sequence DESC LIMIT 1`;
+        if (event === undefined || cursor <= (pruned?.through ?? 0)) {
+          yield* Console.error(
+            `The cursor ${cursor} points into the pruned event log, so every turn this machine still keeps is exported again.`,
+          );
+          return 0;
+        }
+        const [resume] = yield* sql<{ readonly seq: number | null }>`
+          SELECT COALESCE(
+            (SELECT MIN(seq) - 1 FROM orchestration_v2_export_order WHERE at >= ${event.at}),
+            (SELECT MAX(seq) FROM orchestration_v2_export_order),
+            0
+          ) AS seq`;
+        return resume?.seq ?? 0;
       });
-    }
+      const since = yield* resolveSince(input.since);
+      const until = isoOf(input.until);
 
-    const items = yield* sql<{ readonly payload: string }>`
-      SELECT payload_json AS payload FROM orchestration_v2_projection_turn_items
-      WHERE thread_id = ${threadId} AND run_id = ${runId} ORDER BY ordinal`;
-    for (const item of items) {
-      const line = toolCallLine(threadId, runId, parse(item.payload), driver);
-      if (line !== null) lines.push(line);
-    }
+      const rows = yield* sql<Entry>`
+        SELECT seq, kind, id, at FROM orchestration_v2_export_order
+        WHERE seq > ${since} ORDER BY seq LIMIT ${PAGE_ENTRIES}`;
+      // Stamps follow commit order, so the first one past `until` ends the page.
+      const cut = until === undefined ? -1 : rows.findIndex((row) => row.at > until);
+      const entries = cut === -1 ? rows : rows.slice(0, cut);
+      const more = cut === -1 && rows.length === PAGE_ENTRIES;
+      const next = entries.at(-1)?.seq ?? since;
 
-    const [final] = yield* sql<{ readonly payload: string }>`
-      SELECT payload_json AS payload FROM orchestration_v2_projection_messages
-      WHERE thread_id = ${threadId} AND run_id = ${runId} AND role = 'assistant' AND streaming = 0
-      ORDER BY created_at DESC, message_id DESC LIMIT 1`;
-    if (final !== undefined) {
-      lines.push({ kind: "final_message", threadId, runId, text: str(parse(final.payload).text) });
-    }
-  }
+      const seenThreads = new Set<string>();
+      const readChunk = Effect.fnUntraced(function* (chunk: ReadonlyArray<Entry>) {
+        const ids = (kind: string) =>
+          chunk.filter((entry) => entry.kind === kind).map((entry) => entry.id);
+        const runIds = ids("run");
 
-  for (const row of orphans) {
-    if (!seenThreads.has(row.threadId)) lines.push(yield* threadLine(row.threadId));
-    const line = toolCallLine(row.threadId, null, parse(row.payload));
-    if (line !== null) lines.push(line);
-  }
+        const runRows =
+          runIds.length === 0
+            ? []
+            : yield* sql<Row>`
+                SELECT run_id AS key, payload_json AS payload
+                FROM orchestration_v2_projection_runs WHERE run_id IN ${sql.in(runIds)}`;
+        const runs = new Map(runRows.map((row) => [row.key, parse(row.payload)]));
+        const starterIds = [...runs.values()].flatMap((run) => str(run.userMessageId) ?? []);
+        const starters =
+          starterIds.length === 0
+            ? new Map<string, Json>()
+            : new Map(
+                (yield* sql<Row>`
+                  SELECT message_id AS key, payload_json AS payload
+                  FROM orchestration_v2_projection_messages
+                  WHERE message_id IN ${sql.in(starterIds)}`).map((row) => [row.key, parse(row.payload)]),
+              );
+        const nativeTurns =
+          runIds.length === 0
+            ? new Map<string, Array<Row>>()
+            : groupBy(
+                yield* sql<Row>`
+                  SELECT a.run_id AS key, pt.payload_json AS payload
+                  FROM orchestration_v2_projection_provider_turns pt
+                  JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id = pt.run_attempt_id
+                  WHERE a.run_id IN ${sql.in(runIds)} ORDER BY a.run_id, pt.ordinal`,
+              );
+        const runItems =
+          runIds.length === 0
+            ? new Map<string, Array<Row>>()
+            : groupBy(
+                yield* sql<Row>`
+                  SELECT run_id AS key, payload_json AS payload
+                  FROM orchestration_v2_projection_turn_items
+                  WHERE run_id IN ${sql.in(runIds)}
+                    AND type IN ${sql.in(TOOL_TYPES)}
+                  ORDER BY run_id, ordinal`,
+              );
+        const finalIds =
+          runIds.length === 0
+            ? []
+            : yield* sql<{ readonly id: string }>`
+                SELECT message_id AS id FROM (
+                  SELECT message_id, ROW_NUMBER() OVER (
+                    PARTITION BY run_id ORDER BY created_at DESC, message_id DESC
+                  ) AS rank
+                  FROM orchestration_v2_projection_messages
+                  WHERE run_id IN ${sql.in(runIds)} AND role = 'assistant' AND streaming = 0
+                ) WHERE rank = 1`;
+        const finals =
+          finalIds.length === 0
+            ? []
+            : yield* sql<{ readonly runId: string; readonly payload: string }>`
+                SELECT run_id AS "runId", payload_json AS payload
+                FROM orchestration_v2_projection_messages
+                WHERE message_id IN ${sql.in(finalIds.map((row) => row.id))}`;
+        const finalOf = new Map(finals.map((row) => [row.runId, parse(row.payload)]));
 
-  lines.push({ kind: "cursor", next: Math.max(sinceMs, epochOf(upToIso)), more });
-  return lines;
-});
+        const orphanIds = ids("item");
+        const orphans =
+          orphanIds.length === 0
+            ? new Map<string, { readonly threadId: string; readonly payload: string }>()
+            : new Map(
+                (yield* sql<{
+                  readonly id: string;
+                  readonly threadId: string;
+                  readonly payload: string;
+                }>`
+                  SELECT turn_item_id AS id, thread_id AS "threadId", payload_json AS payload
+                  FROM orchestration_v2_projection_turn_items
+                  WHERE turn_item_id IN ${sql.in(orphanIds)}`).map((row) => [row.id, row]),
+              );
+
+        const wantedThreads = new Set<string>(ids("thread"));
+        for (const run of runs.values()) {
+          const threadId = str(run.threadId);
+          if (threadId !== undefined) wantedThreads.add(threadId);
+        }
+        for (const orphan of orphans.values()) wantedThreads.add(orphan.threadId);
+        const threadRows =
+          wantedThreads.size === 0
+            ? []
+            : yield* sql<{
+                readonly threadId: string;
+                readonly payload: string;
+                readonly folder: string | null;
+                readonly deletedAt: string | null;
+              }>`
+                SELECT t.thread_id AS "threadId", t.payload_json AS payload,
+                  p.workspace_root AS folder, t.deleted_at AS "deletedAt"
+                FROM orchestration_v2_projection_threads t
+                LEFT JOIN projection_projects p ON p.project_id = t.project_id
+                WHERE t.thread_id IN ${sql.in([...wantedThreads])}`;
+        const threads = new Map(threadRows.map((row) => [row.threadId, row]));
+        // A subagent call without a native ref takes its thread's driver, else its parent's.
+        const driverThreads = new Set(wantedThreads);
+        for (const row of threadRows) {
+          const parent = str(obj(parse(row.payload).lineage).parentThreadId);
+          if (parent !== undefined) driverThreads.add(parent);
+        }
+        const nativeRows =
+          driverThreads.size === 0
+            ? []
+            : yield* sql<{ readonly threadId: string; readonly payload: string }>`
+                SELECT thread_id AS "threadId", payload_json AS payload
+                FROM orchestration_v2_projection_provider_threads
+                WHERE thread_id IN ${sql.in([...driverThreads])}`;
+        const natives = groupBy(nativeRows.map((row) => ({ key: row.threadId, payload: row.payload })));
+        const nativeThreadIds = (threadId: string) =>
+          (natives.get(threadId) ?? [])
+            .map((row) => obj(parse(row.payload).nativeThreadRef))
+            .map((ref) => ({ driver: str(ref.driver), nativeId: str(ref.nativeId) }))
+            .filter((ref) => ref.nativeId !== undefined);
+        const threadDriver = (threadId: string): string | undefined => {
+          const own = nativeThreadIds(threadId).find((ref) => ref.driver !== undefined)?.driver;
+          if (own !== undefined) return own;
+          const parent = str(obj(parse(threads.get(threadId)?.payload).lineage).parentThreadId);
+          return parent === undefined
+            ? undefined
+            : nativeThreadIds(parent).find((ref) => ref.driver !== undefined)?.driver;
+        };
+
+        const out: Array<ExportLine> = [];
+        const threadLine = (threadId: string) => {
+          if (seenThreads.has(threadId)) return;
+          const thread = threads.get(threadId);
+          if (thread === undefined) return;
+          seenThreads.add(threadId);
+          const shell = parse(thread.payload);
+          const lineage = obj(shell.lineage);
+          out.push({
+            kind: "thread",
+            threadId,
+            projectId: str(shell.projectId),
+            title: str(shell.title),
+            projectFolder: str(shell.worktreePath) ?? thread.folder ?? undefined,
+            parentThreadId: str(lineage.parentThreadId),
+            relationshipToParent: str(lineage.relationshipToParent),
+            ...(thread.deletedAt ? { deleted: true } : {}),
+            nativeThreadIds: nativeThreadIds(threadId),
+          });
+        };
+
+        for (const entry of chunk) {
+          if (entry.kind === "thread") {
+            threadLine(entry.id);
+          } else if (entry.kind === "run") {
+            const run = runs.get(entry.id);
+            const threadId = str(run?.threadId);
+            if (run === undefined || threadId === undefined) continue;
+            threadLine(threadId);
+            const runId = entry.id;
+            const message = starters.get(str(run.userMessageId) ?? "") ?? {};
+            const turns = (nativeTurns.get(runId) ?? []).map((row) => parse(row.payload));
+            const modelSelection = obj(run.modelSelection);
+            const turnCheck = turnCheckOf(str(run.userMessageId));
+            const driver = turns.map((turn) => str(obj(turn.nativeTurnRef).driver)).find(Boolean);
+            out.push({
+              kind: "turn",
+              threadId,
+              runId,
+              provider: str(modelSelection.instanceId) ?? str(run.provider),
+              providerInstanceId: str(run.providerInstanceId),
+              driver,
+              model: str(modelSelection.model),
+              effort: effortOf(modelSelection),
+              startedAt: str(run.startedAt),
+              completedAt: str(run.completedAt),
+              durationMs: durationMs(run.startedAt, run.completedAt),
+              status: "completed",
+              startedBy: {
+                messageId: str(run.userMessageId),
+                createdBy: str(message.createdBy),
+                creationSource: str(message.creationSource),
+                senderThreadId: str(message.senderThreadId),
+                scheduledTaskId: str(message.scheduledTaskId),
+                // The user's own words come as a human_message line; any other starter's text
+                // names what woke the turn (a turn check, another session, a scheduled task).
+                ...(str(message.createdBy) === "user"
+                  ? {}
+                  : { text: str(message.text)?.slice(0, 2000) }),
+                ...(turnCheck === null ? {} : { turnCheck }),
+              },
+              providerTurns: turns.map((turn) => ({
+                providerTurnId: str(turn.id),
+                model: str(turn.model),
+                startedAt: str(turn.startedAt),
+                completedAt: str(turn.completedAt),
+                durationMs: durationMs(turn.startedAt, turn.completedAt),
+                status: str(turn.status),
+                tokenUsage: turn.tokenUsage,
+                turnTokenUsage: turn.turnTokenUsage,
+              })),
+            });
+            if (str(message.createdBy) === "user") {
+              out.push({
+                kind: "human_message",
+                threadId,
+                runId,
+                at: str(message.createdAt),
+                text: str(message.text),
+              });
+            }
+            for (const row of runItems.get(runId) ?? []) {
+              const line = toolCallLine(threadId, runId, parse(row.payload), driver);
+              if (line !== null) out.push(line);
+            }
+            const final = finalOf.get(runId);
+            if (final !== undefined) {
+              out.push({ kind: "final_message", threadId, runId, text: str(final.text) });
+            }
+          } else if (entry.kind === "item") {
+            const orphan = orphans.get(entry.id);
+            if (orphan === undefined) continue;
+            threadLine(orphan.threadId);
+            const line = toolCallLine(
+              orphan.threadId,
+              null,
+              parse(orphan.payload),
+              threadDriver(orphan.threadId),
+            );
+            if (line !== null) out.push(line);
+          }
+        }
+        return out;
+      });
+
+      return Stream.fromIterable(chunksOf(entries, CHUNK)).pipe(
+        Stream.mapEffect(readChunk),
+        Stream.flattenIterable,
+        Stream.concat(Stream.succeed<ExportLine>({ kind: "cursor", next, more })),
+      );
+    }),
+  );
