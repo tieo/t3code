@@ -157,7 +157,13 @@ function board(input: {
   });
   return {
     queue,
-    board: deriveZenBoard({ overview, queue, digests, answered: input.answered, now: NOW }),
+    board: deriveZenBoard({
+      overview,
+      queue,
+      digests,
+      ...(input.answered === undefined ? {} : { answered: input.answered }),
+      now: NOW,
+    }),
   };
 }
 

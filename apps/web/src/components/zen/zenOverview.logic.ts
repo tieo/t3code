@@ -1,8 +1,4 @@
-import type {
-  ZenEtaHistoryEntry,
-  ZenOverview,
-  ZenOverviewRow,
-} from "@t3tools/client-runtime/state/zen-overview";
+import type { ZenEtaHistoryEntry } from "@t3tools/client-runtime/state/zen-overview";
 import { msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -35,57 +31,6 @@ export function zenOverviewCloseTarget(
   return {
     to: "zen",
     card: search.card !== undefined && cardKeys.includes(search.card) ? search.card : null,
-  };
-}
-
-/**
- * A result the user saw while the overview is open stays among the new results until they leave,
- * so nothing jumps away under the eye. Rows that already wait on the user keep their place.
- */
-export function keepSeenResults(overview: ZenOverview, openedAt: string): ZenOverview {
-  const kept: ZenOverviewRow[] = [];
-  const sections = overview.sections.map((section) => {
-    if (section.id === "need" || section.id === "res") return section;
-    const rows = section.rows.filter((row) => {
-      const seen = row.items
-        .filter(
-          (item) =>
-            (item.type === "result" || item.type === "failure") &&
-            item.seenAt !== undefined &&
-            item.seenAt >= openedAt,
-        )
-        .sort((left, right) => right.at.localeCompare(left.at))[0];
-      if (seen === undefined) return true;
-      kept.push({
-        ...row,
-        section: "res",
-        top: seen,
-        items: [seen, ...row.items.filter((item) => item !== seen)],
-        marks: row.items.filter((item) => item !== seen).map((item) => item.type),
-      });
-      return false;
-    });
-    return rows.length === section.rows.length ? section : { ...section, rows };
-  });
-  if (kept.length === 0) return overview;
-  const withKept = sections.map((section) =>
-    section.id === "res"
-      ? {
-          ...section,
-          rows: [...section.rows, ...kept].sort(
-            (left, right) =>
-              (right.top?.at ?? "").localeCompare(left.top?.at ?? "") ||
-              left.key.localeCompare(right.key),
-          ),
-        }
-      : section,
-  );
-  return {
-    ...overview,
-    sections: withKept,
-    start: withKept
-      .filter((section) => section.id === "need" || section.id === "res")
-      .reduce((count, section) => count + section.rows.length, 0),
   };
 }
 

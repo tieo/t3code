@@ -1,3 +1,5 @@
+import * as DateTime from "effect/DateTime";
+
 import type {
   EnvironmentId,
   ProjectId,
@@ -290,7 +292,7 @@ export function deriveZenBoard(input: {
       headline,
       ask: top === null ? null : askOf(top.item, digestOf(top.item.thread)),
       topic,
-      at: top === null ? null : new Date(top.item.since).toISOString(),
+      at: top === null ? null : DateTime.formatIso(DateTime.makeUnsafe(top.item.since)),
       sessions,
       working,
       requests,
