@@ -3785,6 +3785,52 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("a card click still counts as his own message, a handoff or alert does not", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("card-click");
+      const send = (messageId: string, creationSource: "web" | "server" | "mcp", second: number) =>
+        store.apply({
+          id: EventId.make(`event:${messageId}`),
+          type: "message.updated",
+          threadId,
+          occurredAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 1, 0, 0, second)),
+          payload: {
+            createdBy: "user",
+            creationSource,
+            id: MessageId.make(messageId),
+            threadId,
+            runId: null,
+            nodeId: null,
+            role: "user",
+            text: messageId,
+            attachments: [],
+            streaming: false,
+            createdAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 1, 0, 0, second)),
+            updatedAt: DateTime.makeUnsafe(Date.UTC(2026, 5, 1, 0, 0, second)),
+          },
+        });
+      const latest = Effect.gen(function* () {
+        const fromGet = (yield* store.getThreadShell(threadId))?.latestUserAuthoredMessageAt;
+        const fromSnapshot = (yield* store.getShellSnapshot()).threads.find(
+          (entry) => entry.id === threadId,
+        )?.latestUserAuthoredMessageAt;
+        return [fromGet, fromSnapshot].map((at) =>
+          at == null ? null : DateTime.toEpochMillis(at) / 1000 - Date.UTC(2026, 5, 1) / 1000,
+        );
+      });
+      yield* send("message:card-click:typed", "web", 10);
+      yield* send("message:card-click:handoff", "server", 20);
+      yield* send("message:card-click:alert", "mcp", 30);
+      assert.deepStrictEqual(yield* latest, [10, 10]);
+      // His pick on a card is sent as his reply: a server message with its own kind of id.
+      yield* send("message:info-answer:info-item-1", "server", 40);
+      assert.deepStrictEqual(yield* latest, [40, 40]);
+      yield* send("async-answer:request-1", "server", 50);
+      assert.deepStrictEqual(yield* latest, [50, 50]);
+    }),
+  );
+
   it.effect(
     "SQL recovery selects unfinished runless native subagents",
     () => runlessNativeSubagentNeedsRecovery,

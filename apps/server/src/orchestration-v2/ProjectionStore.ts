@@ -2262,6 +2262,25 @@ const waitsOnUser = (
 const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
   movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
 
+/**
+ * His pick on a card is sent to the thread as a server message stamped as his: an answered question
+ * (`async-answer:`) or an answered info item. Unlike a context handoff, a restart note or a tool
+ * alert, it is his reply, so it counts as his message.
+ */
+const ASYNC_ANSWER_MESSAGE_PREFIX = "async-answer:";
+const INFO_ANSWER_MESSAGE_PREFIX = "message:info-answer:";
+
+function isCardAnswerMessage(message: {
+  readonly id: string;
+  readonly creationSource: string;
+}): boolean {
+  return (
+    message.creationSource === "server" &&
+    (message.id.startsWith(ASYNC_ANSWER_MESSAGE_PREFIX) ||
+      message.id.startsWith(INFO_ANSWER_MESSAGE_PREFIX))
+  );
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2322,7 +2341,9 @@ export function threadShellFromProjection(
     userMessages.find(
       (message) =>
         message.createdBy === "user" &&
-        (message.creationSource === "web" || message.creationSource === "mobile") &&
+        (message.creationSource === "web" ||
+          message.creationSource === "mobile" ||
+          isCardAnswerMessage(message)) &&
         message.scheduledTaskId === undefined,
     )?.updatedAt ?? null;
   const latestCompletedRunRequestedAt =
@@ -11098,7 +11119,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE message.thread_id = t.thread_id
                   AND message.role = 'user'
                   AND json_extract(message.payload_json, '$.createdBy') = 'user'
-                  AND json_extract(message.payload_json, '$.creationSource') IN ('web', 'mobile')
+                  AND (
+                    json_extract(message.payload_json, '$.creationSource') IN ('web', 'mobile')
+                    OR (
+                      json_extract(message.payload_json, '$.creationSource') = 'server'
+                      AND (
+                        message.message_id LIKE ${`${ASYNC_ANSWER_MESSAGE_PREFIX}%`}
+                        OR message.message_id LIKE ${`${INFO_ANSWER_MESSAGE_PREFIX}%`}
+                      )
+                    )
+                  )
                   AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
                   AND NOT ${isIdleCompactionMessage("message")}
                 ORDER BY message.updated_at DESC, message.message_id DESC
