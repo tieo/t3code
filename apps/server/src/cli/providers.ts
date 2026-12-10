@@ -278,7 +278,7 @@ const signInStartCommand = Command.make("start", {
   ),
   expectEmail: Flag.String("expect-email").pipe(
     Flag.withDescription(
-      "The account this instance is for. Another account leaves the instance disabled.",
+      "The account this instance is for. Another account leaves it disabled; that account already signed in enables it at once.",
     ),
     Flag.optional,
   ),
