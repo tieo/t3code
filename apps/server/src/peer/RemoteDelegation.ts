@@ -822,7 +822,7 @@ const make = Effect.gen(function* () {
               const remote = (yield* readTask(parentThreadId, taskId)).task?.remoteChild;
               if (remote !== undefined) {
                 unreachable = remote.environmentId;
-                yield* peerReachability.failed(remote.environmentId, remote.label);
+                yield* peerReachability.failed(remote.environmentId);
               }
               return yield* error;
             }
