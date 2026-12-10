@@ -8,13 +8,14 @@ import { scopedThreadKey, scopeThreadRef } from "../environment/scoped.ts";
 import type { HeldQueueSummary } from "./models.ts";
 import type { QueuedThreadRun } from "./threadWorkflows.ts";
 
-export type HeldQueueTone = "warning" | "error" | "info";
+/** "quiet" resolves by itself (usage limit, sending); colour is for what needs the user. */
+export type HeldQueueTone = "quiet" | "warning" | "error";
 
 export type HeldQueueReasonIcon =
   | "rotate-ccw"
   | "circle-stop"
   | "triangle-alert"
-  | "gauge"
+  | "clock"
   | "inbox"
   | "loader";
 
@@ -112,7 +113,7 @@ export function resolveHeldQueueTone(
   reason: OrchestrationV2QueueHoldReason | null | undefined,
   isSending: boolean,
 ): HeldQueueTone {
-  if (isSending) return "info";
+  if (isSending || reason === "usageLimit") return "quiet";
   if (reason === "failure") return "error";
   return "warning";
 }
@@ -130,7 +131,7 @@ function resolveHeldQueueIcon(
     case "failure":
       return "triangle-alert";
     case "usageLimit":
-      return "gauge";
+      return "clock";
     default:
       return "inbox";
   }
@@ -355,13 +356,7 @@ export function resolveHeldQueuePresentation(input: {
             })`Limit ${{ time: resetClock }}`,
           )
         : resolve(msg({ context: "outbox hold reason: usage limit reached" })`Limit`);
-      const resetsLabel = resetClock
-        ? resolve(
-            msg({
-              context: "sidebar metadata: usage limit resets at time",
-            })`Resets ${{ time: resetClock }}`,
-          )
-        : resolve(msg({ context: "outbox hold reason: usage limit reached" })`Limit`);
+      const resetsLabel = resolve(msg({ context: "outbox hold reason: usage limit reached" })`Limit`);
       return {
         tone,
         icon,
@@ -381,7 +376,7 @@ export function resolveHeldQueuePresentation(input: {
             context: "sidebar status: usage limit with held count",
           })`Limit · ${{ count: String(count) }}`,
         ),
-        sidebarMeta: joinAge(resetsLabel),
+        sidebarMeta: resetClock || resetsLabel,
         phoneBadge: joinAge(reasonShort),
         unsentCountLabel,
       };
@@ -416,21 +411,20 @@ export function resolveOutboxShelfTone<T extends { readonly heldQueue?: HeldQueu
   sendingKeys?: ReadonlySet<string>,
   keyOf?: (thread: T) => string,
 ): HeldQueueTone {
-  let hasNonSending = false;
+  let tone: HeldQueueTone = "quiet";
   for (const thread of threads) {
     const key = keyOf ? keyOf(thread) : undefined;
     const isSending = key !== undefined && sendingKeys?.has(key) === true;
-    if (!isSending) hasNonSending = true;
-    if (!isSending && thread.heldQueue?.reason === "failure") {
-      return "error";
-    }
+    const threadTone = resolveHeldQueueTone(thread.heldQueue?.reason, isSending);
+    if (threadTone === "error") return "error";
+    if (threadTone === "warning") tone = "warning";
   }
-  return hasNonSending ? "warning" : "info";
+  return tone;
 }
 
 /**
  * Shared client-side optimistic pending state while a thread's held queue is being released.
- * Keeps the Outbox tray, desktop sidebar, and mobile thread lists synchronized in the blue
+ * Keeps the Outbox tray, desktop sidebar, and mobile thread lists synchronized in the
  * "Sending" state until the server clears the hold or the RPC fails.
  */
 export const heldQueueSendingThreadKeysAtom = Atom.make<ReadonlySet<string>>(
