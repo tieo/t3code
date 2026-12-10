@@ -963,6 +963,8 @@ export const OrchestrationV2Run = Schema.Struct({
   modelPickBasis: Schema.optional(ModelSelection),
   /** The sender's pick, not applied because the thread changed model since the sender saw it. */
   ignoredModelPick: Schema.optional(ModelSelection),
+  /** The sender's pick, whose usage read full; the run went to the next model in the list. */
+  fullModelPick: Schema.optional(ModelSelection),
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
   ),
@@ -2163,6 +2165,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
+    /** The model the sender picked, which read full, and the one the turn ran on instead. */
+    fullPick: Schema.optional(OrchestrationV2ModelSwitch),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3276,6 +3280,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
+    /** The model the sender picked, which read full, and the one the turn ran on instead. */
+    fullPick: Schema.optional(OrchestrationV2ModelSwitch),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -4117,6 +4123,8 @@ export const OrchestrationV2Command = Schema.Union([
      * the thread is still on it, so a change since (a seat move, another client, an agent) wins.
      */
     modelPickBasis: Schema.optional(ModelSelection),
+    /** Set by the server: the pick read full, so `modelSelection` is the next model in the list. */
+    fullModelPick: Schema.optional(ModelSelection),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
