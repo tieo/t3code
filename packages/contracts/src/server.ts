@@ -736,6 +736,8 @@ export type OtlpEndpointSource = typeof OtlpEndpointSource.Type;
 export const ServerErrorReporting = Schema.Struct({
   dsn: TrimmedNonEmptyString,
   sampleRate: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+  /** Older servers omit it. */
+  environment: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ServerErrorReporting = typeof ServerErrorReporting.Type;
 

@@ -2597,6 +2597,7 @@ export const layerWsRpc = (
                   errorReporting: {
                     dsn: config.errorReporting.clientDsn,
                     sampleRate: config.errorReporting.sampleRate,
+                    environment: config.errorReporting.environment,
                   },
                 }
               : {}),
