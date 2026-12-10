@@ -112,20 +112,23 @@ describe("what is worth a digest", () => {
 });
 
 describe("the context judge", () => {
-  const parsed = parseDigest(JSON.stringify({ title: "Two decisions", parts: C08_V3_ANSWER.parts }), buildDigestInput({
-    typed: ["one", "two", "three"].map((text, index) => ({
-      messageId: MessageId.make(`u${index + 1}`),
-      at: `2026-12-06T0${index}:00:00.000Z`,
-      text,
-    })),
-    unread: [
-      {
-        messageId: MessageId.make("a1"),
-        text: Array.from({ length: 24 }, (_, index) => `Block ${index + 1}`).join("\n\n"),
-        startedByTyped: true,
-      },
-    ],
-  }));
+  const parsed = parseDigest(
+    JSON.stringify({ title: "Two decisions", parts: C08_V3_ANSWER.parts }),
+    buildDigestInput({
+      typed: ["one", "two", "three"].map((text, index) => ({
+        messageId: MessageId.make(`u${index + 1}`),
+        at: `2026-12-06T0${index}:00:00.000Z`,
+        text,
+      })),
+      unread: [
+        {
+          messageId: MessageId.make("a1"),
+          text: Array.from({ length: 24 }, (_, index) => `Block ${index + 1}`).join("\n\n"),
+          startedByTyped: true,
+        },
+      ],
+    }),
+  );
 
   it("shows a question card as its reader sees it: for, ask, facts and options", () => {
     const text = digestCardText({
@@ -133,7 +136,10 @@ describe("the context judge", () => {
       seenMinutesBefore: 42,
       context: "ignored beside questions",
       title: "ignored beside questions",
-      parts: (parsed?.parts ?? []).map((part) => ({ ...part, for: part.kind === "question" ? `For ${part.topic}` : null })),
+      parts: (parsed?.parts ?? []).map((part) => ({
+        ...part,
+        for: part.kind === "question" ? `For ${part.topic}` : null,
+      })),
     });
     const lines = text.split("\n");
     assert.strictEqual(lines[0], "[He last wrote in this session 42 minutes before this card.]");
@@ -162,7 +168,9 @@ describe("the context judge", () => {
       ],
     });
     assert.deepStrictEqual(parseJudgeTerms(answer), ["your mandate"]);
-    assert.deepStrictEqual(parseJudgeTerms(JSON.stringify({ transcription: answer })), ["your mandate"]);
+    assert.deepStrictEqual(parseJudgeTerms(JSON.stringify({ transcription: answer })), [
+      "your mandate",
+    ]);
     assert.deepStrictEqual(parseJudgeTerms('{"undefined": []}'), []);
     assert.isNull(parseJudgeTerms("The card is fine."));
   });
@@ -172,7 +180,9 @@ describe("the context judge", () => {
       cardReviewNote(["your mandate", "Dealer"]),
       '<card_review>A reader arriving cold could not understand these on the last version of this card: "your mandate", "Dealer". Say each plainly where it is used, or leave it out.</card_review>',
     );
-    assert.isTrue(digestJudgePrompt("Card text").startsWith("You check one card shown to a busy user"));
+    assert.isTrue(
+      digestJudgePrompt("Card text").startsWith("You check one card shown to a busy user"),
+    );
     assert.isTrue(digestJudgePrompt("Card text").endsWith("\n\nCard text"));
   });
 });
@@ -236,6 +246,7 @@ describe("digest input", () => {
     const { prompt } = powerPromptInput();
     assert.include(prompt, "he arrives cold from twenty other sessions");
     assert.include(prompt, 'The context and "for" lines follow the same rule');
+    assert.include(prompt, "The ask names the choice in one or two short sentences; prices, sizes and other details stay on the options.");
     assert.include(prompt, "Earlier unread messages of the same thread");
   });
 
@@ -368,11 +379,18 @@ describe("digest answers", () => {
       );
       assert.deepStrictEqual(
         both?.parts.map((entry) => entry.for),
-        ["To finish the dartboard order from Dec 6", "To pick the NAS cache drive you asked for", null],
+        [
+          "To finish the dartboard order from Dec 6",
+          "To pick the NAS cache drive you asked for",
+          null,
+        ],
       );
       assert.isNull(both?.context);
       const plain = parseDigest(
-        JSON.stringify({ context: 'For your request "cheap 2 TB NVMe"', parts: [C08_V3_ANSWER.parts[2]] }),
+        JSON.stringify({
+          context: 'For your request "cheap 2 TB NVMe"',
+          parts: [C08_V3_ANSWER.parts[2]],
+        }),
         c08Input,
       );
       assert.strictEqual(plain?.context, 'For your request "cheap 2 TB NVMe"');
@@ -519,7 +537,9 @@ describe("digest answers", () => {
   it("puts the session, his requests, the earlier talk and the last seen time in the input", () => {
     const input = buildDigestInput({
       typed: [],
-      unread: [{ messageId: MessageId.make("a1"), text: "Done.\n\nAll set.", startedByTyped: true }],
+      unread: [
+        { messageId: MessageId.make("a1"), text: "Done.\n\nAll set.", startedByTyped: true },
+      ],
       session: {
         project: 'Darts "shop"',
         title: "Slide log",

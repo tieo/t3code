@@ -46,7 +46,7 @@ Return only JSON:
  "short": null | string,                    // question only: 1 or 2 words naming this question from its subject ("SSD", "Dartboard"), at most 14 characters, no verbs
  "options": null | [{"label":string,"detail":string|null,"recommended":boolean}]  // question only: the choices the agent offers or that the question implies, 2 to 5; label <=40 characters; detail <=60 characters (price, size, where, effect)
 }]}
-Context rules: he arrives cold from twenty other sessions unless he wrote here in the last 30 minutes. Every term the card relies on (a rule of his, a person or session name, a part, a model, an id, "the X") is either said plainly where it is used ("your rule: only PCIe 4.0 SSDs") using the earlier conversation, or left out. Never write "as discussed", "your mandate" or "the X" for something the card does not say. The context and "for" lines follow the same rule: they name the request by what he asked for, never by a nickname ("your laptop switch", "the rerun"). A part he can act on or must understand names its things in full: a session or agent by its role ("the NeuBuy buying session"), a file or fix by what it does. Fewer facts are better than facts that need the earlier conversation; drop a fact he could not read cold. An ask states the choice and its consequence in plain words ("Buy it anyway? PCIe 3.0 is about half as fast for big copies, fine as NAS cache"). Rules: every question the agent puts to him becomes a question part, also one asked in passing at the end of a report ("Close this thread?", "Keep X?"); one question part per separate decision; each question carries its own facts and options, never another question's. When the agent compares items (offers, models, plans), they are the options of that question, not facts. Labels and options in everyday words, never shorthand copied from the agent's text. "answers" may sit on an answer, result or failure part, whenever that part answers or completes that user message. A todo is something the agent asks him to do, a test or check included ("then you can test it: ..."); it is not waiting on a device, a deploy, a timer or another session, which is a state. A step the agent skipped or could not do is a failure only when it changes something for him. Order parts by what the user needs most: a question or todo first, then answers, then results and failures, then states. A state is never an answer. A block may sit in one part only; blocks with nothing for the user (acknowledgements, restated requests) stay out. Write in English. No text outside the JSON.
+Context rules: he arrives cold from twenty other sessions unless he wrote here in the last 30 minutes. Every term the card relies on (a rule of his, a person or session name, a part, a model, an id, "the X") is either said plainly where it is used ("your rule: only PCIe 4.0 SSDs") using the earlier conversation, or left out. Never write "as discussed", "your mandate" or "the X" for something the card does not say. The context and "for" lines follow the same rule: they name the request by what he asked for, never by a nickname ("your laptop switch", "the rerun"). A part he can act on or must understand names its things in full: a session or agent by its role ("the NeuBuy buying session"), a file or fix by what it does. Fewer facts are better than facts that need the earlier conversation; drop a fact he could not read cold. An ask states the choice and its consequence in plain words ("Buy it anyway? PCIe 3.0 is about half as fast for big copies, fine as NAS cache"). The ask names the choice in one or two short sentences; prices, sizes and other details stay on the options. Rules: every question the agent puts to him becomes a question part, also one asked in passing at the end of a report ("Close this thread?", "Keep X?"); one question part per separate decision; each question carries its own facts and options, never another question's. When the agent compares items (offers, models, plans), they are the options of that question, not facts. Labels and options in everyday words, never shorthand copied from the agent's text. "answers" may sit on an answer, result or failure part, whenever that part answers or completes that user message. A todo is something the agent asks him to do, a test or check included ("then you can test it: ..."); it is not waiting on a device, a deploy, a timer or another session, which is a state. A step the agent skipped or could not do is a failure only when it changes something for him. Order parts by what the user needs most: a question or todo first, then answers, then results and failures, then states. A state is never an answer. A block may sit in one part only; blocks with nothing for the user (acknowledgements, restated requests) stay out. Write in English. No text outside the JSON.
 
 When the input ends with an <open_decision> (its id, question and options) and his newest message is a reply to it, add to the JSON object a top-level "decided": {"item": string, "option": string | null}: "item" is its id and "option" is the one option, copied verbatim, his message chose; "option" is null when he wrote about the decision but chose none of its options. Otherwise leave "decided" out. Earlier unread messages of the same thread were already turned into a card; when the input holds an <earlier_card> block it lists that card's title and headlines. It is context only: make parts from the numbered blocks, never from <earlier_card>. Put the JSON, as text, in the single "transcription" string of a JSON object.`;
 
@@ -233,7 +233,9 @@ export function buildDigestInput(source: {
             : [
                 `<earlier>\n${quote(
                   newestWithin(
-                    session.earlier.map((line) => `${line.who}: ${clip(line.text, EARLIER_LINE_LIMIT)}`),
+                    session.earlier.map(
+                      (line) => `${line.who}: ${clip(line.text, EARLIER_LINE_LIMIT)}`,
+                    ),
                     EARLIER_LIMIT,
                   ).join("\n\n"),
                 )}\n</earlier>`,
@@ -439,9 +441,7 @@ export function matchDecisionOption(input: {
   const exact = folded.filter(([, text]) => text === reply);
   const number = /^\d{1,2}$/.test(reply) ? input.options[Number(reply) - 1] : undefined;
   const affirming = AFFIRMING.has(reply) ? folded.filter(([, text]) => AFFIRMING.has(text)) : [];
-  const wording = folded.filter(
-    ([, text]) => text !== "" && text.startsWith(reply),
-  );
+  const wording = folded.filter(([, text]) => text !== "" && text.startsWith(reply));
   const candidates = [
     ...new Set(
       (exact.length > 0
@@ -491,7 +491,9 @@ export function digestCardText(input: {
 }): string {
   const lines: Array<string> = [];
   if (input.seenMinutesBefore !== null) {
-    lines.push(`[He last wrote in this session ${input.seenMinutesBefore} minutes before this card.]`);
+    lines.push(
+      `[He last wrote in this session ${input.seenMinutesBefore} minutes before this card.]`,
+    );
   }
   if (input.project !== "") lines.push(`Project: ${input.project}`);
   const hasQuestion = input.parts.some((part) => part.kind === "question");
