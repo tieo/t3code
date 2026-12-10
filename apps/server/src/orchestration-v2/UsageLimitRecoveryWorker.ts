@@ -14,7 +14,7 @@ import {
   pickBySeatRoom,
   type SeatModelRoom,
   seatModelRoom,
-  usageWindowMeters,
+  seatWindowMeters,
 } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -151,8 +151,10 @@ function roomBesideLimits(
   const windows = provider.usageLimits?.windows ?? [];
   const shared = limitedModels.some((limitedModel) => {
     if (limitedModel === undefined) return true;
-    const metering = windows.filter((window) => usageWindowMeters(window, limitedModel));
-    return metering.length === 0 || metering.some((window) => usageWindowMeters(window, model));
+    const metering = windows.filter((window) => seatWindowMeters(provider, window, limitedModel));
+    return (
+      metering.length === 0 || metering.some((window) => seatWindowMeters(provider, window, model))
+    );
   });
   return shared ? FULL : seatModelRoom(provider, model, nowMs);
 }
