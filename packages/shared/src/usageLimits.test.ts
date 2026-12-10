@@ -19,6 +19,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  importedSessionStartSelection,
   limitedSendSelection,
   paceOf,
   paceRemainingPercent,
@@ -282,6 +283,120 @@ describe("a message to a thread whose model reads full", () => {
     expect(send({ requested: { instanceId: current.instanceId, model: "other" } })).toBeNull();
     expect(send({ providers: [seat(null)] })).toBeNull();
     expect(send({ providers: [seat(40)] })).toBeNull();
+  });
+});
+
+describe("the user's model list, with Gemini on Antigravity last", () => {
+  const antigravity = ProviderDriverKind.make("antigravity");
+  const claudeAgent = ProviderDriverKind.make("claudeAgent");
+  const codex = ProviderDriverKind.make("codex");
+  const modelChain = [
+    { driver: claudeAgent, model: "claude-opus", seatGroup: "personal" },
+    { driver: antigravity, model: "claude-opus", seatGroup: "personal" },
+    { driver: codex, model: "gpt-sol", seatGroup: "personal" },
+    { driver: antigravity, model: "gemini-neon", seatGroup: "personal" },
+  ];
+  const seat = (
+    instanceId: string,
+    driver: ProviderDriverKind,
+    usedPercent: number | null,
+    models: ReadonlyArray<string>,
+  ) =>
+    provider({
+      instanceId: ProviderInstanceId.make(instanceId),
+      driver,
+      models: models.map((slug) => ({ slug, name: slug, isCustom: false, capabilities: null })),
+      ...(usedPercent === null
+        ? {}
+        : {
+            usageLimits: {
+              checkedAt: "2026-09-03T11:55:00.000Z",
+              windows: [{ ...window, usedPercent }],
+            },
+          }),
+    });
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    continueLimitedThreadsDownModelChain: true,
+    providerInstances: {
+      claudeAgent: { driver: claudeAgent, seatGroup: "personal" },
+      "seat-b": { driver: claudeAgent, seatGroup: "personal" },
+      "claude-work": { driver: claudeAgent, seatGroup: "work" },
+      antigravity: { driver: antigravity, seatGroup: "personal" },
+      codex: { driver: codex, seatGroup: "personal" },
+    },
+  };
+  const agyFull = seat("antigravity", antigravity, 100, ["claude-opus", "gemini-neon"]);
+  const onGemini = { instanceId: ProviderInstanceId.make("antigravity"), model: "gemini-neon" };
+
+  it("moves a send on the last, full entry up to the first entry with room", () => {
+    expect(
+      limitedSendSelection({
+        current: onGemini,
+        requested: undefined,
+        modelChain,
+        providers: [
+          agyFull,
+          seat("claudeAgent", claudeAgent, 100, ["claude-opus"]),
+          seat("seat-b", claudeAgent, 30, ["claude-opus"]),
+          seat("claude-work", claudeAgent, 0, ["claude-opus"]),
+          seat("codex", codex, 10, ["gpt-sol"]),
+        ],
+        now,
+        settings,
+        projectId: null,
+      }),
+    ).toEqual({ instanceId: ProviderInstanceId.make("seat-b"), model: "claude-opus" });
+  });
+
+  const start = (providers: ReadonlyArray<ServerProvider>, chain = modelChain) =>
+    importedSessionStartSelection({
+      own: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" },
+      modelChain: chain,
+      providers,
+      now,
+      settings,
+      projectId: null,
+    });
+
+  it("starts an imported session on the first entry with room, skipping full ones", () => {
+    expect(
+      start([
+        agyFull,
+        seat("claudeAgent", claudeAgent, 100, ["claude-opus"]),
+        seat("seat-b", claudeAgent, 30, ["claude-opus"]),
+        seat("codex", codex, 10, ["gpt-sol"]),
+      ]),
+    ).toEqual({ instanceId: ProviderInstanceId.make("seat-b"), model: "claude-opus" });
+    expect(
+      start([
+        agyFull,
+        seat("claudeAgent", claudeAgent, 100, ["claude-opus"]),
+        seat("codex", codex, 10, ["gpt-sol"]),
+      ]),
+    ).toEqual({ instanceId: ProviderInstanceId.make("codex"), model: "gpt-sol" });
+  });
+
+  it("starts an imported session on a seat that cannot tell only when none shows room", () => {
+    expect(
+      start([
+        agyFull,
+        seat("claudeAgent", claudeAgent, null, ["claude-opus"]),
+        seat("codex", codex, 100, ["gpt-sol"]),
+      ]),
+    ).toEqual({ instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" });
+  });
+
+  it("starts an imported session on its own seat when the list decides nothing", () => {
+    const own = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" };
+    expect(start([agyFull], [])).toEqual(own);
+    expect(
+      start([
+        agyFull,
+        seat("claudeAgent", claudeAgent, 100, ["claude-opus"]),
+        seat("codex", codex, 100, ["gpt-sol"]),
+      ]),
+    ).toEqual(own);
   });
 });
 
