@@ -8,6 +8,7 @@ import {
   ChevronRightIcon,
   CircleCheckIcon,
   CircleDashedIcon,
+  CircleHelpIcon,
   ClockIcon,
   CornerDownRightIcon,
   FileTextIcon,
@@ -256,13 +257,23 @@ export function ZenAnswerMark({ children }: { children: ReactNode }) {
 
 const ENDED = {
   elsewhere: { icon: CheckCheckIcon, tone: "bg-success/10", iconTone: "text-success" },
+  unknown: { icon: CircleHelpIcon, tone: "bg-warning/10", iconTone: "text-warning" },
   cancelled: { icon: BanIcon, tone: "bg-muted", iconTone: "text-muted-foreground" },
   expired: { icon: TimerOffIcon, tone: "bg-muted", iconTone: "text-muted-foreground" },
   gone: { icon: CircleDashedIcon, tone: "bg-muted", iconTone: "text-muted-foreground" },
 } satisfies Record<ZenSectionEnd, unknown>;
 
 /** How a request (or the whole item, with a way on) ended somewhere else while it was shown. */
-export function ZenEnded({ end, onNext }: { end: ZenSectionEnd; onNext?: () => void }) {
+export function ZenEnded({
+  end,
+  onNext,
+  onOpenThread,
+}: {
+  end: ZenSectionEnd;
+  onNext?: () => void;
+  /** Where the user sees whether an answer of unknown outcome went out. */
+  onOpenThread?: () => void;
+}) {
   const gt = useGT();
   const { icon: Icon, tone, iconTone } = ENDED[end];
   return (
@@ -278,6 +289,8 @@ export function ZenEnded({ end, onNext }: { end: ZenSectionEnd; onNext?: () => v
       <span className="flex-1">
         {end === "elsewhere" ? (
           <T>Answered elsewhere</T>
+        ) : end === "unknown" ? (
+          <T>Unknown whether your answer went out</T>
         ) : end === "cancelled" ? (
           <T>Cancelled</T>
         ) : end === "expired" ? (
@@ -286,6 +299,12 @@ export function ZenEnded({ end, onNext }: { end: ZenSectionEnd; onNext?: () => v
           <T>No longer waiting</T>
         )}
       </span>
+      {end === "unknown" && onOpenThread ? (
+        <Button size="sm" variant="outline" onClick={onOpenThread}>
+          <T>Open the thread</T>
+          <ArrowUpRightIcon />
+        </Button>
+      ) : null}
       {onNext ? (
         <Button size="lg" title={gt`Go to the next item`} onClick={onNext}>
           <T>Next</T>

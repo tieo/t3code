@@ -448,9 +448,10 @@ export function ZenPlayground() {
             <ZenWords text={WORDS} />
           </ZenAnswerMark>
         </Case>
-        <Case title="Ended while shown: elsewhere, cancelled, expired, gone">
+        <Case title="Ended while shown: elsewhere, unknown, cancelled, expired, gone">
           <div className="flex flex-col gap-3">
             <ZenEnded end="elsewhere" onNext={noop} />
+            <ZenEnded end="unknown" onOpenThread={noop} />
             <ZenEnded end="cancelled" />
             <ZenEnded end="expired" />
             <ZenEnded end="gone" />
