@@ -1888,8 +1888,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </div>
     );
   const titleLineItems = renderLine("middle", tokensFor("middle"));
-  // Matches the rendered height so content-visibility reserves the right space before a row paints.
-  // A growing title is hinted at one line: a card that has not painted yet can be one line short.
+  // The card's height from its layout: a growing title counts as one line and stretches past it.
   // Summed in px at the 16px default, then set in rem so the card grows with the interface font
   // size like its contents do.
   const cardHeight = `${sidebarCardHeightRem({
@@ -1909,8 +1908,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
         className={cn(
-          "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
-          metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
+          "list-none data-drag-lifting:relative data-drag-lifting:z-20 data-drag-lifting:[&_[data-sidebar-row]]:bg-sidebar-row-selected",
           sortable?.isDragging && "relative z-20",
         )}
       >
@@ -2165,13 +2163,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       data-thread-item={threadKey}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
-      // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
-      // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto]",
+        "list-none py-0.5 data-drag-lifting:relative data-drag-lifting:z-20 data-drag-lifting:[&_[data-sidebar-row]]:bg-sidebar-row-selected",
         sortable?.isDragging && "relative z-20",
       )}
-      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
+      style={sortableRootProps.style}
     >
       <ThreadHoverCardTrigger
         card={detailsTooltip}

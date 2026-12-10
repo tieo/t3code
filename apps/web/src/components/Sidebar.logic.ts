@@ -329,12 +329,17 @@ export function resolveSidebarSweepKeys(
 export function sidebarThreadKeyAtY(list: HTMLElement, y: number): string | null {
   const viewport = list.closest('[data-slot="scroll-area-viewport"]')?.getBoundingClientRect();
   const visibleY = viewport ? Math.min(Math.max(y, viewport.top), viewport.bottom - 1) : y;
-  let key: string | null = null;
+  // A virtual list mounts rows out of document order, so the row is found by position alone:
+  // the lowest row starting at or above the pointer, else the topmost.
+  let above: { key: string | null; top: number } | null = null;
+  let first: { key: string | null; top: number } | null = null;
   for (const row of list.querySelectorAll<HTMLElement>("li[data-thread-item]")) {
-    if (key !== null && row.getBoundingClientRect().top > visibleY) break;
-    key = row.dataset.threadItem ?? null;
+    const top = row.getBoundingClientRect().top;
+    const key = row.dataset.threadItem ?? null;
+    if (first === null || top < first.top) first = { key, top };
+    if (top <= visibleY && (above === null || top > above.top)) above = { key, top };
   }
-  return key;
+  return (above ?? first)?.key ?? null;
 }
 
 export function resolveSidebarReorderableThreadKeys(input: {

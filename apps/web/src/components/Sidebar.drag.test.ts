@@ -326,7 +326,14 @@ describe("lifted card clearance", () => {
     right: 260,
     width: 260,
   });
-  const apply = (cardTop: number, cardHeight: number, y: number, listTop = 136, offset = 32) =>
+  const apply = (
+    cardTop: number,
+    cardHeight: number,
+    y: number,
+    listTop = 136,
+    offset = 32,
+    contentTop?: number,
+  ) =>
     restrictBelowSidebarLabel(
       {
         transform: { ...stationary, y },
@@ -342,7 +349,13 @@ describe("lifted card clearance", () => {
         windowRect: null,
       },
       offset,
+      contentTop,
     );
+
+  it("measures the label from the scrolled list's content origin", () => {
+    expect(apply(511, 36, -200, 511, 32, 136).y).toBe(-200);
+    expect(apply(511, 36, -800, 511, 32, -164).y).toBe(-643);
+  });
 
   // regression: #10453 the label clamp must not swallow drags that are already below it
   it("preserves pointer movement below the label", () => {
