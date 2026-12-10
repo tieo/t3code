@@ -97,6 +97,7 @@ export const SessionEditorErrorReason = Schema.Literals([
   "disk-space",
   "unknown-entry",
   "broken-chain",
+  "not-editable",
   "failed",
 ]);
 export type SessionEditorErrorReason = typeof SessionEditorErrorReason.Type;

@@ -223,6 +223,13 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.filesystemGetMetadata]: AuthFilesystemReadScope,
   [WS_METHODS.agentSessionsScan]: AuthOrchestrationReadScope,
   [WS_METHODS.agentSessionsImport]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorRead]: AuthOrchestrationReadScope,
+  [WS_METHODS.sessionEditorReadEntry]: AuthOrchestrationReadScope,
+  [WS_METHODS.sessionEditorApply]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorPutBack]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorArmApply]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorDisarmApply]: AuthOrchestrationOperateScope,
+  [WS_METHODS.sessionEditorGetPendingApply]: AuthOrchestrationReadScope,
   // Memory files and rules are read and changed on the host's disk.
   [WS_METHODS.sessionEditorMemoryList]: AuthFilesystemReadScope,
   [WS_METHODS.sessionEditorMemoryRead]: AuthFilesystemReadScope,
