@@ -1,4 +1,4 @@
-import { T, useGT, useLocale, Var } from "gt-react-native";
+import { useGT, useLocale } from "gt-react-native";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { LegendList } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
@@ -9,12 +9,12 @@ import { useState } from "react";
 import { Platform, View } from "react-native";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppText as Text } from "../../components/ui/AppText";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { voiceSpeechBenchmarksAtom } from "../voice-input/voiceDestination";
 import { PullRequestSearchSheet } from "../pull-requests/PullRequestSearchSheet";
+import { EnvironmentAccessRow } from "./EnvironmentAccessRow";
 import { languageLabel, useVoiceModels, VoiceModelRow } from "./VoiceModelSection";
 
 export function SettingsVoiceModelsRouteScreen({
@@ -80,11 +80,7 @@ export function SettingsVoiceModelsRouteScreen({
           contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom }}
           ListHeaderComponent={
             voice.canManage ? undefined : (
-              <Text className="pb-3 text-xs text-foreground-muted">
-                <T>
-                  This connection can’t change settings on <Var>{label}</Var>.
-                </T>
-              </Text>
+              <EnvironmentAccessRow environmentId={route.params.environmentId} label={label} />
             )
           }
           renderItem={({ item, index }) => (
