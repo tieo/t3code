@@ -18,7 +18,7 @@ import type { ZenItem } from "./zenQueue.ts";
  */
 export type ZenBoardSectionId = "answered" | "need" | "new" | "working" | "quiet";
 
-export const ZEN_BOARD_SECTION_ORDER: ReadonlyArray<ZenBoardSectionId> = [
+const ZEN_BOARD_SECTION_ORDER: ReadonlyArray<ZenBoardSectionId> = [
   "answered",
   "need",
   "new",

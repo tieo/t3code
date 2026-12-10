@@ -111,6 +111,7 @@
         "src/epubPreviewMain.tsx!",
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
+        "layout-check/*.{tsx,mjs}",
         "public/web-push-sw.js!",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their

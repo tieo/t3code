@@ -256,7 +256,7 @@ export function InfoNeed({
  * A decision's options or an action's link and Done. The option picked shows a spinner at once
  * and the others wait until the machine took it; a refusal gives them back.
  */
-export function InfoNeedActions({ item, className }: { item: ClientInfoItem; className?: string }) {
+function InfoNeedActions({ item, className }: { item: ClientInfoItem; className?: string }) {
   const gt = useGT();
   const openUrl = useOpenItemUrl(item.environmentId);
   const [picked, setPicked] = useState<string | null>(null);
