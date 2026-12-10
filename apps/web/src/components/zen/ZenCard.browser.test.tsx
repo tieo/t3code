@@ -17,8 +17,7 @@ import { ZenDock } from "./ZenDock";
 import { ZenOption } from "./ZenOption";
 import { ZenProgress } from "./ZenItemParts";
 import { ZenSentDock, ZenSentLines } from "./ZenSentCard";
-import { ZenSessionPeek } from "./ZenTargetPicker";
-import { ZenTargetChip } from "./ZenTargetPicker";
+import { ZenSessionPeek, ZenTargetChip, ZenTargetPicker } from "./ZenTargetPicker";
 import { ZenQuestions, zenAnswerLabel } from "./ZenQuestions";
 import { ZenStage } from "./ZenStage";
 import { zenDigestView } from "./zenDigest.logic";
@@ -592,18 +591,15 @@ describe("the sent card", () => {
     { question: "Which set?", answer: "De Decker", choices: ["CUESOUL", "De Decker"] },
   ];
 
-  it("says Sent once and offers the options again, the sent one marked, when he corrects", async () => {
+  it("says Sent once", async () => {
     await using plain = await render(
-      <ZenSentLines
-        lines={lines}
-        when="11:58"
-        correcting={false}
-        picked={null}
-        onPick={() => {}}
-      />,
+      <ZenSentLines lines={lines} when="11:58" correcting={false} picked={null} onPick={() => {}} />,
       { container: tall(500, 400) },
     );
     expect(plain.container.textContent?.match(/Sent/g)).toHaveLength(1);
+  });
+
+  it("offers the options again while he corrects, the sent ones marked and every one pickable", async () => {
     await using fixing = await render(
       <ZenSentLines lines={lines} when="11:58" correcting picked={null} onPick={() => {}} />,
       { container: tall(500, 400) },
@@ -702,7 +698,19 @@ describe("the card against its mock", () => {
     expect(monogram.width).toBeGreaterThanOrEqual(20);
   });
 
-  it("shows no copy control under a digest table and mutes the table's headers", async () => {
+  it("shows no copy control under a digest table", async () => {
+    const view = zenDigestView(digest, () => null)!;
+    await using screen = await render(
+      <ZenDigestBody view={view} threadRef={threadRef} onOpenFull={() => {}} />,
+      { container: tall(700, 600) },
+    );
+    await expect.poll(() => screen.container.querySelector("th")).not.toBeNull();
+    // The copy control may stay in the DOM, but nothing of it is drawn.
+    const copies = [...screen.container.querySelectorAll(".chat-markdown-table-container button")];
+    expect(copies.every((button) => button.getBoundingClientRect().width === 0)).toBe(true);
+  });
+
+  it("mutes the table's headers", async () => {
     const view = zenDigestView(digest, () => null)!;
     await using screen = await render(
       <>
@@ -712,9 +720,6 @@ describe("the card against its mock", () => {
       { container: tall(700, 600) },
     );
     await expect.poll(() => screen.container.querySelector("th")).not.toBeNull();
-    // The copy control may stay in the DOM, but nothing of it is drawn.
-    const copies = [...screen.container.querySelectorAll(".chat-markdown-table-container button")];
-    expect(copies.every((button) => button.getBoundingClientRect().width === 0)).toBe(true);
     const header = getComputedStyle(screen.container.querySelector("th")!).color;
     expect(header).toBe(getComputedStyle(screen.container.querySelector("#muted")!).color);
   });
@@ -750,5 +755,42 @@ describe("a picked session's live view", () => {
       { container: tall(500, 300) },
     );
     expect(screen.container.textContent).toContain("Unknown");
+  });
+});
+
+describe("what reaches an option row and a picker row", () => {
+  it("dims the digit keycaps of a question's options while a reply is typed", async () => {
+    const shared = {
+      questions: QUESTIONS,
+      drafts: {},
+      sending: false,
+      disabled: false,
+      active: 0,
+      onToggle: () => {},
+      onCustomAnswer: () => {},
+      onSend: () => {},
+    };
+    await using screen = await render(<ZenQuestions part="options" digitsDim {...shared} />, {
+      container: tall(600, 400),
+    });
+    const digits = [...screen.container.querySelectorAll("kbd")];
+    expect(digits.length).toBeGreaterThan(0);
+    expect(digits.every((digit) => Number(getComputedStyle(digit).opacity) < 1)).toBe(true);
+  });
+
+  it("names each session in the picker by what it does", async () => {
+    const target = {
+      ref: { environmentId: "e", threadId: "t" },
+      newIn: null,
+      title: "Hexkeys",
+      project: "Hexkeys",
+      state: "completed",
+      summary: "Slide log fixed",
+    } as never;
+    await using screen = await render(
+      <ZenTargetPicker matches={[target]} highlighted={0} onPick={() => {}} />,
+      { container: tall(600, 200) },
+    );
+    expect(screen.container.textContent).toContain("Slide log fixed");
   });
 });
