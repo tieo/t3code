@@ -185,6 +185,7 @@ import {
   ComposerDictationLevelPill,
   ComposerSpeechControls,
   ComposerSpeechNotice,
+  ComposerSpeechUnavailableButton,
 } from "./ComposerSpeechButton";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
@@ -2439,6 +2440,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onCancel={() => speechInput.cancel()}
         onSkipPostProcessing={() => speechInput.skipPostProcessing()}
       />
+    ) : speechInput.unavailable ? (
+      <ComposerSpeechUnavailableButton unavailable={speechInput.unavailable} />
     ) : null;
   const speechNotice = (
     <ComposerSpeechNotice

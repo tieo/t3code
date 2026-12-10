@@ -2,7 +2,10 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
-import { ComposerSpeechControls } from "~/components/chat/ComposerSpeechButton";
+import {
+  ComposerSpeechControls,
+  ComposerSpeechUnavailableButton,
+} from "~/components/chat/ComposerSpeechButton";
 import { VoiceInputSetup } from "~/components/chat/VoiceInputSetup";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useDictationShortcut } from "./useDictationShortcut";
@@ -91,6 +94,8 @@ export function TextFieldSpeechControls({
           onCancel={speech.cancel}
           onSkipPostProcessing={speech.skipPostProcessing}
         />
+      ) : speech.unavailable ? (
+        <ComposerSpeechUnavailableButton size="compact" unavailable={speech.unavailable} />
       ) : null}
       <VoiceInputSetup
         environmentId={speech.transcriptionEnvironmentId}
