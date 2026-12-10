@@ -3224,7 +3224,6 @@
   "aff155d2426f4a2d": ["Den ", ["provider"], "-Schlüssel von ", ["environment"], " entfernen?"],
   "b68080a68e1a8229": "Zurück zu den Anbietern",
   "7a9cc9da672fd662": "Diese Umgebung ist nicht verbunden, oder diese Verbindung kann ihre Sprachmodelle nicht verwenden.",
-  "b6aae8d6ff8b786e": "Diese Verbindung kann die Einstellungen dieser Umgebung nicht ändern.",
   "5ec2998fb2e355f4": "Modelle werden geladen…",
   "3ac1369d8b4af862": "Diese Umgebung hat keine Modelle zum Auflisten.",
   "d7a188a723ac7d5a": [
@@ -7277,11 +7276,6 @@
   "1519e7e4a83d00bb": "Verbindung fehlgeschlagen. Verbinde neu...",
   "279a88b41264b2ee": "Einstellungen für das Pull-Request-Routing sind auf diesem Client nicht verfügbar.",
   "6321741d2a855181": "Diese Umgebung hat keinen gespeicherten Verbindungsendpunkt.",
-  "d1e6755c9ba29266": [
-    "Diese Adresse gibt sich als ",
-    ["host"],
-    " aus, das bereits gespeichert ist. Füge sie stattdessen in den Einstellungen dieser Umgebung als Route hinzu."
-  ],
   "dbd54874f8c4c135": "Die Routenreihenfolge muss jede gespeicherte Route genau einmal enthalten.",
   "35ae3cbd471897be": ["Verbindungsprofil ", ["connectionId"], " ist keine Bearer-Verbindung."],
   "da5aa1c1c5cb3638": ["Verbindungsprofil ", ["connectionId"], " ist keine SSH-Verbindung."],
@@ -12149,14 +12143,6 @@
   "855412abbed9880e": "Keine Transkriptionsmodelle",
   "bdd86981622f76e5": "Versuch einen anderen Namen oder eine andere Sprache.",
   "53a5d4ef64195bf9": [["environment"], " hat keine Modelle zum Auflisten."],
-  "dc16fc958b82f0b8": [
-    "Diese Verbindung kann keine Einstellungen auf ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ändern."
-  ],
   "8555dc2bbbcff497": "Diktieren auf diesem Gerät erfordert Android 12 oder neuer und Google-Sprachdienste, die deine Sprache unterstützen. Die Spracheingabe deiner Tastatur ist davon unabhängig.",
   "f643b88554b29310": "Diktieren auf diesem Gerät erfordert iOS 26 oder neuer, ein unterstütztes Gerät und eine unterstützte Sprache. Das Diktieren deiner Tastatur ist davon unabhängig.",
   "e24e7413a7f190ff": "Die Spracheingabe verwendet das erste verbundene Mikrofon in dieser Liste. Ein kabelgebundenes oder Bluetooth-Mikrofon wird beim ersten Diktieren mit ihm namentlich hinzugefügt; bis dahin fällt es unter „Sonstige“. Wische auf einem benannten Mikrofon nach links, um es zu vergessen. Android verwendet eventuell trotzdem ein anderes Mikrofon, wenn das bevorzugte nicht geroutet werden kann.",
@@ -14105,5 +14091,16 @@
   "4793864ee3d4fb8e": "Hosts filtern",
   "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
   "4e2cda7e59c8b279": "Limited",
-  "c49634c4f3678028": [["picked"], " was out of usage · ran on ", ["ranOn"]]
+  "c49634c4f3678028": [["picked"], " was out of usage · ran on ", ["ranOn"]],
+  "afd8235852fa6162": ["Pair ", ["environment"], " again"],
+  "db4804c2122ac711": "Pair again",
+  "e8e12c7dce4fcfdb": ["Get full access to ", ["environment"]],
+  "3e9397b81893b8ba": [["label"], " did not take that code"],
+  "530d2e601ef5edca": ["Could not pair ", ["environment"], " again"],
+  "79e52df5f75754f4": "Get access",
+  "141eadd710efddaa": "Threads only",
+  "d8ab6e63068e3c94": "Limited access",
+  "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
+  "2145e78a386ae9c7": [["environment"], " needs a pairing code"],
+  "5b10cce68e78cb71": ["Pairing code from ", ["label"]]
 }

@@ -3344,7 +3344,6 @@
   "aff155d2426f4a2d": ["Usunąć klucz ", ["provider"], " z ", ["environment"], "?"],
   "b68080a68e1a8229": "Wróć do dostawców",
   "7a9cc9da672fd662": "This environment is not connected, or this connection can't use its voice models.",
-  "b6aae8d6ff8b786e": "This connection can't change this environment's settings.",
   "5ec2998fb2e355f4": "Loading models…",
   "3ac1369d8b4af862": "This environment has no models to list.",
   "d7a188a723ac7d5a": [
@@ -7995,11 +7994,6 @@
   "1519e7e4a83d00bb": "Nie udało się połączyć. Łączenie ponownie...",
   "279a88b41264b2ee": "Preferencje routingu pull requestów są niedostępne na tym kliencie.",
   "6321741d2a855181": "To środowisko nie ma zapisanego punktu końcowego połączenia.",
-  "d1e6755c9ba29266": [
-    "Ten adres podaje się za ",
-    ["host"],
-    ", który jest już zapisany. Dodaj go jako trasę w ustawieniach tego środowiska."
-  ],
   "dbd54874f8c4c135": "Kolejność tras musi wymieniać każdą zapisaną trasę raz.",
   "35ae3cbd471897be": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem bearer."],
   "da5aa1c1c5cb3638": ["Profil połączenia ", ["connectionId"], " nie jest połączeniem SSH."],
@@ -13126,14 +13120,6 @@
   "855412abbed9880e": "Brak modeli transkrypcji",
   "bdd86981622f76e5": "Spróbuj innej nazwy lub języka.",
   "53a5d4ef64195bf9": [["environment"], " nie ma modeli do wyświetlenia na liście."],
-  "dc16fc958b82f0b8": [
-    "To połączenie nie może zmieniać ustawień na ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
   "8555dc2bbbcff497": "Dyktowanie na tym urządzeniu wymaga Androida 12 lub nowszego i usług mowy Google obsługujących Twój język. Wprowadzanie głosowe klawiatury jest osobne.",
   "f643b88554b29310": "Dyktowanie na tym urządzeniu wymaga iOS 26 lub nowszego, obsługiwanego urządzenia i obsługiwanego języka. Dyktowanie klawiatury jest osobne.",
   "e24e7413a7f190ff": "Wprowadzanie głosowe używa pierwszego połączonego mikrofonu z tej listy. Mikrofon przewodowy lub Bluetooth jest dodawany po nazwie przy pierwszym dyktowaniu z nim połączonym; do tego czasu jest w Inne. Przesuń w lewo nazwany mikrofon, aby go zapomnieć. Android może nadal używać innego mikrofonu, jeśli preferowanego nie da się skierować.",
@@ -15147,5 +15133,16 @@
   "4793864ee3d4fb8e": "Filtruj hosty",
   "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
   "4e2cda7e59c8b279": "Limited",
-  "c49634c4f3678028": [["picked"], " was out of usage · ran on ", ["ranOn"]]
+  "c49634c4f3678028": [["picked"], " was out of usage · ran on ", ["ranOn"]],
+  "afd8235852fa6162": ["Pair ", ["environment"], " again"],
+  "db4804c2122ac711": "Pair again",
+  "e8e12c7dce4fcfdb": ["Get full access to ", ["environment"]],
+  "3e9397b81893b8ba": [["label"], " did not take that code"],
+  "530d2e601ef5edca": ["Could not pair ", ["environment"], " again"],
+  "79e52df5f75754f4": "Get access",
+  "141eadd710efddaa": "Threads only",
+  "d8ab6e63068e3c94": "Limited access",
+  "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
+  "2145e78a386ae9c7": [["environment"], " needs a pairing code"],
+  "5b10cce68e78cb71": ["Pairing code from ", ["label"]]
 }

@@ -3266,7 +3266,6 @@
   "aff155d2426f4a2d": ["Retirer la clé ", ["provider"], " de ", ["environment"], " ?"],
   "b68080a68e1a8229": "Retour aux fournisseurs",
   "7a9cc9da672fd662": "Cet environnement n’est pas connecté, ou cette connexion ne peut pas utiliser ses modèles vocaux.",
-  "b6aae8d6ff8b786e": "Cette connexion ne peut pas modifier les paramètres de cet environnement.",
   "5ec2998fb2e355f4": "Chargement des modèles…",
   "3ac1369d8b4af862": "Cet environnement n’a aucun modèle à lister.",
   "d7a188a723ac7d5a": [
@@ -7312,11 +7311,6 @@
   "1519e7e4a83d00bb": "Échec de la connexion. Reconnexion...",
   "279a88b41264b2ee": "Les préférences de routage des pull requests ne sont pas disponibles sur ce client.",
   "6321741d2a855181": "Cet environnement n’a pas de point de terminaison de connexion enregistré.",
-  "d1e6755c9ba29266": [
-    "Cette adresse prétend être ",
-    ["host"],
-    ", déjà enregistré. Ajoutez-la plutôt comme route depuis les paramètres de cet environnement."
-  ],
   "dbd54874f8c4c135": "L’ordre des routes doit lister chaque route enregistrée une seule fois.",
   "35ae3cbd471897be": [
     "Le profil de connexion ",
@@ -12178,14 +12172,6 @@
   "855412abbed9880e": "Aucun modèle de transcription",
   "bdd86981622f76e5": "Essayez un autre nom ou une autre langue.",
   "53a5d4ef64195bf9": [["environment"], " n’a aucun modèle à lister."],
-  "dc16fc958b82f0b8": [
-    "Cette connexion ne peut pas modifier les paramètres sur ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
   "8555dc2bbbcff497": "La dictée sur cet appareil nécessite Android 12 ou une version ultérieure et des services vocaux Google compatibles avec votre langue. La saisie vocale de votre clavier est distincte.",
   "f643b88554b29310": "La dictée sur cet appareil nécessite iOS 26 ou une version ultérieure, un appareil compatible et une langue prise en charge. La dictée de votre clavier est distincte.",
   "e24e7413a7f190ff": "La saisie vocale utilise le premier microphone connecté de cette liste. Un microphone filaire ou Bluetooth est ajouté par son nom la première fois que vous dictez avec lui ; d’ici là, il est classé dans Autre. Balayez vers la gauche sur un microphone nommé pour l’oublier. Android peut quand même utiliser un autre microphone si le microphone préféré ne peut pas être sélectionné.",
@@ -14109,5 +14095,16 @@
   "4793864ee3d4fb8e": "Filtrer les hôtes",
   "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
   "4e2cda7e59c8b279": "Limited",
-  "c49634c4f3678028": [["picked"], " was out of usage · ran on ", ["ranOn"]]
+  "c49634c4f3678028": [["picked"], " was out of usage · ran on ", ["ranOn"]],
+  "afd8235852fa6162": ["Pair ", ["environment"], " again"],
+  "db4804c2122ac711": "Pair again",
+  "e8e12c7dce4fcfdb": ["Get full access to ", ["environment"]],
+  "3e9397b81893b8ba": [["label"], " did not take that code"],
+  "530d2e601ef5edca": ["Could not pair ", ["environment"], " again"],
+  "79e52df5f75754f4": "Get access",
+  "141eadd710efddaa": "Threads only",
+  "d8ab6e63068e3c94": "Limited access",
+  "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
+  "2145e78a386ae9c7": [["environment"], " needs a pairing code"],
+  "5b10cce68e78cb71": ["Pairing code from ", ["label"]]
 }

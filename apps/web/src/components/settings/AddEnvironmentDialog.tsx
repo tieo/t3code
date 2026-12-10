@@ -1,23 +1,27 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { pipe } from "effect/Function";
-import { ChevronsLeftRightEllipsisIcon, PlusIcon, TerminalIcon } from "lucide-react";
+import { ChevronsLeftRightEllipsisIcon, KeyRoundIcon, PlusIcon, TerminalIcon } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   type DesktopDiscoveredSshHost,
   type DesktopSshEnvironmentTarget,
+  type EnvironmentId,
 } from "@t3tools/contracts";
 import {
+  ConnectionBlockedError,
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
+import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
 import { cn } from "../../lib/utils";
 import { formatDesktopSshTarget } from "./EnvironmentRow";
@@ -51,7 +55,15 @@ import {
 } from "~/connection/onboarding";
 import { useEnvironmentQuery } from "~/state/query";
 import { desktopSshHostsStateAtom, filterDiscoveredSshHosts } from "~/state/desktopSshHosts";
-import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
+import {
+  type EnvironmentPresentation,
+  readEnvironment,
+  usePrimaryEnvironmentId,
+  useRelayEnvironmentDiscovery,
+} from "~/state/environments";
+import { submitServerAuthCredential } from "~/environments/primary/auth";
+import { AccessGauge } from "./EnvironmentAccessDialog";
+import { useMissingStandardScopes } from "~/state/session";
 import type { AddEnvironmentPrefill } from "~/state/linkedThreadView";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -70,6 +82,7 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const SSH_PROTOCOL_NAME = "SSH";
+const isConnectionBlockedError = Schema.is(ConnectionBlockedError);
 const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
 // known_hosts can list one host on several ports. Its own bracketed form keeps an IPv6
 // host's port separate from the address; no portless known_hosts entry has that form.
@@ -131,6 +144,12 @@ export function AddEnvironmentDialog({
   const [sshHostSuggestionsOpen, setSshHostSuggestionsOpen] = useState(false);
   const highlightedSshHostRef = useRef<DesktopDiscoveredSshHost | undefined>(undefined);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
+  // An environment this client already lists answered at the address; the code is still unspent.
+  const [listed, setListed] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  } | null>(null);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const savedBackendSessionRef = useRef(0);
   const isSshDiscoveryActive = desktopBridge !== undefined && open && savedBackendMode === "ssh";
   const desktopSshHosts = useEnvironmentQuery(
@@ -170,6 +189,7 @@ export function AddEnvironmentDialog({
       setSavedBackendSshHost("");
       setSavedBackendSshUsername("");
       setSavedBackendSshPort("");
+      setListed(null);
     }
     onOpenChange(nextOpen);
   };
@@ -250,12 +270,42 @@ export function AddEnvironmentDialog({
       return;
     }
 
-    const expected = routeTarget ?? prefill;
+    const expected = routeTarget ?? prefill ?? listed;
+    if (listed !== null && listed.environmentId === primaryEnvironmentId) {
+      // This page's own environment: its session is the page's, replaced here, never a route.
+      const paired = await pairPrimaryEnvironment(remotePairingInput).then(
+        () => true,
+        (cause: unknown) => {
+          onErrorChange(
+            cause instanceof Error
+              ? (thrownErrorMessage(cause, m) ?? cause.message)
+              : gt`Failed to add backend.`,
+          );
+          return false;
+        },
+      );
+      if (paired) window.location.reload();
+      setIsAddingSavedBackend(false);
+      return;
+    }
     const result = await connectPairing({
       ...remotePairingInput,
       ...(expected ? { expectedEnvironmentId: expected.environmentId } : {}),
     });
     if (result._tag === "Failure") {
+      const failure = isAtomCommandInterrupted(result) ? null : squashAtomCommandFailure(result);
+      const saved = isConnectionBlockedError(failure) ? failure.savedEnvironmentId : undefined;
+      if (saved !== undefined && session === savedBackendSessionRef.current) {
+        setListed({
+          environmentId: saved,
+          label:
+            savedEnvironments.find((environment) => environment.environmentId === saved)?.label ??
+            readEnvironment(saved)?.label ??
+            saved,
+        });
+        setIsAddingSavedBackend(false);
+        return;
+      }
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
         const message =
@@ -281,17 +331,22 @@ export function AddEnvironmentDialog({
     }
     handleOpenChange(false);
     toastManager.add(
-      routeTarget
+      listed !== null && routeTarget === null && prefill === null
         ? {
             type: "success",
-            title: gt`Route added`,
-            description: gt`${{ environment: routeTarget.label }} now has another way to connect.`,
+            title: gt`${{ environment: listed.label }} paired again`,
           }
-        : {
-            type: "success",
-            title: gt`Backend added`,
-            description: gt`The environment is saved and will reconnect on app startup.`,
-          },
+        : routeTarget
+          ? {
+              type: "success",
+              title: gt`Route added`,
+              description: gt`${{ environment: routeTarget.label }} now has another way to connect.`,
+            }
+          : {
+              type: "success",
+              title: gt`Backend added`,
+              description: gt`The environment is saved and will reconnect on app startup.`,
+            },
     );
     setIsAddingSavedBackend(false);
   };
@@ -371,6 +426,7 @@ export function AddEnvironmentDialog({
   };
 
   const handleSavedBackendHostChange = (value: string) => {
+    setListed(null);
     const parsedPairingUrl = parsePairingUrlFields(value);
     if (parsedPairingUrl) {
       setSavedBackendHost(parsedPairingUrl.host);
@@ -443,7 +499,10 @@ export function AddEnvironmentDialog({
           </span>
           <Input
             value={savedBackendPairingCode}
-            onChange={(event) => setSavedBackendPairingCode(event.target.value)}
+            onChange={(event) => {
+              setListed(null);
+              setSavedBackendPairingCode(event.target.value);
+            }}
             placeholder={gt`PAIRCODE`}
             disabled={isAddingSavedBackend}
             spellCheck={false}
@@ -511,15 +570,28 @@ export function AddEnvironmentDialog({
         </div>
       ) : null}
       {renderRemoteFields()}
+      {listed !== null ? (
+        <ListedEnvironmentCard environmentId={listed.environmentId} label={listed.label} />
+      ) : null}
       {error ? <p className="text-xs text-destructive">{error}</p> : null}
       <Button
-        variant="outline"
+        variant={listed !== null ? "default" : "outline"}
         className="w-full"
         disabled={isAddingSavedBackend}
         onClick={() => void handleAddSavedBackend()}
       >
-        <PlusIcon className="size-3.5" />
-        {isAddingSavedBackend ? gt`Adding…` : routeTarget ? gt`Add route` : gt`Add environment`}
+        {listed !== null ? (
+          <KeyRoundIcon className="size-3.5" />
+        ) : (
+          <PlusIcon className="size-3.5" />
+        )}
+        {isAddingSavedBackend
+          ? gt`Adding…`
+          : listed !== null
+            ? gt`Pair ${{ environment: listed.label }} again`
+            : routeTarget
+              ? gt`Add route`
+              : gt`Add environment`}
       </Button>
     </div>
   );
@@ -719,5 +791,42 @@ export function AddEnvironmentDialog({
         </DialogPanel>
       </DialogPopup>
     </Dialog>
+  );
+}
+
+/** Replaces this page's own session when the address is the page's origin; elsewhere it cannot. */
+async function pairPrimaryEnvironment(input: {
+  readonly host: string;
+  readonly pairingCode: string;
+}) {
+  const target = resolveRemotePairingTarget(input);
+  if (new URL(target.httpBaseUrl).origin !== window.location.origin) {
+    throw new Error(
+      m(msg("This is the environment that serves this app. Open its address to pair it again.")),
+    );
+  }
+  await submitServerAuthCredential(target.credential);
+}
+
+/** The listed environment an address answered as, and what this client's session there lacks. */
+function ListedEnvironmentCard({
+  environmentId,
+  label,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}) {
+  const gt = useGT();
+  const missing = useMissingStandardScopes(environmentId);
+  return (
+    <div className="space-y-3 rounded-lg border border-border/70 bg-card/60 p-3">
+      <p className="flex items-center gap-2 text-sm font-medium">
+        {label}
+        <span className="rounded-md border border-border px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
+          {gt`Already added`}
+        </span>
+      </p>
+      <AccessGauge missing={missing} />
+    </div>
   );
 }
