@@ -306,7 +306,8 @@ export function deriveZenQueueView(input: {
     if (draft.kind === "approval" || draft.kind === "question") rank = 1;
     else if (needsThreads.has(key) || aboutAny(draft, needsOpenItems)) rank = 1;
     else if (draft.kind === "reply") rank = rankDigest(digest);
-    else rank = 3;
+    // His own request is what he asked for, so it ranks with the answers to his messages.
+    else rank = 2;
     // His own request is never hidden, and a result on it reads as news.
     if (rank !== 1 && aboutAny(draft, resultOpenItems)) rank = 2;
     if (rank === "quiet" && draft.openItems.length > 0) rank = 3;

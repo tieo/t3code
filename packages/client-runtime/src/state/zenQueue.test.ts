@@ -115,7 +115,7 @@ describe("deriveZenQueue", () => {
     );
   });
 
-  it("orders requests oldest first, then replies and open requests newest first, and questions talked past", () => {
+  it("orders requests oldest first, then open requests and replies, and questions talked past", () => {
     const queue = deriveZenQueue({
       now: NOW,
       threads: [
@@ -135,9 +135,21 @@ describe("deriveZenQueue", () => {
     expect(queue.map((item) => [item.kind, item.thread.threadId])).toEqual([
       ["question", "early-question"],
       ["question", "late-question"],
-      ["reply", "reply"],
       ["openItem", "owner-without-item"],
+      ["reply", "reply"],
       ["question", "talked-past"],
+    ]);
+  });
+
+  it("ranks his own open request ahead of replies, as news about what he asked", () => {
+    const queue = deriveZenQueue({
+      now: NOW,
+      threads: [thread("reply", replied("2026-12-07T10:00:00.000Z"))],
+      openItems: [openItem("owed", "elsewhere", "2026-12-07T07:00:00.000Z")],
+    });
+    expect(queue.map((item) => [item.kind, item.rank])).toEqual([
+      ["openItem", 2],
+      ["reply", 3],
     ]);
   });
 
