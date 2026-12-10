@@ -88,3 +88,23 @@ export function zenTabLabel(header: string, ask: string): string {
   const words = (header.trim().length > 0 ? header : ask).trim().split(/\s+/);
   return words.slice(0, 2).join(" ");
 }
+
+const CARD_CHANGE_PAUSE_MS = 400;
+
+/**
+ * A held key, or a digit or Enter pressed within 400 ms of the card in view changing, answers
+ * nothing: a held Enter would otherwise answer the next card unread.
+ */
+export function zenKeyBlocked(input: {
+  readonly repeat: boolean;
+  readonly key: string;
+  readonly now: number;
+  /** When the card in view last changed. */
+  readonly shownAt: number;
+}): boolean {
+  if (input.repeat) return true;
+  return (
+    (/^[1-9]$/.test(input.key) || input.key === "Enter") &&
+    input.now - input.shownAt < CARD_CHANGE_PAUSE_MS
+  );
+}

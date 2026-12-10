@@ -18,7 +18,7 @@ import { ZenSentCard } from "./ZenSentCard";
 import { useKeyboardInset } from "./useKeyboardInset";
 import { useZenNow, useZenQueue } from "./useZenQueue";
 import { zenThreadKey } from "./zen.logic";
-import { zenKeyAction, type ZenKeyContext, zenNextQuestion } from "./zenKeys";
+import { zenKeyAction, zenKeyBlocked, type ZenKeyContext, zenNextQuestion } from "./zenKeys";
 import { zenCanUndo, zenCardView, zenItemActions } from "./zenMachine";
 import { zenQuestionNav } from "./zenQuestionNav";
 import {
@@ -116,6 +116,15 @@ export function ZenView() {
     }
     const machine = useZenStore.getState().machine;
     const key = event.key;
+    if (
+      zenKeyBlocked({
+        repeat: event.repeat,
+        key,
+        now: Date.now(),
+        shownAt: useZenStore.getState().shownAt,
+      })
+    )
+      return;
     // Backspace in an empty reply goes back to the last answered card.
     if (
       key === "Backspace" &&

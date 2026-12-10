@@ -36,6 +36,8 @@ interface ZenState {
   readonly lastSent: string | null;
   /** The sent card is in view in place of the queue's. */
   readonly viewingSent: boolean;
+  /** When the card in view last changed, in epoch milliseconds. */
+  readonly shownAt: number;
 }
 
 // Names this window's sends and entries, so it keeps trying its own while other windows wait
@@ -59,7 +61,13 @@ export const useZenStore = create<ZenState>(() => ({
   sent: {},
   lastSent: null,
   viewingSent: false,
+  shownAt: 0,
 }));
+
+useZenStore.subscribe((state, previous) => {
+  if (state.machine.view.current?.key !== previous.machine.view.current?.key)
+    useZenStore.setState({ shownAt: Date.now() });
+});
 
 // The machine confirms an answer by recording its undo under the item it was given on; that
 // item's card becomes the one Back shows, with the time of the confirmation.

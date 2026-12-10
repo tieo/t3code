@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { zenKeyAction, zenNextQuestion, zenTabLabel, type ZenKeyContext } from "./zenKeys";
+import {
+  zenKeyAction,
+  zenKeyBlocked,
+  zenNextQuestion,
+  zenTabLabel,
+  type ZenKeyContext,
+} from "./zenKeys";
 
 const options = (...recommended: boolean[]) => recommended.map((value) => ({ recommended: value }));
 const one: ZenKeyContext = {
@@ -88,5 +94,21 @@ describe("zenTabLabel", () => {
     expect(zenTabLabel("Dartboard order", "Which set?")).toBe("Dartboard order");
     expect(zenTabLabel("", "Which dartboard set should he order?")).toBe("Which dartboard");
     expect(zenTabLabel("PCIe 3.0 drive at 185 EUR", "x")).toBe("PCIe 3.0");
+  });
+});
+
+describe("zenKeyBlocked", () => {
+  const settled = { repeat: false, now: 10_000, shownAt: 1_000 };
+  it("ignores a held key", () => {
+    expect(zenKeyBlocked({ ...settled, key: "Enter", repeat: true })).toBe(true);
+    expect(zenKeyBlocked({ ...settled, key: "2", repeat: true })).toBe(true);
+  });
+
+  it("ignores digits and Enter for 400 ms after the card in view changes", () => {
+    expect(zenKeyBlocked({ ...settled, key: "Enter", now: 1_399 })).toBe(true);
+    expect(zenKeyBlocked({ ...settled, key: "1", now: 1_200 })).toBe(true);
+    expect(zenKeyBlocked({ ...settled, key: "Enter", now: 1_400 })).toBe(false);
+    // Other keys, such as the arrows, are not held back.
+    expect(zenKeyBlocked({ ...settled, key: "ArrowRight", now: 1_100 })).toBe(false);
   });
 });
