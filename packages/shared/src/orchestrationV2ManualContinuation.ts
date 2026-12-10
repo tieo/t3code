@@ -42,18 +42,38 @@ export function unsentManualContinuationSource(
   return undefined;
 }
 
+/** Turn items that record a run's bookkeeping rather than work the agent did. */
+const NO_WORK_ITEM_TYPES: ReadonlySet<string> = new Set([
+  "user_message",
+  "reasoning",
+  "error",
+  "system_notice",
+  "notification",
+  "checkpoint",
+  "compaction",
+  "handoff",
+  "run_interrupt_request",
+  "run_interrupt_result",
+]);
+
+/** What a continuation sends a session without native resume once a run did work. */
+export const USAGE_LIMIT_CONTINUE_TEXT = "Continue where you left off.";
+
 /**
- * The run whose message a usage limit refused, for a continuation of it: a session without native
- * resume has nothing to resume, so the continuation sends that message again. Continuations the
- * limit refused in turn lead back to the first message; any other failure on the way names none.
+ * The run whose message a usage limit refused, for a continuation of it. Continuations the limit
+ * refused in turn lead back to the first message; any other failure on the way names none.
+ * `didWork` says a run on the way left assistant output or tool work, which a message sent again
+ * would repeat.
  */
 export function usageLimitRefusedContinuationSource(
   run: Pick<OrchestrationV2Run, "manualContinuationOfRunId"> | undefined,
   projection: {
     readonly runs: ReadonlyArray<OrchestrationV2Run>;
-    readonly turnItems: Parameters<typeof latestRootProviderFailure>[1];
+    readonly turnItems: ReadonlyArray<
+      Parameters<typeof latestRootProviderFailure>[1][number] & { readonly runId?: unknown }
+    >;
   },
-) {
+): { readonly run: OrchestrationV2Run; readonly didWork: boolean } | undefined {
   const runs = new Map(projection.runs.map((source) => [source.id, source]));
   const visited = new Set<OrchestrationV2Run["id"]>();
   const sourceId = run?.manualContinuationOfRunId;
@@ -62,7 +82,15 @@ export function usageLimitRefusedContinuationSource(
     visited.add(source.id);
     if (latestRootProviderFailure(source, projection.turnItems)?.class !== "usage_limit")
       return undefined;
-    if (source.manualContinuationOfRunId === undefined) return source;
+    if (source.manualContinuationOfRunId === undefined) {
+      const didWork = projection.turnItems.some(
+        (item) =>
+          typeof item.runId === "string" &&
+          visited.has(item.runId as OrchestrationV2Run["id"]) &&
+          !NO_WORK_ITEM_TYPES.has(item.type),
+      );
+      return { run: source, didWork };
+    }
     source = runs.get(source.manualContinuationOfRunId);
   }
   return undefined;

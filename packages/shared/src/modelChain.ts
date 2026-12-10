@@ -68,16 +68,29 @@ export function chainEntryServedBy(
 }
 
 /**
- * A concrete seat for code that reads one selection: the pinned seat, else the first enabled seat
- * of the entry's driver in its group, else the driver's default instance.
+ * A concrete seat for code that reads one selection: the pinned seat, else the seat the user
+ * chose while it still serves the entry, else the first enabled seat of the entry's driver in its
+ * group, else the driver's default instance.
  */
 function modelChainEntrySelection(
   entry: ModelChainEntry | undefined,
   instances: ProviderInstances,
+  chosen: ModelSelection | null,
 ): ModelSelection | null {
   if (entry === undefined) return null;
+  const chosenInstance = chosen === null ? undefined : instances[chosen.instanceId];
+  const keepsChosen =
+    chosen !== null &&
+    chosen.model === entry.model &&
+    chosenInstance?.enabled !== false &&
+    chainEntryServedBy(
+      entry,
+      { instanceId: chosen.instanceId, driver: instanceDriver(instances, chosen.instanceId) },
+      chosenInstance?.seatGroup,
+    );
   const instanceId =
     entry.instanceId ??
+    (keepsChosen && chosen !== null ? chosen.instanceId : undefined) ??
     Object.entries(instances).find(
       ([instanceId, instance]) =>
         instance.enabled !== false &&
@@ -97,8 +110,16 @@ function withMirrors(settings: ServerSettings, chain: ReadonlyArray<ModelChainEn
     ...settings,
     modelChain: chain,
     modelChainMigrated: true,
-    defaultModelSelection: modelChainEntrySelection(chain[0], settings.providerInstances),
-    fallbackModelSelection: modelChainEntrySelection(chain[1], settings.providerInstances),
+    defaultModelSelection: modelChainEntrySelection(
+      chain[0],
+      settings.providerInstances,
+      settings.defaultModelSelection,
+    ),
+    fallbackModelSelection: modelChainEntrySelection(
+      chain[1],
+      settings.providerInstances,
+      settings.fallbackModelSelection,
+    ),
   };
 }
 
