@@ -44,6 +44,11 @@ import {
   PeerLinkThreadReadError,
 } from "./peerLink.ts";
 import {
+  PeerLinkInboundError,
+  PeerLinkInboundSetInput,
+  PeerLinkInboundState,
+} from "./peerLinkOutbox.ts";
+import {
   ChatGptReconnectProfileInput,
   ChatGptReconnectProfile,
   ChatGptImportProfileInput,
@@ -718,6 +723,8 @@ export const WS_METHODS = {
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
   peerLinksNames: "peerLinks.names",
+  peerLinksInbound: "peerLinks.inbound",
+  peerLinksSetInbound: "peerLinks.setInbound",
   threadHandoffOptions: "threadHandoff.options",
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
@@ -1188,6 +1195,19 @@ const WsPeerLinksNamesRpc = Rpc.make(WS_METHODS.peerLinksNames, {
   payload: Schema.Struct({}),
   success: Schema.Struct({ links: Schema.Array(PeerLinkName) }),
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+/** Each link's switch for messages from the linked environment, with its threads and last deliveries. */
+const WsPeerLinksInboundRpc = Rpc.make(WS_METHODS.peerLinksInbound, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ links: Schema.Array(PeerLinkInboundState) }),
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+const WsPeerLinksSetInboundRpc = Rpc.make(WS_METHODS.peerLinksSetInbound, {
+  payload: PeerLinkInboundSetInput,
+  success: PeerLinkInboundState,
+  error: Schema.Union([PeerLinkInboundError, PeerLinkError, EnvironmentAuthorizationError]),
 });
 
 const WsPeerLinksLinkRpc = Rpc.make(WS_METHODS.peerLinksLink, {
@@ -3034,6 +3054,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
   WsPeerLinksNamesRpc,
+  WsPeerLinksInboundRpc,
+  WsPeerLinksSetInboundRpc,
   WsThreadHandoffOptionsRpc,
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
