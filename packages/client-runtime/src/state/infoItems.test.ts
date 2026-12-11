@@ -1,4 +1,10 @@
-import type { EnvironmentId, InfoItemId, OpenItemId, ThreadId } from "@t3tools/contracts";
+import {
+  applyInfoItemsEvent,
+  type EnvironmentId,
+  type InfoItemId,
+  type OpenItemId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -87,6 +93,22 @@ describe("readInfoItems", () => {
     });
     expect(read.items).toHaveLength(1);
     expect(read.unknown).toEqual([env]);
+  });
+
+  it("hands a client the old flag, and a withdrawn card leaves with the next delta", () => {
+    const stale = item({ kind: "decide", options: ["Yes", "No"], old: true });
+    const loaded = { _tag: "loaded", result: { items: [stale], turnEnds: [] } } as const;
+    const read = readInfoItems({
+      machines: [{ environmentId: env, result: loaded }],
+      lastKnown: new Map(),
+    });
+    expect(read.items[0]?.old).toBe(true);
+    const after = applyInfoItemsEvent(loaded.result, {
+      kind: "delta",
+      upserted: [],
+      removed: [stale.itemId],
+    });
+    expect(after.items).toEqual([]);
   });
 });
 

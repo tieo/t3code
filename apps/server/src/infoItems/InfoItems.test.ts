@@ -792,6 +792,213 @@ it.layer(layer)("InfoItems", (it) => {
       assert.deepStrictEqual(yield* mine, []);
     }),
   );
+
+  it.effect("a decision carries a key like any card: a newer one replaces it, ended withdraws it", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const ask = (text: string) =>
+        infos.tell({
+          threadId: worker,
+          input: { kind: "decide", key: "decide:editor", text, options: ["Build", "Skip"] },
+        });
+      const first = yield* ask("Build the editor?");
+      const second = yield* ask("Build the editor now?");
+      assert.strictEqual(second.replaced?.itemId, first.itemId);
+      const live = (yield* infos.listLive()).items.filter((item) => item.kind === "decide");
+      assert.deepStrictEqual(
+        live.map((item) => item.itemId),
+        [second.itemId],
+      );
+      const ended = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", text: "Built.", key: "decide:editor", ended: true },
+      });
+      assert.strictEqual(ended.withdrawn?.itemId, second.itemId);
+      assert.deepStrictEqual(
+        (yield* infos.listLive()).items.filter((item) => item.kind === "decide"),
+        [],
+      );
+      const history = yield* infos.listHistory();
+      assert.strictEqual(
+        history.find((item) => item.itemId === second.itemId)?.withdrawn?.by,
+        `thread:${worker}`,
+      );
+    }),
+  );
+
+  it.effect("ended with an itemId withdraws a decision that has no key", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const told = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "decide", text: "Build it?", options: ["Yes", "No"] },
+      });
+      const withdrawn = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", text: "Built.", ended: true, itemId: told.itemId },
+      });
+      assert.strictEqual(withdrawn.withdrawn?.itemId, told.itemId);
+      assert.isUndefined(
+        (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId),
+      );
+      // Withdrawing again changes nothing.
+      yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", text: "Built.", ended: true, itemId: told.itemId },
+      });
+    }),
+  );
+
+  it.effect("an agent withdraws or replaces only what its own thread made", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const mine = { by: `thread:${worker}`, mayChangeAny: false };
+      const theirs = { by: `thread:${asker}`, mayChangeAny: false };
+      const told = yield* infos.tell({
+        threadId: worker,
+        actor: mine,
+        input: { kind: "decide", key: "decide:owned", text: "Ship?", options: ["Yes", "No"] },
+      });
+      const byId = yield* infos
+        .tell({
+          threadId: asker,
+          actor: theirs,
+          input: { kind: "result", text: "x", ended: true, itemId: told.itemId },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(byId._tag, "InfoItemRefusedError");
+      const byKey = yield* infos
+        .tell({
+          threadId: asker,
+          actor: theirs,
+          input: { kind: "result", text: "x", ended: true, key: "decide:owned" },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(byKey._tag, "InfoItemRefusedError");
+      const replace = yield* infos
+        .tell({
+          threadId: asker,
+          actor: theirs,
+          input: { kind: "decide", key: "decide:owned", text: "Mine now", options: ["A", "B"] },
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(replace._tag, "InfoItemRefusedError");
+      assert.isDefined((yield* infos.listLive()).items.find((item) => item.itemId === told.itemId));
+      // The operator and the user may.
+      yield* infos.withdraw(told.itemId, { by: "operator", mayChangeAny: true });
+      assert.isUndefined(
+        (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId),
+      );
+    }),
+  );
+
+  it.effect("closing the open item a card answers takes the card, keyed or not", () =>
+    Effect.gen(function* () {
+      const openItems = yield* OpenItems.OpenItems;
+      const infos = yield* InfoItems.InfoItems;
+      const request = yield* openItems.create({
+        text: "build the editor",
+        kind: "request",
+        askerThreadId: asker,
+        blockedOnThreadId: worker,
+      });
+      const plain = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "decide", text: "Which way?", options: ["A", "B"], about: request.itemId },
+      });
+      const keyed = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", key: "result:editor", text: "Half done.", about: request.itemId },
+      });
+      const ids = () =>
+        infos.listLive().pipe(Effect.map((live) => live.items.map((item) => item.itemId)));
+      assert.includeMembers(yield* ids(), [plain.itemId, keyed.itemId]);
+      yield* openItems.close({ itemId: request.itemId, resolution: "done" });
+      const after = yield* ids();
+      assert.notInclude(after, plain.itemId);
+      assert.notInclude(after, keyed.itemId);
+      const history = yield* infos.listHistory();
+      assert.strictEqual(
+        history.find((item) => item.itemId === keyed.itemId)?.withdrawn?.by,
+        "t3:open-item-closed",
+      );
+      // Reopening the request brings its cards back.
+      yield* openItems.reopen({ itemId: request.itemId });
+      assert.includeMembers(yield* ids(), [plain.itemId, keyed.itemId]);
+    }),
+  );
+
+  it.effect("archiving or deleting the thread that asked withdraws its decision", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const session = ThreadId.make("thread-decider");
+      const told = yield* infos.tell({
+        threadId: session,
+        input: { kind: "decide", text: "Ship?", options: ["Yes", "No"] },
+      });
+      const live = () =>
+        infos
+          .listLive()
+          .pipe(Effect.map((result) => result.items.find((item) => item.itemId === told.itemId)));
+      yield* infos.endThread(session, "archived");
+      assert.isUndefined(yield* live());
+      assert.strictEqual(
+        (yield* infos.listHistory()).find((item) => item.itemId === told.itemId)?.withdrawn?.by,
+        "t3:thread-archived",
+      );
+      // Unarchiving brings it back.
+      yield* infos.restoreThread(session);
+      assert.isDefined(yield* live());
+      yield* infos.endThread(session, "deleted");
+      yield* infos.restoreThread(session);
+      assert.isUndefined(yield* live());
+    }),
+  );
+
+  it.effect("a keyed decision leaves the list once answered", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const told = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "decide", key: "decide:answered", text: "Ship?", options: ["Yes", "No"] },
+      });
+      yield* infos.answer(told.itemId, "Yes");
+      assert.isUndefined(
+        (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId),
+      );
+    }),
+  );
+
+  it.effect("the user's withdrawal comes back, unless a newer card took the key", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const user = { by: "user", mayChangeAny: true };
+      const told = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", key: "restore:key", text: "One" },
+      });
+      const live = () =>
+        infos
+          .listLive()
+          .pipe(Effect.map((result) => result.items.find((item) => item.itemId === told.itemId)));
+      yield* infos.withdraw(told.itemId, user);
+      assert.isUndefined(yield* live());
+      yield* infos.restore(told.itemId);
+      assert.isDefined(yield* live());
+      yield* infos.withdraw(told.itemId, user);
+      yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", key: "restore:key", text: "Two" },
+      });
+      const refused = yield* infos.restore(told.itemId).pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "InfoItemRefusedError");
+      // An agent's own withdrawal is not the user's to undo.
+      const other = yield* infos.tell({ threadId: worker, input: { kind: "result", text: "Three" } });
+      yield* infos.withdraw(other.itemId, { by: `thread:${worker}`, mayChangeAny: false });
+      const notUsers = yield* infos.restore(other.itemId).pipe(Effect.flip);
+      assert.strictEqual(notUsers._tag, "InfoItemRefusedError");
+    }),
+  );
 });
 
 // Its own store: moving the clock a day on would make other tests' slots overdue.
@@ -856,5 +1063,63 @@ it.effect("each result check records the model that ran it, shown beside the mis
       { model: "claude-haiku-5-5", checks: 2 },
       { model: "gpt-6-luna", checks: 1 },
     ]);
+  }).pipe(Effect.provide(layer)),
+);
+
+// Their own stores: moving the clock days on would make other tests' slots overdue.
+it.effect("a status a day past its eta is withdrawn, a fresher one stays", () =>
+  Effect.gen(function* () {
+    const infos = yield* InfoItems.InfoItems;
+    const slow = ThreadId.make("thread-slow-status");
+    const fresh = ThreadId.make("thread-fresh-status");
+    yield* infos.tell({
+      threadId: slow,
+      input: { kind: "status", text: "Deploying", eta: yield* inMinutes(30) },
+    });
+    yield* TestClock.adjust("20 hours");
+    yield* infos.tell({
+      threadId: fresh,
+      input: { kind: "status", text: "Building", eta: yield* inMinutes(60) },
+    });
+    yield* infos.sweepStale();
+    const statuses = () =>
+      infos
+        .listLive()
+        .pipe(
+          Effect.map((live) =>
+            live.items.filter((item) => item.threadId === slow || item.threadId === fresh),
+          ),
+        );
+    assert.strictEqual((yield* statuses()).length, 2);
+    yield* TestClock.adjust("6 hours");
+    yield* infos.sweepStale();
+    assert.deepStrictEqual(
+      (yield* statuses()).map((item) => item.threadId),
+      [fresh],
+    );
+    assert.strictEqual(
+      (yield* infos.listHistory()).find((item) => item.threadId === slow)?.withdrawn?.by,
+      "t3:status-expired",
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("a decision nobody answered for 7 days shows as old and is never removed", () =>
+  Effect.gen(function* () {
+    const infos = yield* InfoItems.InfoItems;
+    const told = yield* infos.tell({
+      threadId: worker,
+      input: { kind: "decide", text: "Still wanted?", options: ["Yes", "No"] },
+    });
+    const find = infos
+      .listLive()
+      .pipe(Effect.map((live) => live.items.find((item) => item.itemId === told.itemId)));
+    assert.isUndefined((yield* find)?.old);
+    yield* TestClock.adjust("6 days");
+    yield* infos.sweepStale();
+    assert.isUndefined((yield* find)?.old);
+    yield* TestClock.adjust("2 days");
+    yield* infos.sweepStale();
+    assert.strictEqual((yield* find)?.old, true);
   }).pipe(Effect.provide(layer)),
 );
