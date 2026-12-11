@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { stopsFromJournal, findings, withOwner } = require("./t3-restart-monitor.cjs");
+const { stopsFromJournal, findings, withOwner, parseArgs } = require("./t3-restart-monitor.cjs");
 
 const T = Date.parse("2026-12-09T03:07:22Z");
 const unit = "t3-code.service";
@@ -73,4 +73,19 @@ test("every alert line stays under 160 characters with its owner", () => {
   assert.equal(alerts.length, 2);
   for (const alert of alerts)
     assert.ok(withOwner(alert, "t3code").length < 160, withOwner(alert, "t3code"));
+});
+
+test("the unit comes from --unit, else T3_SERVER_UNIT, else t3-code.service", () => {
+  const prior = process.env.T3_SERVER_UNIT;
+  try {
+    delete process.env.T3_SERVER_UNIT;
+    const need = ["--db", "d", "--state", "s"];
+    assert.equal(parseArgs(need).unit, "t3-code.service");
+    process.env.T3_SERVER_UNIT = "t3-code-test.service";
+    assert.equal(parseArgs(need).unit, "t3-code-test.service");
+    assert.equal(parseArgs([...need, "--unit", "x.service"]).unit, "x.service");
+  } finally {
+    if (prior === undefined) delete process.env.T3_SERVER_UNIT;
+    else process.env.T3_SERVER_UNIT = prior;
+  }
 });

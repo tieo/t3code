@@ -21,8 +21,8 @@ function parseArgs(argv) {
       throw new Error(`bad argument ${argv[i]}`);
     args[argv[i].slice(2)] = argv[i + 1];
   }
-  for (const need of ["db", "unit", "state"])
-    if (!args[need]) throw new Error(`--${need} is needed`);
+  args.unit ||= process.env.T3_SERVER_UNIT || "t3-code.service";
+  for (const need of ["db", "state"]) if (!args[need]) throw new Error(`--${need} is needed`);
   return args;
 }
 
@@ -183,7 +183,7 @@ function main(argv) {
   return 0;
 }
 
-module.exports = { stopsFromJournal, findings, withOwner };
+module.exports = { stopsFromJournal, findings, withOwner, parseArgs };
 
 if (require.main === module) {
   try {
