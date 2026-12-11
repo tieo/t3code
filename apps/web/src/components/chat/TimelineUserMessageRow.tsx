@@ -51,6 +51,7 @@ import {
   LinkIcon,
 } from "lucide-react";
 import { Button, InlineButton } from "../ui/button";
+import { CardAnswerQuote } from "./CardAnswerQuote";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { sameModelSwitch } from "@t3tools/client-runtime/handoff";
 import { FreshSessionRow, FullPickRow, useModelSwitchNote } from "./V2LifecycleRow";
@@ -1163,6 +1164,7 @@ function UserTimelineRow({
               folded && !ctx.findActive && "max-h-96 overflow-auto",
             )}
           >
+            {userMessage.cardAnswer ? <CardAnswerQuote context={userMessage.cardAnswer} /> : null}
             {!mediaAboveText && mediaBlock}
             {userAudio.length > 0 ? (
               <div className={cn("flex max-w-full flex-col gap-1", !audioOnly && "mb-2")}>
