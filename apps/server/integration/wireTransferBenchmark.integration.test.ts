@@ -2527,7 +2527,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       );
       assert.deepEqual(
         idleItems.map((item) => item.kind),
-        ["synchronized"],
+        ["accepted", "synchronized"],
       );
       yield* wsIdleResume.recorder.awaitFlushed;
       scenarios.push(
