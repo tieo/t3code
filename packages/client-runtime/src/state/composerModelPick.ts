@@ -1,4 +1,10 @@
-import type { EnvironmentId, ModelSelection, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ModelSelection,
+  OrchestrationV2ThreadShell,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   type ComposerModelPickBasis,
   type ComposerModelPickReconciliation,
@@ -10,6 +16,31 @@ import * as Option from "effect/Option";
 
 import { scopedThreadKey } from "../environment/scoped.ts";
 import type { EnvironmentShellState, EnvironmentThreadShell } from "./shell.ts";
+
+/**
+ * Whether a composer pick saves on the thread now. A pick on the thread's own provider instance
+ * does; one on another instance replaces the live session and waits for a sent message, except on
+ * a thread paused on its usage limit: it has no live turn to disturb, and the switch is what the
+ * server continues it on.
+ */
+export function threadPickAppliesNow(
+  thread: Pick<OrchestrationV2ThreadShell, "modelSelection"> &
+    Partial<
+      Pick<
+        OrchestrationV2ThreadShell,
+        "status" | "lastErrorClass" | "usageLimitResetAt" | "pendingRuntimeRequest"
+      >
+    >,
+  pick: Pick<ModelSelection, "instanceId">,
+): boolean {
+  return (
+    thread.modelSelection.instanceId === pick.instanceId ||
+    (thread.status === "failed" &&
+      thread.lastErrorClass === "usage_limit" &&
+      thread.usageLimitResetAt != null &&
+      (thread.pendingRuntimeRequest ?? null) === null)
+  );
+}
 
 /** A composer draft that holds a model pick for an existing thread. */
 export interface ComposerModelPickEntry<Draft> {
