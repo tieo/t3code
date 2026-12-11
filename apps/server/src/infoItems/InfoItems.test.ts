@@ -419,7 +419,11 @@ it.layer(layer)("InfoItems", (it) => {
       const infos = yield* InfoItems.InfoItems;
       const told = yield* infos.tell({
         threadId: worker,
-        input: { kind: "decide", text: "May T3 stop for the rename, and when?", options: ["Tonight", "Later"] },
+        input: {
+          kind: "decide",
+          text: "May T3 stop for the rename, and when?",
+          options: ["Tonight", "Later"],
+        },
       });
       const picked = yield* infos.answer(told.itemId, { option: "Tonight" });
       assert.deepStrictEqual(picked, {
