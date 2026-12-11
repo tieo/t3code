@@ -17835,10 +17835,10 @@
   "f0c957cc52927ef0": ["No máximo ", ["count"], " por dia"],
   "bc53e5e368e193ac": ["ID do ambiente ", ["id"]],
   "ffdacca41b3a9d1f": ["Parar de aceitar mensagens em ", ["title"]],
-  "9a8fb28d671519f0": [
+  "679ed0c40fb34ffa": [
     "As mensagens da outra máquina chegam a ",
     ["title"],
-    ", que pode executar comandos sem perguntar"
+    ", que pode agir sem perguntar"
   ],
   "62ab26d95a697fc3": "Escolher uma conversa que aceita mensagens",
   "8b479a8cc85ec5d8": "Pesquisar threads",

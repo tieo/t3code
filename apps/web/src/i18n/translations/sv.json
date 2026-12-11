@@ -17707,10 +17707,10 @@
   "f0c957cc52927ef0": ["Högst ", ["count"], " per dag"],
   "bc53e5e368e193ac": ["Miljö-ID ", ["id"]],
   "ffdacca41b3a9d1f": ["Sluta ta emot meddelanden i ", ["title"]],
-  "9a8fb28d671519f0": [
+  "679ed0c40fb34ffa": [
     "Meddelanden från den andra datorn når ",
     ["title"],
-    ", som kan köra kommandon utan att fråga"
+    ", som kan agera utan att fråga"
   ],
   "62ab26d95a697fc3": "Välj en tråd som tar emot meddelanden",
   "8b479a8cc85ec5d8": "Sök trådar",

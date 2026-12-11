@@ -17889,10 +17889,10 @@
   "f0c957cc52927ef0": ["Au plus ", ["count"], " par jour"],
   "bc53e5e368e193ac": ["ID de l’environnement ", ["id"]],
   "ffdacca41b3a9d1f": ["Ne plus accepter de messages dans ", ["title"]],
-  "9a8fb28d671519f0": [
+  "679ed0c40fb34ffa": [
     "Les messages de l’autre machine arrivent dans ",
     ["title"],
-    ", qui peut exécuter des commandes sans demander"
+    ", qui peut agir sans vous demander"
   ],
   "62ab26d95a697fc3": "Choisir un fil qui accepte les messages",
   "8b479a8cc85ec5d8": "Rechercher des fils",
