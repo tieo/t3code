@@ -28,7 +28,12 @@ export function ScheduledTaskPromptField(props: {
   const m = useMessages();
   const voice = props.voiceInput;
   const speechInstall = useSpeechInstallProgress();
-  const presentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds, m, speechInstall);
+  const presentation = resolveVoiceComposerPresentation(
+    voice.state,
+    voice.elapsedSeconds,
+    m,
+    speechInstall,
+  );
   const showsDictation = presentation.statusKind === "active";
   const showsIdleTrigger = voice.isAvailable && !showsDictation;
   const {

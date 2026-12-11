@@ -18,7 +18,12 @@ export function GlobalVoiceInputControl() {
   const m = useMessages();
   const shownRef = useRef(false);
   const speechInstall = useSpeechInstallProgress();
-  const presentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds, m, speechInstall);
+  const presentation = resolveVoiceComposerPresentation(
+    voice.state,
+    voice.elapsedSeconds,
+    m,
+    speechInstall,
+  );
   const visible =
     presentation.statusLabel !== null &&
     !(voice.ownerKey !== null && voice.focusedOwners.has(voice.ownerKey));

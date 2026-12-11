@@ -40,7 +40,12 @@ export function GlobalVoiceInputControl(props: { readonly children: ReactNode })
   const [expanded, setExpanded] = useState(false);
   const resolveMessage = useMessages();
   const speechInstall = useSpeechInstallProgress();
-  const presentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds, resolveMessage, speechInstall);
+  const presentation = resolveVoiceComposerPresentation(
+    voice.state,
+    voice.elapsedSeconds,
+    resolveMessage,
+    speechInstall,
+  );
   const visible =
     presentation.statusLabel !== null &&
     !(voice.ownerKey && voice.focusedOwners.has(voice.ownerKey));
@@ -95,7 +100,12 @@ function EdgeDictationPill(props: {
   const gt = useGT();
   const resolveMessage = useMessages();
   const speechInstall = useSpeechInstallProgress();
-  const presentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds, resolveMessage, speechInstall);
+  const presentation = resolveVoiceComposerPresentation(
+    voice.state,
+    voice.elapsedSeconds,
+    resolveMessage,
+    speechInstall,
+  );
   const phase = voice.state.phase;
   const isError = phase === "error";
   const openSettings = isError && voice.state.errorAction === "settings";
