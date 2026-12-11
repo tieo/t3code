@@ -1611,7 +1611,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       onStop={runControls.interruptibleRunId === null ? null : stop}
                     />
                   ) : null}
-                  <ThreadZenPins threadRef={threadRef} />
+                  <ThreadZenPins threadRef={threadRef} threadTitle={shell?.title ?? null} />
                   <HeldOutboxTray
                     key={`${environmentId}:${threadId}`}
                     environmentId={environmentId}

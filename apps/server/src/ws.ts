@@ -5,6 +5,8 @@ import {
   OpenItemsError,
   InfoItemsError,
   type InfoItemId,
+  type InfoItemsAnswerInput,
+  cardAnswerText,
   OrchestrationDispatchCommandError,
   ProviderInstanceId,
   ServerSettingsError,
@@ -2116,19 +2118,49 @@ export const layerWsRpc = (
           Effect.orDie,
           Effect.map((id) => CommandId.make(`server:${tag}:${id}`)),
         );
-      // The pick reaches the agent as the user's reply, after any turn it is in.
-      const answerInfoItem = Effect.fn("InfoItems.answer")(function* (input: {
-        readonly itemId: InfoItemId;
-        readonly option: string;
-      }) {
-        const { threadId } = yield* infoItems.answer(input.itemId, input.option);
+      // The pick reaches the agent as the user's reply, after any turn it is in, under a line
+      // naming the question it answers: the agent sees the words next to the card they settle.
+      const answerInfoItem = Effect.fn("InfoItems.answer")(function* (input: InfoItemsAnswerInput) {
+        const choice =
+          input.reply !== undefined && input.option === undefined
+            ? { reply: input.reply }
+            : input.option !== undefined && input.reply === undefined
+              ? { option: input.option }
+              : null;
+        if (choice === null) {
+          return yield* new InfoItems.InfoItemRefusedError({
+            reason: "Answer with one of the options or with a reply, not both or neither.",
+          });
+        }
+        const { threadId, question, about, words } = yield* infoItems.answer(input.itemId, choice);
         if (threadId !== null) {
+          // The open item's title is a courtesy to the reader: an unreadable list names no item.
+          const findOpenItem = (state: "open" | "closed") =>
+            openItems
+              .list({ state, limit: 200, earlierNotes: false })
+              .pipe(Effect.map((list) => list.find((item) => item.itemId === about)));
+          const openItem =
+            about === null
+              ? undefined
+              : yield* findOpenItem("open").pipe(
+                  Effect.filterOrElse(
+                    (found) => found !== undefined,
+                    () => findOpenItem("closed"),
+                  ),
+                  Effect.orElseSucceed(() => undefined),
+                );
           yield* orchestrationEngine.dispatch({
             type: "message.dispatch",
             commandId: yield* serverCommandId("info-answer"),
             threadId,
             messageId: MessageId.make(`message:info-answer:${input.itemId}`),
-            text: input.option,
+            text: cardAnswerText(
+              {
+                question,
+                ...(about === null ? {} : { openItem: { id: about, title: openItem?.text } }),
+              },
+              words,
+            ),
             attachments: [],
             dispatchMode: { type: "queue_after_active" },
             createdBy: "user",
