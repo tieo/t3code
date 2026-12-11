@@ -121,6 +121,24 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(selection);
   });
+  it("never moves a thread to a seat that would clamp its runtime mode", () => {
+    const clamps = {
+      ...available,
+      supportedRuntimeModes: ["approval-required", "full-access"] as const,
+    };
+    const resolve = (runtimeMode: "auto-accept-edits" | "approval-required" | undefined) =>
+      resolveNewThreadModelSelection({
+        ...defaults,
+        providers: [
+          limited,
+          { ...clamps, supportedRuntimeModes: [...clamps.supportedRuntimeModes] },
+        ],
+        ...(runtimeMode === undefined ? {} : { runtimeMode }),
+      }).selection;
+    expect(resolve("auto-accept-edits")).toEqual(selection);
+    expect(resolve("approval-required")).toEqual(fallback);
+    expect(resolve(undefined)).toEqual(fallback);
+  });
   it.each([undefined])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
       exhaustedUsageWindow(

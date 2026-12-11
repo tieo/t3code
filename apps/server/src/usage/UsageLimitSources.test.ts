@@ -17,7 +17,7 @@ import {
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
-import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
+import { collectLimitAccounts, seatModelRoom } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -408,6 +408,36 @@ it.each([
       NOW,
     ),
   ).toBe(expected);
+});
+
+it("an instance sent to a hub reads full for a model its hub pool spent, unknown for the rest", () => {
+  const spentPool = {
+    ...hub([{ windows: [spent("seven_day_fable", 5)] }]),
+    origin: "http://hub.test",
+  };
+  const instance = (endpoint: string) =>
+    ({
+      instanceId: ProviderInstanceId.make("claude-hub"),
+      driver: ProviderDriverKind.make("claudeAgent"),
+      enabled: true,
+      status: "ready",
+      auth: { status: "authenticated", endpoint },
+      models: [
+        { slug: "claude-fable-5-2", name: "Fable", isCustom: false },
+        { slug: "claude-haiku-5-5", name: "Haiku", isCustom: false },
+      ],
+      usageLimits: { checkedAt: at(0), windows: [], unavailable: { reason: "unsupported" } },
+    }) as unknown as ServerProvider;
+  const [routed] = UsageLimitSources.withHubPoolReadings(
+    [instance("http://hub.test")],
+    [spentPool],
+    NOW,
+  );
+  expect(seatModelRoom(routed!, "claude-fable-5-2", NOW)._tag).toBe("full");
+  expect(seatModelRoom(routed!, "claude-haiku-5-5", NOW)._tag).toBe("unknown");
+  // A hub the instance does not send its requests to says nothing about it.
+  const elsewhere = instance("http://elsewhere.test");
+  expect(UsageLimitSources.withHubPoolReadings([elsewhere], [spentPool], NOW)).toEqual([elsewhere]);
 });
 
 it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold the failure", () =>
