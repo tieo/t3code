@@ -189,6 +189,32 @@ export const UsageSummary = Schema.Struct({
 });
 export type UsageSummary = typeof UsageSummary.Type;
 
+/** Spread of one measure over a model's recent turns. */
+export const RequestTimingStat = Schema.Struct({
+  median: Schema.Number,
+  p90: Schema.Number,
+  /** Turns the figures come from; a measure with none is `null`, never zero. */
+  samples: NonNegativeInt,
+});
+export type RequestTimingStat = typeof RequestTimingStat.Type;
+
+export const ModelRequestTiming = Schema.Struct({
+  driver: ProviderDriverKind,
+  model: TrimmedNonEmptyString,
+  turns: NonNegativeInt,
+  startupMs: Schema.NullOr(RequestTimingStat),
+  /** Null when no turn in the window came with an output token count. */
+  tokensPerSecond: Schema.NullOr(RequestTimingStat),
+});
+export type ModelRequestTiming = typeof ModelRequestTiming.Type;
+
+export const RequestTimingSummary = Schema.Struct({
+  /** Completed turns each model's figures draw from at most. */
+  window: NonNegativeInt,
+  models: Schema.Array(ModelRequestTiming),
+});
+export type RequestTimingSummary = typeof RequestTimingSummary.Type;
+
 export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageReadError", {
   reason: Schema.Literals(["scanFailed", "invalidWindow"]),
   detail: TrimmedNonEmptyString,
