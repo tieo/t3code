@@ -160,7 +160,7 @@ const make = Effect.gen(function* () {
         .pipe(Effect.ignore);
     } else if (next.report === "recovered") {
       yield* Effect.logInfo("info shadow check resumed", { instance });
-      yield* infos.endKey(key).pipe(Effect.ignore);
+      yield* infos.endKey(key, "t3:recovered").pipe(Effect.ignore);
     }
   });
 
@@ -339,12 +339,13 @@ const make = Effect.gen(function* () {
     }
     const spentKeys = new Set(spent.map((limit) => limitKey(limit.instanceId)));
     for (const item of live) {
-      if (item.key !== undefined && !spentKeys.has(item.key)) yield* infos.endKey(item.key);
+      if (item.key !== undefined && !spentKeys.has(item.key)) yield* infos.endKey(item.key, "t3:limit-reset");
     }
   });
 
   const sweep = Effect.fn("InfoReactor.sweep")(function* () {
     yield* infos.endPastPhoneSteps();
+    yield* infos.sweepStale();
     yield* alertOverdue();
     yield* syncLimits(yield* registry.getProviders);
   });
