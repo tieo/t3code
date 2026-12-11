@@ -1969,6 +1969,17 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverRunStorageCleanup,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    /** The client-owned part of the person's synced settings, as this environment holds it. */
+    getPersonalSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:get-personal-settings",
+      tag: WS_METHODS.serverGetPersonalSettings,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
+    recordPersonalSettings: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:record-personal-settings",
+      tag: WS_METHODS.serverRecordPersonalSettings,
+      concurrency: { mode: "serial", key: ({ environmentId }) => environmentId },
+    }),
     prepareTriage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:prepare-triage",
       tag: WS_METHODS.serverPrepareTriage,

@@ -1,0 +1,184 @@
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  PERSONAL_CLIENT_SETTING_KEYS,
+  type ClientSettings,
+  type EnvironmentId,
+  personalClientKey,
+} from "@t3tools/contracts";
+import { planPersonalSettingsSync } from "@t3tools/client-runtime/personal-settings-sync";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+
+import {
+  ensureClientSettingsHydrated,
+  getClientSettings,
+  subscribeClientSettings,
+  updateClientSettings,
+} from "./hooks/useSettings";
+import { getThemeSnapshot, setAppearanceMode, setTheme, subscribeRenderedAppearance } from "./hooks/useTheme";
+import { appAtomRegistry } from "./rpc/atomRegistry";
+import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
+import { serverEnvironment } from "./state/server";
+
+const BASELINE_STORAGE_PREFIX = "t3code:personal-settings-baseline:v1:";
+/** The environment hears other machines' edits on its own schedule; this is how often it is asked. */
+const REFRESH_INTERVAL_MS = 60_000;
+const LOCAL_CHANGE_DEBOUNCE_MS = 750;
+
+const THEME_KEY = "theme.theme";
+const APPEARANCE_MODE_KEY = "theme.themeAppearanceMode";
+
+const CLIENT_KEYS = PERSONAL_CLIENT_SETTING_KEYS.map(personalClientKey);
+const SYNCED_KEYS = [THEME_KEY, APPEARANCE_MODE_KEY, ...CLIENT_KEYS];
+
+const DEFAULTS: Record<string, unknown> = {
+  [THEME_KEY]: "system",
+  [APPEARANCE_MODE_KEY]: "system",
+  ...Object.fromEntries(
+    PERSONAL_CLIENT_SETTING_KEYS.map((key) => [personalClientKey(key), DEFAULT_CLIENT_SETTINGS[key]]),
+  ),
+};
+
+function readLocalValues(): Record<string, unknown> {
+  const theme = getThemeSnapshot();
+  const settings = getClientSettings();
+  return {
+    [THEME_KEY]: theme.theme,
+    [APPEARANCE_MODE_KEY]: theme.appearanceMode,
+    ...Object.fromEntries(
+      PERSONAL_CLIENT_SETTING_KEYS.map((key) => [personalClientKey(key), settings[key]]),
+    ),
+  };
+}
+
+function readBaseline(environmentId: EnvironmentId): Record<string, unknown> {
+  try {
+    const stored = window.localStorage.getItem(`${BASELINE_STORAGE_PREFIX}${environmentId}`);
+    const parsed: unknown = stored === null ? {} : JSON.parse(stored);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeBaseline(environmentId: EnvironmentId, baseline: Record<string, unknown>): void {
+  try {
+    window.localStorage.setItem(
+      `${BASELINE_STORAGE_PREFIX}${environmentId}`,
+      JSON.stringify(baseline),
+    );
+  } catch (error) {
+    console.warn("[personal-settings] could not keep the sync baseline", error);
+  }
+}
+
+/** Writes one synced value into this client; false when this client refuses it. */
+function applyLocalValue(key: string, value: unknown): boolean {
+  if (key === THEME_KEY) return typeof value === "string" && setTheme(value);
+  if (key === APPEARANCE_MODE_KEY) {
+    return (
+      (value === "light" || value === "dark" || value === "system") && setAppearanceMode(value)
+    );
+  }
+  const name = key.slice("client.".length) as keyof ClientSettings;
+  void updateClientSettings({ [name]: value } as Partial<ClientSettings>);
+  return true;
+}
+
+async function syncOnce(environmentId: EnvironmentId): Promise<void> {
+  await ensureClientSettingsHydrated();
+  const fetched = await runAtomCommand(
+    appAtomRegistry,
+    serverEnvironment.getPersonalSettings,
+    { environmentId, input: {} },
+    { reportFailure: false },
+  );
+  if (fetched._tag !== "Success") return;
+  const remote = Object.fromEntries(
+    Object.entries(fetched.value.entries).map(([key, entry]) => [key, entry.value]),
+  );
+  const stored = readBaseline(environmentId);
+  const plan = planPersonalSettingsSync({
+    keys: SYNCED_KEYS,
+    local: readLocalValues(),
+    remote,
+    baseline: stored,
+    defaults: DEFAULTS,
+  });
+  const baseline: Record<string, unknown> = { ...plan.baseline };
+  // The theme goes first, so a mode that follows it is the explicit one.
+  for (const [key, value] of Object.entries(plan.apply)) {
+    if (applyLocalValue(key, value)) baseline[key] = value;
+  }
+  if (Object.keys(plan.push).length > 0) {
+    const recorded = await runAtomCommand(
+      appAtomRegistry,
+      serverEnvironment.recordPersonalSettings,
+      { environmentId, input: { values: plan.push } },
+      { reportFailure: false },
+    );
+    if (recorded._tag !== "Success") {
+      // Nothing landed: the edits stay edits and go out with the next run.
+      for (const key of Object.keys(plan.push)) {
+        if (Object.hasOwn(stored, key)) baseline[key] = stored[key];
+        else delete baseline[key];
+      }
+    }
+  }
+  writeBaseline(environmentId, baseline);
+}
+
+/**
+ * Keeps this client's personal settings (theme and the client settings the contracts list) in step
+ * with the environment it belongs to, so a theme chosen on another machine arrives here and a
+ * choice made here reaches the others through that environment's own sync.
+ */
+export function startPersonalSettingsSync(): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  let running = false;
+  let again = false;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const run = async () => {
+    const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
+    if (environmentId === null) return;
+    if (running) {
+      again = true;
+      return;
+    }
+    running = true;
+    try {
+      do {
+        again = false;
+        await syncOnce(environmentId);
+      } while (again);
+    } catch (error) {
+      console.warn("[personal-settings] sync failed", error);
+    } finally {
+      running = false;
+    }
+  };
+  const schedule = () => {
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      void run();
+    }, LOCAL_CHANGE_DEBOUNCE_MS);
+  };
+
+  const unsubscribes = [
+    appAtomRegistry.subscribe(localEnvironmentIdAtom, schedule),
+    subscribeClientSettings(schedule),
+    subscribeRenderedAppearance(schedule),
+  ];
+  const interval = setInterval(() => void run(), REFRESH_INTERVAL_MS);
+  window.addEventListener("focus", schedule);
+  schedule();
+  return () => {
+    for (const unsubscribe of unsubscribes) unsubscribe();
+    clearInterval(interval);
+    window.removeEventListener("focus", schedule);
+    if (timer !== null) clearTimeout(timer);
+  };
+}
