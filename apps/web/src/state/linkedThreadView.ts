@@ -4,6 +4,7 @@ import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import {
   connectLinkedEnvironment,
   type LinkedThreadOpen,
+  reportLinkedConnectOutcome,
   resolveLinkedThreadOpen,
 } from "@t3tools/client-runtime/linked-thread";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
@@ -239,6 +240,9 @@ export function useLinkedEnvironmentConnector(viaEnvironmentId: EnvironmentId) {
         });
         return result._tag === "Success";
       },
+    }).then((outcome) => {
+      reportLinkedConnectOutcome(outcome, viaEnvironmentId);
+      return outcome;
     });
 }
 
