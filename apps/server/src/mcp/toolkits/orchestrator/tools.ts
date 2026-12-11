@@ -477,7 +477,7 @@ const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
 
 const EnvironmentLinksTool = Tool.make("t3_environment_links", {
   description:
-    "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. Expired: link it again with `t3_environment_link`. More access for a linked machine is raised on that machine in Settings → Sharing & access or with `t3 auth session access`, never by unlinking and relinking.",
+    "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. An entry with `via:'linker'` is the environment that linked this one: only `t3_thread_send` and `t3_thread_search` reach it, `accepting:false` means its user has not turned that on for this link, and `queued` counts messages it has not picked up yet. Expired: link it again with `t3_environment_link`. More access for a linked machine is raised on that machine in Settings → Sharing & access or with `t3 auth session access`, never by unlinking and relinking.",
   success: OrchestratorMcpEnvironmentLinksResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
