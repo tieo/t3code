@@ -66,8 +66,22 @@ it already holds. Never add a path where the linked side calls the linking side.
   list; an empty list refuses everything, even with the switch on. Every refusal reaches the sender
   with its reason.
 - **The linking side decides, the linked side only carries.** Which environment sent a message is the
-  link it came over, and its label is the linking side's own name for that link, never what the message
-  claims. The receiving agent reads it as "not the user" through the existing linked-sender note.
+  link it came over, and its label is the linking side's own name for that link, taken once when the
+  link is made and never refreshed from what the peer answers, never what the message claims. The
+  receiving agent reads it as "not the user" through the existing linked-sender note. Text that opens
+  like a slash command or `$skill` is delivered behind a neutralising line, so the note is always
+  added and no provider parses it; every other laptop-supplied field (ids, sender name) is bounded or
+  refused before it is stored or shown.
+- **The sender never picks how it lands.** Every message is delivered as `queue`: it never interrupts
+  or steers a running turn. A listed thread that runs in full access takes nothing until its user
+  confirmed that for the thread, and a link delivers at most 200 messages a day.
+- **A hostile linked machine costs bounded work.** Nothing from a link that is not accepting is
+  looked at, a pull reply is read for at most 10 messages and 1 MiB, refusals share one audit row a
+  minute, and pulls that bring only replays or refusals back off up to 30 s.
+- **Residual risk: the linker's id is self-claimed.** The id a link's session carries for the
+  environment that made it comes from the unauthenticated client registration and is gated only by
+  the owner approving the link; a session claiming another environment's id can take its queue.
+  Nothing on the linking side is exposed to this, and the link detail shows the id the link answers as.
 - **Idempotent on both sides.** The queue row id is the retry key; the receiving side logs each handled
   id, so a lost answer or a re-pull never delivers twice. A revoked link rejects what was queued, and a
   retry of a queued send still reads how it ended.
