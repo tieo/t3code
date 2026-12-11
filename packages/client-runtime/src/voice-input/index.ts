@@ -25,6 +25,7 @@ export {
   getEnvironmentSpeechStatus,
   getEnvironmentSpeechStreamUrl,
   getSpeechModelDownloadOutcome,
+  startEnvironmentSpeechModelInstall,
   installEnvironmentSpeechModel,
   linkEnvironmentSpeechModels,
   postProcessEnvironmentTranscript,
@@ -35,6 +36,12 @@ export {
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "./environment.ts";
+export {
+  createSpeechModelInstallStore,
+  ensureEnvironmentSpeechModel,
+  speechModelInstallFraction,
+  type SpeechModelInstallProgress,
+} from "./modelInstall.ts";
 export { openSpeechStream } from "./stream.ts";
 export {
   VoiceTranscriptionError,

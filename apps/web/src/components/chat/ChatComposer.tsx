@@ -2443,6 +2443,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     <ComposerSpeechNotice
       state={speechInput.state}
       download={speechDownload}
+      install={
+        speechInput.install
+          ? { downloaded: speechInput.install.downloaded, total: speechInput.install.size }
+          : null
+      }
       disabled={dictationDisabled}
       onStart={() => void speechInput.start()}
       onCancel={() => speechInput.cancel()}

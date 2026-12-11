@@ -65,6 +65,7 @@ import {
 import { PullRequestMergeMethod } from "./pullRequest.ts";
 import {
   CloudSpeechModelId,
+  DEFAULT_SPEECH_MODEL_ID,
   SpeechAcceleration,
   SpeechCorrectionCue,
   SpeechCustomWords,
@@ -1538,7 +1539,7 @@ export const ServerSettings = Schema.Struct({
     ),
   ),
   speechModelId: Schema.String.pipe(
-    Schema.withDecodingDefault(Effect.succeed("handy-computer/parakeet-unified-en-0.6b-gguf")),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SPEECH_MODEL_ID)),
   ),
   speechAcceleration: SpeechAcceleration.pipe(Schema.withDecodingDefault(Effect.succeed("auto"))),
   speechModelUnloadTimeout: SpeechModelUnloadTimeout.pipe(
