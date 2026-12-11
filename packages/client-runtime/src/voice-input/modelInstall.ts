@@ -124,13 +124,13 @@ export const ensureEnvironmentSpeechModel = Effect.fn(
   }
 });
 
-/** A framework-neutral cell the install progress is published to; `useSyncExternalStore` reads it. */
-export function createSpeechModelInstallStore() {
-  let current: SpeechModelInstallProgress | null = null;
+/** A framework-neutral cell a voice session publishes to; `useSyncExternalStore` reads it. */
+export function createVoiceValueStore<T>(initial: T) {
+  let current = initial;
   const listeners = new Set<() => void>();
   return {
     get: () => current,
-    set: (next: SpeechModelInstallProgress | null) => {
+    set: (next: T) => {
       current = next;
       for (const listener of listeners) listener();
     },

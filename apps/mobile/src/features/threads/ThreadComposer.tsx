@@ -119,7 +119,7 @@ import {
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
-import { useSpeechInstallProgress } from "../voice-input/speechInstall";
+import { useSpeechInstallProgress, useSpeechPreview } from "../voice-input/speechInstall";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
 import {
@@ -472,6 +472,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isSubmissionLocked =
     props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
   const speechInstall = useSpeechInstallProgress();
+  const speechPreview = useSpeechPreview();
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
     messages,
@@ -1125,7 +1126,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         : { top: 0, bottom: 0 }
                     }
                   >
-                    <VoiceWaveform audioLevels={voiceInput.audioLevels} height={firstLineHeight} />
+                    {speechPreview ? (
+                      // Batch models and Android stream their words while the recording runs.
+                      <Text numberOfLines={1} className="flex-1 text-foreground">
+                        {speechPreview.committed}
+                        <Text className="text-foreground-muted">{` ${speechPreview.tentative}`}</Text>
+                      </Text>
+                    ) : (
+                      <VoiceWaveform audioLevels={voiceInput.audioLevels} height={firstLineHeight} />
+                    )}
                   </View>
                 ) : null}
               </Animated.View>
