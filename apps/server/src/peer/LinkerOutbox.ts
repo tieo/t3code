@@ -108,6 +108,7 @@ export class LinkerOutbox extends Context.Service<
     ) => Effect.Effect<LinkerOutboxAckResult>;
     /** The environments that linked this one, as far as they pulled while their session is live. */
     readonly linkers: Effect.Effect<ReadonlyArray<LinkerEntry>>;
+    /** Whether the environment has linked this one and its messages are still kept, revoked or not. */
     readonly isLinker: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
     /**
      * Queues an operation for a linking environment and waits for it up to `SUBMIT_WAIT`. A message
@@ -291,8 +292,14 @@ const make = Effect.gen(function* () {
       );
     });
 
+  // Known until its rows are swept, past a revocation, so a send still reads how it ended.
   const isLinker: LinkerOutbox["Service"]["isLinker"] = (environmentId) =>
-    sessionOf(environmentId).pipe(Effect.map(Option.isSome));
+    sql<{ readonly n: number }>`
+      SELECT COUNT(*) AS n FROM linker_peers WHERE environment_id = ${environmentId}
+    `.pipe(
+      Effect.map((rows) => (rows[0]?.n ?? 0) > 0),
+      Effect.orDie,
+    );
 
   const finished = (row: OutboxRow) => {
     if (row.state === "delivered") {
@@ -321,16 +328,19 @@ const make = Effect.gen(function* () {
           `A message to the environment that linked this one is at most ${LINKER_OUTBOX_MESSAGE_MAX_CHARACTERS} characters.`,
         );
       }
-      const peer = yield* sessionOf(input.environmentId);
-      if (Option.isNone(peer)) {
-        return yield* failure(
-          "invalid_request",
-          "That environment has not linked this one, or its link was revoked.",
-        );
-      }
       const id = input.requestId;
       const existing = yield* readRow(id);
+      if (Option.isSome(existing) && existing.value.environment_id !== input.environmentId) {
+        return yield* failure("invalid_request", "That request id belongs to another message.");
+      }
+      const peer = yield* sessionOf(input.environmentId);
       if (Option.isNone(existing)) {
+        if (Option.isNone(peer)) {
+          return yield* failure(
+            "invalid_request",
+            "That environment has not linked this one, or its link was revoked.",
+          );
+        }
         if (peer.value.accepting === 0) return yield* failure("capability_denied", REFUSED_SWITCH_OFF);
         const created = yield* now;
         const ttl = input.operation === "search" ? SEARCH_TTL_MS : LINKER_OUTBOX_MESSAGE_TTL_MS;
