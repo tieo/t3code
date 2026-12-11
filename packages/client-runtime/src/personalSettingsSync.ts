@@ -1,12 +1,7 @@
 /**
- * What a client does with the person's synced settings, per key. The environment holds the shared
- * value and a clock; the client keeps the value each key had when it last agreed with the
- * environment (its baseline), so an edit is a local value that differs from it.
- *
- * A key edited here is pushed and wins: the environment stamps the push when it lands, so the later
- * write wins whether the other machine edited first or the edit was made offline. A key only the
- * environment changed is applied here. The first sync of a key takes the environment's value, and
- * offers the local one only when the environment has none and it is not the default.
+ * A client keeps the value each key had when it last agreed with its environment (the baseline).
+ * A local value that differs from it is an edit: pushed, stamped when it lands, so the later
+ * write wins. A key only the environment changed is applied here.
  */
 
 export interface PersonalSettingsSyncPlan {
