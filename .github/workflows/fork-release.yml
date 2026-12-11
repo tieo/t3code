@@ -7,8 +7,9 @@ name: Fork release
 on:
   push:
     branches: [main]
-    # fork/ holds the sync, docs and relay connector, none of which go into the archive.
-    paths-ignore: ["fork/**", ".github/workflows/fork-connector.yml"]
+    # fork/ holds the sync, docs and relay connector, none of which go into the archive; its
+    # connect.config.json sets the T3 Connect identifiers the archive is built with.
+    paths: ["**", "!fork/**", "fork/connect.config.json", "!.github/workflows/fork-connector.yml"]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -59,9 +60,10 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
 
-      # Same public T3 Connect identifiers the stock release is built with.
+      # The public T3 Connect identifiers: fork/connect.config.json when filled, else the ones the
+      # stock release is built with (.env.example).
       - name: Load public build config
-        run: grep -E '^T3CODE_[A-Z_]+=' .env.example >> "$GITHUB_ENV"
+        run: node fork/connect-config.cjs env >> "$GITHUB_ENV"
 
       # Web changes bring browser tests into the check.
       - name: Resolve Playwright version
@@ -98,6 +100,9 @@ jobs:
 
       - name: Build server and web client
         run: vp run --filter t3 build
+
+      - name: Check the build carries our T3 Connect relay
+        run: node fork/connect-config.cjs check-dist apps/server/dist
 
       # Upstream's release hands the client between jobs through upload-artifact,
       # which drops hidden folders, so stock archives have no client/.well-known.

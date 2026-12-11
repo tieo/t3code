@@ -6,6 +6,7 @@ import * as Axiom from "@alchemy.run/axiom";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Output from "alchemy/Output";
 import * as Cause from "effect/Cause";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -28,7 +29,14 @@ const relayRecentSpansQuery = (dataset: string) =>
     `| limit 200`,
   ].join("\n");
 
+/** `RELAY_AXIOM_ENABLED=false` deploys the relay without Axiom datasets, tokens, monitors or the mobile telemetry bucket. */
+export const RelayAxiomEnabled = Config.Boolean("RELAY_AXIOM_ENABLED").pipe(
+  Config.withDefault(true),
+);
+
+/** Undefined when Axiom is disabled. */
 export const RelayObservability = Effect.gen(function* () {
+  if (!(yield* RelayAxiomEnabled)) return undefined;
   const { stage } = yield* Alchemy.Stack;
   const traces = yield* Axiom.Dataset("RelayTracesDataset", {
     name: relayResourceNameForStage("t3-code-relay-traces", stage),
@@ -124,6 +132,7 @@ const mobileSourceMapsBucketName = (stage: string) =>
  * R2's S3 access key id is the API token's id and the secret the SHA-256 of its value.
  */
 export const MobileSourceMapsUploadCredentials = Effect.gen(function* () {
+  if (!(yield* RelayAxiomEnabled)) return undefined;
   const { stage } = yield* Alchemy.Stack;
   const { accountId } = yield* yield* Cloudflare.CloudflareEnvironment;
   const bucketName = mobileSourceMapsBucketName(stage);

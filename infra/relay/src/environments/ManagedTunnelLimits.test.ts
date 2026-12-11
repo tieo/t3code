@@ -398,3 +398,73 @@ describe("ManagedTunnelLimits", () => {
     }),
   );
 });
+
+describe("ManagedTunnelLimits deployment limit", () => {
+  const withLimit = <A, E>(
+    effect: Effect.Effect<A, E, ManagedTunnelLimits.ManagedTunnelLimits>,
+    input: { readonly activeTunnels: number; readonly override?: number },
+    deploymentLimit: number | null,
+  ) =>
+    effect.pipe(
+      Effect.provide(
+        ManagedTunnelLimits.layer.pipe(
+          Layer.provide(
+            Layer.succeed(
+              RelayDb.RelayDb,
+              makeFakeDb({
+                otherSlots: () => input.activeTunnels,
+                ...(input.override === undefined ? {} : { override: input.override }),
+              }),
+            ),
+          ),
+          Layer.provide(t3ChatLayer("free")),
+          Layer.provide(
+            Layer.succeed(ManagedTunnelLimits.ManagedTunnelDeploymentLimit, deploymentLimit),
+          ),
+        ),
+      ),
+    );
+  const attempt = Effect.gen(function* () {
+    const limits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+    return yield* limits
+      .withCapacity({ userId: "user-1", environmentId: "env-new" }, Effect.void)
+      .pipe(Effect.result);
+  });
+
+  it.effect("admits a fourth tunnel under a deployment limit of 5", () =>
+    Effect.gen(function* () {
+      const result = yield* withLimit(attempt, { activeTunnels: DEFAULT_MANAGED_TUNNEL_LIMIT }, 5);
+      expect(result._tag).toBe("Success");
+    }),
+  );
+
+  it.effect("rejects a tunnel past the deployment limit", () =>
+    Effect.gen(function* () {
+      const result = yield* withLimit(attempt, { activeTunnels: 5 }, 5);
+      expect(result._tag === "Failure" && result.failure).toMatchObject({
+        _tag: "ManagedTunnelLimitExceeded",
+        maxTunnels: 5,
+      });
+    }),
+  );
+
+  it.effect("keeps the default cap without a deployment limit", () =>
+    Effect.gen(function* () {
+      const result = yield* withLimit(attempt, { activeTunnels: DEFAULT_MANAGED_TUNNEL_LIMIT }, null);
+      expect(result._tag).toBe("Failure");
+    }),
+  );
+
+  it.effect("reports the deployment limit as the override, and a user's own row wins", () =>
+    Effect.gen(function* () {
+      const getOverride = Effect.gen(function* () {
+        const limits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+        return yield* limits.getOverride({ userId: "user-1" });
+      });
+      expect(yield* withLimit(getOverride, { activeTunnels: 0 }, 8)).toBe(8);
+      expect(yield* withLimit(getOverride, { activeTunnels: 0, override: 2 }, 8)).toBe(2);
+      expect(yield* withLimit(getOverride, { activeTunnels: 0 }, null)).toBeNull();
+    }),
+  );
+});
+
