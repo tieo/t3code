@@ -255,7 +255,7 @@ it("dictates to the thread's host until a destination was chosen, and never over
   mocks.read.mockRejectedValue(new Error("locked"));
   const fresh = await import("./voiceDestination");
   const { appAtomRegistry: freshRegistry } = await import("../../state/atom-registry");
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await vi.waitFor(() => expect(mocks.read).toHaveBeenCalled());
   fresh.adoptHostVoiceDestination(home);
   expect(freshRegistry.get(fresh.voiceGrantAtom)).toBeNull();
 });
