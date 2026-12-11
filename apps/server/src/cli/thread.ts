@@ -1,6 +1,7 @@
 import {
   NonNegativeInt,
   OrchestratorMcpFailure,
+  OrchestratorMcpQueueList,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
@@ -12,6 +13,7 @@ import {
   ThreadId,
   ThreadMetadataMcpUpdateResult,
   TrimmedNonEmptyString,
+  type OrchestratorMcpQueueEntry,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListItem,
   type OrchestratorMcpThreadRun,
@@ -693,6 +695,25 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
   return { thread, messages: messages.slice(Math.max(0, messages.length - count)) };
 });
 
+/** Every message waiting in a thread's queue, in the order the queue delivers them. */
+export const readQueue = Effect.fn("cli.thread.readQueue")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+) {
+  const entries: Array<OrchestratorMcpQueueEntry> = [];
+  let cursor: number | null = 0;
+  do {
+    const page: OrchestratorMcpQueueList = yield* tools.call(
+      "t3_queue",
+      { threadId, action: "list", cursor, limit: 100 },
+      OrchestratorMcpQueueList,
+    );
+    entries.push(...page.items);
+    cursor = page.nextCursor;
+  } while (cursor !== null);
+  return entries;
+});
+
 /** Item text past the read's per-item cap. */
 const readFullText = Effect.fn("cli.thread.readFullText")(function* (
   tools: ThreadTools,
@@ -1266,6 +1287,45 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   return requestId;
 });
 
+/**
+ * The messages `show` prints: the delivered ones, then the queued ones in delivery order. A queued
+ * message has no timeline item yet, so a sender reading the thread back after a timed-out send
+ * finds it only among these.
+ */
+export const shownMessages = Effect.fn("cli.thread.shownMessages")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+  latest: ReadonlyArray<OrchestratorMcpThreadTimelineItem>,
+) {
+  const delivered = yield* Effect.forEach(latest, (item) =>
+    readFullText(tools, threadId, item).pipe(
+      Effect.map((text) => ({
+        role:
+          item.type === "assistant_message"
+            ? "assistant"
+            : item.createdBy === "system"
+              ? "system"
+              : "user",
+        state: "delivered" as const,
+        runId: item.runId,
+        messageId: item.messageId,
+        text,
+      })),
+    ),
+  );
+  const queued = (yield* readQueue(tools, threadId)).map((entry) => ({
+    role: entry.createdBy === "system" ? ("system" as const) : ("user" as const),
+    state: "queued" as const,
+    position: entry.position ?? null,
+    runId: entry.queuedRunId,
+    messageId: entry.messageId ?? null,
+    ...(entry.senderThreadId === undefined ? {} : { senderThreadId: entry.senderThreadId }),
+    text: entry.text,
+    ...(entry.truncated ? { textTruncated: true } : {}),
+  }));
+  return [...delivered, ...queued];
+});
+
 const threadSendCommand = Command.make("send", {
   ...projectLocationFlags,
   environment: environmentFlag,
@@ -1276,7 +1336,7 @@ const threadSendCommand = Command.make("send", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted. A thread waiting on a question gets it as the answer.",
+    "Send a message to a thread. A busy thread queues it as a turn of its own after the messages already waiting; nothing is interrupted. A thread waiting on a question gets it as the answer. See `t3 thread queue`.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1320,7 +1380,13 @@ const threadSendCommand = Command.make("send", {
           }
           yield* flags.json
             ? printJson(sent)
-            : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
+            : Console.log(
+                sent.delivery === "queued"
+                  ? sent.queuePosition == null
+                    ? "Queued."
+                    : `Queued at position ${sent.queuePosition} of ${sent.queueLength ?? sent.queuePosition}.`
+                  : "Sent.",
+              );
         }),
       );
     }).pipe(reportThreadErrors),
@@ -1350,20 +1416,7 @@ const threadShowCommand = Command.make("show", {
             threadId,
             flags.messages,
           );
-          const messages = yield* Effect.forEach(latest, (item) =>
-            readFullText(tools, threadId, item).pipe(
-              Effect.map((text) => ({
-                role:
-                  item.type === "assistant_message"
-                    ? "assistant"
-                    : item.createdBy === "system"
-                      ? "system"
-                      : "user",
-                runId: item.runId,
-                text,
-              })),
-            ),
-          );
+          const messages = yield* shownMessages(tools, threadId, latest);
           const error = yield* latestRunError(tools, thread);
           if (flags.json) {
             return yield* printJson({ thread, messages, error });
@@ -1384,7 +1437,69 @@ const threadShowCommand = Command.make("show", {
             yield* Console.log(`Error: ${error}`);
           }
           for (const entry of messages) {
-            yield* Console.log(`\n[${entry.role}]\n${entry.text}`);
+            const label =
+              entry.state === "queued"
+                ? `${entry.role}, queued${entry.position === null ? "" : ` #${entry.position}`}`
+                : entry.role;
+            yield* Console.log(`\n[${label}]\n${entry.text}`);
+          }
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
+const QUEUE_TEXT_CHARS = 120;
+
+/** The queue as `t3 thread queue` lists it: each message cut to its first characters. */
+export const queueListing = Effect.fn("cli.thread.queueListing")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+) {
+  return (yield* readQueue(tools, threadId)).map((entry) => {
+    const characters = Array.from(entry.text);
+    return {
+      position: entry.position ?? null,
+      messageId: entry.messageId ?? null,
+      runId: entry.queuedRunId,
+      senderThreadId: entry.senderThreadId ?? null,
+      queuedAt: entry.queuedAt ?? null,
+      source: entry.source ?? null,
+      text: characters.slice(0, QUEUE_TEXT_CHARS).join(""),
+      textTruncated: entry.truncated || characters.length > QUEUE_TEXT_CHARS,
+    };
+  });
+});
+
+const threadQueueCommand = Command.make("queue", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "List the messages waiting in a thread's queue, next to run first, with their message ids.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.queue")(function* (tools) {
+          const items = yield* queueListing(tools, threadId);
+          if (flags.json) return yield* printJson({ threadId, items });
+          if (items.length === 0) return yield* Console.log("Queue is empty.");
+          for (const item of items) {
+            yield* Console.log(
+              [
+                `#${item.position ?? "?"}`,
+                item.messageId ?? "-",
+                item.queuedAt ?? "-",
+                item.source ?? "-",
+                item.senderThreadId === null ? "-" : `from ${item.senderThreadId}`,
+                `${item.text.replaceAll(/\s+/g, " ")}${item.textTruncated ? "…" : ""}`,
+              ].join("  "),
+            );
           }
         }),
       );
@@ -1480,6 +1595,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
+    threadQueueCommand,
     threadRenameCommand,
     threadUnsettleCommand,
     threadStopRetryingCommand,
