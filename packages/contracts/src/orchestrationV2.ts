@@ -1467,6 +1467,18 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
 });
 export type OrchestrationV2ContextHandoff = typeof OrchestrationV2ContextHandoff.Type;
 
+/**
+ * One request's timing as the server saw it, stamped when the turn ends. Startup runs from the
+ * turn's `startedAt` to `firstOutputAt`; no `outputTokens` means the provider did not report them.
+ */
+export const OrchestrationV2ProviderTurnTiming = Schema.Struct({
+  model: TrimmedNonEmptyString,
+  firstOutputAt: IsoDateTime,
+  lastOutputAt: IsoDateTime,
+  outputTokens: Schema.optional(NonNegativeInt),
+});
+export type OrchestrationV2ProviderTurnTiming = typeof OrchestrationV2ProviderTurnTiming.Type;
+
 export const OrchestrationV2ProviderTurn = Schema.Struct({
   id: ProviderTurnId,
   providerThreadId: ProviderThreadId,
@@ -1488,6 +1500,7 @@ export const OrchestrationV2ProviderTurn = Schema.Struct({
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   tokenUsage: Schema.optional(OrchestrationV2ProviderTurnTokenUsage),
   turnTokenUsage: Schema.optional(TurnTokenUsage),
+  timing: Schema.optional(OrchestrationV2ProviderTurnTiming),
   /** The model the provider reported running this turn's root agent, which can differ from the requested one. */
   model: Schema.optional(TrimmedNonEmptyString),
   /** True when the provider dropped this turn's request before persisting it to native history. */
