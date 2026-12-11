@@ -1,6 +1,7 @@
 import {
   SPEECH_STREAM_MAX_CHUNK_BYTES,
   type EnvironmentSpeechModel,
+  type EnvironmentSpeechInstall,
   type EnvironmentSpeechModelDownload,
   type EnvironmentSpeechStatus,
   type SpeechAcceleration,
@@ -33,9 +34,11 @@ import {
   DEFAULT_SPEECH_MODEL_ID,
   effectiveSpeechLanguage,
   getSpeechModel,
+  SPEECH_FALLBACK_MODEL_IDS,
   SPEECH_MODELS,
   type SpeechModel,
 } from "./model.ts";
+import { classifyInstallFailure } from "./installFailure.ts";
 import { listNativeSpeechGpuDevices, loadNativeSpeechModel } from "./native.ts";
 import { nativeSpeechLanguage } from "./nativeLanguage.ts";
 import { SILERO_VAD } from "./silero.ts";
@@ -148,6 +151,11 @@ export class SpeechService extends Context.Service<
     /** Uses catalog model files already on this machine, from a file or folder path. */
     readonly linkModels: (source: string) => Effect.Effect<SpeechModels, SpeechError>;
     readonly prepareModel: Effect.Effect<void, SpeechError>;
+    /**
+     * Starts installing the selected model when it is missing, without waiting for it, and returns
+     * the status that reports its progress or why it failed. The caller never names the model.
+     */
+    readonly installModel: Effect.Effect<EnvironmentSpeechStatus, SpeechError>;
     readonly unloadModel: () => Effect.Effect<void, SpeechError>;
     readonly transcribe: (
       pcmBytes: Uint8Array,
@@ -204,6 +212,9 @@ const make = Effect.gen(function* () {
         fiber: Deferred.Deferred<Fiber.Fiber<string, SpeechError>>;
       }
     | undefined;
+  // The install `installModel` started, and why it ended when it did not finish.
+  let installTarget: { modelId: string; replaces?: string } | undefined;
+  let installFailure: EnvironmentSpeechInstall["failure"];
   let activeTranscriptions = 0;
   // One native request at a time; the slot is a promise so unload waits for it.
   let activeOperation: Promise<unknown> | undefined;
@@ -475,9 +486,33 @@ const make = Effect.gen(function* () {
       (loadedModelId === definition.id &&
         loadedAcceleration === "auto" &&
         model?.backend.toLowerCase() === "cpu");
+    const target = ready || !installTarget ? undefined : getSpeechModel(installTarget.modelId);
+    const install: EnvironmentSpeechInstall | undefined =
+      target && installTarget
+        ? downloading?.modelId === target.id
+          ? {
+              modelId: target.id,
+              model: target.name,
+              size: target.size,
+              phase: downloading.verifying ? "verifying" : "downloading",
+              downloaded: downloading.downloaded,
+              ...(installTarget.replaces ? { replaces: installTarget.replaces } : {}),
+            }
+          : installFailure
+            ? {
+                modelId: target.id,
+                model: target.name,
+                size: target.size,
+                phase: "failed",
+                failure: installFailure,
+                ...(installTarget.replaces ? { replaces: installTarget.replaces } : {}),
+              }
+            : undefined
+        : undefined;
     return {
       supported: true,
       state: activeTranscriptions > 0 ? "transcribing" : ready ? "ready" : "missing-model",
+      ...(install ? { install } : {}),
       modelId: definition.id,
       model: definition.name,
       size: definition.size,
@@ -566,6 +601,50 @@ const make = Effect.gen(function* () {
         : text
     ).trim();
   };
+
+  const installModel = Effect.fn("SpeechService.installModel")(function* () {
+    yield* requireSupported;
+    const settings = yield* readSettings("model installation");
+    const selected = selectedModel(settings);
+    if (!closing && !downloading && !(yield* store.isReady(selected))) {
+      let target = selected;
+      let replaces: string | undefined;
+      if (selected.id === DEFAULT_SPEECH_MODEL_ID) {
+        const free = yield* store.availableBytes;
+        const fits = (model: SpeechModel) => free === undefined || free >= model.size * 1.05;
+        if (!fits(selected)) {
+          const stand = SPEECH_FALLBACK_MODEL_IDS.map(getSpeechModel).find(
+            (model): model is SpeechModel => model !== undefined && fits(model),
+          );
+          if (stand) {
+            target = stand;
+            replaces = selected.name;
+          }
+        }
+      }
+      installTarget = { modelId: target.id, ...(replaces ? { replaces } : {}) };
+      installFailure = undefined;
+      const fiber = yield* downloadFiber(target.id).pipe(
+        Effect.catchTags({ SpeechBusyError: () => Effect.undefined }),
+      );
+      if (fiber) {
+        yield* Fiber.await(fiber).pipe(
+          Effect.flatMap((exit) => {
+            if (Exit.isSuccess(exit))
+              return target.id === selected.id
+                ? Effect.void
+                : writeSettings("model installation", { speechModelId: target.id });
+            if (!Cause.hasInterruptsOnly(exit.cause))
+              installFailure = classifyInstallFailure(Cause.squash(exit.cause));
+            return Effect.void;
+          }),
+          Effect.ignore,
+          Effect.forkIn(scope),
+        );
+      }
+    }
+    return yield* freshStatus("model installation");
+  });
 
   const prepareModel = readSettings("model preparation").pipe(
     Effect.flatMap((settings) =>
@@ -908,6 +987,7 @@ const make = Effect.gen(function* () {
     status: freshStatus("status"),
     models: readModels,
     prepareModel,
+    installModel: installModel(),
     unloadModel: Effect.fn("SpeechService.unloadModel")(() =>
       exclusive(
         "model unload",

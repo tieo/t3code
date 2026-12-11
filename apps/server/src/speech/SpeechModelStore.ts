@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest.
 import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -45,6 +46,8 @@ type SpeechModelDownloadProgress = {
 export class SpeechModelStore extends Context.Service<
   SpeechModelStore,
   {
+    /** Bytes free for new model files; undefined where the file system cannot say. */
+    readonly availableBytes: Effect.Effect<number | undefined>;
     /** Cheap size check for status polls; never hashes the file. */
     readonly isReady: (model: ModelFile) => Effect.Effect<boolean>;
     /** The installed file once its SHA-256 has been verified, hashing it on first use. */
@@ -358,7 +361,17 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const availableBytes = Effect.tryPromise({
+    try: async () => {
+      await NodeFSP.mkdir(directory, { recursive: true });
+      const { bavail, bsize } = await NodeFSP.statfs(directory);
+      return Number(bavail) * Number(bsize);
+    },
+    catch: (cause) => cause,
+  }).pipe(Effect.orElseSucceed(() => undefined));
+
   return SpeechModelStore.of({
+    availableBytes,
     link,
     linkedFrom: Effect.fn("SpeechModelStore.linkedFrom")((model) =>
       fs.readLink(modelPath(model)).pipe(

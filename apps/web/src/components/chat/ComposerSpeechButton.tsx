@@ -1,4 +1,8 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import {
+  speechModelInstallFraction,
+  type SpeechModelInstallProgress,
+  type VoiceInputState,
+} from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, MicIcon, MicOffIcon, XIcon } from "lucide-react";
@@ -15,7 +19,8 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-type DownloadProgress = { downloaded: number; total: number } | null;
+/** The environment installing its transcription model for this recording; null when it is not. */
+type DownloadProgress = SpeechModelInstallProgress | null;
 
 const keepFocus = (event: PointerEvent) => event.preventDefault();
 
@@ -37,7 +42,7 @@ export function resolveSpeechPresentation(
               msg`Downloading model ${{
                 percent: speechModelDownloadPercent(
                   progress.downloaded,
-                  Math.max(1, progress.total),
+                  Math.max(1, progress.size),
                 ),
               }}%`,
             )
@@ -50,7 +55,18 @@ export function resolveSpeechPresentation(
         active: true,
       };
     case "transcribing":
-      return { status: resolve(msg("Transcribing…")), active: true };
+      return {
+        status: !progress
+          ? resolve(msg("Transcribing…"))
+          : progress.size > 0
+            ? resolve(
+                msg`Downloading model ${{
+                  percent: speechModelDownloadPercent(progress.downloaded, progress.size),
+                }}%`,
+              )
+            : resolve(msg("Preparing the speech model…")),
+        active: true,
+      };
     case "post-processing":
       return { status: resolve(msg("Cleaning up…")), active: true };
   }
@@ -60,7 +76,33 @@ function formatElapsed(seconds: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+const RING_RADIUS = 7;
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS;
+
+/** Fills clockwise with the share of the model the environment has installed; spins while unknown. */
+function SpeechInstallRing(props: { progress: SpeechModelInstallProgress }) {
+  const fraction = speechModelInstallFraction(props.progress);
+  if (fraction === null) return <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />;
+  return (
+    <svg aria-hidden viewBox="0 0 18 18" className="size-4 shrink-0 -rotate-90">
+      <circle cx="9" cy="9" r={RING_RADIUS} fill="none" strokeWidth="2" className="stroke-muted" />
+      <circle
+        cx="9"
+        cy="9"
+        r={RING_RADIUS}
+        fill="none"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeDasharray={RING_LENGTH}
+        strokeDashoffset={RING_LENGTH * (1 - fraction)}
+        className="stroke-primary"
+      />
+    </svg>
+  );
+}
+
 function RecordingStatus(props: {
+  install?: SpeechModelInstallProgress | null;
   level: number;
   preparing: boolean;
   recordingStartedAt?: number | null | undefined;
@@ -100,6 +142,7 @@ function RecordingStatus(props: {
       <div className="me-1.5 flex w-16 min-w-0 shrink grow">
         <VoiceWaveform level={props.level} />
       </div>
+      {props.install ? <SpeechInstallRing progress={props.install} /> : null}
     </>
   );
 }
@@ -287,6 +330,7 @@ export function ComposerSpeechRecordingPill(props: {
           <>
             {starting && <span className="sr-only">{presentation.status}</span>}
             <RecordingStatus
+              install={props.progress}
               preparing={starting}
               level={starting ? 0 : props.level}
               recordingStartedAt={props.recordingStartedAt}
@@ -295,7 +339,11 @@ export function ComposerSpeechRecordingPill(props: {
           </>
         ) : (
           <>
-            <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
+            {props.progress ? (
+              <SpeechInstallRing progress={props.progress} />
+            ) : (
+              <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
+            )}
             <span className="min-w-0 truncate text-sm text-muted-foreground">
               {presentation.status}
             </span>

@@ -2,6 +2,7 @@ import {
   postProcessEnvironmentTranscript,
   VoiceInputController,
   voiceInputBlocksSubmission,
+  type SpeechModelInstallProgress,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceInputErrorCode,
@@ -76,6 +77,8 @@ export type VoiceInputSessionSnapshot = {
 export type VoiceInputSessionActivity = {
   readonly level: number;
   readonly preview: SpeechStreamText | null;
+  /** The environment installing its transcription model for this recording, from its own status. */
+  readonly install: SpeechModelInstallProgress | null;
 };
 
 type SessionKey = {
@@ -86,7 +89,7 @@ type SessionKey = {
   readonly cloudModel: CloudSpeechModelId | undefined;
 };
 
-const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, preview: null };
+const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, preview: null, install: null };
 
 function cleanupContext({ text, selection }: DraftInput): DraftInput {
   const limit = 1_024;
@@ -188,6 +191,9 @@ export class VoiceInputSession {
           cloudModel: key.cloudModel,
           onText: (preview) => {
             if (!this.disposed) this.publishActivity({ ...this.activity, preview });
+          },
+          onInstallProgress: (install) => {
+            if (!this.disposed) this.publishActivity({ ...this.activity, install });
           },
         })
       : createAppleSpeechVoiceInputPlatform(platformInput);
@@ -367,7 +373,11 @@ export class VoiceInputSession {
   }
 
   private publishActivity(activity: VoiceInputSessionActivity): void {
-    if (activity.level === this.activity.level && activity.preview === this.activity.preview)
+    if (
+      activity.level === this.activity.level &&
+      activity.preview === this.activity.preview &&
+      activity.install === this.activity.install
+    )
       return;
     this.activity = activity;
     for (const listener of this.activityListeners) listener();
