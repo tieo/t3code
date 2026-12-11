@@ -105,7 +105,7 @@ type Phase = "idle" | "pairing" | "needs_code" | "code_refused" | "failed";
  * Widens this client's access to an environment it already lists by pairing that entry again.
  * The proof is a pairing code from the environment, as for a first pairing.
  */
-export function EnvironmentAccessDialog({
+function EnvironmentAccessDialog({
   environmentId,
   label,
   need,

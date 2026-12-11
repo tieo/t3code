@@ -1357,7 +1357,9 @@ export function Composer(props: {
                 <>
                   {expanded ? null : attachButton}
                   <ComposerEditor
-                    placeholder={transcribing ? (installText ?? m(msg("Transcribing"))) : placeholder}
+                    placeholder={
+                      transcribing ? (installText ?? m(msg("Transcribing"))) : placeholder
+                    }
                     textColor={theme.foreground}
                     placeholderColor={theme.secondary}
                     fontSize={FONT_SIZE}
