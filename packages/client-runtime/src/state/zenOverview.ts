@@ -793,3 +793,35 @@ export function zenRowEtaHistory(item: ZenRowItem, now: number): Array<ZenEtaHis
     now,
   );
 }
+
+export interface ZenPinPage {
+  readonly item: ZenRowItem;
+  /** Position of `item` in the pins, 0-based. */
+  readonly index: number;
+  readonly total: number;
+}
+
+/**
+ * The one pin a thread's dock shows. The user's pick (`selectedKey`) stays while it is pinned,
+ * so a new arrival never takes the card from under their thumb. Once it is gone (answered,
+ * dismissed) the pin that now sits at its old place shows, which is the next one; past the end
+ * the last one shows.
+ */
+export function zenPinPage(
+  pins: ReadonlyArray<ZenRowItem>,
+  selected: { readonly key: string | null; readonly index: number },
+): ZenPinPage | null {
+  if (pins.length === 0) return null;
+  const kept = selected.key === null ? -1 : pins.findIndex((item) => item.key === selected.key);
+  const index = kept >= 0 ? kept : Math.min(Math.max(selected.index, 0), pins.length - 1);
+  return { item: pins[index]!, index, total: pins.length };
+}
+
+/** The pin `delta` places from `page`, or null at either end. */
+export function zenPinStep(
+  pins: ReadonlyArray<ZenRowItem>,
+  page: ZenPinPage,
+  delta: number,
+): ZenRowItem | null {
+  return pins[page.index + delta] ?? null;
+}

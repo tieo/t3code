@@ -48,6 +48,8 @@ const DECISION_ORDER: Record<ProviderApprovalDecision, number> = {
 function OptionButtons(props: {
   readonly options: ReadonlyArray<{ readonly key: string; readonly label: string }>;
   readonly disabled?: boolean;
+  /** A decision's first option is the one the session recommends; an approval's last is the grant. */
+  readonly primary?: "first" | "last";
   readonly onChoose: (key: string) => Promise<boolean>;
 }) {
   const [pending, setPending] = useState<string | null>(null);
@@ -57,12 +59,17 @@ function OptionButtons(props: {
     if (!(await props.onChoose(key))) setPending(null);
   };
   return (
-    <View className="flex-row flex-wrap gap-2 pt-1.5">
+    <View className="gap-2 pt-1.5">
       {props.options.map((option, index) => (
         <Button
           key={option.key}
           size="compact"
-          tone={index === props.options.length - 1 ? "primary" : "secondary"}
+          fullWidth
+          tone={
+            index === (props.primary === "first" ? 0 : props.options.length - 1)
+              ? "primary"
+              : "secondary"
+          }
           label={option.label}
           loading={pending === option.key}
           disabled={props.disabled === true || (pending !== null && pending !== option.key)}
@@ -82,6 +89,7 @@ function DecideControls(props: { readonly item: ZenRowItem }) {
   });
   return (
     <OptionButtons
+      primary="first"
       options={(props.item.options ?? []).map((option) => ({ key: option, label: option }))}
       onChoose={async (option) => {
         const result = await answer({
