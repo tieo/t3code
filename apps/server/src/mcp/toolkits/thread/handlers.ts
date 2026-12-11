@@ -7,6 +7,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { modelSelectionCommandType, modelSelectionsEqual } from "@t3tools/shared/model";
 import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
@@ -55,11 +56,21 @@ export function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   runId: RunId,
   limit: number,
+  position: number,
 ) {
   const run = projection.runs.find((run) => run.id === runId && run.status === "queued");
   const message = projection.messages.find((message) => message.id === run?.userMessageId);
   if (run === undefined || message === undefined) return undefined;
-  return { queuedRunId: run.id, ...cutQueuedText(message.text, limit) };
+  return {
+    queuedRunId: run.id,
+    position,
+    messageId: message.id,
+    ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+    queuedAt: DateTime.formatIso(run.requestedAt),
+    source: message.creationSource,
+    createdBy: message.createdBy,
+    ...cutQueuedText(message.text, limit),
+  };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
@@ -400,16 +411,17 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           const cursor = input.cursor ?? 0;
           const end = cursor + (input.limit ?? 20);
           return {
-            items: runs.slice(cursor, end).flatMap((run) => {
-              const entry = queueEntry(projection, run.id, 1000);
+            items: runs.slice(cursor, end).flatMap((run, index) => {
+              const entry = queueEntry(projection, run.id, 1000, cursor + index + 1);
               return entry === undefined ? [] : [entry];
             }),
             nextCursor: end < runs.length ? end : null,
           };
         }
         const queuedRunId = yield* required(input.queuedRunId, "queuedRunId");
+        const rank = queuedRunsInDeliveryOrder(projection).findIndex((run) => run.id === queuedRunId);
         return (
-          queueEntry(projection, queuedRunId, 16000) ??
+          queueEntry(projection, queuedRunId, 16000, rank + 1) ??
           (yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "The queued message was not found.",
