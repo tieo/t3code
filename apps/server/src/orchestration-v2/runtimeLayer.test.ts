@@ -8766,12 +8766,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           assert.equal(heldRun?.status, "queued");
           assert.equal(heldRun?.queueHoldReason, "failure");
           assert.isDefined(heldRun?.queueHeldAt);
-          const failureShell = (yield* orchestrator.getShellSnapshot()).threads.find(
-            (thread) => thread.id === threadId,
-          );
-          assert.equal(failureShell?.heldQueue?.reason, "failure");
-          assert.equal(failureShell?.heldQueue?.count, 1);
-          assert.isNull(failureShell?.heldQueue?.usageLimitResetAt ?? null);
           yield* orchestrator.dispatch({
             type: "queue.resume",
             commandId: CommandId.make(`${threadId}:resume`),
@@ -8797,9 +8791,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.equal(shell?.latestRunId, activeRun.id);
         assert.equal(shell?.status, "failed");
         assert.equal(shell?.lastErrorClass, "usage_limit");
-        assert.equal(shell?.heldQueue?.reason, "usageLimit");
-        assert.equal(shell?.heldQueue?.count, 1);
-        assert.isNotNull(shell?.heldQueue?.usageLimitResetAt);
       }),
   );
 

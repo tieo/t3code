@@ -29,12 +29,7 @@ import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
-import {
-  StackActions,
-  useFocusEffect,
-  useIsFocused,
-  useNavigation,
-} from "@react-navigation/native";
+import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useAppActive } from "../../lib/appState";
 import {
   effectiveSnoozed,
@@ -243,12 +238,7 @@ import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
 import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
-import {
-  ThreadHeldOutboxTray,
-  useThreadHasHeldQueue,
-  useThreadUnheldQueuedCount,
-} from "./ThreadHeldOutboxTray";
-import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
+import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
@@ -577,8 +567,7 @@ function ThreadDetailBody(
   const toolCallVisibility = AsyncResult.isSuccess(preferences)
     ? (preferences.value.toolCallVisibility ?? "showAll")
     : "showAll";
-  const queuedCount = useThreadUnheldQueuedCount(props.selectedThreadDetailRef);
-  const hasHeldQueue = useThreadHasHeldQueue(props.selectedThreadDetailRef);
+  const queuedCount = useThreadQueuedCount(props.selectedThreadDetailRef);
   const turnSubagents = useThreadTurnSubagents(props.selectedThreadDetailRef);
   const agentsSegment = resolveSubagentPillSegment(turnSubagents, messages);
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
@@ -2076,31 +2065,6 @@ function ThreadDetailBody(
                         threadTitle={props.selectedThread.title}
                       />
                     ) : null}
-                    {!props.draftMode && props.selectedThreadDetailRef !== null ? (
-                      <ThreadHeldOutboxTray
-                        key={selectedThreadKey}
-                        environmentId={props.environmentId}
-                        threadId={props.selectedThread.id}
-                        usageLimitResetAt={
-                          props.selectedThread.runtime?.usageLimitResetAt ??
-                          props.selectedThread.limitRecovery?.resetAt ??
-                          null
-                        }
-                        canOperateThread={props.canOperateThread}
-                        workspaceMissing={props.missingWorkspace != null}
-                        onResumeAll={props.onResumeQueue}
-                        onSwitchModel={() => {
-                          Keyboard.dismiss();
-                          navigation.dispatch(
-                            StackActions.push("ThreadSettingsSheet", {
-                              environmentId: props.environmentId,
-                              threadId: props.selectedThread.id,
-                              draftKey: props.composerDraftKey ?? selectedThreadKey,
-                            } satisfies ExistingThreadSettingsRouteParams),
-                          );
-                        }}
-                      />
-                    ) : null}
                   </ComposerPanels>
                 </View>
 
@@ -2229,7 +2193,7 @@ function ThreadDetailBody(
                         onNativePasteText={props.onNativePasteText}
                         onRemoveDraftImage={props.onRemoveDraftImage}
                         onStopThread={props.onStopThread}
-                        onResumeQueue={hasHeldQueue ? null : props.onResumeQueue}
+                        onResumeQueue={props.onResumeQueue}
                         onSendMessage={handleSendMessage}
                         onShowUsageLimits={showUsageLimits}
                         canSwitchProvider={props.canSwitchThreadProvider}

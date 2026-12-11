@@ -11,7 +11,6 @@ import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import { mFallback, msg, type M } from "gt-i18n";
 
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
-import { resolveOutboxShelfTone, type HeldQueueTone } from "./heldQueue.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
 import {
   createMemoizedSettledThreadSorter,
@@ -352,7 +351,7 @@ export function getThreadListV2OrderedSection(input: {
   return applyPendingThreadOrder(ordered, input.section, pending);
 }
 
-export type ThreadListV2Variant = "card" | "slim" | "folder" | "outbox";
+export type ThreadListV2Variant = "card" | "slim" | "folder";
 export type ProjectFolderDot = "attention" | "failed" | "unread" | "working";
 
 export const PROJECT_FOLDER_PREVIEW_COUNT = 6;
@@ -461,9 +460,6 @@ export interface ThreadListV2Item {
 export interface ThreadListV2Layout {
   readonly items: ThreadListV2Item[];
   readonly projectFolders?: ReadonlyArray<ThreadListV2ProjectFolder> | null;
-  readonly outboxCount: number;
-  readonly outboxShelfHeaderIndex: number | null;
-  readonly outboxTone: HeldQueueTone;
   readonly hiddenSettledCount: number;
   /** The settled rows the shelf may list, before its visible limit. */
   readonly listedSettledThreads: ReadonlyArray<EnvironmentThreadShell>;
@@ -501,15 +497,6 @@ export interface ThreadListV2PendingListItem<
   readonly pendingTask: P;
   readonly showPendingDivider: boolean;
   readonly showTrailingDivider: boolean;
-}
-
-export interface ThreadListV2OutboxShelfListItem {
-  readonly type: "v2-outbox-shelf";
-  readonly key: "v2-outbox-shelf";
-  readonly count: number;
-  readonly expanded: boolean;
-  readonly disabled: boolean;
-  readonly tone: HeldQueueTone;
 }
 
 export interface ThreadListV2WorkingShelfListItem {
@@ -557,7 +544,6 @@ export interface ThreadListV2ProjectFolderMoreListItem {
 export type ThreadListV2ListItem<P extends ThreadListPendingTask = ThreadListPendingTask> =
   | ThreadListV2ThreadListItem
   | ThreadListV2PendingListItem<P>
-  | ThreadListV2OutboxShelfListItem
   | ThreadListV2ProjectFolderListItem
   | ThreadListV2ProjectFolderMoreListItem
   | ThreadListV2WorkingShelfListItem
@@ -654,14 +640,6 @@ export function threadListV2ListItemsAreEqual<P extends ThreadListPendingTask>(
     case "v2-project-folder":
     case "v2-project-folder-more":
       return projectFolderListItemsAreEqual(previous, item);
-    case "v2-outbox-shelf":
-      return (
-        previous.type === "v2-outbox-shelf" &&
-        previous.count === item.count &&
-        previous.expanded === item.expanded &&
-        previous.disabled === item.disabled &&
-        previous.tone === item.tone
-      );
     case "v2-working-shelf":
       return (
         previous.type === "v2-working-shelf" &&
@@ -713,10 +691,6 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
   readonly items: ReadonlyArray<ThreadListV2Item>;
   readonly pendingTasks: ReadonlyArray<P>;
   readonly projectFolders?: ThreadListV2Layout["projectFolders"];
-  readonly outboxCount?: number;
-  readonly outboxShelfExpanded?: boolean;
-  readonly outboxShelfHeaderIndex?: number | null;
-  readonly outboxTone?: HeldQueueTone;
   readonly workingCount?: number;
   readonly workingShelfExpanded?: boolean;
   readonly workingShelfHeaderIndex?: number | null;
@@ -773,19 +747,6 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
     showPendingDivider: index === 0,
     showTrailingDivider: false,
   }));
-  const outboxCount = input.outboxCount ?? 0;
-  const outboxShelfHeaderIndex = input.outboxShelfHeaderIndex ?? null;
-  const outboxExpanded = input.outboxShelfExpanded !== false;
-  const outboxEnd =
-    outboxShelfHeaderIndex !== null && outboxExpanded
-      ? (() => {
-          let cursor = outboxShelfHeaderIndex;
-          while (cursor < threadItems.length && input.items[cursor]?.variant === "outbox") {
-            cursor += 1;
-          }
-          return cursor;
-        })()
-      : (outboxShelfHeaderIndex ?? 0);
   const workingCount = input.workingCount ?? 0;
   const workingShelfHeaderIndex = input.workingShelfHeaderIndex ?? null;
   const snoozedCount = input.snoozedCount ?? 0;
@@ -796,30 +757,12 @@ export function buildThreadListV2ListItems<P extends ThreadListPendingTask>(inpu
   const workingEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
   const activeEnd = workingShelfHeaderIndex ?? workingEnd;
   const shelfDisabled = input.shelfPreferencesLoading === true;
-  const outboxSection: ThreadListV2ListItem<P>[] =
-    outboxShelfHeaderIndex !== null && outboxCount > 0
-      ? [
-          {
-            type: "v2-outbox-shelf",
-            key: "v2-outbox-shelf",
-            count: outboxCount,
-            expanded: outboxExpanded,
-            disabled: shelfDisabled,
-            tone: input.outboxTone ?? "warning",
-          },
-          ...threadItems.slice(outboxShelfHeaderIndex, outboxEnd),
-        ]
-      : [];
-  const afterOutbox =
-    input.projectFolders != null
-      ? spliceProjectFolderListItems(
-          threadItems,
-          activeEnd,
-          input.projectFolders,
-          shelfDisabled,
-        ).slice(outboxEnd)
-      : threadItems.slice(outboxEnd, activeEnd);
-  const result: ThreadListV2ListItem<P>[] = [...pendingItems, ...outboxSection, ...afterOutbox];
+  const result: ThreadListV2ListItem<P>[] = [
+    ...pendingItems,
+    ...(input.projectFolders != null
+      ? spliceProjectFolderListItems(threadItems, activeEnd, input.projectFolders, shelfDisabled)
+      : threadItems.slice(0, activeEnd)),
+  ];
   if (workingShelfHeaderIndex !== null && workingCount > 0) {
     result.push({
       type: "v2-working-shelf",
@@ -891,8 +834,6 @@ export function buildThreadListV2Items(input: {
   readonly now: string;
   readonly workingShelfEnabled?: boolean;
   readonly workingShelfExpanded?: boolean;
-  readonly outboxShelfExpanded?: boolean;
-  readonly sendingThreadKeys?: ReadonlySet<string>;
   readonly projectFolders?: ThreadListV2ProjectFolders | null;
   readonly isWorking?: (thread: EnvironmentThreadShell) => boolean;
   readonly inboxReturnAt?: (thread: EnvironmentThreadShell) => number | undefined;
@@ -977,20 +918,12 @@ export function buildThreadListV2Items(input: {
     return {
       items: results.map((thread, index) => ({
         thread,
-        variant:
-          thread.heldQueue != null && thread.heldQueue.count > 0
-            ? "outbox"
-            : slim.has(thread)
-              ? "slim"
-              : "card",
+        variant: slim.has(thread) ? "slim" : "card",
         snoozed: snoozedThreads.has(thread),
         pinned: pinnedThreads.has(thread),
         wokeAt: slim.has(thread) ? null : resolveThreadListV2WokeAt(thread, { now }),
         isLast: index === results.length - 1,
       })),
-      outboxCount: 0,
-      outboxShelfHeaderIndex: null,
-      outboxTone: "warning",
       hiddenSettledCount: 0,
       listedSettledThreads: [],
       workingCount: 0,
@@ -1004,40 +937,19 @@ export function buildThreadListV2Items(input: {
     };
   }
 
-  const isOutboxThread = (thread: EnvironmentThreadShell) =>
-    thread.heldQueue != null && thread.heldQueue.count > 0;
-  const outboxThreads = [
-    ...partition.pinnedThreads,
-    ...partition.activeThreads,
-    ...partition.workingThreads,
-    ...partition.snoozedThreads,
-    ...partition.settledThreads,
-  ]
-    .filter(isOutboxThread)
-    .sort((left, right) => {
-      const leftMs = Date.parse(left.heldQueue?.earliestHeldAt ?? left.updatedAt);
-      const rightMs = Date.parse(right.heldQueue?.earliestHeldAt ?? right.updatedAt);
-      return (Number.isNaN(leftMs) ? 0 : leftMs) - (Number.isNaN(rightMs) ? 0 : rightMs);
-    });
-  const outboxThreadSet = new Set(outboxThreads);
-  const withoutOutbox = (threads: ReadonlyArray<EnvironmentThreadShell>) =>
-    outboxThreadSet.size === 0 ? threads : threads.filter((thread) => !outboxThreadSet.has(thread));
-
   // A pending reorder can split a group, so its members are put back together.
   const orderedPinned = adjacentGroupMembers(
-    applyPendingThreadOrder(withoutOutbox(partition.pinnedThreads), "pinned", pending),
+    applyPendingThreadOrder(partition.pinnedThreads, "pinned", pending),
   );
   const orderedActive =
     projectFolders !== null || workingShelfEnabled
-      ? withoutOutbox(partition.activeThreads)
-      : adjacentGroupMembers(
-          applyPendingThreadOrder(withoutOutbox(partition.activeThreads), "active", pending),
-        );
+      ? partition.activeThreads
+      : adjacentGroupMembers(applyPendingThreadOrder(partition.activeThreads, "active", pending));
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const shelves = deriveThreadListShelves({
-    workingThreads: withoutOutbox(partition.workingThreads),
-    snoozedThreads: withoutOutbox(partition.snoozedThreads),
-    settledThreads: withoutOutbox(partition.settledThreads),
+    workingThreads: partition.workingThreads,
+    snoozedThreads: partition.snoozedThreads,
+    settledThreads: partition.settledThreads,
     workingShelfExpanded: input.workingShelfExpanded === true,
     snoozedShelfExpanded: input.snoozedShelfExpanded === true,
     settledShelfExpanded: input.settledShelfExpanded !== false,
@@ -1067,16 +979,6 @@ export function buildThreadListV2Items(input: {
       });
     }
   };
-  const outboxShelfHeaderIndex = outboxThreads.length > 0 ? 0 : null;
-  const outboxExpanded = input.outboxShelfExpanded !== false;
-  if (outboxExpanded) {
-    push(outboxThreads, { variant: "outbox", snoozed: false, pinned: false });
-  }
-  const outboxTone = resolveOutboxShelfTone(
-    outboxThreads,
-    input.sendingThreadKeys,
-    (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`,
-  );
   push(orderedPinned, { variant: "card", snoozed: false, pinned: true });
   let folders: ThreadListV2ProjectFolder[] | null = null;
   if (projectFolders !== null) {
@@ -1108,9 +1010,6 @@ export function buildThreadListV2Items(input: {
   return {
     items,
     projectFolders: folders,
-    outboxCount: outboxThreads.length,
-    outboxShelfHeaderIndex,
-    outboxTone,
     hiddenSettledCount: shelves.hiddenSettledCount,
     listedSettledThreads: shelves.listedSettledThreads,
     workingCount: shelves.workingCount,
