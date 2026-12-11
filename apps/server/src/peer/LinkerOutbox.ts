@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  LINKER_OUTBOX_MAX_QUEUED_PER_SESSION,
   LINKER_OUTBOX_MAX_WAIT_MS,
   LINKER_OUTBOX_MESSAGE_MAX_CHARACTERS,
   LINKER_OUTBOX_MESSAGE_TTL_MS,
@@ -151,6 +152,8 @@ const make = Effect.gen(function* () {
     id: string,
     state: "delivered" | "rejected" | "expired",
     detail: { readonly result?: unknown; readonly reason?: string },
+    /** The state the row must be in: a delivery the sweep already expired still counts. */
+    from: "queued" | "expired" = "queued",
   ) {
     const at = yield* now;
     yield* sql`
@@ -159,7 +162,7 @@ const make = Effect.gen(function* () {
           result_json = ${detail.result === undefined ? null : encodeJson(detail.result)},
           reason = ${detail.reason ?? null},
           updated_at = ${at}
-      WHERE id = ${id} AND state = 'queued'
+      WHERE id = ${id} AND state = ${from}
     `.pipe(Effect.orDie);
     yield* PubSub.publish(changed, undefined);
   });
@@ -243,13 +246,13 @@ const make = Effect.gen(function* () {
     function* (sessionId, answer) {
       const row = yield* readRow(answer.id);
       // A session answers only its own rows, and a settled row stays as it was settled.
-      if (
-        Option.isNone(row) ||
-        row.value.session_id !== sessionId ||
-        row.value.state !== "queued"
-      ) {
-        return { recorded: false };
+      if (Option.isNone(row) || row.value.session_id !== sessionId) return { recorded: false };
+      // The linking side delivered it after the sweep expired the row: it was sent, so it reads as sent.
+      if (row.value.state === "expired" && answer.outcome.state === "delivered") {
+        yield* settle(answer.id, "delivered", { result: answer.outcome.result }, "expired");
+        return { recorded: true };
       }
+      if (row.value.state !== "queued") return { recorded: false };
       yield* answer.outcome.state === "delivered"
         ? settle(answer.id, "delivered", { result: answer.outcome.result })
         : settle(answer.id, "rejected", { reason: answer.outcome.reason });
@@ -345,6 +348,12 @@ const make = Effect.gen(function* () {
         }
         if (peer.value.accepting === 0)
           return yield* failure("capability_denied", REFUSED_SWITCH_OFF);
+        if ((yield* rowCount(peer.value.session_id)) >= LINKER_OUTBOX_MAX_QUEUED_PER_SESSION) {
+          return yield* failure(
+            "invalid_request",
+            `${LINKER_OUTBOX_MAX_QUEUED_PER_SESSION} messages already wait for the environment that linked this one. Send again once it has picked some up.`,
+          );
+        }
         const created = yield* now;
         const ttl = input.operation === "search" ? SEARCH_TTL_MS : LINKER_OUTBOX_MESSAGE_TTL_MS;
         yield* sql`

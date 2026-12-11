@@ -349,6 +349,11 @@ const environmentInboundCommand = Command.make("inbound", {
     ),
     Flag.atLeast(0),
   ),
+  allowFullAccess: Flag.Boolean("allow-full-access").pipe(
+    Flag.withDescription(
+      "Confirm that messages from the other machine may reach the threads named with --thread (or every listed thread if none is named) even when they run commands without asking. A listed full-access thread takes nothing until this is given.",
+    ),
+  ),
 }).pipe(
   Command.withDescription(
     "Show or change whether a linked environment's agents may send messages to threads here, and search their titles. Off until turned on, and only the threads named with --thread take them.",
@@ -367,13 +372,23 @@ const environmentInboundCommand = Command.make("inbound", {
           return;
         }
         // The refusal for an empty whitelist carries its own reason and ends the command with it.
+        const threadIds =
+          flags.thread.length > 0 ? flags.thread.map((id) => ThreadId.make(id)) : current.threadIds;
         const saved = yield* store.set({
           environmentId: flags.environmentId,
           enabled: flags.state.value === "on",
-          threadIds:
-            flags.thread.length > 0
-              ? flags.thread.map((id) => ThreadId.make(id))
-              : current.threadIds,
+          threadIds,
+          // Only an explicit flag adds a confirmation; the stored ones stay for threads still listed.
+          ...(flags.allowFullAccess
+            ? {
+                fullAccessThreadIds: [
+                  ...new Set([
+                    ...current.fullAccessThreadIds,
+                    ...(flags.thread.length > 0 ? threadIds : current.threadIds),
+                  ]),
+                ],
+              }
+            : {}),
         });
         yield* Console.log(
           `${flags.environmentId} now ${saved.enabled ? "takes messages" : "refuses messages"}${saved.threadIds.length === 0 ? "" : `, only for ${saved.threadIds.join(", ")}`}. A running server picks it up within 20 seconds.\n`,

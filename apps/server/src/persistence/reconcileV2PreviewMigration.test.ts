@@ -115,6 +115,7 @@ describe("V2 preview upgrade", () => {
         [134, "ExportOrder"],
         [135, "ExportOrderRestamp"],
         [136, "LinkerOutbox"],
+        [137, "LinkerSendHardening"],
         [140, "RefreshLinkLabelSearchText"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);

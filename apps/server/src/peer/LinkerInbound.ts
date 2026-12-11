@@ -2,6 +2,7 @@ import {
   CommandId,
   EnvironmentHttpApi,
   type EnvironmentId,
+  LINKER_OUTBOX_MAX_MESSAGES_PER_PULL,
   LINKER_OUTBOX_MESSAGE_MAX_CHARACTERS,
   LinkerSearchPayload,
   LinkerSendPayload,
@@ -12,7 +13,9 @@ import {
   PeerLinkInboundError,
   type PeerLinkInboundState,
   type PeerLinkInboundSetInput,
+  PEER_LINK_INBOUND_DAILY_LIMIT,
   PEER_LINK_INBOUND_NEEDS_THREADS,
+  startsWithCommand,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -26,23 +29,39 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import { cleanName, ENVIRONMENT_LABEL_MAX } from "./untrustedName.ts";
 
 /** Messages one link may deliver or have refused per minute, so a loop on the other side cannot flood a thread. */
 const INBOUND_RATE_LIMIT_PER_MINUTE = 30;
 const SEARCH_RESULT_LIMIT = 10;
 /** How long a linking environment with its switch off waits between hellos; a switch change wakes it sooner. */
 const IDLE_HELLO = Duration.seconds(20);
+/** A link whose switch is off and that has nothing queued is asked this rarely; a switch change wakes it sooner. */
+const QUIET_HELLO = Duration.minutes(5);
 const PULL_WAIT = Duration.seconds(25);
-const PULL_BATCH = 10;
+const PULL_BATCH = LINKER_OUTBOX_MAX_MESSAGES_PER_PULL;
+/** The largest pull reply read: ten messages of the largest size, as JSON. */
+const PULL_REPLY_MAX_BYTES = 1024 * 1024;
+const ACK_TIMEOUT = Duration.seconds(10);
+const BACKOFF_CAP_SECONDS = 30;
+const SENDER_THREAD_ID_MAX = 128;
+const SENDER_TITLE_MAX = 200;
+/** Titles from the search are matched against many threads, then filtered to the whitelist. */
+const SEARCH_CANDIDATES = 100;
+const MESSAGE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+const OPERATION_MAX = 64;
 const SUPERVISE_INTERVAL = Duration.seconds(15);
 const LOG_RETENTION_DAYS = 30;
 
@@ -65,9 +84,22 @@ export const REFUSED = {
   noThreads:
     "This environment takes no messages from the linked environment until its user picks the threads that may receive them, in Settings → Linked environments.",
   noSender: "The message does not say which thread sent it.",
+  badSender: "The message names a sending thread in a form this environment does not accept.",
+  badMessageId: "The message id is not one this environment accepts.",
+  dailyLimit: `This link already delivered ${PEER_LINK_INBOUND_DAILY_LIMIT} messages in the last day. Wait, then send again.`,
+  fullAccess:
+    "That thread runs commands without asking, and its user has not confirmed that messages from the other machine may reach it. They confirm that in Settings → Linked environments.",
 } as const;
 
+/** The seconds to wait before the next pull after pulls that brought nothing new: 1, 2, 4 … up to 30. */
+export const nextBackoffSeconds = (previous: number, useful: boolean) =>
+  useful ? 0 : Math.min(BACKOFF_CAP_SECONDS, previous === 0 ? 1 : previous * 2);
+
+/** Said before laptop text that a provider would read as a command, so it reads as text and is labelled. */
+const NOT_A_COMMAND_LINE = "(Text from another machine's agent follows.)";
+
 const encodeJson = (value: unknown) => JSON.stringify(value);
+const clip = (text: string, max: number) => Array.from(text).slice(0, max).join("");
 const decodeSend = Schema.decodeUnknownOption(LinkerSendPayload);
 const decodeSearch = Schema.decodeUnknownOption(LinkerSearchPayload);
 
@@ -88,7 +120,7 @@ const parse = (message: LinkerOutboxMessage): Parsed => {
   }
   if (message.operation === "search") {
     const payload = decodeSearch(message.payload);
-    return Option.isNone(payload)
+    return Option.isNone(payload) || (payload.value.limit !== undefined && payload.value.limit < 0)
       ? { _tag: "refuse", reason: REFUSED.malformed }
       : { _tag: "search", payload: payload.value };
   }
@@ -98,12 +130,23 @@ const parse = (message: LinkerOutboxMessage): Parsed => {
 /** Why a thread cannot take a message from this link, if it cannot. An empty whitelist takes none. */
 const threadRefusal = (
   threadId: string,
-  whitelist: ReadonlyArray<string>,
-  shell: { readonly deletedAt: unknown; readonly archivedAt: unknown } | null,
+  inbound: PeerLinkInbound,
+  shell: {
+    readonly deletedAt: unknown;
+    readonly archivedAt: unknown;
+    readonly runtimeMode?: unknown;
+  } | null,
 ) => {
-  if (!whitelist.includes(threadId)) return REFUSED.notAllowedThread;
+  if (!inbound.threadIds.includes(ThreadId.make(threadId))) return REFUSED.notAllowedThread;
   if (shell === null || shell.deletedAt !== null) return REFUSED.noThread;
   if (shell.archivedAt !== null) return REFUSED.archived;
+  // Messages from another machine reach a thread that runs without asking only once its user said so.
+  if (
+    shell.runtimeMode === "full-access" &&
+    !inbound.fullAccessThreadIds.includes(ThreadId.make(threadId))
+  ) {
+    return REFUSED.fullAccess;
+  }
   return undefined;
 };
 
@@ -138,7 +181,14 @@ export class LinkerInbound extends Context.Service<
       readonly environmentId: EnvironmentId;
       readonly label: string;
     }) => Effect.Effect<
-      { readonly brought: boolean; readonly accepting: boolean },
+      {
+        readonly brought: boolean;
+        readonly accepting: boolean;
+        /** Whether the pull delivered something new; replays and refusals are not. */
+        readonly useful: boolean;
+        /** Messages still waiting at the linked environment, `null` when it did not say. */
+        readonly queued: number | null;
+      },
       LinkerPullError
     >;
   }
@@ -148,6 +198,7 @@ interface InboundRow {
   readonly environment_id: string;
   readonly enabled: number;
   readonly thread_ids_json: string;
+  readonly full_access_thread_ids_json: string;
 }
 
 interface LogRow {
@@ -169,6 +220,8 @@ export const inboundStore = (sql: SqlClient.SqlClient) => ({
         environmentId,
         enabled: rows[0]?.enabled === 1,
         threadIds: rows[0] === undefined ? [] : decodeThreadIds(rows[0].thread_ids_json),
+        fullAccessThreadIds:
+          rows[0] === undefined ? [] : decodeThreadIds(rows[0].full_access_thread_ids_json),
       })),
       Effect.orDie,
     ),
@@ -177,17 +230,32 @@ export const inboundStore = (sql: SqlClient.SqlClient) => ({
       ? Effect.fail(new PeerLinkInboundError({ message: PEER_LINK_INBOUND_NEEDS_THREADS }))
       : Effect.gen(function* () {
           const at = DateTime.formatIso(yield* DateTime.now);
+          const rows = yield* sql<InboundRow>`
+            SELECT * FROM peer_link_inbound WHERE environment_id = ${input.environmentId}
+          `;
+          // A confirmation belongs to a listed thread: left out, the stored ones stay.
+          const confirmed = (
+            input.fullAccessThreadIds ??
+            (rows[0] === undefined ? [] : decodeThreadIds(rows[0].full_access_thread_ids_json))
+          ).filter((threadId) => input.threadIds.includes(threadId));
           yield* sql`
-        INSERT INTO peer_link_inbound (environment_id, enabled, thread_ids_json, updated_at)
-        VALUES (${input.environmentId}, ${input.enabled ? 1 : 0}, ${encodeJson(input.threadIds)}, ${at})
+        INSERT INTO peer_link_inbound (
+          environment_id, enabled, thread_ids_json, full_access_thread_ids_json, updated_at
+        )
+        VALUES (
+          ${input.environmentId}, ${input.enabled ? 1 : 0}, ${encodeJson(input.threadIds)},
+          ${encodeJson(confirmed)}, ${at}
+        )
         ON CONFLICT(environment_id) DO UPDATE SET
           enabled = excluded.enabled, thread_ids_json = excluded.thread_ids_json,
+          full_access_thread_ids_json = excluded.full_access_thread_ids_json,
           updated_at = excluded.updated_at
       `;
           return {
             environmentId: input.environmentId,
             enabled: input.enabled,
             threadIds: input.threadIds,
+            fullAccessThreadIds: confirmed,
           };
         }).pipe(Effect.orDie),
 });
@@ -201,8 +269,11 @@ const make = Effect.gen(function* () {
   const changes = yield* PubSub.sliding<void>(1);
 
   // The link's token goes only to the origin the link resolved, never along a redirect.
-  const pullClient = HttpClient.transform(httpClient, (response) =>
-    Effect.provideService(response, FetchHttpClient.RequestInit, { redirect: "manual" }),
+  const pullClient = HttpClient.transformResponse(
+    HttpClient.transform(httpClient, (response) =>
+      Effect.provideService(response, FetchHttpClient.RequestInit, { redirect: "manual" }),
+    ),
+    (response) => Effect.flatMap(response, (received) => limitBody(received)),
   );
 
   // What each link's last pull learned, kept for Settings; `null` queued after a pull failed.
@@ -232,9 +303,21 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.orDie);
       const chosen = yield* Effect.forEach(inbound.threadIds, (threadId) =>
         threads.getThreadShell(threadId).pipe(
-          Effect.map((shell) => ({ threadId, title: shell?.title ?? null })),
+          Effect.map((shell) => ({
+            threadId,
+            title: shell?.title ?? null,
+            runtimeMode: shell?.runtimeMode ?? null,
+            needsFullAccessConfirmation:
+              shell?.runtimeMode === "full-access" &&
+              !inbound.fullAccessThreadIds.includes(threadId),
+          })),
           // A thread that cannot be read shows without its title, never as gone.
-          Effect.orElseSucceed(() => ({ threadId, title: null })),
+          Effect.orElseSucceed(() => ({
+            threadId,
+            title: null,
+            runtimeMode: null,
+            needsFullAccessConfirmation: false,
+          })),
         ),
       );
       const pulled = (yield* Ref.get(lastPulls)).get(environmentId);
@@ -243,6 +326,7 @@ const make = Effect.gen(function* () {
         enabled: inbound.enabled,
         threads: chosen,
         deliveredLastDay: traffic[0]?.n ?? 0,
+        dailyLimit: PEER_LINK_INBOUND_DAILY_LIMIT,
         lastDeliveryAt: traffic[0]?.last ?? null,
         queued: pulled?.queued ?? null,
         lastPulledAt: pulled?.at ?? null,
@@ -263,124 +347,217 @@ const make = Effect.gen(function* () {
         }
       : { state: "rejected", reason: row.reason ?? "rejected" };
 
-  const handle: LinkerInbound["Service"]["handle"] = Effect.fn("LinkerInbound.handle")(
-    function* (link, message) {
-      const previous = yield* sql<LogRow>`
-        SELECT outcome, reason, result_json FROM peer_link_inbound_log
-        WHERE environment_id = ${link.environmentId} AND message_id = ${message.id}
-      `.pipe(Effect.orDie);
-      if (previous[0] !== undefined) return outcomeOf(previous[0]);
+  /** Refusals that need no look at a thread share one audit row a minute, with a count. */
+  const recordRefusal = (
+    link: { readonly environmentId: EnvironmentId },
+    reason: string,
+    message: { readonly operation: string },
+    nowAt: DateTime.Utc,
+  ) =>
+    sql`
+      INSERT INTO peer_link_inbound_log (
+        environment_id, message_id, operation, outcome, reason, at, repeated
+      ) VALUES (
+        ${link.environmentId}, ${`rejected:${Math.floor(DateTime.toEpochMillis(nowAt) / 60_000)}`},
+        ${clip(message.operation, OPERATION_MAX)}, 'rejected', ${reason}, ${DateTime.formatIso(nowAt)}, 1
+      )
+      ON CONFLICT(environment_id, message_id) DO UPDATE SET repeated = repeated + 1
+    `.pipe(Effect.asVoid, Effect.orDie);
 
-      const parsed = parse(message);
-      const inbound = yield* get(link.environmentId);
-      const nowAt = yield* DateTime.now;
-      const minuteAgo = DateTime.formatIso(DateTime.subtract(nowAt, { minutes: 1 }));
-      const recent = yield* sql<{ readonly n: number }>`
+  const handleDetailed = Effect.fn("LinkerInbound.handle")(function* (
+    link: { readonly environmentId: EnvironmentId; readonly label: string },
+    message: LinkerOutboxMessage,
+  ) {
+    // The id keys the audit row and the delivery's command id, so it is a short plain token.
+    if (!MESSAGE_ID_PATTERN.test(message.id)) {
+      return {
+        outcome: { state: "rejected", reason: REFUSED.badMessageId } as LinkerOutboxOutcome,
+        replayed: false,
+      };
+    }
+    const previous = yield* sql<LogRow>`
+      SELECT outcome, reason, result_json FROM peer_link_inbound_log
+      WHERE environment_id = ${link.environmentId} AND message_id = ${message.id}
+    `.pipe(Effect.orDie);
+    if (previous[0] !== undefined) return { outcome: outcomeOf(previous[0]), replayed: true };
+
+    const parsed = parse(message);
+    const inbound = yield* get(link.environmentId);
+    const nowAt = yield* DateTime.now;
+    const minuteAgo = DateTime.formatIso(DateTime.subtract(nowAt, { minutes: 1 }));
+    const dayAgo = DateTime.formatIso(DateTime.subtract(nowAt, { days: 1 }));
+    const recent = yield* sql<{ readonly n: number }>`
+      SELECT COUNT(*) AS n FROM peer_link_inbound_log
+      WHERE environment_id = ${link.environmentId} AND at > ${minuteAgo}
+    `.pipe(
+      Effect.map((rows) => rows[0]?.n ?? 0),
+      Effect.orDie,
+    );
+
+    const outcome: LinkerOutboxOutcome = yield* Effect.gen(function* () {
+      if (!inbound.enabled) return { state: "rejected" as const, reason: REFUSED.switchOff };
+      // A switch left on with no threads (an older row) takes nothing either.
+      if (inbound.threadIds.length === 0) {
+        return { state: "rejected" as const, reason: REFUSED.noThreads };
+      }
+      if (recent >= INBOUND_RATE_LIMIT_PER_MINUTE) {
+        return { state: "rejected" as const, reason: REFUSED.rateLimit };
+      }
+      if (parsed._tag === "refuse") return { state: "rejected" as const, reason: parsed.reason };
+      if (parsed._tag === "search") {
+        const found = yield* search
+          .searchThreads({ query: parsed.payload.query, limit: SEARCH_CANDIDATES })
+          .pipe(Effect.orDie);
+        // Titles only: a message-text hit would tell the other side what threads here contain.
+        const matches = found.matches
+          .filter((hit) => hit.source === "title" && inbound.threadIds.includes(hit.threadId))
+          .slice(
+            0,
+            Math.max(1, Math.min(parsed.payload.limit ?? SEARCH_RESULT_LIMIT, SEARCH_RESULT_LIMIT)),
+          )
+          .map((hit) => ({
+            threadId: hit.threadId,
+            projectId: hit.projectId,
+            title: hit.title,
+            source: "title" as const,
+          }));
+        return { state: "delivered" as const, result: { matches } };
+      }
+      const sender = message.sender;
+      if (sender === undefined) return { state: "rejected" as const, reason: REFUSED.noSender };
+      if (!MESSAGE_ID_PATTERN.test(sender.threadId)) {
+        return { state: "rejected" as const, reason: REFUSED.badSender };
+      }
+      const deliveredToday = yield* sql<{ readonly n: number }>`
         SELECT COUNT(*) AS n FROM peer_link_inbound_log
-        WHERE environment_id = ${link.environmentId} AND at > ${minuteAgo}
+        WHERE environment_id = ${link.environmentId} AND outcome = 'delivered'
+          AND operation = 'send' AND at > ${dayAgo}
       `.pipe(
         Effect.map((rows) => rows[0]?.n ?? 0),
         Effect.orDie,
       );
-
-      const outcome: LinkerOutboxOutcome = yield* Effect.gen(function* () {
-        if (!inbound.enabled) return { state: "rejected" as const, reason: REFUSED.switchOff };
-        // A switch left on with no threads (an older row) takes nothing either.
-        if (inbound.threadIds.length === 0) {
-          return { state: "rejected" as const, reason: REFUSED.noThreads };
-        }
-        if (recent >= INBOUND_RATE_LIMIT_PER_MINUTE) {
-          return { state: "rejected" as const, reason: REFUSED.rateLimit };
-        }
-        if (parsed._tag === "refuse") return { state: "rejected" as const, reason: parsed.reason };
-        if (parsed._tag === "search") {
-          const found = yield* search
-            .searchThreads({
-              query: parsed.payload.query,
-              limit: 50,
-            })
-            .pipe(Effect.orDie);
-          // Titles only: a message-text hit would tell the other side what threads here contain.
-          const matches = found.matches
-            .filter((hit) => hit.source === "title" && inbound.threadIds.includes(hit.threadId))
-            .slice(0, Math.min(parsed.payload.limit ?? SEARCH_RESULT_LIMIT, SEARCH_RESULT_LIMIT))
-            .map((hit) => ({
-              threadId: hit.threadId,
-              projectId: hit.projectId,
-              title: hit.title,
-              source: "title" as const,
-            }));
-          return { state: "delivered" as const, result: { matches } };
-        }
-        const sender = message.sender;
-        if (sender === undefined) return { state: "rejected" as const, reason: REFUSED.noSender };
-        const target = ThreadId.make(parsed.payload.threadId);
-        const shell = yield* threads.getThreadShell(target).pipe(Effect.orDie);
-        const refusal = threadRefusal(target, inbound.threadIds, shell);
-        if (refusal !== undefined || shell === null) {
-          return { state: "rejected" as const, reason: refusal ?? REFUSED.noThread };
-        }
-        const sent = yield* threads
-          .sendToThread({
-            projectId: shell.projectId,
-            commandId: CommandId.make(`command:linker:${link.environmentId}:${message.id}`),
-            threadId: target,
-            messageId: MessageId.make(`message:linker:${link.environmentId}:${message.id}`),
-            // The environment is the one this link reaches, named as this environment names the
-            // link, never what the message says it is: the agent reads it as not the user's words.
-            linkedSender: {
-              environmentId: link.environmentId,
-              environmentLabel: link.label,
-              threadId: sender.threadId,
-              title: sender.title,
+      if (deliveredToday >= PEER_LINK_INBOUND_DAILY_LIMIT) {
+        return { state: "rejected" as const, reason: REFUSED.dailyLimit };
+      }
+      const target = ThreadId.make(parsed.payload.threadId);
+      const shell = yield* threads.getThreadShell(target).pipe(Effect.orDie);
+      const refusal = threadRefusal(target, inbound, shell);
+      if (refusal !== undefined || shell === null) {
+        return { state: "rejected" as const, reason: refusal ?? REFUSED.noThread };
+      }
+      const text = parsed.payload.message;
+      const sent = yield* threads
+        .sendToThread({
+          projectId: shell.projectId,
+          commandId: CommandId.make(`command:linker:${link.environmentId}:${message.id}`),
+          threadId: target,
+          messageId: MessageId.make(`message:linker:${link.environmentId}:${message.id}`),
+          // The environment is the one this link reaches, named as this environment names the
+          // link, never what the message says it is: the agent reads it as not the user's words.
+          linkedSender: {
+            environmentId: link.environmentId,
+            environmentLabel: cleanName(link.label, ENVIRONMENT_LABEL_MAX),
+            threadId: ThreadId.make(sender.threadId),
+            title: cleanName(sender.title, SENDER_TITLE_MAX),
+          },
+          // A message that opens like a command gets a line before it, so no provider runs it.
+          text: startsWithCommand(text) ? `${NOT_A_COMMAND_LINE}\n${text}` : text,
+          attachments: [],
+          // Another machine never interrupts or steers a running turn; an idle thread starts its next one.
+          mode: "queue",
+          createdBy: "agent",
+          creationSource: "mcp",
+        })
+        .pipe(
+          Effect.map((result) => ({
+            state: "delivered" as const,
+            result: {
+              threadId: target,
+              messageId: result.message.id,
+              runId: result.run.id,
+              ...(result.run.delegatedTaskId === undefined
+                ? {}
+                : { taskId: result.run.delegatedTaskId }),
+              status: result.run.status,
+              delivery: result.delivery,
             },
-            text: parsed.payload.message,
-            attachments: [],
-            mode: parsed.payload.mode ?? "auto",
-            createdBy: "agent",
-            creationSource: "mcp",
-          })
-          .pipe(
-            Effect.map((result) => ({
-              state: "delivered" as const,
-              result: {
-                threadId: target,
-                messageId: result.message.id,
-                runId: result.run.id,
-                ...(result.run.delegatedTaskId === undefined
-                  ? {}
-                  : { taskId: result.run.delegatedTaskId }),
-                status: result.run.status,
-                delivery: result.delivery,
-              },
-            })),
-            Effect.catch((error) =>
-              Effect.succeed({
-                state: "rejected" as const,
-                reason: `The thread could not take the message: ${error.message ?? "refused"}`,
-              }),
-            ),
-          );
-        return sent;
-      });
+          })),
+          Effect.catch((error) =>
+            Effect.succeed({
+              state: "rejected" as const,
+              reason: `The thread could not take the message: ${error.message ?? "refused"}`,
+            }),
+          ),
+        );
+      return sent;
+    });
 
+    if (outcome.state === "rejected") {
+      // A refusal is answered again for the same message by looking at it again; what is kept is
+      // one row a minute with a count, so a flood of refusals cannot grow the audit.
+      yield* recordRefusal(link, outcome.reason, message, nowAt);
+    } else {
       yield* sql`
         INSERT OR IGNORE INTO peer_link_inbound_log (
           environment_id, message_id, operation, thread_id, outcome, reason, result_json,
           sender_json, text_length, at
         ) VALUES (
-          ${link.environmentId}, ${message.id}, ${message.operation},
-          ${typeof message.payload.threadId === "string" ? message.payload.threadId : null},
-          ${outcome.state}, ${outcome.state === "rejected" ? outcome.reason : null},
-          ${outcome.state === "delivered" ? encodeJson(outcome.result) : null},
-          ${message.sender === undefined ? null : encodeJson({ environmentId: link.environmentId, ...message.sender })},
+          ${link.environmentId}, ${message.id}, ${clip(message.operation, OPERATION_MAX)},
+          ${typeof message.payload.threadId === "string" ? clip(message.payload.threadId, SENDER_THREAD_ID_MAX) : null},
+          ${outcome.state}, NULL, ${encodeJson(outcome.result)},
+          ${
+            message.sender === undefined
+              ? null
+              : encodeJson({
+                  environmentId: link.environmentId,
+                  threadId: clip(message.sender.threadId, SENDER_THREAD_ID_MAX),
+                  title: cleanName(message.sender.title, SENDER_TITLE_MAX),
+                })
+          },
           ${typeof message.payload.message === "string" ? Array.from(message.payload.message).length : null},
           ${DateTime.formatIso(nowAt)}
         )
       `.pipe(Effect.orDie);
-      return outcome;
-    },
-  );
+    }
+    return { outcome, replayed: false };
+  });
+
+  const handle: LinkerInbound["Service"]["handle"] = (link, message) =>
+    handleDetailed(link, message).pipe(Effect.map((handled) => handled.outcome));
+
+  /** Reads a response body up to the limit, so a peer cannot make this environment hold what it sends. */
+  const limitBody = Effect.fn("LinkerInbound.limitBody")(function* (
+    response: HttpClientResponse.HttpClientResponse,
+  ) {
+    const tooLarge = () =>
+      new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({
+          request: response.request,
+          description: `The linked environment's reply is larger than ${PULL_REPLY_MAX_BYTES} bytes.`,
+        }),
+      });
+    if (Number(response.headers["content-length"]) > PULL_REPLY_MAX_BYTES) {
+      return yield* tooLarge();
+    }
+    const chunks: Array<Uint8Array> = [];
+    let total = 0;
+    yield* Stream.runForEachWhile(response.stream, (chunk) =>
+      Effect.sync(() => {
+        total += chunk.byteLength;
+        if (total > PULL_REPLY_MAX_BYTES) return false;
+        chunks.push(chunk);
+        return true;
+      }),
+    ).pipe(Effect.mapError(() => tooLarge()));
+    if (total > PULL_REPLY_MAX_BYTES) return yield* tooLarge();
+    return HttpClientResponse.fromWeb(
+      response.request,
+      new Response(new Blob(chunks), {
+        status: response.status,
+        headers: new Headers(response.headers as Record<string, string>),
+      }),
+    );
+  });
 
   /** One pull from a linked environment, answered; true when it brought messages. */
   const pullOnce = Effect.fn("LinkerInbound.pullOnce")(function* (link: {
@@ -405,30 +582,46 @@ const make = Effect.gen(function* () {
         },
       })
       .pipe(Effect.timeout(Duration.sum(PULL_WAIT, Duration.seconds(15))));
-    const answered = yield* Effect.forEach(pulled.messages, (message) =>
-      handle({ environmentId: link.environmentId, label: resolved.link.label }, message).pipe(
-        Effect.flatMap((outcome) =>
-          client.peerLink.outboxAck({ headers, payload: { id: message.id, outcome } }),
-        ),
-        Effect.as(1),
+    // The reply is the other side's: only as many messages as were asked for are looked at.
+    const batch = pulled.messages.slice(0, PULL_BATCH);
+    const answered = yield* Effect.forEach(batch, (message) =>
+      Effect.gen(function* () {
+        // A link that takes nothing is not asked what the message says: no lookup, no thread, no row each.
+        const handled = accepting
+          ? yield* handleDetailed(
+              { environmentId: link.environmentId, label: resolved.link.label },
+              message,
+            )
+          : yield* recordRefusal(link, REFUSED.switchOff, message, yield* DateTime.now).pipe(
+              Effect.as({
+                outcome: { state: "rejected", reason: REFUSED.switchOff } as LinkerOutboxOutcome,
+                replayed: false,
+              }),
+            );
+        yield* client.peerLink
+          .outboxAck({ headers, payload: { id: message.id, outcome: handled.outcome } })
+          .pipe(Effect.timeout(ACK_TIMEOUT));
+        return handled.outcome.state === "delivered" && !handled.replayed;
+      }).pipe(
         // An answer that did not arrive leaves the message queued there; the next pull
         // offers it again and the recorded outcome is answered, nothing is done twice.
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not answer a linked environment's message", {
             environmentId: link.environmentId,
             cause,
-          }).pipe(Effect.as(0)),
+          }).pipe(Effect.as(false)),
         ),
       ),
     );
     // What the pull counted, less what this round just answered.
-    yield* notePull(
-      link.environmentId,
-      pulled.queued === undefined
-        ? null
-        : Math.max(0, pulled.queued - answered.reduce((total, one) => total + one, 0)),
-    );
-    return { brought: pulled.messages.length > 0, accepting };
+    const queued = pulled.queued === undefined ? null : Math.max(0, pulled.queued - batch.length);
+    yield* notePull(link.environmentId, queued);
+    return {
+      brought: pulled.messages.length > 0,
+      accepting,
+      useful: answered.some(Boolean),
+      queued,
+    };
   });
 
   const follow = (link: { readonly environmentId: EnvironmentId; readonly label: string }) =>
@@ -436,6 +629,8 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const woken = yield* PubSub.subscribe(changes);
         let failures = 0;
+        let unproductive = 0;
+        let lastQueued: number | null = null;
         while (true) {
           const result = yield* pullOnce(link).pipe(Effect.result);
           if (result._tag === "Failure") {
@@ -458,12 +653,21 @@ const make = Effect.gen(function* () {
             continue;
           }
           failures = 0;
+          lastQueued = result.success.queued;
           if (result.success.accepting) {
+            // A peer that keeps returning messages that were seen or refused is asked less often each time.
+            unproductive = result.success.brought
+              ? nextBackoffSeconds(unproductive, result.success.useful)
+              : 0;
             // The long pull paces itself; a peer that answers at once is not asked again at once.
             if (!result.success.brought) yield* Effect.sleep(Duration.seconds(1));
+            else if (unproductive > 0) yield* Effect.sleep(Duration.seconds(unproductive));
             continue;
           }
-          yield* PubSub.take(woken).pipe(Effect.timeoutOption(IDLE_HELLO));
+          // A switch that is off with nothing waiting at the other side is greeted rarely: turning it on wakes the loop.
+          yield* PubSub.take(woken).pipe(
+            Effect.timeoutOption(lastQueued === 0 ? QUIET_HELLO : IDLE_HELLO),
+          );
         }
       }),
     );
@@ -480,11 +684,13 @@ const make = Effect.gen(function* () {
       for (const link of names) {
         yield* FiberMap.run(running, link.environmentId, { onlyIfMissing: true })(follow(link));
       }
+      // The audit is kept for its retention whether or not the beta is on.
+      const before = DateTime.formatIso(
+        DateTime.subtract(yield* DateTime.now, { days: LOG_RETENTION_DAYS }),
+      );
+      yield* sql`DELETE FROM peer_link_inbound_log WHERE at < ${before}`;
       if (enabled) {
-        // What a forgotten link left behind goes with it, as does an audit older than the retention.
-        const before = DateTime.formatIso(
-          DateTime.subtract(yield* DateTime.now, { days: LOG_RETENTION_DAYS }),
-        );
+        // What a forgotten link left behind goes with it.
         const held = yield* sql<{
           readonly environment_id: string;
         }>`SELECT environment_id FROM peer_link_inbound`;
@@ -493,7 +699,6 @@ const make = Effect.gen(function* () {
           (row) => sql`DELETE FROM peer_link_inbound WHERE environment_id = ${row.environment_id}`,
           { discard: true },
         );
-        yield* sql`DELETE FROM peer_link_inbound_log WHERE at < ${before}`;
       }
     }).pipe(
       Effect.catchCause((cause) =>

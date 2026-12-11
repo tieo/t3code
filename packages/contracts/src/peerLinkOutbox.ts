@@ -8,6 +8,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { OrchestrationV2LinkedSender } from "./orchestrationV2.ts";
+import { RuntimeMode } from "./providerPolicy.ts";
 
 /**
  * What a linked environment may ask of the environment that linked it, carried over the link the
@@ -24,6 +25,12 @@ export const LINKER_OUTBOX_MESSAGE_MAX_CHARACTERS = 16_000;
 export const LINKER_OUTBOX_MESSAGE_TTL_MS = 24 * 60 * 60 * 1000;
 /** The longest pull the linked side holds open. */
 export const LINKER_OUTBOX_MAX_WAIT_MS = 30_000;
+/** Most messages the linking side handles from one pull reply, whatever the reply holds. */
+export const LINKER_OUTBOX_MAX_MESSAGES_PER_PULL = 10;
+/** Messages one link delivers to threads in a day. */
+export const PEER_LINK_INBOUND_DAILY_LIMIT = 200;
+/** Queued messages one link session may hold at the linked side. */
+export const LINKER_OUTBOX_MAX_QUEUED_PER_SESSION = 500;
 
 export const LinkerSendPayload = Schema.Struct({
   threadId: ThreadId,
@@ -90,6 +97,8 @@ export const PeerLinkInbound = Schema.Struct({
   enabled: Schema.Boolean,
   /** The only threads it may send to. Empty: none, so the switch cannot be on. */
   threadIds: Schema.Array(ThreadId),
+  /** The listed threads whose user confirmed that messages from the other machine reach a thread that runs without asking. */
+  fullAccessThreadIds: Schema.Array(ThreadId),
 });
 export type PeerLinkInbound = typeof PeerLinkInbound.Type;
 
@@ -106,9 +115,20 @@ export class PeerLinkInboundError extends Schema.TaggedError<PeerLinkInboundErro
 export const PeerLinkInboundState = Schema.Struct({
   environmentId: EnvironmentId,
   enabled: Schema.Boolean,
-  threads: Schema.Array(Schema.Struct({ threadId: ThreadId, title: Schema.NullOr(Schema.String) })),
+  threads: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      title: Schema.NullOr(Schema.String),
+      /** The thread's mode now; `null` where it cannot be read. */
+      runtimeMode: Schema.NullOr(RuntimeMode),
+      /** Whether messages are refused until the user confirms: the thread runs without asking and has no confirmation. */
+      needsFullAccessConfirmation: Schema.Boolean,
+    }),
+  ),
   /** Messages the linked environment delivered here in the last day. */
   deliveredLastDay: NonNegativeInt,
+  /** Messages the link may deliver per day. */
+  dailyLimit: NonNegativeInt,
   lastDeliveryAt: Schema.NullOr(IsoDateTime),
   /** Messages waiting at the linked environment as of its last answer; `null` before one. */
   queued: Schema.NullOr(NonNegativeInt),
@@ -121,6 +141,8 @@ export const PeerLinkInboundSetInput = Schema.Struct({
   environmentId: EnvironmentId,
   enabled: Schema.Boolean,
   threadIds: Schema.Array(ThreadId),
+  /** The threads whose full-access mode the user confirmed; left out, the stored confirmations stay for threads still listed. */
+  fullAccessThreadIds: Schema.optional(Schema.Array(ThreadId)),
 });
 export type PeerLinkInboundSetInput = typeof PeerLinkInboundSetInput.Type;
 

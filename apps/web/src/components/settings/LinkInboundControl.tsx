@@ -24,6 +24,7 @@ import {
   ComboboxTrigger,
   useComboboxFilter,
 } from "../ui/combobox";
+import { Checkbox } from "../ui/checkbox";
 import { Switch } from "../ui/switch";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
@@ -60,11 +61,24 @@ export function LinkInboundControl({
   const state: PeerLinkInboundState | null =
     query.data?.links.find((candidate) => candidate.environmentId === link.environmentId) ?? null;
 
-  const save = async (enabled: boolean, threadIds: ReadonlyArray<string>) => {
+  const confirmed = (state?.threads ?? [])
+    .filter((thread) => thread.runtimeMode === "full-access" && !thread.needsFullAccessConfirmation)
+    .map((thread) => thread.threadId);
+
+  const save = async (
+    enabled: boolean,
+    threadIds: ReadonlyArray<string>,
+    fullAccessThreadIds: ReadonlyArray<string> = confirmed,
+  ) => {
     setBusy(true);
     const result = await setInbound({
       environmentId,
-      input: { environmentId: link.environmentId, enabled, threadIds: threadIds as never },
+      input: {
+        environmentId: link.environmentId,
+        enabled,
+        threadIds: threadIds as never,
+        fullAccessThreadIds: fullAccessThreadIds as never,
+      },
     });
     setBusy(false);
     if (result._tag === "Success") {
@@ -121,7 +135,13 @@ export function LinkInboundControl({
           value={state === null ? null : state.deliveredLastDay}
           unknownLabel={gt`Could not be read`}
         />
+        <span className="tabular-nums">
+          {state === null ? null : gt`At most ${{ count: state.dailyLimit }} a day`}
+        </span>
       </div>
+      <p className="truncate font-mono text-[11px] text-muted-foreground">
+        {gt`Environment id ${{ id: link.environmentId }}`}
+      </p>
       <div className="flex flex-wrap items-center gap-1.5">
         {chosen.map((thread) => (
           <span
@@ -156,6 +176,26 @@ export function LinkInboundControl({
           />
         ) : null}
       </div>
+      {chosen
+        .filter((thread) => thread.needsFullAccessConfirmation)
+        .map((thread) => (
+          <label key={thread.threadId} className="flex items-start gap-2 text-xs text-foreground">
+            <Checkbox
+              checked={false}
+              disabled={!canSet || busy}
+              onCheckedChange={() =>
+                void save(
+                  state?.enabled ?? false,
+                  chosen.map((other) => other.threadId),
+                  [...confirmed, thread.threadId],
+                )
+              }
+            />
+            <span>
+              {gt`Messages from the other machine reach ${{ title: thread.title ?? thread.threadId }}, which can run commands without asking`}
+            </span>
+          </label>
+        ))}
       {refusal !== null ? (
         <p role="alert" className="text-xs text-destructive-foreground">
           {refusal}
