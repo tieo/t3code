@@ -157,6 +157,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.infoItemsNotAResult]: AuthOrchestrationOperateScope,
   [WS_METHODS.infoItemsRetrySecret]: AuthOrchestrationOperateScope,
   [WS_METHODS.infoItemsDismissKey]: AuthOrchestrationOperateScope,
+  [WS_METHODS.infoItemsWithdraw]: AuthOrchestrationOperateScope,
+  [WS_METHODS.infoItemsRestore]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsCounts]: AuthOrchestrationReadScope,
