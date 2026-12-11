@@ -4,6 +4,13 @@ Commands the Nix modules in `../nix` run beside a T3 Code server, and `t3-send`,
 programs use to reach sessions. Each is one file with its tests beside it (`node --test *.test.cjs`,
 also the flake's `checks.x86_64-linux.tools`). The flake packages them as `t3-tools` and `t3-send`.
 
+Every `.cjs` and `.py` here also ships in the release archive, executable, under `tools/` in its
+root; the Nix package unpacks the archive into `libexec/t3`, so a host that runs the release has them
+at `${t3-server}/libexec/t3/tools/<name>`. A host's own units can run those files and keep no copy.
+The `.cjs` tools run on `node`, `t3-restart-when-idle.py` on `python3` (3.10 or newer); the archive
+carries neither. `fork/releaser/release.ts` adds the folder after upstream's archive build and its
+smoke test checks the files, runs `t3-restart-when-idle.py --help` and syncs one instruction file.
+
 ## Settings sync
 
 Each reads the server's `userdata/settings.json`, changes only its own keys, and writes the file
@@ -31,8 +38,14 @@ reported and left for the server.
 - `t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> [--user]] [--env KEY=VALUE ...] [--restart-after MINUTES]`:
   restarts the unit (without one, `$T3_SERVER_UNIT`, else `t3-code.service`) when the program it runs, or one of the given environment values, differs from
   the declared one and no run is active. A restart holds every busy thread's queue for a person to
-  release, so a busy server keeps its build and a pending mark records the wait; `--restart-after`
-  restarts it anyway once the build has waited that long.
+  release, so a busy server keeps its build and a pending mark records the wait, with a log line
+  every hour; `--restart-after` restarts it anyway once the build has waited that long.
+  A turn that ended leaves no active run, but a restart also ends the commands a session still runs
+  in its `t3code-<agent>-<id>.scope` (a `heavy-queue`, `remote-run` or `deploy-queue` wait, a
+  build), so those hold the restart too, for 3 hours or `--restart-after`, whichever is shorter.
+  A T3 job (`t3 job run`) runs in a `t3code-job-*` scope that a restart leaves running, so it
+  holds nothing. `T3_SESSION_CGROUPS` (default `/sys/fs/cgroup/user.slice`) and `T3_PROC_ROOT`
+  move the places it reads.
 - `t3-restart-monitor --db <statev2.sqlite> [--unit <unit>] --state <file> [--mark <pending mark>]
   [--send <t3-send>] [--thread <owner>]`: prints restarts and runs held for a restart per day, and
   tells the owner thread once per restart that held queues or per build waiting over 30 minutes.

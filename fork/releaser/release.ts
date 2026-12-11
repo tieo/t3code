@@ -31,6 +31,86 @@ interface BuildResult {
   readonly files: ReadonlyArray<string>;
 }
 
+/**
+ * The fork's tools (fork/tools) travel in the release archive, under tools/ in its
+ * root, so a host that runs the release has one copy of each: the Nix package unpacks
+ * the archive into libexec/t3, so they land in libexec/t3/tools. The node ones need
+ * node and the python one python3; neither is in the archive.
+ */
+function shippedTools(repo: string): ReadonlyArray<string> {
+  return NodeFS.readdirSync(NodePath.join(repo, "fork/tools"))
+    .filter((name) => /\.(cjs|py)$/.test(name) && !name.endsWith(".test.cjs"))
+    .toSorted();
+}
+
+function extractedRoot(scratch: string): string {
+  const [root] = NodeFS.readdirSync(scratch);
+  if (root === undefined) throw new Error("the archive was empty");
+  return NodePath.join(scratch, root);
+}
+
+/** Adds tools/ to the archive upstream's build-cli-archive.ts wrote, which knows no fork files. */
+function addToolsToArchive(archive: string, repo: string): void {
+  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-tools-"));
+  try {
+    run("tar", ["-xzpf", archive, "-C", scratch]);
+    const root = extractedRoot(scratch);
+    const dest = NodePath.join(root, "tools");
+    NodeFS.mkdirSync(dest);
+    for (const name of shippedTools(repo)) {
+      NodeFS.copyFileSync(NodePath.join(repo, "fork/tools", name), NodePath.join(dest, name));
+      NodeFS.chmodSync(NodePath.join(dest, name), 0o755);
+    }
+    run("tar", [
+      "--hard-dereference",
+      "--owner=0",
+      "--group=0",
+      "--numeric-owner",
+      "-czf",
+      archive,
+      "-C",
+      scratch,
+      NodePath.basename(root),
+    ]);
+  } finally {
+    NodeFS.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+/** Every tool is in the extracted archive and executable, and two of them run from it. */
+function smokeToolsInArchive(archive: string, repo: string): void {
+  const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-tools-smoke-"));
+  try {
+    run("tar", ["-xzpf", archive, "-C", scratch]);
+    const tools = NodePath.join(extractedRoot(scratch), "tools");
+    for (const name of shippedTools(repo)) {
+      const file = NodePath.join(tools, name);
+      if (!NodeFS.existsSync(file)) throw new Error(`tools smoke: ${name} is not in the archive`);
+      if ((NodeFS.statSync(file).mode & 0o111) === 0) {
+        throw new Error(`tools smoke: ${name} is not executable`);
+      }
+    }
+    const usage = NodeChildProcess.spawnSync("python3", [
+      NodePath.join(tools, "t3-restart-when-idle.py"),
+      "--help",
+    ], { encoding: "utf8" });
+    if (usage.status !== 0 || !usage.stdout.includes("Usage: t3-restart-when-idle")) {
+      throw new Error(`tools smoke: t3-restart-when-idle --help exited ${usage.status}\n${usage.stdout}${usage.stderr}`);
+    }
+    const settings = NodePath.join(scratch, "settings.json");
+    const rules = NodePath.join(scratch, "rules.md");
+    run("node", [NodePath.join(tools, "t3-instruction-files.cjs"), settings, rules]);
+    const synced = (JSON.parse(NodeFS.readFileSync(settings, "utf8")) as { agentInstructionFiles?: unknown })
+      .agentInstructionFiles;
+    if (JSON.stringify(synced) !== JSON.stringify([rules])) {
+      throw new Error(`tools smoke: t3-instruction-files wrote ${JSON.stringify(synced)}`);
+    }
+    log(`Tools in the archive: ${shippedTools(repo).join(", ")}; --help and instruction sync ran from it.`);
+  } finally {
+    NodeFS.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 function log(message: string): void {
   console.log(`[fork-release ${new Date().toISOString().slice(11, 19)}] ${message}`);
 }
@@ -318,6 +398,8 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   ]);
   const archives = NodeFS.readdirSync(outDir);
   if (archives.length !== 1) throw new Error(`Expected one archive, found ${archives.join(", ")}`);
+  addToolsToArchive(NodePath.join(outDir, archives[0]!), cwd);
+  smokeToolsInArchive(NodePath.join(outDir, archives[0]!), cwd);
   step("Smoke-test CLI archive", "node", [
     "scripts/smoke-cli-archive.ts",
     "--archive",
