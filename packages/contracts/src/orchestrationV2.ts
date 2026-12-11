@@ -5043,6 +5043,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   acceptCompactItemBodies: Schema.optionalKey(Schema.Boolean),
   /** The client accepts bounded snapshots that omit off-window completed assistant messages. */
   acceptPrunedOffWindowMessages: Schema.optionalKey(Schema.Boolean),
+  /** The client accepts an `accepted` item as the first item, sent before the host builds its answer. */
+  acceptRequestAck: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 
@@ -5191,6 +5193,10 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
   Schema.Union([
     Schema.Struct({
       kind: Schema.Literal("synchronized"),
+    }),
+    /** The host received the subscription and is building its answer; carries no thread data. */
+    Schema.Struct({
+      kind: Schema.Literal("accepted"),
     }),
     Schema.Struct({
       kind: Schema.Literal("snapshot"),

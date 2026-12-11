@@ -875,6 +875,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       return;
     }
 
+    if (item.kind === "accepted") return;
+
     if (item.kind === "snapshot") {
       yield* Ref.set(forceSnapshot, false);
       yield* SubscriptionRef.set(lastSequence, item.snapshotSequence);
@@ -913,11 +915,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     yield* applyLock.withPermits(1)(
       Effect.gen(function* () {
         let completes = false;
+        let accepted = false;
         for (const [input, item] of received) {
           if (input !== attempt) continue;
+          if (item.kind === "accepted") {
+            accepted = true;
+            continue;
+          }
           catchUp.push(item);
           if (item.kind === "synchronized") completes = true;
         }
+        if (accepted && (yield* Ref.get(awaitingCompletion))) yield* markSync("accepted");
         if (catchUp.length === 0) return;
         if (!completes && (yield* Ref.get(awaitingCompletion))) {
           yield* markSync("apply");
@@ -1659,6 +1667,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               threadId,
               ...(canResume ? { afterSequence: sequence } : {}),
               requestCompletionMarker: true as const,
+              acceptRequestAck: true as const,
               ...(acceptBoundedSnapshot
                 ? {
                     acceptBoundedSnapshot: true as const,
