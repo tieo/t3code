@@ -831,6 +831,42 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
   );
 });
 
+it.layer(layerTest)("ThreadSearch.searchThreads titleOnly", (it) => {
+  it.effect("reads no message text", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:title-only");
+      yield* createProject(project);
+      const byTitle = ThreadId.make("thread:title-only-by-title");
+      const byMessage = ThreadId.make("thread:title-only-by-message");
+      yield* Effect.forEach(
+        [
+          thread(byTitle, project, { title: "Quokka migration" }),
+          thread(byMessage, project, { title: "Unrelated" }),
+          message(byMessage, "title-only-message", "user", "the quokka plan changed"),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const both = yield* search.searchThreads({ query: "quokka", projectId: project });
+      assert.deepEqual(
+        both.matches.map((match) => match.threadId),
+        [byTitle, byMessage],
+      );
+      const titles = yield* search.searchThreads({
+        query: "quokka",
+        projectId: project,
+        titleOnly: true,
+      });
+      assert.deepEqual(
+        titles.matches.map((match) => [match.threadId, match.source]),
+        [[byTitle, "title"]],
+      );
+    }),
+  );
+});
+
 it.effect("starts snippets a few words before the match so one line shows it", () =>
   Effect.sync(() => {
     const snippet = (text: string, word: string) =>

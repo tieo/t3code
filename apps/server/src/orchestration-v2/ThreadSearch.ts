@@ -513,7 +513,11 @@ export class ThreadSearch extends Context.Service<
      * palette ranks them, then message matches for the remaining threads.
      */
     readonly searchThreads: (
-      input: OrchestrationSearchThreadsInput & { readonly projectId?: ProjectId | undefined },
+      input: OrchestrationSearchThreadsInput & {
+        readonly projectId?: ProjectId | undefined;
+        /** Rank titles only and read no message text, for a caller that shows nothing else. */
+        readonly titleOnly?: boolean | undefined;
+      },
     ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
     /**
      * The settled threads before `before` that clients omitting older settled threads should
@@ -888,13 +892,16 @@ export const make = Effect.gen(function* () {
     // The message slots are for threads the titles miss: a weaker title match
     // found again by its messages would push out a better one.
     const shown = new Set(titleRanked.map(({ item }) => item.thread.id));
-    const { matches } = yield* searchMessages({
-      query: input.query,
-      limit: 50,
-      projectIds: input.projectId === undefined ? null : [input.projectId],
-      excludedThreadIds: shown,
-      picks: false,
-    });
+    const { matches } =
+      input.titleOnly === true
+        ? { matches: [] }
+        : yield* searchMessages({
+            query: input.query,
+            limit: 50,
+            projectIds: input.projectId === undefined ? null : [input.projectId],
+            excludedThreadIds: shown,
+            picks: false,
+          });
     const messageHits = matches
       .filter((match) => titleById.has(match.threadId))
       .map(({ quality: _quality, hits: _hits, messageId: _messageId, ...match }) => ({
