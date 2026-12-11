@@ -353,6 +353,7 @@ const environmentInboundCommand = Command.make("inbound", {
     Flag.withDescription(
       "Confirm that messages from the other machine may reach the threads named with --thread (or every listed thread if none is named) even when they run commands without asking. A listed full-access thread takes nothing until this is given.",
     ),
+    Flag.withDefault(false),
   ),
 }).pipe(
   Command.withDescription(
@@ -391,7 +392,7 @@ const environmentInboundCommand = Command.make("inbound", {
             : {}),
         });
         yield* Console.log(
-          `${flags.environmentId} now ${saved.enabled ? "takes messages" : "refuses messages"}${saved.threadIds.length === 0 ? "" : `, only for ${saved.threadIds.join(", ")}`}. A running server picks it up within 20 seconds.\n`,
+          `${flags.environmentId} now ${saved.enabled ? "takes messages" : "refuses messages"}${saved.threadIds.length === 0 ? "" : `, only for ${saved.threadIds.join(", ")}`}. A running server picks it up within 30 seconds.\n`,
         );
       }).pipe(
         Effect.provide(
