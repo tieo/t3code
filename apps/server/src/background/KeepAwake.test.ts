@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
+import * as References from "effect/References";
 import * as Queue from "effect/Queue";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
@@ -142,3 +144,27 @@ it.effect("a provider thread with background tasks still running keeps the machi
     expect(yield* KeepAwake.hasActiveWork).toBe(true);
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
+describe("KeepAwake.retryWithBackoff", () => {
+  it.effect("warns once for a failure that repeats unchanged and again when it changes", () =>
+    Effect.gen(function* () {
+      const levels: Array<string> = [];
+      const capture = Logger.make<unknown, void>(({ logLevel }) => {
+        levels.push(logLevel);
+      });
+      const failures = ["denied", "denied", "denied", "other", "other"];
+      let attempt = 0;
+      const flaky = Effect.suspend(() => {
+        const failure = failures[attempt++];
+        return failure === undefined ? Effect.void : Effect.fail(failure);
+      });
+      yield* flaky.pipe(
+        KeepAwake.retryWithBackoff("inhibitor stopped"),
+        Effect.provide(Logger.layer([capture])),
+        Effect.provideService(References.MinimumLogLevel, "Debug"),
+        Effect.forkScoped,
+      );
+      yield* TestClock.adjust("20 minutes");
+      expect(levels).toEqual(["Warn", "Debug", "Debug", "Warn", "Debug"]);
+    }),
+  );
+});
