@@ -836,7 +836,12 @@ it.effect("queue cuts each message to its first 120 characters", () =>
     const items = yield* queueListing(tools, threadId);
 
     assert.deepStrictEqual(
-      items.map((item) => [item.position, String(item.messageId), item.text.length, item.textTruncated]),
+      items.map((item) => [
+        item.position,
+        String(item.messageId),
+        item.text.length,
+        item.textTruncated,
+      ]),
       [
         [1, "message-1", 120, true],
         [2, "message-2", 5, false],
