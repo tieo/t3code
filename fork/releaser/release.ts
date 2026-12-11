@@ -5,6 +5,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
@@ -13,6 +14,9 @@ const REPO = "tieo/t3code";
 const REPO_URL = `https://github.com/${REPO}.git`;
 const RESULT_PREFIX = "FORK_RELEASE_RESULT ";
 const TOOL_FILES = ["release.ts", "Containerfile"];
+const connectConfig: {
+  publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
+} = NodeModule.createRequire(import.meta.url)("../connect-config.cjs");
 const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
 // The threads the build reserves through heavy-queue and is pinned to. Every tool in it sizes
 // its parallelism from the CPUs it may run on; sized to the whole busy host from the low
@@ -275,12 +279,10 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   const outDir = stringFlag(values, "out");
   const logDir = stringFlag(values, "logs");
   const cwd = process.cwd();
-  const publicConfig = Object.fromEntries(
-    NodeFS.readFileSync(NodePath.join(cwd, ".env.example"), "utf8")
-      .split("\n")
-      .filter((line) => /^T3CODE_[A-Z_]+=/.test(line))
-      .map((line) => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]),
-  );
+  const publicConfig = connectConfig.publicBuildEnv({
+    configFile: NodePath.join(cwd, "fork/connect.config.json"),
+    envExample: NodePath.join(cwd, ".env.example"),
+  });
   const env = {
     ...process.env,
     ...publicConfig,
@@ -371,6 +373,11 @@ async function steps(values: Map<string, string | true>): Promise<void> {
 
   step("Align package versions", "node", ["scripts/update-release-package-versions.ts", version]);
   step("Build server and web client", "vp", ["run", "--filter", "t3", "build"]);
+  step("Check the build carries our T3 Connect relay", "node", [
+    "fork/connect-config.cjs",
+    "check-dist",
+    "apps/server/dist",
+  ]);
   // Upstream's release hands the client between jobs through upload-artifact,
   // which drops hidden folders, so stock archives have no client/.well-known.
   NodeFS.rmSync(NodePath.join(cwd, "apps/server/dist/client/.well-known"), {

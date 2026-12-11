@@ -45,6 +45,8 @@ interface Harness {
   ) => Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>;
   /** The source maps bucket, by key. */
   readonly objects?: Readonly<Record<string, string>>;
+  /** A relay deployed without Axiom. */
+  readonly disabled?: boolean;
 }
 
 const makeHarness = (options: Harness = {}) => {
@@ -58,7 +60,7 @@ const makeHarness = (options: Harness = {}) => {
           new Response("{}", { status: 200, headers: { "content-type": "application/json" } }),
         ),
       ));
-  const layerTelemetry = MobileTelemetry.layer.pipe(
+  const layerTelemetry = (options.disabled ? MobileTelemetry.layerDisabled : MobileTelemetry.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(MobileTelemetry.MobileTelemetrySettings, {
@@ -90,7 +92,7 @@ const makeHarness = (options: Harness = {}) => {
         ),
       ),
     ),
-  );
+  ));
   const httpEffect = HttpRouter.toHttpEffect(
     Layer.mergeAll(
       HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.mobileTelemetry)).pipe(
@@ -227,6 +229,15 @@ describe("MobileTelemetry", () => {
       const harness = makeHarness();
       const tooLarge = "x".repeat(MobileTelemetry.MOBILE_TELEMETRY_MAX_BODY_BYTES + 1);
       expect((yield* harness.send(ingest("logs", tooLarge))).status).toBe(413);
+      expect(harness.sent).toEqual([]);
+    }),
+  );
+
+  it.effect("answers 404 and forwards nothing when the relay has no Axiom", () =>
+    Effect.gen(function* () {
+      const harness = makeHarness({ disabled: true });
+      const response = yield* harness.send(ingest("logs", encodeJson({ resourceLogs: [] })));
+      expect(response.status).toBe(404);
       expect(harness.sent).toEqual([]);
     }),
   );
