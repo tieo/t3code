@@ -4,13 +4,13 @@ const { test } = require("node:test");
 const { stopsFromJournal, findings, withOwner } = require("./t3-restart-monitor.cjs");
 
 const T = Date.parse("2026-12-09T03:07:22Z");
-const unit = "t3-code-pilot.service";
+const unit = "t3-code.service";
 const base = { stops: [T], holds: [], active: 0, markAt: null, unit, now: T + 3600_000 };
 
 test("reads systemd stopping lines of the unit, not the server output that mentions them", () => {
   const text = [
-    "1796785642.128625 staging systemd[1]: Stopping T3 Code pilot with separate state...",
-    "1796785660.261885 staging systemd[1]: Started T3 Code pilot with separate state.",
+    "1796785642.128625 staging systemd[1]: Stopping T3 Code...",
+    "1796785660.261885 staging systemd[1]: Started T3 Code.",
     '1796785661.000000 staging t3[1]: "systemd[1]: Stopping something" in a log line',
   ].join("\n");
   assert.deepEqual(stopsFromJournal(text), [1796785642129]);
