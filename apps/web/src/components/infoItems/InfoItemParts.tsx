@@ -298,9 +298,8 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
         {(item.options ?? []).map((option, index) => (
           <Button
             key={option}
-            size="sm"
+            size="sm-multiline"
             variant={index === 0 ? "default" : "outline"}
-            className="h-auto! min-h-7 max-w-full whitespace-normal py-1.5 text-start leading-snug"
             disabled={picked !== null}
             onClick={() => void pick(option)}
           >
