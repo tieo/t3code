@@ -150,23 +150,22 @@ const make = Effect.gen(function* () {
       Effect.orDie,
     );
 
-  const settle = (
+  const settle = Effect.fn("LinkerOutbox.settle")(function* (
     id: string,
     state: "delivered" | "rejected" | "expired",
     detail: { readonly result?: unknown; readonly reason?: string },
-  ) =>
-    Effect.gen(function* () {
-      const at = yield* now;
-      yield* sql`
-        UPDATE linker_outbox
-        SET state = ${state},
-            result_json = ${detail.result === undefined ? null : encodeJson(detail.result)},
-            reason = ${detail.reason ?? null},
-            updated_at = ${at}
-        WHERE id = ${id} AND state = 'queued'
-      `;
-      yield* PubSub.publish(changed, undefined);
-    }).pipe(Effect.orDie);
+  ) {
+    const at = yield* now;
+    yield* sql`
+      UPDATE linker_outbox
+      SET state = ${state},
+          result_json = ${detail.result === undefined ? null : encodeJson(detail.result)},
+          reason = ${detail.reason ?? null},
+          updated_at = ${at}
+      WHERE id = ${id} AND state = 'queued'
+    `.pipe(Effect.orDie);
+    yield* PubSub.publish(changed, undefined);
+  });
 
   const queuedFor = (sessionId: string, limit: number) =>
     now.pipe(
@@ -220,10 +219,12 @@ const make = Effect.gen(function* () {
           ),
           Effect.orDie,
         );
-        return { messages: [] };
+        return { messages: [], queued: 0 };
       }
       const first = yield* queuedFor(from.sessionId, request.max);
-      if (first.length > 0 || request.waitMs <= 0) return { messages: first.map(toMessage) };
+      if (first.length > 0 || request.waitMs <= 0) {
+        return { messages: first.map(toMessage), queued: yield* rowCount(from.sessionId) };
+      }
       yield* Effect.scoped(
         PubSub.subscribe(changed).pipe(
           Effect.flatMap((subscription) => PubSub.take(subscription)),
@@ -232,7 +233,8 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
-      return { messages: (yield* queuedFor(from.sessionId, request.max)).map(toMessage) };
+      const after = yield* queuedFor(from.sessionId, request.max);
+      return { messages: after.map(toMessage), queued: yield* rowCount(from.sessionId) };
     },
   );
 
@@ -281,16 +283,15 @@ const make = Effect.gen(function* () {
   });
 
   /** The live session of the linking environment that pulled most recently. */
-  const sessionOf = (environmentId: EnvironmentId) =>
-    Effect.gen(function* () {
-      const live = yield* liveSessions;
-      const rows = yield* sql<PeerRow>`
-        SELECT * FROM linker_peers WHERE environment_id = ${environmentId} ORDER BY seen_at DESC
-      `.pipe(Effect.orDie);
-      return Option.fromNullishOr(
-        rows.find((row) => Option.isNone(live) || live.value.has(row.session_id)),
-      );
-    });
+  const sessionOf = Effect.fn("LinkerOutbox.sessionOf")(function* (environmentId: EnvironmentId) {
+    const live = yield* liveSessions;
+    const rows = yield* sql<PeerRow>`
+      SELECT * FROM linker_peers WHERE environment_id = ${environmentId} ORDER BY seen_at DESC
+    `.pipe(Effect.orDie);
+    return Option.fromNullishOr(
+      rows.find((row) => Option.isNone(live) || live.value.has(row.session_id)),
+    );
+  });
 
   // Known until its rows are swept, past a revocation, so a send still reads how it ended.
   const isLinker: LinkerOutbox["Service"]["isLinker"] = (environmentId) =>

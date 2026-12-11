@@ -10,6 +10,7 @@ import {
   MessageId,
   type PeerLinkInbound,
   PeerLinkInboundError,
+  type PeerLinkInboundState,
   type PeerLinkInboundSetInput,
   PEER_LINK_INBOUND_NEEDS_THREADS,
   ThreadId,
@@ -22,6 +23,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -105,6 +107,11 @@ export const threadRefusal = (
   return undefined;
 };
 
+/** A pull from a linked environment that did not complete. */
+export class LinkerPullError extends Schema.TaggedError<LinkerPullError>()("LinkerPullError", {
+  message: Schema.String,
+}) {}
+
 export class LinkerInbound extends Context.Service<
   LinkerInbound,
   {
@@ -118,6 +125,10 @@ export class LinkerInbound extends Context.Service<
      * What this environment does with one message the linked environment queued: refuses or does
      * it, records the outcome, and answers the same outcome for a message it already handled.
      */
+    /** The link's switch as Settings shows it, with what the server knows of its traffic. */
+    readonly stateOf: (environmentId: EnvironmentId) => Effect.Effect<PeerLinkInboundState>;
+    /** `stateOf` for every link this environment holds. */
+    readonly states: Effect.Effect<ReadonlyArray<PeerLinkInboundState>>;
     readonly handle: (
       link: { readonly environmentId: EnvironmentId; readonly label: string },
       message: LinkerOutboxMessage,
@@ -126,7 +137,10 @@ export class LinkerInbound extends Context.Service<
     readonly pullNow: (link: {
       readonly environmentId: EnvironmentId;
       readonly label: string;
-    }) => Effect.Effect<{ readonly brought: boolean; readonly accepting: boolean }, unknown>;
+    }) => Effect.Effect<
+      { readonly brought: boolean; readonly accepting: boolean },
+      LinkerPullError
+    >;
   }
 >()("t3/peer/LinkerInbound") {}
 
@@ -195,10 +209,55 @@ const make = Effect.gen(function* () {
     Effect.provideService(response, FetchHttpClient.RequestInit, { redirect: "manual" }),
   );
 
+  // What each link's last pull learned, kept for Settings; `null` queued after a pull failed.
+  const lastPulls = yield* Ref.make<
+    ReadonlyMap<string, { readonly at: string; readonly queued: number | null }>
+  >(new Map());
+  const notePull = Effect.fn("LinkerInbound.notePull")(function* (
+    environmentId: EnvironmentId,
+    queued: number | null,
+  ) {
+    const stamp = DateTime.formatIso(yield* DateTime.now);
+    yield* Ref.update(lastPulls, (all) => new Map(all).set(environmentId, { at: stamp, queued }));
+  });
+
   const store = inboundStore(sql);
   const get = store.get;
   const set: LinkerInbound["Service"]["set"] = (input) =>
     store.set(input).pipe(Effect.tap(() => PubSub.publish(changes, undefined)));
+
+  const stateOf: LinkerInbound["Service"]["stateOf"] = Effect.fn("LinkerInbound.stateOf")(
+    function* (environmentId) {
+      const inbound = yield* get(environmentId);
+      const dayAgo = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { days: 1 }));
+      const traffic = yield* sql<{ readonly n: number; readonly last: string | null }>`
+        SELECT COUNT(*) AS n, MAX(at) AS last FROM peer_link_inbound_log
+        WHERE environment_id = ${environmentId} AND outcome = 'delivered' AND at > ${dayAgo}
+      `.pipe(Effect.orDie);
+      const chosen = yield* Effect.forEach(inbound.threadIds, (threadId) =>
+        threads.getThreadShell(threadId).pipe(
+          Effect.map((shell) => ({ threadId, title: shell?.title ?? null })),
+          // A thread that cannot be read shows without its title, never as gone.
+          Effect.orElseSucceed(() => ({ threadId, title: null })),
+        ),
+      );
+      const pulled = (yield* Ref.get(lastPulls)).get(environmentId);
+      return {
+        environmentId,
+        enabled: inbound.enabled,
+        threads: chosen,
+        deliveredLastDay: traffic[0]?.n ?? 0,
+        lastDeliveryAt: traffic[0]?.last ?? null,
+        queued: pulled?.queued ?? null,
+        lastPulledAt: pulled?.at ?? null,
+      };
+    },
+  );
+
+  const states: LinkerInbound["Service"]["states"] = Effect.gen(function* () {
+    const names = yield* links.names.pipe(Effect.orElseSucceed(() => []));
+    return yield* Effect.forEach(names, (link) => stateOf(link.environmentId));
+  });
 
   const outcomeOf = (row: LogRow): LinkerOutboxOutcome =>
     row.outcome === "delivered"
@@ -319,7 +378,7 @@ const make = Effect.gen(function* () {
           ${link.environmentId}, ${message.id}, ${message.operation},
           ${typeof message.payload.threadId === "string" ? message.payload.threadId : null},
           ${outcome.state}, ${outcome.state === "rejected" ? outcome.reason : null},
-          ${outcome.state === "delivered" ? JSON.stringify(outcome.result) : null},
+          ${outcome.state === "delivered" ? encodeJson(outcome.result) : null},
           ${message.sender === undefined ? null : encodeJson({ environmentId: link.environmentId, ...message.sender })},
           ${typeof message.payload.message === "string" ? Array.from(message.payload.message).length : null},
           ${DateTime.formatIso(nowAt)}
@@ -371,6 +430,7 @@ const make = Effect.gen(function* () {
         ),
       { discard: true },
     );
+    yield* notePull(link.environmentId, pulled.queued ?? null);
     return { brought: pulled.messages.length > 0, accepting };
   });
 
@@ -383,6 +443,13 @@ const make = Effect.gen(function* () {
           const result = yield* pullOnce(link).pipe(Effect.result);
           if (result._tag === "Failure") {
             failures += 1;
+            // An answer that failed leaves the count unknown, not as it was.
+            yield* Ref.update(lastPulls, (all) => {
+              const held = all.get(link.environmentId);
+              return held === undefined
+                ? all
+                : new Map(all).set(link.environmentId, { at: held.at, queued: null });
+            });
             // A silent peer is the common case (asleep, offline); a log line per change of state, not per try.
             if (failures === 1) {
               yield* Effect.logDebug("A linked environment's outbox could not be pulled", {
@@ -438,7 +505,21 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return { service: LinkerInbound.of({ get, set, handle, pullNow: pullOnce }), supervise };
+  return {
+    service: LinkerInbound.of({
+      get,
+      set,
+      stateOf,
+      states,
+      handle,
+      pullNow: Effect.fn("LinkerInbound.pullNow")((link) =>
+        pullOnce(link).pipe(
+          Effect.mapError((error) => new LinkerPullError({ message: String(error) })),
+        ),
+      ),
+    }),
+    supervise,
+  };
 });
 
 /** The service, with a puller per link running for as long as the layer lives. */

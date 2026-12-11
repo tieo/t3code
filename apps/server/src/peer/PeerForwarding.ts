@@ -395,7 +395,7 @@ const make = Effect.gen(function* () {
           Effect.mapError(linkStorageFailure),
           Effect.flatMap((link) =>
             Option.isSome(link)
-              ? Effect.succeed(undefined)
+              ? Effect.undefined
               : linkerOutbox.value.isLinker(environmentId).pipe(
                   Effect.map((is) => (is ? linkerOutbox.value : undefined)),
                 ),
