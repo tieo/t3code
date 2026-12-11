@@ -33,7 +33,10 @@ describe("cardAnswerText", () => {
     );
     expect(text).toContain('Open item: "open-item:rename" "Pilot rename"]');
     expect(parseCardAnswerText(text)).toEqual({
-      context: { question: "Ship now?", openItem: { id: "open-item:rename", title: "Pilot rename" } },
+      context: {
+        question: "Ship now?",
+        openItem: { id: "open-item:rename", title: "Pilot rename" },
+      },
       words: "Now",
     });
   });
@@ -51,6 +54,8 @@ describe("cardAnswerText", () => {
 
   it("reads any other text as no answer to a card", () => {
     expect(parseCardAnswerText("Tonight")).toBeNull();
-    expect(parseCardAnswerText('[T3 Code: the user answered this card. Question: "x"] no break')).toBeNull();
+    expect(
+      parseCardAnswerText('[T3 Code: the user answered this card. Question: "x"] no break'),
+    ).toBeNull();
   });
 });
