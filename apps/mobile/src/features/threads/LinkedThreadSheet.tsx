@@ -28,7 +28,8 @@ import { AppState, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
@@ -420,9 +421,16 @@ export function LinkedThreadView(props: {
       }
     };
   }, []);
-  const connect = async () => {
-    const outcome = await connection.connect();
-    if (outcome.type === "unreachable" || !shown.current) return;
+  const [code, setCode] = useState("");
+  const trimmedCode = code.trim();
+  // The forward waits for a code from the linked machine, which stays asked for while it is tried.
+  const asksForCode =
+    connectState.phase === "code" ||
+    connectState.phase === "code_refused" ||
+    (connectState.phase === "connecting" && trimmedCode !== "");
+  const connect = async (forwardPairingCode?: string) => {
+    const outcome = await connection.connect(forwardPairingCode);
+    if (outcome.type === "unreachable" || outcome.type === "forward_code" || !shown.current) return;
     // The read-only view gives way either way: the thread opens where the app is now connected,
     // or the add-environment screen takes its place. In the inspector the thread replaces it there.
     if (outcome.type === "connected") {
@@ -597,15 +605,55 @@ export function LinkedThreadView(props: {
             via={via}
             working={working}
             action={
-              <Button
-                tone="secondary"
-                label={gt`Connect to interact`}
-                loading={connectState.phase === "connecting"}
-                onPress={() => void connect()}
-              />
+              asksForCode ? (
+                <Button
+                  tone="secondary"
+                  icon="arrow.right"
+                  label={gt({ context: "verb, connect to a machine" })`Connect`}
+                  accessibilityHint={gt`Connect to ${{ environment: label }} through ${{ via }} with this code`}
+                  loading={connectState.phase === "connecting"}
+                  disabled={trimmedCode === ""}
+                  onPress={() => void connect(trimmedCode)}
+                />
+              ) : (
+                <Button
+                  tone="secondary"
+                  label={gt`Connect to interact`}
+                  loading={connectState.phase === "connecting"}
+                  onPress={() => void connect()}
+                />
+              )
             }
             notice={
-              connectState.phase === "connecting" ? (
+              asksForCode ? (
+                <View accessibilityLiveRegion="polite" className="gap-1.5">
+                  {connectState.phase === "code_refused" ? (
+                    <View className="flex-row items-center gap-1.5 px-2">
+                      <SymbolView
+                        name="exclamationmark.triangle"
+                        size={14}
+                        tintColorClassName="accent-danger-foreground"
+                      />
+                      <Text className="text-xs text-danger-foreground">
+                        {gt`${{ label }} did not take that code`}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <AppTextInput
+                    value={code}
+                    onChangeText={setCode}
+                    editable={connectState.phase !== "connecting"}
+                    accessibilityLabel={gt`Pairing code from ${{ label }}`}
+                    placeholder={gt`Pairing code from ${{ label }}`}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="go"
+                    onSubmitEditing={() => {
+                      if (trimmedCode !== "") void connect(trimmedCode);
+                    }}
+                  />
+                </View>
+              ) : connectState.phase === "connecting" ? (
                 <Text
                   accessibilityLiveRegion="polite"
                   className="px-2 text-xs text-foreground-muted"

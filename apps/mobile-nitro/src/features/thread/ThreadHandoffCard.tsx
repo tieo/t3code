@@ -23,7 +23,7 @@ import {
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Button } from "../../ui/Button.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert } from "../../ui/uikit.ts";
+import { alert, prompt } from "../../ui/uikit.ts";
 
 /** Machines an unasked connect was tried for; a failed one leaves the card's button after that. */
 const followTried = new Set<string>();
@@ -182,6 +182,18 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
     });
   };
 
+  const asksForCode =
+    connection.state.phase === "code" || connection.state.phase === "code_refused";
+  const connectWithCode = async () => {
+    const value = await prompt({
+      title: m(msg`Pairing code from ${{ machine }}`),
+      initialValue: "",
+      confirmText: m(msg({ context: "verb, connect to a machine" })`Connect`),
+    });
+    const code = value?.trim() ?? "";
+    if (code !== "") await connection.connect(code);
+  };
+
   const title =
     handoff.state === "pending"
       ? m(msg`Moving to ${{ machine }} when this turn ends`)
@@ -226,12 +238,30 @@ export function ThreadHandoffCard(props: { readonly thread: EnvironmentThreadShe
           onPress={() => void keepHere()}
         />
       ) : handoff.state === "departed" ? (
-        <Button
-          label={m(msg`Open on ${{ machine }}`)}
-          icon="arrow.up.right"
-          compact
-          onPress={openThere}
-        />
+        <View layout={{ gap: 8 }}>
+          {connection.state.phase === "code_refused" ? (
+            <Text fontSize={14} color={theme.danger}>
+              {m(msg`${{ machine }} did not take that code`)}
+            </Text>
+          ) : null}
+          <View layout={{ flexDirection: "row", gap: 8 }}>
+            {asksForCode ? (
+              <Button
+                label={m(msg({ context: "verb, connect to a machine" })`Connect`)}
+                icon="arrow.right"
+                compact
+                onPress={() => void connectWithCode()}
+              />
+            ) : null}
+            <Button
+              label={m(msg`Open on ${{ machine }}`)}
+              icon="arrow.up.right"
+              compact
+              {...(asksForCode ? { tone: "text" as const } : {})}
+              onPress={openThere}
+            />
+          </View>
+        </View>
       ) : handoff.state === "failed" ? (
         <View layout={{ flexDirection: "row", gap: 8 }}>
           {canMove ? (
