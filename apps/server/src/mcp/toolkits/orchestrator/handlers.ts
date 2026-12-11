@@ -19,6 +19,7 @@ import * as InfoItems from "../../../infoItems/InfoItems.ts";
 import * as Jobs from "../../../jobs/Jobs.ts";
 import * as OpenItems from "../../../openItems/OpenItems.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import { environmentsMatching } from "../../../peer/matchLinkedEnvironments.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
@@ -293,7 +294,12 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.listThreads(scope, input);
+      const listed = yield* service.listThreads(scope, input);
+      const environments =
+        input.titleContains === undefined
+          ? []
+          : yield* environmentsMatching(scope, input.titleContains);
+      return environments.length === 0 ? listed : { ...listed, environments };
     }),
   ),
   t3_thread_read: McpToolAccess.readsHistory((input) =>

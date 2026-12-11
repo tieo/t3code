@@ -442,6 +442,17 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
 });
 export type OrchestratorMcpThreadListItem = typeof OrchestratorMcpThreadListItem.Type;
 
+/**
+ * A linked environment whose label the query matches. Its threads are asked for with `environmentId`.
+ * `unreachable` and `expired` mean its threads are unknown, not that it has none.
+ */
+export const OrchestratorMcpMatchedEnvironment = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  status: Schema.Literals(["reachable", "unreachable", "expired"]),
+});
+export type OrchestratorMcpMatchedEnvironment = typeof OrchestratorMcpMatchedEnvironment.Type;
+
 export const OrchestratorMcpThreadListResult = Schema.Struct({
   /** null with `allProjects`. */
   projectId: Schema.NullOr(ProjectId),
@@ -449,6 +460,8 @@ export const OrchestratorMcpThreadListResult = Schema.Struct({
   threads: Schema.Array(OrchestratorMcpThreadListItem),
   nextCursor: Schema.NullOr(NonNegativeInt),
   total: NonNegativeInt,
+  /** Linked environments whose label matches `titleContains`; absent when none does. */
+  environments: Schema.optional(Schema.Array(OrchestratorMcpMatchedEnvironment)),
 });
 export type OrchestratorMcpThreadListResult = typeof OrchestratorMcpThreadListResult.Type;
 
