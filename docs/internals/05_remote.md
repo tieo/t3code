@@ -68,16 +68,22 @@ it already holds. Never add a path where the linked side calls the linking side.
 - **The linking side decides, the linked side only carries.** Which environment sent a message is the
   link it came over, and its label is the linking side's own name for that link, taken once when the
   link is made and never refreshed from what the peer answers, never what the message claims. The
-  receiving agent reads it as "not the user" through the existing linked-sender note. Text that opens
-  like a slash command or `$skill` is delivered behind a neutralising line, so the note is always
-  added and no provider parses it; every other laptop-supplied field (ids, sender name) is bounded or
+  receiving agent reads it as "not the user" through the existing linked-sender note. Providers parse
+  `$skill` mentions anywhere in a prompt (the sender note does not hide them) and an agent CLI may run
+  a slash command found anywhere, so the text is quoted before it is delivered: a zero width space
+  after every mention's sigil, a word joiner after every slash command's slash (`linkedText.ts`), and
+  a text that opens like a command also gets a neutralising line. Amounts such as `$5` are not
+  mentions and stay as written. Every other laptop-supplied field (ids, sender name) is bounded or
   refused before it is stored or shown.
 - **The sender never picks how it lands.** Every message is delivered as `queue`: it never interrupts
-  or steers a running turn. A listed thread that runs in full access takes nothing until its user
-  confirmed that for the thread, and a link delivers at most 200 messages a day.
+  or steers a running turn. A listed thread in any mode but supervised (`approval-required`) acts
+  without asking, so it takes nothing until its user confirmed that for the thread. A link delivers at
+  most 200 messages a day, and `t3 environment inbound` writes the table past the server's access
+  check, so it refuses to change the switch or the list in an agent's shell or without a terminal.
 - **A hostile linked machine costs bounded work.** Nothing from a link that is not accepting is
   looked at, a pull reply is read for at most 10 messages and 1 MiB, refusals share one audit row a
-  minute, and pulls that bring only replays or refusals back off up to 30 s.
+  minute, a search is at most 500 characters, reads titles only and is capped at 500 a day, and pulls
+  that bring only replays or refusals back off up to 30 s.
 - **Residual risk: the linker's id is self-claimed.** The id a link's session carries for the
   environment that made it comes from the unauthenticated client registration and is gated only by
   the owner approving the link; a session claiming another environment's id can take its queue.
