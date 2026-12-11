@@ -56,12 +56,18 @@ export const TellUserInput = Schema.Struct({
   key: Schema.optional(
     Schema.String.annotate({
       description:
-        "Results that supersede each other (`check:nightly`): a newer item with the same key replaces the older.",
+        "Any kind: a newer card with the same key replaces the older (`check:nightly`).",
     }),
   ),
   ended: Schema.optional(
     Schema.Boolean.annotate({
-      description: "With status or `key`: the state is over; it leaves.",
+      description:
+        "With `key` or `itemId`: withdraws that card. A status needs neither.",
+    }),
+  ),
+  itemId: Schema.optional(
+    InfoItemId.annotate({
+      description: "With ended:true: the card to withdraw.",
     }),
   ),
   eta: Schema.optional(
@@ -103,6 +109,22 @@ export function tellUserRefusal(input: TellUserInput, now: string): string | nul
   if (codePoints(input.text) > INFO_ITEM_TEXT_LIMIT) {
     return `text is ${codePoints(input.text)} characters; keep it to ${INFO_ITEM_TEXT_LIMIT}, the part the user needs, and link the rest with \`url\`.`;
   }
+  if (input.key !== undefined && !keyPattern.test(input.key)) {
+    return "key is letters, digits and : . _ / @ -, up to 80, like `deploy:staging`.";
+  }
+  if (input.itemId !== undefined && input.ended !== true) {
+    return "itemId withdraws a card: pass ended:true with it.";
+  }
+  if (input.ended === true) {
+    // A withdrawal shows nothing new, so the fields that shape a card are not checked.
+    if (input.key === undefined && input.itemId === undefined && input.kind !== "status") {
+      return "ended needs the key or itemId of the card it withdraws.";
+    }
+    if (input.key !== undefined && input.itemId !== undefined) {
+      return "ended takes the key or the itemId, not both.";
+    }
+    return null;
+  }
   if (input.kind === "decide") {
     const options = input.options ?? [];
     if (options.length < 2) return 'decide needs options: ["first = recommended", …], 2 to 6.';
@@ -128,17 +150,11 @@ export function tellUserRefusal(input: TellUserInput, now: string): string | nul
     // A client opens it on a tap, so only web pages: no tel:, intent: or app deep links.
     if (!isWebUrl(input.url)) return "url must start with http:// or https://.";
   }
-  if (input.key !== undefined && !keyPattern.test(input.key)) {
-    return "key is letters, digits and : . _ / @ -, up to 80, like `deploy:staging`.";
-  }
-  if (input.ended === true && input.key === undefined && input.kind !== "status") {
-    return "ended needs the key it ends.";
-  }
   if (input.etaKind !== undefined && input.eta === undefined) return "etaKind needs eta.";
   if (input.eta !== undefined) {
     const at = openItemWaitUntilInstant(input.eta);
     if (at === null) return "eta is not an ISO time like 2026-12-09T19:00:00Z.";
-    if (input.ended !== true && at <= now) return "eta is in the past.";
+    if (at <= now) return "eta is in the past.";
   }
   return null;
 }
@@ -150,6 +166,8 @@ export const TellUserResult = Schema.Struct({
   answers: Schema.optional(OpenItemId),
   /** The item with the same key it replaced, and how far that one got. */
   replaced: Schema.optional(Schema.Struct({ itemId: InfoItemId, state: InfoItemState })),
+  /** The card an `ended` call withdrew, and how far it had got. */
+  withdrawn: Schema.optional(Schema.Struct({ itemId: InfoItemId, state: InfoItemState })),
   /** Set when T3 filled the eta from its own data. */
   eta: Schema.optional(IsoDateTime),
   etaKind: Schema.optional(InfoItemEtaKind),
@@ -162,6 +180,19 @@ export const InfoItemEtaChange = Schema.Struct({
   at: IsoDateTime,
 });
 export type InfoItemEtaChange = typeof InfoItemEtaChange.Type;
+
+/** An unanswered decision this old shows as old: nothing removes it but the user or its agent. */
+export const INFO_ITEM_OLD_AFTER_DAYS = 7;
+
+/** A status whose eta passed this long ago is withdrawn: its session never ended it. */
+export const INFO_ITEM_STATUS_STALE_HOURS = 24;
+
+/** Who took a card away: `user`, `operator` (the CLI), `thread:<id>`, `link:<id>`, or `t3:<reason>`. */
+export const InfoItemWithdrawal = Schema.Struct({
+  by: Schema.String,
+  at: IsoDateTime,
+});
+export type InfoItemWithdrawal = typeof InfoItemWithdrawal.Type;
 
 export const InfoItem = Schema.Struct({
   itemId: InfoItemId,
@@ -197,6 +228,10 @@ export const InfoItem = Schema.Struct({
   doneAt: Schema.optional(IsoDateTime),
   /** The option the user picked on a decision. */
   answer: Schema.optional(Schema.String),
+  /** A decision nobody answered for `INFO_ITEM_OLD_AFTER_DAYS` days: shown as old, never removed. */
+  old: Schema.optional(Schema.Boolean),
+  /** Set only on a card read from history: the live list holds no withdrawn card. */
+  withdrawn: Schema.optional(InfoItemWithdrawal),
 });
 export type InfoItem = typeof InfoItem.Type;
 
@@ -264,6 +299,14 @@ export type InfoItemsAnswerInput = typeof InfoItemsAnswerInput.Type;
 
 export const InfoItemsItemInput = Schema.Struct({ itemId: InfoItemId });
 export type InfoItemsItemInput = typeof InfoItemsItemInput.Type;
+
+export const InfoItemsListInput = Schema.Struct({
+  state: Schema.optional(Schema.Literals(["open", "all"])),
+});
+export type InfoItemsListInput = typeof InfoItemsListInput.Type;
+
+export const InfoItemsHistoryResult = Schema.Struct({ items: Schema.Array(InfoItem) });
+export type InfoItemsHistoryResult = typeof InfoItemsHistoryResult.Type;
 
 export const InfoItemsAck = Schema.Struct({ updated: Schema.Number });
 export type InfoItemsAck = typeof InfoItemsAck.Type;
