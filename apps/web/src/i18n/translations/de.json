@@ -17888,7 +17888,14 @@
   "bdae32dec31fc29e": "Am letzten Tag zugestellt",
   "4e97268cff114a0f": ["Am letzten Tag zugestellt, die letzte ", ["when"]],
   "310586b81f8214e9": "Konnte nicht gelesen werden",
+  "f0c957cc52927ef0": ["At most ", ["count"], " a day"],
+  "bc53e5e368e193ac": ["Environment id ", ["id"]],
   "ffdacca41b3a9d1f": ["Keine Nachrichten mehr in ", ["title"], " annehmen"],
+  "9a8fb28d671519f0": [
+    "Messages from the other machine reach ",
+    ["title"],
+    ", which can run commands without asking"
+  ],
   "62ab26d95a697fc3": "Thread wählen, der Nachrichten annimmt",
   "8b479a8cc85ec5d8": "Threads durchsuchen",
   "7c160dac5e6dd75c": "Threads durchsuchen...",

@@ -17594,7 +17594,14 @@
   "bdae32dec31fc29e": "Delivered in the last day",
   "4e97268cff114a0f": ["Delivered in the last day, the latest ", ["when"]],
   "310586b81f8214e9": "Could not be read",
+  "f0c957cc52927ef0": ["At most ", ["count"], " a day"],
+  "bc53e5e368e193ac": ["Environment id ", ["id"]],
   "ffdacca41b3a9d1f": ["Stop taking messages in ", ["title"]],
+  "9a8fb28d671519f0": [
+    "Messages from the other machine reach ",
+    ["title"],
+    ", which can run commands without asking"
+  ],
   "62ab26d95a697fc3": "Choose a thread that takes messages",
   "8b479a8cc85ec5d8": "Search threads",
   "7c160dac5e6dd75c": "Search threads...",
