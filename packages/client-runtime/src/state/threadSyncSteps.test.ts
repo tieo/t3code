@@ -97,6 +97,30 @@ describe("threadSyncView", () => {
     });
   });
 
+  it("says the host is loading the thread once it acknowledged the request, whatever came before", () => {
+    const acknowledged = record([
+      ["request", 0],
+      ["accepted", 300],
+    ]);
+    expect(view({ connection: connected, attempt: acknowledged })).toEqual({
+      kind: "hostLoading",
+      steps: ["done", "active", "pending"],
+      since: 0,
+    });
+    const lateAck = record([
+      ["request", 0],
+      ["silent", 5_000],
+      ["accepted", 7_000],
+    ]);
+    expect(view({ connection: connected, attempt: lateAck })?.kind).toBe("hostLoading");
+    const silentAfterAck = marks([
+      ["request", 0],
+      ["accepted", 300],
+    ]);
+    expect(recordThreadSyncMark(silentAfterAck, "silent", 5_000)).toBe(silentAfterAck);
+    expect(recordThreadSyncMark(undefined, "accepted", 1)).toBeUndefined();
+  });
+
   it("loads messages once this attempt's first items arrived", () => {
     const attempt = record([
       ["request", 0],

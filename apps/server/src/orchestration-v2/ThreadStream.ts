@@ -28,7 +28,8 @@ import {
   projectThreadProjectionForWire,
 } from "./WireProjection.ts";
 
-export const THREAD_RESUME_MAX_REPLAY_EVENTS = 128;
+/** Bytes bound a resume first (1 MiB is about 800 events); this only caps the stats scan for tiny events. */
+export const THREAD_RESUME_MAX_REPLAY_EVENTS = 1024;
 
 export const THREAD_RESUME_MAX_REPLAY_ENCODED_BYTES = 1_048_576;
 
@@ -50,6 +51,20 @@ export function threadReplayEncodedBytes(
     if (total > limit) break;
   }
   return total;
+}
+
+/**
+ * Puts the acknowledgement ahead of the answer. The RPC layer writes one chunk and waits for its
+ * client ack before pulling the next, so one buffered chunk lets the answer build while the
+ * acknowledgement travels.
+ */
+export function withThreadRequestAck<E, R>(
+  answer: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
+): Stream.Stream<OrchestrationV2ThreadStreamItem, E, R> {
+  return Stream.make({ kind: "accepted" as const }).pipe(
+    Stream.concat(answer),
+    Stream.bufferArray({ capacity: 1 }),
+  );
 }
 
 type ThreadSnapshotStreamItem = Extract<
@@ -116,7 +131,7 @@ export type ThreadResumePlan =
     }
   | { readonly mode: "snapshot" };
 
-/** Bound event count and encoded bytes; replace excessive replay with one current snapshot. */
+/** Bound encoded bytes and, loosely, event count; replace excessive replay with one snapshot. */
 export function decideThreadResume(input: {
   readonly afterSequence: number;
   readonly highWater: number;

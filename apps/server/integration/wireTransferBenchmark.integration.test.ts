@@ -293,6 +293,7 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptDedupedBodies: true,
   acceptTextDeltas: true,
   acceptPrunedOffWindowMessages: true,
+  acceptRequestAck: true,
 } satisfies Required<Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence">>;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
@@ -2526,7 +2527,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
       );
       assert.deepEqual(
         idleItems.map((item) => item.kind),
-        ["synchronized"],
+        ["accepted", "synchronized"],
       );
       yield* wsIdleResume.recorder.awaitFlushed;
       scenarios.push(
