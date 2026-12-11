@@ -4405,8 +4405,8 @@ const make = Effect.gen(function* () {
         status: result.run.status,
         delivery: result.delivery,
         ...(result.read === undefined ? {} : { read: result.read }),
-        queuePosition: result.queuePosition,
-        queueLength: result.queueLength,
+        ...(result.queuePosition === undefined ? {} : { queuePosition: result.queuePosition }),
+        ...(result.queueLength === undefined ? {} : { queueLength: result.queueLength }),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
