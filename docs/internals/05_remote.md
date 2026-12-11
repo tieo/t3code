@@ -51,6 +51,27 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
 
+## Messages back to the environment that linked this one
+
+An environment that was linked (the work laptop) can send to threads of the one that linked it (home)
+with no credential for it and no session of its own there, because the link only ever goes one way:
+the linking side dials, and the linked side holds a session row for it, never an address or token.
+So the messages travel by **pull**: the linked side queues them in
+[`LinkerOutbox`](../../apps/server/src/peer/LinkerOutbox.ts), and the linking side's
+[`LinkerInbound`](../../apps/server/src/peer/LinkerInbound.ts) fetches and answers them over the link
+it already holds. Never add a path where the linked side calls the linking side.
+
+- **Off by default, and only for named threads.** A message from another machine enters a thread as an
+  agent's message, which may run in full access. Turning a link's switch on needs a non-empty thread
+  list; an empty list refuses everything, even with the switch on. Every refusal reaches the sender
+  with its reason.
+- **The linking side decides, the linked side only carries.** Which environment sent a message is the
+  link it came over, and its label is the linking side's own name for that link, never what the message
+  claims. The receiving agent reads it as "not the user" through the existing linked-sender note.
+- **Idempotent on both sides.** The queue row id is the retry key; the receiving side logs each handled
+  id, so a lost answer or a re-pull never delivers twice. A revoked link rejects what was queued, and a
+  retry of a queued send still reads how it ended.
+
 ## Forwarded linked environments
 
 An environment forwards each machine it links to under

@@ -53,6 +53,12 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
     tag: WS_METHODS.peerLinksNames,
     staleTimeMs: 10_000,
   });
+  // Each link's switch for messages from the linked environment, with what the server knows of it.
+  const inbound = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:peer-links:inbound",
+    tag: WS_METHODS.peerLinksInbound,
+    staleTimeMs: 5_000,
+  });
   const refreshLinks = (registry: AtomRegistry.AtomRegistry, environmentId: EnvironmentId) =>
     Effect.sync(() => {
       registry.refresh(list({ environmentId, input: {} }));
@@ -134,6 +140,13 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
     linkInBatch: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:peer-links:link-in-batch",
       tag: WS_METHODS.peerLinksLink,
+    }),
+    inbound,
+    setInbound: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:peer-links:set-inbound",
+      tag: WS_METHODS.peerLinksSetInbound,
+      onSuccess: ({ environmentId }, registry) =>
+        Effect.sync(() => registry.refresh(inbound({ environmentId, input: {} }))),
     }),
     unlink: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:peer-links:unlink",
