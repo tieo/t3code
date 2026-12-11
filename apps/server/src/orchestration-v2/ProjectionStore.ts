@@ -47,13 +47,11 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ContextTransfer,
   OrchestrationV2DomainEvent,
-  OrchestrationV2HeldQueueSummary,
   OrchestrationV2OlderSettledCount,
   OrchestrationV2OlderSettledCursor,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
-  OrchestrationV2QueueHoldReason,
   OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
@@ -120,7 +118,6 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 
-import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS } from "@t3tools/shared/turnFoldReplies";
@@ -335,7 +332,6 @@ export type ProjectionSettlementCandidate = Pick<
   | "pendingRuntimeRequest"
   | "pendingBackgroundTasks"
   | "pendingGuestMessageCount"
-  | "heldQueue"
 > &
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
@@ -1562,95 +1558,6 @@ type ShellPendingTurnItemRow = PayloadRow & {
   readonly owed_delivery: number;
 };
 
-type ShellHeldQueueRow = {
-  readonly thread_id: string;
-  readonly queue_hold_reason: string | null;
-  readonly queue_held_at: string | null;
-  readonly queue_retry_at: string | null;
-  readonly requested_at: string;
-  readonly preview_text: string | null;
-};
-
-type ShellHeldQueueEntry = {
-  readonly queueHoldReason: OrchestrationV2QueueHoldReason | null;
-  readonly queueHeldAt: DateTime.Utc | null;
-  readonly queueRetryAt: DateTime.Utc | null;
-  readonly requestedAt: DateTime.Utc;
-  readonly previewText: string | null;
-};
-
-const HELD_QUEUE_PREVIEW_MAX_CHARS = 160;
-
-function isQueueHoldReason(value: unknown): value is OrchestrationV2QueueHoldReason {
-  return value === "restart" || value === "stop" || value === "failure" || value === "usageLimit";
-}
-
-function normalizeHeldQueuePreview(raw: string | null | undefined): string | null {
-  if (raw == null || isAttachmentOnlyBootstrapPrompt(raw)) return null;
-  const singleLine = raw.replace(/\s+/g, " ").trim();
-  if (singleLine.length === 0) return null;
-  return singleLine.length > HELD_QUEUE_PREVIEW_MAX_CHARS
-    ? `${singleLine.slice(0, HELD_QUEUE_PREVIEW_MAX_CHARS - 1).trimEnd()}…`
-    : singleLine;
-}
-
-function buildHeldQueueSummary(
-  entries: ReadonlyArray<ShellHeldQueueEntry>,
-  usageLimitResetAt: string | null,
-): OrchestrationV2HeldQueueSummary | null {
-  if (entries.length === 0) return null;
-  let earliestHeldAt: DateTime.Utc | null = null;
-  let earliestMs = Number.POSITIVE_INFINITY;
-  let reason: OrchestrationV2QueueHoldReason | null = null;
-  let firstPreview: string | null = null;
-  let retryAt: DateTime.Utc | null = null;
-  let retries = true;
-  for (const entry of entries) {
-    // The retry fires only while every held message waits on the failure.
-    if (entry.queueHoldReason !== "failure" || entry.queueRetryAt === null) retries = false;
-    else if (retryAt === null) retryAt = entry.queueRetryAt;
-    const heldAt = entry.queueHeldAt ?? entry.requestedAt;
-    const ms = DateTime.toEpochMillis(heldAt);
-    if (ms < earliestMs) {
-      earliestMs = ms;
-      earliestHeldAt = heldAt;
-    }
-    if (reason === null && entry.queueHoldReason !== null) {
-      reason = entry.queueHoldReason;
-    }
-    if (firstPreview === null) {
-      firstPreview = normalizeHeldQueuePreview(entry.previewText);
-    }
-  }
-  return {
-    count: entries.length,
-    earliestHeldAt,
-    reason,
-    firstPreview,
-    usageLimitResetAt: reason === "usageLimit" ? usageLimitResetAt : null,
-    retryAt: retries ? retryAt : null,
-  };
-}
-
-function heldQueueEntriesByThreadId(
-  rows: ReadonlyArray<ShellHeldQueueRow>,
-): ReadonlyMap<ThreadId, ReadonlyArray<ShellHeldQueueEntry>> {
-  const map = new Map<ThreadId, Array<ShellHeldQueueEntry>>();
-  for (const row of rows) {
-    const threadId = ThreadId.make(row.thread_id);
-    const list = map.get(threadId) ?? [];
-    list.push({
-      queueHoldReason: isQueueHoldReason(row.queue_hold_reason) ? row.queue_hold_reason : null,
-      queueHeldAt: row.queue_held_at === null ? null : DateTime.makeUnsafe(row.queue_held_at),
-      queueRetryAt: row.queue_retry_at === null ? null : DateTime.makeUnsafe(row.queue_retry_at),
-      requestedAt: DateTime.makeUnsafe(row.requested_at),
-      previewText: row.preview_text,
-    });
-    map.set(threadId, list);
-  }
-  return map;
-}
-
 type ShellPendingTurnItem = OrchestrationV2TurnItem & {
   readonly owningProviderInstanceId?: ProviderInstanceId;
   readonly owedDelivery?: boolean;
@@ -2475,34 +2382,6 @@ export function threadShellFromProjection(
     latestRootProviderFailure(latestRun, projection.turnItems),
     providerSession?.lastError ?? null,
   );
-  const messagesById = new Map(
-    projection.messages.map((message) => [message.id, message] as const),
-  );
-  const heldEntries: Array<ShellHeldQueueEntry> = projection.runs
-    .filter((run) => {
-      if (run.status !== "queued" || run.queueHeld !== true) return false;
-      const message = messagesById.get(run.userMessageId);
-      return message?.delegatedCompletion === undefined && message?.notification === undefined;
-    })
-    .toSorted(
-      (left, right) =>
-        (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-        left.ordinal - right.ordinal,
-    )
-    .map((run) => {
-      const message = messagesById.get(run.userMessageId);
-      return {
-        queueHoldReason: run.queueHoldReason ?? null,
-        queueHeldAt: run.queueHeldAt ?? null,
-        queueRetryAt: run.queueRetryAt ?? null,
-        requestedAt: run.requestedAt,
-        previewText: message?.context?.guest?.text ?? message?.text ?? null,
-      };
-    });
-  const heldQueue = buildHeldQueueSummary(
-    heldEntries,
-    errorSummary.usageLimitResetAt ?? projection.thread.limitRecovery?.resetAt ?? null,
-  );
   return {
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
@@ -2571,7 +2450,6 @@ export function threadShellFromProjection(
           : (runlessWork?.startedAt ?? null),
     status: latestRun?.status ?? "idle",
     ...errorSummary,
-    ...(heldQueue === null ? {} : { heldQueue }),
     pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
@@ -2716,7 +2594,6 @@ type ShellThreadState = {
   readonly lastErrorClass: OrchestrationV2ThreadShell["lastErrorClass"];
   readonly lastErrorCode: OrchestrationV2ThreadShell["lastErrorCode"];
   readonly usageLimitResetAt: OrchestrationV2ThreadShell["usageLimitResetAt"];
-  readonly heldQueue: OrchestrationV2HeldQueueSummary | null;
   readonly pendingRuntimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
   readonly latestUserMessageAt: DateTime.Utc | null;
   readonly latestUserAuthoredMessageAt: DateTime.Utc | null;
@@ -2811,7 +2688,6 @@ function shellFromState(input: {
     lastErrorClass: input.state.lastErrorClass,
     lastErrorCode: input.state.lastErrorCode,
     usageLimitResetAt: input.state.usageLimitResetAt,
-    ...(input.state.heldQueue === null ? {} : { heldQueue: input.state.heldQueue }),
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
     latestVisibleMessage: null,
@@ -11985,10 +11861,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ThreadId,
           ReadonlyArray<ShellPendingTurnItem>
         >;
-        readonly heldQueueEntriesByThreadId?: ReadonlyMap<
-          ThreadId,
-          ReadonlyArray<ShellHeldQueueEntry>
-        >;
       }) {
         const { row, itemCount, providerThreadsByThreadId, pendingTurnItemsByThreadId } = input;
         const thread = yield* decodeThreadPayload(row.payload_json);
@@ -12115,10 +11987,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const errorSummary = threadErrorSummary(
           terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,
           row.last_error,
-        );
-        const heldQueue = buildHeldQueueSummary(
-          heldEntriesMap?.get(thread.id) ?? [],
-          errorSummary.usageLimitResetAt ?? thread.limitRecovery?.resetAt ?? null,
         );
         return {
           thread,

@@ -2,7 +2,6 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
-import { splitQueuedRuns } from "@t3tools/client-runtime/state/held-queue";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
   AuthOrchestrationOperateScope,
@@ -41,6 +40,7 @@ import {
   useQueuedRunEdit,
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -85,8 +85,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
-  // Held runs dock onto the composer in HeldOutboxTray; the queue sheet shows only unheld runs.
-  const queuedRuns = splitQueuedRuns(workflow?.queuedRuns ?? []).unheldQueuedRuns;
+  const queuedRuns = workflow?.queuedRuns ?? [];
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
   const editBlockedReason = queuedRunEditBlockedReason(

@@ -82,8 +82,6 @@ import { useThreadRowLayout } from "../threads/thread-row-layout";
 import {
   renderThreadListV2ProjectFolderRow,
   ThreadListV2GroupHeader,
-  ThreadListV2OutboxRow,
-  ThreadListV2OutboxShelfHeader,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
@@ -486,8 +484,6 @@ export function HomeScreen(props: HomeScreenProps) {
   } = useThreadListV2ShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(props.threads);
-  const [outboxShelfExpanded, setOutboxShelfExpanded] = useState(true);
-  const toggleOutboxShelf = () => setOutboxShelfExpanded((expanded) => !expanded);
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -548,7 +544,6 @@ export function HomeScreen(props: HomeScreenProps) {
     shelfPreferencesLoaded,
     workingShelfEnabled,
     workingShelfExpanded,
-    outboxShelfExpanded,
     projectFolders,
     snoozedShelfExpanded,
     settledShelfExpanded,
@@ -732,18 +727,6 @@ export function HomeScreen(props: HomeScreenProps) {
         pane: sidebarSurface ? "sidebar" : "screen",
       });
     }
-    if (item.type === "v2-outbox-shelf") {
-      return (
-        <ThreadListV2OutboxShelfHeader
-          count={item.count}
-          disabled={item.disabled}
-          expanded={item.expanded}
-          tone={item.tone}
-          onToggle={toggleOutboxShelf}
-          pane={sidebarSurface ? "sidebar" : "screen"}
-        />
-      );
-    }
     if (item.type === "v2-working-shelf") {
       return (
         <ThreadListV2WorkingShelfHeader
@@ -779,24 +762,6 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     const thread = item.item.thread;
     const threadKey = scopedThreadKey(thread.environmentId, thread.id);
-    if (item.item.variant === "outbox") {
-      const scopeKey = scopedProjectKey(thread.environmentId, thread.projectId);
-      return (
-        <ThreadListV2OutboxRow
-          thread={thread}
-          project={projectByKey.get(scopeKey) ?? null}
-          projectIconFallbacks={projectIconFallbacksByKey.get(scopeKey)}
-          environmentLabel={
-            environmentLabelsById.size > 1
-              ? (environmentLabelsById.get(thread.environmentId) ?? null)
-              : null
-          }
-          selected={scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey}
-          pane={sidebarSurface ? "sidebar" : "screen"}
-          onSelectThread={selectThread}
-        />
-      );
-    }
     const rowPermissions =
       rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
     return (

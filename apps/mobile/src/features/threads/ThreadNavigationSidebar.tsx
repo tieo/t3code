@@ -86,8 +86,6 @@ import { useThreadRowLayout } from "./thread-row-layout";
 import {
   renderThreadListV2ProjectFolderRow,
   ThreadListV2GroupHeader,
-  ThreadListV2OutboxRow,
-  ThreadListV2OutboxShelfHeader,
   ThreadListV2PendingRow,
   ThreadListV2Row,
   ThreadListV2SettledShelfHeader,
@@ -334,8 +332,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = useThreadListV2ShelfPreferences();
   const [readListedThreadGroups] = useState(createListedThreadGroupsCache);
   const listedThreadGroups = readListedThreadGroups(launchingThreads);
-  const [outboxShelfExpanded, setOutboxShelfExpanded] = useState(true);
-  const toggleOutboxShelf = () => setOutboxShelfExpanded((expanded) => !expanded);
   const {
     projectFolders,
     scopeByKey: folderScopeByKey,
@@ -395,7 +391,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     shelfPreferencesLoaded,
     workingShelfEnabled,
     workingShelfExpanded,
-    outboxShelfExpanded,
     projectFolders,
     snoozedShelfExpanded,
     settledShelfExpanded,
@@ -590,26 +585,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         const thread = item.item.thread;
         const threadKey = scopedThreadKey(thread.environmentId, thread.id);
         const scopeKey = scopedProjectKey(thread.environmentId, thread.projectId);
-        if (item.item.variant === "outbox") {
-          return (
-            <ThreadListV2OutboxRow
-              thread={thread}
-              project={projectByKey.get(scopeKey) ?? null}
-              projectIconFallbacks={projectIconFallbacksByKey.get(scopeKey)}
-              environmentLabel={
-                environmentLabelsById.size > 1
-                  ? (environmentLabelsById.get(thread.environmentId) ?? null)
-                  : null
-              }
-              selected={
-                !activeNewTask &&
-                scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey
-              }
-              pane="sidebar"
-              onSelectThread={handleSelectThread}
-            />
-          );
-        }
         const rowPermissions =
           rowPermissionsByEnvironmentId.get(thread.environmentId) ?? DEFAULT_THREAD_ROW_PERMISSIONS;
         return (
@@ -729,17 +704,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onToggleShowAll: toggleProjectFolderShowAll,
           pane: "sidebar",
         });
-      case "v2-outbox-shelf":
-        return (
-          <ThreadListV2OutboxShelfHeader
-            count={item.count}
-            disabled={item.disabled}
-            expanded={item.expanded}
-            tone={item.tone}
-            onToggle={toggleOutboxShelf}
-            pane="sidebar"
-          />
-        );
       case "v2-working-shelf":
         return (
           <ThreadListV2WorkingShelfHeader
