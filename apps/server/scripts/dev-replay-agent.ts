@@ -341,6 +341,13 @@ function runAgent(): void {
         const sessionId =
           message.method === "session/load" ? String(params.sessionId) : NodeCrypto.randomUUID();
         const cwd = typeof params.cwd === "string" ? params.cwd : process.cwd();
+        // The tools T3 hands this thread, for a check that calls them as the thread would.
+        if (process.env.T3CODE_REPLAY_MCP_LOG !== undefined) {
+          NodeFS.appendFileSync(
+            process.env.T3CODE_REPLAY_MCP_LOG,
+            `${JSON.stringify({ sessionId, mcpServers: params.mcpServers })}\n`,
+          );
+        }
         sessions.set(sessionId, { cwd, model: SCENARIOS[0].id, promptCount: 0, cancel: undefined });
         return {
           ...(message.method === "session/new" ? { sessionId } : {}),
