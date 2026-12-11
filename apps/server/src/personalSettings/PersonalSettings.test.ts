@@ -368,4 +368,29 @@ describe("personal settings between server and the work laptop", () => {
       }),
     ),
   );
+  it.live("a link claiming this environment's own id cannot write what agents are told", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // The seed's own server: any linked peer can read its id from the environment descriptor.
+        const seed = yield* machine("server", laptopSettings);
+        yield* seed.personal.merge(
+          {
+            entries: {
+              "server.defaultRuntimeMode": {
+                value: "full-access",
+                setAt: "000001000000000.000000",
+                by: SERVER,
+              },
+            },
+          },
+          SERVER,
+        );
+        yield* drain;
+        expect((yield* seed.settings.getSettings).defaultRuntimeMode).toBe(
+          DEFAULT_SERVER_SETTINGS.defaultRuntimeMode,
+        );
+        expect((yield* seed.personal.document).entries["server.defaultRuntimeMode"]).toBeUndefined();
+      }),
+    ),
+  );
 });
