@@ -28,7 +28,7 @@ const makeFixture = Effect.fn("makeFixture")(function* () {
   yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`PRAGMA journal_mode = WAL`;
-    yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, workspace_root TEXT NOT NULL, deleted_at TEXT, tracked_folders_json TEXT NOT NULL DEFAULT '[]')`;
+    yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL, deleted_at TEXT, tracked_folders_json TEXT NOT NULL DEFAULT '[]')`;
     yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL)`;
     yield* sql`CREATE TABLE provider_session_runtime (thread_id TEXT PRIMARY KEY, resume_cursor_json TEXT, runtime_payload_json TEXT)`;
     yield* sql`CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL)`;
@@ -37,9 +37,9 @@ const makeFixture = Effect.fn("makeFixture")(function* () {
     yield* sql`CREATE TABLE task_folders (root TEXT PRIMARY KEY, project_root TEXT NOT NULL) WITHOUT ROWID`;
     yield* sql`CREATE VIRTUAL TABLE orchestration_v2_message_search USING fts5(text)`;
     yield* sql`INSERT INTO projection_projects VALUES
-      ('p-tv', ${OLD_CHECKOUT}, NULL, ${JSON.stringify([`${OLD_CHECKOUT}-docs`])}),
-      ('p-base', ${OLD_BASE}, NULL, '[]'),
-      ('p-other', '/home/u/projects/code/tvshow', NULL, '[]')`;
+      ('p-tv', 'tv', ${OLD_CHECKOUT}, NULL, ${JSON.stringify([`${OLD_CHECKOUT}-docs`])}),
+      ('p-base', 'Base', ${OLD_BASE}, NULL, '[]'),
+      ('p-other', 'tvshow', '/home/u/projects/code/tvshow', NULL, '[]')`;
     // Pretty-printed with a big integer: bytes outside the moved paths must survive unchanged.
     yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES ('t1', ${`{"worktreePath": ${JSON.stringify(WORKTREE)}, "branch": "t3/x", "seq": 12345678901234567890}`})`;
     yield* sql`INSERT INTO provider_session_runtime VALUES ('t1', ${JSON.stringify({ cwd: WORKTREE, resume: "abc" })}, ${JSON.stringify({ nested: JSON.stringify({ cwd: `${OLD_CHECKOUT}/sub` }) })})`;
@@ -218,20 +218,10 @@ it.layer(PathMigration.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
       }).pipe(Effect.scoped),
     );
 
-    it.effect("refuses moves that would merge two projects or move a target again", () =>
+    it.effect("refuses a move whose target lies inside another moved folder", () =>
       Effect.gen(function* () {
         const migration = yield* PathMigration.PathMigration;
         const { stateDir, databasePath } = yield* makeFixture();
-        const collision = yield* Effect.flip(
-          migration.migrate({
-            databasePath,
-            stateDir,
-            moves: [{ from: OLD_CHECKOUT, to: "/home/u/projects/code/tvshow" }],
-            dryRun: false,
-            now: NOW,
-          }),
-        );
-        assert.equal(collision._tag, "PathMoveCollisionError");
         const nested = yield* Effect.flip(
           migration.migrate({
             databasePath,
@@ -242,6 +232,158 @@ it.layer(PathMigration.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
           }),
         );
         assert.equal(nested._tag, "PathMoveInvalidError");
+      }).pipe(Effect.scoped),
+    );
+
+    const CODE = "/home/u/projects/code";
+    const projectsDb = Effect.fn("projectsDb")(function* (
+      projects: ReadonlyArray<readonly [id: string, title: string, root: string]>,
+    ) {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-migrate-paths-" });
+      const databasePath = path.join(stateDir, "statev2.sqlite");
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`PRAGMA journal_mode = WAL`;
+        yield* sql`CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, title TEXT NOT NULL, workspace_root TEXT NOT NULL, deleted_at TEXT)`;
+        yield* sql`CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL)`;
+        for (const [id, title, root] of projects) {
+          yield* sql`INSERT INTO projection_projects VALUES (${id}, ${title}, ${root}, NULL)`;
+          yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES (${`t-${id}`}, ${JSON.stringify({ worktreePath: `${root}/.wt/t3-1` })})`;
+        }
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: databasePath })));
+      return { stateDir, databasePath };
+    });
+    const storedState = (databasePath: string) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return {
+          roots: (yield* sql<{ readonly id: string; readonly root: string }>`
+            SELECT project_id AS id, workspace_root AS root FROM projection_projects ORDER BY project_id
+          `).map((row) => `${row.id} ${row.root}`),
+          worktrees: (yield* sql<{ readonly payload: string }>`
+            SELECT payload_json AS payload FROM orchestration_v2_projection_threads ORDER BY thread_id
+          `).map((row) => (JSON.parse(row.payload) as { worktreePath: string }).worktreePath),
+        };
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: databasePath, readonly: true })));
+
+    it.effect(
+      "gives the folder of the project titled differently from the repo its own name",
+      () =>
+        Effect.gen(function* () {
+          const migration = yield* PathMigration.PathMigration;
+          const { stateDir, databasePath } = yield* projectsDb([
+            ["02745696", "Repairipedia", `${CODE}/cardiag-t3-pilot`],
+            ["99f79581", "cardiag", `${CODE}/cardiag`],
+          ]);
+          const moves = [{ from: `${CODE}/cardiag-t3-pilot`, to: `${CODE}/cardiag` }];
+          const input = { databasePath, stateDir, moves, now: NOW };
+
+          const dry = yield* migration.migrate({ ...input, dryRun: true });
+          assert.deepEqual(dry.moves, [
+            { from: `${CODE}/cardiag-t3-pilot`, to: `${CODE}/cardiag-repairipedia` },
+          ]);
+          assert.deepEqual(dry.renamed, [
+            {
+              from: `${CODE}/cardiag-t3-pilot`,
+              to: `${CODE}/cardiag-repairipedia`,
+              projectId: "02745696",
+              title: "Repairipedia",
+            },
+          ]);
+          assert.lengthOf(dry.collisions, 0);
+          assert.equal(dry.changed.get("projection_projects.workspace_root"), 1);
+
+          yield* migration.migrate({ ...input, dryRun: false });
+          assert.deepEqual(yield* storedState(databasePath), {
+            roots: [`02745696 ${CODE}/cardiag-repairipedia`, `99f79581 ${CODE}/cardiag`],
+            worktrees: [`${CODE}/cardiag-repairipedia/.wt/t3-1`, `${CODE}/cardiag/.wt/t3-1`],
+          });
+          const again = yield* migration.migrate({ ...input, dryRun: false });
+          assert.equal(again.changed.size, 0);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect("makes a filesystem-safe lower-case name of an awkward title", () =>
+      Effect.gen(function* () {
+        const migration = yield* PathMigration.PathMigration;
+        const { stateDir, databasePath } = yield* projectsDb([
+          ["a", "Büro / Tools: 2nd!", `${CODE}/x-t3-pilot`],
+          ["b", "x", `${CODE}/x`],
+        ]);
+        const dry = yield* migration.migrate({
+          databasePath,
+          stateDir,
+          moves: [{ from: `${CODE}/x-t3-pilot`, to: `${CODE}/x` }],
+          dryRun: true,
+          now: NOW,
+        });
+        assert.equal(dry.moves[0]!.to, `${CODE}/x-buro-tools-2nd`);
+        assert.equal(PathMigration.titleSlug("日本語"), "");
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("stops and names every folder when the titles cannot decide", () =>
+      Effect.gen(function* () {
+        const migration = yield* PathMigration.PathMigration;
+        const cases: ReadonlyArray<{
+          readonly projects: ReadonlyArray<readonly [string, string, string]>;
+          readonly moves: ReadonlyArray<PathMigration.PathMove>;
+        }> = [
+          {
+            // both titles equal the repo name
+            projects: [
+              ["a", "cardiag", `${CODE}/cardiag-t3-pilot`],
+              ["b", "Cardiag", `${CODE}/cardiag`],
+            ],
+            moves: [{ from: `${CODE}/cardiag-t3-pilot`, to: `${CODE}/cardiag` }],
+          },
+          {
+            // neither title equals the repo name
+            projects: [
+              ["a", "One", `${CODE}/cardiag-t3-pilot`],
+              ["b", "Two", `${CODE}/cardiag`],
+            ],
+            moves: [{ from: `${CODE}/cardiag-t3-pilot`, to: `${CODE}/cardiag` }],
+          },
+          {
+            // the derived name is taken by a third project
+            projects: [
+              ["a", "Repairipedia", `${CODE}/cardiag-t3-pilot`],
+              ["b", "cardiag", `${CODE}/cardiag`],
+              ["c", "other", `${CODE}/cardiag-repairipedia`],
+            ],
+            moves: [{ from: `${CODE}/cardiag-t3-pilot`, to: `${CODE}/cardiag` }],
+          },
+          {
+            // the folder to rename is not moved by a move of its own
+            projects: [
+              ["a", "Repairipedia", `${CODE}/cardiag`],
+              ["b", "cardiag", `${CODE}/cardiag-t3-pilot`],
+            ],
+            moves: [{ from: `${CODE}/cardiag-t3-pilot`, to: `${CODE}/cardiag` }],
+          },
+        ];
+        for (const { projects, moves } of cases) {
+          const { stateDir, databasePath } = yield* projectsDb(projects);
+          const before = yield* storedState(databasePath);
+          const dry = yield* migration.migrate({
+            databasePath,
+            stateDir,
+            moves,
+            dryRun: true,
+            now: NOW,
+          });
+          assert.lengthOf(dry.collisions, 1);
+          const error = yield* Effect.flip(
+            migration.migrate({ databasePath, stateDir, moves, dryRun: false, now: NOW }),
+          );
+          assert.equal(error._tag, "PathMoveCollisionError");
+          assert.include(error.message, `${CODE}/cardiag-t3-pilot`);
+          assert.isAbove(error.folders.length, 1);
+          assert.deepEqual(yield* storedState(databasePath), before);
+        }
       }).pipe(Effect.scoped),
     );
   },
