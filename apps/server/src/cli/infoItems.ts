@@ -74,7 +74,9 @@ const tellCommand = Command.make("tell", {
 const listCommand = Command.make("list", {
   ...projectLocationFlags,
   state: Flag.String("state").pipe(
-    Flag.withDescription("open: what the user sees now. all: the last month, withdrawn ones marked."),
+    Flag.withDescription(
+      "open: what the user sees now. all: the last month, withdrawn ones marked.",
+    ),
     Flag.withDefault("open"),
   ),
   json: jsonFlag,
@@ -92,7 +94,9 @@ const listCommand = Command.make("list", {
         if (flags.json) return yield* printJson(items);
         for (const item of items) {
           const gone =
-            item.withdrawn === undefined ? "" : `  [withdrawn ${item.withdrawn.at} by ${item.withdrawn.by}]`;
+            item.withdrawn === undefined
+              ? ""
+              : `  [withdrawn ${item.withdrawn.at} by ${item.withdrawn.by}]`;
           const old = item.old === true ? "  [old]" : "";
           yield* Console.log(
             `${item.itemId}  ${item.createdAt}  ${item.kind}  ${item.threadId ?? "t3"}${item.key === undefined ? "" : `  key ${item.key}`}  ${item.text.slice(0, 80)}${old}${gone}`,
