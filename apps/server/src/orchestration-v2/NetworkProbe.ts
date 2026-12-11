@@ -1,5 +1,5 @@
-import * as dns from "node:dns/promises";
-import * as net from "node:net";
+import * as NodeDnsPromises from "node:dns/promises";
+import * as NodeNet from "node:net";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as FileSystem from "effect/FileSystem";
@@ -30,7 +30,7 @@ export class NetworkProbe extends Context.Service<
 
 const connects = (address: string) =>
   new Promise<boolean>((resolve) => {
-    const socket = net.connect({ host: address, port: 443, timeout: PROBE_TIMEOUT_MS });
+    const socket = NodeNet.connect({ host: address, port: 443, timeout: PROBE_TIMEOUT_MS });
     const done = (ok: boolean) => {
       socket.destroy();
       resolve(ok);
@@ -58,7 +58,7 @@ export const layer = Layer.effect(
       }
       return yield* Effect.promise(async () => {
         try {
-          const { address } = await dns.lookup(host);
+          const { address } = await NodeDnsPromises.lookup(host);
           return await connects(address);
         } catch {
           return false;
