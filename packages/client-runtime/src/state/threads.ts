@@ -32,6 +32,7 @@ import { HttpClient } from "effect/http";
 import { Atom } from "effect/reactivity";
 
 import { observeServerTime } from "../clock.ts";
+import { reportSlowThreadSync, SLOW_THREAD_SYNC_REPORT_AFTER_MS } from "../errorReporting.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import { connectionProjectionPhase } from "../connection/model.ts";
@@ -1555,6 +1556,22 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* Effect.sleep(HOST_SILENCE_POLL);
     }
   });
+  // The host may be slow for good reason, but a sync stuck this long is worth a look where a
+  // session sees reports; unlike the silence mark it also covers a host that acknowledged.
+  let slowSyncGeneration = 0;
+  const watchForSlowSync = Effect.fn("EnvironmentThreadState.watchForSlowSync")(function* () {
+    const generation = ++slowSyncGeneration;
+    yield* Effect.sleep(Duration.millis(SLOW_THREAD_SYNC_REPORT_AFTER_MS));
+    if (generation !== slowSyncGeneration || !(yield* Ref.get(awaitingCompletion))) return;
+    const marks = (yield* SubscriptionRef.get(state)).sync?.current ?? [];
+    reportSlowThreadSync({
+      environmentId,
+      threadId,
+      at: yield* Clock.currentTimeMillis,
+      step: marks.at(-1)?.step ?? "request",
+      acknowledged: marks.some((mark) => mark.step === "accepted"),
+    });
+  });
   const followThread = (): Effect.Effect<
     void,
     never,
@@ -1579,6 +1596,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         yield* markSynchronizing;
         yield* markSync("request");
         yield* watchForSilence(session.inboundFrames).pipe(Effect.forkIn(syncScope));
+        yield* watchForSlowSync().pipe(Effect.forkIn(syncScope));
         yield* Ref.set(resumingLive, false);
 
         // A server that pages snapshots sends the same bounded window over the

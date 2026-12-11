@@ -9,6 +9,7 @@ import {
   installClientErrorReporting,
   RECONNECT_STUCK_BOUND_MS,
   reportRpcExit,
+  reportSlowThreadSync,
 } from "./errorReporting.ts";
 
 interface Sent {
@@ -237,5 +238,47 @@ describe("reportRpcExit", () => {
     expect(sent.map((entry) => [entry.report.kind, entry.report.tags])).toEqual([
       ["rpc", { rpc: "thread.send" }],
     ]);
+  });
+});
+
+describe("reportSlowThreadSync", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const slow = (at: number, threadId = "thread-1") =>
+    reportSlowThreadSync({
+      environmentId: DESK,
+      threadId,
+      at,
+      step: "accepted",
+      acknowledged: true,
+    });
+
+  it("reports a thread once a day with its step and no content", () => {
+    const { sent, reporting } = harness();
+    reporting.observe(
+      new Map([[DESK, presentation({ phase: "connected", dsn: "https://a@i.test/1" })]]),
+    );
+    installClientErrorReporting(reporting);
+    const start = 10 * DAY;
+    slow(start);
+    slow(start + DAY - 1);
+    slow(start + 1, "thread-2");
+    slow(start + DAY);
+    expect(sent.map((entry) => entry.report.tags)).toEqual([
+      { thread: "thread-1", step: "accepted", acknowledged: "true" },
+      { thread: "thread-2", step: "accepted", acknowledged: "true" },
+      { thread: "thread-1", step: "accepted", acknowledged: "true" },
+    ]);
+    expect(sent[0]?.report).toMatchObject({ kind: "thread-sync-slow", state: true });
+  });
+
+  it("keeps its daily allowance while no server hands out an intake", () => {
+    const { sent, reporting } = harness();
+    installClientErrorReporting(reporting);
+    slow(20 * DAY);
+    reporting.observe(
+      new Map([[DESK, presentation({ phase: "connected", dsn: "https://a@i.test/1" })]]),
+    );
+    slow(20 * DAY + 1);
+    expect(sent).toHaveLength(1);
   });
 });

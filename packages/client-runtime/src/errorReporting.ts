@@ -245,6 +245,45 @@ export function reportClientError(report: ErrorReport, environmentId?: Environme
   installed?.report(report, environmentId);
 }
 
+/** A thread sync waiting this long without its answer is reported. */
+export const SLOW_THREAD_SYNC_REPORT_AFTER_MS = 15_000;
+const SLOW_THREAD_SYNC_REPEAT_MS = 24 * 60 * 60 * 1000;
+const slowThreadSyncReports = new Map<string, number>();
+
+/**
+ * Tells where a session sees it that a thread's sync stays slow. Once per thread per day while
+ * this app runs; carries the sync step and whether the host acknowledged the request, never
+ * anything of the thread's content.
+ */
+export function reportSlowThreadSync(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+  readonly at: number;
+  readonly step: string;
+  readonly acknowledged: boolean;
+}): void {
+  if (installed === null || !installed.enabled()) return;
+  const key = `${input.environmentId}\u0000${input.threadId}`;
+  const last = slowThreadSyncReports.get(key);
+  if (last !== undefined && input.at - last < SLOW_THREAD_SYNC_REPEAT_MS) return;
+  for (const [other, reportedAt] of slowThreadSyncReports) {
+    if (input.at - reportedAt >= SLOW_THREAD_SYNC_REPEAT_MS) slowThreadSyncReports.delete(other);
+  }
+  slowThreadSyncReports.set(key, input.at);
+  installed.report(
+    {
+      kind: "thread-sync-slow",
+      level: "warning",
+      state: true,
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- goes to the error intake, never shown
+      message: `thread sync waiting ${SLOW_THREAD_SYNC_REPORT_AFTER_MS / 1000} s`,
+      tags: { thread: input.threadId, step: input.step, acknowledged: String(input.acknowledged) },
+      fingerprint: ["thread-sync-slow", String(input.acknowledged)],
+    },
+    input.environmentId,
+  );
+}
+
 /**
  * Reports an RPC that ended in a defect or a protocol failure. Declared domain errors are
  * answers, and an environment that is not connected is the reconnect report's to tell.
