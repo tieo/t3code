@@ -14,6 +14,8 @@ import {
   pickBySeatRoom,
   type SeatModelRoom,
   seatModelRoom,
+  seatModelsMayShareQuota,
+  seatRunsRuntimeMode,
   seatWindowMeters,
 } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
@@ -31,6 +33,7 @@ import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { HubPoolReadings } from "../usage/UsageLimitSources.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
@@ -152,9 +155,11 @@ function roomBesideLimits(
   const shared = limitedModels.some((limitedModel) => {
     if (limitedModel === undefined) return true;
     const metering = windows.filter((window) => seatWindowMeters(provider, window, limitedModel));
-    return (
-      metering.length === 0 || metering.some((window) => seatWindowMeters(provider, window, model))
-    );
+    // With no readings at all the model families still tell the quotas apart where a provider
+    // keeps them apart; readings that name other models cannot say what the limited one shares.
+    if (metering.length === 0)
+      return windows.length > 0 || seatModelsMayShareQuota(provider, limitedModel, model);
+    return metering.some((window) => seatWindowMeters(provider, window, model));
   });
   return shared ? FULL : seatModelRoom(provider, model, nowMs);
 }
@@ -183,6 +188,8 @@ function entryCandidates(
       !inGroup(provider.instanceId) ||
       !chainEntryServedBy(entry, provider, seatGroups.get(provider.instanceId)) ||
       !seatReady(provider) ||
+      // A seat that lacks the thread's mode would clamp it to approval-required and stall it.
+      !seatRunsRuntimeMode(provider, context.runtimeMode) ||
       !(enabledInProject?.(context.projectId, provider.instanceId) ?? true)
     )
       return [];
@@ -289,15 +296,24 @@ export function seatMoveCommands(
     thread.status !== "failed" ||
     thread.lastErrorClass !== "usage_limit" ||
     !thread.latestRunId ||
-    !thread.usageLimitResetAt ||
     thread.archivedAt !== null ||
     thread.settledOverride === "settled" ||
-    thread.pendingRuntimeRequest !== null
+    thread.pendingRuntimeRequest !== null ||
+    // A snooze the user set parks the thread; only the one a limit set itself moves with it.
+    (thread.snoozedUntil != null &&
+      DateTime.toEpochMillis(thread.snoozedUntil) > nowMs &&
+      thread.limitRecovery?.snooze !== true)
   )
     return null;
-  const resetMs = Date.parse(thread.usageLimitResetAt);
-  // A reset already passed is the plain resume's job.
-  if (!Number.isFinite(resetMs) || resetMs <= nowMs) return null;
+  // A limit that reports no reset time cannot be waited out, but a move needs none.
+  const resetMs = thread.usageLimitResetAt == null ? null : Date.parse(thread.usageLimitResetAt);
+  if (resetMs === null) {
+    const endedMs = DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt);
+    if (nowMs - endedMs > ProjectionStore.UNKNOWN_RESET_HOLD_MS) return null;
+  } else if (!Number.isFinite(resetMs) || resetMs <= nowMs) {
+    // A reset already passed is the plain resume's job.
+    return null;
+  }
   const limited = new Set(
     context.limitedInstances
       .filter((entry) => Date.parse(entry.resetAt) > nowMs)
@@ -327,7 +343,7 @@ export function seatMoveCommands(
     roomBesideLimits(currentSeat, current.model, context, nowMs)._tag !== "full"
   )
     return [continueCommand(thread.id, thread.latestRunId)];
-  if (resetMs - nowMs <= rule.waitForResetMs) return null;
+  if (resetMs !== null && resetMs - nowMs <= rule.waitForResetMs) return null;
   // A model the user picked is never swapped for another model of the chain; one the chain
   // picked walks on.
   const chain = modelChanged && context.movedByServer !== true ? [] : (rule.chain ?? []);
@@ -406,6 +422,7 @@ const makeSweep = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const infos = yield* InfoItems.InfoItems;
+  const hubPools = yield* HubPoolReadings;
   // The link in a hold item names this environment; without it the item is left out.
   const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
   const due = DueHint.make();
@@ -417,6 +434,11 @@ const makeSweep = Effect.gen(function* () {
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
   // New usage readings can open a seat for a thread that waits on its reset, the user's pick included.
   yield* forkParked(Stream.runForEach(providerRegistry.streamChanges, () => due.invalidate));
+  /**
+   * Command ids of seat moves the orchestrator refused, by thread. Their ids derive from the failed
+   * run and the target, so the next sweep plans the same refused command; a new failure plans anew.
+   */
+  const refusedPlans = new Map<string, Set<string>>();
   /**
    * Set once the thread continues off the limited seat, with the seat it was moved to when this
    * sweep moved it; null leaves it to the reset path.
@@ -445,7 +467,21 @@ const makeSweep = Effect.gen(function* () {
         rule,
       );
       if (commands === null) return null;
-      for (const command of commands) yield* threads.dispatch(command);
+      const refused = refusedPlans.get(thread.id);
+      if (commands.some((command) => refused?.has(command.commandId))) return null;
+      for (const command of commands) {
+        const accepted = yield* threads.dispatch(command).pipe(
+          Effect.as(true),
+          // The orchestrator's guard turned the plan down (the thread started work since, or a
+          // receipt holds the refusal): the plan is stale, never an error to retry.
+          Effect.catchTags({
+            OrchestratorDispatchError: (error) => planRefused(thread, command, error.message),
+            OrchestratorCommandPreviouslyRejectedError: (error) =>
+              planRefused(thread, command, error.detail),
+          }),
+        );
+        if (!accepted) return null;
+      }
       const moved = commands.find((command) => command.type === "provider.switch");
       return { moved: moved?.type === "provider.switch" ? moved.modelSelection : null };
     },
@@ -459,6 +495,26 @@ const makeSweep = Effect.gen(function* () {
         ),
       ),
   );
+
+  const planRefused = (
+    thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+    command: OrchestrationV2Command,
+    detail: string,
+  ) =>
+    Effect.sync(() => {
+      const refused = refusedPlans.get(thread.id) ?? new Set<string>();
+      refused.add(command.commandId);
+      refusedPlans.set(thread.id, refused);
+    }).pipe(
+      Effect.andThen(
+        Effect.logInfo("orchestration-v2.limit-recovery.plan-refused", {
+          threadId: thread.id,
+          commandId: command.commandId,
+          detail,
+        }),
+      ),
+      Effect.as(false),
+    );
 
   /** Tells a delegate's parent which limit stopped it, when it resets, and what T3 does about it. */
   const noticeParent = Effect.fn("UsageLimitRecoveryWorker.noticeParent")(
@@ -601,6 +657,8 @@ const makeSweep = Effect.gen(function* () {
       snooze: preferences.snoozeLimitedThreads,
       move: preferences.moveLimitedThreads || walksChain,
     });
+    for (const threadId of refusedPlans.keys())
+      if (!candidates.some((thread) => thread.id === threadId)) refusedPlans.delete(threadId);
     let acted = false;
     const rule = {
       move: preferences.moveLimitedThreads,
@@ -623,7 +681,9 @@ const makeSweep = Effect.gen(function* () {
     // With seat moves off and no chain to walk only a seat the user picked can take a thread.
     const readsSeats = (thread: ProjectionStore.ProjectionLimitRecoveryCandidate) =>
       rule.move || walksChain || thread.seatChanged === true;
-    const providers = candidates.some(readsSeats) ? yield* providerRegistry.getProviders : [];
+    const providers = candidates.some(readsSeats)
+      ? yield* Effect.flatMap(providerRegistry.getProviders, (read) => hubPools.apply(read, nowMs))
+      : [];
     const seatGroups = new Map(
       rule.move || walksChain
         ? Object.entries(preferences.providerInstances).flatMap(([instanceId, instance]) =>
