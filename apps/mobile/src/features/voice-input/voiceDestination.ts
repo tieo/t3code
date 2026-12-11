@@ -205,8 +205,7 @@ function environmentTranscriber(
         }
       }
       streamable =
-        status.supported &&
-        (status.supportsStreaming || status.supportsBufferedStreaming === true);
+        status.supported && (status.supportsStreaming || status.supportsBufferedStreaming === true);
       return status.languages
         ? effectiveSpeechLanguage(
             {
@@ -239,7 +238,11 @@ function environmentTranscriber(
         onError: () => speechPreviewStore.set(null),
       });
       const handle = new File(uri).open(FileMode.ReadOnly);
-      const follower = followPcmFile({ read: (max) => handle.readBytes(max), feed: stream.feed, signal });
+      const follower = followPcmFile({
+        read: (max) => handle.readBytes(max),
+        feed: stream.feed,
+        signal,
+      });
       const release = () => {
         speechPreviewStore.set(null);
         handle.close();

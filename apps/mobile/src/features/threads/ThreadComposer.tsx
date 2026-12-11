@@ -1148,9 +1148,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   phase={voiceInput.state.phase}
                   presentation={voicePresentation}
                   preview={
-                    speechPreview
-                      ? `${speechPreview.committed} ${speechPreview.tentative}`
-                      : null
+                    speechPreview ? `${speechPreview.committed} ${speechPreview.tentative}` : null
                   }
                 />
                 <View className="shrink-0 flex-row items-center">
