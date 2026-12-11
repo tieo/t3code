@@ -1006,34 +1006,31 @@ it.live("peerLinksInbound needs the same read scope as searching threads", () =>
   }),
 );
 
-it.live(
-  "a switch the CLI wrote into the database is told to the laptop without any wake",
-  () =>
-    inServer(
-      Effect.gen(function* () {
-        const laptopServer = yield* servePeer(laptop, Layer.empty);
-        const homeServer = yield* makeHome(FetchHttpClient.layer, LinkerInbound.layer);
-        const link = yield* linkTo(homeServer.links, laptopServer);
-        const untilLinker = (until: (accepting: boolean) => boolean) =>
-          laptopServer.outbox.linkers.pipe(
-            Effect.repeat({
-              until: (all) => all.some((linker) => until(linker.accepting)),
-              schedule: Schedule.spaced(Duration.millis(200)),
-            }),
-          );
-        // The home environment looks for new links every 15 s; its first pull greets with the switch off.
-        yield* untilLinker((accepting) => !accepting).pipe(Effect.timeout(Duration.seconds(40)));
-        // The CLI is another process: it writes the row and wakes nothing in the running server.
-        yield* LinkerInbound.inboundStore(homeServer.sql).set({
-          environmentId: link.environmentId,
-          enabled: true,
-          threadIds: [openThread],
-        });
-        const linkers = yield* untilLinker((accepting) => accepting).pipe(
-          Effect.timeout(Duration.seconds(12)),
+it.live("a switch the CLI wrote into the database is told to the laptop without any wake", () =>
+  inServer(
+    Effect.gen(function* () {
+      const laptopServer = yield* servePeer(laptop, Layer.empty);
+      const homeServer = yield* makeHome(FetchHttpClient.layer, LinkerInbound.layer);
+      const link = yield* linkTo(homeServer.links, laptopServer);
+      const untilLinker = (until: (accepting: boolean) => boolean) =>
+        laptopServer.outbox.linkers.pipe(
+          Effect.repeat({
+            until: (all) => all.some((linker) => until(linker.accepting)),
+            schedule: Schedule.spaced(Duration.millis(200)),
+          }),
         );
-        expect(linkers.some((linker) => linker.accepting)).toBe(true);
-      }),
-    ),
-  60_000,
+      // The home environment looks for new links every 15 s; its first pull greets with the switch off.
+      yield* untilLinker((accepting) => !accepting).pipe(Effect.timeout(Duration.seconds(40)));
+      // The CLI is another process: it writes the row and wakes nothing in the running server.
+      yield* LinkerInbound.inboundStore(homeServer.sql).set({
+        environmentId: link.environmentId,
+        enabled: true,
+        threadIds: [openThread],
+      });
+      const linkers = yield* untilLinker((accepting) => accepting).pipe(
+        Effect.timeout(Duration.seconds(12)),
+      );
+      expect(linkers.some((linker) => linker.accepting)).toBe(true);
+    }),
+  ),
 );
