@@ -13,8 +13,10 @@ import {
   PeerLinkInboundError,
   type PeerLinkInboundState,
   type PeerLinkInboundSetInput,
+  type RuntimeMode,
   PEER_LINK_INBOUND_DAILY_LIMIT,
   PEER_LINK_INBOUND_NEEDS_THREADS,
+  runsUnattended,
   startsWithCommand,
   ThreadId,
 } from "@t3tools/contracts";
@@ -41,12 +43,16 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
+import { quoteLinkedText } from "./linkedText.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { cleanName, ENVIRONMENT_LABEL_MAX } from "./untrustedName.ts";
 
 /** Messages one link may deliver or have refused per minute, so a loop on the other side cannot flood a thread. */
 const INBOUND_RATE_LIMIT_PER_MINUTE = 30;
 const SEARCH_RESULT_LIMIT = 10;
+const SEARCH_QUERY_MAX = 500;
+/** Delivered searches one link may make in a day; each leaves an audit row, so this bounds the table. */
+const SEARCH_DAILY_LIMIT = 500;
 /** How long a linking environment with its switch off waits between hellos; a switch change wakes it sooner. */
 const IDLE_HELLO = Duration.seconds(20);
 /** A link whose switch is off and that has nothing queued is asked this rarely; a switch change wakes it sooner. */
@@ -65,6 +71,7 @@ const SENDER_THREAD_ID_MAX = 128;
 const SENDER_TITLE_MAX = 200;
 /** Titles from the search are matched against many threads, then filtered to the whitelist. */
 const SEARCH_CANDIDATES = 100;
+const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([101, 204, 205, 304]);
 const MESSAGE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 const OPERATION_MAX = 64;
 const SUPERVISE_INTERVAL = Duration.seconds(15);
@@ -93,7 +100,9 @@ export const REFUSED = {
   badMessageId: "The message id is not one this environment accepts.",
   dailyLimit: `This link already delivered ${PEER_LINK_INBOUND_DAILY_LIMIT} messages in the last day. Wait, then send again.`,
   fullAccess:
-    "That thread runs commands without asking, and its user has not confirmed that messages from the other machine may reach it. They confirm that in Settings → Linked environments.",
+    "That thread can act without asking its user, and its user has not confirmed that messages from the other machine may reach it. They confirm that in Settings → Linked environments.",
+  queryTooLong: `A search is at most ${SEARCH_QUERY_MAX} characters.`,
+  searchDailyLimit: `This link already searched ${SEARCH_DAILY_LIMIT} times in the last day. Wait, then search again.`,
 } as const;
 
 /** The seconds to wait before the next pull after pulls that brought nothing new: 1, 2, 4 … up to 30. */
@@ -125,12 +134,20 @@ const parse = (message: LinkerOutboxMessage): Parsed => {
   }
   if (message.operation === "search") {
     const payload = decodeSearch(message.payload);
-    return Option.isNone(payload) || (payload.value.limit !== undefined && payload.value.limit < 0)
-      ? { _tag: "refuse", reason: REFUSED.malformed }
-      : { _tag: "search", payload: payload.value };
+    if (Option.isNone(payload) || (payload.value.limit !== undefined && payload.value.limit < 0)) {
+      return { _tag: "refuse", reason: REFUSED.malformed };
+    }
+    if (Array.from(payload.value.query).length > SEARCH_QUERY_MAX) {
+      return { _tag: "refuse", reason: REFUSED.queryTooLong };
+    }
+    return { _tag: "search", payload: payload.value };
   }
   return { _tag: "refuse", reason: REFUSED.operation(message.operation) };
 };
+
+/** A thread whose mode is not known is treated as one that acts without asking. */
+const needsUnattendedConfirmation = (mode: RuntimeMode | undefined) =>
+  mode === undefined || runsUnattended(mode);
 
 /** Why a thread cannot take a message from this link, if it cannot. An empty whitelist takes none. */
 const threadRefusal = (
@@ -139,15 +156,15 @@ const threadRefusal = (
   shell: {
     readonly deletedAt: unknown;
     readonly archivedAt: unknown;
-    readonly runtimeMode?: unknown;
+    readonly runtimeMode?: RuntimeMode | undefined;
   } | null,
 ) => {
   if (!inbound.threadIds.includes(ThreadId.make(threadId))) return REFUSED.notAllowedThread;
   if (shell === null || shell.deletedAt !== null) return REFUSED.noThread;
   if (shell.archivedAt !== null) return REFUSED.archived;
-  // Messages from another machine reach a thread that runs without asking only once its user said so.
+  // Messages from another machine reach a thread that acts without asking only once its user said so.
   if (
-    shell.runtimeMode === "full-access" &&
+    needsUnattendedConfirmation(shell.runtimeMode) &&
     !inbound.fullAccessThreadIds.includes(ThreadId.make(threadId))
   ) {
     return REFUSED.fullAccess;
@@ -304,7 +321,8 @@ const make = Effect.gen(function* () {
       const dayAgo = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { days: 1 }));
       const traffic = yield* sql<{ readonly n: number; readonly last: string | null }>`
         SELECT COUNT(*) AS n, MAX(at) AS last FROM peer_link_inbound_log
-        WHERE environment_id = ${environmentId} AND outcome = 'delivered' AND at > ${dayAgo}
+        WHERE environment_id = ${environmentId} AND outcome = 'delivered'
+          AND operation = 'send' AND at > ${dayAgo}
       `.pipe(Effect.orDie);
       const chosen = yield* Effect.forEach(inbound.threadIds, (threadId) =>
         threads.getThreadShell(threadId).pipe(
@@ -313,7 +331,8 @@ const make = Effect.gen(function* () {
             title: shell?.title ?? null,
             runtimeMode: shell?.runtimeMode ?? null,
             needsFullAccessConfirmation:
-              shell?.runtimeMode === "full-access" &&
+              shell !== null &&
+              needsUnattendedConfirmation(shell.runtimeMode) &&
               !inbound.fullAccessThreadIds.includes(threadId),
           })),
           // A thread that cannot be read shows without its title, never as gone.
@@ -352,7 +371,10 @@ const make = Effect.gen(function* () {
         }
       : { state: "rejected", reason: row.reason ?? "rejected" };
 
-  /** Refusals that need no look at a thread share one audit row a minute, with a count. */
+  /**
+   * Refusals that need no look at a thread share one audit row a minute, with a count. The key
+   * starts with a character no message id may contain, so a laptop cannot choose a colliding id.
+   */
   const recordRefusal = (
     link: { readonly environmentId: EnvironmentId },
     reason: string,
@@ -363,7 +385,7 @@ const make = Effect.gen(function* () {
       INSERT INTO peer_link_inbound_log (
         environment_id, message_id, operation, outcome, reason, at, repeated
       ) VALUES (
-        ${link.environmentId}, ${`rejected:${Math.floor(DateTime.toEpochMillis(nowAt) / 60_000)}`},
+        ${link.environmentId}, ${`~rejected:${Math.floor(DateTime.toEpochMillis(nowAt) / 60_000)}`},
         ${clip(message.operation, OPERATION_MAX)}, 'rejected', ${reason}, ${DateTime.formatIso(nowAt)}, 1
       )
       ON CONFLICT(environment_id, message_id) DO UPDATE SET repeated = repeated + 1
@@ -410,8 +432,20 @@ const make = Effect.gen(function* () {
       }
       if (parsed._tag === "refuse") return { state: "rejected" as const, reason: parsed.reason };
       if (parsed._tag === "search") {
+        const searchedToday = yield* sql<{ readonly n: number }>`
+          SELECT COUNT(*) AS n FROM peer_link_inbound_log
+          WHERE environment_id = ${link.environmentId} AND outcome = 'delivered'
+            AND operation = 'search' AND at > ${dayAgo}
+        `.pipe(
+          Effect.map((rows) => rows[0]?.n ?? 0),
+          Effect.orDie,
+        );
+        if (searchedToday >= SEARCH_DAILY_LIMIT) {
+          return { state: "rejected" as const, reason: REFUSED.searchDailyLimit };
+        }
+        // Titles only, and never a look into message text, which only the filter below would hide.
         const found = yield* search
-          .searchThreads({ query: parsed.payload.query, limit: SEARCH_CANDIDATES })
+          .searchThreads({ query: parsed.payload.query, limit: SEARCH_CANDIDATES, titleOnly: true })
           .pipe(Effect.orDie);
         // Titles only: a message-text hit would tell the other side what threads here contain.
         const matches = found.matches
@@ -465,8 +499,11 @@ const make = Effect.gen(function* () {
             threadId: ThreadId.make(sender.threadId),
             title: cleanName(sender.title, SENDER_TITLE_MAX),
           },
-          // A message that opens like a command gets a line before it, so no provider runs it.
-          text: startsWithCommand(text) ? `${NOT_A_COMMAND_LINE}\n${text}` : text,
+          // Providers run a command or `$skill` found in the text, so every one is quoted; a message
+          // that opens like one also gets a line before it, for the parsers that read the first line.
+          text: startsWithCommand(text)
+            ? `${NOT_A_COMMAND_LINE}\n${quoteLinkedText(text)}`
+            : quoteLinkedText(text),
           attachments: [],
           // Another machine never interrupts or steers a running turn; an idle thread starts its next one.
           mode: "queue",
@@ -541,6 +578,15 @@ const make = Effect.gen(function* () {
           description: `The linked environment's reply is larger than ${PULL_REPLY_MAX_BYTES} bytes.`,
         }),
       });
+    // The web Response constructor refuses a body with these statuses, and a pull's answer is JSON.
+    if (NULL_BODY_STATUSES.has(response.status)) {
+      return yield* new HttpClientError.HttpClientError({
+        reason: new HttpClientError.TransportError({
+          request: response.request,
+          description: `The linked environment answered the pull with status ${response.status}, which carries no reply.`,
+        }),
+      });
+    }
     if (Number(response.headers["content-length"]) > PULL_REPLY_MAX_BYTES) {
       return yield* tooLarge();
     }
