@@ -5,6 +5,8 @@ export function createSpeechAudio(config: {
   nativeStreaming: boolean;
   longForm: boolean;
   maxAudioMs: number;
+  /** Batch models decoding a recording while it is captured, to show its words as they come. */
+  livePreview?: boolean;
 }) {
   const rate = 16_000;
   const frame = config.frameSamples;
@@ -13,8 +15,9 @@ export function createSpeechAudio(config: {
   const tail = Math.ceil(((config.nativeStreaming ? 1650 : 450) * rate) / 1000 / frame);
   const eligible = !config.nativeStreaming && !config.longForm;
   // Preserve the existing output-limit headroom and bounded offline retries.
+  // A live preview decodes the uncommitted tail again and again, so it commits shorter chunks.
   const maximum = Math.min(
-    40 * rate,
+    config.livePreview && eligible ? 8 * rate : 40 * rate,
     config.maxAudioMs > 0 ? Math.max(1, Math.floor((config.maxAudioMs * rate) / 2000)) : 40 * rate,
   );
   const minimum = Math.min(5 * rate, Math.floor(maximum / 4));
@@ -123,6 +126,8 @@ export function createSpeechAudio(config: {
       }
     },
     audio: () => raw(0, length),
+    /** Scored audio not yet handed out by `take`: the tentative tail a live preview decodes. */
+    pending: () => read(start, Math.min(length, probs.length * frame)),
     samples: () => length,
     take(final = false): Float32Array[] {
       const samples = Math.min(length, probs.length * frame);

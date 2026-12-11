@@ -26,6 +26,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { cn } from "../../lib/cn";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
+import { useSpeechPreview } from "./speechInstall";
 import { VOICE_WAVEFORM_SAMPLE_COUNT } from "./voiceInputMetering";
 import { voiceInputAtom, type VoiceUnavailableReason } from "./VoiceInputProvider";
 
@@ -101,6 +102,7 @@ export const VoiceWaveform = memo(function VoiceWaveform(props: {
     WAVEFORM_MIN_BAR_HEIGHT,
     Math.min(WAVEFORM_BAR_HEIGHT, props.height ?? WAVEFORM_BAR_HEIGHT),
   );
+  const preview = useSpeechPreview();
   const [barCount, setBarCount] = useState(0);
   const handleLayout = (event: LayoutChangeEvent) => {
     setBarCount(
@@ -113,6 +115,22 @@ export const VoiceWaveform = memo(function VoiceWaveform(props: {
       ),
     );
   };
+
+  const committed = preview?.committed.trim();
+  const tentative = preview?.tentative.trim();
+  if (committed || tentative) {
+    return (
+      <Text
+        className="min-w-0 flex-1 text-sm text-foreground"
+        numberOfLines={1}
+        ellipsizeMode="head"
+      >
+        {committed}
+        {committed && tentative ? " " : null}
+        {tentative ? <Text className="text-foreground-muted">{tentative}</Text> : null}
+      </Text>
+    );
+  }
 
   return (
     <View
