@@ -44,7 +44,6 @@ export function AssistantCitationCommentEditor({
   onSubmitAndSend,
   onCancel,
   onDraftChange,
-  onVoiceSetupOpenChange,
   editorRef,
 }: {
   citation: AssistantCitation;
@@ -54,7 +53,6 @@ export function AssistantCitationCommentEditor({
   onSubmitAndSend?: (comment: string) => boolean;
   onCancel: () => void;
   onDraftChange?: (comment: string) => void;
-  onVoiceSetupOpenChange?: (open: boolean) => void;
   editorRef?: Ref<AssistantCitationCommentEditorHandle>;
 }) {
   const gt = useGT();
@@ -96,12 +94,6 @@ export function AssistantCitationCommentEditor({
     textareaRef,
     onTextChange: updateComment,
   });
-  const setupOpen = speech.setup.open;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the citation popover open while the voice setup dialog owns focus
-  useEffect(() => {
-    onVoiceSetupOpenChange?.(setupOpen);
-    return () => onVoiceSetupOpenChange?.(false);
-  }, [onVoiceSetupOpenChange, setupOpen]);
   const confirmDiscard = () => {
     if (!assistantCitationCommentChanged(comment, citation.comment)) return false;
     flushSync(() => setConfirmingDiscard(true));
