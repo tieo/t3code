@@ -114,6 +114,7 @@ describe("V2 preview upgrade", () => {
         [133, "StripStoredToolOutputImageBytes"],
         [134, "ExportOrder"],
         [135, "ExportOrderRestamp"],
+        [136, "LinkerOutbox"],
         [140, "RefreshLinkLabelSearchText"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
