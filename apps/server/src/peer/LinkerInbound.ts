@@ -18,6 +18,7 @@ import {
   startsWithCommand,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -50,6 +51,10 @@ const SEARCH_RESULT_LIMIT = 10;
 const IDLE_HELLO = Duration.seconds(20);
 /** A link whose switch is off and that has nothing queued is asked this rarely; a switch change wakes it sooner. */
 const QUIET_HELLO = Duration.minutes(5);
+/** How often a link whose switch is off has the stored switch read again. */
+const SWITCH_BEAT = Duration.seconds(5);
+/** The least time between the starts of two pulls, so a peer that answers at once is not asked in a tight loop. */
+const MIN_PULL_SPACING_MS = 1000;
 const PULL_WAIT = Duration.seconds(25);
 const PULL_BATCH = LINKER_OUTBOX_MAX_MESSAGES_PER_PULL;
 /** The largest pull reply read: ten messages of the largest size, as JSON. */
@@ -632,7 +637,9 @@ const make = Effect.gen(function* () {
         let unproductive = 0;
         let lastQueued: number | null = null;
         while (true) {
+          const pulledAt = yield* Clock.currentTimeMillis;
           const result = yield* pullOnce(link).pipe(Effect.result);
+          const pullMillis = (yield* Clock.currentTimeMillis) - pulledAt;
           if (result._tag === "Failure") {
             failures += 1;
             // An answer that failed leaves the count unknown, not as it was.
@@ -659,15 +666,21 @@ const make = Effect.gen(function* () {
             unproductive = result.success.brought
               ? nextBackoffSeconds(unproductive, result.success.useful)
               : 0;
-            // The long pull paces itself; a peer that answers at once is not asked again at once.
-            if (!result.success.brought) yield* Effect.sleep(Duration.seconds(1));
-            else if (unproductive > 0) yield* Effect.sleep(Duration.seconds(unproductive));
+            // The long pull paces itself; only a peer that answered at once waits out the rest of a second.
+            if (!result.success.brought) {
+              yield* Effect.sleep(Duration.millis(Math.max(0, MIN_PULL_SPACING_MS - pullMillis)));
+            } else if (unproductive > 0) yield* Effect.sleep(Duration.seconds(unproductive));
             continue;
           }
           // A switch that is off with nothing waiting at the other side is greeted rarely: turning it on wakes the loop.
-          yield* PubSub.take(woken).pipe(
-            Effect.timeoutOption(lastQueued === 0 ? QUIET_HELLO : IDLE_HELLO),
-          );
+          // The CLI writes the switch from another process and wakes nothing, so it is read again on a short beat.
+          const hello = Duration.toMillis(lastQueued === 0 ? QUIET_HELLO : IDLE_HELLO);
+          for (let waited = 0; waited < hello; waited += Duration.toMillis(SWITCH_BEAT)) {
+            const wake = yield* PubSub.take(woken).pipe(Effect.timeoutOption(SWITCH_BEAT));
+            if (Option.isSome(wake)) break;
+            const current = yield* get(link.environmentId);
+            if (current.enabled && current.threadIds.length > 0) break;
+          }
         }
       }),
     );
