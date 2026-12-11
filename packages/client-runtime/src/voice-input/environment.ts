@@ -79,6 +79,16 @@ export const getEnvironmentSpeechStatus = (prepared: PreparedConnection) =>
     run: ({ client, headers }) => client.status({ headers }),
   });
 
+/** Starts the environment's own install of the model it dictates with; poll the status for its progress. */
+export const startEnvironmentSpeechModelInstall = (prepared: PreparedConnection) =>
+  request({
+    group: "voice",
+    prepared,
+    method: "POST",
+    path: (urls) => urls.installModel(),
+    run: ({ client, headers }) => client.installModel({ headers }),
+  });
+
 export const getCloudSpeechKeys = (prepared: PreparedConnection) =>
   request({
     group: "voice",

@@ -46,6 +46,7 @@ const loadNative = vi.hoisted(() =>
   ),
 );
 const readyModels = vi.hoisted(() => new Set(["test-model", "fallback-model"]));
+const freeBytes = vi.hoisted(() => ({ value: undefined as number | undefined }));
 const modelDefinitions = vi.hoisted(() => [
   {
     id: "test-model",
@@ -84,6 +85,7 @@ vi.mock("./native.ts", () => ({
 }));
 vi.mock("./model.ts", () => ({
   DEFAULT_SPEECH_MODEL_ID: "test-model",
+  SPEECH_FALLBACK_MODEL_IDS: ["fallback-model"],
   SPEECH_MODELS: modelDefinitions,
   getSpeechModel: (modelId: string) => modelDefinitions.find((model) => model.id === modelId),
   effectiveSpeechLanguage: (model: { languages: string[] }, intent: string) =>
@@ -95,6 +97,7 @@ const download = vi.fn<SpeechModelStore.SpeechModelStore["Service"]["download"]>
 const store = Layer.succeed(
   SpeechModelStore.SpeechModelStore,
   SpeechModelStore.SpeechModelStore.of({
+    availableBytes: Effect.sync(() => freeBytes.value),
     isReady: (model) => Effect.sync(() => readyModels.has(model.id)),
     installedPath: (model) =>
       Effect.sync(() => (readyModels.has(model.id) ? "test.gguf" : undefined)),
@@ -122,6 +125,7 @@ beforeEach(() => {
   native.supportsVocabulary = false;
   native.supportsStreaming = true;
   native.languages = ["en", "fr"];
+  freeBytes.value = undefined;
   readyModels.clear();
   readyModels.add("test-model");
   readyModels.add("fallback-model");
@@ -691,4 +695,104 @@ it.effect.each([true])(
       yield* speech.selectModel("fallback-model");
       expect(cpu.dispose).toHaveBeenCalledOnce();
     }).pipe(Effect.provide(layer)),
+);
+
+const installMissingDefault = (outcome: (modelId: string) => Effect.Effect<string, never>) => {
+  readyModels.delete("test-model");
+  download.mockImplementation((model, progress) =>
+    model.id === SILERO_VAD.id
+      ? Effect.succeed("silero.gguf")
+      : Effect.sync(() => progress?.onProgress?.(2)).pipe(Effect.andThen(outcome(model.id))),
+  );
+};
+
+it.effect("installs the missing default on request, reports its progress, and ends ready", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    const release = yield* Deferred.make<void>();
+    installMissingDefault((id) =>
+      Deferred.await(release).pipe(
+        Effect.tap(() => Effect.sync(() => readyModels.add(id))),
+        Effect.as("test.gguf"),
+      ),
+    );
+    expect(yield* speech.status).toMatchObject({ state: "missing-model" });
+    yield* speech.installModel;
+    yield* TestClock.adjust("1 second");
+    const started = yield* speech.status;
+    expect(started).toMatchObject({
+      state: "missing-model",
+      install: { modelId: "test-model", phase: "downloading", downloaded: 2, size: 4 },
+    });
+    expect(yield* speech.installModel).toMatchObject({ install: { phase: "downloading" } });
+    expect(download.mock.calls.filter(([model]) => model.id === "test-model")).toHaveLength(1);
+    yield* Deferred.succeed(release, undefined);
+    yield* TestClock.adjust("1 second");
+    const done = yield* speech.status;
+    expect(done).toMatchObject({ state: "ready", modelId: "test-model" });
+    expect(done).not.toHaveProperty("install");
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect.each([
+  ["a transport failure", { _tag: "HttpClientError" }, "offline"],
+  ["a full disk", { _tag: "PlatformError", message: "write: ENOSPC no space left" }, "no-space"],
+  [
+    "a file that fails its hash",
+    { _tag: "SpeechModelDownloadError", reason: "verification" },
+    "verification",
+  ],
+  ["a refused request", { _tag: "SpeechModelDownloadError", reason: "status" }, "rejected"],
+])(
+  "names the reason when the install fails on %s, and a retry starts again",
+  ([, error, failure]) =>
+    Effect.gen(function* () {
+      const speech = yield* SpeechService.SpeechService;
+      installMissingDefault(() => Effect.fail(error as never));
+      yield* speech.installModel;
+      yield* TestClock.adjust("1 second");
+      expect(yield* speech.status).toMatchObject({
+        state: "missing-model",
+        install: { modelId: "test-model", phase: "failed", failure },
+      });
+      installMissingDefault((id) =>
+        Effect.sync(() => readyModels.add(id)).pipe(Effect.as("t.gguf")),
+      );
+      yield* speech.installModel;
+      yield* TestClock.adjust("1 second");
+      expect(yield* speech.status).toMatchObject({ state: "ready" });
+    }).pipe(Effect.provide(layer)),
+);
+
+it.effect("installs the smaller stand-in and selects it when the default does not fit", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    readyModels.delete("fallback-model");
+    // The default is larger than the room; the stand-in fits.
+    const defaultModel = modelDefinitions[0]!;
+    const defaultSize = defaultModel.size;
+    defaultModel.size = 100;
+    yield* Effect.addFinalizer(() => Effect.sync(() => void (defaultModel.size = defaultSize)));
+    freeBytes.value = 9;
+    installMissingDefault((id) => Effect.sync(() => readyModels.add(id)).pipe(Effect.as("t.gguf")));
+    yield* speech.installModel;
+    expect(yield* speech.installModel).toMatchObject({
+      install: { modelId: "fallback-model", replaces: "test" },
+    });
+    yield* TestClock.adjust("1 second");
+    expect(yield* speech.status).toMatchObject({ state: "ready", modelId: "fallback-model" });
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("leaves an explicitly chosen model alone when there is little room", () =>
+  Effect.gen(function* () {
+    const speech = yield* SpeechService.SpeechService;
+    yield* speech.selectModel("fallback-model");
+    readyModels.delete("fallback-model");
+    freeBytes.value = 1;
+    installMissingDefault((id) => Effect.sync(() => readyModels.add(id)).pipe(Effect.as("t.gguf")));
+    expect(yield* speech.installModel).toMatchObject({
+      install: { modelId: "fallback-model", phase: "downloading" },
+    });
+  }).pipe(Effect.provide(layer)),
 );

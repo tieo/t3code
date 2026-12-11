@@ -2,6 +2,7 @@ import type { PreparedConnection } from "@t3tools/client-runtime/connection";
 import { createRuntimeCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   cancelEnvironmentSpeechModelDownload,
+  ensureEnvironmentSpeechModel,
   getCloudSpeechKeys,
   getCloudSpeechModels,
   getEnvironmentSpeechModels,
@@ -33,6 +34,7 @@ import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { createEnvironmentTranscriber } from "../features/voice/environmentTranscriber.ts";
+import { speechInstallStore } from "../features/voice/speechInstall.ts";
 import {
   readVoiceGrant,
   type VoiceGrant,
@@ -172,19 +174,21 @@ function makeEnvironmentTranscriber(
         await runSpeech(requireCloudSpeechKey(prepared, provider), signal, canSend);
         return "auto";
       }
-      const status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
+      let status = await runSpeech(getEnvironmentSpeechStatus(prepared), signal, canSend);
       if (!status.supported) {
         throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
       }
       if (status.state === "missing-model") {
-        throw new VoiceTranscriptionError({
-          code: "unavailable",
-          message: m(
-            msg(
-              "Install a transcription model for this environment in Settings → Voice, then try again.",
-            ),
-          ),
-        });
+        // Recording is already running; the transcript waits for the environment's own install.
+        try {
+          status = await runSpeech(
+            ensureEnvironmentSpeechModel(prepared, speechInstallStore.set),
+            signal,
+            canSend,
+          );
+        } finally {
+          speechInstallStore.set(null);
+        }
       }
       return status.languages
         ? effectiveSpeechLanguage(

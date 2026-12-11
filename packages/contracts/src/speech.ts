@@ -140,6 +140,9 @@ export class CloudSpeechError extends Schema.TaggedError<CloudSpeechError>()(
 export const SpeechModelId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(160));
 export type SpeechModelId = typeof SpeechModelId.Type;
 
+/** The model an environment dictates with until someone picks another: strong in English and German. */
+export const DEFAULT_SPEECH_MODEL_ID = "handy-computer/parakeet-ultra-gguf";
+
 const SpeechCustomWord = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(50));
 export const SpeechCustomWords = Schema.Array(
   Schema.Struct({
@@ -278,6 +281,29 @@ export const EnvironmentSpeechModelLinkRequest = Schema.Struct({
 });
 
 export const EnvironmentSpeechState = Schema.Literals(["missing-model", "ready", "transcribing"]);
+
+/** Why an install the environment started on its own did not finish. */
+export const EnvironmentSpeechInstallFailure = Schema.Literals([
+  "offline",
+  "no-space",
+  "verification",
+  "rejected",
+  "failed",
+]);
+export type EnvironmentSpeechInstallFailure = typeof EnvironmentSpeechInstallFailure.Type;
+
+/** The environment's own install of the model it dictates with; absent while none runs or failed. */
+export const EnvironmentSpeechInstall = Schema.Struct({
+  modelId: SpeechModelId,
+  model: Schema.String,
+  size: Schema.Finite,
+  phase: Schema.Literals(["downloading", "verifying", "failed"]),
+  downloaded: Schema.optionalKey(Schema.Finite),
+  failure: Schema.optionalKey(EnvironmentSpeechInstallFailure),
+  /** The default model this one stands in for because the environment cannot hold the default. */
+  replaces: Schema.optionalKey(Schema.String),
+});
+export type EnvironmentSpeechInstall = typeof EnvironmentSpeechInstall.Type;
 export type EnvironmentSpeechState = typeof EnvironmentSpeechState.Type;
 
 const SupportedSpeechStatus = Schema.Struct({
@@ -296,6 +322,7 @@ const SupportedSpeechStatus = Schema.Struct({
   benchmarkTier: SpeechBenchmarkTier,
   modelUnloadTimeout: SpeechModelUnloadTimeout,
   modelLoadState: Schema.optionalKey(Schema.Literals(["unloaded", "loaded", "busy"])),
+  install: Schema.optionalKey(EnvironmentSpeechInstall),
   gpuDevices: Schema.Array(SpeechGpuDevice),
 });
 const SupportedSpeechStatusWire = SupportedSpeechStatus.mapFields((fields) => ({

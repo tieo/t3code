@@ -14,6 +14,7 @@ import {
 } from "../../voice-input/ComposerDictationControl";
 import type { useVoiceInputController } from "../../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../../voice-input/voiceInputPresentation";
+import { useSpeechInstallProgress } from "../../voice-input/speechInstall";
 
 export function ScheduledTaskPromptField(props: {
   readonly value: string;
@@ -26,7 +27,8 @@ export function ScheduledTaskPromptField(props: {
   const gt = useGT();
   const m = useMessages();
   const voice = props.voiceInput;
-  const presentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds, m);
+  const speechInstall = useSpeechInstallProgress();
+  const presentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds, m, speechInstall);
   const showsDictation = presentation.statusKind === "active";
   const showsIdleTrigger = voice.isAvailable && !showsDictation;
   const {
