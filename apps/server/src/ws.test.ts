@@ -155,6 +155,7 @@ import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerEnvironmentForward from "./peer/PeerEnvironmentForward.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
+import * as LinkerInbound from "./peer/LinkerInbound.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewManager from "./preview/Manager.ts";
@@ -1653,6 +1654,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(WebPush.WebPush)({}),
   Layer.mock(PairingGrantStore.PairingGrantStore)({}),
   Layer.mock(PeerLinks.PeerLinks)({}),
+  Layer.mock(LinkerInbound.LinkerInbound)({}),
   Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
   Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
   Layer.mock(PeerClientPairing.PeerClientPairing)({}),
