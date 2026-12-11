@@ -45,6 +45,7 @@ import {
   linkNeedsAttention,
   linkTroubleRank,
 } from "./environmentsMap.logic";
+import { LinkInboundControl } from "./LinkInboundControl";
 import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
 import { savedBackendStatus } from "./SavedEnvironmentRows";
 
@@ -1085,6 +1086,7 @@ function LinkDetails({
           </>
         ) : null}
       </dl>
+      <LinkInboundControl environmentId={edge.sourceEnvironmentId} link={link} />
     </div>
   );
 }
