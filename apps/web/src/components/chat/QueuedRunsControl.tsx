@@ -7,7 +7,6 @@ import {
   deriveThreadQueueWorkflowState,
   queuedRunMoves,
 } from "@t3tools/client-runtime/state/thread-workflows";
-import { splitQueuedRuns } from "@t3tools/client-runtime/state/held-queue";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
@@ -104,7 +103,6 @@ export function QueuedRunsControl({
   readonly editShortcutLabel?: string | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly resumableRunId?: RunId | null;
   readonly optimisticMessages: ReadonlyArray<
     Pick<ChatMessage, "id" | "inputIntent" | "text" | "attachments">
   >;
@@ -144,8 +142,6 @@ export function QueuedRunsControl({
   );
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
-  // Held runs dock onto the composer in HeldQueueOutbox; timeline bubbles show only non-held runs.
-  const timelineQueued = splitQueuedRuns(queued).unheldQueuedRuns;
   const activeRun = workflow?.activeRun ?? null;
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
     !props.workspaceMissing &&
@@ -163,13 +159,13 @@ export function QueuedRunsControl({
     (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
   );
   const items = [
-    ...timelineQueued.map(({ run, text, attachments, context, message }, serverIndex) => ({
+    ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
       key: run.id,
       message,
       runId: run.id,
       messageId: run.userMessageId,
-      startsOwnTurn: timelineQueued[serverIndex]!.startsOwnTurn,
-      stopBlocksPromotion: timelineQueued[serverIndex]!.stopBlocksPromotion,
+      startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
+      stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
       serverIndex,
       text,
       // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
@@ -240,18 +236,6 @@ export function QueuedRunsControl({
       if (!next) return optimisticQueued.length > 0;
       // Keep the chord whenever a queued head exists, even if blocked or being edited,
       // so it cannot fall through to submit the composer draft or insert a line break.
-      if (next.run.queueHeld === true) {
-        if (
-          next.run.id === props.editingRunId ||
-          props.workspaceMissing ||
-          workflow?.canSendNow !== true ||
-          (next.run.queueHoldReason === "usageLimit" && props.resumableRunId != null)
-        ) {
-          return true;
-        }
-        if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
-        return true;
-      }
       if (
         next.run.id === props.editingRunId ||
         !canSendRun(next.startsOwnTurn, next.stopBlocksPromotion)
