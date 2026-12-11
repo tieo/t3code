@@ -9,7 +9,9 @@ import {
   type LinkerOutboxOutcome,
   MessageId,
   type PeerLinkInbound,
+  PeerLinkInboundError,
   type PeerLinkInboundSetInput,
+  PEER_LINK_INBOUND_NEEDS_THREADS,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -58,6 +60,9 @@ export const REFUSED = {
   noThread: "That thread does not exist here.",
   archived: "That thread is archived here.",
   notAllowedThread: "This link may not send to that thread.",
+  noThreads:
+    "This environment takes no messages from the linked environment until its user picks the threads that may receive them, in Settings → Linked environments.",
+  noSender: "The message does not say which thread sent it.",
 } as const;
 
 const encodeJson = (value: unknown) => JSON.stringify(value);
@@ -88,13 +93,13 @@ export const parse = (message: LinkerOutboxMessage): Parsed => {
   return { _tag: "refuse", reason: REFUSED.operation(message.operation) };
 };
 
-/** Why a thread cannot take a message from this link, if it cannot. */
+/** Why a thread cannot take a message from this link, if it cannot. An empty whitelist takes none. */
 export const threadRefusal = (
   threadId: string,
   whitelist: ReadonlyArray<string>,
   shell: { readonly deletedAt: unknown; readonly archivedAt: unknown } | null,
 ) => {
-  if (whitelist.length > 0 && !whitelist.includes(threadId)) return REFUSED.notAllowedThread;
+  if (!whitelist.includes(threadId)) return REFUSED.notAllowedThread;
   if (shell === null || shell.deletedAt !== null) return REFUSED.noThread;
   if (shell.archivedAt !== null) return REFUSED.archived;
   return undefined;
@@ -105,7 +110,10 @@ export class LinkerInbound extends Context.Service<
   {
     /** The link's switch and thread whitelist; off, with no whitelist, until set. */
     readonly get: (environmentId: EnvironmentId) => Effect.Effect<PeerLinkInbound>;
-    readonly set: (input: PeerLinkInboundSetInput) => Effect.Effect<PeerLinkInbound>;
+    /** Turning the switch on needs a whitelist of at least one thread. */
+    readonly set: (
+      input: PeerLinkInboundSetInput,
+    ) => Effect.Effect<PeerLinkInbound, PeerLinkInboundError>;
     /**
      * What this environment does with one message the linked environment queued: refuses or does
      * it, records the outcome, and answers the same outcome for a message it already handled.
@@ -154,8 +162,10 @@ export const inboundStore = (sql: SqlClient.SqlClient) => ({
       ),
       Effect.orDie,
     ),
-  set: (input: PeerLinkInboundSetInput): Effect.Effect<PeerLinkInbound> =>
-    Effect.gen(function* () {
+  set: (input: PeerLinkInboundSetInput): Effect.Effect<PeerLinkInbound, PeerLinkInboundError> =>
+    input.enabled && input.threadIds.length === 0
+      ? Effect.fail(new PeerLinkInboundError({ message: PEER_LINK_INBOUND_NEEDS_THREADS }))
+      : Effect.gen(function* () {
       const at = DateTime.formatIso(yield* DateTime.now);
       yield* sql`
         INSERT INTO peer_link_inbound (environment_id, enabled, thread_ids_json, updated_at)
@@ -220,6 +230,10 @@ const make = Effect.gen(function* () {
 
       const outcome: LinkerOutboxOutcome = yield* Effect.gen(function* () {
         if (!inbound.enabled) return { state: "rejected" as const, reason: REFUSED.switchOff };
+        // A switch left on with no threads (an older row) takes nothing either.
+        if (inbound.threadIds.length === 0) {
+          return { state: "rejected" as const, reason: REFUSED.noThreads };
+        }
         if (recent >= INBOUND_RATE_LIMIT_PER_MINUTE) {
           return { state: "rejected" as const, reason: REFUSED.rateLimit };
         }
@@ -234,9 +248,7 @@ const make = Effect.gen(function* () {
           // Titles only: a message-text hit would tell the other side what threads here contain.
           const matches = found.matches
             .filter(
-              (hit) =>
-                hit.source === "title" &&
-                (inbound.threadIds.length === 0 || inbound.threadIds.includes(hit.threadId)),
+              (hit) => hit.source === "title" && inbound.threadIds.includes(hit.threadId),
             )
             .slice(0, Math.min(parsed.payload.limit ?? SEARCH_RESULT_LIMIT, SEARCH_RESULT_LIMIT))
             .map((hit) => ({
@@ -247,29 +259,28 @@ const make = Effect.gen(function* () {
             }));
           return { state: "delivered" as const, result: { matches } };
         }
+        const sender = message.sender;
+        if (sender === undefined) return { state: "rejected" as const, reason: REFUSED.noSender };
         const target = ThreadId.make(parsed.payload.threadId);
         const shell = yield* threads.getThreadShell(target).pipe(Effect.orDie);
         const refusal = threadRefusal(target, inbound.threadIds, shell);
         if (refusal !== undefined || shell === null) {
           return { state: "rejected" as const, reason: refusal ?? REFUSED.noThread };
         }
-        const sender = message.sender;
         const sent = yield* threads
           .sendToThread({
             projectId: shell.projectId,
             commandId: CommandId.make(`command:linker:${link.environmentId}:${message.id}`),
             threadId: target,
             messageId: MessageId.make(`message:linker:${link.environmentId}:${message.id}`),
-            // The environment is the one this link reaches, never what the message says it is.
-            ...(sender === undefined
-              ? {}
-              : {
-                  linkedSender: {
-                    environmentId: link.environmentId,
-                    threadId: sender.threadId,
-                    title: sender.title,
-                  },
-                }),
+            // The environment is the one this link reaches, named as this environment names the
+            // link, never what the message says it is: the agent reads it as not the user's words.
+            linkedSender: {
+              environmentId: link.environmentId,
+              environmentLabel: link.label,
+              threadId: sender.threadId,
+              title: sender.title,
+            },
             text: parsed.payload.message,
             attachments: [],
             mode: parsed.payload.mode ?? "auto",
@@ -323,6 +334,8 @@ const make = Effect.gen(function* () {
     link: { readonly environmentId: EnvironmentId; readonly label: string },
   ) {
     const inbound = yield* get(link.environmentId);
+    // Switch on with no thread to receive: the other side hears "not taking" at once.
+    const accepting = inbound.enabled && inbound.threadIds.length > 0;
     const resolved = yield* links.resolve(link.environmentId);
     const client = yield* HttpApiClient.make(PeerPullApi, { baseUrl: resolved.url }).pipe(
       Effect.provideService(HttpClient.HttpClient, pullClient),
@@ -332,8 +345,8 @@ const make = Effect.gen(function* () {
       .outboxPull({
         headers,
         payload: {
-          accepting: inbound.enabled,
-          waitMs: inbound.enabled ? Duration.toMillis(PULL_WAIT) : 0,
+          accepting,
+          waitMs: accepting ? Duration.toMillis(PULL_WAIT) : 0,
           max: PULL_BATCH,
         },
       })
@@ -358,7 +371,7 @@ const make = Effect.gen(function* () {
         ),
       { discard: true },
     );
-    return { brought: pulled.messages.length > 0, accepting: inbound.enabled };
+    return { brought: pulled.messages.length > 0, accepting };
   });
 
   const follow = (link: { readonly environmentId: EnvironmentId; readonly label: string }) =>
