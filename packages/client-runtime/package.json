@@ -4,6 +4,10 @@
   "type": "module",
   "exports": {
     "./read-aloud": "./src/readAloud.ts",
+    "./personal-settings-sync": {
+      "types": "./src/personalSettingsSync.ts",
+      "default": "./src/personalSettingsSync.ts"
+    },
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",
       "default": "./src/navigationEntries.ts"

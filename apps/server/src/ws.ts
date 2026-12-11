@@ -7,6 +7,8 @@ import {
   type InfoItemId,
   OrchestrationDispatchCommandError,
   ProviderInstanceId,
+  ServerSettingsError,
+  clientPersonalSettingsOf,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -247,6 +249,7 @@ import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import * as PersonalSettings from "./personalSettings/PersonalSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
@@ -2182,6 +2185,7 @@ export const layerWsRpc = (
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const personalSettings = yield* PersonalSettings.PersonalSettings;
       const hostEnvironment = yield* HostProcess.Environment;
       const hostHome = yield* HostProcess.HomeDirectory;
       const sessionEditorTabs = yield* makeSessionEditorTabs({
@@ -3794,6 +3798,20 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(threadHandoff.cancel(input)),
             Effect.as({}),
+          ),
+        [WS_METHODS.serverGetPersonalSettings]: (_input) =>
+          personalSettings.document.pipe(Effect.map(clientPersonalSettingsOf)),
+        [WS_METHODS.serverRecordPersonalSettings]: ({ values }) =>
+          personalSettings.recordClientEdits(values).pipe(
+            Effect.map(clientPersonalSettingsOf),
+            Effect.mapError(
+              (cause) =>
+                new ServerSettingsError({
+                  settingsPath: "personal-settings.json",
+                  operation: "write-file",
+                  cause,
+                }),
+            ),
           ),
         [WS_METHODS.serverGetSettings]: (_input) =>
           Effect.map(serverSettings.getSettings, (settings) =>
