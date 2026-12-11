@@ -120,13 +120,26 @@ const backoff = Schedule.exponential("5 seconds").pipe(
     Effect.succeed(Duration.min(duration, Duration.minutes(10))),
   ),
 );
-const retryWithBackoff =
+// A failure that repeats unchanged is said once at warning level and then at debug, so a host
+// that can never hold an inhibitor does not report the same warning on every retry.
+export const retryWithBackoff =
   (message: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-    effect.pipe(
-      Effect.tapCause((cause) => Effect.logWarning(message, { cause })),
-      Effect.retry(backoff),
-    );
+    Effect.gen(function* () {
+      const lastFailure = yield* Ref.make<string | undefined>(undefined);
+      return yield* effect.pipe(
+        Effect.tapCause((cause) =>
+          Effect.gen(function* () {
+            const kind = String(Cause.squash(cause));
+            const repeated = (yield* Ref.getAndSet(lastFailure, kind)) === kind;
+            yield* repeated
+              ? Effect.logDebug(message, { cause })
+              : Effect.logWarning(message, { cause });
+          }),
+        ),
+        Effect.retry(backoff),
+      );
+    });
 
 class KeepAwakeInhibitorExited extends Schema.TaggedError<KeepAwakeInhibitorExited>()(
   "KeepAwakeInhibitorExited",
