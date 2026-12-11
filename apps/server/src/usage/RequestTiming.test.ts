@@ -1,9 +1,13 @@
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { readRequestTiming } from "./RequestTiming.ts";
+
+const EPOCH_MS = DateTime.toEpochMillis(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"));
+const at = (offsetMs: number) => DateTime.formatIso(DateTime.makeUnsafe(EPOCH_MS + offsetMs));
 
 const turnPayload = (input: {
   readonly id: string;
@@ -24,8 +28,8 @@ const turnPayload = (input: {
     completedAt: "2026-01-01T00:01:00.000Z",
     timing: {
       model: "m",
-      firstOutputAt: new Date(Date.UTC(2026, 0, 1) + input.firstOutputMs).toISOString(),
-      lastOutputAt: new Date(Date.UTC(2026, 0, 1) + input.lastOutputMs).toISOString(),
+      firstOutputAt: at(input.firstOutputMs),
+      lastOutputAt: at(input.lastOutputMs),
       ...(input.outputTokens === undefined ? {} : { outputTokens: input.outputTokens }),
     },
   });
