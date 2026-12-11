@@ -18,6 +18,7 @@ test(
     await browser.evaluate((key) => {
       window.localStorage.setItem(key, "dark");
       window.dispatchEvent(new StorageEvent("storage", { key, newValue: "dark" }));
+      return null;
     }, THEME_STORAGE_KEY);
 
     const heldByEnvironment = () =>
@@ -37,6 +38,7 @@ test(
         for (const stored of Object.keys(window.localStorage)) {
           if (stored.startsWith(prefix)) window.localStorage.removeItem(stored);
         }
+        return null;
       },
       { key: THEME_STORAGE_KEY, prefix: PERSONAL_BASELINE_PREFIX },
     );
