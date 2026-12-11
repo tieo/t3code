@@ -71,13 +71,17 @@ declare module "node:sqlite" {
   }
 }
 
-const layerTest = Layer.mergeAll(
-  ProjectionStore.layer.pipe(
-    Layer.provide(NodeCrypto.layerDigest),
-    Layer.provideMerge(SqlitePersistence.layerMemory),
-  ),
-  SqlitePersistence.layerMemory,
-);
+const layerWithWindowCache = (enabled: boolean) =>
+  Layer.mergeAll(
+    ProjectionStore.layer.pipe(
+      Layer.provide(NodeCrypto.layerDigest),
+      Layer.provide(Layer.succeed(ProjectionStore.SnapshotWindowCacheEnabled, enabled)),
+      Layer.provideMerge(SqlitePersistence.layerMemory),
+    ),
+    SqlitePersistence.layerMemory,
+  );
+// Most tests edit projection rows directly between reads, which no event announces.
+const layerTest = layerWithWindowCache(false);
 const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
   model: "gpt-5.4",
@@ -289,6 +293,58 @@ const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate
 
   return threadId;
 });
+
+it.effect("serves a fork's snapshot window from cache until it or its source gets an event", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const sourceId = yield* addRolledBackRecoveryCandidate("window-cache");
+    const source = yield* store.getThreadProjection(sourceId);
+    const forkId = ThreadId.make("thread:window-cache:fork");
+    yield* store.apply({
+      id: EventId.make("event:window-cache:fork"),
+      type: "thread.created",
+      threadId: forkId,
+      occurredAt: source.thread.createdAt,
+      payload: {
+        ...source.thread,
+        id: forkId,
+        forkedFrom: { type: "run", threadId: sourceId, runId: source.runs[0]!.id },
+      },
+    });
+    let version = 0;
+    const recordEvent = (streamId: ThreadId) => {
+      version += 1;
+      return sql`
+        INSERT INTO orchestration_events (
+          event_id, aggregate_kind, stream_id, stream_version, event_type,
+          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+        ) VALUES (
+          ${`window-cache:${version}`}, 'thread', ${streamId}, ${version}, 'thread.visited',
+          '2026-01-01T00:00:00.000Z', 'server', '{}', '{}', 2
+        )
+      `;
+    };
+    const builds = Effect.fnUntraced(function* () {
+      const { statements, tracer } = traceSqlStatements();
+      yield* store
+        .getThreadSnapshotWindow(forkId, { rowLimit: 10 })
+        .pipe(Effect.withTracer(tracer));
+      return statements.filter((statement) => statement.includes("WITH eligible")).length > 0;
+    });
+    // A thread with no recorded event has nothing to key a cache entry on.
+    assert.isTrue(yield* builds());
+    assert.isTrue(yield* builds());
+    yield* recordEvent(forkId);
+    assert.isTrue(yield* builds());
+    assert.isFalse(yield* builds());
+    yield* recordEvent(sourceId);
+    assert.isTrue(yield* builds());
+    assert.isFalse(yield* builds());
+    yield* recordEvent(forkId);
+    assert.isTrue(yield* builds());
+  }).pipe(Effect.provide(layerWithWindowCache(true))),
+);
 
 it.effect("routes full projection reads to readers and retains uncommitted writer state", () =>
   Effect.gen(function* () {
