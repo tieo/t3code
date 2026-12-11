@@ -412,25 +412,31 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.timeout(Duration.sum(PULL_WAIT, Duration.seconds(15))),
       );
-    yield* Effect.forEach(
+    const answered = yield* Effect.forEach(
       pulled.messages,
       (message) =>
         handle({ environmentId: link.environmentId, label: resolved.link.label }, message).pipe(
           Effect.flatMap((outcome) =>
             client.peerLink.outboxAck({ headers, payload: { id: message.id, outcome } }),
           ),
+          Effect.as(1),
           // An answer that did not arrive leaves the message queued there; the next pull
           // offers it again and the recorded outcome is answered, nothing is done twice.
           Effect.catchCause((cause) =>
             Effect.logWarning("Could not answer a linked environment's message", {
               environmentId: link.environmentId,
               cause,
-            }),
+            }).pipe(Effect.as(0)),
           ),
         ),
-      { discard: true },
     );
-    yield* notePull(link.environmentId, pulled.queued ?? null);
+    // What the pull counted, less what this round just answered.
+    yield* notePull(
+      link.environmentId,
+      pulled.queued === undefined
+        ? null
+        : Math.max(0, pulled.queued - answered.reduce((total, one) => total + one, 0)),
+    );
     return { brought: pulled.messages.length > 0, accepting };
   });
 
