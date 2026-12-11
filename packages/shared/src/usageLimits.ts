@@ -7,6 +7,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   type UsageLimitsReport,
   type ProviderInstanceId,
+  type RuntimeMode,
   type ProviderConsumeResetCreditInput,
   type ServerProviderSlashCommand,
   isProviderAvailable,
@@ -108,11 +109,48 @@ function antigravityBucketMeters(
   window: ServerProviderUsageWindow,
   model: string,
 ): boolean {
-  const slug = seat.models?.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-  const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
+  const family = antigravityModelFamily(seat, model);
   const pool = window.id.match(/^(gemini|3p)-/)?.[1];
   return (
     pool === undefined || family === undefined || (pool === "gemini") === (family === "gemini")
+  );
+}
+
+function antigravityModelFamily(seat: Pick<ServerProvider, "models">, model: string) {
+  const slug = seat.models?.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+  return slug.match(/^(gemini|claude|gpt)-/)?.[1];
+}
+
+/**
+ * Whether two models of one seat may draw on the same quota. Antigravity keeps Gemini apart from
+ * Claude and GPT whatever the readings say; every other seat's models may share a window.
+ */
+export function seatModelsMayShareQuota(
+  seat: Pick<ServerProvider, "driver" | "models">,
+  model: string,
+  other: string,
+): boolean {
+  if (seat.driver !== "antigravity") return true;
+  const family = antigravityModelFamily(seat, model);
+  const otherFamily = antigravityModelFamily(seat, other);
+  return (
+    family === undefined ||
+    otherFamily === undefined ||
+    (family === "gemini") === (otherFamily === "gemini")
+  );
+}
+
+/** Whether `seat` runs a thread in `runtimeMode` as it is: one that lists other modes clamps it to approval-required. */
+export function seatRunsRuntimeMode(
+  seat: Pick<ServerProvider, "supportedRuntimeModes">,
+  runtimeMode: RuntimeMode | undefined,
+): boolean {
+  const supported = seat.supportedRuntimeModes;
+  return (
+    runtimeMode === undefined ||
+    supported === undefined ||
+    supported.length === 0 ||
+    supported.includes(runtimeMode)
   );
 }
 
@@ -224,6 +262,7 @@ function chainSeatCandidates(
   group: string | undefined,
   projectId: ProjectId | null | undefined,
   limited: ReadonlyArray<ThreadUsageLimit> = [],
+  runtimeMode?: RuntimeMode,
 ) {
   const groupOf = (instanceId: ProviderInstanceId) =>
     settings.providerInstances[instanceId]?.seatGroup;
@@ -235,6 +274,8 @@ function chainSeatCandidates(
       !isProviderAvailable(seat) ||
       groupOf(seat.instanceId) !== group ||
       !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, seat.instanceId) ||
+      // A seat that lacks the thread's mode would clamp it to approval-required and stall it.
+      !seatRunsRuntimeMode(seat, runtimeMode) ||
       !chainEntryServedBy(entry, seat, group)
     )
       return [];
@@ -324,6 +365,8 @@ export function resolveNewThreadModelSelection(input: {
   readonly projectId?: ProjectId | null;
   /** The thread's own usage-limit records; a seat's model they name counts as full. */
   readonly limited?: ReadonlyArray<ThreadUsageLimit>;
+  /** The thread's runtime mode; a seat that does not run it never takes the thread. */
+  readonly runtimeMode?: RuntimeMode;
 }) {
   const selection = input.explicitSelection ?? input.defaultSelection;
   const unchanged = { selection, fallback: null, moved: false };
@@ -380,6 +423,7 @@ export function resolveNewThreadModelSelection(input: {
       group,
       input.projectId,
       limited,
+      input.runtimeMode,
     ),
   );
   if (
@@ -414,6 +458,7 @@ export function limitedSendSelection(input: {
   readonly settings: ServerSettings;
   readonly projectId: ProjectId | null;
   readonly limited?: ReadonlyArray<ThreadUsageLimit>;
+  readonly runtimeMode?: RuntimeMode;
 }): ModelSelection | null {
   if (!input.settings.continueLimitedThreadsDownModelChain || input.modelChain.length < 2) {
     return null;
@@ -433,6 +478,7 @@ export function limitedSendSelection(input: {
     settings: input.settings,
     projectId: input.projectId,
     ...(input.limited === undefined ? {} : { limited: input.limited }),
+    ...(input.runtimeMode === undefined ? {} : { runtimeMode: input.runtimeMode }),
   });
   return resolution.fallback === null ? null : resolution.selection;
 }
