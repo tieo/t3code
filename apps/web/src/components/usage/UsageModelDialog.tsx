@@ -203,11 +203,15 @@ function ModelRequestTimingStats({
   const locale = useLocale();
   const source = environments.find((env) => env.isConnected && env.canReadDiagnostics);
   const { data } = useEnvironmentQuery(
-    source === undefined ? null : serverEnvironment.requestTiming({ environmentId: source.environmentId, input: {} }),
+    source === undefined
+      ? null
+      : serverEnvironment.requestTiming({ environmentId: source.environmentId, input: {} }),
     m,
   );
   const driver = PROVIDER_PRESENTATION[model.provider].driverKind;
-  const timing = data?.models.find((entry) => entry.driver === driver && entry.model === model.model);
+  const timing = data?.models.find(
+    (entry) => entry.driver === driver && entry.model === model.model,
+  );
   if (timing === undefined || timing.turns === 0) return null;
 
   const row = (stat: RequestTimingStat | null, format: (value: number) => string) =>
@@ -218,8 +222,9 @@ function ModelRequestTimingStats({
           detail: gt`90% under ${{ value: format(stat.p90) }}`,
         };
   const startup = row(timing.startupMs, (value) => formatStartup(value, locale));
-  const speed = row(timing.tokensPerSecond, (value) =>
-    gt`${{ rate: Math.round(value).toLocaleString(locale) }} tokens/s`,
+  const speed = row(
+    timing.tokensPerSecond,
+    (value) => gt`${{ rate: Math.round(value).toLocaleString(locale) }} tokens/s`,
   );
   const stats = [
     { label: gt`Startup time`, ...startup },

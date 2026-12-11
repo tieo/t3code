@@ -65,18 +65,26 @@ describe("timing of an ended turn", () => {
 
   it("does not take a partial or unavailable count for a total", () => {
     for (const usageStatus of ["partial", "unavailable"]) {
-      expect(reportedOutputTokens(turn({ turnTokenUsage: { usageStatus, outputTokens: 7 } }))).toBeUndefined();
+      expect(
+        reportedOutputTokens(turn({ turnTokenUsage: { usageStatus, outputTokens: 7 } })),
+      ).toBeUndefined();
     }
   });
 
   it("still records an interrupted turn, marked by its status", () => {
-    expect(timingOfEndedTurn({ turn: turn({ status: "interrupted" }), span, model: "m" })).toBeDefined();
+    expect(
+      timingOfEndedTurn({ turn: turn({ status: "interrupted" }), span, model: "m" }),
+    ).toBeDefined();
   });
 
   it("records nothing for a running turn, one without output, or without a start", () => {
-    expect(timingOfEndedTurn({ turn: turn({ status: "running" }), span, model: "m" })).toBeUndefined();
+    expect(
+      timingOfEndedTurn({ turn: turn({ status: "running" }), span, model: "m" }),
+    ).toBeUndefined();
     expect(timingOfEndedTurn({ turn: turn(), span: undefined, model: "m" })).toBeUndefined();
-    expect(timingOfEndedTurn({ turn: turn({ startedAt: null }), span, model: "m" })).toBeUndefined();
+    expect(
+      timingOfEndedTurn({ turn: turn({ startedAt: null }), span, model: "m" }),
+    ).toBeUndefined();
     expect(timingOfEndedTurn({ turn: turn(), span, model: undefined })).toBeUndefined();
   });
 });
