@@ -127,6 +127,7 @@ import {
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
+import { makeSnapshotWindowCache, snapshotWindowCacheKey } from "./ThreadSnapshotWindowCache.ts";
 import {
   isFoldableTurnItemCandidate,
   isFoldableWorkItem,
@@ -2876,10 +2877,17 @@ const isInlineWorkOutput = (payloadJson: string) => {
 
 type ProjectionStoreServices = SqlClient.SqlClient | Digest.Digest;
 
+/** Tests that edit projection rows without events turn the window cache off; it keys on events. */
+export const SnapshotWindowCacheEnabled = Context.Reference<boolean>(
+  "t3/orchestration-v2/ProjectionStore/SnapshotWindowCacheEnabled",
+  { defaultValue: () => true },
+);
+
 export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreServices> = Layer.effect(
   ProjectionStoreV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const windowCacheEnabled = yield* SnapshotWindowCacheEnabled;
     const digests = yield* Digest.Digest;
     // The fork's own index, kept out of the numbered migrations so upstream's numbering never
     // collides: an import looks up the thread of each transcript's session by its native id.
@@ -12885,6 +12893,52 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (...args: Args): Effect.Effect<A, E, R> =>
         method(...args).pipe(NodeSqliteClient.readOnly);
 
+    const snapshotWindowCache = makeSnapshotWindowCache<
+      Effect.Success<ReturnType<ProjectionStoreV2Shape["getThreadSnapshotWindow"]>>,
+      ProjectionStoreV2Error
+    >({});
+    // Source threads count: a fork's window reads their rows, and their events change it.
+    const readThreadWindowVersion = (threadId: ThreadId) =>
+      sql<{ readonly thread_id: string; readonly sequence: number | null }>`
+        WITH RECURSIVE lineage(thread_id, depth) AS (
+          SELECT ${threadId}, 0
+          UNION
+          SELECT json_extract(source.payload_json, '$.forkedFrom.threadId'), lineage.depth + 1
+          FROM lineage
+          JOIN orchestration_v2_projection_threads AS source ON source.thread_id = lineage.thread_id
+          WHERE json_extract(source.payload_json, '$.forkedFrom.type') = 'run'
+            AND lineage.depth < 16
+        )
+        SELECT DISTINCT lineage.thread_id AS thread_id, (
+          SELECT MAX(sequence)
+          FROM orchestration_events
+          WHERE application_event_version = 2
+            AND aggregate_kind = 'thread'
+            AND stream_id = lineage.thread_id
+        ) AS sequence
+        FROM lineage
+        ORDER BY lineage.thread_id
+      `.pipe(
+        Effect.map((rows) =>
+          rows.find((row) => row.thread_id === threadId)?.sequence == null
+            ? null
+            : rows.map((row) => `${row.thread_id}:${row.sequence ?? 0}`).join("|"),
+        ),
+        NodeSqliteClient.readOnly,
+        Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })),
+      );
+    const getThreadSnapshotWindowCached: ProjectionStoreV2Shape["getThreadSnapshotWindow"] = (
+      threadId,
+      options,
+    ) =>
+      !windowCacheEnabled
+        ? readOnReader(getThreadSnapshotWindow)(threadId, options)
+        : snapshotWindowCache.get(
+            snapshotWindowCacheKey(threadId, options),
+            readThreadWindowVersion(threadId),
+            readOnReader(getThreadSnapshotWindow)(threadId, options),
+          );
+
     return {
       apply,
       getAgentAwarenessSnapshot: readOnReader(getAgentAwarenessSnapshot),
@@ -12956,7 +13010,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
       getThreadSnapshot: readOnReader(getThreadSnapshot),
-      getThreadSnapshotWindow: readOnReader(getThreadSnapshotWindow),
+      getThreadSnapshotWindow: getThreadSnapshotWindowCached,
       getTimelinePage: readOnReader(getTimelinePage),
       getThreadHistoryPage: readOnReader(getThreadHistoryPage),
       searchThread: readOnReader(searchThread),
