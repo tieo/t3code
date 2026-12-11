@@ -67,17 +67,24 @@ type MessageDispatchMode = Extract<
 export function isProviderSignOutPrompt(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
+  readonly linkedSender?: unknown;
 }): boolean {
-  return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
+  return (
+    message.attachments.length === 0 &&
+    message.linkedSender === undefined &&
+    message.text.trim().toLowerCase() === "/logout"
+  );
 }
 
 export function isNativeMaintenanceCommand(message: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
+  readonly linkedSender?: unknown;
 }): boolean {
   return (
     message.attachments.length === 0 &&
+    message.linkedSender === undefined &&
     ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
   );
 }

@@ -115,6 +115,7 @@ describe("V2 preview upgrade", () => {
         [134, "ExportOrder"],
         [135, "ExportOrderRestamp"],
         [136, "LinkerOutbox"],
+        [137, "LinkerSendHardening"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
