@@ -508,6 +508,7 @@ import {
   ListTextGeneratorModelsResult,
   TextGeneratorError,
 } from "./settings.ts";
+import { PersonalSettingsDocument } from "./personalSettings.ts";
 import {
   WorkflowAnswerInput,
   WorkflowRequestError,
@@ -734,6 +735,8 @@ export const WS_METHODS = {
   peerLinksPairLink: "peerLinks.pairLink",
   peerLinksPairForward: "peerLinks.pairForward",
   serverGetSettings: "server.getSettings",
+  serverGetPersonalSettings: "server.getPersonalSettings",
+  serverRecordPersonalSettings: "server.recordPersonalSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
@@ -1258,6 +1261,19 @@ const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, 
 const WsServerGetSettingsRpc = Rpc.make(WS_METHODS.serverGetSettings, {
   payload: Schema.Struct({}),
   success: ServerSettings,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+/** The client-owned part of the person's synced settings, as this environment holds it. */
+const WsServerGetPersonalSettingsRpc = Rpc.make(WS_METHODS.serverGetPersonalSettings, {
+  payload: Schema.Struct({}),
+  success: PersonalSettingsDocument,
+  error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+const WsServerRecordPersonalSettingsRpc = Rpc.make(WS_METHODS.serverRecordPersonalSettings, {
+  payload: Schema.Struct({ values: Schema.Record(Schema.String, Schema.Unknown) }),
+  success: PersonalSettingsDocument,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
@@ -3031,6 +3047,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,
   WsServerGetSettingsRpc,
+  WsServerGetPersonalSettingsRpc,
+  WsServerRecordPersonalSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,
   WsPeerLinksListRpc,
