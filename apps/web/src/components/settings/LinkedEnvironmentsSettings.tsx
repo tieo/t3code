@@ -47,6 +47,7 @@ import {
 } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
+import { LinkInboundControl } from "./LinkInboundControl";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
@@ -220,6 +221,7 @@ function LinkedEnvironmentRow({
           </div>
         ) : null}
       </div>
+      <LinkInboundControl environmentId={environmentId} link={link} />
     </div>
   );
 }
