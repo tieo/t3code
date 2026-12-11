@@ -381,7 +381,9 @@ it.layer(PathMigration.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
           );
           assert.equal(error._tag, "PathMoveCollisionError");
           assert.include(error.message, `${CODE}/cardiag-t3-pilot`);
-          assert.isAbove(error.folders.length, 1);
+          if (error._tag === "PathMoveCollisionError") {
+            assert.isAbove(error.folders.length, 1);
+          }
           assert.deepEqual(yield* storedState(databasePath), before);
         }
       }).pipe(Effect.scoped),
