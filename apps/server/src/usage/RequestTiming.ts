@@ -13,7 +13,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-const decodeTurn = Schema.decodeUnknownOption(Schema.fromJsonString(OrchestrationV2ProviderTurnJson));
+const decodeTurn = Schema.decodeUnknownOption(
+  Schema.fromJsonString(OrchestrationV2ProviderTurnJson),
+);
 
 // Enough completed turns that every model in use fills its window; older turns never count.
 const SCAN_LIMIT = 2000;
