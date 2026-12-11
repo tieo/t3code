@@ -880,6 +880,15 @@ export const OrchestratorMcpEnvironmentLink = Schema.Struct({
   access: AuthMcpClientAccess,
   expiresAt: IsoDateTime,
   lastError: Schema.NullOr(Schema.String),
+  /**
+   * `linker`: the environment that linked this one. It has no access level here: it takes messages
+   * to its threads and thread searches, carried over its own link.
+   */
+  via: Schema.optional(Schema.Literals(["link", "linker"])),
+  /** For `linker`: messages queued for it, not yet picked up. */
+  queued: Schema.optional(Schema.Int),
+  /** For `linker`: whether it takes messages from this environment. False while its switch is off. */
+  accepting: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpEnvironmentLink = typeof OrchestratorMcpEnvironmentLink.Type;
 

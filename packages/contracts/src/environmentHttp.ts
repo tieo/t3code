@@ -97,6 +97,12 @@ import {
   PeerLinkClientPairingCredential,
   PeerLinkClientPairingRequest,
 } from "./peerLink.ts";
+import {
+  LinkerOutboxAck,
+  LinkerOutboxAckResult,
+  LinkerOutboxPullRequest,
+  LinkerOutboxPullResult,
+} from "./peerLinkOutbox.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   OrchestrationV2ShellHttpSnapshot,
@@ -1247,6 +1253,30 @@ class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink")
       headers: OptionalBearerHeaders,
       payload: PeerLinkClientPairingRequest,
       success: PeerLinkClientPairingCredential,
+      error: [
+        EnvironmentHttpUnauthorizedError,
+        EnvironmentHttpForbiddenError,
+        EnvironmentHttpInternalServerError,
+      ],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("outboxPull", "/api/peer-link/outbox/pull", {
+      headers: OptionalBearerHeaders,
+      payload: LinkerOutboxPullRequest,
+      success: LinkerOutboxPullResult,
+      error: [
+        EnvironmentHttpUnauthorizedError,
+        EnvironmentHttpForbiddenError,
+        EnvironmentHttpInternalServerError,
+      ],
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("outboxAck", "/api/peer-link/outbox/ack", {
+      headers: OptionalBearerHeaders,
+      payload: LinkerOutboxAck,
+      success: LinkerOutboxAckResult,
       error: [
         EnvironmentHttpUnauthorizedError,
         EnvironmentHttpForbiddenError,
