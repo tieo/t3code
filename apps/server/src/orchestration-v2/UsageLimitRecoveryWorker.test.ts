@@ -17,6 +17,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -31,6 +32,10 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import {
+  OrchestratorCommandPreviouslyRejectedError,
+  OrchestratorDispatchError,
+} from "./Orchestrator.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import { tellUserRefusal } from "@t3tools/contracts";
 import { delegateLimitHold } from "./DelegatedLimitWait.ts";
@@ -889,12 +894,179 @@ describe("seatMoveCommands", () => {
         ["message.dispatch"],
       );
     });
+
+    describe("one Antigravity seat with a pool per model family", () => {
+      const onAgyClaude = context({
+        failedInstanceId: agy,
+        failedModel: "claude-opus",
+        currentModelSelection: toClaude,
+        limitedInstances: [
+          { instanceId: agy, resetAt: thread.usageLimitResetAt!, model: "claude-opus" },
+        ],
+      });
+      const geminiFirst = {
+        ...chainOn,
+        chain: [
+          { driver: antigravity, model: "claude-opus", seatGroup: "personal" },
+          { driver: antigravity, model: "gemini-neon", seatGroup: "personal" },
+        ],
+      };
+      const toGemini = { instanceId: agy, model: "gemini-neon" };
+      const bucket = (id: string, usedPercent: number) =>
+        window(usedPercent, { id, resetsAt: thread.usageLimitResetAt! });
+
+      it("keeps the thread on the seat for the sibling pool that has room", () => {
+        const providers = [
+          agySeat("agy-a", [bucket("3p-5h", 100), bucket("gemini-5h", 20)]),
+          provider("claude-a", [window(10)]),
+        ];
+        assert.deepStrictEqual(
+          switchTarget(walk(providers, { context: onAgyClaude, rule: geminiFirst })),
+          toGemini,
+        );
+      });
+
+      it("treats the sibling pool as unknown, not full, while the seat's readings are missing", () => {
+        for (const readings of [[], null] as const) {
+          assert.deepStrictEqual(
+            switchTarget(
+              walk(
+                [
+                  agySeat(
+                    "agy-a",
+                    readings ?? [],
+                    readings === null ? { usageLimits: undefined } : {},
+                  ),
+                ],
+                {
+                  context: onAgyClaude,
+                  rule: geminiFirst,
+                },
+              ),
+            ),
+            toGemini,
+          );
+        }
+      });
+    });
   });
 
   it("leaves a failure whose reset passed to the plain resume", () => {
     const passed = failedThread(2 * HOUR_MS, HOUR_MS);
     const providers = [source, provider("claude-b", [window(10)])];
     assert.isNull(seatMoveCommands(passed, context(), providers, nowMs, groups, moveOn));
+  });
+
+  describe("a limit that reports no reset time", () => {
+    // Cursor rate limits, ACP -32003 errors and Antigravity QUOTA_EXHAUSTED without a retry delay.
+    const noReset = (failedAgoMs: number) => ({
+      ...failedThread(failedAgoMs, 0),
+      usageLimitResetAt: null,
+    });
+    const noResetContext = context({ limitedInstances: [] });
+
+    it("moves to another seat with room: moving needs no timestamp", () => {
+      const providers = [source, provider("claude-b", [window(10)])];
+      assert.deepStrictEqual(
+        switchTarget(
+          seatMoveCommands(noReset(5 * 60_000), noResetContext, providers, nowMs, groups, moveOn),
+        ),
+        { instanceId: ProviderInstanceId.make("claude-b"), model: "claude-opus" },
+      );
+    });
+
+    it("stays put when no seat has room, and once the failure is old", () => {
+      assert.isNull(
+        seatMoveCommands(noReset(5 * 60_000), noResetContext, [source], nowMs, groups, moveOn),
+      );
+      // A failure from hours ago says nothing about the seat now.
+      assert.isNull(
+        seatMoveCommands(
+          noReset(5 * HOUR_MS),
+          noResetContext,
+          [source, provider("claude-b", [window(10)])],
+          nowMs,
+          groups,
+          moveOn,
+        ),
+      );
+    });
+  });
+
+  describe("a thread the user snoozed by hand", () => {
+    const providers = [source, provider("claude-b", [window(10)])];
+    const snoozed = (snooze: boolean | null) => ({
+      ...thread,
+      snoozedUntil: DateTime.makeUnsafe(nowMs + 2 * HOUR_MS),
+      limitRecovery:
+        snooze === null
+          ? null
+          : {
+              runId: thread.latestRunId!,
+              resetAt: thread.usageLimitResetAt!,
+              autoResume: false,
+              snooze,
+            },
+    });
+
+    it("is never woken to move; a snooze the limit set itself moves with the thread", () => {
+      assert.isNull(seatMoveCommands(snoozed(null), context(), providers, nowMs, groups, moveOn));
+      assert.isNull(seatMoveCommands(snoozed(false), context(), providers, nowMs, groups, moveOn));
+      assert.deepStrictEqual(
+        switchTarget(seatMoveCommands(snoozed(true), context(), providers, nowMs, groups, moveOn)),
+        { instanceId: ProviderInstanceId.make("claude-b"), model: "claude-opus" },
+      );
+      assert.isNotNull(seatMoveCommands(thread, context(), providers, nowMs, groups, moveOn));
+    });
+  });
+
+  describe("a thread whose runtime mode the target seat lacks", () => {
+    const withModes = (id: string, modes: ServerProvider["supportedRuntimeModes"]) =>
+      provider(id, [window(10)], modes === undefined ? {} : { supportedRuntimeModes: modes });
+    const unattended = context({ runtimeMode: "auto-accept-edits" });
+
+    it("takes only a seat that runs the thread's mode, never one that would clamp it", () => {
+      const clamps = withModes("claude-b", ["approval-required", "full-access"]);
+      const fits = withModes("claude-c", ["approval-required", "auto-accept-edits"]);
+      assert.deepStrictEqual(
+        switchTarget(
+          seatMoveCommands(thread, unattended, [source, clamps, fits], nowMs, groups, moveOn),
+        ),
+        { instanceId: ProviderInstanceId.make("claude-c"), model: "claude-opus" },
+      );
+      assert.isNull(seatMoveCommands(thread, unattended, [source, clamps], nowMs, groups, moveOn));
+    });
+
+    it("treats a seat that lists no modes as running any, and an approval thread fits anywhere", () => {
+      for (const unlisted of [undefined, [] as const]) {
+        assert.equal(
+          switchTarget(
+            seatMoveCommands(
+              thread,
+              unattended,
+              [source, withModes("claude-b", unlisted)],
+              nowMs,
+              groups,
+              moveOn,
+            ),
+          )?.instanceId,
+          "claude-b",
+        );
+      }
+      assert.equal(
+        switchTarget(
+          seatMoveCommands(
+            thread,
+            context({ runtimeMode: "approval-required" }),
+            [source, withModes("claude-b", ["approval-required"])],
+            nowMs,
+            groups,
+            moveOn,
+          ),
+        )?.instanceId,
+        "claude-b",
+      );
+    });
   });
 });
 
@@ -1650,3 +1822,149 @@ it.effect("a delegate's hold item leaves once the delegate no longer holds", () 
     assert.deepStrictEqual(endedKeys, ["delegate-limit:thread:gone"]);
   }),
 );
+
+describe("a seat move the orchestrator refused", () => {
+  const claudeAgent = ProviderDriverKind.make("claudeAgent");
+  const seatA = ProviderInstanceId.make("claude-a");
+  const seatB = ProviderInstanceId.make("claude-b");
+  const seat = (instanceId: ProviderInstanceId, usedPercent: number) =>
+    ({
+      instanceId,
+      driver: claudeAgent,
+      enabled: true,
+      status: "ready",
+      models: [{ slug: "claude-opus", name: "Opus", isCustom: false }],
+      usageLimits: {
+        checkedAt: "2026-10-19T11:59:00.000Z",
+        windows: [{ id: "session", kind: "session", label: "Session", usedPercent }],
+      },
+    }) as unknown as ServerProvider;
+  const sweepTwice = (input: {
+    readonly current: ProviderInstanceId;
+    readonly refuse: (
+      command: OrchestrationV2ServerCommand,
+    ) => OrchestratorDispatchError | OrchestratorCommandPreviouslyRejectedError | undefined;
+  }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const thread = failedThread(HOUR_MS, -3 * HOUR_MS);
+      const sent: Array<string> = [];
+      const logs: Array<{ readonly level: string; readonly message: unknown }> = [];
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const logger = Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn" || logLevel === "Info") logs.push({ level: logLevel, message });
+      });
+      const layer = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Scheduler.layer,
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getLimitRecoveryCandidates: () => Effect.succeed([thread]),
+              getLimitRecoveryWakeAt: () => Effect.succeed(null),
+              getSeatMoveContext: () =>
+                Effect.succeed({
+                  failedInstanceId: seatA,
+                  failedModel: "claude-opus",
+                  currentModelSelection: { instanceId: input.current, model: "claude-opus" },
+                  limitedInstances: [],
+                }),
+            }),
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              dispatch: (command) =>
+                Effect.suspend(() => {
+                  sent.push(command.commandId);
+                  const refusal = input.refuse(command);
+                  return refusal === undefined ? Effect.void : Effect.fail(refusal);
+                }) as never,
+            }),
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              streamDomainEvents: Stream.fromQueue(events),
+              autoArmLimitRecovery: () => Effect.void as never,
+            }),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed([seat(seatA, 100), seat(seatB, 10)]),
+              streamChanges: Stream.never,
+            }),
+            noInfoItems,
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.succeed({
+                autoResumeLimitedThreads: false,
+                snoozeLimitedThreads: false,
+                moveLimitedThreads: true,
+                limitWaitForResetMinutes: 60,
+                modelChain: [],
+                continueLimitedThreadsDownModelChain: false,
+                providerInstances: {
+                  [seatA]: { driver: claudeAgent, seatGroup: "personal" },
+                  [seatB]: { driver: claudeAgent, seatGroup: "personal" },
+                },
+                projectSettingsOverrides: {},
+              } as never),
+              streamChanges: Stream.never,
+            }),
+          ),
+        ),
+        Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false })),
+      );
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("1 second");
+        // The thread's failure is still its latest: a run event wakes the next sweep.
+        yield* Queue.offer(events, { type: "run.updated", payload: { status: "failed" } } as never);
+        yield* TestClock.adjust("10 seconds");
+      }).pipe(Effect.provide(layer));
+      const refusals = logs.filter((log) =>
+        String(log.message).includes("limit-recovery.plan-refused"),
+      );
+      return {
+        sent,
+        refusals: refusals.map((log) => log.level),
+        warnings: logs.filter((log) => log.level === "Warn"),
+      };
+    });
+  const stale = (command: OrchestrationV2ServerCommand) =>
+    new OrchestratorDispatchError({
+      commandId: command.commandId,
+      commandType: command.type,
+      cause: "Thread thread:limited started work since this switch was planned.",
+    });
+
+  it.effect("drops a switch the guard refused as stale and never sends it again", () =>
+    Effect.gen(function* () {
+      const result = yield* sweepTwice({
+        current: seatA,
+        refuse: (command) => (command.type === "provider.switch" ? stale(command) : undefined),
+      });
+      assert.deepStrictEqual(result.sent, [
+        `${ProjectionStore.SEAT_MOVE_COMMAND_PREFIX}thread:limited:run:limited:claude-b`,
+      ]);
+      assert.deepStrictEqual(result.refusals, ["Info"]);
+      assert.deepStrictEqual(result.warnings, []);
+    }),
+  );
+
+  it.effect("drops a command id the orchestrator rejected before, as after a restart", () =>
+    Effect.gen(function* () {
+      const result = yield* sweepTwice({
+        current: seatA,
+        refuse: (command) =>
+          new OrchestratorCommandPreviouslyRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            detail: "Thread thread:limited started work since this switch was planned.",
+          }),
+      });
+      assert.strictEqual(result.sent.length, 1);
+      assert.deepStrictEqual(result.refusals, ["Info"]);
+      assert.deepStrictEqual(result.warnings, []);
+    }),
+  );
+
+  it.effect("drops a refused continue on the seat the thread already moved to", () =>
+    Effect.gen(function* () {
+      const result = yield* sweepTwice({ current: seatB, refuse: stale });
+      assert.deepStrictEqual(result.sent, ["seat-move-resume:thread:limited:run:limited"]);
+      assert.deepStrictEqual(result.refusals, ["Info"]);
+      assert.deepStrictEqual(result.warnings, []);
+    }),
+  );
+});

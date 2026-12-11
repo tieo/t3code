@@ -85,6 +85,7 @@ import {
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { HubPoolReadings } from "../usage/UsageLimitSources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
@@ -674,6 +675,7 @@ const make = Effect.gen(function* () {
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const worktreeRestore = yield* ThreadWorktreeRestore;
   const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
+  const hubPools = yield* HubPoolReadings;
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
 
   const assertProviderInstanceEnabled: ThreadManagementServiceShape["assertProviderInstanceEnabled"] =
@@ -938,11 +940,14 @@ const make = Effect.gen(function* () {
             current,
             requested: sent.modelSelection,
             modelChain: settings.modelChain,
-            providers: yield* providerRegistry.value.getProviders,
+            providers: yield* Effect.flatMap(providerRegistry.value.getProviders, (read) =>
+              hubPools.apply(read, nowMs),
+            ),
             now: nowMs,
             settings,
             projectId: thread.projectId,
             limited,
+            runtimeMode: thread.runtimeMode,
           });
           return target === null
             ? sent
