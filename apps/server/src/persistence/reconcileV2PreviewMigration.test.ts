@@ -113,6 +113,7 @@ describe("V2 preview upgrade", () => {
         [132, "DropCommandReceiptSequenceIndex"],
         [133, "StripStoredToolOutputImageBytes"],
         [134, "ExportOrder"],
+        [135, "ExportOrderRestamp"],
         [140, "RefreshLinkLabelSearchText"],
         [141, "ScheduledTaskGateScript"],
       ]);
