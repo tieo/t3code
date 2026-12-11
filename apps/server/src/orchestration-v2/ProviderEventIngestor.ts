@@ -4,6 +4,7 @@ import {
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
   type OrchestrationV2PlanArtifact,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -41,6 +42,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { makeProviderFailureTurnItem } from "@t3tools/provider-core/server/failure";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { stripUnservedToolOutputImageBytes } from "./toolOutputImageBytes.ts";
+import { makeTurnOutputTracker, timingOfEndedTurn } from "./turnTiming.ts";
 import { boundFileChangeForStorage } from "./WireProjection.ts";
 
 export class ProviderEventNormalizeError extends Schema.TaggedError<ProviderEventNormalizeError>()(
@@ -260,6 +262,37 @@ export const layer: Layer.Layer<
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
+    const turnOutput = makeTurnOutputTracker();
+
+    // The model the run asked for, for a provider that does not name the one it ran.
+    const requestedModel = Effect.fn("ProviderEventIngestor.requestedModel")(
+      function* (input: ProviderEventIngestInput) {
+        const { runs } =
+          input.runId === undefined
+            ? { runs: [] }
+            : yield* projections.getThreadRecords(input.threadId, ["runs"], {
+                runIds: [input.runId],
+              });
+        return (
+          runs[0]?.modelSelection ?? (yield* projections.getThread(input.threadId)).modelSelection
+        ).model;
+      },
+      Effect.orElseSucceed(() => undefined),
+    );
+
+    const withTurnTiming = Effect.fn("ProviderEventIngestor.withTurnTiming")(function* (
+      input: ProviderEventIngestInput,
+      providerTurn: OrchestrationV2ProviderTurn,
+    ) {
+      const span = turnOutput.get(providerTurn.id);
+      if (span === undefined) return providerTurn;
+      const timing = timingOfEndedTurn({
+        turn: providerTurn,
+        span,
+        model: providerTurn.model ?? (yield* requestedModel(input)),
+      });
+      return timing === undefined ? providerTurn : { ...providerTurn, timing };
+    });
 
     const makeDomainEvent =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -553,7 +586,8 @@ export const layer: Layer.Layer<
                     })),
                   ];
             }
-            case "provider_turn.updated":
+            case "provider_turn.updated": {
+              const providerTurn = yield* withTurnTiming(input, input.event.providerTurn);
               return [
                 ...(["completed", "interrupted", "failed", "cancelled"].includes(
                   input.event.providerTurn.status,
@@ -568,10 +602,11 @@ export const layer: Layer.Layer<
                 yield* makeDomainEvent(input, {
                   type: "provider-turn.updated",
                   ...(input.event.threadId === undefined ? {} : { threadId: input.event.threadId }),
-                  payload: input.event.providerTurn,
-                  nodeId: input.event.providerTurn.nodeId,
+                  payload: providerTurn,
+                  nodeId: providerTurn.nodeId,
                 }),
               ];
+            }
             case "node.updated":
               // Adapters send an unchanged node again with each text delta. Compare with the
               // stored node, not the last one sent, because the server also writes nodes.
@@ -606,6 +641,7 @@ export const layer: Layer.Layer<
                 }),
               ];
             case "turn_item.updated":
+              turnOutput.observe(input.event.turnItem, DateTime.formatIso(yield* DateTime.now));
               return [
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
