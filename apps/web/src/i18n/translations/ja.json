@@ -16947,13 +16947,13 @@
   "bdae32dec31fc29e": "過去 1 日に配信",
   "4e97268cff114a0f": ["過去 1 日に配信、最新は ", ["when"]],
   "310586b81f8214e9": "読み取れませんでした",
-  "f0c957cc52927ef0": ["At most ", ["count"], " a day"],
-  "bc53e5e368e193ac": ["Environment id ", ["id"]],
+  "f0c957cc52927ef0": ["1日あたり最大 ", ["count"], " 件"],
+  "bc53e5e368e193ac": ["環境 ID ", ["id"]],
   "ffdacca41b3a9d1f": [["title"], " でのメッセージの受け取りを止める"],
   "9a8fb28d671519f0": [
-    "Messages from the other machine reach ",
+    "もう一方のマシンからのメッセージが ",
     ["title"],
-    ", which can run commands without asking"
+    " に届きます。このスレッドは確認なしでコマンドを実行できます"
   ],
   "62ab26d95a697fc3": "メッセージを受け取るスレッドを選択",
   "8b479a8cc85ec5d8": "スレッドを検索",

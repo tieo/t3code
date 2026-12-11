@@ -19217,13 +19217,13 @@
   "bdae32dec31fc29e": "Dostarczone w ostatniej dobie",
   "4e97268cff114a0f": ["Dostarczone w ostatniej dobie, ostatnia ", ["when"]],
   "310586b81f8214e9": "Nie udało się odczytać",
-  "f0c957cc52927ef0": ["At most ", ["count"], " a day"],
-  "bc53e5e368e193ac": ["Environment id ", ["id"]],
+  "f0c957cc52927ef0": ["Najwyżej ", ["count"], " dziennie"],
+  "bc53e5e368e193ac": ["Identyfikator środowiska ", ["id"]],
   "ffdacca41b3a9d1f": ["Przestań przyjmować wiadomości w ", ["title"]],
   "9a8fb28d671519f0": [
-    "Messages from the other machine reach ",
+    "Wiadomości z drugiego komputera trafiają do ",
     ["title"],
-    ", which can run commands without asking"
+    ", który może wykonywać polecenia bez pytania"
   ],
   "62ab26d95a697fc3": "Wybierz wątek przyjmujący wiadomości",
   "8b479a8cc85ec5d8": "Szukaj w wątkach",
