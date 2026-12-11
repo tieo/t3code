@@ -15,7 +15,7 @@ import { OrchestrationV2LinkedSender } from "./orchestrationV2.ts";
  * linked side never holds a credential for it. Only these operations exist; the linking side
  * refuses any other.
  */
-export const LINKER_OUTBOX_OPERATIONS = ["send", "search"] as const;
+const LINKER_OUTBOX_OPERATIONS = ["send", "search"] as const;
 export type LinkerOutboxOperation = (typeof LINKER_OUTBOX_OPERATIONS)[number];
 
 /** Largest message text the outbox takes and the linking side accepts. */
@@ -106,9 +106,7 @@ export class PeerLinkInboundError extends Schema.TaggedError<PeerLinkInboundErro
 export const PeerLinkInboundState = Schema.Struct({
   environmentId: EnvironmentId,
   enabled: Schema.Boolean,
-  threads: Schema.Array(
-    Schema.Struct({ threadId: ThreadId, title: Schema.NullOr(Schema.String) }),
-  ),
+  threads: Schema.Array(Schema.Struct({ threadId: ThreadId, title: Schema.NullOr(Schema.String) })),
   /** Messages the linked environment delivered here in the last day. */
   deliveredLastDay: NonNegativeInt,
   lastDeliveryAt: Schema.NullOr(IsoDateTime),
