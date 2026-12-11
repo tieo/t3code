@@ -1,11 +1,15 @@
 import { useAtomValue } from "@effect/atom-react";
 import { seenDwellMs } from "@t3tools/client-runtime/state/info-items";
-import { type ZenRowItem, zenThreadPins } from "@t3tools/client-runtime/state/zen-overview";
+import {
+  type ZenRowItem,
+  zenPinPage,
+  zenPinStep,
+  zenThreadPins,
+} from "@t3tools/client-runtime/state/zen-overview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Text, View, type ViewRef } from "nitro-ui-renderer";
+import { ScrollView, ScrollViewContent, Text, View, type ViewRef } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
@@ -22,14 +26,52 @@ import { isUnreadResult, TYPE_ICON, typeLabel } from "./zenPresentation.ts";
 import { ActControls, DecideControls } from "./ZenOverviewRow.tsx";
 import { markSeen } from "./zenState.ts";
 
-/** More would push the conversation off a phone screen; the rest are a tap away. */
-const MAX_PINS = 3;
+/** About 40 % of a phone screen; a longer card scrolls inside. */
+const MAX_BODY_HEIGHT = 240;
 
 const subscribeAppState = (onChange: () => void) => onAppStateChange(onChange);
 const appActive = () => currentAppState() === "active";
 
+function Pager(props: {
+  readonly index: number;
+  readonly total: number;
+  readonly onStep: (delta: -1 | 1) => void;
+}) {
+  const theme = useTheme();
+  const step = (delta: -1 | 1, icon: string) => {
+    const disabled = props.index + delta < 0 || props.index + delta >= props.total;
+    return (
+      <Pressable
+        onPress={disabled ? () => {} : () => props.onStep(delta)}
+        layout={{
+          width: 32,
+          height: 32,
+          margin: -8,
+          justifyContent: "center",
+          alignItems: "center",
+        }}
+      >
+        <Icon name={icon} size={14} color={disabled ? theme.subtleStrong : theme.iconMuted} />
+      </Pressable>
+    );
+  };
+  return (
+    <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+      {step(-1, "chevron.left")}
+      <Pressable onPress={() => openAppLink({ kind: "zen" })}>
+        <Text fontSize={12} color={theme.muted}>
+          {`${props.index + 1}/${props.total}`}
+        </Text>
+      </Pressable>
+      {step(1, "chevron.right")}
+    </View>
+  );
+}
+
 function Pin(props: {
   readonly item: ZenRowItem;
+  readonly page: { readonly index: number; readonly total: number };
+  readonly onStep: (delta: -1 | 1) => void;
   readonly onSeen: () => void;
   readonly onDismiss: (() => void) | null;
 }) {
@@ -51,6 +93,9 @@ function Pin(props: {
         <Text fontSize={12} fontWeight="bold" color={theme.secondary} layout={{ flex: 1 }}>
           {typeLabel(item.type, m)}
         </Text>
+        {props.page.total > 1 ? (
+          <Pager index={props.page.index} total={props.page.total} onStep={props.onStep} />
+        ) : null}
         {props.onDismiss === null ? null : (
           <Pressable
             onPress={props.onDismiss}
@@ -66,11 +111,17 @@ function Pin(props: {
           </Pressable>
         )}
       </View>
-      <Text fontSize={14} lineHeight={20} color={theme.foreground} numberOfLines={4}>
-        {item.text}
-      </Text>
-      {item.open && item.type === "decide" ? <DecideControls key={item.key} item={item} /> : null}
-      {item.open && item.type === "act" ? <ActControls key={item.key} item={item} /> : null}
+      <ScrollView isNestedScrollingEnabled layout={{ maxHeight: MAX_BODY_HEIGHT }}>
+        <ScrollViewContent layout={{ gap: 6 }}>
+          <Text fontSize={14} lineHeight={20} color={theme.foreground}>
+            {item.text}
+          </Text>
+          {item.open && item.type === "decide" ? (
+            <DecideControls key={item.key} item={item} />
+          ) : null}
+          {item.open && item.type === "act" ? <ActControls key={item.key} item={item} /> : null}
+        </ScrollViewContent>
+      </ScrollView>
     </View>
   );
 }
@@ -81,8 +132,6 @@ function Pin(props: {
  * as read once it stayed on screen for its dwell time, and stays here until the thread closes.
  */
 export function ThreadZenPins(props: { readonly threadRef: ScopedThreadRef }) {
-  const theme = useTheme();
-  const m = useMessages();
   const { threadRef } = props;
   const live = useAtomValue(
     serverEnvironment.infoItemsLive({ environmentId: threadRef.environmentId, input: {} }),
@@ -92,6 +141,9 @@ export function ThreadZenPins(props: { readonly threadRef: ScopedThreadRef }) {
   const active = useSyncExternalStore(subscribeAppState, appActive);
   const [keep, setKeep] = useState<ReadonlySet<string>>(() => new Set());
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
+  const [selected, setSelected] = useState<{ readonly key: string | null; readonly index: number }>(
+    { key: null, index: 0 },
+  );
   const [tracker] = useState(() => new SeenTracker());
   const viewportRef = useRef<ViewRef | null>(null);
   // The tracker polls native frames, outside React.
@@ -110,42 +162,37 @@ export function ThreadZenPins(props: { readonly threadRef: ScopedThreadRef }) {
     keep,
     now: new Date(now).toISOString(),
   }).filter((item) => item.infoItem === undefined || !dismissed.has(item.infoItem.itemId));
-  const shown = pins.slice(0, MAX_PINS);
-  if (shown.length === 0) return null;
-  const more = pins.length - shown.length;
+  const page = zenPinPage(pins, selected);
+  if (page === null) return null;
+  const step = (delta: -1 | 1) => {
+    const next = zenPinStep(pins, page, delta);
+    if (next !== null) setSelected({ key: next.key, index: page.index + delta });
+  };
+  const item = page.item;
+  const info = item.infoItem;
   return (
     <SeenTrackerContext.Provider value={tracker}>
       <View ref={viewportRef}>
         <Card>
-          {shown.map((item) => {
-            const info = item.infoItem;
-            return (
-              <Pin
-                key={item.key}
-                item={item}
-                onSeen={() => {
-                  if (info === undefined) return;
-                  setKeep((current) => new Set([...current, info.itemId]));
-                  markSeen([info]);
-                }}
-                onDismiss={
-                  info === undefined || item.open
-                    ? null
-                    : () => {
-                        setDismissed((current) => new Set([...current, info.itemId]));
-                        markSeen([info]);
-                      }
-                }
-              />
-            );
-          })}
-          {more > 0 ? (
-            <Pressable onPress={() => openAppLink({ kind: "zen" })}>
-              <Text fontSize={12} color={theme.muted}>
-                {m(msg`${{ count: more }} more`)}
-              </Text>
-            </Pressable>
-          ) : null}
+          <Pin
+            key={item.key}
+            item={item}
+            page={page}
+            onStep={step}
+            onSeen={() => {
+              if (info === undefined) return;
+              setKeep((current) => new Set([...current, info.itemId]));
+              markSeen([info]);
+            }}
+            onDismiss={
+              info === undefined || item.open
+                ? null
+                : () => {
+                    setDismissed((current) => new Set([...current, info.itemId]));
+                    markSeen([info]);
+                  }
+            }
+          />
         </Card>
       </View>
     </SeenTrackerContext.Provider>
