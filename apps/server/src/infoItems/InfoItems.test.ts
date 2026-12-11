@@ -992,7 +992,7 @@ it.layer(layer)("InfoItems", (it) => {
         threadId: worker,
         input: { kind: "decide", key: "decide:answered", text: "Ship?", options: ["Yes", "No"] },
       });
-      yield* infos.answer(told.itemId, "Yes");
+      yield* infos.answer(told.itemId, { option: "Yes" });
       assert.isUndefined(
         (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId),
       );
