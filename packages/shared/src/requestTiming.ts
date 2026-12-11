@@ -40,7 +40,7 @@ function percentile(sorted: readonly number[], fraction: number): number {
 
 export function summarizeStat(values: readonly number[]): RequestTimingStat | null {
   if (values.length === 0) return null;
-  const sorted = values.toSorted((a, b) => a - b);
+  const sorted = [...values].sort((a, b) => a - b);
   return { median: percentile(sorted, 0.5), p90: percentile(sorted, 0.9), samples: sorted.length };
 }
 
