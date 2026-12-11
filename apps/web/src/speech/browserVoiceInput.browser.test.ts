@@ -133,6 +133,7 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
     getMicrophoneId: () => "",
     onLevel() {},
     onText() {},
+    onInstallProgress() {},
     onError,
   });
   const commitDraft = vi.fn();
@@ -277,6 +278,7 @@ it.each([
       getMicrophoneId: () => "",
       onLevel() {},
       onText() {},
+      onInstallProgress() {},
       onError() {},
     });
     const transcription = await platform.transcriber.prepare({ signal: abort.signal });

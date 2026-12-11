@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/issues";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, IssueCommentAudience } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useContext, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import Animated from "react-native-reanimated";
@@ -37,6 +37,7 @@ import {
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
+import { useSpeechInstallProgress } from "../voice-input/speechInstall";
 
 // The thread composer's editor starts after its attachment button; this keeps the same text inset.
 const EDITOR_LEADING_INSET = 14;
@@ -63,6 +64,7 @@ export function IssueCommentComposer(props: {
   readonly onFocusChange: (focused: boolean) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const registry = useContext(RegistryContext);
   const draftAtom = issueCommentDraftAtom(props.environmentId, props.issueUrl);
   const { audience, body: draft, posting } = useAtomValue(draftAtom);
@@ -96,7 +98,12 @@ export function IssueCommentComposer(props: {
   });
   const navigation = useNavigation();
   const openVoiceSettings = () => navigation.navigate("SettingsVoice");
-  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state);
+  const speechInstall = useSpeechInstallProgress();
+  const voicePresentation = resolveVoiceComposerPresentation(
+    voiceInput.state,
+    messages,
+    speechInstall,
+  );
   // The bars cover the draft from the start of recording until the transcript lands.
   const dictationCoversDraft =
     !voiceInput.draftHadText &&

@@ -16,7 +16,9 @@ To turn off dictation on this device, open **Settings → Voice**. On web and de
 
 **Settings → Voice** shows what most people change: **Transcribe with**, the model in use (with a **Download** button if it isn't on disk yet), **Language**, **Your dictionary**, and **Clean up transcripts**. Everything else is under **Advanced**: Microphone, Recognition, Models, the project dictionary, and cleanup options. Settings search opens **Advanced** for you.
 
-## Set up a local transcription model
+## Transcription models
+
+An environment that transcribes has no setup step. The first time you dictate and it has no model, it installs Parakeet Ultra (740 MB, English, German and 23 more languages, language detected automatically) by itself. You keep recording while it downloads, the status shows how far it is, and the text appears once the model is ready. The download is checked against a pinned checksum. If the environment has no room, it installs a smaller model instead; if the download fails, the message names why (offline, no disk space, failed checksum), and pressing the microphone again retries.
 
 The **Model** line downloads the selected model. To pick another, open **Advanced → Models**, filter by language, download a model, and select **Use model** (reuses matching files from Handy or the Hugging Face cache, or link an existing file via **Use existing**—Core ML/ONNX/MLX builds aren't supported).
 

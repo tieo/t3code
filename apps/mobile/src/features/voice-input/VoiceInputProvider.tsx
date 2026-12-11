@@ -87,12 +87,8 @@ const dictationEnabledAtom = Atom.make((get) => {
     if (!keys.waiting) get.addFinalizer(subscribeAppActive(() => get.refresh(keysAtom)));
     return false;
   }
-  const statusAtom = voiceSpeechStatusAtom(destination.environmentId);
-  const result = get(statusAtom);
-  const status = AsyncResult.getOrElse(result, () => null);
-  if (!status?.supported || status.state !== "missing-model") return status?.supported ?? true;
-  if (!result.waiting) get.addFinalizer(subscribeAppActive(() => get.refresh(statusAtom)));
-  return false;
+  const result = get(voiceSpeechStatusAtom(destination.environmentId));
+  return AsyncResult.getOrElse(result, () => null)?.supported ?? true;
 });
 
 /** Why dictation cannot record; each one keeps the composer microphone, leading to Voice settings. */

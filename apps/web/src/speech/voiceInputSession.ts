@@ -2,6 +2,7 @@ import {
   postProcessEnvironmentTranscript,
   VoiceInputController,
   voiceInputBlocksSubmission,
+  type SpeechModelInstallProgress,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceInputErrorCode,
@@ -82,6 +83,8 @@ export type VoiceInputSessionActivity = {
   /** Counts levels received, so a meter redraws its scrolling history even when the level repeats. */
   readonly levels: number;
   readonly preview: SpeechStreamText | null;
+  /** The environment installing its transcription model for this recording, from its own status. */
+  readonly install: SpeechModelInstallProgress | null;
 };
 
 type SessionKey = {
@@ -92,7 +95,12 @@ type SessionKey = {
   readonly cloudModel: CloudSpeechModelId | undefined;
 };
 
-const SILENT_ACTIVITY: VoiceInputSessionActivity = { level: 0, levels: 0, preview: null };
+const SILENT_ACTIVITY: VoiceInputSessionActivity = {
+  level: 0,
+  levels: 0,
+  preview: null,
+  install: null,
+};
 /** More levels than any meter draws at once, newest last. */
 const VOICE_LEVEL_HISTORY = 512;
 export const SILENT_LEVEL_HISTORY: Float32Array = new Float32Array(VOICE_LEVEL_HISTORY);
@@ -204,6 +212,9 @@ export class VoiceInputSession {
           cloudModel: key.cloudModel,
           onText: (preview) => {
             if (!this.disposed) this.publishActivity({ ...this.activity, preview });
+          },
+          onInstallProgress: (install) => {
+            if (!this.disposed) this.publishActivity({ ...this.activity, install });
           },
         })
       : createAppleSpeechVoiceInputPlatform(platformInput);
@@ -391,7 +402,8 @@ export class VoiceInputSession {
     if (
       activity.level === this.activity.level &&
       activity.levels === this.activity.levels &&
-      activity.preview === this.activity.preview
+      activity.preview === this.activity.preview &&
+      activity.install === this.activity.install
     )
       return;
     this.activity = activity;
@@ -510,6 +522,14 @@ export function useVoiceInputSessionActivity(
   );
   return useSyncExternalStore(owns && session ? session.subscribeActivity : noSubscription, () =>
     owns && session ? session.getActivity() : SILENT_ACTIVITY,
+  );
+}
+
+/** Editors that skip live levels and text still need the environment's install progress. */
+export function useVoiceInputSessionInstall(session: VoiceInputSession | null) {
+  return useSyncExternalStore(
+    session?.subscribeActivity ?? noSubscription,
+    () => session?.getActivity().install ?? null,
   );
 }
 

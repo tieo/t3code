@@ -2,7 +2,7 @@ import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { MicIcon, MicOffIcon, XIcon } from "lucide-react";
-import { createContext, use, useEffect, useEffectEvent, type PointerEvent } from "react";
+import { useEffect, useEffectEvent, type PointerEvent } from "react";
 
 import type { VoiceUnavailable } from "../../speech/useEnvironmentSpeechInput";
 import { VoiceDestinationQuickPick } from "../../speech/VoiceDestinationQuickPick";
@@ -25,6 +25,20 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 type DownloadProgress = { downloaded: number; total: number } | null;
 
 const keepFocus = (event: PointerEvent) => event.preventDefault();
+
+/** The environment installing its transcription model on first use; size 0 while it is unknown. */
+function speechInstallStatus(
+  progress: NonNullable<DownloadProgress>,
+  resolve: MessageResolver = m,
+): string {
+  return progress.total > 0
+    ? resolve(
+        msg`Downloading model ${{
+          percent: speechModelDownloadPercent(progress.downloaded, progress.total),
+        }}%`,
+      )
+    : resolve(msg("Preparing the speech model…"));
+}
 
 /** One short status line per phase; also mirrored into the preview annotation editor. */
 export function resolveSpeechPresentation(
@@ -57,7 +71,11 @@ export function resolveSpeechPresentation(
         active: true,
       };
     case "transcribing":
-      return { status: resolve(msg("Transcribing…")), active: true };
+      // A recording can end before the environment's first-use model install does.
+      return {
+        status: progress ? speechInstallStatus(progress, resolve) : resolve(msg("Transcribing…")),
+        active: true,
+      };
     case "post-processing":
       return { status: resolve(msg("Cleaning up…")), active: true };
   }
@@ -375,6 +393,8 @@ export function useQuietNoSpeech(state: VoiceInputState, onDismiss: () => void):
 export function ComposerSpeechNotice(props: {
   state: VoiceInputState;
   download: DownloadProgress;
+  /** The environment's first-use model install while this recording waits on it. */
+  install?: DownloadProgress | undefined;
   disabled?: boolean;
   onStart(): void;
   onCancel(): void;
@@ -405,6 +425,15 @@ export function ComposerSpeechNotice(props: {
         onRetry={props.onStart}
         onDismiss={props.onCancel}
       />
+    ) : props.install && (phase === "recording" || phase === "transcribing") ? (
+      <VoiceInputPill>
+        <div role="status" className="flex min-w-0 items-center gap-2 px-3">
+          <Spinner aria-hidden size="sm" tone="muted" className="shrink-0" />
+          <span className="min-w-0 truncate text-sm text-muted-foreground">
+            {speechInstallStatus(props.install, m)}
+          </span>
+        </div>
+      </VoiceInputPill>
     ) : phase === "post-processing" ? (
       <VoiceInputPill>
         <div role="status" className="flex min-w-0 items-center gap-2 ps-3">
