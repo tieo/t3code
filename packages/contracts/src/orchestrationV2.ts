@@ -161,6 +161,8 @@ export type OrchestrationV2DelegatedFrom = typeof OrchestrationV2DelegatedFrom.T
  */
 export const OrchestrationV2LinkedSender = Schema.Struct({
   environmentId: EnvironmentId,
+  /** The name this environment holds for that link, for the note the receiving agent reads. */
+  environmentLabel: Schema.optional(Schema.String),
   threadId: ThreadId,
   title: Schema.String,
 });
@@ -761,7 +763,7 @@ export function withMessageSenderNote(
   const agent = message.createdBy === "agent";
   const note =
     agent && message.linkedSender !== undefined
-      ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)} sent this message, not the user.]`
+      ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.linkedSender.threadId)} on linked environment ${JSON.stringify(message.linkedSender.environmentId)}${message.linkedSender.environmentLabel === undefined ? "" : ` (${JSON.stringify(message.linkedSender.environmentLabel)})`} sent this message, not the user.]`
       : agent && message.senderThreadId !== undefined
         ? `[T3 Code: the agent in T3 thread ${JSON.stringify(message.senderThreadId)} sent this message, not the user.]`
         : message.scheduledTaskId !== undefined

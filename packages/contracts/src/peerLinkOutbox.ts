@@ -80,10 +80,19 @@ export const PeerLinkInbound = Schema.Struct({
   environmentId: EnvironmentId,
   /** Off until the user turns it on. */
   enabled: Schema.Boolean,
-  /** Empty: any thread. Otherwise only these. */
+  /** The only threads it may send to. Empty: none, so the switch cannot be on. */
   threadIds: Schema.Array(ThreadId),
 });
 export type PeerLinkInbound = typeof PeerLinkInbound.Type;
+
+/** Why a link's switch cannot be turned on, in words the person turning it on can act on. */
+export const PEER_LINK_INBOUND_NEEDS_THREADS =
+  "Turning this on needs at least one thread the linked environment may send to. A message from another machine reaches a thread as an agent's message, so you choose which threads take it.";
+
+export class PeerLinkInboundError extends Schema.TaggedError<PeerLinkInboundError>()(
+  "PeerLinkInboundError",
+  { message: Schema.String },
+) {}
 
 export const PeerLinkInboundSetInput = Schema.Struct({
   environmentId: EnvironmentId,

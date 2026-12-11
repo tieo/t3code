@@ -344,12 +344,14 @@ const environmentInboundCommand = Command.make("inbound", {
     Argument.optional,
   ),
   thread: Flag.String("thread").pipe(
-    Flag.withDescription("Take messages only for this thread. Repeat for several; none: any thread."),
+    Flag.withDescription(
+      "A thread that takes messages from it. Repeat for several. Turning on needs at least one, here or set earlier.",
+    ),
     Flag.atLeast(0),
   ),
 }).pipe(
   Command.withDescription(
-    "Show or change whether a linked environment's agents may send messages to threads here, and search their titles. Off until turned on.",
+    "Show or change whether a linked environment's agents may send messages to threads here, and search their titles. Off until turned on, and only the threads named with --thread take them.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -360,10 +362,11 @@ const environmentInboundCommand = Command.make("inbound", {
         const current = yield* store.get(flags.environmentId);
         if (Option.isNone(flags.state)) {
           yield* Console.log(
-            `${flags.environmentId}: ${current.enabled ? "takes messages" : "refuses messages"}${current.threadIds.length === 0 ? "" : `, only for ${current.threadIds.join(", ")}`}.\n`,
+            `${flags.environmentId}: ${current.enabled ? "takes messages" : "refuses messages"}${current.threadIds.length === 0 ? ", no thread chosen" : `, only for ${current.threadIds.join(", ")}`}.\n`,
           );
           return;
         }
+        // The refusal for an empty whitelist carries its own reason and ends the command with it.
         const saved = yield* store.set({
           environmentId: flags.environmentId,
           enabled: flags.state.value === "on",
