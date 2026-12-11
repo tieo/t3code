@@ -27,10 +27,15 @@ export class PathMoveInvalidError extends Schema.TaggedError<PathMoveInvalidErro
 
 export class PathMoveCollisionError extends Schema.TaggedError<PathMoveCollisionError>()(
   "PathMoveCollisionError",
-  { workspaceRoot: Schema.String, projectIds: Schema.Array(Schema.String) },
+  {
+    workspaceRoot: Schema.String,
+    folders: Schema.Array(Schema.String),
+    projectIds: Schema.Array(Schema.String),
+    reason: Schema.String,
+  },
 ) {
   override get message() {
-    return `After the move, projects ${this.projectIds.join(", ")} would all open ${this.workspaceRoot}. Remove or archive all but one of them first.`;
+    return `After the move, projects ${this.projectIds.join(", ")} (folders ${this.folders.join(", ")}) would all open ${this.workspaceRoot}: ${this.reason} Rename or remove one of them first; nothing was changed.`;
   }
 }
 
@@ -47,16 +52,29 @@ export class PathMigrationError extends Schema.TaggedError<PathMigrationError>()
   }
 }
 
+export interface PathMoveCollisionFields {
+  readonly workspaceRoot: string;
+  readonly folders: ReadonlyArray<string>;
+  readonly projectIds: ReadonlyArray<string>;
+  readonly reason: string;
+}
+
+export interface RenamedMove extends PathMove {
+  readonly projectId: string;
+  readonly title: string;
+}
+
 export interface PathMigrationResult {
   /** Values rewritten, by where they are stored: `table.column`, then the JSON keys inside it. */
   readonly changed: ReadonlyMap<string, number>;
   /** Values that still mention a moved folder inside other text, such as a transcript or command. */
   readonly mentionsLeft: ReadonlyMap<string, number>;
-  /** Projects that would share a workspace root after the move. */
-  readonly collisions: ReadonlyArray<{
-    readonly workspaceRoot: string;
-    readonly projectIds: ReadonlyArray<string>;
-  }>;
+  /** Projects that would still share a workspace root after the collision rule. */
+  readonly collisions: ReadonlyArray<PathMoveCollisionFields>;
+  /** The folder moves after the collision rule: what to rename on disk, and what is stored. */
+  readonly moves: ReadonlyArray<PathMove>;
+  /** Moves whose target the collision rule changed, with the project that owns the folder. */
+  readonly renamed: ReadonlyArray<RenamedMove>;
   readonly backupDir: string | null;
 }
 
@@ -72,7 +90,12 @@ const STATE_FILE_DIRS = ["provider-processes"];
 const BATCH_ROWS = 500;
 
 const isDomainError = Schema.is(
-  Schema.Union([DatabaseInUseError, PathMoveCollisionError, PathMigrationError]),
+  Schema.Union([
+    DatabaseInUseError,
+    PathMoveCollisionError,
+    PathMoveInvalidError,
+    PathMigrationError,
+  ]),
 );
 
 const trimSlash = (value: string) => (value.length > 1 ? value.replace(/\/+$/, "") : value);
@@ -328,27 +351,114 @@ const migrateTable = Effect.fn("PathMigration.migrateTable")(function* (
   }
 });
 
-const findCollisions = Effect.fn("PathMigration.findCollisions")(function* (
-  moves: ReadonlyArray<PathMove>,
-) {
+interface ProjectRow {
+  readonly projectId: string;
+  readonly title: string;
+  readonly workspaceRoot: string;
+}
+
+const readProjects = Effect.fn("PathMigration.readProjects")(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const projects = yield* sql<{ readonly projectId: string; readonly workspaceRoot: string }>`
-    SELECT project_id AS "projectId", workspace_root AS "workspaceRoot"
+  return yield* sql<ProjectRow>`
+    SELECT project_id AS "projectId", title, workspace_root AS "workspaceRoot"
     FROM projection_projects WHERE deleted_at IS NULL
-  `.pipe(Effect.orElseSucceed(() => []));
-  const byRoot = new Map<string, { ids: Array<string>; moved: boolean }>();
-  for (const project of projects) {
-    const moved = movedPath(moves, project.workspaceRoot);
-    const root = moved ?? project.workspaceRoot;
-    const entry = byRoot.get(root) ?? { ids: [], moved: false };
-    entry.ids.push(project.projectId);
-    entry.moved ||= moved !== undefined;
-    byRoot.set(root, entry);
-  }
-  return [...byRoot]
-    .filter(([, entry]) => entry.moved && entry.ids.length > 1)
-    .map(([workspaceRoot, entry]) => ({ workspaceRoot, projectIds: entry.ids }));
+  `.pipe(Effect.orElseSucceed((): ReadonlyArray<ProjectRow> => []));
 });
+
+/** A lower-case, filesystem-safe name for a project title; empty when nothing usable is left. */
+export const titleSlug = (title: string) =>
+  title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
+const baseName = (value: string) => value.slice(value.lastIndexOf("/") + 1);
+
+/**
+ * Two projects that would end up in one folder keep the plain name only for the one whose title
+ * is the repository name; every other folder moves to `<repo>-<title slug>` instead. Where the
+ * titles cannot decide, or the derived name is taken too, the group is returned as unresolved.
+ * Only a folder moved by a move of its own can be renamed; an unmoved one stays put.
+ */
+export const resolveCollisions = (
+  moves: ReadonlyArray<PathMove>,
+  projects: ReadonlyArray<ProjectRow>,
+): {
+  readonly moves: ReadonlyArray<PathMove>;
+  readonly renamed: ReadonlyArray<RenamedMove>;
+  readonly collisions: ReadonlyArray<PathMoveCollisionFields>;
+} => {
+  const finalRoot = (project: ProjectRow, current: ReadonlyArray<PathMove>) =>
+    movedPath(current, project.workspaceRoot) ?? project.workspaceRoot;
+  const groups = (current: ReadonlyArray<PathMove>) => {
+    const byRoot = new Map<string, Array<ProjectRow>>();
+    for (const project of projects) {
+      const root = finalRoot(project, current);
+      byRoot.set(root, [...(byRoot.get(root) ?? []), project]);
+    }
+    return [...byRoot].filter(([, group]) => group.length > 1);
+  };
+  const toCollision = (
+    workspaceRoot: string,
+    group: ReadonlyArray<ProjectRow>,
+    reason: string,
+  ): PathMoveCollisionFields => ({
+    workspaceRoot,
+    folders: group.map((project) => project.workspaceRoot),
+    projectIds: group.map((project) => project.projectId),
+    reason,
+  });
+
+  const next = moves.map((move) => ({ ...move }));
+  const renamed: Array<RenamedMove> = [];
+  const collisions: Array<PathMoveCollisionFields> = [];
+  for (const [root, group] of groups(moves)) {
+    // A group whose folders were already shared before the move is not this move's doing.
+    if (!group.some((project) => movedPath(moves, project.workspaceRoot) !== undefined)) continue;
+    const repo = titleSlug(baseName(root));
+    const keepers = group.filter((project) => titleSlug(project.title) === repo);
+    if (keepers.length !== 1) {
+      collisions.push(
+        toCollision(
+          root,
+          group,
+          keepers.length === 0
+            ? `no project title matches the folder name "${baseName(root)}".`
+            : `several project titles match the folder name "${baseName(root)}".`,
+        ),
+      );
+      continue;
+    }
+    const failed = group
+      .filter((project) => project !== keepers[0])
+      .flatMap((project) => {
+        const slug = titleSlug(project.title);
+        const index = next.findIndex((move) => move.from === project.workspaceRoot);
+        if (slug === "") return [`project "${project.title}" has no usable name`];
+        if (index < 0) return [`${project.workspaceRoot} is not moved by a move of its own`];
+        next[index] = { from: next[index]!.from, to: `${root}-${slug}` };
+        renamed.push({ ...next[index]!, projectId: project.projectId, title: project.title });
+        return [];
+      });
+    if (failed.length > 0) {
+      collisions.push(toCollision(root, group, `${failed.join("; ")}.`));
+    }
+  }
+  if (collisions.length > 0) return { moves, renamed: [], collisions };
+  // A derived name can be taken as well, by another project or by a second derived name.
+  const remaining = groups(next)
+    .filter(([, group]) =>
+      group.some((project) => movedPath(next, project.workspaceRoot) !== undefined),
+    )
+    .map(([root, group]) =>
+      toCollision(root, group, "the name derived from the project title is taken too."),
+    );
+  return remaining.length > 0
+    ? { moves, renamed: [], collisions: remaining }
+    : { moves: next, renamed, collisions: [] };
+};
 
 export class PathMigration extends Context.Service<
   PathMigration,
@@ -401,48 +511,82 @@ const make = Effect.gen(function* () {
     readonly dryRun: boolean;
     readonly now: DateTime.Utc;
   }) {
-    const moves = yield* normalizeMoves(input.moves);
+    const requested = yield* normalizeMoves(input.moves);
     const tally: Tally = { changed: new Map(), mentionsLeft: new Map() };
     const fail = (stage: "read" | "backup" | "write", target: string) => (cause: unknown) =>
       new PathMigrationError({ stage, path: target, cause });
-
-    const files: Array<{ readonly path: string; readonly next: string | undefined }> = [];
-    for (const file of yield* stateFiles(input.stateDir)) {
-      const raw = yield* fs.readFileString(file).pipe(Effect.mapError(fail("read", file)));
-      const name = path
-        .relative(input.stateDir, file)
-        .replace(/^provider-processes\/.*/, "provider-processes/*.json");
-      files.push({ path: file, next: rewriteJsonText(moves, raw, name, tally) });
-    }
 
     const databaseExists = yield* fs
       .exists(input.databasePath)
       .pipe(Effect.mapError(fail("read", input.databasePath)));
     const toMigrationError = (stage: "read" | "write") => (cause: unknown) =>
       isDomainError(cause) ? cause : fail(stage, input.databasePath)(cause);
-    const migrateTables = Effect.fn("PathMigration.migrateTables")(function* (write: boolean) {
+    const resolve = (moves: ReadonlyArray<PathMove>) =>
+      readProjects().pipe(
+        Effect.flatMap((projects) => {
+          const resolved = resolveCollisions(moves, projects);
+          return normalizeMoves(resolved.moves).pipe(
+            Effect.map((normalized) => ({ ...resolved, moves: normalized })),
+          );
+        }),
+      );
+    const migrateTables = Effect.fn("PathMigration.migrateTables")(function* (
+      moves: ReadonlyArray<PathMove>,
+      write: boolean,
+    ) {
       for (const plan of yield* planTables()) {
         yield* migrateTable(plan, moves, { write }, tally);
       }
     });
+    const rewriteFiles = Effect.fn("PathMigration.rewriteFiles")(function* (
+      moves: ReadonlyArray<PathMove>,
+    ) {
+      const files: Array<{ readonly path: string; readonly next: string | undefined }> = [];
+      for (const file of yield* stateFiles(input.stateDir)) {
+        const raw = yield* fs.readFileString(file).pipe(Effect.mapError(fail("read", file)));
+        const name = path
+          .relative(input.stateDir, file)
+          .replace(/^provider-processes\/.*/, "provider-processes/*.json");
+        files.push({ path: file, next: rewriteJsonText(moves, raw, name, tally) });
+      }
+      return files;
+    });
 
     if (input.dryRun) {
-      const collisions = databaseExists
-        ? yield* findCollisions(moves).pipe(
-            Effect.tap(() => migrateTables(false)),
+      const resolution = databaseExists
+        ? yield* Effect.gen(function* () {
+            const resolved = yield* resolve(requested);
+            const moves = resolved.collisions.length > 0 ? requested : resolved.moves;
+            yield* migrateTables(moves, false);
+            return { ...resolved, moves };
+          }).pipe(
             Effect.provide(
               NodeSqliteClient.layer({ filename: input.databasePath, readonly: true }),
             ),
             Effect.mapError(toMigrationError("read")),
           )
-        : [];
+        : { moves: requested, renamed: [], collisions: [] };
+      yield* rewriteFiles(resolution.moves);
       return {
         changed: tally.changed,
         mentionsLeft: tally.mentionsLeft,
-        collisions,
+        collisions: resolution.collisions,
+        moves: resolution.moves,
+        renamed: resolution.renamed,
         backupDir: null,
       } satisfies PathMigrationResult;
     }
+
+    const resolution = databaseExists
+      ? yield* resolve(requested).pipe(
+          Effect.provide(NodeSqliteClient.layer({ filename: input.databasePath, readonly: true })),
+          Effect.mapError(toMigrationError("read")),
+        )
+      : { moves: requested, renamed: [], collisions: [] };
+    const [collision] = resolution.collisions;
+    if (collision !== undefined) return yield* new PathMoveCollisionError(collision);
+    const moves = resolution.moves;
+    const files = yield* rewriteFiles(moves);
 
     const stamp = DateTime.formatIso(input.now).replace(/[:.]/g, "-");
     const backupDir = path.join(input.stateDir, "backups", `migrate-paths-${stamp}`);
@@ -450,12 +594,10 @@ const make = Effect.gen(function* () {
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* lockExclusively(input.databasePath);
-        const [collision] = yield* findCollisions(moves);
-        if (collision !== undefined) {
-          return yield* new PathMoveCollisionError({
-            workspaceRoot: collision.workspaceRoot,
-            projectIds: collision.projectIds,
-          });
+        // The server is stopped, so the projects cannot have changed; checked, not assumed.
+        const locked = yield* resolve(requested);
+        if (JSON.stringify(locked.moves) !== JSON.stringify(moves)) {
+          return yield* fail("read", input.databasePath)("projects changed during the run");
         }
         // With the lock held and the log folded in, the file alone is the whole database.
         const [checkpoint] = yield* sql<{ readonly busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
@@ -473,7 +615,7 @@ const make = Effect.gen(function* () {
             ),
             Effect.mapError(fail("backup", backupDir)),
           );
-        yield* sql.withTransaction(migrateTables(true));
+        yield* sql.withTransaction(migrateTables(moves, true));
       }).pipe(
         Effect.provide(NodeSqliteClient.layer({ filename: input.databasePath })),
         Effect.mapError(toMigrationError("write")),
@@ -501,6 +643,8 @@ const make = Effect.gen(function* () {
       changed: tally.changed,
       mentionsLeft: tally.mentionsLeft,
       collisions: [],
+      moves,
+      renamed: resolution.renamed,
       backupDir,
     } satisfies PathMigrationResult;
   });
