@@ -374,6 +374,9 @@ export const titleSlug = (title: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
+const sameMoves = (a: ReadonlyArray<PathMove>, b: ReadonlyArray<PathMove>) =>
+  a.length === b.length && a.every((move, i) => move.from === b[i]!.from && move.to === b[i]!.to);
+
 const baseName = (value: string) => value.slice(value.lastIndexOf("/") + 1);
 
 /**
@@ -596,7 +599,7 @@ const make = Effect.gen(function* () {
         yield* lockExclusively(input.databasePath);
         // The server is stopped, so the projects cannot have changed; checked, not assumed.
         const locked = yield* resolve(requested);
-        if (JSON.stringify(locked.moves) !== JSON.stringify(moves)) {
+        if (!sameMoves(locked.moves, moves)) {
           return yield* fail("read", input.databasePath)("projects changed during the run");
         }
         // With the lock held and the log folded in, the file alone is the whole database.
