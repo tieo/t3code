@@ -144,6 +144,25 @@ describe("decideThreadResume", () => {
     });
   });
 
+  it("replays a busy thread's missed events beyond the former 128 while they fit the byte bound", () => {
+    expect(
+      decideThreadResume({
+        afterSequence: 10,
+        highWater: 20_000,
+        replayEventCount: 700,
+        replayEncodedBytes: 900_000,
+      }),
+    ).toEqual({ mode: "replay", afterSequence: 10, throughSequence: 20_000 });
+    expect(
+      decideThreadResume({
+        afterSequence: 10,
+        highWater: 20_000,
+        replayEventCount: THREAD_RESUME_MAX_REPLAY_EVENTS + 1,
+        replayEncodedBytes: 1,
+      }),
+    ).toEqual({ mode: "snapshot" });
+  });
+
   it("falls back to a snapshot when encoded replay bytes exceed the bound", () => {
     expect(
       decideThreadResume({
