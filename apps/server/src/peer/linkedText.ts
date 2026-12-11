@@ -10,7 +10,7 @@ const ZERO_WIDTH_SPACE = "\u200B";
  * after the sigil leaves the words as they read and ends the mention. Only what the providers read as a
  * mention is touched, so an amount such as `$5` stays as written.
  */
-export const quoteSkillMentions = (text: string): string =>
+const quoteSkillMentions = (text: string): string =>
   text.replace(SKILL_MENTION_PATTERN, (match, prefix: string, name: string) => {
     const sigil = match.slice(prefix.length, match.length - name.length);
     return `${prefix}${sigil}${ZERO_WIDTH_SPACE}${name}`;
