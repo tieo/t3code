@@ -1,5 +1,4 @@
 import { copySnapshot } from "./copySnapshot";
-import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
@@ -2270,8 +2269,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     label: activeThread?.title ?? null,
     presented: !hiddenThread,
     readsActivity: false,
-    offerSetup: false,
-    inlineSetup: true,
     persistentDraft: questionAttachmentTarget
       ? questionVoicePersistentDraft
       : {
@@ -2424,14 +2421,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       />
     </div>
   ) : null;
-  const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
   const speechControls =
     // Another draft's recording dims this mic in place, so the footer keeps its width.
-    speechInput.available || speechDownload || speechInput.busyElsewhere ? (
+    speechInput.available || speechInput.busyElsewhere ? (
       <>
         <ComposerSpeechNotice
           state={speechInput.state}
-          download={speechDownload}
+          download={null}
           install={
             speechInput.install
               ? { downloaded: speechInput.install.downloaded, total: speechInput.install.size }
@@ -2440,12 +2436,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           disabled={dictationDisabled}
           onStart={() => void speechInput.start()}
           onCancel={() => speechInput.cancel()}
-          onCancelDownload={() => void speechInput.setup.cancelDownload()}
+          onCancelDownload={() => speechInput.cancel()}
           onSkipPostProcessing={() => speechInput.skipPostProcessing()}
         />
         <ComposerSpeechControls
           floatingStatus
-          download={speechDownload}
           state={speechInput.state}
           shortcutLabel={dictationShortcutLabel}
           disabled={dictationDisabled || speechInput.busyElsewhere}
@@ -4912,11 +4907,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
 
-            {isComposerCollapsedMobile &&
-            speechInput.state.phase === "idle" &&
-            // A model download reports in this footer, and its failure opens the setup dialog from it.
-            speechDownload === null &&
-            !speechInput.setup.open ? null : (
+            {isComposerCollapsedMobile && speechInput.state.phase === "idle" ? null : (
               <div
                 data-chat-composer-footer="true"
                 className={cn(
@@ -4977,21 +4968,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
                     {speechControls}
-                    <VoiceInputSetup
-                      environmentId={speechInput.transcriptionEnvironmentId}
-                      open={speechInput.setup.open}
-                      step={speechInput.setup.step}
-                      status={speechInput.status}
-                      model={speechInput.setup.model}
-                      language={speechInput.setup.language}
-                      downloading={speechInput.setup.downloading}
-                      error={speechInput.setup.error}
-                      onOpenChange={speechInput.setup.setOpen}
-                      onRetryCatalog={speechInput.setup.retryCatalog}
-                      onDownload={() => void speechInput.setup.download()}
-                      onCancelDownload={() => void speechInput.setup.cancelDownload()}
-                      onStartRecording={() => void speechInput.setup.startRecording()}
-                    />
                   </ComposerFooterPrimaryActions>
                 </div>
               </div>
