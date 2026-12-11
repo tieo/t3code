@@ -294,12 +294,12 @@ export function DecideControls(props: { readonly item: ZenRowItem }) {
     });
   };
   return (
-    <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+    <View layout={{ gap: 8 }}>
       {(props.item.options ?? []).map((option, index) =>
         pendingAnswer === option ? (
           <View
             key={option}
-            layout={{ height: 40, paddingLeft: 20, paddingRight: 20, justifyContent: "center" }}
+            layout={{ height: 40, alignSelf: "stretch", justifyContent: "center" }}
           >
             <ActivityIndicator layout={{ width: 20, height: 20 }} />
           </View>
@@ -307,6 +307,7 @@ export function DecideControls(props: { readonly item: ZenRowItem }) {
           <Button
             key={option}
             compact
+            fullWidth
             label={option}
             tone={index === 0 ? "primary" : "secondary"}
             disabled={!canOperate || pendingAnswer !== undefined}
