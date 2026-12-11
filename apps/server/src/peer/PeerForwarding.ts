@@ -91,6 +91,7 @@ export const linkedEnvironmentsOff = new OrchestratorMcpFailure({
 });
 
 const isRuntimeMode = Schema.is(RuntimeMode);
+const decodeSendResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadSendResult);
 
 /** Marks an outbox row's id, so a send can read a queued message back by the id it was given. */
 const OUTBOX_ID_PREFIX = "lo-";
@@ -364,9 +365,7 @@ const make = Effect.gen(function* () {
         message: `Queued: the environment that linked this one picks it up when it can, and nothing has reached the thread yet. To read its state later, call this tool again with clientRequestId "${answered.id}". Do not send the message again.`,
       };
     }
-    return yield* Schema.decodeUnknownEffect(OrchestratorMcpThreadSendResult)(
-      answered.result,
-    ).pipe(Effect.mapError(unavailable));
+    return yield* decodeSendResult(answered.result).pipe(Effect.mapError(unavailable));
   });
 
   const call: PeerForwarding["Service"]["call"] = (scope, tool, environmentId, params) => {
@@ -396,9 +395,9 @@ const make = Effect.gen(function* () {
           Effect.flatMap((link) =>
             Option.isSome(link)
               ? Effect.undefined
-              : linkerOutbox.value.isLinker(environmentId).pipe(
-                  Effect.map((is) => (is ? linkerOutbox.value : undefined)),
-                ),
+              : linkerOutbox.value
+                  .isLinker(environmentId)
+                  .pipe(Effect.map((is) => (is ? linkerOutbox.value : undefined))),
           ),
         );
     return Effect.andThen(

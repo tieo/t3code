@@ -29,7 +29,7 @@ const LINKER_SEEN_WINDOW = Duration.seconds(90);
 /** How often rows past their end, or whose link was revoked, are settled without anyone asking. */
 const SWEEP_INTERVAL = Duration.seconds(30);
 /** How long a sender waits for the linking environment to pick its message up before it hears `queued`. */
-export const SUBMIT_WAIT = Duration.seconds(20);
+const SUBMIT_WAIT = Duration.seconds(20);
 /** A search is only worth an answer now. */
 const SEARCH_TTL_MS = 60_000;
 
@@ -102,10 +102,7 @@ export class LinkerOutbox extends Context.Service<
       request: LinkerOutboxPullRequest,
     ) => Effect.Effect<LinkerOutboxPullResult>;
     /** Records the linking environment's answer to a message it pulled. */
-    readonly ack: (
-      sessionId: string,
-      ack: LinkerOutboxAck,
-    ) => Effect.Effect<LinkerOutboxAckResult>;
+    readonly ack: (sessionId: string, ack: LinkerOutboxAck) => Effect.Effect<LinkerOutboxAckResult>;
     /** The environments that linked this one, as far as they pulled while their session is live. */
     readonly linkers: Effect.Effect<ReadonlyArray<LinkerEntry>>;
     /** Whether the environment has linked this one and its messages are still kept, revoked or not. */
@@ -213,9 +210,13 @@ const make = Effect.gen(function* () {
           SELECT id FROM linker_outbox WHERE session_id = ${from.sessionId} AND state = 'queued'
         `.pipe(
           Effect.flatMap((rows) =>
-            Effect.forEach(rows, (row) => settle(row.id, "rejected", { reason: REFUSED_SWITCH_OFF }), {
-              discard: true,
-            }),
+            Effect.forEach(
+              rows,
+              (row) => settle(row.id, "rejected", { reason: REFUSED_SWITCH_OFF }),
+              {
+                discard: true,
+              },
+            ),
           ),
           Effect.orDie,
         );
@@ -238,20 +239,23 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const ack: LinkerOutbox["Service"]["ack"] = Effect.fn("LinkerOutbox.ack")(function* (
-    sessionId,
-    answer,
-  ) {
-    const row = yield* readRow(answer.id);
-    // A session answers only its own rows, and a settled row stays as it was settled.
-    if (Option.isNone(row) || row.value.session_id !== sessionId || row.value.state !== "queued") {
-      return { recorded: false };
-    }
-    yield* answer.outcome.state === "delivered"
-      ? settle(answer.id, "delivered", { result: answer.outcome.result })
-      : settle(answer.id, "rejected", { reason: answer.outcome.reason });
-    return { recorded: true };
-  });
+  const ack: LinkerOutbox["Service"]["ack"] = Effect.fn("LinkerOutbox.ack")(
+    function* (sessionId, answer) {
+      const row = yield* readRow(answer.id);
+      // A session answers only its own rows, and a settled row stays as it was settled.
+      if (
+        Option.isNone(row) ||
+        row.value.session_id !== sessionId ||
+        row.value.state !== "queued"
+      ) {
+        return { recorded: false };
+      }
+      yield* answer.outcome.state === "delivered"
+        ? settle(answer.id, "delivered", { result: answer.outcome.result })
+        : settle(answer.id, "rejected", { reason: answer.outcome.reason });
+      return { recorded: true };
+    },
+  );
 
   const peers = sql<PeerRow>`SELECT * FROM linker_peers`.pipe(Effect.orDie);
 
@@ -263,17 +267,14 @@ const make = Effect.gen(function* () {
       rows.filter((row) => Option.isNone(live) || live.value.has(row.session_id)),
       (row) =>
         rowCount(row.session_id).pipe(
-          Effect.map(
-            (queued): LinkerEntry => ({
-              environmentId: EnvironmentId.make(row.environment_id),
-              label: row.label,
-              accepting: row.accepting === 1,
-              answering:
-                at - Date.parse(row.seen_at) < Duration.toMillis(LINKER_SEEN_WINDOW),
-              queued,
-              expiresAt: Option.isSome(live) ? live.value.get(row.session_id)?.expiresAt : undefined,
-            }),
-          ),
+          Effect.map((queued): LinkerEntry => ({
+            environmentId: EnvironmentId.make(row.environment_id),
+            label: row.label,
+            accepting: row.accepting === 1,
+            answering: at - Date.parse(row.seen_at) < Duration.toMillis(LINKER_SEEN_WINDOW),
+            queued,
+            expiresAt: Option.isSome(live) ? live.value.get(row.session_id)?.expiresAt : undefined,
+          })),
         ),
     );
     // One entry per environment: the session that pulled last.
@@ -342,7 +343,8 @@ const make = Effect.gen(function* () {
             "That environment has not linked this one, or its link was revoked.",
           );
         }
-        if (peer.value.accepting === 0) return yield* failure("capability_denied", REFUSED_SWITCH_OFF);
+        if (peer.value.accepting === 0)
+          return yield* failure("capability_denied", REFUSED_SWITCH_OFF);
         const created = yield* now;
         const ttl = input.operation === "search" ? SEARCH_TTL_MS : LINKER_OUTBOX_MESSAGE_TTL_MS;
         yield* sql`
@@ -375,7 +377,9 @@ const make = Effect.gen(function* () {
         ),
       ).pipe(Effect.timeoutOption(SUBMIT_WAIT), Effect.map(Option.flatten));
       const settled = yield* wait;
-      const row = Option.isSome(settled) ? settled.value : Option.getOrUndefined(yield* readRow(id));
+      const row = Option.isSome(settled)
+        ? settled.value
+        : Option.getOrUndefined(yield* readRow(id));
       if (row === undefined) return yield* failure("orchestration_error", "The message was lost.");
       if (row.state === "queued") {
         return { state: "queued" as const, id, queued: yield* rowCount(row.session_id) };
