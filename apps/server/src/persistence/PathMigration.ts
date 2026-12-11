@@ -101,33 +101,32 @@ const isDomainError = Schema.is(
 const trimSlash = (value: string) => (value.length > 1 ? value.replace(/\/+$/, "") : value);
 
 /** Validates the moves and orders them longest first, so a nested folder wins over its parent. */
-export const normalizeMoves = (
+const normalizeMoves = Effect.fn("PathMigration.normalizeMoves")(function* (
   moves: ReadonlyArray<PathMove>,
-): Effect.Effect<ReadonlyArray<PathMove>, PathMoveInvalidError> =>
-  Effect.gen(function* () {
-    const normalized = moves.map((move) => ({
-      from: trimSlash(move.from),
-      to: trimSlash(move.to),
-    }));
-    for (const move of normalized) {
-      const fail = (reason: string) =>
-        Effect.fail(new PathMoveInvalidError({ from: move.from, to: move.to, reason }));
-      if (!move.from.startsWith("/") || !move.to.startsWith("/")) {
-        return yield* fail("both paths must be absolute.");
-      }
-      if (move.from === "/") return yield* fail("the root folder cannot move.");
-      // A target inside any moved folder would be moved again by a second run.
-      for (const other of normalized) {
-        if (move.to === other.from || move.to.startsWith(`${other.from}/`)) {
-          return yield* fail(`the target lies inside ${other.from}, which also moves.`);
-        }
+) {
+  const normalized = moves.map((move) => ({
+    from: trimSlash(move.from),
+    to: trimSlash(move.to),
+  }));
+  for (const move of normalized) {
+    const fail = (reason: string) =>
+      Effect.fail(new PathMoveInvalidError({ from: move.from, to: move.to, reason }));
+    if (!move.from.startsWith("/") || !move.to.startsWith("/")) {
+      return yield* fail("both paths must be absolute.");
+    }
+    if (move.from === "/") return yield* fail("the root folder cannot move.");
+    // A target inside any moved folder would be moved again by a second run.
+    for (const other of normalized) {
+      if (move.to === other.from || move.to.startsWith(`${other.from}/`)) {
+        return yield* fail(`the target lies inside ${other.from}, which also moves.`);
       }
     }
-    return normalized.toSorted((a, b) => b.from.length - a.from.length);
-  });
+  }
+  return normalized.toSorted((a, b) => b.from.length - a.from.length);
+});
 
 /** The path `value` moved to, or undefined when it lies outside every moved folder. */
-export const movedPath = (moves: ReadonlyArray<PathMove>, value: string): string | undefined => {
+const movedPath = (moves: ReadonlyArray<PathMove>, value: string): string | undefined => {
   for (const move of moves) {
     if (value === move.from) return move.to;
     if (value.startsWith(`${move.from}/`)) return move.to + value.slice(move.from.length);
@@ -155,7 +154,7 @@ const isJsonText = (value: string) => /^\s*[[{]/.test(value);
  * every other byte as it was. Strings under transcript keys are kept; JSON nested in a string is
  * rewritten in turn. Returns undefined when `raw` is not JSON or nothing moved.
  */
-export const rewriteJsonText = (
+const rewriteJsonText = (
   moves: ReadonlyArray<PathMove>,
   raw: string,
   label: string,
@@ -237,7 +236,7 @@ export const rewriteJsonText = (
 };
 
 /** The stored text with moved paths rewritten, or undefined when it stays as it is. */
-export const rewriteStoredText = (
+const rewriteStoredText = (
   moves: ReadonlyArray<PathMove>,
   value: string,
   label: string,
@@ -312,7 +311,8 @@ const migrateTable = Effect.fn("PathMigration.migrateTable")(function* (
     .join(" OR ");
   const matchParams = plan.columns.flatMap(() => moves.map((move) => move.from));
   const keyColumns = plan.key ?? ["rowid"];
-  const select = [...keyColumns.map((column) => `${quote(column)} AS ${quote(`k_${column}`)}`)]
+  const select = keyColumns
+    .map((column) => `${quote(column)} AS ${quote(`k_${column}`)}`)
     .concat(plan.columns.map(quote))
     .join(", ");
   // Untraced: one span per row would swamp the table's own span.
@@ -385,7 +385,7 @@ const baseName = (value: string) => value.slice(value.lastIndexOf("/") + 1);
  * titles cannot decide, or the derived name is taken too, the group is returned as unresolved.
  * Only a folder moved by a move of its own can be renamed; an unmoved one stays put.
  */
-export const resolveCollisions = (
+const resolveCollisions = (
   moves: ReadonlyArray<PathMove>,
   projects: ReadonlyArray<ProjectRow>,
 ): {
