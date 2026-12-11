@@ -3739,7 +3739,6 @@ export default function ChatView(props: ChatViewProps) {
         onCancelEdit={queuedRunEdit.cancelEdit}
         onSwitchModel={openModelPickerFromOutboxStable}
         onOpenThread={onOpenRelatedThreadStable}
-        subagentRequests={subagentRequests}
         onImageExpand={onExpandDraftImage}
       />
     ) : null;
@@ -3762,7 +3761,6 @@ export default function ChatView(props: ChatViewProps) {
           onCancelEdit={queuedRunEdit.cancelEdit}
           timestampFormat={timestampFormat}
           onOpenThread={onOpenRelatedThreadStable}
-          subagentRequests={subagentRequests}
           onImageExpand={onExpandDraftImage}
         />
       </>
@@ -4103,7 +4101,6 @@ export default function ChatView(props: ChatViewProps) {
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
-              subagentRequests={subagentRequests}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
               // A pop-out is pinned to its thread, so its project is a label there.
               {...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
