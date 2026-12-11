@@ -691,6 +691,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
       }
       const result = yield* vp(["install", "--lockfile-only", "--ignore-scripts"], temp);
+      // A fresh resolve can trip over a registry release that wants newer peers than the lockfile
+      // holds; that says nothing about patches, and the frozen install in CI covers the lockfile.
+      if (
+        !result.ok &&
+        result.output.includes("ERR_PNPM_PEER_DEP_ISSUES") &&
+        !result.output.includes("ERR_PNPM_UNUSED_PATCH")
+      ) {
+        return { ...result, ok: true };
+      }
       if (result.ok || !result.output.includes("ERR_PNPM_UNUSED_PATCH")) return result;
       return {
         ok: false,
