@@ -289,9 +289,11 @@ export const InfoItemsMarkInput = Schema.Struct({
 });
 export type InfoItemsMarkInput = typeof InfoItemsMarkInput.Type;
 
+/** A decision is answered by one of its `option`s or by the user's own `reply`, never both. */
 export const InfoItemsAnswerInput = Schema.Struct({
   itemId: InfoItemId,
-  option: Schema.String,
+  option: Schema.optional(Schema.String),
+  reply: Schema.optional(NonBlankString.check(Schema.isMaxLength(4_000))),
 });
 export type InfoItemsAnswerInput = typeof InfoItemsAnswerInput.Type;
 
