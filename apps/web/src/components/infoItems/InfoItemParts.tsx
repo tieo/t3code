@@ -300,7 +300,7 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
             key={option}
             size="sm"
             variant={index === 0 ? "default" : "outline"}
-            className="h-auto max-w-full min-h-7 whitespace-normal py-1 text-start"
+            className="h-auto! min-h-7 max-w-full whitespace-normal py-1.5 text-start leading-snug"
             disabled={picked !== null}
             onClick={() => void pick(option)}
           >
