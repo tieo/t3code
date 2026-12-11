@@ -10,6 +10,8 @@ import {
   RunId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
+import { type ErrorReport, scrubReportText } from "@t3tools/shared/errorReporting";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -17,11 +19,17 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
+import { installClientErrorReporting } from "./errorReporting.ts";
 import {
   connectLinkedEnvironment,
+  connectLinkedThread,
   followLinkedThread,
   LINKED_THREAD_RETRY_MS,
+  LINKED_VIA_WAIT_MS,
+  type LinkedEnvironmentConnection,
   type LinkedThreadView,
+  reportLinkedConnectOutcome,
+  waitForPresent,
 } from "./linkedThread.ts";
 import { v2Now, v2Projection } from "./state/orchestrationV2TestFixtures.ts";
 
@@ -219,9 +227,14 @@ describe("connectLinkedEnvironment", () => {
     expect((await connect(credential, [tailnet, lan])).pairs[0]?.host).toBe(lan);
   });
 
-  it("says the machine is out of reach, and spends nothing, when no address answers", async () => {
+  it("says the machine is out of reach, and why, when no address answers", async () => {
     expect(await connect(credential, [])).toEqual({
-      outcome: { type: "unreachable", label: "VM" },
+      outcome: {
+        type: "unreachable",
+        label: "VM",
+        reason: "forward_not_requested",
+        probes: 2,
+      },
       pairs: [],
     });
   });
@@ -240,6 +253,7 @@ describe("connectLinkedEnvironment", () => {
       type: "manual",
       label: "vm (saved name)",
       host: null,
+      reason: "pairing_null",
     });
     // The one-time pairing was refused where it was redeemed.
     expect((await connect(credential, [lan], false)).outcome).toEqual({
@@ -287,15 +301,20 @@ describe("connectLinkedEnvironment", () => {
       { host: lan, pairingCode: "ONE-TIME" },
     ]);
     // The linking environment offers no forward, or this client reaches it through one itself.
-    const unreachable = { outcome: { type: "unreachable", label: "VM" }, pairs: [] };
+    const unreachable = (reason: string) => ({
+      outcome: { type: "unreachable", label: "VM", reason, probes: 2 },
+      pairs: [],
+    });
     expect(
       await through("https://t3.example.com/", {
         ...forward,
         type: "unsupported",
         reason: "refused",
       }),
-    ).toEqual(unreachable);
-    expect(await through("https://t3.example.com/peers/other/", forward)).toEqual(unreachable);
+    ).toEqual(unreachable("forward_unsupported:refused"));
+    expect(await through("https://t3.example.com/peers/other/", forward)).toEqual(
+      unreachable("via_is_forward"),
+    );
   });
 
   it("asks for a code from the linked machine when the forward has none, and passes it on", async () => {
@@ -335,5 +354,251 @@ describe("connectLinkedEnvironment", () => {
     expect(pairs).toEqual([
       { host: "https://t3.example.com/peers/environment-vm/", pairingCode: "FORWARD" },
     ]);
+  });
+});
+
+describe("why a press ends unreachable", () => {
+  const named = { environmentId: EnvironmentId.make("environment-vm"), label: "VM" };
+  const credential: PeerLinkClientPairingResult = {
+    type: "credential",
+    ...named,
+    urls: ["http://lan.example:3773", "https://vm.example"],
+    credential: "ONE-TIME",
+    expiresAt: DateTime.makeUnsafe(0),
+  };
+  const press = (
+    options: Partial<Parameters<typeof connectLinkedEnvironment>[0]> = {},
+  ): ReturnType<typeof connectLinkedEnvironment> =>
+    connectLinkedEnvironment({
+      label: "VM",
+      requestPairing: async () => credential,
+      reaches: async () => false,
+      pair: async () => true,
+      ...options,
+    });
+  const reasonOf = async (options: Parameters<typeof press>[0]) => {
+    const outcome = await press(options);
+    return outcome.type === "unreachable" ? [outcome.reason, outcome.probes] : outcome;
+  };
+
+  it("names the step that skipped the forward", async () => {
+    const forward = async () => null;
+    expect(await reasonOf({ requestForwardPairing: forward })).toEqual(["no_via_url", 2]);
+    expect(await reasonOf({ requestForwardPairing: forward, viaHttpBaseUrl: "" })).toEqual([
+      "no_via_url",
+      2,
+    ]);
+    expect(await reasonOf({ viaHttpBaseUrl: "https://t3.example.com/" })).toEqual([
+      "forward_not_requested",
+      2,
+    ]);
+    expect(
+      await reasonOf({ requestForwardPairing: forward, viaHttpBaseUrl: "https://t3.example.com/" }),
+    ).toEqual(["forward_null", 2]);
+    expect(
+      await reasonOf({
+        requestForwardPairing: async () => Promise.reject(new Error("socket closed")),
+        viaHttpBaseUrl: "https://t3.example.com/",
+      }),
+    ).toEqual(["forward_null", 2]);
+    expect(
+      await reasonOf({
+        requestForwardPairing: async () => ({
+          ...named,
+          type: "unsupported",
+          reason: "client_access",
+        }),
+        viaHttpBaseUrl: "https://t3.example.com/",
+      }),
+    ).toEqual(["forward_unsupported:client_access", 2]);
+    expect(
+      await reasonOf({
+        requestForwardPairing: async () => ({
+          ...named,
+          type: "credential",
+          path: "/peers/environment-vm/",
+          credential: "FORWARD",
+          expiresAt: DateTime.makeUnsafe(0),
+          scopes: [],
+        }),
+        viaHttpBaseUrl: "https://t3.example.com/peers/other/",
+      }),
+    ).toEqual(["via_is_forward", 2]);
+  });
+
+  it("counts the addresses it tried", async () => {
+    expect(
+      await reasonOf({
+        requestPairing: async () => ({ ...credential, urls: [] }),
+        requestForwardPairing: async () => null,
+        viaHttpBaseUrl: "https://t3.example.com/",
+      }),
+    ).toEqual(["forward_null", 0]);
+  });
+
+  it("says when the linking environment gave no pairing at all", async () => {
+    expect(await press({ requestPairing: async () => null })).toMatchObject({
+      type: "manual",
+      reason: "pairing_null",
+    });
+  });
+});
+
+describe("reportLinkedConnectOutcome", () => {
+  const via = EnvironmentId.make("environment-linking");
+  const sent = (outcome: LinkedEnvironmentConnection) => {
+    const reports: Array<[ErrorReport, EnvironmentId | undefined]> = [];
+    installClientErrorReporting({
+      enabled: () => true,
+      report: (report, environmentId) => reports.push([report, environmentId]),
+      observe: () => {},
+    });
+    reportLinkedConnectOutcome(outcome, via);
+    return reports;
+  };
+
+  it("warns once per press with only the reason code in the message", () => {
+    const reports = sent({
+      type: "unreachable",
+      label: "Linked Machine",
+      reason: "forward_unsupported:client_access",
+      probes: 3,
+    });
+    expect(reports).toHaveLength(1);
+    const [report, environmentId] = reports[0]!;
+    expect(environmentId).toBe(via);
+    expect(report).toMatchObject({
+      kind: "linked-connect",
+      level: "warning",
+      state: true,
+      message: "linked connect unreachable: forward_unsupported:client_access",
+    });
+    expect(scrubReportText(report.message ?? "")).toBe(report.message);
+    expect(JSON.stringify(report)).not.toContain("Linked Machine");
+    expect(JSON.stringify(report)).not.toContain("environment-");
+  });
+
+  it("reports a pairing the linking environment never gave, and nothing else", () => {
+    expect(sent({ type: "manual", label: "VM", host: null, reason: "pairing_null" })).toHaveLength(
+      1,
+    );
+    expect(sent({ type: "manual", label: "VM", host: "http://vm" })).toEqual([]);
+    expect(sent({ type: "connected" })).toEqual([]);
+    expect(sent({ type: "forward_code", label: "VM", refused: false })).toEqual([]);
+  });
+});
+
+describe("waitForPresent", () => {
+  it("answers at once with what is there, and waits for what is not", async () => {
+    vi.useFakeTimers();
+    try {
+      let value: string | null = null;
+      const listeners = new Set<() => void>();
+      const subscribe = (notify: () => void) => {
+        listeners.add(notify);
+        return () => listeners.delete(notify);
+      };
+      const read = () => value;
+      value = "now";
+      expect(await waitForPresent(read, subscribe)).toBe("now");
+
+      value = null;
+      const late = waitForPresent(read, subscribe);
+      await vi.advanceTimersByTimeAsync(1_000);
+      value = "http://linking.example";
+      for (const notify of listeners) notify();
+      expect(await late).toBe("http://linking.example");
+      expect(listeners.size).toBe(0);
+
+      value = null;
+      const never = waitForPresent(read, subscribe);
+      await vi.advanceTimersByTimeAsync(LINKED_VIA_WAIT_MS);
+      expect(await never).toBeNull();
+      expect(listeners.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("connectLinkedThread", () => {
+  const via = EnvironmentId.make("environment-linking");
+  const target = {
+    viaEnvironmentId: via,
+    environmentId: EnvironmentId.make("environment-vm"),
+    label: "VM",
+  };
+  const named = { environmentId: target.environmentId, label: "VM" };
+  const pairing: PeerLinkClientPairingResult = {
+    type: "credential",
+    ...named,
+    urls: ["http://lan.example:3773"],
+    credential: "ONE-TIME",
+    expiresAt: DateTime.makeUnsafe(0),
+  };
+  const run = (overrides: Partial<Parameters<typeof connectLinkedThread>[0]> = {}) => {
+    const asked: Array<{ environmentId: string; pairingCode?: string }> = [];
+    const reports: ErrorReport[] = [];
+    installClientErrorReporting({
+      enabled: () => true,
+      report: (report) => reports.push(report),
+      observe: () => {},
+    });
+    const outcome = connectLinkedThread({
+      target,
+      mayPair: true,
+      viaHttpBaseUrl: async () => "https://t3.example.com/",
+      pairClient: async () => ({ _tag: "Success", value: pairing }),
+      pairForward: async ({ input }) => {
+        asked.push(input);
+        return input.pairingCode === "GOOD"
+          ? {
+              _tag: "Success",
+              value: {
+                ...named,
+                type: "credential",
+                path: "/peers/environment-vm/",
+                credential: "FORWARD",
+                expiresAt: DateTime.makeUnsafe(0),
+                scopes: [],
+              },
+            }
+          : {
+              _tag: "Success",
+              value: {
+                ...named,
+                type: "unsupported",
+                reason: input.pairingCode === undefined ? "needs_code" : "code_refused",
+              },
+            };
+      },
+      reaches: async () => false,
+      pair: async () => true,
+      ...overrides,
+    });
+    return { outcome, asked, reports };
+  };
+
+  it("gives the pairing code to the linking environment and shows a refused one as refused", async () => {
+    expect(await run().outcome).toEqual({ type: "forward_code", label: "VM", refused: false });
+    const refused = run({ forwardPairingCode: "WRONG" });
+    expect(await refused.outcome).toEqual({ type: "forward_code", label: "VM", refused: true });
+    expect(refused.asked.map((input) => input.pairingCode)).toContain("WRONG");
+    const good = run({ forwardPairingCode: "GOOD" });
+    expect(await good.outcome).toEqual({ type: "connected" });
+    expect(good.asked).toEqual([{ environmentId: "environment-vm", pairingCode: "GOOD" }]);
+  });
+
+  it("reports an unreachable press once, through the linking environment", async () => {
+    const press = run({ viaHttpBaseUrl: async () => null });
+    expect(await press.outcome).toMatchObject({ type: "unreachable", reason: "no_via_url" });
+    expect(press.reports).toHaveLength(1);
+    expect(press.reports[0]?.message).toBe("linked connect unreachable: no_via_url");
+  });
+
+  it("does not ask the linking environment for a pairing the client may not have", async () => {
+    const press = run({ mayPair: false });
+    expect(await press.outcome).toMatchObject({ type: "manual", reason: "pairing_null" });
+    expect(press.asked).toEqual([]);
   });
 });
