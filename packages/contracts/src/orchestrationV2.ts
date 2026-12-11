@@ -710,6 +710,7 @@ interface CompactionMessageFields {
   readonly role: string;
   readonly text: string;
   readonly attachments?: ReadonlyArray<unknown> | undefined;
+  readonly linkedSender?: unknown;
   readonly createdBy?: OrchestrationV2Actor | undefined;
   readonly creationSource?: OrchestrationV2CreationSource | undefined;
   readonly idleCompaction?: OrchestrationV2IdleCompaction | undefined;
@@ -719,12 +720,17 @@ interface CompactionMessageFields {
 export function isCompactionCommandMessage(message: CompactionMessageFields): boolean {
   return (
     message.role === "user" &&
+    // Words from another machine's agent are never a command of this thread.
+    message.linkedSender === undefined &&
     message.text.trim().toLowerCase() === IDLE_COMPACTION_TEXT &&
     (message.attachments?.length ?? 0) === 0
   );
 }
 
 const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
+
+/** Whether a provider would read the start of this text as a slash command or a `$skill` mention. */
+export const startsWithCommand = (text: string): boolean => LEADING_COMMAND.test(text);
 
 /**
  * Who sent a message, in a line the model reads before its text, or the text unchanged when a
@@ -752,7 +758,10 @@ export function withMessageSenderNote(
           : agent && message.creationSource === "mcp"
             ? "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]"
             : undefined;
-  if (note === undefined || LEADING_COMMAND.test(text)) return text;
+  // A person's own command stays as typed; words from another machine's agent are always labelled.
+  if (note === undefined || (message.linkedSender === undefined && LEADING_COMMAND.test(text))) {
+    return text;
+  }
   return text === "" ? note : `${note}\n\n${text}`;
 }
 
@@ -767,8 +776,9 @@ export type OrchestrationV2GoalCommand =
 export function parseGoalCommand(message: {
   readonly text: string;
   readonly attachments?: ReadonlyArray<unknown> | undefined;
+  readonly linkedSender?: unknown;
 }): OrchestrationV2GoalCommand | null {
-  if ((message.attachments?.length ?? 0) > 0) return null;
+  if ((message.attachments?.length ?? 0) > 0 || message.linkedSender !== undefined) return null;
   const match = /^\/goal(?:\s+([\s\S]*))?$/u.exec(message.text.trim());
   if (match === null) return null;
   const argument = (match[1] ?? "").trim();

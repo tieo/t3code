@@ -42,6 +42,7 @@ import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassifi
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { cleanName, ENVIRONMENT_LABEL_MAX } from "./untrustedName.ts";
 
 const PeerHttpApi = HttpApi.make(EnvironmentHttpApi.identifier)
   .add(EnvironmentHttpApi.groups.metadata)
@@ -320,7 +321,7 @@ const make = Effect.gen(function* () {
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
     return {
       environmentId: EnvironmentId.make(row.environment_id),
-      label: row.label,
+      label: cleanName(row.label, ENVIRONMENT_LABEL_MAX) || row.environment_id,
       urls: yield* decodeUrls(row.urls_json),
       access: yield* decodeAccess(row.access),
       linkedAt: DateTime.makeUnsafe(row.linked_at),
@@ -580,7 +581,9 @@ const make = Effect.gen(function* () {
     const now = yield* DateTime.now;
     const linked: PeerLink = {
       environmentId: peer.environmentId,
-      label: peer.label,
+      // The peer's own name, taken once as the link is approved: a name it answers with later
+      // could say anything, and this one is what agents here read as who a message came from.
+      label: cleanName(peer.label, ENVIRONMENT_LABEL_MAX) || peer.environmentId,
       urls: origins,
       access: input.access,
       linkedAt: now,
@@ -632,15 +635,6 @@ const make = Effect.gen(function* () {
     linkWith(input, false).pipe(Effect.map((result) => result.link));
   const linkUnlessLinked: PeerLinks["Service"]["linkUnlessLinked"] = (input) =>
     linkWith(input, true);
-
-  /** A peer's label follows its machine name, so the link takes the one its own address answers with. */
-  const withLabel = (link: PeerLink, label: string) =>
-    label === link.label
-      ? Effect.succeed(link)
-      : sql`
-          UPDATE peer_environment_links SET label = ${label}
-          WHERE environment_id = ${link.environmentId}
-        `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
 
   const recordAccess: PeerLinks["Service"]["recordAccess"] = (environmentId, access) =>
     sql`
@@ -696,7 +690,7 @@ const make = Effect.gen(function* () {
       yield* recordAccess(link.environmentId, access.value);
     }
     return {
-      ...(yield* withLabel(link, peer.label)),
+      ...link,
       ...(Option.isSome(access) ? { access: access.value } : {}),
       status: "reachable",
     };
@@ -859,7 +853,7 @@ const make = Effect.gen(function* () {
         });
       }
       return {
-        link: yield* withLabel(link, peer.label),
+        link,
         url,
         token: new TextDecoder().decode(stored.value),
         capabilities: peer.capabilities,

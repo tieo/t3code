@@ -23,7 +23,7 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as AuthHttp from "../auth/http.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as McpOAuthHttp from "../auth/mcpOAuthHttp.ts";
-import type * as SqlClient from "effect/sql/SqlClient";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CloudLink from "../cloud/CloudLink.ts";
 import * as ServerConfig from "../config.ts";
@@ -103,7 +103,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     const outboxContext = yield* Layer.build(
       LinkerOutbox.layer.pipe(
         Layer.provide(Layer.succeedContext(authContext)),
-        Layer.provide(Sqlite.layerMemory),
+        Layer.provideMerge(Sqlite.layerMemory),
       ),
     );
     const layerRecordBearers = HttpRouter.middleware(
@@ -188,6 +188,8 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       settings: Context.get(authContext, ServerSettings.ServerSettingsService),
       descriptor,
       outbox: Context.get(outboxContext, LinkerOutbox.LinkerOutbox),
+      /** Its database, for rows a test places directly. */
+      sql: Context.get(outboxContext, SqlClient.SqlClient),
       bearers,
       /** How often its descriptor was asked for, as a probe of whether it answers. */
       probes,

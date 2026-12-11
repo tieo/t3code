@@ -147,6 +147,7 @@ import Migration0133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
 import Migration0134 from "./Migrations/134_ExportOrder.ts";
 import Migration0135 from "./Migrations/135_ExportOrderRestamp.ts";
 import Migration0136 from "./Migrations/136_LinkerOutbox.ts";
+import Migration0137 from "./Migrations/137_LinkerSendHardening.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -286,6 +287,7 @@ const migrationEntries = [
   [134, "ExportOrder", Migration0134],
   [135, "ExportOrderRestamp", Migration0135],
   [136, "LinkerOutbox", Migration0136],
+  [137, "LinkerSendHardening", Migration0137],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
