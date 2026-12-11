@@ -123,3 +123,10 @@ Traps that have broken multiple adapters:
   same real path itself; each harness's own files are declared in
   [userInstructions.ts](../../packages/provider-core/src/server/userInstructions.ts), listing only
   files it loads unconditionally so a declaration can cause a duplicate but never a missing file.
+
+## Network failures resume on their own
+
+- `makeProviderFailure` classifies a failure as `network` from its text and code (`isNetworkFailure` in `packages/shared`), so every adapter gets it without its own hook, and an adapter's own `usage_limit`, `permission_error` or `validation_error` is never overridden. Only transport failures count: any HTTP answer (401, 429, 502, 503, 504) means the provider was reached, and a retry after the connection returns cannot help it. Codex classifies `responseStream*` and `httpConnectionFailed` without an HTTP status itself.
+- `NetworkRecoveryWorker` resumes the latest failed run by sending the check-before-repeat prompt as a plain follow-up turn once a probe (DNS plus TCP 443 to the driver's API host) passes. It is not a native resume: a provider that cannot resume a failed turn without a new message would fail it. The probe never spends a model turn.
+- An attempt is a failed probe or a sent resume, stored per thread in `orchestration_v2_network_resumes` before the send, so a restart neither repeats nor forgets one. Its info item carries no eta: an overdue eta makes the info reactor wake the thread.
+- Usage-limit failures stay with `UsageLimitRecoveryWorker`; the two workers read disjoint failure classes.

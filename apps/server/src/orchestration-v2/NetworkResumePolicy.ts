@@ -5,15 +5,15 @@
  */
 export const NETWORK_RESUME_MAX_ATTEMPTS = 6;
 /** The first try comes this long after the failure, so a blip that already passed is not probed at once. */
-export const NETWORK_RESUME_FIRST_DELAY_MS = 60_000;
-export const NETWORK_RESUME_MAX_DELAY_MS = 15 * 60_000;
+const NETWORK_RESUME_FIRST_DELAY_MS = 60_000;
+const NETWORK_RESUME_MAX_DELAY_MS = 15 * 60_000;
 /** An outage that cuts many threads must not restart them in one second. */
-export const NETWORK_RESUME_STARTS_PER_WINDOW = 2;
+const NETWORK_RESUME_STARTS_PER_WINDOW = 2;
 export const NETWORK_RESUME_WINDOW_MS = 10_000;
 /** More threads than this resuming together get one announcement with their count. */
 export const NETWORK_RESUME_ANNOUNCE_ABOVE = 3;
 /** A resumed run that fails again by network within this window continues the attempt count. */
-export const NETWORK_RESUME_CHAIN_WINDOW_MS = 60 * 60_000;
+const NETWORK_RESUME_CHAIN_WINDOW_MS = 60 * 60_000;
 
 /** Delay before the next try after `attempts` attempts: 2, 4, 8, 15, 15 minutes. */
 export const networkResumeDelayMs = (attempts: number): number =>
