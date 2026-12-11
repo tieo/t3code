@@ -30,8 +30,10 @@ import {
 import {
   latestRunError,
   launchModelSelection,
+  queueListing,
   readLatestMessages,
   resolveProject,
+  shownMessages,
   threadCommand,
   ThreadToolFailedError,
   type ThreadTools,
@@ -762,5 +764,83 @@ it.effect("--environment sends thread and project calls to the linked environmen
       { tool: "t3_project_list", args: { environmentId: "env-laptop" } },
       { tool: "t3_feedback", args: { text: "x" } },
     ]);
+  }),
+);
+
+const queueEntry = (position: number, text: string) => ({
+  queuedRunId: `run-${position}`,
+  position,
+  messageId: `message-${position}`,
+  queuedAt: "2026-12-11T13:51:37.000Z",
+  source: "mcp",
+  createdBy: "agent",
+  text,
+  truncated: false,
+});
+
+it.effect("show lists a thread's queued messages after the delivered ones, in queue order", () =>
+  Effect.gen(function* () {
+    // The queue arrives in two pages, as a long one does.
+    const { tools, calls } = scriptedTools({
+      t3_queue: [
+        { items: [queueEntry(1, "first waiting"), queueEntry(2, "second waiting")], nextCursor: 2 },
+        { items: [queueEntry(3, "third waiting")], nextCursor: null },
+      ],
+    });
+    const delivered = {
+      itemId: "item-1",
+      type: "user_message",
+      createdBy: "user",
+      runId,
+      messageId: "message-0",
+      text: "already delivered",
+      textTruncated: false,
+    } as never;
+
+    const messages = yield* shownMessages(tools, threadId, [delivered]);
+
+    assert.deepStrictEqual(
+      messages.map((entry) => [entry.state, entry.messageId, entry.text]),
+      [
+        ["delivered", "message-0", "already delivered"],
+        ["queued", "message-1", "first waiting"],
+        ["queued", "message-2", "second waiting"],
+        ["queued", "message-3", "third waiting"],
+      ],
+    );
+    assert.deepStrictEqual(
+      messages.map((entry) => ("position" in entry ? entry.position : undefined)),
+      [undefined, 1, 2, 3],
+    );
+    assert.deepStrictEqual(
+      calls.map((entry) => entry.args),
+      [
+        { threadId, action: "list", cursor: 0, limit: 100 },
+        { threadId, action: "list", cursor: 2, limit: 100 },
+      ],
+    );
+  }),
+);
+
+it.effect("queue cuts each message to its first 120 characters", () =>
+  Effect.gen(function* () {
+    const { tools } = scriptedTools({
+      t3_queue: [
+        {
+          items: [queueEntry(1, "x".repeat(300)), queueEntry(2, "short")],
+          nextCursor: null,
+        },
+      ],
+    });
+
+    const items = yield* queueListing(tools, threadId);
+
+    assert.deepStrictEqual(
+      items.map((item) => [item.position, item.messageId, item.text.length, item.textTruncated]),
+      [
+        [1, "message-1", 120, true],
+        [2, "message-2", 5, false],
+      ],
+    );
   }),
 );

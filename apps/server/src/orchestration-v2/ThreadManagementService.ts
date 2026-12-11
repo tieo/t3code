@@ -69,6 +69,7 @@ import * as Stream from "effect/Stream";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -190,6 +191,10 @@ export interface ThreadManagementSendResult {
   readonly run: OrchestrationV2Run;
   readonly turnItem: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> | null;
   readonly delivery: "started" | "queued" | "steered" | "restarted";
+  /** 1 = next to run in the thread's queue; null when the message is not waiting in it. */
+  readonly queuePosition: number | null;
+  /** Messages waiting in the thread's queue after this send. */
+  readonly queueLength: number;
 }
 
 export interface ThreadManagementWaitInput {
@@ -1185,7 +1190,39 @@ const make = Effect.gen(function* () {
           : mode === "restart"
             ? "restarted"
             : "steered";
-    return { dispatch: dispatched, message, run, turnItem, delivery };
+    const queuedNow = yield* getProjectThreadRecords(input, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    const queuedMessages = yield* orchestrator
+      .getMessagesById(
+        input.threadId,
+        queuedNow.runs.map((queued) => queued.userMessageId),
+      )
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadManagementProjectionLoadError({
+              projectId: input.projectId,
+              threadId: input.threadId,
+              cause,
+            }),
+        ),
+      );
+    // The queue's delivery order, not the stored sort key, says who runs next.
+    const waiting = queuedRunsInDeliveryOrder({
+      runs: queuedNow.runs,
+      messages: [...queuedMessages.values()],
+    });
+    const waitingIndex = waiting.findIndex((queued) => queued.id === run.id);
+    return {
+      dispatch: dispatched,
+      message,
+      run,
+      turnItem,
+      delivery,
+      queuePosition: waitingIndex === -1 ? null : waitingIndex + 1,
+      queueLength: waiting.length,
+    };
   });
 
   const submitRunOutput: ThreadManagementServiceShape["submitRunOutput"] = Effect.fn(

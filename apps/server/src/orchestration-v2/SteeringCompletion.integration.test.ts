@@ -3674,6 +3674,8 @@ it.effect("an agent's auto send steers past its own explicitly queued message", 
         {
           later: later.delivery,
           now: now.delivery,
+          laterPlace: [later.queuePosition, later.queueLength],
+          nowPlace: [now.queuePosition, now.queueLength],
           targetsRunningTurn: now.run.id === started[0]?.runId,
           adapterReceived: steered.map((text) => text.split("\n").at(-1)),
           queuedRunIds: projection.runs
@@ -3683,6 +3685,8 @@ it.effect("an agent's auto send steers past its own explicitly queued message", 
         {
           later: "queued",
           now: "steered",
+          laterPlace: [1, 1],
+          nowPlace: [null, 1],
           targetsRunningTurn: true,
           adapterReceived: ["now"],
           queuedRunIds: [later.run.id],
