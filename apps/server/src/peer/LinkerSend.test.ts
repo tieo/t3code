@@ -825,12 +825,11 @@ it.live(
         expect(first.useful).toBe(true);
         // The same ids again: all replays.
         expect((yield* inbound.pullNow(link)).useful).toBe(false);
-        expect(
-          [0, 1, 2, 3, 4, 5, 6, 7].reduce<Array<number>>(
-            (steps, _) => [...steps, LinkerInbound.nextBackoffSeconds(steps.at(-1) ?? 0, false)],
-            [],
-          ),
-        ).toEqual([1, 2, 4, 8, 16, 30, 30, 30]);
+        const waits: Array<number> = [];
+        for (let round = 0; round < 8; round++) {
+          waits.push(LinkerInbound.nextBackoffSeconds(waits.at(-1) ?? 0, false));
+        }
+        expect(waits).toEqual([1, 2, 4, 8, 16, 30, 30, 30]);
         expect(LinkerInbound.nextBackoffSeconds(30, true)).toBe(0);
       }),
     ),
