@@ -298,7 +298,7 @@ it("dismisses a wake at its timestamp without hiding a later wake", () => {
 });
 
 describe("planThreadUndo snooze restoration", () => {
-  it("unsnoozes instead of restoring snooze when a snoozed thread woke early on a question or failure", () => {
+  it("unsnoozes instead of restoring snooze when a snoozed thread woke early on a question, but restores it after a failure", () => {
     const newQuestion = makeShell({
       snoozedUntil: FUTURE_WAKE,
       snoozedAt: SNOOZED_AT,
@@ -330,7 +330,9 @@ describe("planThreadUndo snooze restoration", () => {
       snoozedAt: SNOOZED_AT,
       sessionStatus: "error",
     });
-    expect(planThreadUndo("snooze", failedRun, { now: NOW })).toEqual([{ action: "unsnooze" }]);
+    expect(planThreadUndo("snooze", failedRun, { now: NOW })).toEqual([
+      { action: "snooze", snoozedUntil: FUTURE_WAKE },
+    ]);
 
     const snoozedExistingQuestion = makeShell({
       snoozedUntil: FUTURE_WAKE,
