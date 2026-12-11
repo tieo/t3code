@@ -11,14 +11,15 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 
+/** The tracing fields are absent when the relay is deployed without Axiom. */
 export interface RelayClientConfig {
   readonly url: string | undefined;
-  readonly mobileTracingUrl: string;
-  readonly mobileTracingDataset: string;
-  readonly mobileTracingToken: Redacted.Redacted<string>;
-  readonly clientTracingUrl: string;
-  readonly clientTracingDataset: string;
-  readonly clientTracingToken: Redacted.Redacted<string>;
+  readonly mobileTracingUrl?: string | undefined;
+  readonly mobileTracingDataset?: string | undefined;
+  readonly mobileTracingToken?: Redacted.Redacted<string> | undefined;
+  readonly clientTracingUrl?: string | undefined;
+  readonly clientTracingDataset?: string | undefined;
+  readonly clientTracingToken?: Redacted.Redacted<string> | undefined;
   /** Alchemy hashes JSON inputs; Redacted hides token rotation, so hash the tokens without persisting secrets. */
   readonly tokenDigest: string;
 }
@@ -32,16 +33,23 @@ export class RelayUrlUnavailableError extends Schema.TaggedError<RelayUrlUnavail
   }
 }
 
-const relayClientConfigEnv = (config: RelayClientConfig & { readonly url: string }) =>
-  ({
-    T3CODE_RELAY_URL: config.url,
-    T3CODE_MOBILE_OTLP_TRACES_URL: config.mobileTracingUrl,
-    T3CODE_MOBILE_OTLP_TRACES_DATASET: config.mobileTracingDataset,
-    T3CODE_MOBILE_OTLP_TRACES_TOKEN: Redacted.value(config.mobileTracingToken),
-    T3CODE_RELAY_CLIENT_OTLP_TRACES_URL: config.clientTracingUrl,
-    T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET: config.clientTracingDataset,
-    T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN: Redacted.value(config.clientTracingToken),
-  }) as const;
+export const relayClientConfigEnv = (
+  config: RelayClientConfig & { readonly url: string },
+): Readonly<Record<string, string>> => {
+  const optional = (name: string, value: string | Redacted.Redacted<string> | undefined) =>
+    value === undefined
+      ? []
+      : [[name, typeof value === "string" ? value : Redacted.value(value)] as const];
+  return Object.fromEntries([
+    ["T3CODE_RELAY_URL", config.url],
+    ...optional("T3CODE_MOBILE_OTLP_TRACES_URL", config.mobileTracingUrl),
+    ...optional("T3CODE_MOBILE_OTLP_TRACES_DATASET", config.mobileTracingDataset),
+    ...optional("T3CODE_MOBILE_OTLP_TRACES_TOKEN", config.mobileTracingToken),
+    ...optional("T3CODE_RELAY_CLIENT_OTLP_TRACES_URL", config.clientTracingUrl),
+    ...optional("T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET", config.clientTracingDataset),
+    ...optional("T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN", config.clientTracingToken),
+  ]);
+};
 
 export class EnvValueNotSingleLineError extends Schema.TaggedError<EnvValueNotSingleLineError>()(
   "EnvValueNotSingleLineError",
