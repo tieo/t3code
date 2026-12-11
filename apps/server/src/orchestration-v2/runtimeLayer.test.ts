@@ -2005,30 +2005,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         dispatchMode: { type: "start_immediately" },
       });
       for (const name of ["older", "selected"]) {
-
-  // regression: a wake the provider already runs waited out the last turn's capture, then a queued message
-  it.effect(
-    "starts a provider's wake during the last turn's capture, ahead of queued messages",
-    () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const threadId = ThreadId.make("runtime-wake-during-capture");
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make(`${threadId}:create`),
-          threadId,
-          projectId: ProjectId.make("runtime-wake-during-capture-project"),
-          title: "Wake during capture",
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: process.cwd(),
-        });
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           createdBy: "user",
@@ -2136,7 +2112,35 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         selectedRun.id,
       );
     }),
+  );
 
+  // regression: a wake the provider already runs waited out the last turn's capture, then a queued message
+  it.effect(
+    "starts a provider's wake during the last turn's capture, ahead of queued messages",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const threadId = ThreadId.make("runtime-wake-during-capture");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: ProjectId.make("runtime-wake-during-capture-project"),
+          title: "Wake during capture",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
           commandId: CommandId.make(`${threadId}:first`),
           threadId,
           messageId: MessageId.make(`${threadId}:first`),

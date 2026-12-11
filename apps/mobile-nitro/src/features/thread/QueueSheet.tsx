@@ -1,7 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
-import { splitQueuedRuns } from "@t3tools/client-runtime/state/held-queue";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import {
@@ -36,10 +35,12 @@ import {
   beginQueuedRunEdit,
   removeQueuedRun,
   reorderQueuedRun,
+  resumeQueue,
   sendQueuedRunNow,
   useQueuedRunEdit,
 } from "../../state/threadRun.ts";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { Button } from "../../ui/Button.tsx";
 import { GlassSurface } from "../../ui/GlassSurface.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
@@ -82,9 +83,9 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const workspaceMissing = useMissingWorkspace(shell) !== null;
   const editing = useQueuedRunEdit(target);
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
+  const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
-  // Held runs dock onto the composer in HeldOutboxTray; the queue sheet shows only unheld runs.
-  const queuedRuns = splitQueuedRuns(workflow?.queuedRuns ?? []).unheldQueuedRuns;
+  const queuedRuns = workflow?.queuedRuns ?? [];
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
   const editBlockedReason = queuedRunEditBlockedReason(
@@ -101,7 +102,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   }, [queuedRuns.length]);
 
   const act = async (runId: RunId, action: QueueAction) => {
-    if (busyRunId !== null) return;
+    if (resuming || busyRunId !== null) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     const entry = queuedRuns[index];
     if (entry === undefined) return;
@@ -153,6 +154,29 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
 
   return (
     <ScrollPage paddingHorizontal={20} paddingTop={8} paddingBottom={24} background={theme.sheet}>
+      {workflow?.isHeld && queuedRuns.length > 0 ? (
+        <View key="held" layout={{ gap: 8, paddingTop: 12, paddingBottom: 12 }}>
+          <Text fontSize={14} color={theme.muted}>
+            {m(msg("Queue paused"))}
+          </Text>
+          <Button
+            label={m(msg("Resume queue"))}
+            disabled={workspaceMissing || resuming || busyRunId !== null}
+            onPress={() => {
+              if (workspaceMissing) return;
+              setResuming(true);
+              void resumeQueue(target).then((result) => {
+                setResuming(false);
+                if (result._tag === "Failure") {
+                  const reason =
+                    Cause.pretty(result.cause).split("\n")[0] ?? mNow(msg("Try again."));
+                  setFailure({ reason });
+                }
+              });
+            }}
+          />
+        </View>
+      ) : null}
       {failure === null ? null : (
         <Text key="failure" fontSize={14} color={theme.danger} layout={{ paddingTop: 12 }}>
           {failure.move
@@ -183,7 +207,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message, startsOwnTurn }, index) => {
         const isEditing = editing?.runId === run.id;
-        const busy = busyRunId !== null;
+        const busy = resuming || busyRunId !== null;
         const canSteer =
           !workspaceMissing &&
           (workflow?.canPromoteToSteer ?? false) &&

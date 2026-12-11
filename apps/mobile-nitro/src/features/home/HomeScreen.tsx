@@ -9,10 +9,6 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import {
-  heldQueueSendingThreadKeysAtom,
-  type HeldQueueTone,
-} from "@t3tools/client-runtime/state/held-queue";
-import {
   buildThreadListV2Items,
   buildThreadListV2ListItems,
   getThreadListV2OrderedSection,
@@ -79,6 +75,7 @@ import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSear
 import { msg } from "gt-i18n";
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -165,8 +162,6 @@ import { useScreenSize } from "../thread/embedWidth.ts";
 import {
   HomeEmptyState,
   ListEmptyCard,
-  OutboxShelfHeader,
-  OutboxThreadRow,
   ProjectFolderHeader,
   ProjectFolderMoreRow,
   SHELF_MIN_HEIGHT,
@@ -204,22 +199,6 @@ type Rows = {
   thread: ThreadRowData;
   threadFolder: ThreadRowData;
   threadSlim: ThreadRowData;
-  threadOutbox: {
-    readonly thread: EnvironmentThreadShell;
-    readonly project: EnvironmentProject | null;
-    readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
-    readonly environmentLabel: string | null;
-    readonly selected: boolean;
-    readonly sidebarPane: boolean;
-    readonly onPress: () => void;
-  };
-  outboxShelf: {
-    readonly count: number;
-    readonly expanded: boolean;
-    readonly tone: HeldQueueTone;
-    readonly onToggle: () => void;
-    readonly sidebarPane: boolean;
-  };
   pending: {
     readonly task: PendingTask;
     readonly showDivider: boolean;
@@ -270,8 +249,6 @@ const chatRenderers: ListRenderers<Rows> = {
   thread: ({ item }) => <ThreadListRow {...item.data} />,
   threadFolder: ({ item }) => <ThreadListRow {...item.data} />,
   threadSlim: ({ item }) => <ThreadListRow {...item.data} />,
-  threadOutbox: ({ item }) => <OutboxThreadRow {...item.data} />,
-  outboxShelf: ({ item }) => <OutboxShelfHeader {...item.data} />,
   pending: ({ item }) => (
     <PendingTaskRow
       task={item.data.task}
@@ -382,18 +359,6 @@ const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]
   thread: sameThreadRow,
   threadFolder: sameThreadRow,
   threadSlim: sameThreadRow,
-  threadOutbox: (left, right) =>
-    left.data.thread === right.data.thread &&
-    left.data.project === right.data.project &&
-    left.data.environmentLabel === right.data.environmentLabel &&
-    left.data.selected === right.data.selected &&
-    left.data.sidebarPane === right.data.sidebarPane &&
-    sameProjects(left.data.projectIconFallbacks, right.data.projectIconFallbacks),
-  outboxShelf: (left, right) =>
-    left.data.count === right.data.count &&
-    left.data.expanded === right.data.expanded &&
-    left.data.tone === right.data.tone &&
-    left.data.sidebarPane === right.data.sidebarPane,
   pending: (left, right) =>
     left.data.task === right.data.task &&
     left.data.showDivider === right.data.showDivider &&
@@ -892,9 +857,6 @@ function ChatsContent() {
     () => observeInbox(workingShelfEnabled && !boringSidebarEnabled ? threads : null, inboxVersion),
     [threads, workingShelfEnabled, boringSidebarEnabled, inboxVersion],
   );
-  const [outboxShelfExpanded, setOutboxShelfExpanded] = useState(true);
-  const sendingThreadKeys = useAtomValue(heldQueueSendingThreadKeysAtom);
-  const toggleOutboxShelf = useCallback(() => setOutboxShelfExpanded((expanded) => !expanded), []);
   const {
     settlementEnvironmentIds,
     snoozeEnvironmentIds,
@@ -959,8 +921,6 @@ function ChatsContent() {
         now: layoutTime,
         workingShelfEnabled,
         workingShelfExpanded,
-        outboxShelfExpanded,
-        sendingThreadKeys,
         projectFolders,
         inboxReturnAt: inbox.returnedAt,
         isWorking: inbox.isWorking,
@@ -984,8 +944,6 @@ function ChatsContent() {
       layoutTime,
       workingShelfEnabled,
       workingShelfExpanded,
-      outboxShelfExpanded,
-      sendingThreadKeys,
       projectFolders,
       inbox,
       snoozedShelfExpanded,
@@ -1013,10 +971,6 @@ function ChatsContent() {
         items: layout.items,
         pendingTasks,
         projectFolders: layout.projectFolders,
-        outboxCount: layout.outboxCount,
-        outboxShelfExpanded,
-        outboxShelfHeaderIndex: layout.outboxShelfHeaderIndex,
-        outboxTone: layout.outboxTone,
         workingCount: layout.workingCount,
         workingShelfExpanded,
         workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
@@ -1034,7 +988,6 @@ function ChatsContent() {
     [
       layout,
       pendingTasks,
-      outboxShelfExpanded,
       workingShelfExpanded,
       snoozedShelfExpanded,
       settledShelfExpanded,
@@ -1410,57 +1363,15 @@ function ChatsContent() {
     for (const entry of items) {
       if (entry.type === "v2-thread") {
         includesThread = true;
-        if (entry.item.variant === "outbox") {
-          const thread = entry.item.thread;
-          const projectKey = `${thread.environmentId}:${thread.projectId}`;
-          const project = projectByKey.get(projectKey) ?? null;
-          listRows.push({
-            type: "threadOutbox",
-            key: entry.key,
-            data: {
-              thread,
-              project,
-              projectIconFallbacks: projectIconFallbacksByKey.get(projectKey),
-              environmentLabel:
-                environmentCount > 1
-                  ? (labelByEnvironmentId.get(thread.environmentId) ?? null)
-                  : null,
-              selected: selectedThreadKey === `${thread.environmentId}:${thread.id}`,
-              sidebarPane: inSidebar,
-              onPress: () => {
-                rememberActiveThreadSearch();
-                selectSplitDetail<DetailRoutes, "Thread">(stackNavigation, splitRole, "Thread", {
-                  environmentId: thread.environmentId,
-                  threadId: thread.id,
-                  title: thread.title,
-                  subtitle: project?.title ?? "",
-                });
-              },
-            },
-          });
-        } else {
-          listRows.push({
-            type:
-              entry.item.variant === "card"
-                ? "thread"
-                : entry.item.variant === "folder"
-                  ? "threadFolder"
-                  : "threadSlim",
-            key: entry.key,
-            data: { item: entry, context: contextFor(entry) },
-          });
-        }
-      } else if (entry.type === "v2-outbox-shelf") {
         listRows.push({
-          type: "outboxShelf",
+          type:
+            entry.item.variant === "card"
+              ? "thread"
+              : entry.item.variant === "folder"
+                ? "threadFolder"
+                : "threadSlim",
           key: entry.key,
-          data: {
-            count: entry.count,
-            expanded: entry.expanded,
-            tone: entry.tone,
-            onToggle: toggleOutboxShelf,
-            sidebarPane: inSidebar,
-          },
+          data: { item: entry, context: contextFor(entry) },
         });
       } else if (entry.type === "v2-pending") {
         const environmentId = entry.pendingTask.environmentId;
@@ -1596,11 +1507,6 @@ function ChatsContent() {
     toggleProjectFolderShowAll,
     startNewThreadInProject,
     toggleShelf,
-    toggleOutboxShelf,
-    projectByKey,
-    selectedThreadKey,
-    stackNavigation,
-    splitRole,
     emptyTitle,
     emptyDetail,
     settledShelfExpanded,

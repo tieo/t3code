@@ -399,7 +399,6 @@ import {
   isThreadErrorBannerDismissedForSession,
   shouldShowThreadErrorBanner,
 } from "./chat/ThreadErrorBanner";
-import { HeldQueueOutbox } from "./chat/HeldQueueOutbox";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./chat/QueuedRunsControl";
 import { useThreadLinkedPullRequest } from "./pullRequest/useThreadLinkedPullRequest";
 import { useProactivePanels } from "../hooks/useProactivePanels";
@@ -1072,11 +1071,6 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread &&
     serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
       true;
-  const heldUserQueuedRuns =
-    isServerThread && serverProjection !== null
-      ? getUserQueuedThreadRuns(serverProjection).filter((run) => run.queueHeld === true)
-      : [];
-  const hasHeldUserQueuedRuns = heldUserQueuedRuns.length > 0;
   const resumableRunId =
     !isServerThread || serverProjection === null
       ? null
@@ -3707,42 +3701,6 @@ export default function ChatView(props: ChatViewProps) {
     { openQuestionCount: pendingUserInputs.length },
     messages,
   );
-  const openModelPickerFromOutboxStable = useStableCallback(() => {
-    composerRef.current?.openModelPicker();
-  });
-  const heldQueueOutbox =
-    isServerThread && activeThread && hasHeldUserQueuedRuns ? (
-      <HeldQueueOutbox
-        key={routeThreadKey}
-        environmentId={activeThread.environmentId}
-        threadId={activeThread.id}
-        steerShortcut={steerShortcut}
-        editShortcutLabel={editQueuedShortcutLabel}
-        editingRunId={queuedRunEdit.editingRunId}
-        canOperateThread={canOperateThread}
-        workspaceMissing={missingWorkspace !== null}
-        canSendAll={
-          canOperateThread &&
-          canResume &&
-          missingWorkspace === null &&
-          !isSendBusy &&
-          !isResuming &&
-          !isRevertingCheckpoint &&
-          !threadDetailLoading &&
-          !activeEnvironmentUnavailable
-        }
-        resumableRunId={resumableRunId}
-        onResumeAll={onResume}
-        editBlockedReason={editQueuedBlockedReason}
-        timestampFormat={timestampFormat}
-        onEditQueuedRun={queuedRunEdit.beginEdit}
-        onCancelEdit={queuedRunEdit.cancelEdit}
-        onSwitchModel={openModelPickerFromOutboxStable}
-        onOpenThread={onOpenRelatedThreadStable}
-        subagentRequests={subagentRequests}
-        onImageExpand={onExpandDraftImage}
-      />
-    ) : null;
   const queuedRunsControl =
     isServerThread && activeThread ? (
       <>
@@ -3753,7 +3711,6 @@ export default function ChatView(props: ChatViewProps) {
           editShortcutLabel={editQueuedShortcutLabel}
           environmentId={activeThread.environmentId}
           threadId={activeThread.id}
-          resumableRunId={resumableRunId}
           optimisticMessages={optimisticUserMessages}
           editingRunId={queuedRunEdit.editingRunId}
           workspaceMissing={missingWorkspace !== null}
@@ -3762,7 +3719,6 @@ export default function ChatView(props: ChatViewProps) {
           onCancelEdit={queuedRunEdit.cancelEdit}
           timestampFormat={timestampFormat}
           onOpenThread={onOpenRelatedThreadStable}
-          subagentRequests={subagentRequests}
           onImageExpand={onExpandDraftImage}
         />
       </>
@@ -4103,7 +4059,6 @@ export default function ChatView(props: ChatViewProps) {
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
               onOpenThread={onOpenRelatedThreadStable}
-              subagentRequests={subagentRequests}
               rightPanelOpen={inlineRightPanelOwnsTitleBar}
               // A pop-out is pinned to its thread, so its project is a label there.
               {...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
@@ -4186,6 +4141,9 @@ export default function ChatView(props: ChatViewProps) {
                     citationHistory={citationHistory}
                     onCiteAssistantText={citeAssistantTextStable}
                     getShortcutContext={getShortcutContextStable}
+                    {...(sideChat.available && sideChatDisabledReason === null
+                      ? { onAskAssistantTextInSideChat: askInSideChatStable }
+                      : {})}
                     onReplyToResponse={replyToResponseStable}
                     {...(activeProject && !runsOutsideHostCheckout
                       ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
@@ -4424,10 +4382,7 @@ export default function ChatView(props: ChatViewProps) {
                                   queuedRunEdit.isSaving ||
                                   isResuming
                                 }
-                                canResume={
-                                  !hasHeldUserQueuedRuns && canResume && missingWorkspace === null
-                                }
-                                outboxTray={heldQueueOutbox}
+                                canResume={canResume && missingWorkspace === null}
                                 isRevertingCheckpoint={isRevertingCheckpoint}
                                 sendDisabledReason={
                                   !canOperateThread
