@@ -48,10 +48,13 @@ On the server machine itself, drive threads directly without OAuth:
 id=$(t3 thread start . "Find why the tests are slow")
 t3 thread send "$id" "Now fix it" --wait
 t3 thread show "$id"
+t3 thread queue "$id"
 t3 thread list
 t3 thread rename "$id" "Slow tests"
 t3 thread unsettle "$id"
 ```
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
+- `t3 thread send` never interrupts a running turn: a busy thread puts the message at the end of its queue, behind the messages already waiting, and runs it as a turn of its own. With `--json` the answer carries `queuePosition` (1 = next to run, `null` when the thread started the message at once) and `queueLength`. Agents sending through the `t3_thread_send` tool can also pass `mode: "steer"` to add to the running turn or `mode: "restart"` to interrupt it and start over; `mode: "auto"` starts an idle thread, steers a running one and queues otherwise.
+- `t3 thread queue <id>` lists the waiting messages in the order they run, with position, message id, sender thread, time queued, source and the first 120 characters. `t3 thread show --json` lists them after the delivered messages with `state: "queued"`, so a sender that lost the answer to a send finds its message there instead of sending it again.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.

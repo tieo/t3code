@@ -640,9 +640,35 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   taskId: Schema.optional(NodeId),
   status: OrchestrationV2RunStatus,
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
+  /** 1 = next to run. null when the message started at once or steered. Absent from older servers. */
+  queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
+  /** Messages waiting in the thread's queue after this send. Absent from older servers. */
+  queueLength: Schema.optional(NonNegativeInt),
   openItemId: Schema.optional(OpenItemId),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
+
+/** One queued message of a thread, as `t3_queue` lists it. */
+export const OrchestratorMcpQueueEntry = Schema.Struct({
+  queuedRunId: RunId,
+  /** 1 = next to run, in the order the queue delivers. Absent from older servers. */
+  position: Schema.optional(PositiveInt),
+  /** The id a sender holds from its send, to find the message again. */
+  messageId: Schema.optional(MessageId),
+  senderThreadId: Schema.optional(ThreadId),
+  queuedAt: Schema.optional(IsoDateTime),
+  source: Schema.optional(OrchestrationV2CreationSource),
+  createdBy: Schema.optional(OrchestrationV2Actor),
+  text: Schema.String,
+  truncated: Schema.Boolean,
+});
+export type OrchestratorMcpQueueEntry = typeof OrchestratorMcpQueueEntry.Type;
+
+export const OrchestratorMcpQueueList = Schema.Struct({
+  items: Schema.Array(OrchestratorMcpQueueEntry),
+  nextCursor: Schema.NullOr(NonNegativeInt),
+});
+export type OrchestratorMcpQueueList = typeof OrchestratorMcpQueueList.Type;
 
 export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
