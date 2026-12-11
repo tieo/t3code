@@ -80,9 +80,16 @@ export const migratePathsCommand = Command.make("migrate-paths", {
           );
       yield* printCounts(flags.dryRun ? "Would rewrite" : "Rewrote", result.changed);
       yield* printCounts("Left as written (transcripts, commands, prose)", result.mentionsLeft);
+      yield* Console.log("Folder moves to match on disk:");
+      for (const move of result.moves.toSorted((a, b) => a.from.localeCompare(b.from))) {
+        const renamed = result.renamed.find((entry) => entry.from === move.from);
+        yield* Console.log(
+          `  ${move.from} -> ${move.to}${renamed === undefined ? "" : `  (renamed: project "${renamed.title}" shares the plain name with another folder)`}`,
+        );
+      }
       for (const collision of result.collisions) {
         yield* Console.log(
-          `Projects ${collision.projectIds.join(", ")} would share ${collision.workspaceRoot}; a real run refuses until only one is left.`,
+          `Cannot decide: projects ${collision.projectIds.join(", ")} (folders ${collision.folders.join(", ")}) would all open ${collision.workspaceRoot}: ${collision.reason} A real run stops until one is renamed or removed.`,
         );
       }
       yield* Console.log(
