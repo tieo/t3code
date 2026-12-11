@@ -52,6 +52,8 @@ function syncLabel(view: ThreadSyncView, error: string | null, m: MessageResolve
       return m(msg("Waiting for host"));
     case "slow":
       return m(msg("Host not answering"));
+    case "hostLoading":
+      return m(msg("Host is loading this thread"));
     case "loading":
       return m(msg("Loading messages"));
     case "retry":

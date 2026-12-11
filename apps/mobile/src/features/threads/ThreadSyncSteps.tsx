@@ -83,6 +83,7 @@ function useSyncLabels() {
       connecting: gt`Connecting`,
       waiting: gt`Waiting for host`,
       slow: gt`Host not answering`,
+      hostLoading: gt`Host is loading this thread`,
       loading: gt`Loading messages`,
       retry: gt`Retrying in`,
       failed: gt`Could not sync messages`,
