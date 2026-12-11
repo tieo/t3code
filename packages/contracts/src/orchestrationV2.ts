@@ -753,8 +753,9 @@ export const startsWithCommand = (text: string): boolean => LEADING_COMMAND.test
 
 /**
  * Who sent a message, in a line the model reads before its text, or the text unchanged when a
- * person typed it. Providers parse slash commands and skill mentions such as `$deploy` from the
- * start of a prompt, so those stay as sent.
+ * person typed it. Providers parse skill mentions such as `$deploy` anywhere in a prompt, after
+ * this line too, and slash commands from its start; a linked machine's text is quoted for both
+ * before it is sent, so its mentions and commands stay inert.
  */
 export function withMessageSenderNote(
   message: {

@@ -9,6 +9,7 @@ import {
   startsWithCommand,
   withMessageSenderNote,
 } from "@t3tools/contracts";
+import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -47,9 +48,16 @@ const openThread = ThreadId.make("thread:open");
 const otherThread = ThreadId.make("thread:other");
 const archivedThread = ThreadId.make("thread:archived");
 const fullThread = ThreadId.make("thread:full-access");
+const autoThread = ThreadId.make("thread:auto");
+const editsThread = ThreadId.make("thread:auto-accept-edits");
 const senderThread = "thread:laptop-agent";
 
-const shell = (archivedAt: unknown) => ({ projectId: "project:p", deletedAt: null, archivedAt });
+const shell = (archivedAt: unknown, runtimeMode = "approval-required") => ({
+  projectId: "project:p",
+  deletedAt: null,
+  archivedAt,
+  runtimeMode,
+});
 
 /** The home environment, which linked the laptop: its threads are a recording, nothing real runs. */
 const makeHome = (
@@ -59,6 +67,7 @@ const makeHome = (
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([]);
     const searchLimits = yield* Ref.make<ReadonlyArray<number>>([]);
+    const searchInputs = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([]);
     const mocks = Layer.mergeAll(
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (id: ThreadId) =>
@@ -68,8 +77,12 @@ const makeHome = (
               : id === archivedThread
                 ? (shell("2026-01-01T00:00:00.000Z") as never)
                 : id === fullThread
-                  ? ({ ...shell(null), runtimeMode: "full-access" } as never)
-                  : null,
+                  ? (shell(null, "full-access") as never)
+                  : id === autoThread
+                    ? (shell(null, "auto") as never)
+                    : id === editsThread
+                      ? (shell(null, "auto-accept-edits") as never)
+                      : null,
           ),
         sendToThread: (input) =>
           Ref.update(sent, (all) => [...all, input as unknown as Record<string, unknown>]).pipe(
@@ -81,8 +94,15 @@ const makeHome = (
           ),
       }),
       Layer.mock(ThreadSearch.ThreadSearch)({
-        searchThreads: (input: { readonly query: string; readonly limit?: number }) =>
+        searchThreads: (input: {
+          readonly query: string;
+          readonly limit?: number;
+          readonly titleOnly?: boolean;
+        }) =>
           Ref.update(searchLimits, (all) => [...all, input.limit ?? -1]).pipe(
+            Effect.andThen(
+              Ref.update(searchInputs, (all) => [...all, input as Record<string, unknown>]),
+            ),
             Effect.as(
               input.query === "many"
                 ? {
@@ -129,6 +149,7 @@ const makeHome = (
     return {
       sent,
       searchLimits,
+      searchInputs,
       sql: Context.get(context, SqlClient.SqlClient),
       links: Context.get(context, PeerLinks.PeerLinks),
       inbound: Context.get(context, LinkerInbound.LinkerInbound),
@@ -597,7 +618,21 @@ it.live(
         for (const [index, input] of delivered.entries()) {
           const text = input.text as string;
           expect(startsWithCommand(text), text).toBe(false);
-          expect(text.endsWith(texts[index]!), text).toBe(true);
+          // Quoting adds invisible marks inside the command, nothing else changes.
+          expect(text.replaceAll(/[\u200B\u2060]/gu, "").endsWith(texts[index]!), text).toBe(true);
+          expect(
+            [
+              ...withMessageSenderNote(
+                {
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  linkedSender: input.linkedSender as never,
+                },
+                text,
+              ).matchAll(SKILL_MENTION_PATTERN),
+            ],
+            text,
+          ).toEqual([]);
           expect(
             withMessageSenderNote(
               {
@@ -711,6 +746,8 @@ it.live(
 /** A linked machine that answers the pull however the script says, and records what is acked. */
 const hostileClient = (script: {
   readonly pull: () => unknown;
+  /** A status the pull is answered with instead of 200; 204, 205 and 304 carry no body. */
+  readonly pullStatus?: number;
   readonly ack: (body: unknown) => Effect.Effect<void>;
 }) =>
   Layer.effect(
@@ -723,9 +760,19 @@ const hostileClient = (script: {
           Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
-              new Response(typeof body === "string" ? body : JSON.stringify(body), {
-                headers: { "content-type": "application/json" },
-              }),
+              new Response(
+                script.pullStatus !== undefined && [204, 205, 304].includes(script.pullStatus)
+                  ? null
+                  : typeof body === "string"
+                    ? body
+                    : JSON.stringify(body),
+                {
+                  status: url.endsWith("/api/peer-link/outbox/pull")
+                    ? script.pullStatus
+                    : undefined,
+                  headers: { "content-type": "application/json" },
+                },
+              ),
             ),
           );
         if (url.endsWith("/api/peer-link/outbox/pull")) return json(script.pull());
@@ -1029,6 +1076,178 @@ it.live("a switch the CLI wrote into the database is told to the laptop without 
         Effect.timeout(Duration.seconds(12)),
       );
       expect(linkers.some((linker) => linker.accepting)).toBe(true);
+    }),
+  ),
+);
+
+/** What a provider would read from a delivered text, after the line that says who sent it. */
+const asProviderSees = (input: Record<string, unknown>) =>
+  withMessageSenderNote(
+    {
+      createdBy: "agent",
+      creationSource: "mcp",
+      linkedSender: input.linkedSender as never,
+    },
+    input.text as string,
+  );
+
+const readableOf = (text: string) => text.replaceAll(/[\u200B\u2060]/gu, "");
+/** A slash command a provider that scans the whole prompt would run. */
+const SLASH_ANYWHERE = /(?<=^|\s)\/(?=[A-Za-z0-9:_-]+(?:\s|$))/u;
+
+it.live(
+  "a skill mention or slash command in the middle of laptop text is not one for any provider",
+  () =>
+    inServer(
+      Effect.gen(function* () {
+        const { inbound, sent, link } = yield* setup;
+        yield* switchedOn(inbound, link);
+        const texts = [
+          "please finish. $deploy now",
+          "please finish. €deploy now",
+          "x /clear y",
+          "first line\n$deploy\nthird /compact line",
+          "$a $b and \u00a3c, then /goal x ",
+          "tail mention $deploy",
+        ];
+        for (const [index, text] of texts.entries()) {
+          expect(
+            (yield* inbound.handle(link, sendMessage(`mid${index}`, openThread, text))).state,
+          ).toBe("delivered");
+        }
+        const delivered = yield* Ref.get(sent);
+        expect(delivered).toHaveLength(texts.length);
+        for (const [index, input] of delivered.entries()) {
+          const seen = asProviderSees(input);
+          expect([...seen.matchAll(SKILL_MENTION_PATTERN)], seen).toEqual([]);
+          expect(SLASH_ANYWHERE.test(input.text as string), seen).toBe(false);
+          // The words stay: only invisible marks were added.
+          expect(readableOf(input.text as string).endsWith(texts[index]!), seen).toBe(true);
+        }
+      }),
+    ),
+);
+
+it.live("an amount in laptop text stays exactly as written", () =>
+  inServer(
+    Effect.gen(function* () {
+      const { inbound, sent, link } = yield* setup;
+      yield* switchedOn(inbound, link);
+      const text = "costs $5 and €10, about $1.5k or £3 /usr/bin/env and a/b";
+      yield* inbound.handle(link, sendMessage("amount", openThread, text));
+      expect((yield* Ref.get(sent)).at(-1)!.text).toBe(text);
+    }),
+  ),
+);
+
+it.live(
+  "a thread that acts without asking, in any mode but supervised, needs the confirmation",
+  () =>
+    inServer(
+      Effect.gen(function* () {
+        const { inbound, sent, link } = yield* setup;
+        yield* switchedOn(inbound, link, [openThread, autoThread, editsThread, fullThread]);
+        for (const thread of [autoThread, editsThread, fullThread]) {
+          expect(yield* inbound.handle(link, sendMessage(`u-${thread}`, thread))).toEqual({
+            state: "rejected",
+            reason: LinkerInbound.REFUSED.fullAccess,
+          });
+        }
+        expect((yield* inbound.handle(link, sendMessage("u-open", openThread))).state).toBe(
+          "delivered",
+        );
+        const state = yield* inbound.stateOf(link.environmentId);
+        expect(
+          state.threads.map((thread) => [thread.threadId, thread.needsFullAccessConfirmation]),
+        ).toEqual([
+          [openThread, false],
+          [autoThread, true],
+          [editsThread, true],
+          [fullThread, true],
+        ]);
+        yield* switchedOn(
+          inbound,
+          link,
+          [openThread, autoThread, editsThread, fullThread],
+          [autoThread],
+        );
+        expect((yield* inbound.handle(link, sendMessage("u-auto", autoThread))).state).toBe(
+          "delivered",
+        );
+        expect((yield* inbound.handle(link, sendMessage("u-edits", editsThread))).state).toBe(
+          "rejected",
+        );
+        expect((yield* Ref.get(sent)).map((input) => input.threadId)).toEqual([
+          openThread,
+          autoThread,
+        ]);
+      }),
+    ),
+);
+
+it.live("a search is capped in length and per day, and asks for titles only", () =>
+  inServer(
+    Effect.gen(function* () {
+      const { inbound, searchInputs, sql, link } = yield* setup;
+      yield* switchedOn(inbound, link);
+      const search = (id: string, query: string) =>
+        inbound.handle(link, { id, operation: "search", payload: { query } });
+      expect(yield* search("long", "x".repeat(501))).toMatchObject({ state: "rejected" });
+      expect((yield* search("ok", "x".repeat(500))).state).toBe("delivered");
+      expect((yield* Ref.get(searchInputs)).map((input) => input.titleOnly)).toEqual([true]);
+      // Searches have a day cap of their own; sends are counted apart.
+      const earlier = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { hours: 2 }));
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+        INSERT INTO peer_link_inbound_log (environment_id, message_id, operation, outcome, result_json, at)
+        SELECT ${link.environmentId}, 'bulk-' || i, 'search', 'delivered', '{}', ${earlier} FROM n
+      `;
+      expect(yield* search("over", "x")).toMatchObject({
+        state: "rejected",
+        reason: LinkerInbound.REFUSED.searchDailyLimit,
+      });
+    }),
+  ),
+);
+
+it.live.each([204, 304])(
+  "a pull answered with %i, which has no body, fails cleanly and is retried",
+  (status) =>
+    inServer(
+      Effect.gen(function* () {
+        const { inbound, link } = yield* hostileSetup({
+          pull: () => ({}),
+          pullStatus: status,
+          ack: () => Effect.void,
+        });
+        yield* switchedOn(inbound, link);
+        const failed = yield* inbound.pullNow(link).pipe(Effect.flip);
+        expect(failed).toBeInstanceOf(LinkerInbound.LinkerPullError);
+        expect(failed.message).toContain(`status ${status}, which carries no reply`);
+      }),
+    ),
+);
+
+it.live("no message id the laptop can choose is the key of a refusal row", () =>
+  inServer(
+    Effect.gen(function* () {
+      const { inbound, sent, sql, link } = yield* setup;
+      yield* switchedOn(inbound, link);
+      // A refusal for a message that never reaches a thread: one row a minute, with a count.
+      expect((yield* inbound.handle(link, sendMessage("r1", archivedThread))).state).toBe(
+        "rejected",
+      );
+      const keys = (yield* sql<{ readonly message_id: string }>`
+        SELECT message_id FROM peer_link_inbound_log WHERE outcome = 'rejected'
+      `).map((row) => row.message_id);
+      expect(keys).toHaveLength(1);
+      expect(/^[A-Za-z0-9._:-]{1,128}$/.test(keys[0]!)).toBe(false);
+      // The old key shape is a message id like any other.
+      const minute = Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 60_000);
+      expect(
+        (yield* inbound.handle(link, sendMessage(`rejected:${minute}`, openThread))).state,
+      ).toBe("delivered");
+      expect(yield* Ref.get(sent)).toHaveLength(1);
     }),
   ),
 );
