@@ -37,7 +37,7 @@ import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
 /** Messages one link may deliver or have refused per minute, so a loop on the other side cannot flood a thread. */
-export const INBOUND_RATE_LIMIT_PER_MINUTE = 30;
+const INBOUND_RATE_LIMIT_PER_MINUTE = 30;
 const SEARCH_RESULT_LIMIT = 10;
 /** How long a linking environment with its switch off waits between hellos; a switch change wakes it sooner. */
 const IDLE_HELLO = Duration.seconds(20);
@@ -77,7 +77,7 @@ type Parsed =
   | { readonly _tag: "refuse"; readonly reason: string };
 
 /** What a message asks for, or why it is refused before anything is looked up. */
-export const parse = (message: LinkerOutboxMessage): Parsed => {
+const parse = (message: LinkerOutboxMessage): Parsed => {
   if (message.operation === "send") {
     const payload = decodeSend(message.payload);
     if (Option.isNone(payload)) return { _tag: "refuse", reason: REFUSED.malformed };
@@ -96,7 +96,7 @@ export const parse = (message: LinkerOutboxMessage): Parsed => {
 };
 
 /** Why a thread cannot take a message from this link, if it cannot. An empty whitelist takes none. */
-export const threadRefusal = (
+const threadRefusal = (
   threadId: string,
   whitelist: ReadonlyArray<string>,
   shell: { readonly deletedAt: unknown; readonly archivedAt: unknown } | null,
@@ -156,9 +156,7 @@ interface LogRow {
   readonly result_json: string | null;
 }
 
-const decodeThreadIds = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Array(ThreadId)),
-);
+const decodeThreadIds = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(ThreadId)));
 const decodeResult = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
 );
@@ -167,33 +165,31 @@ const decodeResult = Schema.decodeUnknownSync(
 export const inboundStore = (sql: SqlClient.SqlClient) => ({
   get: (environmentId: EnvironmentId): Effect.Effect<PeerLinkInbound> =>
     sql<InboundRow>`SELECT * FROM peer_link_inbound WHERE environment_id = ${environmentId}`.pipe(
-      Effect.map(
-        (rows): PeerLinkInbound => ({
-          environmentId,
-          enabled: rows[0]?.enabled === 1,
-          threadIds: rows[0] === undefined ? [] : decodeThreadIds(rows[0].thread_ids_json),
-        }),
-      ),
+      Effect.map((rows): PeerLinkInbound => ({
+        environmentId,
+        enabled: rows[0]?.enabled === 1,
+        threadIds: rows[0] === undefined ? [] : decodeThreadIds(rows[0].thread_ids_json),
+      })),
       Effect.orDie,
     ),
   set: (input: PeerLinkInboundSetInput): Effect.Effect<PeerLinkInbound, PeerLinkInboundError> =>
     input.enabled && input.threadIds.length === 0
       ? Effect.fail(new PeerLinkInboundError({ message: PEER_LINK_INBOUND_NEEDS_THREADS }))
       : Effect.gen(function* () {
-      const at = DateTime.formatIso(yield* DateTime.now);
-      yield* sql`
+          const at = DateTime.formatIso(yield* DateTime.now);
+          yield* sql`
         INSERT INTO peer_link_inbound (environment_id, enabled, thread_ids_json, updated_at)
         VALUES (${input.environmentId}, ${input.enabled ? 1 : 0}, ${encodeJson(input.threadIds)}, ${at})
         ON CONFLICT(environment_id) DO UPDATE SET
           enabled = excluded.enabled, thread_ids_json = excluded.thread_ids_json,
           updated_at = excluded.updated_at
       `;
-      return {
-        environmentId: input.environmentId,
-        enabled: input.enabled,
-        threadIds: input.threadIds,
-      };
-    }).pipe(Effect.orDie),
+          return {
+            environmentId: input.environmentId,
+            enabled: input.enabled,
+            threadIds: input.threadIds,
+          };
+        }).pipe(Effect.orDie),
 });
 
 const make = Effect.gen(function* () {
@@ -306,9 +302,7 @@ const make = Effect.gen(function* () {
             .pipe(Effect.orDie);
           // Titles only: a message-text hit would tell the other side what threads here contain.
           const matches = found.matches
-            .filter(
-              (hit) => hit.source === "title" && inbound.threadIds.includes(hit.threadId),
-            )
+            .filter((hit) => hit.source === "title" && inbound.threadIds.includes(hit.threadId))
             .slice(0, Math.min(parsed.payload.limit ?? SEARCH_RESULT_LIMIT, SEARCH_RESULT_LIMIT))
             .map((hit) => ({
               threadId: hit.threadId,
@@ -389,9 +383,10 @@ const make = Effect.gen(function* () {
   );
 
   /** One pull from a linked environment, answered; true when it brought messages. */
-  const pullOnce = Effect.fn("LinkerInbound.pullOnce")(function* (
-    link: { readonly environmentId: EnvironmentId; readonly label: string },
-  ) {
+  const pullOnce = Effect.fn("LinkerInbound.pullOnce")(function* (link: {
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }) {
     const inbound = yield* get(link.environmentId);
     // Switch on with no thread to receive: the other side hears "not taking" at once.
     const accepting = inbound.enabled && inbound.threadIds.length > 0;
@@ -409,26 +404,22 @@ const make = Effect.gen(function* () {
           max: PULL_BATCH,
         },
       })
-      .pipe(
-        Effect.timeout(Duration.sum(PULL_WAIT, Duration.seconds(15))),
-      );
-    const answered = yield* Effect.forEach(
-      pulled.messages,
-      (message) =>
-        handle({ environmentId: link.environmentId, label: resolved.link.label }, message).pipe(
-          Effect.flatMap((outcome) =>
-            client.peerLink.outboxAck({ headers, payload: { id: message.id, outcome } }),
-          ),
-          Effect.as(1),
-          // An answer that did not arrive leaves the message queued there; the next pull
-          // offers it again and the recorded outcome is answered, nothing is done twice.
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Could not answer a linked environment's message", {
-              environmentId: link.environmentId,
-              cause,
-            }).pipe(Effect.as(0)),
-          ),
+      .pipe(Effect.timeout(Duration.sum(PULL_WAIT, Duration.seconds(15))));
+    const answered = yield* Effect.forEach(pulled.messages, (message) =>
+      handle({ environmentId: link.environmentId, label: resolved.link.label }, message).pipe(
+        Effect.flatMap((outcome) =>
+          client.peerLink.outboxAck({ headers, payload: { id: message.id, outcome } }),
         ),
+        Effect.as(1),
+        // An answer that did not arrive leaves the message queued there; the next pull
+        // offers it again and the recorded outcome is answered, nothing is done twice.
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not answer a linked environment's message", {
+            environmentId: link.environmentId,
+            cause,
+          }).pipe(Effect.as(0)),
+        ),
+      ),
     );
     // What the pull counted, less what this round just answered.
     yield* notePull(
@@ -499,14 +490,15 @@ const make = Effect.gen(function* () {
         }>`SELECT environment_id FROM peer_link_inbound`;
         yield* Effect.forEach(
           held.filter((row) => !wanted.has(row.environment_id)),
-          (row) =>
-            sql`DELETE FROM peer_link_inbound WHERE environment_id = ${row.environment_id}`,
+          (row) => sql`DELETE FROM peer_link_inbound WHERE environment_id = ${row.environment_id}`,
           { discard: true },
         );
         yield* sql`DELETE FROM peer_link_inbound_log WHERE at < ${before}`;
       }
     }).pipe(
-      Effect.catchCause((cause) => Effect.logWarning("Linked environments' outboxes: supervise failed", cause)),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Linked environments' outboxes: supervise failed", cause),
+      ),
       Effect.repeat(Schedule.spaced(SUPERVISE_INTERVAL)),
     );
   });
