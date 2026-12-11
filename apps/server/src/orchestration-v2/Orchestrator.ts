@@ -170,6 +170,7 @@ import {
 } from "./ContextHandoffService.ts";
 import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
 import {
+  CHECK_BEFORE_REPEAT_PROMPT,
   cancelledBeforeStart,
   continuationFailedBeforePrompt,
   continuationStartRetryDelayMs,
@@ -9107,7 +9108,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
         (source.status !== "interrupted" &&
-          !(source.status === "failed" && limited?.class === "usage_limit")) ||
+          !(
+            source.status === "failed" &&
+            (limited?.class === "usage_limit" || limited?.class === "network")
+          )) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -9706,7 +9710,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
     const dispatchText =
       command.manualContinuationOfRunId !== undefined
-        ? ""
+        ? // A network drop may have cut an action off mid-way, so its resume says to check first.
+          command.text === CHECK_BEFORE_REPEAT_PROMPT
+          ? command.text
+          : ""
         : delegatedCompletion === undefined
           ? command.text
           : delegatedCompletionWakeDetail(delegatedCompletion.taskIds, projection.subagents);

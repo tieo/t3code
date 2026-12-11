@@ -681,3 +681,7 @@ export function mergeRestartCancelledBackgroundWork(
   }
   return merged;
 }
+
+/** What a turn that was cut short continues with: its started actions may have taken effect. */
+export const CHECK_BEFORE_REPEAT_PROMPT =
+  "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";

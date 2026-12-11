@@ -23,6 +23,7 @@ import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
+  CHECK_BEFORE_REPEAT_PROMPT,
   awaitingProviderThreadId,
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
@@ -37,9 +38,6 @@ import {
   restartContinuationNote,
   type WaitContext,
 } from "./RestartBackgroundNote.ts";
-
-const CONTINUE_PROMPT =
-  "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
 
 const MAX_CONTINUATION_CHAIN = 3;
 const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
@@ -339,10 +337,10 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
         : restartCancelledBackgroundWorkNote(note.work, input.cause);
     const text =
       noteText === undefined
-        ? CONTINUE_PROMPT
+        ? CHECK_BEFORE_REPEAT_PROMPT
         : note.settled
           ? noteText
-          : `${noteText}\n\n${CONTINUE_PROMPT}`;
+          : `${noteText}\n\n${CHECK_BEFORE_REPEAT_PROMPT}`;
     yield* threads
       .dispatch({
         type: "message.dispatch",

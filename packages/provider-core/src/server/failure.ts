@@ -12,6 +12,7 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import { isNetworkFailure } from "@t3tools/shared/providerNetworkFailure";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -371,13 +372,23 @@ export function makeProviderFailure(input: {
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));
+  // Every adapter builds its failures here, so one connectivity reading covers all of them. An
+  // adapter's own limit, permission or validation reading is never overridden.
+  const failureClass =
+    (input.class === undefined ||
+      input.class === "unknown" ||
+      input.class === "provider_error" ||
+      input.class === "transport_error") &&
+    isNetworkFailure({ message: rawMessage, code })
+      ? "network"
+      : (input.class ?? "unknown");
 
   return {
-    class: input.class ?? "unknown",
+    class: failureClass,
     message: message || DEFAULT_PROVIDER_FAILURE_MESSAGE,
     code,
     retryable: requestTooLarge ? false : (input.retryable ?? null),
-    ...(input.class === "usage_limit" &&
+    ...(failureClass === "usage_limit" &&
     input.resetAt != null &&
     Number.isFinite(Date.parse(input.resetAt))
       ? { resetAt: DateTime.formatIso(DateTime.makeUnsafe(input.resetAt)) }
