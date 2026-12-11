@@ -9,6 +9,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type ClientInfoItem,
+  cardTopic,
   formatEta,
   readInfoItems,
   requestInfo,
@@ -123,5 +124,47 @@ describe("formatEta", () => {
     expect(formatEta({ ...zone, eta: "2026-12-12T08:00:00.000Z", etaKind: "known" })).toBe(
       "12 Dec 08:00",
     );
+  });
+});
+
+describe("cardTopic", () => {
+  const about = "open-item:rename" as OpenItemId;
+  const openItems = [{ itemId: about, text: "Switch the pilot to its new name" }];
+
+  it("names the open item a card is about before the session", () => {
+    expect(cardTopic({ about, openItems, threadTitle: "dotfiles" })).toEqual({
+      kind: "openItem",
+      text: "Switch the pilot to its new name",
+    });
+  });
+
+  it("falls back to the session title without an open item or while it is not listed", () => {
+    expect(cardTopic({ about: undefined, openItems, threadTitle: "dotfiles" })).toEqual({
+      kind: "thread",
+      title: "dotfiles",
+    });
+    expect(cardTopic({ about, openItems: [], threadTitle: "dotfiles" })).toEqual({
+      kind: "thread",
+      title: "dotfiles",
+    });
+  });
+
+  it("is unknown when the session has no known title, never a guess", () => {
+    expect(cardTopic({ about: undefined, openItems, threadTitle: null })).toEqual({
+      kind: "unknown",
+    });
+    expect(cardTopic({ about: undefined, openItems, threadTitle: "  " })).toEqual({
+      kind: "unknown",
+    });
+  });
+
+  it("keeps a very long topic to one short line", () => {
+    const topic = cardTopic({
+      about: undefined,
+      openItems,
+      threadTitle: `${"long ".repeat(100)}\nend`,
+    });
+    expect(topic.kind === "thread" && topic.title.length).toBe(120);
+    expect(topic.kind === "thread" && topic.title).not.toContain("\n");
   });
 });

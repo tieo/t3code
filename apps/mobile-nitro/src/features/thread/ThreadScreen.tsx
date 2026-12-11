@@ -1521,6 +1521,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               // A running git action shows here, like apps/mobile's progress toast.
               subtitle:
                 gitMenu.busy ??
+                syncStatus?.label ??
                 (syncingMessages
                   ? m(msg("Syncing messages…"))
                   : environmentLabel !== undefined
@@ -1557,6 +1558,11 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     onSelect: (id) => {
                       if (id === "back-to-agents") {
                         inspectorPreview?.onBackToAgents?.();
+                      } else if (id === "sync-retry") {
+                        void runAtomCommand(appAtomRegistry, threadEnvironment.retrySync, {
+                          environmentId,
+                          input: { threadId },
+                        });
                       } else if (id === "maximize") {
                         inspectorPreview?.onMaximize();
                       } else if (id === "agents") {
@@ -1716,7 +1722,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       onStop={runControls.interruptibleRunId === null ? null : stop}
                     />
                   ) : null}
-                  <ThreadZenPins threadRef={threadRef} />
+                  <ThreadZenPins threadRef={threadRef} threadTitle={shell?.title ?? null} />
                   <HeldOutboxTray
                     key={`${environmentId}:${threadId}`}
                     environmentId={environmentId}

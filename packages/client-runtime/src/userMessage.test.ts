@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ComposerContextId, GuestMessageId } from "@t3tools/contracts";
+import { ComposerContextId, GuestMessageId, cardAnswerText } from "@t3tools/contracts";
 
 import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
 
@@ -74,6 +74,30 @@ describe("resolveUserMessageFileCards", () => {
 });
 
 describe("resolveUserMessagePresentation", () => {
+  it("splits the question a card's answer settled from the words the user gave", () => {
+    const text = cardAnswerText(
+      { question: "May T3 stop for the rename?", openItem: { id: "open-item:1", title: "Rename" } },
+      "Tonight",
+    );
+    expect(
+      resolveUserMessagePresentation({ role: "user", createdBy: "user", text }),
+    ).toMatchObject({
+      text: "Tonight",
+      attribution: null,
+      cardAnswer: {
+        question: "May T3 stop for the rename?",
+        openItem: { id: "open-item:1", title: "Rename" },
+      },
+    });
+  });
+
+  it("leaves the same line from an agent as an agent's text", () => {
+    const text = cardAnswerText({ question: "Q" }, "A");
+    expect(
+      resolveUserMessagePresentation({ role: "user", createdBy: "agent", text }).cardAnswer,
+    ).toBeUndefined();
+  });
+
   it("shows a guest's own words and name, not the attributed text the agent reads", () => {
     expect(
       resolveUserMessagePresentation({

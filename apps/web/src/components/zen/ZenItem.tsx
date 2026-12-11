@@ -146,7 +146,7 @@ export function ZenItem(props: ZenItemProps) {
     <article className="flex flex-col gap-4 [@media(max-height:700px)]:gap-3">
       <ZenMeta
         project={props.project}
-        threadTitle={thread?.title ?? gt`Thread`}
+        threadTitle={thread?.title ?? gt({ context: "a session whose title is not known" })`Unknown topic`}
         onOpenProject={props.onOpenProject}
         onOpenThread={props.onOpenThread}
         actions={
