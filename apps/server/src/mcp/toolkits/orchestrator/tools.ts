@@ -47,6 +47,7 @@ import {
   OrchestratorMcpThreadReadInput,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendInput,
+  OrchestratorMcpThreadSendQueued,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
@@ -425,9 +426,10 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Message a thread whose modes are within yours; if `readOnly`, message its parent. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: read between tool calls. `restart`: interrupt, restart. A send to a finished child thread starts a new task; returns its `taskId`. In your reply, name it as its `link` verbatim.",
+    "Message a thread whose modes are within yours; if `readOnly`, message its parent. In the environment that linked this one (see `t3_environment_links`, `via:'linker'`) the send is queued until it picks it up; it answers `state:'queued'` with a `messageId` to pass as `clientRequestId` to read the outcome. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: read between tool calls. `restart`: interrupt, restart. A send to a finished child thread starts a new task; returns its `taskId`. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadSendInput,
-  success: OrchestratorMcpThreadSendResult,
+  // `queued`: sent to the environment that linked this one, which has not picked it up yet.
+  success: Schema.Union([OrchestratorMcpThreadSendResult, OrchestratorMcpThreadSendQueued]),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies: sendDependencies,
