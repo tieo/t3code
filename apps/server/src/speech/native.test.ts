@@ -185,7 +185,7 @@ it("filters silence and preserves partial speech through the production worker a
   }
 });
 
-it("decodes complete stable chunks before Stop and returns the ordered final tail", async () => {
+it("decodes complete stable chunks before Stop, previews the open tail, and returns the ordered final tail", async () => {
   const model = await loadNativeSpeechModel(
     "asr.gguf",
     new AbortController().signal,
@@ -197,7 +197,8 @@ it("decodes complete stable chunks before Stop and returns the ordered final tai
     await model.feed(new Float32Array(16000).fill(0.1));
     await model.feed(new Float32Array(16000).fill(0.2));
     const update = await model.feed(new Float32Array(16000).fill(0.3));
-    expect(update.text).toEqual({ committed: "32000:0.10:0.20", tentative: "" });
+    // The scored open tail shows as tentative words while the recording goes on.
+    expect(update.text).toEqual({ committed: "32000:0.10:0.20", tentative: "15616:0.30:0.30" });
     await model.feed(new Float32Array([0.4, 0.5]));
     expect(await model.finish()).toBe("32000:0.10:0.20 16002:0.30:0.50");
   } finally {

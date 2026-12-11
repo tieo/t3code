@@ -38,7 +38,7 @@ export {
   updateEnvironmentSpeechModelUnloadTimeout,
 } from "./environment.ts";
 export {
-  createSpeechModelInstallStore,
+  createVoiceValueStore,
   ensureEnvironmentSpeechModel,
   speechModelInstallFraction,
   type SpeechModelInstallProgress,
