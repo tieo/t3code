@@ -11,6 +11,7 @@ export type ThreadSyncStep =
   | "socket"
   | "config"
   | "request"
+  | "accepted"
   | "apply"
   | "retry"
   | "silent"
@@ -51,7 +52,7 @@ export type ThreadSyncSteps = readonly [
 
 export type ThreadSyncView =
   | {
-      readonly kind: "connecting" | "waiting" | "slow" | "loading";
+      readonly kind: "connecting" | "waiting" | "slow" | "hostLoading" | "loading";
       readonly steps: ThreadSyncSteps;
       /** Epoch ms the shown step began, or null when no mark tells. */
       readonly since: number | null;
@@ -70,6 +71,7 @@ const ALL_STEPS: ReadonlySet<ThreadSyncStep> = new Set([
   "socket",
   "config",
   "request",
+  "accepted",
   "apply",
   "retry",
   "silent",
@@ -83,7 +85,8 @@ const CONTINUES: Record<ThreadSyncStep, ReadonlySet<ThreadSyncStep>> = {
   socket: new Set(["route"]),
   config: new Set(["route", "socket"]),
   request: new Set(["route", "socket", "config"]),
-  apply: new Set(["request", "silent"]),
+  accepted: new Set(["request", "silent"]),
+  apply: new Set(["request", "silent", "accepted"]),
   silent: new Set(["request"]),
   retry: ALL_STEPS,
   failed: ALL_STEPS,
@@ -107,8 +110,8 @@ export function recordThreadSyncMark(
     return { ...sync, current: [...sync.current, mark] };
   }
   // Items without a request in this attempt are live updates, not a catch-up, and a silence
-  // means something only while a request waits.
-  if (step === "apply" || step === "silent") return sync;
+  // or an acknowledgement means something only while a request waits.
+  if (step === "apply" || step === "silent" || step === "accepted") return sync;
   const current = [mark];
   return sync !== undefined && endedInFailure(sync.current)
     ? { previous: sync.current, current }
@@ -199,6 +202,10 @@ export function threadSyncView(input: {
         };
       }
       const since = firstAt(attempt, ["config", "request"]);
+      // The host answered the request itself, so it is working on it, never silent.
+      if (last === "accepted") {
+        return { kind: "hostLoading", steps: ["done", "active", "pending"], since };
+      }
       // Only a frame that came after the request proves the socket was free to carry the
       // answer; with none, a large answer may still be arriving.
       return last === "silent"
@@ -255,7 +262,10 @@ function attemptRows(
       break;
     }
     const step =
-      mark.step === "request" || mark.step === "apply" || mark.step === "silent"
+      mark.step === "request" ||
+      mark.step === "accepted" ||
+      mark.step === "apply" ||
+      mark.step === "silent"
         ? "messages"
         : mark.step;
     if (starts.at(-1)?.step !== step) starts.push({ step, at: mark.at });

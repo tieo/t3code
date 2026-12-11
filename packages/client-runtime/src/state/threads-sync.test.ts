@@ -153,6 +153,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const loaderCalls = yield* Ref.make(0);
   const lastSubscribeAfterSequence = yield* Ref.make<number | undefined>(undefined);
   const lastRequestCompletionMarker = yield* Ref.make(false);
+  const lastRequestAck = yield* Ref.make(false);
   const lastAcceptBoundedSnapshot = yield* Ref.make<true | undefined>(undefined);
   const lastAcceptCompactTurnItems = yield* Ref.make<true | undefined>(undefined);
   const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
@@ -182,6 +183,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
         Effect.all([
           Ref.set(lastSubscribeAfterSequence, input.afterSequence),
           Ref.set(lastRequestCompletionMarker, input.requestCompletionMarker === true),
+          Ref.set(lastRequestAck, input.acceptRequestAck === true),
           Ref.set(lastAcceptBoundedSnapshot, input.acceptBoundedSnapshot),
           Ref.set(lastAcceptCompactTurnItems, input.acceptCompactTurnItems),
         ]).pipe(
@@ -325,6 +327,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     loaderCalls,
     lastSubscribeAfterSequence,
     lastRequestCompletionMarker,
+    lastRequestAck,
     lastAcceptBoundedSnapshot,
     lastAcceptCompactTurnItems,
     supervisorState,
@@ -2251,6 +2254,27 @@ describe("EnvironmentThreads", () => {
       yield* harness.retrySync;
       yield* TestClock.adjust("1 second");
       expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+    }),
+  );
+
+  it.effect("marks the host as loading when it acknowledges the request, before any data", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({ cached: BASE_PROJECTION, completionMarker: true });
+      yield* awaitSubscriptionCount(harness, 1);
+      expect(yield* Ref.get(harness.lastRequestAck)).toBe(true);
+      yield* Queue.take(harness.observed);
+      yield* Queue.clear(harness.observed);
+      yield* Queue.offer(harness.inputs, { kind: "accepted" });
+      const acknowledged = yield* Queue.take(harness.observed);
+      expect(acknowledged.sync?.current.map((mark) => mark.step)).toEqual(["request", "accepted"]);
+      expect(acknowledged.status).toBe("synchronizing");
+      yield* Queue.offer(harness.inputs, titleUpdated("Title 1", CACHED_SNAPSHOT_SEQUENCE + 1));
+      const arrived = yield* Queue.take(harness.observed);
+      expect(arrived.sync?.current.map((mark) => mark.step)).toEqual([
+        "request",
+        "accepted",
+        "apply",
+      ]);
     }),
   );
 
