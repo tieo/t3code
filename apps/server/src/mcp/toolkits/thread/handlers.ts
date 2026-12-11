@@ -401,7 +401,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           };
         }
         const queuedRunId = yield* required(input.queuedRunId, "queuedRunId");
-        const rank = queuedRunsInDeliveryOrder(projection).findIndex((run) => run.id === queuedRunId);
+        const rank = queuedRunsInDeliveryOrder(projection).findIndex(
+          (run) => run.id === queuedRunId,
+        );
         return (
           queueEntry(projection, queuedRunId, 16000, rank + 1) ??
           (yield* new OrchestratorMcpFailure({
