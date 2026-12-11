@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Restarts the T3 Code server onto the build the system declares, once idle.
 
 A deploy does not restart the T3 Code server (restartIfChanged = false), since
@@ -6,8 +7,16 @@ to release. Each minute this compares the program the running server was
 started from (and the --env values it was given) with what the unit names now,
 and restarts the unit when they differ and no run is queued or under way.
 While runs are active it keeps the pending mark, whose age
-t3-restart-monitor reports, and restarts anyway only once the build has waited
---restart-after minutes, an option for servers whose restarts hold no queue.
+t3-restart-monitor reports, logs once an hour that it still waits, and restarts
+anyway only once the build has waited --restart-after minutes, an option for
+servers whose restarts hold no queue.
+
+A turn that ended leaves no active run, but a restart ends the provider process
+of every session and the commands it still runs (a heavy-queue or remote-run
+wait, a deploy, a build). Those hold the restart too, for up to 3 hours or
+--restart-after, whichever is shorter: with many sessions one nearly always
+runs. T3 jobs (t3 job run) are no such work: their runner is detached and
+survives a restart.
 
 Usage: t3-restart-when-idle <declared t3 binary> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...] [--restart-after MINUTES]
 
@@ -16,6 +25,7 @@ manager; with a unit, that unit of the system manager, and with --user that
 unit of the calling user's manager.
 """
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -25,6 +35,13 @@ ACTIVE = ("queued", "preparing", "starting", "running", "waiting")
 UNIT = os.environ.get("T3_SERVER_UNIT") or "t3-code.service"
 SYSTEMCTL = ["systemctl"]
 MARK = f"/run/{UNIT.removesuffix('.service')}-restart-pending"
+USAGE = "usage: t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...] [--restart-after MINUTES]"
+
+# Commands a session leaves running after its turn that the restart would end.
+BACKGROUND_WORK = re.compile(r"\b(heavy-queue|remote-run|deploy-queue|nix(-store)? (build|develop|flake check)|cargo (build|test)|pnpm (build|test))\b")
+CGROUPS = os.environ.get("T3_SESSION_CGROUPS", "/sys/fs/cgroup/user.slice")
+PROC = os.environ.get("T3_PROC_ROOT", "/proc")
+WORK_WAIT_S = 3 * 3600
 
 
 def running_pid() -> str | None:
@@ -70,8 +87,37 @@ def active_runs(db: str) -> int:
         con.close()
 
 
+def background_work() -> list[str]:
+    """The commands still running in the scopes T3 gives its agents and terminals
+    (t3code-<name>-<id>.scope) that the restart would end. A T3 job's scope
+    (t3code-job-*) is left out: its runner survives a restart."""
+    found: list[str] = []
+    for d, dirs, files in os.walk(CGROUPS):
+        name = os.path.basename(d)
+        if not (name.startswith("t3code-") and name.endswith(".scope")) or name.startswith("t3code-job-") or "cgroup.procs" not in files:
+            continue
+        dirs[:] = []
+        try:
+            with open(os.path.join(d, "cgroup.procs")) as f:
+                pids = f.read().split()
+        except OSError:
+            continue
+        for pid in pids:
+            try:
+                with open(f"{PROC}/{pid}/cmdline", "rb") as f:
+                    cmd = f.read().replace(b"\0", b" ").decode(errors="replace").strip()
+            except OSError:
+                continue
+            if BACKGROUND_WORK.search(cmd):
+                found.append(cmd[:80])
+    return found
+
+
 def main() -> int:
     global UNIT, SYSTEMCTL, MARK
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print(__doc__)
+        return 0
     want_env: dict[str, str] = {}
     restart_after: int | None = None
     pos: list[str] = []
@@ -79,12 +125,12 @@ def main() -> int:
     while i < len(sys.argv):
         if sys.argv[i] == "--restart-after":
             if i + 1 >= len(sys.argv) or not sys.argv[i + 1].isdigit():
-                sys.exit("usage: t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...] [--restart-after MINUTES]")
+                sys.exit(USAGE)
             restart_after = int(sys.argv[i + 1]) * 60
             i += 2
         elif sys.argv[i] == "--env":
             if i + 1 >= len(sys.argv) or "=" not in sys.argv[i + 1]:
-                sys.exit("usage: t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...] [--restart-after MINUTES]")
+                sys.exit(USAGE)
             k, v = sys.argv[i + 1].split("=", 1)
             want_env[k] = v
             i += 2
@@ -92,7 +138,7 @@ def main() -> int:
             pos.append(sys.argv[i])
             i += 1
     if len(pos) < 2:
-        sys.exit("usage: t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...] [--restart-after MINUTES]")
+        sys.exit(USAGE)
     declared, db = pos[0:2]
     if len(pos) > 2:
         UNIT = pos[2]
@@ -101,7 +147,7 @@ def main() -> int:
             SYSTEMCTL = ["systemctl", "--user"]
             MARK = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), f"{UNIT}-restart-pending")
         elif pos[3:]:
-            sys.exit("usage: t3-restart-when-idle <declared t3> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...] [--restart-after MINUTES]")
+            sys.exit(USAGE)
     pid = running_pid()
     running = running_program(pid) if pid else None
     if running is None:
@@ -122,16 +168,31 @@ def main() -> int:
             os.remove(MARK)
         return 0
     why = "; ".join(reasons)
-    busy = active_runs(db)
-    if busy:
+    runs = active_runs(db)
+    work = [] if runs else background_work()
+    if runs or work:
+        holding = f"{runs} active run(s)" if runs else f"0 active runs but {len(work)} job(s) of sessions ({work[0]})"
+        cap = restart_after
+        if not runs:
+            cap = WORK_WAIT_S if cap is None else min(cap, WORK_WAIT_S)
         if not os.path.exists(MARK):
-            print(f"waiting for idle with {busy} active run(s): {why}", flush=True)
-            open(MARK, "w").close()
+            with open(MARK, "w") as f:
+                f.write("0")
+            print(f"waiting for idle with {holding}: {why}", flush=True)
             return 0
-        waited = time.time() - os.path.getmtime(MARK)
-        if restart_after is None or waited < restart_after:
+        since = os.path.getmtime(MARK)
+        waited = time.time() - since
+        if cap is None or waited < cap:
+            hours = int(waited // 3600)
+            with open(MARK) as f:
+                told = f.read().strip()
+            if hours >= 1 and told != str(hours):
+                with open(MARK, "w") as f:
+                    f.write(str(hours))
+                os.utime(MARK, (since, since))
+                print(f"still waiting after {hours} h for idle with {holding}, to restart {UNIT}: {why}", flush=True)
             return 0
-        print(f"restarting {UNIT} after waiting {int(waited // 60)} min with {busy} active run(s): {why}", flush=True)
+        print(f"restarting {UNIT} after waiting {int(waited // 60)} min with {holding}: {why}", flush=True)
     else:
         print(f"restarting {UNIT}: {why}", flush=True)
     subprocess.run([*SYSTEMCTL, "restart", UNIT], check=True)
