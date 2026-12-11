@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // Delivery of automatic messages to sessions in T3 Code, and the roster of
 // those sessions (README.md).
 "use strict";

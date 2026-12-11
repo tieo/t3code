@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // Declared values and linked views into settings.json before the server starts
 // (README.md).
 "use strict";
