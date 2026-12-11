@@ -105,7 +105,6 @@ export function moveMicrophone(
   return next;
 }
 
-
 /** Removes a named microphone. System default stays. */
 export function forgetMicrophone(
   order: ReadonlyArray<MicrophoneEntry>,
