@@ -111,6 +111,8 @@ import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrid
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as Jobs from "./jobs/Jobs.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
+import * as LinkerInbound from "./peer/LinkerInbound.ts";
+import * as LinkerOutbox from "./peer/LinkerOutbox.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
@@ -981,7 +983,12 @@ const layerMakeRoutes = Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
       Layer.provide(AuthHttp.layer),
       Layer.provide(McpOAuthHttp.layer.pipe(Layer.provide(McpOAuth.layer))),
-      Layer.provide(PeerClientPairingHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
+      Layer.provide(
+        PeerClientPairingHttp.layer.pipe(
+          Layer.provide(PeerClientPairing.layerIssuer),
+          Layer.provide(LinkerOutbox.layer),
+        ),
+      ),
       Layer.provide(CloudHttp.layer),
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(PullRequestHttp.layer),
@@ -1078,7 +1085,13 @@ const layerMakeRoutes = Layer.mergeAll(
       PeerEnvironmentForward.layer,
       // Personal settings follow the person over the same links.
       PersonalSettingsSync.layer,
-    ).pipe(Layer.provideMerge(PeerMcpClient.layer), Layer.provideMerge(PeerLinks.layer)),
+      // What the environments this one linked ask over their links, and this one's switch for each.
+      LinkerInbound.layer,
+    ).pipe(
+      Layer.provideMerge(LinkerOutbox.layer),
+      Layer.provideMerge(PeerMcpClient.layer),
+      Layer.provideMerge(PeerLinks.layer),
+    ),
   ),
   // Grouped because `.pipe` is only typed up to 20 steps.
   Layer.provide(

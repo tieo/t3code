@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   PeerLinkError,
   peerLinkFailureKind,
+  ThreadId,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
 import * as Console from "effect/Console";
@@ -22,11 +23,13 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { resolveServerEnvironmentLabel } from "../environment/ServerEnvironmentLabel.ts";
+import * as LinkerInbound from "../peer/LinkerInbound.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -326,6 +329,61 @@ const environmentUnlinkCommand = Command.make("unlink", {
   ),
 );
 
+/**
+ * Whether the environment linked at `environmentId` may send messages to this one's threads.
+ * Off until turned on here; with --thread, only to those threads.
+ */
+const environmentInboundCommand = Command.make("inbound", {
+  ...authLocationFlags,
+  environmentId: Argument.String("environment-id").pipe(
+    Argument.withDescription("The linked environment's id, from `t3 environment list`."),
+    Argument.withSchema(Schema.String.pipe(Schema.decodeTo(Schema.toType(EnvironmentId)))),
+  ),
+  state: Argument.Literals("state", ["on", "off"] as const).pipe(
+    Argument.withDescription("on: take its messages. off: refuse them."),
+    Argument.optional,
+  ),
+  thread: Flag.String("thread").pipe(
+    Flag.withDescription("Take messages only for this thread. Repeat for several; none: any thread."),
+    Flag.atLeast(0),
+  ),
+}).pipe(
+  Command.withDescription(
+    "Show or change whether a linked environment's agents may send messages to threads here, and search their titles. Off until turned on.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const logLevel = yield* GlobalFlag.LogLevel;
+      const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
+      return yield* Effect.gen(function* () {
+        const store = LinkerInbound.inboundStore(yield* SqlClient.SqlClient);
+        const current = yield* store.get(flags.environmentId);
+        if (Option.isNone(flags.state)) {
+          yield* Console.log(
+            `${flags.environmentId}: ${current.enabled ? "takes messages" : "refuses messages"}${current.threadIds.length === 0 ? "" : `, only for ${current.threadIds.join(", ")}`}.\n`,
+          );
+          return;
+        }
+        const saved = yield* store.set({
+          environmentId: flags.environmentId,
+          enabled: flags.state.value === "on",
+          threadIds:
+            flags.thread.length > 0
+              ? flags.thread.map((id) => ThreadId.make(id))
+              : current.threadIds,
+        });
+        yield* Console.log(
+          `${flags.environmentId} now ${saved.enabled ? "takes messages" : "refuses messages"}${saved.threadIds.length === 0 ? "" : `, only for ${saved.threadIds.join(", ")}`}. A running server picks it up within 20 seconds.\n`,
+        );
+      }).pipe(
+        Effect.provide(
+          SqlitePersistence.layerCliConfig.pipe(Layer.provide(ServerConfig.layer(config))),
+        ),
+      );
+    }),
+  ),
+);
+
 export class EnvironmentNameUsageError extends Schema.TaggedError<EnvironmentNameUsageError>()(
   "EnvironmentNameUsageError",
   { detail: Schema.String },
@@ -402,5 +460,6 @@ export const environmentCommand = Command.make("environment").pipe(
     environmentLinkCommand,
     environmentListCommand,
     environmentUnlinkCommand,
+    environmentInboundCommand,
   ]),
 );

@@ -33,6 +33,7 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as PeerHttp from "./http.ts";
+import * as LinkerOutbox from "./LinkerOutbox.ts";
 import * as PeerClientPairing from "./PeerClientPairing.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -98,6 +99,13 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       getDescriptor: Ref.get(descriptor),
     });
     const authContext = yield* Layer.build(layerEnvironmentAuth("t3-peer-link-peer-"));
+    // What its agents queue for the environment that linked it, pulled over this peer's routes.
+    const outboxContext = yield* Layer.build(
+      LinkerOutbox.layer.pipe(
+        Layer.provide(Layer.succeedContext(authContext)),
+        Layer.provide(Sqlite.layerMemory),
+      ),
+    );
     const layerRecordBearers = HttpRouter.middleware(
       (httpEffect) =>
         Effect.gen(function* () {
@@ -137,7 +145,12 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
             ),
           ),
         ),
-        Layer.provide(PeerHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
+        Layer.provide(
+          PeerHttp.layer.pipe(
+            Layer.provide(PeerClientPairing.layerIssuer),
+            Layer.provide(Layer.succeedContext(outboxContext)),
+          ),
+        ),
         Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
         Layer.provide(AuthHttp.layerAuthenticatedAuth),
       ),
@@ -174,6 +187,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
       /** Its settings, as for turning its Linked environments beta off. */
       settings: Context.get(authContext, ServerSettings.ServerSettingsService),
       descriptor,
+      outbox: Context.get(outboxContext, LinkerOutbox.LinkerOutbox),
       bearers,
       /** How often its descriptor was asked for, as a probe of whether it answers. */
       probes,
