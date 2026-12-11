@@ -2278,6 +2278,12 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       }),
     }),
+    /** Per-model startup time and tokens per second over each model's latest completed turns. */
+    requestTiming: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:request-timing",
+      tag: WS_METHODS.serverGetRequestTiming,
+      staleTimeMs: 30_000,
+    }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
       tag: WS_METHODS.subscribeResourceTelemetry,
