@@ -225,20 +225,24 @@ const make = Effect.gen(function* () {
         );
         return { messages: [], queued: 0 };
       }
-      const first = yield* queuedFor(from.sessionId, request.max);
-      if (first.length > 0 || request.waitMs <= 0) {
-        return { messages: first.map(toMessage), queued: yield* rowCount(from.sessionId) };
-      }
-      yield* Effect.scoped(
-        PubSub.subscribe(changed).pipe(
-          Effect.flatMap((subscription) => PubSub.take(subscription)),
-          Effect.timeoutOption(
-            Duration.millis(Math.min(request.waitMs, LINKER_OUTBOX_MAX_WAIT_MS)),
-          ),
-        ),
+      // Subscribed before the first look, so a message queued in between wakes the wait instead of
+      // sitting until the poll runs out.
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const subscription = yield* PubSub.subscribe(changed);
+          const first = yield* queuedFor(from.sessionId, request.max);
+          if (first.length > 0 || request.waitMs <= 0) {
+            return { messages: first.map(toMessage), queued: yield* rowCount(from.sessionId) };
+          }
+          yield* PubSub.take(subscription).pipe(
+            Effect.timeoutOption(
+              Duration.millis(Math.min(request.waitMs, LINKER_OUTBOX_MAX_WAIT_MS)),
+            ),
+          );
+          const after = yield* queuedFor(from.sessionId, request.max);
+          return { messages: after.map(toMessage), queued: yield* rowCount(from.sessionId) };
+        }),
       );
-      const after = yield* queuedFor(from.sessionId, request.max);
-      return { messages: after.map(toMessage), queued: yield* rowCount(from.sessionId) };
     },
   );
 
