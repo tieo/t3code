@@ -450,7 +450,11 @@ describe("ManagedTunnelLimits deployment limit", () => {
 
   it.effect("keeps the default cap without a deployment limit", () =>
     Effect.gen(function* () {
-      const result = yield* withLimit(attempt, { activeTunnels: DEFAULT_MANAGED_TUNNEL_LIMIT }, null);
+      const result = yield* withLimit(
+        attempt,
+        { activeTunnels: DEFAULT_MANAGED_TUNNEL_LIMIT },
+        null,
+      );
       expect(result._tag).toBe("Failure");
     }),
   );
@@ -467,4 +471,3 @@ describe("ManagedTunnelLimits deployment limit", () => {
     }),
   );
 });
-

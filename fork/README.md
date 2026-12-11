@@ -148,4 +148,3 @@ apps/server/dist` fails the release when the build still names one of upstream's
 names ours. The nitro mobile app keeps its own copy in `apps/mobile-nitro/src/cloud/config.ts`;
 `node fork/connect-config.cjs check-nitro .` checks it before a build of that app. Tests:
 `node --test fork/connect-config.test.cjs`. Hosts take the same values as runtime environment.
-

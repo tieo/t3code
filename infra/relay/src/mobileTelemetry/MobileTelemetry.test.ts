@@ -60,39 +60,41 @@ const makeHarness = (options: Harness = {}) => {
           new Response("{}", { status: 200, headers: { "content-type": "application/json" } }),
         ),
       ));
-  const layerTelemetry = (options.disabled ? MobileTelemetry.layerDisabled : MobileTelemetry.layer.pipe(
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.succeed(MobileTelemetry.MobileTelemetrySettings, {
-          axiomToken: Redacted.make("axiom-ingest-token"),
-          destinations,
-        }),
-        Layer.succeed(MobileTelemetry.MobileTelemetryRateLimiter, {
-          allow: () => Effect.succeed(true),
-        }),
-        MobileTelemetry.layerSourceMaps.pipe(
-          Layer.provide(
-            Layer.succeed(MobileTelemetry.SourceMapObjects, {
-              get: (key) =>
-                Effect.sync(() => {
-                  const object = options.objects?.[key];
-                  return object === undefined
-                    ? undefined
-                    : { size: object.length, text: Effect.succeed(object) };
-                }),
+  const layerTelemetry = options.disabled
+    ? MobileTelemetry.layerDisabled
+    : MobileTelemetry.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(MobileTelemetry.MobileTelemetrySettings, {
+              axiomToken: Redacted.make("axiom-ingest-token"),
+              destinations,
             }),
+            Layer.succeed(MobileTelemetry.MobileTelemetryRateLimiter, {
+              allow: () => Effect.succeed(true),
+            }),
+            MobileTelemetry.layerSourceMaps.pipe(
+              Layer.provide(
+                Layer.succeed(MobileTelemetry.SourceMapObjects, {
+                  get: (key) =>
+                    Effect.sync(() => {
+                      const object = options.objects?.[key];
+                      return object === undefined
+                        ? undefined
+                        : { size: object.length, text: Effect.succeed(object) };
+                    }),
+                }),
+              ),
+            ),
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) => {
+                sent.push(request);
+                return execute(request);
+              }),
+            ),
           ),
         ),
-        Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make((request) => {
-            sent.push(request);
-            return execute(request);
-          }),
-        ),
-      ),
-    ),
-  ));
+      );
   const httpEffect = HttpRouter.toHttpEffect(
     Layer.mergeAll(
       HttpApiBuilder.layer(HttpApi.make("RelayApi").add(RelayApi.groups.mobileTelemetry)).pipe(
