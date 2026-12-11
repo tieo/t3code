@@ -47,16 +47,26 @@ export default Alchemy.Stack(
     }
     yield* PublishClientConfig({
       url: api.url,
-      mobileTracingUrl: observability.traces.otelTracesEndpoint,
-      mobileTracingDataset: observability.traces.name,
-      mobileTracingToken: observability.mobileIngestToken.token,
-      clientTracingUrl: observability.traces.otelTracesEndpoint,
-      clientTracingDataset: observability.traces.name,
-      clientTracingToken: observability.clientIngestToken.token,
-      tokenDigest: Output.map(
-        Output.all(observability.mobileIngestToken.token, observability.clientIngestToken.token),
-        tokenDigest,
-      ),
+      ...(observability === undefined
+        ? {}
+        : {
+            mobileTracingUrl: observability.traces.otelTracesEndpoint,
+            mobileTracingDataset: observability.traces.name,
+            mobileTracingToken: observability.mobileIngestToken.token,
+            clientTracingUrl: observability.traces.otelTracesEndpoint,
+            clientTracingDataset: observability.traces.name,
+            clientTracingToken: observability.clientIngestToken.token,
+          }),
+      tokenDigest:
+        observability === undefined
+          ? tokenDigest([])
+          : Output.map(
+              Output.all(
+                observability.mobileIngestToken.token,
+                observability.clientIngestToken.token,
+              ),
+              tokenDigest,
+            ),
     });
 
     return {
@@ -67,17 +77,21 @@ export default Alchemy.Stack(
       url: api.url,
       relayApiZoneId: relayApiZone.zoneId,
       managedEndpointZoneId: managedEndpointZone.zoneId,
-      mobileTracingUrl: observability.traces.otelTracesEndpoint,
-      mobileTracingDataset: observability.traces.name,
-      mobileTracingToken: observability.mobileIngestToken.token,
-      clientTracingUrl: observability.traces.otelTracesEndpoint,
-      clientTracingDataset: observability.traces.name,
-      clientTracingToken: observability.clientIngestToken.token,
-      mobileLogsDataset: observability.mobileLogs.name,
-      mobileMetricsDataset: observability.mobileMetrics.name,
-      mobileSourceMapsBucket: observability.mobileSourceMaps.bucketName,
-      // The MOBILE_SOURCEMAPS_R2 secret for GitHub Actions and EAS Build.
-      mobileSourceMapsUploadCredentials,
+      ...(observability === undefined
+        ? {}
+        : {
+            mobileTracingUrl: observability.traces.otelTracesEndpoint,
+            mobileTracingDataset: observability.traces.name,
+            mobileTracingToken: observability.mobileIngestToken.token,
+            clientTracingUrl: observability.traces.otelTracesEndpoint,
+            clientTracingDataset: observability.traces.name,
+            clientTracingToken: observability.clientIngestToken.token,
+            mobileLogsDataset: observability.mobileLogs.name,
+            mobileMetricsDataset: observability.mobileMetrics.name,
+            mobileSourceMapsBucket: observability.mobileSourceMaps.bucketName,
+            // The MOBILE_SOURCEMAPS_R2 secret for GitHub Actions and EAS Build.
+            mobileSourceMapsUploadCredentials,
+          }),
     };
   }).pipe(Effect.provide(RelayWorker.layer)),
 );

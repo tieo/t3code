@@ -136,3 +136,16 @@ by hash: a release is built from a commit of `main`, so moving the pin is a late
 - `homeManagerModules.t3code`: a user server (`services.t3code`), its relay host connector and the
   settings sync of instruction files and MCP servers into T3 servers' settings.
 - `checks.x86_64-linux.tools`: the tests in `fork/tools` ([README](tools/README.md)).
+
+## T3 Connect identifiers
+
+`fork/connect.config.json` holds the five public identifiers a client build carries to reach a
+T3 Connect relay: `relayUrl`, `clerkPublishableKey`, `clerkJwtTemplate`, `clerkCliOAuthClientId` and
+`hostedAppUrl`. They are public, not secrets. Empty (the checked-in state) keeps upstream's values
+from `.env.example`; filled (all five or the file is rejected), they replace those in
+`fork-release.yml` and `fork/releaser/release.ts`, and `node fork/connect-config.cjs check-dist
+apps/server/dist` fails the release when the build still names one of upstream's values or never
+names ours. The nitro mobile app keeps its own copy in `apps/mobile-nitro/src/cloud/config.ts`;
+`node fork/connect-config.cjs check-nitro .` checks it before a build of that app. Tests:
+`node --test fork/connect-config.test.cjs`. Hosts take the same values as runtime environment.
+
