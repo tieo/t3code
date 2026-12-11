@@ -13665,6 +13665,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     () =>
       Effect.gen(function* () {
         const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
         const threadId = ThreadId.make("thread:defer-work-v2");
         const now = DateTime.makeUnsafe("2026-09-29T12:00:00.000Z");
         const scopeId = CheckpointScopeId.make("checkpoint-scope:defer-work-v2");
@@ -14118,11 +14119,34 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
         // Opt-in deferWork="turn" folds intermediate replies and mid-turn checkpoints, while
         // keeping latest-run and workflow subagent turn items inline.
-        const v2Window = yield* store.getThreadSnapshotWindow(threadId, {
-          rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-          userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
-          deferWork: "turn",
-        });
+        const turnWindowStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+        const v2Window = yield* store
+          .getThreadSnapshotWindow(threadId, {
+            rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+            userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+            deferWork: "turn",
+          })
+          .pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              turnWindowStatements.push(statement.compile());
+              return Effect.succeed(statement);
+            }),
+          );
+        // Listing the runs with deferrable work must read only the newest items. Planning it
+        // from the run index walks every item of the thread: 10 s on a cold 24,000 item thread.
+        const [candidateRunsQuery, candidateRunsParams] = turnWindowStatements.find(([query]) =>
+          query.includes("candidate_runs"),
+        )!;
+        const candidateRunsPlan = yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${candidateRunsQuery}`,
+          candidateRunsParams,
+        );
+        assert.isFalse(
+          candidateRunsPlan.some((row) =>
+            row.detail.includes("turn_items_thread_run_idx (thread_id=? AND run_id>?"),
+          ),
+          candidateRunsPlan.map((row) => row.detail).join("\n"),
+        );
         const v2ItemIds = new Set(
           v2Window.projection.visibleTurnItems.map((row) => String(row.sourceItemId)),
         );

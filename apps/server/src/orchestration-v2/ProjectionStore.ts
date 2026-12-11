@@ -4416,12 +4416,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       >();
       if (deferTurnEnabled && !longTurn && boundary.latest !== null && window.rowLimit !== 0) {
         const candidateRuns = yield* sql<{ readonly run_id: string }>`
-          ${eligible}, candidate_runs AS (
-            SELECT DISTINCT run_id
+          ${eligible},
+          -- Materialized so DISTINCT cannot steer the scan onto the (thread_id, run_id) index,
+          -- which reads every item of the thread instead of the rows from workStart.
+          in_window AS MATERIALIZED (
+            SELECT run_id
             FROM eligible
             WHERE ordinal >= ${workStart}
               AND run_id IS NOT NULL
               AND run_status = 'completed'
+          ), candidate_runs AS (
+            SELECT DISTINCT run_id FROM in_window
           )
           SELECT candidate.run_id
           FROM candidate_runs AS candidate
