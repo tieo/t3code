@@ -15121,7 +15121,6 @@
   "85289c322861ed71": "Открывает сессию",
   "fa96c3e416ff50f7": ["Обзор Zen, ожидают: ", ["count"]],
   "b9bc4afd10a7f04c": "Zen",
-  "4d76c55c33a91e34": ["Ещё ", ["count"]],
   "70130c3d39a795b0": "Отметить как прочитанное",
   "da21e8a6df0a5531": "Открывает обзор Zen",
   "909f5ae40e4985ce": "Не удалось снова запросить вход",
@@ -15167,5 +15166,7 @@
   "84173d68900b5a55": "Сообщения",
   "368eb73a01ecd1b4": "Синхронизация",
   "5faf0c9cfdacd037": "Предыдущая попытка",
-  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]]
+  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]],
+  "35199433f442b058": "Previous",
+  "61aeccf750989a95": "Next"
 }

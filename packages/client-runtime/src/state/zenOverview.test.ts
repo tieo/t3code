@@ -18,6 +18,8 @@ import {
   type ZenOverviewThread,
   zenEtaHistory,
   zenOwedEtaHistory,
+  zenPinPage,
+  zenPinStep,
   zenThreadPins,
   zenUnknownHosts,
 } from "./zenOverview.ts";
@@ -657,6 +659,70 @@ describe("zenThreadPins", () => {
   it("keeps a result read while the thread is open, so it does not vanish under the reader", () => {
     const read = info("refund", { kind: "result", text: "Read here.", state: "seen" });
     expect(pinned([read], new Set([read.itemId]))).toEqual([["result", "Read here."]]);
+  });
+});
+
+describe("zenPinPage", () => {
+  const items = (count: number, kind: "decide" | "act" = "decide") =>
+    Array.from({ length: count }, (_, index) =>
+      info("refund", {
+        kind,
+        text: `Question ${index + 1}`,
+        options: ["Yes", "No"],
+        createdAt: at(`10:0${index}`),
+      }),
+    );
+  const pinsOf = (list: ReadonlyArray<ClientInfoItem>) =>
+    zenThreadPins({
+      items: list,
+      thread: { environmentId: env, threadId: ThreadId.make("refund") },
+      keep: new Set(),
+      now: NOW,
+    });
+  const none = { key: null, index: 0 };
+
+  it("shows exactly one of three pending decisions, the oldest first", () => {
+    const pins = pinsOf(items(3));
+    expect(pins).toHaveLength(3);
+    const page = zenPinPage(pins, none)!;
+    expect([page.item.text, page.index, page.total]).toEqual(["Question 1", 0, 3]);
+  });
+
+  it("shows the picked card and keeps it when a new one arrives before it", () => {
+    const made = items(3);
+    const three = pinsOf(made);
+    const picked = { key: three[1]!.key, index: 1 };
+    expect(zenPinPage(three, picked)!.item.text).toBe("Question 2");
+    const older = info("refund", {
+      kind: "decide",
+      options: ["a", "b"],
+      text: "Older",
+      createdAt: at("09:00"),
+    });
+    const four = pinsOf([older, ...made]);
+    const page = zenPinPage(four, picked)!;
+    expect([page.item.text, page.index, page.total]).toEqual(["Question 2", 2, 4]);
+  });
+
+  it("answering the shown card shows the next one, and the last one when it was the last", () => {
+    const [first, second, third] = items(3);
+    const picked = { key: pinsOf([first!])[0]!.key, index: 0 };
+    const afterFirst = pinsOf([{ ...first!, state: "done" }, second!, third!]);
+    expect(zenPinPage(afterFirst, picked)!.item.text).toBe("Question 2");
+    const lastPicked = { key: pinsOf([third!])[0]!.key, index: 2 };
+    const afterLast = pinsOf([first!, second!, { ...third!, state: "done" }]);
+    expect(zenPinPage(afterLast, lastPicked)!.item.text).toBe("Question 2");
+    expect(zenPinPage([], lastPicked)).toBeNull();
+  });
+
+  it("steps one card either way and stops at the ends", () => {
+    const pins = pinsOf(items(3));
+    const first = zenPinPage(pins, none)!;
+    expect(zenPinStep(pins, first, -1)).toBeNull();
+    expect(zenPinStep(pins, first, 1)!.text).toBe("Question 2");
+    const last = zenPinPage(pins, { key: pins[2]!.key, index: 2 })!;
+    expect(zenPinStep(pins, last, 1)).toBeNull();
+    expect(zenPinStep(pins, last, -1)!.text).toBe("Question 2");
   });
 });
 

@@ -15342,7 +15342,6 @@
   "85289c322861ed71": "Otwiera sesję",
   "fa96c3e416ff50f7": ["Przegląd Zen, oczekujących: ", ["count"]],
   "b9bc4afd10a7f04c": "Zen",
-  "4d76c55c33a91e34": ["Jeszcze ", ["count"]],
   "70130c3d39a795b0": "Oznacz jako przeczytane",
   "da21e8a6df0a5531": "Otwiera przegląd Zen",
   "909f5ae40e4985ce": "Nie udało się ponownie poprosić o logowanie",
@@ -15388,5 +15387,7 @@
   "84173d68900b5a55": "Wiadomości",
   "368eb73a01ecd1b4": "Synchronizacja",
   "5faf0c9cfdacd037": "Poprzednia próba",
-  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]]
+  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]],
+  "35199433f442b058": "Previous",
+  "61aeccf750989a95": "Next"
 }
