@@ -157,7 +157,9 @@ const CARD_TOPIC_LIMIT = 120;
 const topicLine = (text: string) => {
   const flat = text.replace(/\s+/gu, " ").trim();
   const points = Array.from(flat);
-  return points.length <= CARD_TOPIC_LIMIT ? flat : `${points.slice(0, CARD_TOPIC_LIMIT - 1).join("")}…`;
+  return points.length <= CARD_TOPIC_LIMIT
+    ? flat
+    : `${points.slice(0, CARD_TOPIC_LIMIT - 1).join("")}…`;
 };
 
 /**
