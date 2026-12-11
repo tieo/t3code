@@ -5,15 +5,8 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PeerLinkInboundState, PeerLinkSummary } from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
-import {
-  CircleHelpIcon,
-  InboxIcon,
-  MailCheckIcon,
-  MailIcon,
-  PlusIcon,
-  XIcon,
-} from "lucide-react";
-import { useMemo, useState } from "react";
+import { CircleHelpIcon, InboxIcon, MailCheckIcon, MailIcon, PlusIcon, XIcon } from "lucide-react";
+import { useState } from "react";
 
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { peerLinkEnvironment } from "~/state/peerLinks";
@@ -77,13 +70,15 @@ export function LinkInboundControl({
     if (result._tag === "Success") {
       setRefusal(null);
     } else if (!isAtomCommandInterrupted(result)) {
-      setRefusal(squashAtomCommandFailure(result) instanceof Error
-        ? (squashAtomCommandFailure(result) as Error).message
-        : String(squashAtomCommandFailure(result)));
+      setRefusal(
+        squashAtomCommandFailure(result) instanceof Error
+          ? (squashAtomCommandFailure(result) as Error).message
+          : String(squashAtomCommandFailure(result)),
+      );
     }
   };
 
-  const chosen = useMemo(() => state?.threads ?? [], [state]);
+  const chosen = state?.threads ?? [];
   const unknown = state === null;
   const lastDelivery =
     state?.lastDeliveryAt == null
@@ -138,7 +133,7 @@ export function LinkInboundControl({
               type="button"
               aria-label={gt`Stop taking messages in ${{ title: thread.title ?? thread.threadId }}`}
               disabled={!canSet || busy}
-              className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+              className="inline-flex size-4 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50"
               onClick={() =>
                 void save(
                   state?.enabled ?? false,
@@ -213,20 +208,16 @@ function AddThread({
   const gt = useGT();
   const shells = useThreadShells();
   const filter = useComboboxFilter();
-  const candidates = useMemo(
-    () =>
-      shells
-        .filter(
-          (shell) =>
-            shell.environmentId === environmentId &&
-            shell.archivedAt === null &&
-            !chosen.includes(shell.id),
-        )
-        .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, PICKER_LIMIT)
-        .map((shell) => ({ value: shell.id as string, label: shell.title })),
-    [shells, environmentId, chosen],
-  );
+  const candidates = shells
+    .filter(
+      (shell) =>
+        shell.environmentId === environmentId &&
+        shell.archivedAt === null &&
+        !chosen.includes(shell.id),
+    )
+    .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, PICKER_LIMIT)
+    .map((shell) => ({ value: shell.id as string, label: shell.title }));
   return (
     <Combobox<ThreadCandidate>
       items={candidates}
@@ -242,7 +233,7 @@ function AddThread({
           <button
             type="button"
             aria-label={gt`Choose a thread that takes messages`}
-            className="inline-flex h-6 items-center gap-1 rounded-md border border-dashed border-border px-2 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-dashed border-border px-2 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:opacity-50"
           />
         }
       >
