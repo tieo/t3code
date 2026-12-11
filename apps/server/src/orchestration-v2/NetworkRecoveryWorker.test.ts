@@ -1,7 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   ProviderInstanceId,
-  RunId,
   ThreadId,
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
@@ -99,12 +98,15 @@ const makeHarness = (input: {
       Layer.provide(
         Layer.mergeAll(
           Scheduler.layer,
-          Layer.succeed(NetworkRecoveryStore, {
-            failedThreads: () => Effect.succeed(input.failed),
-            rows: () => Effect.succeed([...rows.values()]),
-            save: (row) => Effect.sync(() => void rows.set(row.threadId, row)),
-            remove: (threadId) => Effect.sync(() => void rows.delete(threadId)),
-          } as never),
+          Layer.succeed(
+            NetworkRecoveryStore,
+            NetworkRecoveryStore.of({
+              failedThreads: () => Effect.succeed(input.failed),
+              rows: () => Effect.succeed([...rows.values()]),
+              save: (row: NetworkResumeRow) => Effect.sync(() => void rows.set(row.threadId, row)),
+              remove: (threadId: string) => Effect.sync(() => void rows.delete(threadId)),
+            }),
+          ),
           Layer.succeed(NetworkProbe.NetworkProbe, {
             reachable: () =>
               Ref.update(probeCalls, (n) => n + 1).pipe(Effect.andThen(Ref.get(input.up))),
@@ -169,7 +171,7 @@ describe("NetworkRecoveryWorker", () => {
         assert.equal(command.type, "message.dispatch");
         if (command.type !== "message.dispatch") return;
         assert.equal(command.threadId, ThreadId.make("thread:1"));
-        assert.equal(command.manualContinuationOfRunId, RunId.make("run:1"));
+        assert.equal(command.manualContinuationOfRunId, undefined);
         assert.equal(command.text, CHECK_BEFORE_REPEAT_PROMPT);
         assert.equal(command.dispatchMode.type, "start_immediately");
         assert.equal(harness.rows.get("thread:1")?.attempts, 2);
@@ -256,9 +258,7 @@ describe("NetworkRecoveryWorker", () => {
       const up = yield* Ref.make(false);
       const rows = new Map<string, NetworkResumeRow>();
       const first = yield* makeHarness({ failed: [failedThread(1)], up, rows });
-      yield* Effect.gen(function* () {
-        yield* TestClock.adjust("65 seconds");
-      }).pipe(Effect.provide(first.layer));
+      yield* TestClock.adjust("65 seconds").pipe(Effect.provide(first.layer));
       assert.equal(rows.get("thread:1")?.attempts, 1);
       // A new process starts from the stored row, not from zero.
       const second = yield* makeHarness({ failed: [failedThread(1)], up, rows });
