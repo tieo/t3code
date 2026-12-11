@@ -1,6 +1,12 @@
 import * as Schema from "effect/Schema";
 
-import { EnvironmentId, NonNegativeInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  EnvironmentId,
+  IsoDateTime,
+  NonNegativeInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { OrchestrationV2LinkedSender } from "./orchestrationV2.ts";
 
 /**
@@ -54,6 +60,8 @@ export type LinkerOutboxPullRequest = typeof LinkerOutboxPullRequest.Type;
 
 export const LinkerOutboxPullResult = Schema.Struct({
   messages: Schema.Array(LinkerOutboxMessage),
+  /** Messages still waiting for this link after these, for the linking side to show. */
+  queued: Schema.optional(NonNegativeInt),
 });
 export type LinkerOutboxPullResult = typeof LinkerOutboxPullResult.Type;
 
@@ -93,6 +101,23 @@ export class PeerLinkInboundError extends Schema.TaggedError<PeerLinkInboundErro
   "PeerLinkInboundError",
   { message: Schema.String },
 ) {}
+
+/** A link's switch as Settings shows it: what the server knows, and `null` where it cannot read it. */
+export const PeerLinkInboundState = Schema.Struct({
+  environmentId: EnvironmentId,
+  enabled: Schema.Boolean,
+  threads: Schema.Array(
+    Schema.Struct({ threadId: ThreadId, title: Schema.NullOr(Schema.String) }),
+  ),
+  /** Messages the linked environment delivered here in the last day. */
+  deliveredLastDay: NonNegativeInt,
+  lastDeliveryAt: Schema.NullOr(IsoDateTime),
+  /** Messages waiting at the linked environment as of its last answer; `null` before one. */
+  queued: Schema.NullOr(NonNegativeInt),
+  /** When the linked environment last answered a pull. */
+  lastPulledAt: Schema.NullOr(IsoDateTime),
+});
+export type PeerLinkInboundState = typeof PeerLinkInboundState.Type;
 
 export const PeerLinkInboundSetInput = Schema.Struct({
   environmentId: EnvironmentId,
