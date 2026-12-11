@@ -3,7 +3,12 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, PeerLinkInboundState, PeerLinkSummary } from "@t3tools/contracts";
+import {
+  runsUnattended,
+  type EnvironmentId,
+  type PeerLinkInboundState,
+  type PeerLinkSummary,
+} from "@t3tools/contracts";
 import { useGT, useMessages } from "gt-react";
 import { CircleHelpIcon, InboxIcon, MailCheckIcon, MailIcon, PlusIcon, XIcon } from "lucide-react";
 import { useState } from "react";
@@ -62,7 +67,12 @@ export function LinkInboundControl({
     query.data?.links.find((candidate) => candidate.environmentId === link.environmentId) ?? null;
 
   const confirmed = (state?.threads ?? [])
-    .filter((thread) => thread.runtimeMode === "full-access" && !thread.needsFullAccessConfirmation)
+    .filter(
+      (thread) =>
+        thread.runtimeMode !== null &&
+        runsUnattended(thread.runtimeMode) &&
+        !thread.needsFullAccessConfirmation,
+    )
     .map((thread) => thread.threadId);
 
   const save = async (
@@ -192,7 +202,7 @@ export function LinkInboundControl({
               }
             />
             <span>
-              {gt`Messages from the other machine reach ${{ title: thread.title ?? thread.threadId }}, which can run commands without asking`}
+              {gt`Messages from the other machine reach ${{ title: thread.title ?? thread.threadId }}, which can act without asking you`}
             </span>
           </label>
         ))}
