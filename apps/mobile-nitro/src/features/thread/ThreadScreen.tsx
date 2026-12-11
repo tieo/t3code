@@ -1010,3 +1010,711 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ...(canRetrySync
       ? [{ id: "sync-retry", title: m(msg("Retry")), systemImage: "arrow.clockwise" }]
       : []),
+    ...(inspectorPreview === undefined
+      ? []
+      : [
+          {
+            id: "maximize",
+            title: m(msg("Expand")),
+            systemImage: "arrow.up.left.and.arrow.down.right",
+          },
+        ]),
+    ...(hostPressure === null
+      ? []
+      : [
+          {
+            id: "host-pressure",
+            title: hostPressure.title,
+            systemImage: "exclamationmark.triangle",
+          },
+        ]),
+    ...(devicePreviewCount > 0 && inspectorPreview === undefined
+      ? [
+          {
+            id: "devices",
+            title: m(
+              msg`${plural({ count: devicePreviewCount }, { "=1": "View device", other: part`View ${{ count: devicePreviewCount }} devices` })}`,
+            ),
+            systemImage: "iphone",
+          },
+        ]
+      : []),
+    ...(browserTabCount > 0 && inspectorPreview === undefined
+      ? [
+          {
+            id: "browser",
+            title: m(
+              msg`${plural({ count: browserTabCount }, { "=1": "View browser", other: part`View ${{ count: browserTabCount }} browser tabs` })}`,
+            ),
+            systemImage: "globe",
+          },
+        ]
+      : []),
+    ...(cwd === null || inspectorPreview !== undefined
+      ? []
+      : [
+          { id: "files", title: m(msg("Files")), systemImage: "folder" },
+          ...(Platform.OS === "android"
+            ? [
+                {
+                  id: "git",
+                  title: m(msg({ context: "screen title" })`Git`),
+                  systemImage: "arrow.triangle.branch",
+                },
+                {
+                  id: "terminal",
+                  title: m(msg({ context: "screen title" })`Terminal`),
+                  systemImage: "terminal",
+                },
+              ]
+            : []),
+        ]),
+    ...(canUseInspectorColumn && cwd === null
+      ? [{ id: "inspector", title: m(msg("Toggle inspector")), systemImage: "sidebar.right" }]
+      : []),
+  ];
+
+  const { latestRun, runlessWorkStartedAt, activeWorkStartedAt, providerSubagentStatus } =
+    useMemo(() => {
+      if (projection === null) {
+        return {
+          latestRun: null,
+          runlessWorkStartedAt: null,
+          activeWorkStartedAt: null,
+          providerSubagentStatus: null,
+        };
+      }
+      const latestRun = deriveThreadActivityRun(projection);
+      const runtime = deriveThreadStructureRuntime(projection);
+      const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
+      return {
+        latestRun,
+        runlessWorkStartedAt,
+        activeWorkStartedAt:
+          resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
+        providerSubagentStatus: deriveProviderSubagentStatus(projection),
+      };
+    }, [projection]);
+
+  const userMessages = useMemo(
+    () =>
+      items.flatMap((row) =>
+        row.item.type === "user_message"
+          ? [
+              {
+                id: row.item.messageId,
+                createdAt: DateTime.formatIso(row.item.startedAt ?? row.item.updatedAt),
+              },
+            ]
+          : [],
+      ),
+    [items],
+  );
+  const retryablePreparation = useMemo(
+    () =>
+      projection !== null &&
+      workspacePreparationRetryRunIds(projection.runs, projection.turnItems).size > 0,
+    [projection],
+  );
+  const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
+    environmentId,
+    threadId,
+    preparing: latestRun?.status === "preparing" || shell?.runtime?.status === "preparing",
+    hasWorktree: shell?.worktreePath != null,
+    retryablePreparation,
+    runs: projection?.runs ?? [],
+    userMessages,
+  });
+  const setupTurnStarted = latestRun?.startedAt != null;
+  const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
+    () =>
+      worktreeSetupSnapshot === null
+        ? null
+        : {
+            snapshot: worktreeSetupSnapshot,
+            turnStarted: setupTurnStarted,
+            onCancel: () =>
+              void runAtomCommand(
+                appAtomRegistry,
+                vcsEnvironment.cancelWorktreeSetup,
+                { environmentId, input: { threadId } },
+                { reportFailure: false },
+              ),
+            onWorkLocally: null,
+          },
+    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
+  );
+  const preparingWorktree =
+    worktreeSetupProps === null &&
+    (latestRun?.status === "preparing" || shell?.runtime?.status === "preparing");
+
+  useEffect(() => {
+    syncWorktreeSetupDetails(worktreeSetupProps);
+  }, [worktreeSetupProps]);
+
+  // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
+  useEffect(() => {
+    const feed = buildThreadFeed(items, {
+      ...(projection ? { attempts: projection.attempts, nodes: projection.nodes } : {}),
+      cache: feedCache,
+      resolve: m,
+      locale,
+    });
+    const presented = deriveThreadFeedPresentation(
+      feed,
+      latestRun,
+      expandedRuns,
+      expandedGroups,
+      worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
+      runlessWorkStartedAt !== null,
+      feedCache,
+      { toolCallVisibility, revealedMessageId: null, windowsHost },
+      m,
+      locale,
+    );
+    foldExpansion.syncPresentedFolds(presented);
+    const unsettledRunId = threadFeedRunIsUnsettled(latestRun) ? latestRun.runId : null;
+    const failedRunIds = failedFeedRunIds(feed, latestRun);
+    const lastAnswerByRun = new Map<RunId, string>();
+    for (const entry of feed) {
+      if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId)
+        lastAnswerByRun.set(entry.message.runId, entry.message.id);
+    }
+    const terminalAnswers = new Set(lastAnswerByRun.values());
+    const showSetupFoldChip =
+      worktreeSetupProps !== null &&
+      worktreeSetupHandedOff(worktreeSetupProps) &&
+      worktreeSetupProps.snapshot.phase === "running";
+    const setupFoldRowId = showSetupFoldChip
+      ? presented.find((entry) => entry.type === "run-fold" && entry.workingSince !== undefined)?.id
+      : undefined;
+    const setupAnchorIndex = resolveWorktreeSetupAnchorIndex(
+      presented,
+      worktreeSetupProps !== null && worktreeSetupHandedOff(worktreeSetupProps)
+        ? worktreeSetupProps.snapshot
+        : null,
+    );
+
+    const toRow = (entry: ThreadFeedEntry): ListItem<Rows> => {
+      const message = entry.type === "message" ? entry.message : null;
+      const showAssistantMeta =
+        message !== null &&
+        message.role === "assistant" &&
+        terminalAnswers.has(message.id) &&
+        !message.streaming &&
+        !(unsettledRunId !== null && message.runId === unsettledRunId) &&
+        !(message.runId !== null && failedRunIds.has(message.runId));
+      const compactionActive =
+        entry.type === "activity-group" &&
+        isContextCompactionActivityGroup(entry) &&
+        unsettledRunId !== null &&
+        entry.runId === unsettledRunId &&
+        entry.activities[0]?.projectedItem.item.status === "running";
+      return {
+        type: entryCellType(entry),
+        key: entry.id,
+        data: {
+          entry,
+          expandedRowIds: expandedIdsForEntry(entry, expandedRows),
+          showAssistantMeta,
+          compactionActive,
+          foldLoadFailed: isRunFoldLoadFailed(entry, failedAnchorsByRun),
+          dimmed: syncingMessages,
+          ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
+        },
+      };
+    };
+
+    const listed: Array<ListItem<Rows>> = [];
+    for (let index = 0; index < presented.length; index += 1) {
+      listed.push(toRow(presented[index]!));
+      if (index === setupAnchorIndex && (worktreeSetupProps !== null || preparingWorktree)) {
+        listed.push({
+          type: "worktreeSetup",
+          key: `worktree-setup:${threadId}`,
+          data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
+        });
+      }
+    }
+    if (setupAnchorIndex < 0 && (worktreeSetupProps !== null || preparingWorktree)) {
+      listed.push({
+        type: "worktreeSetup",
+        key: `worktree-setup:${threadId}`,
+        data: { setup: worktreeSetupProps, chipCarried: setupFoldRowId !== undefined },
+      });
+    }
+    if (hasMoreHistory || historyError !== null) {
+      listed.unshift({
+        type: "history",
+        key: "history",
+        data: {
+          loading: historyLoading,
+          error: historyError === null ? null : threadErrorText(historyError, m),
+          hasMore: hasMoreHistory,
+        },
+      });
+    }
+    for (const pending of pendingGuestMessages) {
+      listed.push({
+        type: "pendingGuest",
+        key: `pending-guest:${pending.id}`,
+        data: {
+          guestName: guestShare?.guestName ?? m(msg("Guest")),
+          message: pending,
+        },
+      });
+    }
+
+    // Retaining row versions alone still queues a UIKit snapshot.
+    if (
+      rows.itemCount !== listed.length ||
+      listed.some((item, index) => {
+        const previous = rows.getItem(index);
+        if (previous.type !== item.type || previous.key !== item.key) return true;
+        if (previous.type === "history" || item.type === "history") {
+          return (
+            previous.type !== "history" ||
+            item.type !== "history" ||
+            !sameHistoryRow(previous, item)
+          );
+        }
+        if (previous.type === "worktreeSetup" || item.type === "worktreeSetup") {
+          return (
+            previous.type !== "worktreeSetup" ||
+            item.type !== "worktreeSetup" ||
+            !sameWorktreeSetupRow(previous, item)
+          );
+        }
+        if (previous.type === "pendingGuest" || item.type === "pendingGuest") {
+          return (
+            previous.type !== "pendingGuest" ||
+            item.type !== "pendingGuest" ||
+            !samePendingGuestRow(previous, item)
+          );
+        }
+        return !sameEntryRow(previous, item);
+      })
+    ) {
+      if (rows.itemCount > 0 && isListScrolling()) {
+        let cancelled = false;
+        void waitForScrollIdle().then(() => {
+          if (!cancelled) rows.replaceData(listed);
+        });
+        return () => {
+          cancelled = true;
+        };
+      }
+      rows.replaceData(listed);
+    }
+    // Pre-parse and warm-layout nearby assistant messages (newest first) off the scroll critical path.
+    if (embedWidth > 0) {
+      let prewarmed = 0;
+      for (let index = presented.length - 1; index >= 0 && prewarmed < 30; index -= 1) {
+        const entry = presented[index]!;
+        if (
+          entry.type === "message" &&
+          entry.message.role === "assistant" &&
+          !entry.message.streaming &&
+          entry.message.text.trim().length > 0
+        ) {
+          prewarmMarkdown(entry.message.text, theme, m, { splitImages: true, width: embedWidth });
+          prewarmed += 1;
+        } else if (entry.type === "sent-message" && entry.text.trim().length > 0) {
+          prewarmMarkdown(entry.text, theme, m, { splitImages: true, width: embedWidth });
+          prewarmed += 1;
+        }
+      }
+    }
+  }, [
+    activeWorkStartedAt,
+    embedWidth,
+    expandedGroups,
+    expandedRows,
+    expandedRuns,
+    failedAnchorsByRun,
+    feedCache,
+    foldExpansion,
+    guestShare?.guestName,
+    hasMoreHistory,
+    historyError,
+    historyLoading,
+    items,
+    latestRun,
+    locale,
+    m,
+    pendingGuestMessages,
+    preparingWorktree,
+    projection,
+    rows,
+    runlessWorkStartedAt,
+    setupTurnStarted,
+    syncingMessages,
+    theme,
+    threadId,
+    toolCallVisibility,
+    windowsHost,
+    worktreeSetupProps,
+  ]);
+
+  const canQuote = !isProviderSubagent && !handoffClosesComposer && canOperate;
+  useEffect(
+    () => navigation.addListener("blur", () => workRowCopyRef.current?.cancel()),
+    [navigation],
+  );
+  useEffect(() => subscribeClipboardWriteStart(() => workRowCopyRef.current?.cancel()), []);
+
+  const actions = useMemo<TimelineActions>(
+    () => ({
+      threadRef,
+      workspaceRoot: cwd,
+      canQuote,
+      onQuote: (citation) => insertComposerCitation(threadRef, citation),
+      copyWorkRow: (request, onCopied) => {
+        let coordinator = workRowCopyRef.current;
+        if (coordinator === null) {
+          coordinator = createWorkRowCopyCoordinator({ onCopyStart: notifyClipboardWriteStart });
+          workRowCopyRef.current = coordinator;
+        }
+        void coordinator.copy({
+          ...request,
+          resolve: mNow,
+          fetchTurnItem: async (input, signal) => {
+            const atom = orchestrationEnvironment.turnItem({ environmentId, input });
+            const result = await executeAtomQuery(appAtomRegistry, atom, {
+              label: atom.label?.[0] ?? "turn-item",
+              reportFailure: false,
+              signal,
+            });
+            return result._tag === "Success" ? result.value.item : null;
+          },
+          onCopy: (rowId, value) => {
+            copyText(value);
+            onCopied?.(rowId);
+          },
+        });
+      },
+      toggleRow: (rowId, groupId) => {
+        setExpandedRows((current) => toggled(current, rowId));
+        // A lone call stands in for its group: they open and close together.
+        if (groupId !== undefined) setExpandedGroups((current) => toggled(current, groupId));
+      },
+      toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
+      toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
+      loadEarlier: () =>
+        void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
+          environmentId,
+          input: { threadId },
+        }),
+    }),
+    [canQuote, cwd, environmentId, foldExpansion, threadId, threadRef],
+  );
+
+  const timeline = useMemo(
+    () => (
+      <List
+        dataSource={rows}
+        renderers={renderers}
+        estimatedItemSize={140}
+        // UIKit insets top/bottom safe area; KeyboardInset covers the composer up to its top edge.
+        contentPadding={{
+          left: contentSides.left,
+          right: contentSides.right,
+          top: 8,
+          bottom: 12,
+        }}
+        layout={{ flex: 1 }}
+      />
+    ),
+    [rows, contentSides.left, contentSides.right],
+  );
+
+  const providerSubagentProvider =
+    isProviderSubagent && shell
+      ? (providers.find((candidate) => candidate.instanceId === shell.modelSelection.instanceId) ??
+        null)
+      : null;
+  const providerSubagentModel =
+    providerSubagentProvider && shell
+      ? (providerSubagentProvider.models.find(
+          (candidate) => candidate.slug === shell.modelSelection.model,
+        ) ?? null)
+      : null;
+
+  return (
+    <ThreadInspectorPreviewContext.Provider
+      value={canUseInspectorColumn ? openInspectorPreview : null}
+    >
+      <TimelineContext.Provider value={actions}>
+        {canUseInspector ? <SplitInspector config={inspectorConfig} /> : null}
+        {/* Native keyboard avoidance: the composer (last child) rides the keyboard, the list gains inset. */}
+        <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
+          <NavigationBar
+            minimization="automatic"
+            title={{
+              text: shell?.title ?? params.title,
+              // A running git action shows here, like apps/mobile's progress toast.
+              subtitle:
+                gitMenu.busy ??
+                syncStatus?.label ??
+                (syncingMessages
+                  ? m(msg("Syncing messages…"))
+                  : environmentLabel !== undefined
+                    ? `${projectTitle} · ${environmentLabel}`
+                    : projectTitle),
+            }}
+            {...(inspectorPreview !== undefined
+              ? {}
+              : {
+                  menus: [
+                    {
+                      id: "git",
+                      title: gitMenu.title,
+                      icon: "point.topleft.down.curvedto.point.bottomright.up",
+                      items: [...gitMenu.items, ...threadMenuItems],
+                    },
+                    ...(terminalMenuItems.length === 0
+                      ? []
+                      : [
+                          {
+                            id: "terminal",
+                            title: m(msg("Terminal")),
+                            icon: "terminal",
+                            items: terminalMenuItems,
+                          },
+                        ]),
+                  ],
+                })}
+            {...(headerActions.length === 0
+              ? {}
+              : {
+                  actions: {
+                    items: headerActions,
+                    onSelect: (id) => {
+                      if (id === "back-to-agents") {
+                        inspectorPreview?.onBackToAgents?.();
+                      } else if (id === "sync-retry") {
+                        void runAtomCommand(appAtomRegistry, threadEnvironment.retrySync, {
+                          environmentId,
+                          input: { threadId },
+                        });
+                      } else if (id === "maximize") {
+                        inspectorPreview?.onMaximize();
+                      } else if (id === "agents") {
+                        openAgents();
+                      } else if (id === "host-pressure" && hostPressure !== null) {
+                        showThreadHostPressureNote(hostPressure);
+                      } else if (id === "devices") {
+                        openDevicePreview();
+                      } else if (id === "browser") {
+                        openBrowserPreview();
+                      } else if (id === "git") {
+                        if (canUseInspector) toggleInspectorMode("git");
+                        else navigation.push("GitOverview", { environmentId, threadId });
+                      } else if (id === "terminal") {
+                        if (canUseInspectorColumn) toggleInspectorMode("terminal");
+                        else navigation.push("ThreadTerminal", { environmentId, threadId });
+                      } else if (id === "inspector") {
+                        toggleInspectorMode(activeInspectorMode);
+                      } else if (canUseInspector) {
+                        toggleInspectorMode("files");
+                      } else {
+                        navigation.push("ThreadFiles", { environmentId, threadId });
+                      }
+                    },
+                  },
+                })}
+          />
+          {timeline}
+          {items.length === 0 &&
+          !preparingWorktree &&
+          worktreeSetupProps === null &&
+          activeWorkStartedAt === null &&
+          pendingGuestMessages.length === 0 &&
+          !historyLoading &&
+          !hasMoreHistory ? (
+            <EmptyThreadPlaceholder left={contentSides.left} right={contentSides.right} />
+          ) : null}
+          {inspectorPreview === undefined ? (
+            <ThreadBrowserFloat
+              environmentId={environmentId}
+              threadId={threadId}
+              enabled={serverBrowserEnabled}
+              onOpen={openBrowserPreview}
+            />
+          ) : null}
+          {isProviderSubagent && shell ? (
+            <View
+              layout={{
+                position: "absolute",
+                left: contentSides.left + 12,
+                right: contentSides.right + 12,
+                bottom: insets.bottom + 8,
+                gap: 6,
+              }}
+            >
+              <ThreadHandoffCard thread={shell} />
+              <ChildThreadApprovals threadRef={threadRef} />
+              <ProviderSubagentBar
+                provider={providerSubagentProvider}
+                modelLabel={
+                  providerSubagentModel?.name ?? formatModelSlugName(shell.modelSelection.model)
+                }
+                effortLabel={formatModelSelectionEffort(
+                  shell.modelSelection,
+                  providerSubagentProvider?.models,
+                )}
+                status={providerSubagentStatus}
+                inspect={
+                  providerSubagentProvider?.driver === "antigravity"
+                    ? { environmentId, threadId }
+                    : null
+                }
+                onOpenParent={
+                  shell.lineage.parentThreadId === null
+                    ? null
+                    : () =>
+                        navigation.push("Thread", {
+                          environmentId,
+                          threadId: shell.lineage.parentThreadId!,
+                          title: "",
+                          subtitle: "",
+                        })
+                }
+              />
+            </View>
+          ) : handoffClosesComposer && shell ? (
+            <View
+              layout={{
+                position: "absolute",
+                left: contentSides.left + 12,
+                right: contentSides.right + 12,
+                bottom: insets.bottom + 8,
+                gap: 6,
+              }}
+            >
+              <ThreadHandoffCard thread={shell} />
+            </View>
+          ) : (
+            <Composer
+              threadRef={threadRef}
+              bottomInset={insets.bottom}
+              workspaceMissing={missingWorkspace !== null}
+              run={{
+                controls: runControls,
+                approvals: userInput === null ? (requests?.approvals ?? []) : [],
+                onStop: stop,
+                onResume: resume,
+              }}
+              accessory={
+                <>
+                  {shell && missingWorkspace ? (
+                    <MissingWorkspaceCard thread={shell} workspace={missingWorkspace} />
+                  ) : null}
+                  {shell ? <ThreadHandoffCard thread={shell} /> : null}
+                  {shell ? (
+                    <UsageLimitRecoveryCard
+                      key={shell.latestRun?.runId}
+                      thread={shell}
+                      environmentId={environmentId}
+                    />
+                  ) : null}
+                  <ChildThreadApprovals threadRef={threadRef} />
+                  <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
+                  <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />
+                  <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
+                  <ThreadInlineWorkflowCards threadRef={threadRef} />
+                  <ThreadStatusPills
+                    threadRef={threadRef}
+                    queuedCount={runControls.queuedCount}
+                    onOpenAgents={
+                      canUseInspectorColumn ? () => toggleInspectorMode("agents") : undefined
+                    }
+                  />
+                  <PendingReviewComments
+                    threadRef={threadRef}
+                    onOpenReview={() =>
+                      canUseInspectorColumn
+                        ? openInspectorMode("review")
+                        : navigation.push("ThreadReview", { environmentId, threadId })
+                    }
+                  />
+                  {approval ? (
+                    <PendingApprovalCard
+                      key={approval.requestId}
+                      threadRef={threadRef}
+                      approval={approval}
+                      canOperate={canOperate}
+                    />
+                  ) : userInput ? (
+                    <PendingUserInputCard
+                      key={userInput.requestId}
+                      threadRef={threadRef}
+                      request={userInput}
+                      canOperate={canOperate}
+                      onStop={runControls.interruptibleRunId === null ? null : stop}
+                    />
+                  ) : null}
+                  <ThreadZenPins threadRef={threadRef} threadTitle={shell?.title ?? null} />
+                  <HeldOutboxTray
+                    key={`${environmentId}:${threadId}`}
+                    environmentId={environmentId}
+                    threadId={threadId}
+                    usageLimitResetAt={
+                      shell?.runtime?.usageLimitResetAt ??
+                      shell?.limitRecovery?.resetAt ??
+                      thread?.projection.thread.limitRecovery?.resetAt ??
+                      null
+                    }
+                    canOperate={canOperate}
+                    workspaceMissing={missingWorkspace !== null}
+                    onResumeAll={resumeWithResult}
+                  />
+                </>
+              }
+            />
+          )}
+        </KeyboardInset>
+      </TimelineContext.Provider>
+    </ThreadInspectorPreviewContext.Provider>
+  );
+}
+
+/** Mounted only when the thread is empty, so reading top safe area never runs during timeline scroll. */
+function EmptyThreadPlaceholder(props: { readonly left: number; readonly right: number }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const vertical = useSafeArea("top", "bottom");
+  return (
+    <View
+      layout={{
+        position: "absolute",
+        top: vertical.top,
+        left: props.left + 24,
+        right: props.right + 24,
+        bottom: vertical.bottom + 84,
+        justifyContent: "center",
+        alignItems: "center",
+        gap: 6,
+      }}
+    >
+      <Text
+        fontSize={18}
+        fontWeight="bold"
+        color={theme.foreground}
+        textAlign="center"
+        numberOfLines={0}
+      >
+        {m(msg("No conversation yet"))}
+      </Text>
+      <Text
+        fontSize={14}
+        color={theme.secondary}
+        textAlign="center"
+        numberOfLines={0}
+        layout={{ maxWidth: 320 }}
+      >
+        {m(msg("Ask the agent to inspect the repo, run a command, or continue the active thread."))}
+      </Text>
+    </View>
+  );
+}
