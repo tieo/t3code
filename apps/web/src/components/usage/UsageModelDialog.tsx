@@ -1,8 +1,12 @@
+import type { RequestTimingStat } from "@t3tools/contracts";
 import { T, useGT, useLocale, Var, plural, part } from "gt-react";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
 
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { mergeAnsweredUsage, type EnvironmentUsageStatus } from "../../state/usage";
+import { m } from "../../i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { Button } from "../ui/button";
 import {
@@ -104,6 +108,8 @@ export function UsageModelDialog({
               ))}
             </dl>
 
+            <ModelRequestTimingStats model={model} environments={environments} />
+
             {/* Unpriced cost is unknown, not zero, so its trend shows tokens. */}
             <UsageProviderChart
               providers={providers}
@@ -174,5 +180,63 @@ export function SpeedPremium({ premiumUsd }: { readonly premiumUsd: number }) {
         </span>
       </T>
     </span>
+  );
+}
+
+const TIMING_FRACTION_DIGITS = { maximumFractionDigits: 1 } as const;
+
+function formatStartup(ms: number, locale: string): string {
+  return ms < 1000
+    ? `${Math.round(ms).toLocaleString(locale)} ms`
+    : `${(ms / 1000).toLocaleString(locale, TIMING_FRACTION_DIGITS)} s`;
+}
+
+/** Startup time and tokens per second over the model's latest completed turns, from one environment. */
+function ModelRequestTimingStats({
+  model,
+  environments,
+}: {
+  readonly model: ModelTotals;
+  readonly environments: readonly EnvironmentUsageStatus[];
+}) {
+  const gt = useGT();
+  const locale = useLocale();
+  const source = environments.find((env) => env.isConnected && env.canReadDiagnostics);
+  const { data } = useEnvironmentQuery(
+    source === undefined ? null : serverEnvironment.requestTiming({ environmentId: source.environmentId, input: {} }),
+    m,
+  );
+  const driver = PROVIDER_PRESENTATION[model.provider].driverKind;
+  const timing = data?.models.find((entry) => entry.driver === driver && entry.model === model.model);
+  if (timing === undefined || timing.turns === 0) return null;
+
+  const row = (stat: RequestTimingStat | null, format: (value: number) => string) =>
+    stat === null
+      ? { value: gt`Unknown`, detail: null }
+      : {
+          value: format(stat.median),
+          detail: gt`90% under ${{ value: format(stat.p90) }}`,
+        };
+  const startup = row(timing.startupMs, (value) => formatStartup(value, locale));
+  const speed = row(timing.tokensPerSecond, (value) =>
+    gt`${{ rate: Math.round(value).toLocaleString(locale) }} tokens/s`,
+  );
+  const stats = [
+    { label: gt`Startup time`, ...startup },
+    { label: gt`Speed`, ...speed },
+  ];
+
+  return (
+    <dl className="grid grid-cols-2 gap-x-6 gap-y-4 sm:grid-cols-4" data-model-request-timing>
+      {stats.map((stat) => (
+        <div key={stat.label} className="flex min-w-0 flex-col gap-0.5">
+          <dt className="text-xs text-muted-foreground">{stat.label}</dt>
+          <dd className="text-2xl font-semibold text-foreground">{stat.value}</dd>
+          {stat.detail === null ? null : (
+            <dd className="text-xs text-muted-foreground">{stat.detail}</dd>
+          )}
+        </div>
+      ))}
+    </dl>
   );
 }
