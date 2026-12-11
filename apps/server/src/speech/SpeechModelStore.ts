@@ -38,6 +38,11 @@ class SpeechModelDownloadError extends Schema.TaggedError<SpeechModelDownloadErr
   }
 }
 
+class SpeechModelSpaceError extends Schema.TaggedError<SpeechModelSpaceError>()(
+  "SpeechModelSpaceError",
+  { cause: Schema.Defect() },
+) {}
+
 type SpeechModelDownloadProgress = {
   readonly onProgress?: (downloaded: number) => void;
   readonly onVerificationStart?: () => void;
@@ -367,7 +372,7 @@ const make = Effect.gen(function* () {
       const { bavail, bsize } = await NodeFSP.statfs(directory);
       return Number(bavail) * Number(bsize);
     },
-    catch: (cause) => cause,
+    catch: (cause) => new SpeechModelSpaceError({ cause }),
   }).pipe(Effect.orElseSucceed(() => undefined));
 
   return SpeechModelStore.of({
