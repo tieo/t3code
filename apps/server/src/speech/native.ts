@@ -21,6 +21,10 @@ let scored;
 let revision;
 let texts;
 let heardAudio;
+let livePreview;
+let previewAt;
+let previewCost;
+let previewEnded;
 const warnVad = () => console.warn("Silero silence filtering unavailable; preserving raw recording and using bounded ASR chunks.");
 const resetAsr = () => {
   if (stream) stream.reset();
@@ -30,6 +34,7 @@ const resetAsr = () => {
 const newAudio = (filterSilence) => createSpeechAudio({
   frameSamples: 512, filterSilence, nativeStreaming,
   longForm: model.supports("long_form"), maxAudioMs: model.capabilities.maxAudioMs,
+  livePreview,
 });
 const openAsr = async () => {
   if (nativeStreaming) {
@@ -41,6 +46,10 @@ const begin = async (message, live) => {
   resetAsr();
   options = message.options;
   nativeStreaming = live && model.capabilities.supportsStreaming;
+  livePreview = live && !nativeStreaming;
+  previewAt = 0;
+  previewCost = 0;
+  previewEnded = 0;
   texts = [];
   scored = revision = 0;
   heardAudio = false;
@@ -92,6 +101,23 @@ const decode = async (final) => {
     } else {
       await transcribe(pcm);
       preview = { committed: texts.join(" ").trim(), tentative: "" };
+    }
+  }
+  // A batch model shows words while recording by decoding the uncommitted tail again. It spends
+  // at most a third of the wall clock on it, so a slow host previews less often and audio that
+  // queued up meanwhile, such as the rest of a recording after Finish, is not held back.
+  if (livePreview && !final) {
+    const tail = audio.pending();
+    if (tail.length >= 8000 && audio.samples() - previewAt >= 16000 &&
+        Date.now() - previewEnded >= previewCost * 2) {
+      const started = Date.now();
+      try {
+        const result = await model.transcribe(tail, options);
+        preview = { committed: texts.join(" ").trim(), tentative: result.text.trim() };
+      } catch {}
+      previewEnded = Date.now();
+      previewCost = previewEnded - started;
+      previewAt = audio.samples();
     }
   }
   return preview;

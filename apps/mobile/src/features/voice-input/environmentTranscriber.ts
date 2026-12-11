@@ -16,6 +16,14 @@ export function createEnvironmentTranscriber(input: {
   readonly prepare: (signal: AbortSignal) => Promise<string>;
   readonly decode: (uri: string) => Promise<Uint8Array>;
   readonly upload: (pcm: Uint8Array, signal: AbortSignal) => Promise<string>;
+  /**
+   * Streams a recording to the environment while it is captured, so its words show before the
+   * recording ends. Null when this recording or destination cannot stream.
+   */
+  readonly live?: (
+    uri: string,
+    signal: AbortSignal,
+  ) => Promise<{ readonly finish: (signal: AbortSignal) => Promise<string> } | null>;
 }): VoiceTranscriber {
   function check(signal: AbortSignal) {
     throwIfVoiceTranscriptionAborted(signal);
@@ -35,13 +43,27 @@ export function createEnvironmentTranscriber(input: {
         locale = resolved;
       });
       void ready.catch(() => {});
+      let live: { readonly finish: (signal: AbortSignal) => Promise<string> } | null = null;
       return {
         get locale() {
           return locale;
         },
-        async start(_uri, { signal }) {
+        get streaming() {
+          const session = live;
+          return session
+            ? {
+                finish: async ({ signal }: { readonly signal: AbortSignal }) => {
+                  const text = await session.finish(signal);
+                  check(signal);
+                  return text;
+                },
+              }
+            : undefined;
+        },
+        async start(uri, { signal }) {
           await ready;
           check(signal);
+          live = (await input.live?.(uri, signal)) ?? null;
           return null;
         },
         async transcribe(uri, { signal }) {

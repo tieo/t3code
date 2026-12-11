@@ -12,6 +12,8 @@ import {
 import {
   ensureEnvironmentSpeechModel,
   getEnvironmentSpeechModels,
+  getEnvironmentSpeechStreamUrl,
+  openSpeechStream,
   getCloudSpeechKeys,
   getCloudSpeechModels,
   requireCloudSpeechKey,
@@ -28,6 +30,7 @@ import * as Option from "effect/Option";
 import { Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
 import { requireOptionalNativeModule } from "expo";
 import { fetch as expoFetch } from "expo/fetch";
+import { File, FileMode } from "expo-file-system";
 
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
@@ -35,7 +38,8 @@ import { environmentSession, sessionHasScope } from "../../state/session";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
-import { speechInstallStore } from "./speechInstall";
+import { followPcmFile } from "./pcmTail";
+import { speechInstallStore, speechPreviewStore } from "./speechInstall";
 import {
   readVoiceDestinationChosen,
   readVoiceGrant,
@@ -175,6 +179,8 @@ function environmentTranscriber(
 ) {
   const provider = cloud?.provider;
   const model = cloud?.provider === "openrouter" ? cloud.model : undefined;
+  // Set by each recording's status read: whether this environment decodes audio as it arrives.
+  let streamable = false;
   return createEnvironmentTranscriber({
     canSend,
     prepare: async (signal) => {
@@ -198,6 +204,9 @@ function environmentTranscriber(
           speechInstallStore.set(null);
         }
       }
+      streamable =
+        status.supported &&
+        (status.supportsStreaming || status.supportsBufferedStreaming === true);
       return status.languages
         ? effectiveSpeechLanguage(
             {
@@ -208,13 +217,45 @@ function environmentTranscriber(
           )
         : "auto";
     },
+    // The live recorder writes raw 16 kHz PCM; the compressed recorder needs decoding.
     decode: (uri) => {
+      if (uri.endsWith(".pcm")) return new File(uri).bytes();
       if (!native?.decodeRecording)
         throw new VoiceTranscriptionError({
           code: "unavailable",
           message: m(msg("Update T3 Code to transcribe on an environment.")),
         });
       return native.decodeRecording(uri);
+    },
+    live: async (uri, signal) => {
+      if (provider || !streamable || !uri.endsWith(".pcm")) return null;
+      const url = await runSpeech(getEnvironmentSpeechStreamUrl(prepared), signal, canSend);
+      const stream = openSpeechStream({
+        url,
+        options: DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        signal,
+        canSend,
+        onText: speechPreviewStore.set,
+        onError: () => speechPreviewStore.set(null),
+      });
+      const handle = new File(uri).open(FileMode.ReadOnly);
+      const follower = followPcmFile({ read: (max) => handle.readBytes(max), feed: stream.feed, signal });
+      const release = () => {
+        speechPreviewStore.set(null);
+        handle.close();
+      };
+      signal.addEventListener("abort", release, { once: true });
+      return {
+        finish: async () => {
+          try {
+            await follower.finish();
+            return await stream.finish();
+          } finally {
+            signal.removeEventListener("abort", release);
+            release();
+          }
+        },
+      };
     },
     upload: async (pcm, signal) =>
       (
