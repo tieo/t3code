@@ -49,14 +49,23 @@ function makeEnv(statuses) {
     fs.writeFileSync(path.join(proc, "cmdline"), `${argv.join("\0")}\0`);
     return proc;
   };
+  // Dates the mark that long before it was first written, so repeated calls do not add up.
+  let markedAt;
   const ageMark = (minutes) => {
-    const at = new Date(Date.now() - minutes * 60_000);
+    markedAt ??= fs.statSync(mark).mtimeMs;
+    const at = new Date(markedAt - minutes * 60_000);
     fs.utimesSync(mark, at, at);
   };
   const runRaw = (args, extraEnv = {}) =>
     spawnSync("python3", [script, ...args.map((a) => (a === "$DB" ? db : a))], {
       encoding: "utf8",
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_RUNTIME_DIR: root, T3_SESSION_CGROUPS: path.join(root, "cg"), ...extraEnv },
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        XDG_RUNTIME_DIR: root,
+        T3_SESSION_CGROUPS: path.join(root, "cg"),
+        ...extraEnv,
+      },
     });
   const mark = path.join(root, "t3code.service-restart-pending");
   const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "");
@@ -136,13 +145,27 @@ test("restarts when --env value differs even if binary matches, and skips when b
 // turn that ended leaves no active run, so the gate reads the sessions' scopes.
 test("waits while a session still runs a queued or remote job, restarts once it ended", () => {
   const { run, mark, calls, sessionProcess } = makeEnv(["completed"]);
-  const proc = sessionProcess("t3code-claude-abc12345.scope", 4242, ["node", "/run/current-system/sw/bin/heavy-queue", "run", "--mem", "8", "--", "probe"]);
+  const proc = sessionProcess("t3code-claude-abc12345.scope", 4242, [
+    "node",
+    "/run/current-system/sw/bin/heavy-queue",
+    "run",
+    "--mem",
+    "8",
+    "--",
+    "probe",
+  ]);
   const first = run();
   assert.equal(first.status, 0, first.stderr);
   assert.equal(calls(), "", "no restart while the job runs");
   assert.equal(fs.existsSync(mark), true);
-  assert.match(first.stdout, /waiting for idle with 0 active runs but 1 job\(s\) of sessions \(node \/run\/current-system\/sw\/bin\/heavy-queue/);
-  fs.writeFileSync(path.join(proc, "cmdline"), ["/bin/claude", "--output-format", "stream-json", ""].join("\0"));
+  assert.match(
+    first.stdout,
+    /waiting for idle with 0 active runs but 1 job\(s\) of sessions \(node \/run\/current-system\/sw\/bin\/heavy-queue/,
+  );
+  fs.writeFileSync(
+    path.join(proc, "cmdline"),
+    ["/bin/claude", "--output-format", "stream-json", ""].join("\0"),
+  );
   assert.equal(run().status, 0);
   assert.match(calls(), /--user restart t3code\.service/);
   assert.equal(fs.existsSync(mark), false);
@@ -154,7 +177,14 @@ test("sessions of any provider hold the restart, a T3 job's scope does not", () 
   assert.equal(run().status, 0);
   assert.match(calls(), /--user restart t3code\.service/, "a detached T3 job survives the restart");
   const held = makeEnv(["completed"]);
-  held.sessionProcess("t3code-codex-abc12345.scope", 5002, ["remote-run", "--mem", "10", "--", "vp", "test"]);
+  held.sessionProcess("t3code-codex-abc12345.scope", 5002, [
+    "remote-run",
+    "--mem",
+    "10",
+    "--",
+    "vp",
+    "test",
+  ]);
   held.run();
   assert.equal(held.calls(), "");
 });
