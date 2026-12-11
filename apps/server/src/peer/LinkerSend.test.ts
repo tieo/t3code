@@ -19,6 +19,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
@@ -52,7 +53,10 @@ const senderThread = "thread:laptop-agent";
 const shell = (archivedAt: unknown) => ({ projectId: "project:p", deletedAt: null, archivedAt });
 
 /** The home environment, which linked the laptop: its threads are a recording, nothing real runs. */
-const makeHome = (client: Layer.Layer<HttpClient.HttpClient> = FetchHttpClient.layer) =>
+const makeHome = (
+  client: Layer.Layer<HttpClient.HttpClient> = FetchHttpClient.layer,
+  inboundLayer: typeof LinkerInbound.layerWithoutPulling = LinkerInbound.layerWithoutPulling,
+) =>
   Effect.gen(function* () {
     const sent = yield* Ref.make<ReadonlyArray<Record<string, unknown>>>([]);
     const searchLimits = yield* Ref.make<ReadonlyArray<number>>([]);
@@ -117,7 +121,7 @@ const makeHome = (client: Layer.Layer<HttpClient.HttpClient> = FetchHttpClient.l
           ),
       }),
     );
-    const context = yield* LinkerInbound.layerWithoutPulling.pipe(
+    const context = yield* inboundLayer.pipe(
       Layer.provideMerge(layerLinkingEnvironment(home)),
       Layer.provide(mocks),
       Layer.provide(client),
@@ -1000,4 +1004,36 @@ it.live("peerLinksInbound needs the same read scope as searching threads", () =>
   Effect.sync(() => {
     expect(RPC_REQUIRED_SCOPES[WS_METHODS.peerLinksInbound]).toBe(AuthOrchestrationReadScope);
   }),
+);
+
+it.live(
+  "a switch the CLI wrote into the database is told to the laptop without any wake",
+  () =>
+    inServer(
+      Effect.gen(function* () {
+        const laptopServer = yield* servePeer(laptop, Layer.empty);
+        const homeServer = yield* makeHome(FetchHttpClient.layer, LinkerInbound.layer);
+        const link = yield* linkTo(homeServer.links, laptopServer);
+        const untilLinker = (until: (accepting: boolean) => boolean) =>
+          laptopServer.outbox.linkers.pipe(
+            Effect.repeat({
+              until: (all) => all.some((linker) => until(linker.accepting)),
+              schedule: Schedule.spaced(Duration.millis(200)),
+            }),
+          );
+        // The home environment looks for new links every 15 s; its first pull greets with the switch off.
+        yield* untilLinker((accepting) => !accepting).pipe(Effect.timeout(Duration.seconds(40)));
+        // The CLI is another process: it writes the row and wakes nothing in the running server.
+        yield* LinkerInbound.inboundStore(homeServer.sql).set({
+          environmentId: link.environmentId,
+          enabled: true,
+          threadIds: [openThread],
+        });
+        const linkers = yield* untilLinker((accepting) => accepting).pipe(
+          Effect.timeout(Duration.seconds(12)),
+        );
+        expect(linkers.some((linker) => linker.accepting)).toBe(true);
+      }),
+    ),
+  60_000,
 );
