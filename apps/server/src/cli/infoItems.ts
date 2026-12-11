@@ -32,6 +32,7 @@ const tellCommand = Command.make("tell", {
   ),
   ended: Flag.Boolean("ended").pipe(
     Flag.withDescription("Withdraw the card with this --key; a status needs no key."),
+    Flag.withDefault(false),
   ),
   eta: Flag.String("eta").pipe(Flag.withDescription("ISO time it ends."), Flag.optional),
   etaKind: Flag.String("eta-kind").pipe(
@@ -65,7 +66,13 @@ const tellCommand = Command.make("tell", {
           },
           TellUserResult,
         );
-        yield* flags.json ? printJson(result) : Console.log(`${result.itemId} ${result.state}`);
+        yield* flags.json
+          ? printJson(result)
+          : Console.log(
+              result.withdrawn === undefined
+                ? `${result.itemId} ${result.state}`
+                : `${result.withdrawn.itemId} withdrawn`,
+            );
       }),
     ).pipe(reportThreadErrors),
   ),
