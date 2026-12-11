@@ -53,6 +53,20 @@ export function threadReplayEncodedBytes(
   return total;
 }
 
+/**
+ * Puts the acknowledgement ahead of the answer. The RPC layer writes one chunk and waits for its
+ * client ack before pulling the next, so one buffered chunk lets the answer build while the
+ * acknowledgement travels.
+ */
+export function withThreadRequestAck<E, R>(
+  answer: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
+): Stream.Stream<OrchestrationV2ThreadStreamItem, E, R> {
+  return Stream.make({ kind: "accepted" as const }).pipe(
+    Stream.concat(answer),
+    Stream.bufferArray({ capacity: 1 }),
+  );
+}
+
 type ThreadSnapshotStreamItem = Extract<
   OrchestrationV2ThreadStreamItem,
   { readonly kind: "snapshot" }
