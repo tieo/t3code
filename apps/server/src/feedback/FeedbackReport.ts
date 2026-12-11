@@ -153,6 +153,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 environment link",
   "t3 environment list",
   "t3 environment unlink",
+  "t3 environment inbound",
   "t3 browser",
   "t3 browser setup",
   "t3 project",
