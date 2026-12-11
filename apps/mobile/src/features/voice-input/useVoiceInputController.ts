@@ -6,13 +6,18 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
+import type { EnvironmentId } from "@t3tools/contracts";
+
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
+import { adoptHostVoiceDestination } from "./voiceDestination";
 import { createVoiceInputTarget } from "./voiceInputSession";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
 export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
+  /** The host this draft's thread runs on; dictation goes there until a destination is chosen. */
+  readonly environmentId?: EnvironmentId | null;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
   readonly selection: ComposerEditorSelection;
@@ -47,6 +52,7 @@ export function useVoiceInputController(input: {
   const start = useCallback(() => {
     const captured = latestInput.current;
     if (!captured.ownerKey || captured.disabled) return;
+    if (captured.environmentId) adoptHostVoiceDestination(captured.environmentId);
     void session.start({
       ...createVoiceInputTarget(
         captured.ownerKey,

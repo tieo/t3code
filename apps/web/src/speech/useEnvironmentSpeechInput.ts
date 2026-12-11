@@ -1,10 +1,5 @@
 import {
-  cancelEnvironmentSpeechModelDownload,
-  downloadEnvironmentSpeechModel,
-  getEnvironmentSpeechModels,
   getEnvironmentSpeechStatus,
-  getSpeechModelDownloadOutcome,
-  selectEnvironmentSpeechModel,
   voiceInputBlocksSubmission,
 } from "@t3tools/client-runtime/voice-input";
 import type { PreparedConnection } from "@t3tools/client-runtime/connection";
@@ -17,7 +12,6 @@ import type {
   SpeechBenchmarkTier,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { chooseSetupSpeechModel } from "@t3tools/shared/speech";
 import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { msg, useGT } from "gt-react";
@@ -37,7 +31,7 @@ import { useAppleSpeechLocales } from "./appleSpeech";
 import { preferredSpeechLanguages } from "./preferredSpeechLanguages";
 import { reportVoiceUnavailable } from "./reportVoiceUnavailable";
 import { runEnvironmentSpeech } from "./runEnvironmentSpeech";
-import { useAudioChoice } from "./voiceConsent";
+import { chooseAudioDestination, hasStoredAudioChoice, useAudioChoice } from "./voiceConsent";
 import {
   IDLE_VOICE_STATE,
   presentVoiceOwner,
@@ -86,16 +80,6 @@ export type VoiceUnavailable = {
   readonly reason: VoiceUnavailableReason;
   /** The chosen transcription destination, when the person picked one. */
   readonly destinationLabel: string | null;
-};
-
-const INITIAL_SETUP = {
-  open: false,
-  step: 0,
-  model: null as EnvironmentSpeechModel | null,
-  language: null as string | null,
-  downloading: false,
-  catalogFailed: false,
-  error: null as string | null,
 };
 
 // Every mounted editor shares one status probe per destination; starting a recording refreshes it.
@@ -254,7 +238,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     readonly prepared: PreparedConnection;
     readonly value: EnvironmentSpeechStatus | null;
   } | null>(null);
-  const [setup, setSetup] = useState(INITIAL_SETUP);
   const [previousDestination, setPreviousDestination] = useState({ prepared, grantId });
   const [previousOwner, setPreviousOwner] = useState({
     key: input.ownerKey,
@@ -262,11 +245,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   });
   if (previousDestination.prepared !== prepared || previousDestination.grantId !== grantId) {
     setPreviousDestination({ prepared, grantId });
-    setSetup(INITIAL_SETUP);
   }
   if (previousOwner.key !== input.ownerKey || previousOwner.disabled !== input.disabled) {
     setPreviousOwner({ key: input.ownerKey, disabled: input.disabled });
-    setSetup(INITIAL_SETUP);
   }
 
   const session = useRetainedVoiceInputSession({
@@ -321,36 +302,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     };
   }, [prepared, cloudProvider]);
   const currentStatus = !cloudProvider && status?.prepared === prepared ? status.value : null;
-  const setupModelId = setup.model?.id;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls download progress while the setup dialog owns an active model download
-  useEffect(() => {
-    if (!setup.open || !setup.downloading || !prepared || !setupModelId) return;
-    let disposed = false;
-    let refreshing = false;
-    const timer = window.setInterval(() => {
-      if (refreshing) return;
-      refreshing = true;
-      void runEnvironmentSpeech(getEnvironmentSpeechModels(prepared))
-        .then((result) => {
-          if (disposed) return;
-          const model = result.models.find((candidate) => candidate.id === setupModelId) ?? null;
-          if (model)
-            setSetup((current) => ({
-              ...current,
-              model: { ...model, recommended: current.model?.recommended ?? false },
-            }));
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          refreshing = false;
-        });
-    }, 1_000);
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-    };
-  }, [prepared, setup.downloading, setup.open, setupModelId]);
 
   const previousOwnerRef = useRef(input.ownerKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- abandons a recording that cannot outlive its editor when the draft's owner changes
@@ -417,47 +368,19 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     if (session?.ownerKey === input.ownerKey && voiceInputBlocksSubmission(session.state))
       session.adopt(createTarget());
   }, [session, input.ownerKey, createTarget]);
-  const loadSetupCatalog = useStableCallback(
-    async (
-      connection: PreparedConnection,
-      selectedModelId: string,
-      benchmarkTier: SpeechBenchmarkTier,
-      request: number,
-    ) => {
-      setSetup({ ...INITIAL_SETUP, open: true });
-      const catalog = await runEnvironmentSpeech(
-        getEnvironmentSpeechModels(connection, true),
-      ).catch(() => null);
-      if (request !== startRequestRef.current) return;
-      const choice = chooseSetupSpeechModel(catalog?.models ?? [], {
-        selectedModelId,
-        intent: latestRef.current.clientSettings.speechLanguage,
-        preferred: preferredSpeechLanguages(),
-        benchmarkTier,
-      });
-      setSetup((current) => ({
-        ...current,
-        model: choice ? { ...choice.model, recommended: choice.recommended } : null,
-        language: choice?.language ?? null,
-        catalogFailed: catalog === null,
-        error: choice
-          ? null
-          : catalog
-            ? m(
-                msg(
-                  "No model matches your language. Choose a model or change the language in Voice settings.",
-                ),
-              )
-            : m(msg("Could not load transcription models. Check the connection and try again.")),
-      }));
-    },
-  );
-
+  const startAfterGrant = useRef(false);
   const start = useStableCallback(async () => {
-    if (latestRef.current.input.disabled || (setup.open && setup.downloading)) return;
+    if (latestRef.current.input.disabled) return;
     if (!grantId) {
-      if (destination.offerFirstRunSetup && latestRef.current.input.offerSetup !== false)
-        await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
+      if (!destination.offerFirstRunSetup || latestRef.current.input.offerSetup === false) return;
+      // Nothing chosen yet: dictate to the host this draft's thread runs on, which is the
+      // person's own environment. Settings → Voice keeps every other destination.
+      if (!hasStoredAudioChoice() && canCleanUp && draftCapabilities?.voiceTranscription) {
+        startAfterGrant.current = true;
+        chooseAudioDestination({ kind: "environment", environmentId: input.environmentId });
+        return;
+      }
+      await navigate({ to: "/settings/voice", hash: "voice-transcription-destination" });
       return;
     }
     if (!session || voiceInputBlocksSubmission(session.state)) return;
@@ -472,7 +395,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       await session.start(createTarget());
       return;
     }
-    setSetup(INITIAL_SETUP);
     const stillCurrent = () =>
       request === startRequestRef.current &&
       latestRef.current.session === session &&
@@ -494,72 +416,12 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     await session.start(createTarget(), (latestStatus) => void handleStatus(latestStatus));
   });
 
-  const downloadSetupModel = useStableCallback(async () => {
-    if (!prepared || !currentStatus?.supported || !setupModelId || setup.downloading) return;
-    const modelId = setupModelId;
-    const request = ++startRequestRef.current;
-    setSetup((current) => ({ ...current, downloading: true, error: null }));
-    try {
-      const downloaded = await runEnvironmentSpeech(
-        downloadEnvironmentSpeechModel(prepared, modelId),
-      );
-      if (request !== startRequestRef.current) return;
-      const outcome = getSpeechModelDownloadOutcome(downloaded, modelId);
-      if (outcome === "needs-selection") {
-        try {
-          await runEnvironmentSpeech(selectEnvironmentSpeechModel(prepared, modelId));
-        } catch {
-          if (request !== startRequestRef.current) return;
-          setSetup((current) => ({
-            ...current,
-            downloading: false,
-            error: m(
-              msg("The model downloaded, but this environment could not select it. Try again."),
-            ),
-          }));
-          return;
-        }
-      }
-      if (request !== startRequestRef.current) return;
-      const next = await probeSpeechStatus(prepared, true);
-      if (request !== startRequestRef.current) return;
-      setStatus({ prepared, value: next });
-      const ready =
-        outcome !== "incomplete" &&
-        next.supported &&
-        next.modelId === modelId &&
-        next.state !== "missing-model";
-      setSetup((current) => ({
-        ...current,
-        downloading: false,
-        step: ready ? 1 : current.step,
-        error: ready ? null : m(msg("The model is not ready. Try downloading it again.")),
-      }));
-    } catch {
-      if (request !== startRequestRef.current) return;
-      setSetup((current) => ({
-        ...current,
-        downloading: false,
-        error: m(
-          msg("Could not download the model. Check this environment's connection and try again."),
-        ),
-      }));
-    }
-  });
-
-  const cancelSetupDownload = useStableCallback(async () => {
-    if (!prepared || !setupModelId) return;
-    startRequestRef.current += 1;
-    setSetup((current) => ({ ...current, open: false, downloading: false }));
-    try {
-      await runEnvironmentSpeech(cancelEnvironmentSpeechModelDownload(prepared, setupModelId));
-    } catch (error) {
-      setSetup((current) => ({
-        ...current,
-        error: error instanceof Error ? error.message : String(error),
-      }));
-    }
-  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the recording the first press asked for once the host grant it created has produced its session
+  useEffect(() => {
+    if (!startAfterGrant.current || !session || !prepared) return;
+    startAfterGrant.current = false;
+    void start();
+  }, [session, prepared, start]);
 
   const destinationReady =
     grantId === null
@@ -599,26 +461,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     status: currentStatus,
     transcriptionEnvironmentId: destination.environmentId,
     transcriptionEnvironmentLabel: destination.label,
-    setup: {
-      ...setup,
-      setOpen: (open: boolean) => setSetup((current) => ({ ...current, open })),
-      retryCatalog:
-        setup.open && setup.catalogFailed && prepared && currentStatus?.supported
-          ? () =>
-              loadSetupCatalog(
-                prepared,
-                currentStatus.modelId,
-                currentStatus.benchmarkTier,
-                ++startRequestRef.current,
-              )
-          : null,
-      download: downloadSetupModel,
-      cancelDownload: cancelSetupDownload,
-      startRecording: async () => {
-        setSetup((current) => ({ ...current, open: false }));
-        await start();
-      },
-    },
     state,
     preview:
       state.phase === "recording" || state.phase === "transcribing" ? activity.preview : null,
@@ -633,7 +475,6 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     stop: useStableCallback(() => (owns && session ? session.stop() : Promise.resolve())),
     cancel: useStableCallback(() => {
       startRequestRef.current += 1;
-      setSetup(INITIAL_SETUP);
       if (owns) session?.cancel();
     }),
     skipPostProcessing: useStableCallback(() => {

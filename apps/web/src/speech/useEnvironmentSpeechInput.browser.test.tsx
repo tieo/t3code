@@ -18,7 +18,6 @@ import {
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 import { ComposerSpeechUnavailableButton } from "../components/chat/ComposerSpeechButton";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
-import { VoiceInputSetup } from "../components/chat/VoiceInputSetup";
 import type { createBrowserVoiceInputPlatform } from "./browserVoiceInput";
 import { useEnvironmentSpeechInput } from "./useEnvironmentSpeechInput";
 import {
@@ -287,7 +286,6 @@ function Probe(props: {
   readonly projectId?: string;
   readonly projectName?: string;
   readonly cleanup?: boolean;
-  readonly showWizard?: boolean;
   readonly ownerKey?: string;
   readonly persistent?: boolean;
   readonly showMicrophone?: boolean;
@@ -320,18 +318,7 @@ function Probe(props: {
     return value.unavailable ? (
       <ComposerSpeechUnavailableButton unavailable={value.unavailable} />
     ) : null;
-  return props.showWizard ? (
-    <VoiceInputSetup
-      {...value.setup}
-      environmentId={value.transcriptionEnvironmentId}
-      status={value.status}
-      onOpenChange={value.setup.setOpen}
-      onRetryCatalog={value.setup.retryCatalog}
-      onDownload={value.setup.download}
-      onCancelDownload={value.setup.cancelDownload}
-      onStartRecording={value.setup.startRecording}
-    />
-  ) : null;
+  return null;
 }
 
 function expectNoAudioSent() {
@@ -341,26 +328,39 @@ function expectNoAudioSent() {
   expect(mocks.statusRequests).toEqual([]);
 }
 
-it.each([["nothing is configured", {}]])(
-  "opens destination setup without sending audio when %s",
-  async (_, legacy) => {
-    setup();
-    mocks.settings = { ...legacy, speechSilenceFiltering: true };
-    await using screen = await render(<Probe />);
-    // The composer mic and the dictation shortcut both gate on this.
-    expect(mocks.voice.available).toBe(true);
-    await act(() => mocks.voice.start());
-    expect(screen.router?.state.location).toMatchObject({
-      pathname: "/settings/voice",
-      hash: "voice-transcription-destination",
-    });
-    expectNoAudioSent();
-    expect(mocks.committed).not.toHaveBeenCalled();
-    expect(mocks.voice.state.phase).toBe("idle");
-    expect(mocks.voice.transcriptionEnvironmentId).toBeNull();
-    expect(localStorage.getItem("t3code:voice-audio-grant:v1")).toBeNull();
-  },
-);
+it("dictates to the host the draft's thread runs on when no destination was chosen", async () => {
+  setup();
+  await using _screen = await render(<Probe />);
+  expect(mocks.voice.available).toBe(true);
+  await act(() => mocks.voice.start());
+  await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("recording"));
+  expect(mocks.voice.transcriptionEnvironmentId).toBe(THREAD_ENV);
+  expect(JSON.parse(localStorage.getItem("t3code:voice-audio-grant:v1")!)).toMatchObject({
+    destination: { kind: "environment", environmentId: THREAD_ENV },
+  });
+});
+
+it("keeps an explicit off choice off and sends no audio", async () => {
+  setup();
+  chooseAudioDestination(null);
+  await using _screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expectNoAudioSent();
+  expect(mocks.voice.state.phase).toBe("idle");
+});
+
+it("opens destination setup instead when the thread's host cannot transcribe", async () => {
+  setup();
+  mocks.voiceCapable.delete(THREAD_ENV);
+  await using screen = await render(<Probe />);
+  await act(() => mocks.voice.start());
+  expect(screen.router?.state.location).toMatchObject({
+    pathname: "/settings/voice",
+    hash: "voice-transcription-destination",
+  });
+  expectNoAudioSent();
+  expect(localStorage.getItem("t3code:voice-audio-grant:v1")).toBeNull();
+});
 
 it.each([true])(
   "sends audio with silence filtering %s only to the chosen environment",

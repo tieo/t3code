@@ -68,6 +68,15 @@ function replaceChoice(choice: AudioChoice, previous = readChoice()) {
     window.localStorage.removeItem(savedKey(old.id));
 }
 
+/** True once any value, even an unreadable one, is stored; only a missing key means nothing was chosen. */
+export function hasStoredAudioChoice() {
+  try {
+    return window.localStorage.getItem(AUDIO_KEY) !== null;
+  } catch {
+    return true;
+  }
+}
+
 export function chooseAudioDestination(destination: AudioDestination | null) {
   replaceChoice(destination ? { id: randomUUID(), destination } : "off");
 }
