@@ -14275,7 +14275,6 @@
   "85289c322861ed71": "Abre la sesión",
   "fa96c3e416ff50f7": ["Resumen de Zen, ", ["count"], " en espera"],
   "b9bc4afd10a7f04c": "Zen",
-  "4d76c55c33a91e34": [["count"], " más"],
   "70130c3d39a795b0": "Marcar como leído",
   "da21e8a6df0a5531": "Abre el resumen de Zen",
   "909f5ae40e4985ce": "No se pudo volver a pedir el inicio de sesión",
@@ -14322,6 +14321,8 @@
   "368eb73a01ecd1b4": "Sincronización",
   "5faf0c9cfdacd037": "Intento anterior",
   "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]],
+  "35199433f442b058": "Previous",
+  "61aeccf750989a95": "Next",
   "ed38905fcb789a13": [
     "Tu sesión en ",
     ["targetName"],
