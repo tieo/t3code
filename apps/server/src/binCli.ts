@@ -17,6 +17,7 @@ import { sharedServerCommandFlags } from "./cli/config.ts";
 import { projectCommand } from "./cli/project.ts";
 import { feedbackCommand } from "./cli/feedback.ts";
 import { exportCommand } from "./cli/export.ts";
+import { migratePathsCommand } from "./cli/migratePaths.ts";
 import { infoItemsCommand } from "./cli/infoItems.ts";
 import { jobCommand } from "./cli/jobs.ts";
 import { openItemsCommand } from "./cli/openItems.ts";
@@ -114,6 +115,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       themeCommand,
       traceCommand,
       doctorCommand,
+      migratePathsCommand,
       policyCommand,
       triageCommand,
       cloudEnabled ? connectCommand : connectUnavailableCommand,
