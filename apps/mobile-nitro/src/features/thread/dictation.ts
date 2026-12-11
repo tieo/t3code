@@ -66,21 +66,22 @@ export function useDictation(draft: {
       const captured = draftRef.current;
       if (voiceInputBlocksSubmission(globalVoiceSession.getSnapshot().state)) return;
       const startSnapshot = captured.read();
-      const begin = () => globalVoiceSession.start({
-        ownerKey: captured.ownerKey,
-        label: captured.label,
-        readDraft: () => ({
+      const begin = () =>
+        globalVoiceSession.start({
           ownerKey: captured.ownerKey,
-          text:
-            draftRef.current.ownerKey === captured.ownerKey
-              ? draftRef.current.read().text
-              : captured.read().text,
-          selection: startSnapshot.selection,
-        }),
-        commitDraft: (text, selection) => {
-          captured.commit(text, selection);
-        },
-      });
+          label: captured.label,
+          readDraft: () => ({
+            ownerKey: captured.ownerKey,
+            text:
+              draftRef.current.ownerKey === captured.ownerKey
+                ? draftRef.current.read().text
+                : captured.read().text,
+            selection: startSnapshot.selection,
+          }),
+          commitDraft: (text, selection) => {
+            captured.commit(text, selection);
+          },
+        });
       void (captured.environmentId
         ? adoptHostVoiceDestination(captured.environmentId).then(begin, begin)
         : begin());

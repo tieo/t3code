@@ -22,12 +22,6 @@ export async function listAudioInputs(): Promise<BrowserMicrophone[]> {
     .map(({ deviceId, label }) => ({ deviceId, label }));
 }
 
-export async function listBrowserMicrophones(): Promise<BrowserMicrophone[]> {
-  return (await listAudioInputs()).map(({ deviceId, label }, index) => ({
-    deviceId,
-    label: label || m(msg`Microphone ${{ number: index + 1 }}`),
-  }));
-}
 
 /** Applies a change to the saved order. Skipped before hydration so defaults never replace a saved order. */
 export function updateMicrophoneOrder(

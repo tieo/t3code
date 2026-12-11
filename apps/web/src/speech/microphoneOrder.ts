@@ -10,10 +10,6 @@ const SYSTEM_DEFAULT: MicrophoneEntry = { kind: "default" };
 const ALIAS_DEVICE_IDS = new Set(["", "default", "communications"]);
 
 /** True for ids that stand for the system default, including the id-less input shown before permission. */
-export function isSystemDefaultDeviceId(deviceId: string): boolean {
-  return ALIAS_DEVICE_IDS.has(deviceId);
-}
-
 export function microphoneEntryKey(entry: MicrophoneEntry): string {
   return entry.kind === "default" ? "default" : `device:${entry.deviceId}`;
 }
@@ -109,15 +105,6 @@ export function moveMicrophone(
   return next;
 }
 
-/** Moves an entry to the top, adding it when it is not listed yet. */
-export function preferMicrophone(
-  order: ReadonlyArray<MicrophoneEntry>,
-  entry: MicrophoneEntry,
-): ReadonlyArray<MicrophoneEntry> {
-  const key = microphoneEntryKey(entry);
-  const existing = order.find((candidate) => microphoneEntryKey(candidate) === key);
-  return [existing ?? entry, ...order.filter((candidate) => microphoneEntryKey(candidate) !== key)];
-}
 
 /** Removes a named microphone. System default stays. */
 export function forgetMicrophone(
