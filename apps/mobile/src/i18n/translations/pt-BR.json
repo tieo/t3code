@@ -3710,6 +3710,8 @@
   ],
   "7f7d9cafe0ef59ce": "Tornar uma conversa normal",
   "a7035bda0397843c": "Não foi possível cancelar a movimentação",
+  "1ef38155a23463c5": ["Código de pareamento de ", ["machine"]],
+  "9e244e71f578aef8": "Conectar",
   "25acf871e04fd9e1": ["Será movida para ", ["machine"], " quando este turno terminar"],
   "9fc74d4e879282e0": ["Movendo para ", ["machine"], "…"],
   "85c008045c774474": ["Conectando a ", ["machine"], "…"],
@@ -3719,6 +3721,7 @@
   "99203222db28dd1c": "Esta cópia é somente leitura.",
   "5d4b16777d8d0444": "Cancelando…",
   "7741c39a6118bd1b": "Manter aqui",
+  "b2431e8d8f4196c5": [["machine"], " não aceitou esse código"],
   "be370e07948a1bd6": ["Abrir em ", ["machine"]],
   "ff8499f923b0d7d6": "Thread movida de",
   "f58539dda26ef3a3": "Thread movida",
@@ -12378,6 +12381,13 @@
     ]
   ],
   "5d3da5cb08b16c80": ["Não foi possível carregar a saída: ", ["error"]],
+  "1d906f02698ae041": [
+    "Conectar a ",
+    ["environment"],
+    " por meio de ",
+    ["via"],
+    " com este código"
+  ],
   "e9f53146af220eef": "Conectar para interagir",
   "46825d7858411a48": [["label"], " não está acessível a partir deste dispositivo"],
   "0014ce0aaf1bd68a": "Somente leitura",

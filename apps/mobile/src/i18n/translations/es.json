@@ -3716,6 +3716,8 @@
   ],
   "7f7d9cafe0ef59ce": "Convertir en hilo normal",
   "a7035bda0397843c": "No se pudo cancelar el traslado",
+  "1ef38155a23463c5": ["Código de emparejamiento de ", ["machine"]],
+  "9e244e71f578aef8": "Conectar",
   "25acf871e04fd9e1": ["Se moverá a ", ["machine"], " cuando termine este turno"],
   "9fc74d4e879282e0": ["Moviendo a ", ["machine"], "…"],
   "85c008045c774474": ["Conectando con ", ["machine"], "…"],
@@ -3725,6 +3727,7 @@
   "99203222db28dd1c": "Esta copia es de solo lectura.",
   "5d4b16777d8d0444": "Cancelando…",
   "7741c39a6118bd1b": "Dejarlo aquí",
+  "b2431e8d8f4196c5": [["machine"], " no aceptó ese código"],
   "be370e07948a1bd6": ["Abrir en ", ["machine"]],
   "ff8499f923b0d7d6": "Hilo movido desde",
   "f58539dda26ef3a3": "Hilo movido",
@@ -12403,6 +12406,13 @@
     ]
   ],
   "5d3da5cb08b16c80": ["No se pudo cargar la salida: ", ["error"]],
+  "1d906f02698ae041": [
+    "Conectar con ",
+    ["environment"],
+    " a través de ",
+    ["via"],
+    " con este código"
+  ],
   "e9f53146af220eef": "Conectar para interactuar",
   "46825d7858411a48": ["No se puede acceder a ", ["label"], " desde este dispositivo"],
   "0014ce0aaf1bd68a": "Solo lectura",
