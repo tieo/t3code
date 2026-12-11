@@ -405,6 +405,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   projectId: ProjectId,
   title: Schema.String,
   link: Schema.optional(Schema.String),
+  /** The thread's worktree, else its project's workspace root. Absent from linked environments that predate it. */
+  cwd: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
   status: OrchestratorMcpThreadStatus,

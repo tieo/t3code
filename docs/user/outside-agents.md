@@ -53,5 +53,6 @@ t3 thread rename "$id" "Slow tests"
 t3 thread unsettle "$id"
 ```
 
+- `t3 thread list --all --json` lists every project's non-archived threads, subagent threads included, as `threadId`, `projectId`, `title`, `parentThreadId`, `relationshipToParent`, `status`, `updatedAt` and `cwd` (the thread's worktree, else its project's folder). Add `--environment <id>` for a linked environment. It cannot be combined with `--project`.
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.

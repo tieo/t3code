@@ -1105,12 +1105,14 @@ function listItemFromShell(
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
   childAsks: boolean,
+  workspaceRoots: ReadonlyMap<ProjectId, string>,
 ): OrchestratorMcpThreadListItem {
   return {
     threadId: shell.id,
     projectId: shell.projectId,
     title: shell.title,
     link: threadLinkFor(scope, shell.id, shell.title),
+    cwd: shell.worktreePath ?? workspaceRoots.get(shell.projectId) ?? null,
     createdBy: shell.createdBy,
     creationSource: shell.creationSource,
     status: threadStatus(shell, nowMs),
@@ -4055,10 +4057,20 @@ const make = Effect.gen(function* () {
         page = filtered.slice(cursor, cursor + limit);
       }
       const nextCursor = cursor + limit < total ? cursor + limit : null;
+      // cwd is null for a thread whose project cannot be read, never a guessed path.
+      const workspaceRoots = new Map<ProjectId, string>();
+      for (const projectId of new Set(
+        page.flatMap((shell) => (shell.worktreePath === null ? [shell.projectId] : [])),
+      )) {
+        const project = yield* projects.getById(projectId).pipe(Effect.orElseSucceed(Option.none));
+        if (Option.isSome(project)) workspaceRoots.set(projectId, project.value.workspaceRoot);
+      }
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs, asking.has(shell.id))),
+        threads: page.map((shell) =>
+          listItemFromShell(scope, shell, nowMs, asking.has(shell.id), workspaceRoots),
+        ),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;

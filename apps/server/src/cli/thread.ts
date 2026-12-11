@@ -1087,7 +1087,13 @@ const threadListCommand = Command.make("list", {
   environment: environmentFlag,
   project: Flag.String("project").pipe(
     Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
-    Flag.withDefault("."),
+    Flag.optional,
+  ),
+  all: Flag.Boolean("all").pipe(
+    Flag.withDescription(
+      "List every project's threads, subagent threads included, with each thread's cwd. Not with --project.",
+    ),
+    Flag.withDefault(false),
   ),
   json: jsonFlag,
 }).pipe(
@@ -1096,11 +1102,18 @@ const threadListCommand = Command.make("list", {
     withThreadTools(
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
+        if (flags.all && Option.isSome(flags.project)) {
+          return yield* new ThreadUsageError({
+            detail: "--all lists every project and cannot be combined with --project.",
+          });
+        }
+        const project = Option.getOrElse(flags.project, () => ".");
         // A linked environment has no path on this machine: list all of its projects, or the one named by id.
-        const remoteAll = Option.isSome(flags.environment) && flags.project === ".";
-        const scope = remoteAll
+        const remoteAll = Option.isSome(flags.environment) && project === ".";
+        const allProjects = flags.all || remoteAll;
+        const scope = allProjects
           ? { allProjects: true }
-          : { projectId: (yield* resolveProject(tools, flags.project)).id };
+          : { projectId: (yield* resolveProject(tools, project)).id };
         const threads: Array<OrchestratorMcpThreadListItem> = [];
         let cursor: number | null = 0;
         while (cursor !== null) {
@@ -1110,12 +1123,14 @@ const threadListCommand = Command.make("list", {
             OrchestratorMcpThreadListResult,
           );
           threads.push(
-            ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
+            ...(flags.all
+              ? page.threads
+              : page.threads.filter((thread) => thread.relationshipToParent !== "subagent")),
           );
           cursor = page.nextCursor;
         }
         if (flags.json) {
-          return yield* printJson(threads);
+          return yield* printJson(flags.all ? threads.map(rosterEntry) : threads);
         }
         for (const thread of threads) {
           yield* Console.log(`${thread.threadId}  ${thread.status.padEnd(11)}  ${thread.title}`);
@@ -1124,6 +1139,18 @@ const threadListCommand = Command.make("list", {
     ).pipe(reportThreadErrors),
   ),
 );
+
+const rosterEntry = (thread: OrchestratorMcpThreadListItem) => ({
+  threadId: thread.threadId,
+  projectId: thread.projectId,
+  title: thread.title,
+  parentThreadId: thread.parentThreadId,
+  relationshipToParent: thread.relationshipToParent,
+  status: thread.status,
+  updatedAt: thread.updatedAt,
+  cwd: thread.cwd ?? null,
+  archived: false,
+});
 
 const threadStartCommand = Command.make("start", {
   ...projectLocationFlags,

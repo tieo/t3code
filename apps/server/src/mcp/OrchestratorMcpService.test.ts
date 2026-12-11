@@ -4304,6 +4304,8 @@ describe("OrchestratorMcpService thread list", () => {
   });
   const shells = [
     shell("thread:a-snoozed", "project:a", true),
+    { ...shell("thread:w-worktree", "project:w", false), worktreePath: "/worktrees/w-feature" },
+    shell("thread:w-root", "project:w", false),
     {
       ...shell("thread:a-awake", "project:a", false),
       title: "Re\u0301sume\u0301 parser fix",
@@ -4533,6 +4535,20 @@ describe("OrchestratorMcpService thread list", () => {
               { taskId: "task-tests", kind: "command", awaited: true },
             ],
           ],
+        ],
+      );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("gives each thread's cwd: its worktree, else the project's workspace root", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed = yield* mcp.listThreads(client, { projectId: ProjectId.make("project:w") });
+      assert.deepStrictEqual(
+        listed.threads.map((thread) => [thread.threadId, thread.cwd]),
+        [
+          ["thread:w-worktree", "/worktrees/w-feature"],
+          ["thread:w-root", "/projects/project:w"],
         ],
       );
     }).pipe(Effect.provide(service)),

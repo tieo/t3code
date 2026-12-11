@@ -162,6 +162,140 @@ it.effect("list includes delegated threads across pages and still leaves out sub
   ),
 );
 
+const cliLayer = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+);
+
+const writeRuntimeState = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-list-all-" });
+  yield* persistServerRuntimeState({
+    path: path.join(baseDir, "userdata", "server-runtime.json"),
+    state: yield* makePersistedServerRuntimeState({
+      config: { host: "127.0.0.1", devUrl: undefined },
+      port: 3_773,
+    }),
+  });
+  return baseDir;
+});
+
+it.effect("list --all pages every project's threads, subagents included, with cwd", () =>
+  Effect.gen(function* () {
+    const baseDir = yield* writeRuntimeState;
+    const item = (index: number) => ({
+      threadId: `thread-${index}`,
+      projectId: index % 2 === 0 ? "project-a" : "project-b",
+      title: `Thread ${index}`,
+      createdBy: "user",
+      creationSource: "web",
+      status: "idle",
+      latestRunId: null,
+      providerInstanceId: "codex",
+      model: "test",
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      linkedPullRequest: null,
+      settled: false,
+      settledAt: null,
+      snoozed: false,
+      snoozedUntil: null,
+      parentThreadId: index === 1 ? "thread-0" : null,
+      relationshipToParent: index === 1 ? "subagent" : null,
+      ...(index === 2 ? {} : { cwd: index === 3 ? "/worktrees/three" : "/projects/a" }),
+      itemCount: 3,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const all = Array.from({ length: 250 }, (_, index) => item(index));
+    const requests: Array<Readonly<Record<string, unknown>>> = [];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          if (tool !== "t3_thread_list") return Effect.die(`unexpected ${tool} call`);
+          requests.push(args);
+          const cursor = Number(args.cursor);
+          const limit = Number(args.limit);
+          return Effect.succeed({
+            structuredContent: {
+              projectId: null,
+              currentThreadId: null,
+              threads: all.slice(cursor, cursor + limit),
+              nextCursor: cursor + limit < all.length ? cursor + limit : null,
+              total: all.length,
+            },
+          });
+        },
+      }),
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "list",
+      "--all",
+      "--json",
+      "--base-dir",
+      baseDir,
+    ]);
+    const listed = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as Array<
+      Record<string, unknown>
+    >;
+    assert.strictEqual(listed.length, 250);
+    assert.deepStrictEqual(
+      requests.map((request) => [request.allProjects, request.includeSubagents, request.cursor]),
+      [
+        [true, true, 0],
+        [true, true, 100],
+        [true, true, 200],
+      ],
+    );
+    assert.deepStrictEqual(listed[1], {
+      threadId: "thread-1",
+      projectId: "project-b",
+      title: "Thread 1",
+      parentThreadId: "thread-0",
+      relationshipToParent: "subagent",
+      status: "idle",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      cwd: "/projects/a",
+      archived: false,
+    });
+    assert.strictEqual(listed[2]?.cwd, null);
+    assert.strictEqual(listed[3]?.cwd, "/worktrees/three");
+    assert.strictEqual(listed[0]?.parentThreadId, null);
+  }).pipe(Effect.scoped, Effect.provide(cliLayer)),
+);
+
+it.effect("list --all with --project is a usage error naming both", () =>
+  Effect.gen(function* () {
+    const baseDir = yield* writeRuntimeState;
+    const calls: Array<string> = [];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool) => {
+          calls.push(tool);
+          return Effect.die("no call expected");
+        },
+      }),
+    );
+    const error = yield* Effect.flip(
+      Command.runWith(threadCommand, { version: "0.0.0" })([
+        "list",
+        "--all",
+        "--project",
+        ".",
+        "--base-dir",
+        baseDir,
+      ]),
+    );
+    assert.strictEqual(error._tag, "ThreadUsageError");
+    assert.include(error.message, "--all");
+    assert.include(error.message, "--project");
+    assert.deepStrictEqual(calls, []);
+  }).pipe(Effect.scoped, Effect.provide(cliLayer)),
+);
+
 it.effect(
   "start resolves project ids and registered aliases through absolute, relative, and home-relative paths",
   () =>
