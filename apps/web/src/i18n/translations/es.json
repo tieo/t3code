@@ -17620,10 +17620,10 @@
   "f0c957cc52927ef0": ["Como máximo ", ["count"], " al día"],
   "bc53e5e368e193ac": ["ID del entorno ", ["id"]],
   "ffdacca41b3a9d1f": ["Dejar de aceptar mensajes en ", ["title"]],
-  "9a8fb28d671519f0": [
+  "679ed0c40fb34ffa": [
     "Los mensajes del otro equipo llegan a ",
     ["title"],
-    ", que puede ejecutar comandos sin preguntar"
+    ", que puede actuar sin preguntarte"
   ],
   "62ab26d95a697fc3": "Elegir un hilo que acepte mensajes",
   "8b479a8cc85ec5d8": "Buscar hilos",
