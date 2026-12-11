@@ -57,11 +57,7 @@ const IDLE: ThreadRunControls = {
 export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
   const thread = useAtomValue(environmentThreadDetails.threadAtom(ref));
   const workflow = useAtomValue(environmentThreadDetails.queueWorkflowAtom(ref));
-  const totalQueuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
-  const heldCount = workflow
-    ? workflow.queuedRuns.filter(({ run }) => run.queueHeld === true).length
-    : 0;
-  const queuedCount = workflow ? workflow.queuedRuns.length - heldCount : totalQueuedCount;
+  const queuedCount = useAtomValue(environmentThreadDetails.queuedCountAtom(ref));
   if (thread === null) return { ...IDLE, queuedCount };
   const { projection } = thread;
   const runtime = deriveThreadRuntime(projection);
@@ -73,14 +69,11 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
       ? (runtime?.activeRunId ?? null)
       : null,
     canSteer: workflow?.canPromoteToSteer === true && !runStopRequested(projection, activeRunId),
-    canResume:
-      heldCount > 0
-        ? false
-        : canResumeThread(
-            projection,
-            deriveResumableRunId(projection, runtime),
-            workflow?.isHeld === true,
-          ),
+    canResume: canResumeThread(
+      projection,
+      deriveResumableRunId(projection, runtime),
+      workflow?.isHeld === true,
+    ),
     queuedCount,
   };
 }
@@ -134,10 +127,10 @@ export function resumeThreadRun(
   });
 }
 
-export function resumeQueue(ref: ThreadRef, runId?: RunId) {
+export function resumeQueue(ref: ThreadRef) {
   return runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
     environmentId: ref.environmentId,
-    input: runId === undefined ? { threadId: ref.threadId } : { threadId: ref.threadId, runId },
+    input: { threadId: ref.threadId },
   });
 }
 
