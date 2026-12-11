@@ -27,6 +27,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
+import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
@@ -252,6 +253,9 @@ export function InfoNeed({
   );
 }
 
+/** `picked` while the user's own answer is on its way: no option can be equal to it. */
+const REPLY_PICKED = "\u0000reply";
+
 /**
  * A decision's options or an action's link and Done. The option picked shows a spinner at once
  * and the others wait until the machine took it; a refusal gives them back.
@@ -270,6 +274,16 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
     });
     if (result._tag === "Failure") setPicked(null);
   };
+  const [reply, setReply] = useState("");
+  const sendReply = async () => {
+    if (reply.trim() === "") return;
+    setPicked(REPLY_PICKED);
+    const result = await answer({
+      environmentId: item.environmentId,
+      input: { itemId: item.itemId, reply },
+    });
+    if (result._tag === "Failure") setPicked(null);
+  };
   const done = async () => {
     setPicked("");
     const result = await markDone({
@@ -279,19 +293,47 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
     if (result._tag === "Failure") setPicked(null);
   };
   return item.kind === "decide" ? (
-    <div className={cn("flex flex-wrap gap-1.5", className)}>
-      {(item.options ?? []).map((option, index) => (
-        <Button
-          key={option}
+    <div className={cn("flex flex-col gap-2", className)}>
+      <div className="flex flex-wrap gap-1.5">
+        {(item.options ?? []).map((option, index) => (
+          <Button
+            key={option}
+            size="sm"
+            variant={index === 0 ? "default" : "outline"}
+            className="h-auto max-w-full min-h-7 whitespace-normal py-1 text-start"
+            disabled={picked !== null}
+            onClick={() => void pick(option)}
+          >
+            {picked === option ? <Spinner /> : null}
+            {option}
+          </Button>
+        ))}
+      </div>
+      <form
+        className="flex min-w-0 items-center gap-1.5"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void sendReply();
+        }}
+      >
+        <Input
           size="sm"
-          variant={index === 0 ? "default" : "outline"}
+          value={reply}
           disabled={picked !== null}
-          onClick={() => void pick(option)}
+          placeholder={gt`Or write your own answer`}
+          aria-label={gt`Your own answer`}
+          onChange={(event) => setReply(event.target.value)}
+        />
+        <Button
+          type="submit"
+          size="sm"
+          variant="outline"
+          disabled={picked !== null || reply.trim() === ""}
         >
-          {picked === option ? <Spinner /> : null}
-          {option}
+          {picked === REPLY_PICKED ? <Spinner /> : null}
+          <T context="verb, sends the user's own answer to a decision">Send</T>
         </Button>
-      ))}
+      </form>
     </div>
   ) : item.step === "phone" && item.url ? (
     // The session ends a phone step once the user has acted, so it has no Done; a step the

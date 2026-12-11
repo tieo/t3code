@@ -1,4 +1,5 @@
 import {
+  type CardAnswerContext,
   type ChatAttachment,
   type ChatFileAttachment,
   type GuestMessageAttribution,
@@ -8,6 +9,7 @@ import {
   type OrchestrationV2IdleCompaction,
   type OrchestrationV2UserMessageInputIntent,
   ScheduledTaskId,
+  parseCardAnswerText,
 } from "@t3tools/contracts";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -73,6 +75,8 @@ export function resolveUserMessagePresentation(message: {
   readonly scheduledTaskId: ScheduledTaskId | undefined;
   /** Set when `attribution` is "guest". */
   readonly guestName?: string;
+  /** The card the user's words answer; `text` holds the words alone. */
+  readonly cardAnswer?: CardAnswerContext;
 } {
   if (message.role !== "user") {
     return { text: message.text, attribution: null, scheduledTaskId: undefined };
@@ -103,6 +107,16 @@ export function resolveUserMessagePresentation(message: {
       text: message.text.slice(legacyPrefix[0].length),
       attribution: "automation",
       scheduledTaskId: legacyTaskId === undefined ? undefined : ScheduledTaskId.make(legacyTaskId),
+    };
+  }
+  // The agent reads the question a card's answer settles above the words; people see it as a header.
+  const cardAnswer = message.createdBy === "user" ? parseCardAnswerText(message.text) : null;
+  if (cardAnswer !== null) {
+    return {
+      text: cardAnswer.words,
+      attribution: null,
+      scheduledTaskId: undefined,
+      cardAnswer: cardAnswer.context,
     };
   }
   return {
