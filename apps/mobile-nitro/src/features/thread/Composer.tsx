@@ -142,6 +142,8 @@ import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
 import type { VoiceUnavailableReason } from "../voice/voiceUnavailable.ts";
+import { useSpeechInstallProgress } from "../voice/speechInstall.ts";
+import { installLabel } from "../voice/voiceInputPresentation.ts";
 import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
@@ -798,6 +800,7 @@ export function Composer(props: {
 
   const dictation = useDictation({
     ownerKey: composerKey,
+    environmentId,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     read: () => {
       const text = draftRef.current;
@@ -816,6 +819,8 @@ export function Composer(props: {
       }
     },
   });
+  const speechInstall = useSpeechInstallProgress();
+  const installText = installLabel(speechInstall, m);
   const phase = dictation.state.phase;
   const recording = phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
@@ -1503,7 +1508,9 @@ export function Composer(props: {
             >
               <ComposerEditor
                 placeholder={
-                  transcribing ? m(msg("Transcribing")) : (offeredPromptSuggestion ?? placeholder)
+                  transcribing
+                    ? (installText ?? m(msg("Transcribing")))
+                    : (offeredPromptSuggestion ?? placeholder)
                 }
                 placeholderHint={
                   offeredPromptSuggestion === null ? undefined : m(msg("Space to use"))

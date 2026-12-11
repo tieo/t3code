@@ -6,7 +6,7 @@ import { chooseVoiceDestination, voiceGrantAtom, voiceRouteAtom } from "./voiceD
 import { readVoiceGrant } from "./voiceGrantStorage";
 
 const mocks = vi.hoisted(() => ({
-  read: vi.fn<() => Promise<string | null>>(async () => null),
+  read: vi.fn<(key: string) => Promise<string | null>>(async () => null),
   write: vi.fn(),
   markerRead: vi.fn<() => string>(),
   markerWrite: vi.fn<(id: string) => void>(),
@@ -79,9 +79,11 @@ it.each(["secure store", "marker"])(
   async (failedStore) => {
     let saved: string | null = null;
     let marker = "";
-    mocks.read.mockImplementation(async () => saved);
-    mocks.write.mockImplementation((_key: string, value: string) => {
-      saved = value;
+    mocks.read.mockImplementation(async (key: string) =>
+      key.endsWith("audio-grant.v1") ? saved : null,
+    );
+    mocks.write.mockImplementation((key: string, value: string) => {
+      if (key.endsWith("audio-grant.v1")) saved = value;
     });
     mocks.markerRead.mockImplementation(() => marker);
     mocks.markerWrite.mockImplementation((id) => {
@@ -229,4 +231,31 @@ it("keeps local as the default and never reuses consent for an offline or resele
     unmount();
     appAtomRegistry.reset();
   }
+});
+
+it("dictates to the thread's host until a destination was chosen, and never over a choice", async () => {
+  vi.resetModules();
+  mocks.read.mockResolvedValue(null);
+  const { appAtomRegistry: registry } = await import("../../state/atom-registry");
+  const voice = await import("./voiceDestination");
+  const home = EnvironmentId.make("home");
+  await vi.waitFor(() => {
+    voice.adoptHostVoiceDestination(home);
+    expect(registry.get(voice.voiceGrantAtom)?.destination).toEqual({
+      kind: "environment",
+      environmentId: home,
+    });
+  });
+  // On-device picked in Settings is a choice too: the host default leaves it alone.
+  voice.chooseVoiceDestination(null);
+  voice.adoptHostVoiceDestination(EnvironmentId.make("other"));
+  expect(registry.get(voice.voiceGrantAtom)).toBeNull();
+  // An unreadable marker counts as chosen, so nothing is adopted over it.
+  vi.resetModules();
+  mocks.read.mockRejectedValue(new Error("locked"));
+  const fresh = await import("./voiceDestination");
+  const { appAtomRegistry: freshRegistry } = await import("../../state/atom-registry");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  fresh.adoptHostVoiceDestination(home);
+  expect(freshRegistry.get(fresh.voiceGrantAtom)).toBeNull();
 });
