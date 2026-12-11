@@ -1436,6 +1436,9 @@ function codexUsageLimitError(
   );
 }
 
+const isCodexTransportClass = (failureClass: string) =>
+  failureClass === "transport_error" || failureClass === "network";
+
 function codexTerminalFailureClass(
   errorInfo: CodexErrorInfo | null | undefined,
   code: string | null,
@@ -1450,7 +1453,8 @@ function codexTerminalFailureClass(
           : "httpConnectionFailed" in errorInfo
             ? errorInfo.httpConnectionFailed
             : undefined;
-    if (transport !== undefined && transport.httpStatusCode == null) return "transport_error";
+    // No HTTP status: the request never got an answer, so it is a connectivity failure.
+    if (transport !== undefined && transport.httpStatusCode == null) return "network";
   }
   return "provider_error";
 }
@@ -6116,7 +6120,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 class: codexUsageLimitError(code, payload.error.codexErrorInfo)
                   ? "usage_limit"
                   : code?.startsWith("http") === true || code?.startsWith("responseStream") === true
-                    ? "transport_error"
+                    ? codexErrorHttpStatus(payload.error.codexErrorInfo) === null
+                      ? "network"
+                      : "transport_error"
                     : "provider_error",
                 retryable: true,
               }),
@@ -7373,7 +7379,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failure.code) &&
                 failure.class === "provider_error" &&
                 (notification === undefined ||
-                  notification.failure.class === "transport_error" ||
+                  isCodexTransportClass(notification.failure.class) ||
                   codexTerminalErrorNeedsEvidence(
                     notification.errorInfo,
                     notification.nativeCode,
@@ -7381,12 +7387,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ((retry !== undefined &&
                   input.failureMessage !== undefined &&
                   input.failureMessage === retry.nativeDetails &&
-                  codexTerminalFailureClass(retry.errorInfo, retry.nativeCode) ===
-                    "transport_error") ||
-                  (notification?.failure.class === "transport_error" &&
+                  isCodexTransportClass(
+                    codexTerminalFailureClass(retry.errorInfo, retry.nativeCode),
+                  )) ||
+                  (notification !== undefined &&
+                    isCodexTransportClass(notification.failure.class) &&
                     input.failureMessage === notification.nativeMessage))
               ) {
-                failure = { ...failure, class: "transport_error" };
+                failure = {
+                  ...failure,
+                  class:
+                    notification !== undefined && isCodexTransportClass(notification.failure.class)
+                      ? notification.failure.class
+                      : "network",
+                };
               }
               const failureItemId = codexFailureItemId(input.context);
               return {

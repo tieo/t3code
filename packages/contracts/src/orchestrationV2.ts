@@ -1929,6 +1929,8 @@ export type OrchestrationV2FileChangeDetail = typeof OrchestrationV2FileChangeDe
 
 export const OrchestrationV2ProviderFailureClass = Schema.Literals([
   "usage_limit",
+  /** The turn never reached the provider or lost it to a connectivity failure (DNS, refused, reset, timeout). */
+  "network",
   "provider_error",
   "transport_error",
   "permission_error",

@@ -284,3 +284,18 @@ it.effect("keys terminal failure items by provider turn across retries and fallb
     assert.equal(firstAttempt.ordinal, 101);
   }).pipe(Effect.provide(IdAllocator.layer)),
 );
+
+it("classifies connectivity failures as network and keeps the adapter's other classes", () => {
+  const dns = "API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)";
+  assert.equal(makeProviderFailure({ message: dns, class: "provider_error" }).class, "network");
+  assert.equal(makeProviderFailure({ message: dns }).class, "network");
+  assert.equal(makeProviderFailure({ message: dns, class: "usage_limit" }).class, "usage_limit");
+  assert.equal(
+    makeProviderFailure({ message: "API Error: 502 Bad Gateway", class: "provider_error" }).class,
+    "provider_error",
+  );
+  assert.equal(
+    makeProviderFailure({ message: "Provider turn failed.", code: "ECONNRESET" }).class,
+    "network",
+  );
+});

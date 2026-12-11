@@ -8852,7 +8852,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           code: "responseStreamDisconnected",
           errorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
           notification,
-          expectedClass: "transport_error",
+          expectedClass: "network",
         }) as const,
     ),
     {
@@ -8860,14 +8860,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       code: "responseStreamConnectionFailed",
       errorInfo: { responseStreamConnectionFailed: { httpStatusCode: null } },
       notification: false,
-      expectedClass: "transport_error",
+      expectedClass: "network",
     },
     {
       name: "http-connection-failed",
       code: "httpConnectionFailed",
       errorInfo: { httpConnectionFailed: { httpStatusCode: null } },
       notification: false,
-      expectedClass: "transport_error",
+      expectedClass: "network",
     },
     {
       name: "http-provider-failure",
@@ -8933,7 +8933,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       notification: false,
       terminalMessage: "Connection lost.",
       terminalErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
-      expectedClass: "transport_error",
+      expectedClass: "network",
     },
     {
       name: "sharing-code-mention-retry",
@@ -8942,7 +8942,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       message: "Transport unavailable; this is not subscription_sharing_usage_limit_exceeded.",
       notification: true,
       willRetry: true,
-      expectedClass: "transport_error",
+      expectedClass: "network",
     },
     ...(
       [
@@ -8950,7 +8950,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           name: "generic-disconnection",
           status: null,
           terminalMessage: "Connection lost.",
-          expectedClass: "transport_error",
+          expectedClass: "network",
         },
         {
           name: "generic-replacement",
@@ -8984,14 +8984,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           terminalMessage: "Connection lost.",
           terminalErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: null } },
           completionErrorInfo: { responseTooManyFailedAttempts: { httpStatusCode: null } },
-          expectedClass: "transport_error",
+          expectedClass: "network",
         },
         {
           name: "generic-blank-details",
           status: null,
           details: " ",
           terminalMessage: "Provider stopped this request.",
-          expectedClass: "transport_error",
+          expectedClass: "network",
         },
         {
           name: "generic-exhaustion-status",
@@ -9457,7 +9457,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               ? "usage_limit"
               : "provider_error"
             : notificationStatus === null
-              ? "transport_error"
+              ? "network"
               : "provider_error";
         assert.equal(
           terminal.failure.message,
