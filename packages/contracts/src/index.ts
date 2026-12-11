@@ -52,6 +52,7 @@ export * from "./orchestratorMcp.ts";
 export * from "./openItems.ts";
 export * from "./infoItems.ts";
 export * from "./peerLink.ts";
+export * from "./peerLinkOutbox.ts";
 export * from "./threadMetadataMcp.ts";
 export * from "./threadPullRequest.ts";
 export * from "./threadSearch.ts";
