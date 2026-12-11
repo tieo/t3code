@@ -14,7 +14,12 @@ import {
   subscribeClientSettings,
   updateClientSettings,
 } from "./hooks/useSettings";
-import { getThemeSnapshot, setAppearanceMode, setTheme, subscribeRenderedAppearance } from "./hooks/useTheme";
+import {
+  getThemeSnapshot,
+  setAppearanceMode,
+  setTheme,
+  subscribeRenderedAppearance,
+} from "./hooks/useTheme";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
 import { serverEnvironment } from "./state/server";
@@ -34,7 +39,10 @@ const DEFAULTS: Record<string, unknown> = {
   [THEME_KEY]: "system",
   [APPEARANCE_MODE_KEY]: "system",
   ...Object.fromEntries(
-    PERSONAL_CLIENT_SETTING_KEYS.map((key) => [personalClientKey(key), DEFAULT_CLIENT_SETTINGS[key]]),
+    PERSONAL_CLIENT_SETTING_KEYS.map((key) => [
+      personalClientKey(key),
+      DEFAULT_CLIENT_SETTINGS[key],
+    ]),
   ),
 };
 
