@@ -42,17 +42,19 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 /** Info item keys take at most 80 characters; a thread id ends in its unique part. */
 const itemKey = (threadId: string) =>
   `network-resume:${threadId.replace(/[^A-Za-z0-9:._/@-]/gu, "-").slice(-60)}`;
-const isoAt = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+// No eta on the item: an overdue eta makes the info reactor wake the thread with a notice.
+const clock = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms)).slice(11, 16);
 const BATCH_KEY = "network-resume:batch";
 
-export const networkResumeCommand = (threadId: ThreadId, runId: RunId, attempt: number) => {
+const networkResumeCommand = (threadId: ThreadId, runId: RunId, attempt: number) => {
   const identity = `${threadId}:${runId}:${attempt}`;
   return {
+    // A plain follow-up turn, not a native resume: it works for every provider, including those
+    // that cannot resume a failed turn without a new message.
     type: "message.dispatch" as const,
     commandId: CommandId.make(`network-resume:${identity}`),
     messageId: MessageId.make(`network-resume:${identity}`),
     threadId,
-    manualContinuationOfRunId: runId,
     text: CHECK_BEFORE_REPEAT_PROMPT,
     attachments: [],
     dispatchMode: { type: "start_immediately" as const },
@@ -86,7 +88,7 @@ const makeSweep = Effect.gen(function* () {
   let lastStartMs: number | null = null;
   let announced = new Set<string>();
 
-  const tellThread = (threadId: string, kind: "status" | "failure", text: string, eta?: string) =>
+  const tellThread = (threadId: string, kind: "status" | "failure", text: string) =>
     infos
       .tell({
         threadId: ThreadId.make(threadId),
@@ -95,7 +97,6 @@ const makeSweep = Effect.gen(function* () {
           kind,
           key: itemKey(threadId),
           text,
-          ...(eta === undefined ? {} : { eta, etaKind: "known" as const }),
         },
       })
       .pipe(
@@ -104,13 +105,14 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
   const endItem = (threadId: string) =>
-    infos
-      .endKey(itemKey(threadId))
-      .pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("orchestration-v2.network-resume.info-end-failed", { threadId, cause }),
-        ),
-      );
+    // A status item lives under its session's status key, whatever key it was told with.
+    Effect.all([infos.endKey(itemKey(threadId)), infos.endKey(`status:${threadId}`)], {
+      discard: true,
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("orchestration-v2.network-resume.info-end-failed", { threadId, cause }),
+      ),
+    );
 
   /** Reported once; the thread stays failed and the user decides. */
   const giveUp = Effect.fn("NetworkRecoveryWorker.giveUp")(function* (
@@ -124,6 +126,7 @@ const makeSweep = Effect.gen(function* () {
       runId: thread.runId,
       attempts: row.attempts,
     });
+    yield* endItem(thread.threadId);
     yield* tellThread(
       thread.threadId,
       "failure",
@@ -262,8 +265,7 @@ const makeSweep = Effect.gen(function* () {
           yield* tellThread(
             thread.threadId,
             "status",
-            `A network failure stopped this turn. T3 resumes it once the provider answers again (attempt ${row.attempts + 1} of ${NETWORK_RESUME_MAX_ATTEMPTS}).`,
-            isoAt(row.nextAttemptAtMs),
+            `A network failure stopped this turn. T3 resumes it once the provider answers again (attempt ${row.attempts + 1} of ${NETWORK_RESUME_MAX_ATTEMPTS}, from ${clock(row.nextAttemptAtMs)} UTC).`,
           );
         }
         continue;
@@ -302,8 +304,7 @@ const makeSweep = Effect.gen(function* () {
           yield* tellThread(
             thread.threadId,
             "status",
-            `The provider does not answer yet. T3 tries again (attempt ${next.attempts + 1} of ${NETWORK_RESUME_MAX_ATTEMPTS}).`,
-            isoAt(next.nextAttemptAtMs),
+            `The provider does not answer yet. T3 tries again (attempt ${next.attempts + 1} of ${NETWORK_RESUME_MAX_ATTEMPTS}, from ${clock(next.nextAttemptAtMs)} UTC).`,
           );
         }
         continue;
