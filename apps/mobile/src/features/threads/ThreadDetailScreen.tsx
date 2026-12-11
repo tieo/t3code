@@ -1994,7 +1994,10 @@ function ThreadDetailBody(
                       </Animated.View>
                     ) : null}
                     {!props.draftMode && props.selectedThreadDetailRef !== null ? (
-                      <ThreadZenPins thread={props.selectedThreadDetailRef} />
+                      <ThreadZenPins
+                        thread={props.selectedThreadDetailRef}
+                        threadTitle={props.selectedThread.title}
+                      />
                     ) : null}
                     {!props.draftMode && props.selectedThreadDetailRef !== null ? (
                       <ThreadHeldOutboxTray

@@ -445,7 +445,7 @@ export function ZenOverviewRow({
   const label = useTypeLabel();
   const top = row.top;
   const { attach, unseen, dwelling, dwellMs } = useSeen(top?.infoItem ?? null);
-  const title = row.title ?? project?.title ?? gt`Thread`;
+  const title = row.title ?? gt({ context: "a session whose title is not known" })`Unknown topic`;
   const mark =
     row.section === "need"
       ? "before:bg-warning"

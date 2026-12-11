@@ -352,11 +352,11 @@ it.layer(layer)("InfoItems", (it) => {
         threadId: worker,
         input: { kind: "decide", text: "Ship now?", options: ["Now", "With the release"] },
       });
-      const answered = yield* infos.answer(told.itemId, "With the release");
+      const answered = yield* infos.answer(told.itemId, { option: "With the release" });
       assert.strictEqual(answered.threadId, worker);
       const live = (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId);
       assert.isUndefined(live);
-      const refused = yield* infos.answer(told.itemId, "Maybe").pipe(Effect.flip);
+      const refused = yield* infos.answer(told.itemId, { option: "Maybe" }).pipe(Effect.flip);
       assert.strictEqual(refused._tag, "InfoItemRefusedError");
     }),
   );
@@ -414,6 +414,34 @@ it.layer(layer)("InfoItems", (it) => {
     }),
   );
 
+  it.effect("an answer comes back with the question it settled and the words as given", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const told = yield* infos.tell({
+        threadId: worker,
+        input: {
+          kind: "decide",
+          text: "May T3 stop for the rename, and when?",
+          options: ["Tonight", "Later"],
+        },
+      });
+      const picked = yield* infos.answer(told.itemId, { option: "Tonight" });
+      assert.deepStrictEqual(picked, {
+        threadId: worker,
+        question: "May T3 stop for the rename, and when?",
+        about: null,
+        words: "Tonight",
+      });
+      const typed = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "decide", text: "Which host first?", options: ["host-a", "host-b"] },
+      });
+      const reply = yield* infos.answer(typed.itemId, { reply: "  nasx2 first, then both  " });
+      assert.strictEqual(reply.question, "Which host first?");
+      assert.strictEqual(reply.words, "  nasx2 first, then both  ");
+    }),
+  );
+
   it.effect("a decision answered from two devices at once is answered once", () =>
     Effect.gen(function* () {
       const infos = yield* InfoItems.InfoItems;
@@ -423,8 +451,8 @@ it.layer(layer)("InfoItems", (it) => {
       });
       const results = yield* Effect.all(
         [
-          Effect.result(infos.answer(told.itemId, "Now")),
-          Effect.result(infos.answer(told.itemId, "Later")),
+          Effect.result(infos.answer(told.itemId, { option: "Now" })),
+          Effect.result(infos.answer(told.itemId, { option: "Later" })),
         ],
         { concurrency: "unbounded" },
       );
@@ -964,7 +992,7 @@ it.layer(layer)("InfoItems", (it) => {
         threadId: worker,
         input: { kind: "decide", key: "decide:answered", text: "Ship?", options: ["Yes", "No"] },
       });
-      yield* infos.answer(told.itemId, "Yes");
+      yield* infos.answer(told.itemId, { option: "Yes" });
       assert.isUndefined(
         (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId),
       );

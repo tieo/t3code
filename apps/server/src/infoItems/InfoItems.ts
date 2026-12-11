@@ -305,12 +305,21 @@ export class InfoItems extends Context.Service<
     readonly markDone: (
       itemIds: ReadonlyArray<InfoItemId>,
     ) => Effect.Effect<number, InfoItemsStorageError>;
-    /** Records the option the user picked; the caller hands it to the thread. */
+    /**
+     * Records the option the user picked, or the words they typed instead; the caller hands it to
+     * the thread. The question is the card's text as it stands in this call, which is what the
+     * user answered, so it comes back with the answer.
+     */
     readonly answer: (
       itemId: InfoItemId,
-      option: string,
+      choice: { readonly option: string } | { readonly reply: string },
     ) => Effect.Effect<
-      { readonly threadId: ThreadId | null },
+      {
+        readonly threadId: ThreadId | null;
+        readonly question: string;
+        readonly about: OpenItemId | null;
+        readonly words: string;
+      },
       InfoItemRefusedError | InfoItemsStorageError
     >;
     /** The user says an inferred item was no result: hidden, and counted against the check. */
@@ -795,7 +804,10 @@ const make = Effect.gen(function* () {
   const markDone = mark("markDone", "done_at");
 
   const answer = Effect.fn("InfoItems.answer")(
-    function* (itemId: InfoItemId, option: string) {
+    function* (
+      itemId: InfoItemId,
+      choice: { readonly option: string } | { readonly reply: string },
+    ) {
       const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`]));
       if (row === undefined || row.kind !== "decide") {
         return yield* new InfoItemRefusedError({ reason: `${itemId} is no decision.` });
@@ -803,11 +815,14 @@ const make = Effect.gen(function* () {
       if (row.doneAt !== null) {
         return yield* new InfoItemRefusedError({ reason: "This decision was already answered." });
       }
-      const options = row.optionsJson === null ? undefined : decodeOptions(row.optionsJson);
-      if (options?._tag !== "Some" || !options.value.includes(option)) {
-        return yield* new InfoItemRefusedError({
-          reason: `"${option}" is not one of its options.`,
-        });
+      const option = "option" in choice ? choice.option : choice.reply;
+      if ("option" in choice) {
+        const options = row.optionsJson === null ? undefined : decodeOptions(row.optionsJson);
+        if (options?._tag !== "Some" || !options.value.includes(option)) {
+          return yield* new InfoItemRefusedError({
+            reason: `"${option}" is not one of its options.`,
+          });
+        }
       }
       const at = yield* now;
       // Only the first answer wins: two devices answering at once must not send two replies.
@@ -821,7 +836,7 @@ const make = Effect.gen(function* () {
         return yield* new InfoItemRefusedError({ reason: "This decision was already answered." });
       }
       yield* changed;
-      return { threadId: row.threadId };
+      return { threadId: row.threadId, question: row.text, about: row.about, words: option };
     },
     Effect.catchTags({
       SqlError: (cause) => Effect.fail(storageError("answer")(cause)),

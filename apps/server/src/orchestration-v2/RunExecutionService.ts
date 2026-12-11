@@ -2334,10 +2334,24 @@ export const layer: Layer.Layer<
                       return;
                     }
                   }
-                  yield* Effect.logError("orchestration V2 provider event ingestion failed", {
-                    runId: input.run.id,
-                    cause,
-                  });
+                  // Settling or archiving the thread detaches its session on purpose; that ends the
+                  // stream with T3's own detach reason, which is no failure to report.
+                  const detachedReason =
+                    isRunExecutionIngestError(squashed) &&
+                    isProviderEventStreamError(squashed.cause) &&
+                    squashed.cause.raisedByT3 === true &&
+                    squashed.cause.detachedThreadId === input.run.threadId
+                      ? squashed.cause.cause
+                      : null;
+                  yield* detachedReason !== null
+                    ? Effect.logInfo("orchestration V2 run stream ended by a session detach", {
+                        runId: input.run.id,
+                        reason: detachedReason,
+                      })
+                    : Effect.logError("orchestration V2 provider event ingestion failed", {
+                        runId: input.run.id,
+                        cause,
+                      });
                   // An adapter fails its stream when its runtime is gone. A failed write, or a session T3
                   // released or saw end, leaves work that can still report or that the releaser settles.
                   const runtimeLost =

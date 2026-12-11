@@ -145,3 +145,39 @@ export function formatEta(input: {
       : `${new Intl.DateTimeFormat(input.locale, { ...zone, day: "numeric", month: "short" }).format(at)} ${time}`;
   return input.etaKind === "estimate" ? `~${text}` : text;
 }
+
+/** What a card is about: the request it answers, else the session it came from, else nothing known. */
+export type CardTopic =
+  | { readonly kind: "openItem"; readonly text: string }
+  | { readonly kind: "thread"; readonly title: string }
+  | { readonly kind: "unknown" };
+
+const CARD_TOPIC_LIMIT = 120;
+
+const topicLine = (text: string) => {
+  const flat = text.replace(/\s+/gu, " ").trim();
+  const points = Array.from(flat);
+  return points.length <= CARD_TOPIC_LIMIT
+    ? flat
+    : `${points.slice(0, CARD_TOPIC_LIMIT - 1).join("")}…`;
+};
+
+/**
+ * The topic line a card shows first. The open item the card answers names it; without one, or
+ * while that item is not in the list, the session's own title does; a session whose title is
+ * not known leaves the topic unknown, never a guess.
+ */
+export function cardTopic(input: {
+  readonly about: OpenItemId | undefined;
+  readonly openItems: ReadonlyArray<{ readonly itemId: OpenItemId; readonly text: string }>;
+  readonly threadTitle: string | null | undefined;
+}): CardTopic {
+  const openItem =
+    input.about === undefined
+      ? undefined
+      : input.openItems.find((candidate) => candidate.itemId === input.about);
+  const request = openItem === undefined ? "" : topicLine(openItem.text);
+  if (request !== "") return { kind: "openItem", text: request };
+  const title = topicLine(input.threadTitle ?? "");
+  return title === "" ? { kind: "unknown" } : { kind: "thread", title };
+}
