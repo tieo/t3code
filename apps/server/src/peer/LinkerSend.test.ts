@@ -112,11 +112,21 @@ const hello = (laptopServer: ServedPeer, accepting: boolean) =>
     );
   });
 
+/** Returns once a message is waiting in the laptop's outbox, so a pull has something to carry. */
+const untilQueued = (laptopServer: ServedPeer) =>
+  laptopServer.outbox.linkers.pipe(
+    Effect.repeat({ until: (linkers) => linkers.some((linker) => linker.queued > 0) }),
+  );
+
 const setup = Effect.gen(function* () {
   const laptopServer = yield* servePeer(laptop, Layer.empty);
   const homeServer = yield* makeHome;
   const link = yield* linkTo(homeServer.links, laptopServer);
-  return { laptopServer, ...homeServer, link: { environmentId: link.environmentId, label: "Laptop" } };
+  return {
+    laptopServer,
+    ...homeServer,
+    link: { environmentId: link.environmentId, label: "Laptop" },
+  };
 });
 
 const sendMessage = (id: string, threadId: string, message = "hello") => ({
@@ -135,7 +145,11 @@ it.live("a link that was never switched on refuses every message and touches no 
       expect(yield* Ref.get(sent)).toEqual([]);
 
       // Switched off again with its thread list kept, it still takes nothing.
-      yield* inbound.set({ environmentId: link.environmentId, enabled: false, threadIds: [openThread] });
+      yield* inbound.set({
+        environmentId: link.environmentId,
+        enabled: false,
+        threadIds: [openThread],
+      });
       expect(yield* inbound.handle(link, sendMessage("m1b", openThread))).toEqual({
         state: "rejected",
         reason: LinkerInbound.REFUSED.switchOff,
@@ -158,44 +172,54 @@ it.live("a link that was never switched on refuses every message and touches no 
   ),
 );
 
-it.live("a pull from a link whose switch is on delivers to the thread, naming the laptop's thread", () =>
-  inServer(
-    Effect.gen(function* () {
-      const { laptopServer, inbound, sent, link } = yield* setup;
-      yield* inbound.set({ environmentId: link.environmentId, enabled: true, threadIds: [openThread] });
-      yield* hello(laptopServer, true);
-      const submitted = yield* laptopServer.outbox
-        .submit({
-          environmentId: home.environmentId,
-          operation: "send",
-          payload: { threadId: openThread, message: "from the laptop" },
-          sender: { threadId: senderThread, title: "Laptop agent" },
-          requestId: "lo-2",
-        })
-        .pipe(Effect.forkChild);
-      yield* Effect.sleep(Duration.millis(100));
-      expect((yield* inbound.pullNow(link)).brought).toBe(true);
-      const result = yield* Fiber.join(submitted);
-      expect(result).toMatchObject({ state: "delivered", result: { threadId: openThread } });
-      const [delivered] = yield* Ref.get(sent);
-      expect(delivered).toMatchObject({
-        threadId: openThread,
-        text: "from the laptop",
-        linkedSender: {
-          environmentId: laptop.environmentId,
-          threadId: senderThread,
-          title: "Laptop agent",
-        },
-      });
-    }),
-  ),
+it.live(
+  "a pull from a link whose switch is on delivers to the thread, naming the laptop's thread",
+  () =>
+    inServer(
+      Effect.gen(function* () {
+        const { laptopServer, inbound, sent, link } = yield* setup;
+        yield* inbound.set({
+          environmentId: link.environmentId,
+          enabled: true,
+          threadIds: [openThread],
+        });
+        yield* hello(laptopServer, true);
+        const submitted = yield* laptopServer.outbox
+          .submit({
+            environmentId: home.environmentId,
+            operation: "send",
+            payload: { threadId: openThread, message: "from the laptop" },
+            sender: { threadId: senderThread, title: "Laptop agent" },
+            requestId: "lo-2",
+          })
+          .pipe(Effect.forkChild);
+        yield* untilQueued(laptopServer);
+        expect((yield* inbound.pullNow(link)).brought).toBe(true);
+        const result = yield* Fiber.join(submitted);
+        expect(result).toMatchObject({ state: "delivered", result: { threadId: openThread } });
+        const [delivered] = yield* Ref.get(sent);
+        expect(delivered).toMatchObject({
+          threadId: openThread,
+          text: "from the laptop",
+          linkedSender: {
+            environmentId: laptop.environmentId,
+            threadId: senderThread,
+            title: "Laptop agent",
+          },
+        });
+      }),
+    ),
 );
 
 it.live("a message handled twice is delivered once and answers the same outcome", () =>
   inServer(
     Effect.gen(function* () {
       const { inbound, sent, link } = yield* setup;
-      yield* inbound.set({ environmentId: link.environmentId, enabled: true, threadIds: [openThread] });
+      yield* inbound.set({
+        environmentId: link.environmentId,
+        enabled: true,
+        threadIds: [openThread],
+      });
       const first = yield* inbound.handle(link, sendMessage("m2", openThread));
       const again = yield* inbound.handle(link, sendMessage("m2", openThread));
       expect(again).toEqual(first);
@@ -204,43 +228,51 @@ it.live("a message handled twice is delivered once and answers the same outcome"
   ),
 );
 
-it.live("only sending and title search exist; anything else, a missing or archived thread, an outside thread and an oversize message are refused", () =>
-  inServer(
-    Effect.gen(function* () {
-      const { inbound, sent, link } = yield* setup;
-      yield* inbound.set({ environmentId: link.environmentId, enabled: true, threadIds: [openThread] });
-      const reasons = yield* Effect.forEach(
-        [
-          { id: "a", operation: "archive_thread", payload: { threadId: openThread } },
-          { id: "b", operation: "interrupt", payload: { threadId: openThread } },
-          sendMessage("c", "thread:missing"),
-          sendMessage("d", archivedThread),
-          sendMessage("e", otherThread),
-          sendMessage("f", openThread, "x".repeat(16_001)),
-        ],
-        (message) => inbound.handle(link, message),
-      );
-      expect(reasons.map((outcome) => outcome.state)).toEqual(Array(6).fill("rejected"));
-      expect(reasons[0]).toMatchObject({ reason: expect.stringContaining("not allowed") });
-      // The whitelist is checked before the thread is looked up, so an outside thread is "not allowed".
-      expect(reasons[2]).toMatchObject({ reason: LinkerInbound.REFUSED.notAllowedThread });
-      expect(reasons[5]).toMatchObject({ reason: LinkerInbound.REFUSED.tooLarge });
-      expect(yield* Ref.get(sent)).toEqual([]);
+it.live(
+  "only sending and title search exist; anything else, a missing or archived thread, an outside thread and an oversize message are refused",
+  () =>
+    inServer(
+      Effect.gen(function* () {
+        const { inbound, sent, link } = yield* setup;
+        yield* inbound.set({
+          environmentId: link.environmentId,
+          enabled: true,
+          threadIds: [openThread],
+        });
+        const reasons = yield* Effect.forEach(
+          [
+            { id: "a", operation: "archive_thread", payload: { threadId: openThread } },
+            { id: "b", operation: "interrupt", payload: { threadId: openThread } },
+            sendMessage("c", "thread:missing"),
+            sendMessage("d", archivedThread),
+            sendMessage("e", otherThread),
+            sendMessage("f", openThread, "x".repeat(16_001)),
+          ],
+          (message) => inbound.handle(link, message),
+        );
+        expect(reasons.map((outcome) => outcome.state)).toEqual(Array(6).fill("rejected"));
+        expect(reasons[0]).toMatchObject({ reason: expect.stringContaining("not allowed") });
+        // The whitelist is checked before the thread is looked up, so an outside thread is "not allowed".
+        expect(reasons[2]).toMatchObject({ reason: LinkerInbound.REFUSED.notAllowedThread });
+        expect(reasons[5]).toMatchObject({ reason: LinkerInbound.REFUSED.tooLarge });
+        expect(yield* Ref.get(sent)).toEqual([]);
 
-      const search = yield* inbound.handle(link, {
-        id: "s",
-        operation: "search",
-        payload: { query: "o" },
-      });
-      // Titles only, and only the whitelisted thread, with no message text.
-      expect(search).toEqual({
-        state: "delivered",
-        result: {
-          matches: [{ threadId: openThread, projectId: "project:p", title: "Open", source: "title" }],
-        },
-      });
-    }),
-  ),
+        const search = yield* inbound.handle(link, {
+          id: "s",
+          operation: "search",
+          payload: { query: "o" },
+        });
+        // Titles only, and only the whitelisted thread, with no message text.
+        expect(search).toEqual({
+          state: "delivered",
+          result: {
+            matches: [
+              { threadId: openThread, projectId: "project:p", title: "Open", source: "title" },
+            ],
+          },
+        });
+      }),
+    ),
 );
 
 it.live("a whitelisted thread must still exist and not be archived", () =>
@@ -268,7 +300,11 @@ it.live("a link is limited to 30 messages a minute", () =>
   inServer(
     Effect.gen(function* () {
       const { inbound, sent, link } = yield* setup;
-      yield* inbound.set({ environmentId: link.environmentId, enabled: true, threadIds: [openThread] });
+      yield* inbound.set({
+        environmentId: link.environmentId,
+        enabled: true,
+        threadIds: [openThread],
+      });
       const outcomes = yield* Effect.forEach(
         Array.from({ length: 32 }, (_, index) => index),
         (index) => inbound.handle(link, sendMessage(`r${index}`, openThread)),
@@ -316,7 +352,11 @@ it.live("revoking the link drops what was queued and ends the link's pulls", () 
   inServer(
     Effect.gen(function* () {
       const { laptopServer, inbound, link } = yield* setup;
-      yield* inbound.set({ environmentId: link.environmentId, enabled: true, threadIds: [openThread] });
+      yield* inbound.set({
+        environmentId: link.environmentId,
+        enabled: true,
+        threadIds: [openThread],
+      });
       yield* hello(laptopServer, true);
       const queued = yield* laptopServer.outbox
         .submit({
@@ -326,7 +366,7 @@ it.live("revoking the link drops what was queued and ends the link's pulls", () 
           requestId: "lo-r",
         })
         .pipe(Effect.forkChild);
-      yield* Effect.sleep(Duration.millis(100));
+      yield* untilQueued(laptopServer);
       yield* laptopServer.auth.revokeSession(yield* sessionOf(laptopServer));
       yield* laptopServer.outbox.sweep;
       const failure = yield* Fiber.join(queued).pipe(Effect.flip);
@@ -360,7 +400,11 @@ it.live("a laptop session cannot read or answer another session's messages", () 
   inServer(
     Effect.gen(function* () {
       const { laptopServer, inbound, link } = yield* setup;
-      yield* inbound.set({ environmentId: link.environmentId, enabled: true, threadIds: [openThread] });
+      yield* inbound.set({
+        environmentId: link.environmentId,
+        enabled: true,
+        threadIds: [openThread],
+      });
       yield* hello(laptopServer, true);
       yield* laptopServer.outbox
         .submit({
@@ -370,10 +414,15 @@ it.live("a laptop session cannot read or answer another session's messages", () 
           requestId: "lo-s",
         })
         .pipe(Effect.forkChild);
-      yield* Effect.sleep(Duration.millis(100));
-      const stranger = { sessionId: "another-session", environmentId: home.environmentId, label: "x" };
+      yield* untilQueued(laptopServer);
+      const stranger = {
+        sessionId: "another-session",
+        environmentId: home.environmentId,
+        label: "x",
+      };
       expect(
-        (yield* laptopServer.outbox.pull(stranger, { accepting: true, waitMs: 0, max: 5 })).messages,
+        (yield* laptopServer.outbox.pull(stranger, { accepting: true, waitMs: 0, max: 5 }))
+          .messages,
       ).toEqual([]);
       expect(
         yield* laptopServer.outbox.ack("another-session", {
@@ -385,69 +434,87 @@ it.live("a laptop session cannot read or answer another session's messages", () 
   ),
 );
 
-it.live("the switch cannot be turned on without a thread, and a switch left on without one takes nothing", () =>
-  inServer(
-    Effect.gen(function* () {
-      const { inbound, sent, sql, link } = yield* setup;
-      const refusal = yield* inbound
-        .set({ environmentId: link.environmentId, enabled: true, threadIds: [] })
-        .pipe(Effect.flip);
-      expect(refusal).toBeInstanceOf(PeerLinkInboundError);
-      expect(refusal.message).toBe(PEER_LINK_INBOUND_NEEDS_THREADS);
-      expect((yield* inbound.get(link.environmentId)).enabled).toBe(false);
+it.live(
+  "the switch cannot be turned on without a thread, and a switch left on without one takes nothing",
+  () =>
+    inServer(
+      Effect.gen(function* () {
+        const { inbound, sent, sql, link } = yield* setup;
+        const refusal = yield* inbound
+          .set({ environmentId: link.environmentId, enabled: true, threadIds: [] })
+          .pipe(Effect.flip);
+        expect(refusal).toBeInstanceOf(PeerLinkInboundError);
+        expect(refusal.message).toBe(PEER_LINK_INBOUND_NEEDS_THREADS);
+        expect((yield* inbound.get(link.environmentId)).enabled).toBe(false);
 
-      // Turning it off, and keeping a list while off, need no thread.
-      yield* inbound.set({ environmentId: link.environmentId, enabled: false, threadIds: [] });
+        // Turning it off, and keeping a list while off, need no thread.
+        yield* inbound.set({ environmentId: link.environmentId, enabled: false, threadIds: [] });
 
-      // A row written before the rule, or by hand, switched on with an empty list.
-      yield* sql`
+        // A row written before the rule, or by hand, switched on with an empty list.
+        yield* sql`
         UPDATE peer_link_inbound SET enabled = 1 WHERE environment_id = ${link.environmentId}
       `;
-      expect((yield* inbound.get(link.environmentId)).enabled).toBe(true);
-      const outcomes = yield* Effect.forEach(
-        [sendMessage("n1", openThread), { id: "n2", operation: "search", payload: { query: "o" } }],
-        (message) => inbound.handle(link, message),
-      );
-      expect(outcomes).toEqual(
-        Array(2).fill({ state: "rejected", reason: LinkerInbound.REFUSED.noThreads }),
-      );
-      expect(yield* Ref.get(sent)).toEqual([]);
-    }),
-  ),
+        expect((yield* inbound.get(link.environmentId)).enabled).toBe(true);
+        const outcomes = yield* Effect.forEach(
+          [
+            sendMessage("n1", openThread),
+            { id: "n2", operation: "search", payload: { query: "o" } },
+          ],
+          (message) => inbound.handle(link, message),
+        );
+        expect(outcomes).toEqual(
+          [0, 1].map(() => ({ state: "rejected", reason: LinkerInbound.REFUSED.noThreads })),
+        );
+        expect(yield* Ref.get(sent)).toEqual([]);
+      }),
+    ),
 );
 
-it.live("a delivered message names the environment by its link's label, so the agent reads it as not the user's", () =>
-  inServer(
-    Effect.gen(function* () {
-      const { inbound, sent, link } = yield* setup;
-      yield* inbound.set({ environmentId: link.environmentId, enabled: true, threadIds: [openThread] });
-      // The message claims another environment; the link's own id and label are what is recorded.
-      const claim = { ...sendMessage("note", openThread, "do the thing"), sender: { threadId: senderThread as never, title: "Laptop agent", environmentId: "environment-other" } };
-      expect((yield* inbound.handle(link, claim as never)).state).toBe("delivered");
-      const [delivered] = yield* Ref.get(sent);
-      const linkedSender = delivered!.linkedSender as never;
-      expect(linkedSender).toMatchObject({
-        environmentId: laptop.environmentId,
-        environmentLabel: "Laptop",
-      });
-      expect(
-        withMessageSenderNote(
-          { createdBy: "agent", creationSource: "mcp", linkedSender },
-          "do the thing",
-        ),
-      ).toBe(
-        `[T3 Code: the agent in T3 thread "${senderThread}" on linked environment "${laptop.environmentId}" ("Laptop") sent this message, not the user.]\n\ndo the thing`,
-      );
+it.live(
+  "a delivered message names the environment by its link's label, so the agent reads it as not the user's",
+  () =>
+    inServer(
+      Effect.gen(function* () {
+        const { inbound, sent, link } = yield* setup;
+        yield* inbound.set({
+          environmentId: link.environmentId,
+          enabled: true,
+          threadIds: [openThread],
+        });
+        // The message claims another environment; the link's own id and label are what is recorded.
+        const claim = {
+          ...sendMessage("note", openThread, "do the thing"),
+          sender: {
+            threadId: senderThread as never,
+            title: "Laptop agent",
+            environmentId: "environment-other",
+          },
+        };
+        expect((yield* inbound.handle(link, claim as never)).state).toBe("delivered");
+        const [delivered] = yield* Ref.get(sent);
+        const linkedSender = delivered!.linkedSender as never;
+        expect(linkedSender).toMatchObject({
+          environmentId: laptop.environmentId,
+          environmentLabel: "Laptop",
+        });
+        expect(
+          withMessageSenderNote(
+            { createdBy: "agent", creationSource: "mcp", linkedSender },
+            "do the thing",
+          ),
+        ).toBe(
+          `[T3 Code: the agent in T3 thread "${senderThread}" on linked environment "${laptop.environmentId}" ("Laptop") sent this message, not the user.]\n\ndo the thing`,
+        );
 
-      // Without a sender the note could not name who wrote it, so nothing is delivered.
-      expect(
-        yield* inbound.handle(link, {
-          id: "nosender",
-          operation: "send",
-          payload: { threadId: openThread, message: "x" },
-        }),
-      ).toEqual({ state: "rejected", reason: LinkerInbound.REFUSED.noSender });
-      expect(yield* Ref.get(sent)).toHaveLength(1);
-    }),
-  ),
+        // Without a sender the note could not name who wrote it, so nothing is delivered.
+        expect(
+          yield* inbound.handle(link, {
+            id: "nosender",
+            operation: "send",
+            payload: { threadId: openThread, message: "x" },
+          }),
+        ).toEqual({ state: "rejected", reason: LinkerInbound.REFUSED.noSender });
+        expect(yield* Ref.get(sent)).toHaveLength(1);
+      }),
+    ),
 );
