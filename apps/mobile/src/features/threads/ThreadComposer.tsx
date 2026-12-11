@@ -127,7 +127,7 @@ import {
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
-import { useSpeechInstallProgress } from "../voice-input/speechInstall";
+import { useSpeechInstallProgress, useSpeechPreview } from "../voice-input/speechInstall";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
 import {
@@ -479,6 +479,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const isSubmissionLocked =
     props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
   const speechInstall = useSpeechInstallProgress();
+  const speechPreview = useSpeechPreview();
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
     voiceInput.elapsedSeconds,
@@ -1146,6 +1147,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   elapsedSeconds={voiceInput.elapsedSeconds}
                   phase={voiceInput.state.phase}
                   presentation={voicePresentation}
+                  preview={
+                    speechPreview
+                      ? `${speechPreview.committed} ${speechPreview.tentative}`
+                      : null
+                  }
                 />
                 <View className="shrink-0 flex-row items-center">
                   <ComposerDictationPrimaryAction
