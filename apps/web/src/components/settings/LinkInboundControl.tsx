@@ -139,7 +139,7 @@ export function LinkInboundControl({
           {state === null ? null : gt`At most ${{ count: state.dailyLimit }} a day`}
         </span>
       </div>
-      <p className="truncate font-mono text-[11px] text-muted-foreground">
+      <p className="truncate font-mono text-2xs text-muted-foreground">
         {gt`Environment id ${{ id: link.environmentId }}`}
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
