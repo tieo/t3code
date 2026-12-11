@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // Points T3's default provider instances at the declared programs (README.md).
 "use strict";
 const fs = require("node:fs");
