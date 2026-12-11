@@ -96,8 +96,9 @@ export const voiceInputAtom = Atom.make((get) => {
   });
   const recorder = createLazyVoiceRecorder({
     getDestination: () => (registry.get(voiceRouteAtom) === null ? "local" : "environment"),
+    // Android's live recorder writes raw PCM as it captures, which an environment can stream.
     create: (destination) =>
-      destination === "local"
+      destination === "local" || Platform.OS === "android"
         ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
         : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
     onStatus: (status: RecordingStatus) => {
