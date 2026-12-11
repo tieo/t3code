@@ -513,6 +513,9 @@ function build(values: Map<string, string | true>): void {
     `${root}:${root}`,
     "--volume",
     `${HERE}:/tool:ro`,
+    // release.ts requires "../connect-config.cjs", which resolves to / inside the container.
+    "--volume",
+    `${NodePath.join(HERE, "../connect-config.cjs")}:/connect-config.cjs:ro`,
     "--volume",
     `${NodePath.join(cache, "cargo-registry")}:/opt/cargo/registry`,
     "--volume",
