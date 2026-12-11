@@ -36,7 +36,13 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
 import { createEnvironmentTranscriber } from "./environmentTranscriber";
 import { speechInstallStore } from "./speechInstall";
-import { readVoiceGrant, writeVoiceGrant, type VoiceGrant } from "./voiceGrantStorage";
+import {
+  readVoiceDestinationChosen,
+  readVoiceGrant,
+  writeVoiceDestinationChosen,
+  writeVoiceGrant,
+  type VoiceGrant,
+} from "./voiceGrantStorage";
 
 const storedGrant = Atom.make(Effect.promise(readVoiceGrant)).pipe(Atom.keepAlive);
 const choice = Atom.make<VoiceGrant | null | undefined>(undefined).pipe(Atom.keepAlive);
@@ -45,6 +51,16 @@ export const voiceGrantAtom = Atom.make((get) => {
   if (chosen !== undefined) return chosen;
   return AsyncResult.getOrElse(get(storedGrant), () => null);
 });
+
+const storedChosen = Atom.make(Effect.promise(readVoiceDestinationChosen)).pipe(Atom.keepAlive);
+const chosenFlag = Atom.make(false).pipe(Atom.keepAlive);
+// Loading or unreadable counts as chosen: the host default must never overwrite a real choice.
+const destinationChosenAtom = Atom.make(
+  (get) =>
+    get(chosenFlag) ||
+    get(voiceGrantAtom) !== null ||
+    AsyncResult.getOrElse(get(storedChosen), () => true),
+);
 
 let choiceRevision = 0;
 
@@ -66,6 +82,7 @@ export function chooseVoiceDestination(
   model?: CloudSpeechModelId,
 ) {
   choiceRevision++;
+  appAtomRegistry.set(chosenFlag, true);
   // A failed change must not leave the old destination armed in this session.
   appAtomRegistry.set(choice, null);
   const destination: VoiceTranscriptionDestination | null =
@@ -76,7 +93,18 @@ export function chooseVoiceDestination(
         : { kind: "environment", environmentId };
   const grant: VoiceGrant | null = destination && { id: uuidv4(), destination };
   writeVoiceGrant(grant);
+  writeVoiceDestinationChosen();
   appAtomRegistry.set(choice, grant);
+}
+
+/**
+ * Until a destination is chosen, dictation goes to the host the composer's thread runs on, which is
+ * the person's own environment. Settings → Voice keeps on-device and every other destination.
+ */
+export function adoptHostVoiceDestination(environmentId: EnvironmentId) {
+  if (appAtomRegistry.get(destinationChosenAtom)) return;
+  if (appAtomRegistry.get(voiceConnectionAtom(environmentId)) === null) return;
+  chooseVoiceDestination(environmentId);
 }
 
 export function pendingCloudVoiceChoice(
