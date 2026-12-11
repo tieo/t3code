@@ -283,7 +283,9 @@ const make = Effect.gen(function* () {
           const file = yield* Ref.get(state);
           const merged = mergePersonalSettings({ entries: file.entries }, remote, {
             nowMs: yield* Clock.currentTimeMillis,
-            from,
+            // A link names its environment itself, and every peer can read this one's id from
+            // its descriptor, so a sender can never be taken for this environment.
+            from: from === environmentId ? null : from,
             seed: yield* seed,
           });
           const { tooFarAhead, invalid, seedOnly } = merged.refused;
