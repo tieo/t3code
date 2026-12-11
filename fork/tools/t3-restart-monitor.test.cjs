@@ -1,16 +1,16 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { stopsFromJournal, findings, withOwner } = require("./t3-restart-monitor.cjs");
+const { stopsFromJournal, findings, withOwner, parseArgs } = require("./t3-restart-monitor.cjs");
 
 const T = Date.parse("2026-12-09T03:07:22Z");
-const unit = "t3-code-pilot.service";
+const unit = "t3-code.service";
 const base = { stops: [T], holds: [], active: 0, markAt: null, unit, now: T + 3600_000 };
 
 test("reads systemd stopping lines of the unit, not the server output that mentions them", () => {
   const text = [
-    "1796785642.128625 staging systemd[1]: Stopping T3 Code pilot with separate state...",
-    "1796785660.261885 staging systemd[1]: Started T3 Code pilot with separate state.",
+    "1796785642.128625 staging systemd[1]: Stopping T3 Code...",
+    "1796785660.261885 staging systemd[1]: Started T3 Code.",
     '1796785661.000000 staging t3[1]: "systemd[1]: Stopping something" in a log line',
   ].join("\n");
   assert.deepEqual(stopsFromJournal(text), [1796785642129]);
@@ -73,4 +73,19 @@ test("every alert line stays under 160 characters with its owner", () => {
   assert.equal(alerts.length, 2);
   for (const alert of alerts)
     assert.ok(withOwner(alert, "t3code").length < 160, withOwner(alert, "t3code"));
+});
+
+test("the unit comes from --unit, else T3_SERVER_UNIT, else t3-code.service", () => {
+  const prior = process.env.T3_SERVER_UNIT;
+  try {
+    delete process.env.T3_SERVER_UNIT;
+    const need = ["--db", "d", "--state", "s"];
+    assert.equal(parseArgs(need).unit, "t3-code.service");
+    process.env.T3_SERVER_UNIT = "t3-code-test.service";
+    assert.equal(parseArgs(need).unit, "t3-code-test.service");
+    assert.equal(parseArgs([...need, "--unit", "x.service"]).unit, "x.service");
+  } finally {
+    if (prior === undefined) delete process.env.T3_SERVER_UNIT;
+    else process.env.T3_SERVER_UNIT = prior;
+  }
 });
