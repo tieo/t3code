@@ -79,16 +79,16 @@ describe("resolveUserMessagePresentation", () => {
       { question: "May T3 stop for the rename?", openItem: { id: "open-item:1", title: "Rename" } },
       "Tonight",
     );
-    expect(
-      resolveUserMessagePresentation({ role: "user", createdBy: "user", text }),
-    ).toMatchObject({
-      text: "Tonight",
-      attribution: null,
-      cardAnswer: {
-        question: "May T3 stop for the rename?",
-        openItem: { id: "open-item:1", title: "Rename" },
+    expect(resolveUserMessagePresentation({ role: "user", createdBy: "user", text })).toMatchObject(
+      {
+        text: "Tonight",
+        attribution: null,
+        cardAnswer: {
+          question: "May T3 stop for the rename?",
+          openItem: { id: "open-item:1", title: "Rename" },
+        },
       },
-    });
+    );
   });
 
   it("leaves the same line from an agent as an agent's text", () => {

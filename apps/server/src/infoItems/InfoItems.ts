@@ -804,7 +804,10 @@ const make = Effect.gen(function* () {
   const markDone = mark("markDone", "done_at");
 
   const answer = Effect.fn("InfoItems.answer")(
-    function* (itemId: InfoItemId, choice: { readonly option: string } | { readonly reply: string }) {
+    function* (
+      itemId: InfoItemId,
+      choice: { readonly option: string } | { readonly reply: string },
+    ) {
       const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`]));
       if (row === undefined || row.kind !== "decide") {
         return yield* new InfoItemRefusedError({ reason: `${itemId} is no decision.` });

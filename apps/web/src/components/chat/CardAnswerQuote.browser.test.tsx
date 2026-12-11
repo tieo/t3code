@@ -11,7 +11,10 @@ describe("CardAnswerQuote", () => {
   it("shows the question and the open item it belongs to", async () => {
     await using screen = await render(
       <CardAnswerQuote
-        context={{ question: "May T3 stop for the rename?", openItem: { id: "open-item:1", title: "Pilot rename" } }}
+        context={{
+          question: "May T3 stop for the rename?",
+          openItem: { id: "open-item:1", title: "Pilot rename" },
+        }}
       />,
     );
     await expect.element(screen.getByText("May T3 stop for the rename?")).toBeVisible();
