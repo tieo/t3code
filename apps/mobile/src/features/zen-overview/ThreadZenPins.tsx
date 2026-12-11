@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
+import {
+  type CardTopic,
+  type ClientInfoItem,
+  cardTopic,
+} from "@t3tools/client-runtime/state/info-items";
 import {
   type ZenRowItem,
   zenPinPage,
@@ -78,6 +82,7 @@ function Pager(props: {
 function PinCard(props: {
   readonly item: ZenRowItem;
   readonly thread: ScopedThreadRef;
+  readonly topic: CardTopic;
   readonly page: { readonly index: number; readonly total: number };
   readonly maxHeight: number;
   readonly onStep: (delta: -1 | 1) => void;
@@ -85,7 +90,7 @@ function PinCard(props: {
 }) {
   const gt = useGT();
   const typeLabel = useTypeLabel();
-  const { item } = props;
+  const { item, topic } = props;
   const tint =
     item.type === "failure"
       ? "accent-danger-foreground"
@@ -136,6 +141,13 @@ function PinCard(props: {
             </Pressable>
           )}
         </View>
+        <Text textRole="footnote" className="font-semibold text-foreground">
+          {topic.kind === "openItem"
+            ? topic.text
+            : topic.kind === "thread"
+              ? topic.title
+              : gt({ context: "a card whose session or request is not known" })`Unknown topic`}
+        </Text>
         <ScrollView className="shrink" showsVerticalScrollIndicator={false}>
           <View className="gap-1">
             <Text selectable textRole="footnote" className="text-foreground">
@@ -155,10 +167,17 @@ function PinCard(props: {
  * Answering a card shows the next. A result counts as read once it stayed on screen for its
  * dwell time, and stays here until the thread closes.
  */
-export function ThreadZenPins(props: { readonly thread: ScopedThreadRef }) {
+export function ThreadZenPins(props: {
+  readonly thread: ScopedThreadRef;
+  /** The session's title, null while it is not known. */
+  readonly threadTitle: string | null;
+}) {
   const { thread } = props;
   const live = useAtomValue(
     serverEnvironment.infoItemsLive({ environmentId: thread.environmentId, input: {} }),
+  );
+  const openItemsLive = useAtomValue(
+    serverEnvironment.openItemsLive({ environmentId: thread.environmentId, input: {} }),
   );
   const now = useZenNow();
   const appActive = useAppActive();
@@ -206,6 +225,11 @@ export function ThreadZenPins(props: { readonly thread: ScopedThreadRef }) {
       <PinCard
         item={shown}
         thread={thread}
+        topic={cardTopic({
+          about: info?.about,
+          openItems: AsyncResult.isSuccess(openItemsLive) ? openItemsLive.value.items : [],
+          threadTitle: props.threadTitle,
+        })}
         page={page}
         maxHeight={Math.round(height * MAX_CARD_HEIGHT_FRACTION)}
         onStep={step}

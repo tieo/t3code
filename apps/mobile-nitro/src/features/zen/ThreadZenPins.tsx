@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { seenDwellMs } from "@t3tools/client-runtime/state/info-items";
+import { type CardTopic, cardTopic, seenDwellMs } from "@t3tools/client-runtime/state/info-items";
 import {
   type ZenRowItem,
   zenPinPage,
@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/zen-overview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
+import { msg } from "gt-i18n";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ScrollView, ScrollViewContent, Text, View, type ViewRef } from "nitro-ui-renderer";
 
@@ -70,6 +71,7 @@ function Pager(props: {
 
 function Pin(props: {
   readonly item: ZenRowItem;
+  readonly topic: CardTopic;
   readonly page: { readonly index: number; readonly total: number };
   readonly onStep: (delta: -1 | 1) => void;
   readonly onSeen: () => void;
@@ -111,6 +113,13 @@ function Pin(props: {
           </Pressable>
         )}
       </View>
+      <Text fontSize={13} fontWeight="bold" color={theme.foreground}>
+        {props.topic.kind === "openItem"
+          ? props.topic.text
+          : props.topic.kind === "thread"
+            ? props.topic.title
+            : m(msg("Unknown topic"))}
+      </Text>
       <ScrollView isNestedScrollingEnabled layout={{ maxHeight: MAX_BODY_HEIGHT }}>
         <ScrollViewContent layout={{ gap: 6 }}>
           <Text fontSize={14} lineHeight={20} color={theme.foreground}>
@@ -131,10 +140,17 @@ function Pin(props: {
  * the thread's own decisions, actions and unread results with their controls. A result counts
  * as read once it stayed on screen for its dwell time, and stays here until the thread closes.
  */
-export function ThreadZenPins(props: { readonly threadRef: ScopedThreadRef }) {
+export function ThreadZenPins(props: {
+  readonly threadRef: ScopedThreadRef;
+  /** The session's title, null while it is not known. */
+  readonly threadTitle: string | null;
+}) {
   const { threadRef } = props;
   const live = useAtomValue(
     serverEnvironment.infoItemsLive({ environmentId: threadRef.environmentId, input: {} }),
+  );
+  const openItemsLive = useAtomValue(
+    serverEnvironment.openItemsLive({ environmentId: threadRef.environmentId, input: {} }),
   );
   const now = useSecondClock(true, (ms) => Math.floor(ms / 60_000) * 60_000);
   const focused = useIsFocused();
@@ -177,6 +193,11 @@ export function ThreadZenPins(props: { readonly threadRef: ScopedThreadRef }) {
           <Pin
             key={item.key}
             item={item}
+            topic={cardTopic({
+              about: info?.about,
+              openItems: AsyncResult.isSuccess(openItemsLive) ? openItemsLive.value.items : [],
+              threadTitle: props.threadTitle,
+            })}
             page={page}
             onStep={step}
             onSeen={() => {
