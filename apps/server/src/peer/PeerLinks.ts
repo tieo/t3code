@@ -708,7 +708,7 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
-    const { url, peer } = answered.value;
+    const { url } = answered.value;
     const access = yield* accessAtPeer(url, secretName);
     if (Option.isSome(access) && access.value !== link.access) {
       yield* recordAccess(link.environmentId, access.value);

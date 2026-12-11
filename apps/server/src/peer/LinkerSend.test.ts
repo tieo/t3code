@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -554,8 +555,6 @@ it.live(
     ),
 );
 
-// ---- Hardening: what a hostile linked machine can and cannot do to this environment ----
-
 const switchedOn = (
   inbound: LinkerInbound.LinkerInbound["Service"],
   link: { readonly environmentId: EnvironmentId },
@@ -837,23 +836,24 @@ it.live(
     ),
 );
 
-it.live(
-  "a linked machine that never answers the ack does not hold the pull forever",
-  () =>
-    inServer(
-      Effect.gen(function* () {
-        const { inbound, link } = yield* hostileSetup({
-          pull: () => ({ messages: manyMessages(1) }),
-          ack: () => Effect.never,
-        });
-        yield* switchedOn(inbound, link);
-        // The ack that never came is given up on after 10 seconds, so the pull itself ends.
-        const pulled = yield* inbound.pullNow(link);
-        expect(pulled.brought).toBe(true);
-        expect(pulled.useful).toBe(false);
-      }),
-    ),
-  30_000,
+it.effect("a linked machine that never answers the ack does not hold the pull forever", () =>
+  inServer(
+    Effect.gen(function* () {
+      const acked = yield* Deferred.make<void>();
+      const { inbound, link } = yield* hostileSetup({
+        pull: () => ({ messages: manyMessages(1) }),
+        ack: () => Deferred.succeed(acked, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      yield* switchedOn(inbound, link);
+      const pulling = yield* inbound.pullNow(link).pipe(Effect.forkChild);
+      yield* Deferred.await(acked);
+      // The ack that never came is given up on, so the pull itself ends.
+      yield* TestClock.adjust(Duration.seconds(11));
+      const pulled = yield* Fiber.join(pulling);
+      expect(pulled.brought).toBe(true);
+      expect(pulled.useful).toBe(false);
+    }),
+  ),
 );
 
 it.live("a link delivers at most 200 messages a day", () =>
