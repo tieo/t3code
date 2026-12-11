@@ -2632,6 +2632,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:info-items:retry-secret",
       tag: WS_METHODS.infoItemsRetrySecret,
     }),
+    withdrawInfoItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:info-items:withdraw",
+      tag: WS_METHODS.infoItemsWithdraw,
+    }),
+    restoreInfoItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:info-items:restore",
+      tag: WS_METHODS.infoItemsRestore,
+    }),
     dismissInfoKey: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:info-items:dismiss-key",
       tag: WS_METHODS.infoItemsDismissKey,

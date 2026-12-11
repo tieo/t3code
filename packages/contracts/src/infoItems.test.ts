@@ -30,6 +30,26 @@ describe("tellUserRefusal", () => {
     ],
     ["a status that is over", { kind: "status", text: "Deployed.", ended: true }, null],
     [
+      "a decision withdrawn by key needs no options",
+      { kind: "decide", key: "decide:editor", text: "Built.", ended: true },
+      null,
+    ],
+    [
+      "a card withdrawn by its id",
+      { kind: "result", text: "Built.", ended: true, itemId: "info:abc" as never },
+      null,
+    ],
+    [
+      "a withdrawal naming both key and id",
+      { kind: "result", text: "x", ended: true, key: "k", itemId: "info:abc" as never },
+      "ended takes the key or the itemId, not both.",
+    ],
+    [
+      "an itemId without ended",
+      { kind: "result", text: "x", itemId: "info:abc" as never },
+      "itemId withdraws a card: pass ended:true with it.",
+    ],
+    [
       "a decision without options",
       { kind: "decide", text: "Ship now?" },
       'decide needs options: ["first = recommended", …], 2 to 6.',
@@ -97,7 +117,7 @@ describe("tellUserRefusal", () => {
     [
       "ended without a key",
       { kind: "result", text: "Over.", ended: true },
-      "ended needs the key it ends.",
+      "ended needs the key or itemId of the card it withdraws.",
     ],
     [
       "an eta kind without an eta",

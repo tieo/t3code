@@ -9,6 +9,8 @@ import {
   InfoItemKind,
   InfoItemSource,
   InfoItemStep,
+  INFO_ITEM_OLD_AFTER_DAYS,
+  INFO_ITEM_STATUS_STALE_HOURS,
   type InfoItemsListResult,
   type InfoItemsLiveEvent,
   type InfoItemState,
@@ -56,6 +58,8 @@ export const RESULT_CHECKS_PER_DAY = Math.floor(RESULT_CHECK_BUDGET_USD / RESULT
 const KEEP_DAYS = 30;
 /** Rows each key keeps past that, for its history and how long its runs took. */
 const KEEP_PER_KEY = 10;
+/** Cards a history read returns. */
+const HISTORY_LIMIT = 500;
 /** Result turns a model's miss rate is read over. */
 const RATE_WINDOW = 100;
 /** Below this many result turns a rate says nothing. */
@@ -111,6 +115,9 @@ const Row = Schema.Struct({
   doneAt: Schema.NullOr(Schema.String),
   answer: Schema.NullOr(Schema.String),
   endedAt: Schema.NullOr(Schema.String),
+  withdrawnAt: Schema.NullOr(Schema.String),
+  withdrawnBy: Schema.NullOr(Schema.String),
+  createdBy: Schema.NullOr(Schema.String),
 });
 type Row = typeof Row.Type;
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Row));
@@ -153,8 +160,29 @@ const toItem = (row: Row): InfoItem => {
     ...(row.seenAt === null ? {} : { seenAt: row.seenAt }),
     ...(row.doneAt === null ? {} : { doneAt: row.doneAt }),
     ...(row.answer === null ? {} : { answer: row.answer }),
+    ...(row.withdrawnAt === null || row.withdrawnBy === null
+      ? {}
+      : { withdrawn: { by: row.withdrawnBy, at: row.withdrawnAt } }),
   };
 };
+
+/** Who made a card: older rows carry only their thread. */
+const ownerOf = (row: Pick<Row, "createdBy" | "threadId">): string =>
+  row.createdBy ?? (row.threadId === null ? "t3" : `thread:${row.threadId}`);
+
+/** Who is asking to change a card, so an agent only changes its own and the operator any. */
+export interface InfoItemActor {
+  /** `thread:<id>`, `link:<session>`, `client:<session>`, `user`, `operator` or `t3`. */
+  readonly by: string;
+  /** The user, the operator's full-access CLI, and T3 itself change any card. */
+  readonly mayChangeAny: boolean;
+}
+
+const refusedForOwner = () =>
+  new InfoItemRefusedError({
+    reason:
+      "That card was made by another session. Only that session, or the user, can withdraw or replace it: pick another key.",
+  });
 
 const median = (values: ReadonlyArray<number>) => {
   const sorted = [...values].sort((left, right) => left - right);
@@ -225,6 +253,8 @@ export interface TellInput {
   /** The model of the calling thread, so its overdue slots count against it. */
   readonly model?: string | undefined;
   readonly source?: "agent" | "t3" | undefined;
+  /** Who is calling; absent for T3's own writes and for tests that care about neither. */
+  readonly actor?: InfoItemActor | undefined;
 }
 
 export class InfoItems extends Context.Service<
@@ -236,13 +266,36 @@ export class InfoItems extends Context.Service<
         readonly state: InfoItemState;
         readonly answers?: OpenItemId;
         readonly replaced?: { readonly itemId: InfoItemId; readonly state: InfoItemState };
+        readonly withdrawn?: { readonly itemId: InfoItemId; readonly state: InfoItemState };
         readonly eta?: string;
         readonly etaKind?: InfoItemEtaKind;
       },
       InfoItemRefusedError | InfoItemsStorageError
     >;
     /** Ends a keyed state, as the user dismissing its slot or T3 seeing it over. */
-    readonly endKey: (key: string) => Effect.Effect<void, InfoItemsStorageError>;
+    readonly endKey: (key: string, by?: string) => Effect.Effect<void, InfoItemsStorageError>;
+    /**
+     * Takes a card away, of any kind, and keeps it in history as withdrawn by `actor`. An actor
+     * who may not change any card withdraws only the ones made by itself.
+     */
+    readonly withdraw: (
+      itemId: InfoItemId,
+      actor: InfoItemActor,
+    ) => Effect.Effect<
+      { readonly itemId: InfoItemId; readonly state: InfoItemState },
+      InfoItemRefusedError | InfoItemsStorageError
+    >;
+    /** Brings back a card the user or operator withdrew, unless a newer card took its key. */
+    readonly restore: (
+      itemId: InfoItemId,
+    ) => Effect.Effect<void, InfoItemRefusedError | InfoItemsStorageError>;
+    /** Every card of the last month, withdrawn ones included, newest first. */
+    readonly listHistory: () => Effect.Effect<ReadonlyArray<InfoItem>, InfoItemsStorageError>;
+    /**
+     * Withdraws statuses whose eta passed long ago, and tells subscribers when a decision turned
+     * old, since nothing else changes then.
+     */
+    readonly sweepStale: () => Effect.Effect<void, InfoItemsStorageError>;
     readonly markDelivered: (
       itemIds: ReadonlyArray<InfoItemId>,
     ) => Effect.Effect<number, InfoItemsStorageError>;
@@ -440,6 +493,21 @@ const make = Effect.gen(function* () {
     itemColumns.some(({ name }) => name === "archive_ended_at")
       ? Effect.void
       : sql`ALTER TABLE info_items ADD COLUMN archive_ended_at TEXT`,
+    // A withdrawn card stays as history: when, and by whom (`user`, `operator`, `thread:<id>`, `t3:<why>`).
+    itemColumns.some(({ name }) => name === "withdrawn_at")
+      ? Effect.void
+      : sql`ALTER TABLE info_items ADD COLUMN withdrawn_at TEXT`,
+    itemColumns.some(({ name }) => name === "withdrawn_by")
+      ? Effect.void
+      : sql`ALTER TABLE info_items ADD COLUMN withdrawn_by TEXT`,
+    // Who made the card, which decides who may withdraw or replace it.
+    itemColumns.some(({ name }) => name === "created_by")
+      ? Effect.void
+      : sql`ALTER TABLE info_items ADD COLUMN created_by TEXT`,
+    // The row an `ended` call inserts to close a key: not a card, kept for run lengths.
+    itemColumns.some(({ name }) => name === "is_end")
+      ? Effect.void
+      : sql`ALTER TABLE info_items ADD COLUMN is_end INTEGER NOT NULL DEFAULT 0`,
     turnColumns.some(({ name }) => name === "latest")
       ? Effect.void
       : sql`ALTER TABLE info_turns ADD COLUMN latest INTEGER NOT NULL DEFAULT 0`,
@@ -472,7 +540,8 @@ const make = Effect.gen(function* () {
     about_item_id AS "about", key, options_json AS "optionsJson", url, step, eta,
     eta_kind AS "etaKind", eta_history_json AS "etaHistoryJson", created_at AS "createdAt",
     delivered_at AS "deliveredAt", seen_at AS "seenAt", done_at AS "doneAt", answer,
-    ended_at AS "endedAt"
+    ended_at AS "endedAt", withdrawn_at AS "withdrawnAt", withdrawn_by AS "withdrawnBy",
+    created_by AS "createdBy"
   `;
   const selectRows = (where: ReturnType<typeof sql.and>, tail = sql``) =>
     sql`SELECT ${columns} FROM info_items WHERE ${where} ${tail}`.pipe(Effect.flatMap(decodeRows));
@@ -500,11 +569,73 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const withdraw = Effect.fn("InfoItems.withdraw")(
+    function* (itemId: InfoItemId, actor: InfoItemActor) {
+      const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`, sql`is_end = 0`]));
+      if (row === undefined) {
+        return yield* new InfoItemRefusedError({ reason: `${itemId} is no card.` });
+      }
+      if (!actor.mayChangeAny && ownerOf(row) !== actor.by) return yield* refusedForOwner();
+      const at = yield* now;
+      // Withdrawing twice, or a card that is gone already, changes nothing.
+      const changedRows = yield* sql`
+        UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}), withdrawn_at = ${at},
+          withdrawn_by = ${actor.by}, archive_ended_at = NULL
+        WHERE item_id = ${itemId} AND withdrawn_at IS NULL AND replaced_by IS NULL
+        RETURNING item_id
+      `;
+      if (changedRows.length > 0) yield* changed;
+      return { itemId, state: stateOf(row) };
+    },
+    Effect.catchTags({
+      SqlError: (cause) => Effect.fail(storageError("withdraw")(cause)),
+      SchemaError: (cause) => Effect.fail(storageError("withdraw")(cause)),
+    }),
+  );
+
+  const restore = Effect.fn("InfoItems.restore")(
+    function* (itemId: InfoItemId) {
+      const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`, sql`is_end = 0`]));
+      if (row === undefined || row.withdrawnAt === null) {
+        return yield* new InfoItemRefusedError({ reason: `${itemId} is not withdrawn.` });
+      }
+      if (row.withdrawnBy !== "user" && row.withdrawnBy !== "operator") {
+        return yield* new InfoItemRefusedError({
+          reason: "Only a card the user or operator withdrew comes back.",
+        });
+      }
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          if (row.key !== null && (yield* liveKeyRow(row.key)) !== undefined) {
+            return yield* new InfoItemRefusedError({
+              reason: "A newer card took this card's key, so it stays withdrawn.",
+            });
+          }
+          yield* sql`UPDATE info_items SET ended_at = NULL, withdrawn_at = NULL,
+            withdrawn_by = NULL WHERE item_id = ${itemId} AND replaced_by IS NULL`;
+        }),
+      );
+      yield* changed;
+    },
+    Effect.catchTags({
+      SqlError: (cause) => Effect.fail(storageError("restore")(cause)),
+      SchemaError: (cause) => Effect.fail(storageError("restore")(cause)),
+    }),
+  );
+
   const tell = Effect.fn("InfoItems.tell")(
-    function* ({ threadId, input, knownEta, model, source }: TellInput) {
+    function* ({ threadId, input, knownEta, model, source, actor }: TellInput) {
       const at = yield* now;
       const refusal = tellUserRefusal(input, at);
       if (refusal !== null) return yield* new InfoItemRefusedError({ reason: refusal });
+      const caller: InfoItemActor = actor ?? {
+        by: threadId === null ? "t3" : `thread:${threadId}`,
+        mayChangeAny: source === "t3" || threadId === null,
+      };
+      if (input.ended === true && input.itemId !== undefined) {
+        const withdrawn = yield* withdraw(input.itemId, caller);
+        return { itemId: withdrawn.itemId, state: withdrawn.state, withdrawn };
+      }
       const isStatus = input.kind === "status";
       if (isStatus && threadId === null) {
         return yield* new InfoItemRefusedError({
@@ -512,7 +643,7 @@ const make = Effect.gen(function* () {
         });
       }
       const key = isStatus && threadId !== null ? statusKey(threadId) : input.key;
-      if (input.about !== undefined) {
+      if (input.about !== undefined && input.ended !== true) {
         const [item] = yield* openItems.list({ state: "open", earlierNotes: false }).pipe(
           Effect.map((items) => items.filter((candidate) => candidate.itemId === input.about)),
           Effect.mapError(storageError("read the open item for")),
@@ -531,6 +662,9 @@ const make = Effect.gen(function* () {
       const { previous, eta } = yield* sql.withTransaction(
         Effect.gen(function* () {
           const previous = key === undefined ? undefined : yield* liveKeyRow(key);
+          if (previous !== undefined && !caller.mayChangeAny && ownerOf(previous) !== caller.by) {
+            return yield* refusedForOwner();
+          }
           // An agent's eta is a guess unless it says a system reported it; T3's own data is
           // known. A step without one has none: an older eta may not fit the new step.
           const stated: Eta | undefined =
@@ -568,7 +702,10 @@ const make = Effect.gen(function* () {
               )
             : earlierHistory;
           if (previous !== undefined) {
-            yield* sql`UPDATE info_items SET replaced_by = ${itemId} WHERE item_id = ${previous.itemId}`;
+            yield* sql`UPDATE info_items SET replaced_by = ${itemId},
+              withdrawn_at = ${input.ended === true ? at : null},
+              withdrawn_by = ${input.ended === true ? caller.by : null}
+              WHERE item_id = ${previous.itemId}`;
           }
           yield* sql`INSERT INTO info_items ${sql.insert({
             item_id: itemId,
@@ -587,7 +724,9 @@ const make = Effect.gen(function* () {
             eta_history_json: etaHistory.length === 0 ? null : encodeJson(etaHistory),
             model: model ?? null,
             created_at: at,
+            created_by: caller.by,
             ended_at: input.ended === true ? at : null,
+            is_end: input.ended === true ? 1 : 0,
           })}`;
           // A phone step has no Done: the session telling anything but a decision has moved on.
           if (threadId !== null && input.kind !== "decide") {
@@ -607,7 +746,9 @@ const make = Effect.gen(function* () {
         ...(input.about === undefined ? {} : { answers: input.about }),
         ...(previous === undefined
           ? {}
-          : { replaced: { itemId: previous.itemId, state: stateOf(previous) } }),
+          : input.ended === true
+            ? { withdrawn: { itemId: previous.itemId, state: stateOf(previous) } }
+            : { replaced: { itemId: previous.itemId, state: stateOf(previous) } }),
         ...(eta === undefined ? {} : { eta: eta.eta, etaKind: eta.etaKind }),
       };
     },
@@ -617,10 +758,10 @@ const make = Effect.gen(function* () {
     }),
   );
   const endKey = Effect.fn("InfoItems.endKey")(
-    function* (key: string) {
+    function* (key: string, by = "user") {
       const at = yield* now;
       const rows = yield* sql`
-        UPDATE info_items SET ended_at = ${at}
+        UPDATE info_items SET ended_at = ${at}, withdrawn_at = ${at}, withdrawn_by = ${by}
         WHERE key = ${key} AND replaced_by IS NULL AND ended_at IS NULL RETURNING item_id
       `;
       if (rows.length > 0) yield* changed;
@@ -1032,12 +1173,14 @@ const make = Effect.gen(function* () {
   const endWhere = Effect.fnUntraced(function* (
     where: ReturnType<typeof sql.and>,
     byArchive = false,
+    withdrawnBy: string | null = null,
   ) {
     const at = yield* now;
     const rows = yield* sql`
       UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}), done_at = ${at},
         seen_at = COALESCE(seen_at, ${at}), delivered_at = COALESCE(delivered_at, ${at}),
-        archive_ended_at = ${byArchive ? at : null}
+        archive_ended_at = ${byArchive ? at : null},
+        withdrawn_at = ${withdrawnBy === null ? null : at}, withdrawn_by = ${withdrawnBy}
       WHERE replaced_by IS NULL AND ended_at IS NULL AND done_at IS NULL AND ${where}
       RETURNING item_id
     `;
@@ -1056,8 +1199,12 @@ const make = Effect.gen(function* () {
     function* (threadId: ThreadId, reason: "archived" | "deleted") {
       if (reason === "deleted") yield* keepEnded(sql.and([sql`thread_id = ${threadId}`]));
       yield* endWhere(
-        sql.and([sql`thread_id = ${threadId}`, sql`(step = 'phone' OR kind = 'secret')`]),
+        sql.and([
+          sql`thread_id = ${threadId}`,
+          sql`(step = 'phone' OR kind = 'secret' OR kind = 'decide')`,
+        ]),
         reason === "archived",
+        `t3:thread-${reason}`,
       );
     },
     Effect.mapError(storageError("end the items of a session in")),
@@ -1071,7 +1218,8 @@ const make = Effect.gen(function* () {
       const rows = yield* sql.withTransaction(
         Effect.gen(function* () {
           const restored = yield* sql`
-            UPDATE info_items SET ended_at = NULL, done_at = NULL,
+            UPDATE info_items SET ended_at = NULL, done_at = NULL, withdrawn_at = NULL,
+              withdrawn_by = NULL,
               seen_at = CASE WHEN seen_at = archive_ended_at THEN NULL ELSE seen_at END,
               delivered_at = CASE WHEN delivered_at = archive_ended_at THEN NULL
                 ELSE delivered_at END,
@@ -1122,14 +1270,22 @@ const make = Effect.gen(function* () {
       const seenKept = DateTime.formatIso(
         DateTime.subtract(DateTime.makeUnsafe(at), { hours: SEEN_KEPT_HOURS }),
       );
+      const oldBefore = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(at), { days: INFO_ITEM_OLD_AFTER_DAYS }),
+      );
       const rows = yield* selectRows(
         sql.and([
           sql`replaced_by IS NULL`,
+          // A withdrawn or ended card is gone from every client at once.
+          sql`ended_at IS NULL`,
           sql`(source != 'inferred' OR model IN (SELECT model FROM info_models WHERE showing = 1))`,
+          // Closing the open item a card answers takes the card with it; reopening brings it back.
+          sql`(about_item_id IS NULL OR about_item_id IN
+            (SELECT item_id FROM open_items WHERE closed_at IS NULL))`,
           sql`(
-            (key IS NOT NULL AND ended_at IS NULL)
-            OR (about_item_id IS NOT NULL AND about_item_id IN
-              (SELECT item_id FROM open_items WHERE closed_at IS NULL))
+            (key IS NOT NULL
+              AND (about_item_id IS NOT NULL OR kind != 'decide' OR done_at IS NULL))
+            OR about_item_id IS NOT NULL
             OR (key IS NULL AND about_item_id IS NULL AND kind IN ('decide', 'act', 'secret')
               AND done_at IS NULL)
             OR (key IS NULL AND about_item_id IS NULL AND kind IN ('result', 'failure')
@@ -1172,7 +1328,11 @@ const make = Effect.gen(function* () {
         earlierByKey.set(row.key, list);
       }
       const items = rows.map((row) => {
-        const item = toItem(row);
+        const base = toItem(row);
+        const item =
+          row.kind === "decide" && row.doneAt === null && row.createdAt < oldBefore
+            ? { ...base, old: true }
+            : base;
         const before = row.key === null ? undefined : earlierByKey.get(row.key);
         return before === undefined ? item : { ...item, earlier: before };
       });
@@ -1193,6 +1353,69 @@ const make = Effect.gen(function* () {
       return { items, turnEnds };
     },
     Effect.mapError(storageError("list")),
+  );
+
+  const listHistory = Effect.fn("InfoItems.listHistory")(
+    function* () {
+      const at = yield* now;
+      const cutoff = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(at), { days: KEEP_DAYS }),
+      );
+      const rows = yield* selectRows(
+        sql.and([sql`is_end = 0`, sql`created_at >= ${cutoff}`]),
+        sql`ORDER BY created_at DESC, rowid DESC LIMIT ${HISTORY_LIMIT}`,
+      );
+      const aboutIds = rows.flatMap((row) => (row.about === null ? [] : [row.about]));
+      const closed =
+        aboutIds.length === 0
+          ? []
+          : yield* sql<{ readonly itemId: string; readonly closedAt: string }>`
+              SELECT item_id AS "itemId", closed_at AS "closedAt" FROM open_items
+              WHERE item_id IN ${sql.in(aboutIds)} AND closed_at IS NOT NULL
+            `;
+      const closedAt = new Map(closed.map((row) => [row.itemId, row.closedAt]));
+      return rows.map((row) => {
+        const item = toItem(row);
+        const aboutClosed = row.about === null ? undefined : closedAt.get(row.about);
+        return item.withdrawn !== undefined || aboutClosed === undefined
+          ? item
+          : { ...item, withdrawn: { by: "t3:open-item-closed", at: aboutClosed } };
+      });
+    },
+    Effect.catchTags({
+      SqlError: (cause) => Effect.fail(storageError("list the history of")(cause)),
+      SchemaError: (cause) => Effect.fail(storageError("list the history of")(cause)),
+    }),
+  );
+
+  let lastOldCount = 0;
+  const sweepStale = Effect.fn("InfoItems.sweepStale")(
+    function* () {
+      const at = yield* now;
+      const staleBefore = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(at), { hours: INFO_ITEM_STATUS_STALE_HOURS }),
+      );
+      const oldBefore = DateTime.formatIso(
+        DateTime.subtract(DateTime.makeUnsafe(at), { days: INFO_ITEM_OLD_AFTER_DAYS }),
+      );
+      const stale = yield* sql`
+        UPDATE info_items SET ended_at = ${at}, withdrawn_at = ${at},
+          withdrawn_by = 't3:status-expired'
+        WHERE kind = 'status' AND replaced_by IS NULL AND ended_at IS NULL
+          AND eta IS NOT NULL AND eta < ${staleBefore}
+        RETURNING item_id
+      `;
+      // A decision turning old changes no row, so subscribers are told here.
+      const [old] = yield* sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM info_items
+        WHERE kind = 'decide' AND replaced_by IS NULL AND ended_at IS NULL AND done_at IS NULL
+          AND created_at < ${oldBefore}
+      `;
+      const oldCount = old?.count ?? 0;
+      if (stale.length > 0 || oldCount !== lastOldCount) yield* changed;
+      lastOldCount = oldCount;
+    },
+    Effect.mapError(storageError("sweep")),
   );
 
   // Subscribed before the first list, so a change made while it runs is never missed. Open items
@@ -1307,6 +1530,10 @@ const make = Effect.gen(function* () {
   return InfoItems.of({
     tell,
     endKey,
+    withdraw,
+    restore,
+    listHistory,
+    sweepStale,
     markDelivered,
     markSeen,
     markDone,

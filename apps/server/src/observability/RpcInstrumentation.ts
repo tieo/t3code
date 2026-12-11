@@ -148,6 +148,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.infoItemsNotAResult]: "infoItems",
   [WS_METHODS.infoItemsRetrySecret]: "infoItems",
   [WS_METHODS.infoItemsDismissKey]: "infoItems",
+  [WS_METHODS.infoItemsWithdraw]: "infoItems",
+  [WS_METHODS.infoItemsRestore]: "infoItems",
   [WS_METHODS.scheduledTasksSubscribe]: "scheduledTasks",
   [WS_METHODS.scheduledTasksUpsert]: "scheduledTasks",
   [WS_METHODS.scheduledTasksSetEnabled]: "scheduledTasks",

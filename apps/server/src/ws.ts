@@ -3302,7 +3302,16 @@ export const layerWsRpc = (
           retryInfoSecret(input.itemId).pipe(Effect.mapError(toInfoItemsError)),
         [WS_METHODS.infoItemsDismissKey]: (input) =>
           infoItems
-            .endKey(input.key)
+            .endKey(input.key, "user")
+            .pipe(Effect.as({ updated: 1 }), Effect.mapError(toInfoItemsError)),
+        // The user may take any card away, and bring one they took back.
+        [WS_METHODS.infoItemsWithdraw]: (input) =>
+          infoItems
+            .withdraw(input.itemId, { by: "user", mayChangeAny: true })
+            .pipe(Effect.as({ updated: 1 }), Effect.mapError(toInfoItemsError)),
+        [WS_METHODS.infoItemsRestore]: (input) =>
+          infoItems
+            .restore(input.itemId)
             .pipe(Effect.as({ updated: 1 }), Effect.mapError(toInfoItemsError)),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
           scheduledTasks.subscribeList().pipe(Stream.map(withVisibleWebhookUrls)),
