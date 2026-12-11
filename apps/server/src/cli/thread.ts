@@ -695,7 +695,7 @@ export const readLatestMessages = Effect.fn("cli.thread.readLatestMessages")(fun
 });
 
 /** Every message waiting in a thread's queue, in the order the queue delivers them. */
-export const readQueue = Effect.fn("cli.thread.readQueue")(function* (
+const readQueue = Effect.fn("cli.thread.readQueue")(function* (
   tools: ThreadTools,
   threadId: ThreadId,
 ) {
