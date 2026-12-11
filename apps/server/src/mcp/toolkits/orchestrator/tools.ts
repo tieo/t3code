@@ -53,6 +53,8 @@ import {
   OrchestratorMcpThreadWaitResult,
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
+  InfoItemsHistoryResult,
+  InfoItemsListInput,
   InfoMissRatesResult,
   TellUserInput,
   TellUserResult,
@@ -321,7 +323,7 @@ const OpenItemListTool = Tool.make("open_item_list", {
 
 const TellUserTool = Tool.make("tell_user", {
   description:
-    "Tell the user what they need from this turn, once, where they look. `result`: work finished. `failure`: it did not work. `decide`: a choice only they make, with `options` (recommended first). `act`: something only they can do, with `url`. `status`: what this session is doing while it runs on (a deploy, a build), with `eta`; your next status replaces it, `ended:true` clears it. `about`: the open item it answers. No call for acks or progress steps.",
+    "Tell the user what they need from this turn, once, where they look. `result`: work finished. `failure`: it did not work. `decide`: a choice only they make, with `options` (recommended first). `act`: something only they can do, with `url`. `status`: what this session is doing while it runs on (a deploy, a build), with `eta`. `about`: the open item it answers. A card of any kind may carry a `key`; a newer card with it replaces the older. `ended:true` with a `key` or `itemId` withdraws a card you made; `info_item_list` finds it. No call for acks or progress steps.",
   parameters: TellUserInput,
   success: TellUserResult,
   failure: OrchestratorMcpFailure,
@@ -334,6 +336,20 @@ const TellUserTool = Tool.make("tell_user", {
   // It changes nothing in the workspace, so Plan mode lets it through without asking, like send_to_user.
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
+
+const InfoItemListTool = Tool.make("info_item_list", {
+  description:
+    "Cards put in front of the user, with `itemId` and `key`. `state:'all'`: the last month's, withdrawn ones marked.",
+  parameters: InfoItemsListInput,
+  success: InfoItemsHistoryResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: infoItemDependencies,
+})
+  .annotate(Tool.Title, "List what you told the user")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
 
 const InfoMissRatesTool = Tool.make("info_miss_rates", {
   description:
@@ -550,6 +566,7 @@ export const OrchestratorToolkit = Toolkit.make(
   OpenItemCloseTool,
   OpenItemListTool,
   TellUserTool,
+  InfoItemListTool,
   InfoMissRatesTool,
   RequestSecretTool,
   CreateThreadsTool,

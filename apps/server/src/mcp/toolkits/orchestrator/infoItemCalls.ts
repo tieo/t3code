@@ -1,4 +1,9 @@
-import { OrchestratorMcpFailure, type TellUserInput } from "@t3tools/contracts";
+import {
+  type InfoItemsHistoryResult,
+  type InfoItemsListInput,
+  OrchestratorMcpFailure,
+  type TellUserInput,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -15,6 +20,24 @@ const infoFailure = (error: InfoItems.InfoItemRefusedError | InfoItems.InfoItems
     code: error._tag === "InfoItemRefusedError" ? "invalid_request" : "orchestration_error",
     message: error.message,
   });
+
+/**
+ * Who a call speaks for. A session changes only the cards it made, and so does a linked
+ * environment or an outside client; a full-access client is the operator, like the CLI.
+ */
+export const actorOf = (
+  scope: McpInvocationContext.McpInvocationScope,
+): InfoItems.InfoItemActor => {
+  if (scope.thread !== undefined) {
+    return { by: `thread:${scope.thread.threadId}`, mayChangeAny: false };
+  }
+  const client = scope.client;
+  if (client === undefined) return { by: "operator", mayChangeAny: false };
+  if (client.linked === true) return { by: `link:${client.sessionId}`, mayChangeAny: false };
+  return client.access === "full-access"
+    ? { by: "operator", mayChangeAny: true }
+    : { by: `client:${client.sessionId}`, mayChangeAny: false };
+};
 
 export const tellUser = Effect.fn("InfoItems.mcp.tellUser")(function* (input: TellUserInput) {
   const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -71,6 +94,7 @@ export const tellUser = Effect.fn("InfoItems.mcp.tellUser")(function* (input: Te
       threadId,
       input,
       knownEta,
+      actor: actorOf(scope),
       ...(shell === null ? {} : { model: shell.modelSelection.model }),
     })
     .pipe(Effect.mapError(infoFailure));
@@ -80,4 +104,13 @@ export const infoMissRates = Effect.fn("InfoItems.mcp.missRates")(function* () {
   const infos = yield* InfoItems.InfoItems;
   const models = yield* infos.missRates().pipe(Effect.mapError(infoFailure));
   return { models };
+});
+
+export const infoItemList = Effect.fn("InfoItems.mcp.list")(function* (input: InfoItemsListInput) {
+  const infos = yield* InfoItems.InfoItems;
+  const items =
+    input.state === "all"
+      ? yield* infos.listHistory().pipe(Effect.mapError(infoFailure))
+      : (yield* infos.listLive().pipe(Effect.mapError(infoFailure))).items;
+  return { items } satisfies InfoItemsHistoryResult;
 });
