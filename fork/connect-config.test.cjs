@@ -5,7 +5,12 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 
-const { readConnectConfig, publicBuildEnv, checkDist, checkNitroSource } = require("./connect-config.cjs");
+const {
+  readConnectConfig,
+  publicBuildEnv,
+  checkDist,
+  checkNitroSource,
+} = require("./connect-config.cjs");
 
 const OURS = {
   relayUrl: "https://relay.example.net",

@@ -111,7 +111,9 @@ function checkDist(dir, { configFile = CONFIG_FILE, envExample = ENV_EXAMPLE } =
     }
   }
   if (!sawRelayUrl) {
-    failures.push(`${dir} has no file naming the configured relay ${values.relayUrl}: the build ignored it`);
+    failures.push(
+      `${dir} has no file naming the configured relay ${values.relayUrl}: the build ignored it`,
+    );
   }
   return failures;
 }
@@ -127,7 +129,10 @@ function checkNitroSource(root, { configFile = CONFIG_FILE } = {}) {
     ["CLERK_RELAY_JWT_TEMPLATE", values.clerkJwtTemplate],
   ]
     .filter(([name, value]) => !text.includes(`${name} = ${JSON.stringify(value)}`))
-    .map(([name]) => `${NITRO_CONFIG} ${name} is not the configured value; it would build against upstream's relay`);
+    .map(
+      ([name]) =>
+        `${NITRO_CONFIG} ${name} is not the configured value; it would build against upstream's relay`,
+    );
 }
 
 module.exports = { readConnectConfig, publicBuildEnv, checkDist, checkNitroSource, ENV_KEYS };
