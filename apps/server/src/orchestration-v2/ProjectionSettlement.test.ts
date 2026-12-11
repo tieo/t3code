@@ -545,7 +545,7 @@ it.effect("sql: excludes threads with held user queues from auto-settlement cand
         runId: heldUserRunId,
         nodeId: null,
         role: "user",
-        text: "Waiting in outbox",
+        text: "Held after restart",
         attachments: [],
         createdBy: "user",
         creationSource: "web",
@@ -599,23 +599,6 @@ it.effect("sql: excludes threads with held user queues from auto-settlement cand
       candidateIds,
       heldNotificationThread,
       "thread with only held automatic notification may still auto-settle",
-    );
-
-    const heldCandidate = candidates[0]!;
-    assert.isFalse(
-      isAutoSettlementCandidate(
-        {
-          ...heldCandidate,
-          heldQueue: {
-            count: 1,
-            earliestHeldAt: old,
-            reason: "restart",
-            firstPreview: "Waiting in outbox",
-            usageLimitResetAt: null,
-          },
-        },
-        DateTime.toEpochMillis(now),
-      ),
     );
   }).pipe(Effect.provide(layerSql)),
 );

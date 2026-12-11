@@ -2896,9 +2896,9 @@
   "6321741d2a855181": "Cet environnement n’a pas de point de terminaison de connexion enregistré.",
   "6d01581fda9b4d40": ["That address answers as ", ["host"], ", which this app already lists."],
   "d1e6755c9ba29266": [
-    "That address claims to be ",
+    "Cette adresse prétend être ",
     ["host"],
-    ", which is already saved. Add it as a route from that environment's settings instead."
+    ", déjà enregistré. Ajoutez-la plutôt comme route depuis les paramètres de cet environnement."
   ],
   "dbd54874f8c4c135": "L’ordre des routes doit lister chaque route enregistrée une seule fois.",
   "35ae3cbd471897be": [
@@ -3392,43 +3392,6 @@
       }
     ]
   ],
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " j"],
-  "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
-  "4e2cda7e59c8b279": "Limité",
-  "0fbb958aa46cb6a2": [["count"], " non envoyés"],
-  "34bf1509ac372298": "Envoi",
-  "c85e4f838957c681": "Envoi…",
-  "22c335e9554117ce": "Envoi",
-  "21c57c38e54a231e": [["count"], " sortants"],
-  "49cfcc38e9b518f9": "Envoi…",
-  "a14b8d661f33e545": "Tout envoyer",
-  "b1421b8326fc9226": "Envoyer",
-  "7c71c8e6c35cb998": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " en attente"],
-        "other": [["count"], " en attente"]
-      }
-    ]
-  ],
-  "3b57a825503d743f": ["Redémarré ", ["time"]],
-  "f7aaa73b316ddb12": "Redémarré",
-  "fdd3eb799599796a": "Redémarré",
-  "2ddb66209904264a": "Arrêté",
-  "0815928777aba3bd": "Échec du fournisseur",
-  "d8fbef976bc6e345": "Échec",
-  "236558f6c15bbe16": ["Échec · ", ["count"]],
-  "73724cfc526360f9": ["Limite · ", ["time"]],
-  "51980fb3bb89bd16": "Limite",
-  "c269cb54f009a4a6": ["Limite ", ["time"]],
-  "09f17148996e483a": "Changer de modèle",
-  "2fa7ca2d14d019c7": ["Limite · ", ["count"]],
-  "5c8e6943d5329a00": "En attente",
   "12ebc88b678d7a97": "Les tickets de cet hôte ne peuvent pas encore être consultés.",
   "bee6095ec0820dd2": "Non connecté. Ajoutez votre clé d’API personnelle pour lister ses tickets.",
   "6c9e9697e0097edd": "Non connecté. Ajoutez votre jeton d’API pour lister ses tickets.",
@@ -3710,6 +3673,10 @@
   "b194c0c461e28712": ["Commentaires envoyés à OpenAI.\n\nID du fil : `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Impossible d’envoyer les commentaires à OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Une erreur s’est produite.",
+  "7c3356f5c9b20257": "<1 min",
+  "be0b1613de92e6ea": [["count"], " min"],
+  "2623428ac6566efa": [["count"], " h"],
+  "0494da6b334ce1dc": [["count"], " j"],
   "99176868269d7231": "Plus",
   "d45dc451f6f567a2": "Organiser",
   "768276567a03861e": "Clore",
@@ -3864,6 +3831,8 @@
       }
     ]
   ],
+  "e114e4a6d4ff0a92": ["Limited · ", ["time"]],
+  "4e2cda7e59c8b279": "Limité",
   "435de8cfdaf4f8f6": [
     [
       "total",
@@ -9991,33 +9960,6 @@
   "21d0ab2cb7685f9c": "Pas maintenant",
   "599ad83173ef7607": "Déplacer",
   "8d565e4ae2a09706": "Lier et déplacer",
-  "4cddf8864b8d77d8": "Impossible d'envoyer les messages en attente",
-  "660cc8dae49b790d": "Impossible d’envoyer le message en file d’attente",
-  "01d798219d48c550": "Impossible de supprimer le message en attente",
-  "3b79e1d7cbbf94c4": "Could not stop retrying",
-  "d78c97e23a46c529": "Boîte d'envoi",
-  "98d38bec967ebc9b": ["Sends again automatically at ", ["time"]],
-  "44a9964ceb0148c6": "Stop retrying",
-  "1990c65e90d13e8c": "Annuler la modification du message en attente",
-  "7236ab9e385220dc": ["Envoyer ce message maintenant (", ["shortcut"], ")"],
-  "a0ae4d9241a014f7": "Envoyer ce message maintenant",
-  "a9c0add2f73225a3": ["Modifier dans la zone de saisie (", ["shortcut"], ")"],
-  "36a859115a6595f4": "Modifier dans la zone de saisie",
-  "794d29459c07d355": "Modifier le message en attente",
-  "9424e8013d3fa0fc": "Supprimer le message en attente",
-  "5582011065039481": "Agent",
-  "5d10a3131a8d5949": "Automatisation",
-  "2552818ce8da9880": "Boîte d'envoi",
-  "6805c87ace4898db": "Stop retrying",
-  "658b85abd9ce582b": "Tout envoyer",
-  "89ca706cbd6977ae": "Envoyer",
-  "757cbcf46a913adc": "En attente",
-  "120621dfbb636180": "Modification",
-  "fe72892ff8c19443": "Retirer de la boîte d'envoi",
-  "de5c52c3f47ff209": "Envoyé par T3 Code",
-  "62e7782a9e1cc1f2": "Message en file d'attente",
-  "ded43a280aed9f20": "Ouvrir le fil",
-  "7635dd64bbbe10ec": "Ouvrir l’automatisation",
   "7a8be2a02eeeb420": ["Aperçu agrandi de ", ["title"]],
   "d14a69aabac45068": "Zoom arrière",
   "f4dee37d2c7da429": "Réinitialiser le zoom",
@@ -10443,6 +10385,7 @@
   "cca1b18e73991009": ["Sous-agent ", ["model"], " : ", ["status"]],
   "ae51240f58f43cb1": "S’exécute de façon autonome",
   "6e213186f9f6f071": "Ouvrir le parent",
+  "660cc8dae49b790d": "Impossible d’envoyer le message en file d’attente",
   "c2d2854c41d42826": [
     [
       "count",
@@ -10469,6 +10412,8 @@
   "145ee126152c5479": "Placer cette commande en tête de la file d’attente",
   "e22cc8c6ea3fcab1": "Envoyer dans le tour en cours",
   "916d94493a523a44": "Annuler la modification du message en file d’attente",
+  "a9c0add2f73225a3": ["Modifier dans la zone de saisie (", ["shortcut"], ")"],
+  "36a859115a6595f4": "Modifier dans la zone de saisie",
   "d636ea8968d17cf4": "Modifier le message en file d’attente",
   "2dc9aa6d357cd5bd": "Retirer le message de la file d’attente",
   "c40dd083ef2241c1": "Afficher moins",
@@ -10482,10 +10427,15 @@
       }
     ]
   ],
+  "5d10a3131a8d5949": "Automatisation",
+  "5582011065039481": "Agent",
   "d506b798402041ab": "Envoyer maintenant",
   "0a390286be34ef82": "Enregistrement",
   "aa48b4d278b7fae5": "Modification dans la zone de saisie",
   "49414ffb9aed57ab": "Retirer de la file d’attente",
+  "de5c52c3f47ff209": "Envoyé par T3 Code",
+  "ded43a280aed9f20": "Ouvrir le fil",
+  "7635dd64bbbe10ec": "Ouvrir l’automatisation",
   "a5f0bcfda41e0b8c": "Reprendre la lecture",
   "945aec5c9eb93728": "Mettre la lecture en pause",
   "e8390228d598643b": "Lire à voix haute",

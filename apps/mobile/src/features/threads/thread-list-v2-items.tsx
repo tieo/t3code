@@ -17,7 +17,6 @@ import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
-import { useNowMinuteMs } from "../../lib/clock";
 import type { ThreadMoveDestination } from "./threadOrder";
 import type {
   EnvironmentProject,
@@ -34,15 +33,10 @@ import { minuteTick, toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import {
-  heldQueueSendingThreadKeysAtom,
-  heldQueueThreadKey,
   limitedThreadStatusLabel,
   limitResetAhead,
-  resolveHeldQueuePresentation,
-  type HeldQueueTone,
-} from "@t3tools/client-runtime/state/held-queue";
-import { heldQueueReasonSymbol, heldQueueToneClasses } from "./ThreadHeldOutboxTray";
-import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
+  shouldRecedeThreadListRow,
+} from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -521,155 +515,6 @@ export const ThreadListV2WorkingShelfHeader = memo(function ThreadListV2WorkingS
   props: ThreadListV2ShelfHeaderProps,
 ) {
   return <ThreadListV2ShelfHeader {...props} kind="working" />;
-});
-
-export const ThreadListV2OutboxShelfHeader = memo(function ThreadListV2OutboxShelfHeader(
-  props: ThreadListV2ShelfHeaderProps & { readonly tone: HeldQueueTone },
-) {
-  const gt = useGT();
-  const sidebarPane = props.pane === "sidebar";
-  const tone = heldQueueToneClasses(props.tone);
-  const label = gt({ context: "thread list section for held unsent messages" })`Outbox`;
-  return (
-    <Pressable
-      accessibilityHint={
-        props.expanded ? gt`Collapses the outbox threads.` : gt`Expands the outbox threads.`
-      }
-      accessibilityLabel={gt`${{ label }}, ${{ count: props.count }}`}
-      accessibilityRole="button"
-      accessibilityState={{
-        disabled: props.disabled,
-        expanded: props.expanded,
-      }}
-      className={cn("mt-1 min-h-8 flex-row items-center gap-2", sidebarPane ? "px-3" : "px-5")}
-      disabled={props.disabled}
-      onPress={props.onToggle}
-      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-    >
-      <SymbolView
-        name="tray"
-        size={13}
-        tintColorClassName={tone.iconTint}
-        type="monochrome"
-        weight="semibold"
-      />
-      <Text className={cn("min-w-0 flex-1 text-xs font-t3-bold", tone.text)} numberOfLines={1}>
-        {label}
-      </Text>
-      <View className={cn("rounded-full px-1.5 py-0.5", tone.badgeBg)}>
-        <Text className={cn("shrink-0 text-2xs font-t3-bold tabular-nums", tone.text)}>
-          {props.count}
-        </Text>
-      </View>
-      <SymbolView
-        name="chevron.down"
-        size={12}
-        tintColorClassName={tone.iconTint}
-        type="monochrome"
-        style={{ transform: [{ rotate: props.expanded ? "0deg" : "-90deg" }] }}
-      />
-    </Pressable>
-  );
-});
-
-export const ThreadListV2OutboxRow = memo(function ThreadListV2OutboxRow(props: {
-  readonly thread: EnvironmentThreadShell;
-  readonly project: EnvironmentProject | null;
-  readonly projectIconFallbacks?: ReadonlyArray<EnvironmentProject>;
-  readonly environmentLabel: string | null;
-  readonly selected: boolean;
-  readonly pane?: "screen" | "sidebar";
-  readonly onSelectThread: (thread: EnvironmentThreadShell) => void;
-}) {
-  const gt = useGT();
-  const messages = useMessages();
-  const nowMs = useNowMinuteMs();
-  const sendingThreadKeys = useAtomValue(heldQueueSendingThreadKeysAtom);
-  const summary = props.thread.heldQueue;
-  if (!summary || summary.count <= 0) return null;
-  const sendingKey = heldQueueThreadKey(props.thread.environmentId, props.thread.id);
-  const isSending = sendingThreadKeys.has(sendingKey);
-  const presentation = resolveHeldQueuePresentation({
-    summary,
-    isSending,
-    nowMs,
-    resolve: messages,
-  });
-  const tone = heldQueueToneClasses(presentation.tone);
-  const sidebarPane = props.pane === "sidebar";
-  const projectLabel = props.project?.title?.trim() ?? null;
-  const sourceLabel = [projectLabel, props.environmentLabel].filter(Boolean).join(" · ");
-
-  return (
-    <View className={cn("py-1", sidebarPane ? "px-2" : "px-4")}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`${props.thread.title || gt`Untitled thread`}, ${presentation.unsentCountLabel}, ${presentation.phoneBadge}`}
-        onPress={() => props.onSelectThread(props.thread)}
-        className={cn(
-          "overflow-hidden rounded-xl border border-dashed px-3 py-2.5 active:opacity-75",
-          tone.surface,
-          props.selected ? "border-solid" : undefined,
-        )}
-      >
-        <View className="flex-row items-center justify-between gap-2">
-          <View className="min-w-0 flex-1 flex-row items-center gap-1.5">
-            {props.project ? (
-              <ProjectFavicon
-                environmentId={props.project.environmentId}
-                faviconPath={props.project.faviconPath}
-                projectIcon={props.project.projectIcon}
-                size={14}
-                projectTitle={props.project.title}
-                workspaceRoot={props.project.workspaceRoot}
-                fallbackProjects={props.projectIconFallbacks}
-              />
-            ) : null}
-            {sourceLabel.length > 0 ? (
-              <Text className="min-w-0 shrink text-2xs text-foreground-muted" numberOfLines={1}>
-                {sourceLabel}
-              </Text>
-            ) : null}
-          </View>
-          <View className="shrink-0 flex-row items-center gap-1">
-            <SymbolView
-              name={heldQueueReasonSymbol(presentation.icon)}
-              size={11}
-              tintColorClassName={tone.iconTint}
-              type="monochrome"
-              weight="semibold"
-            />
-            <Text className={cn("text-2xs font-t3-semibold tabular-nums", tone.text)}>
-              {presentation.phoneBadge}
-            </Text>
-          </View>
-        </View>
-
-        <View className="mt-1 flex-row items-center justify-between gap-2">
-          <Text className="min-w-0 flex-1 text-sm font-t3-medium text-foreground" numberOfLines={1}>
-            {props.thread.title || gt`Untitled thread`}
-          </Text>
-          <Text className={cn("shrink-0 text-xs font-t3-bold tabular-nums", tone.text)}>
-            {presentation.unsentCountLabel}
-          </Text>
-        </View>
-
-        {summary.firstPreview ? (
-          <View className="mt-1.5 flex-row items-center gap-1.5 border-t border-dashed border-border pt-1.5">
-            <SymbolView
-              name="paperplane"
-              size={11}
-              tintColorClassName={tone.iconTint}
-              type="monochrome"
-            />
-            <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
-              {summary.firstPreview}
-            </Text>
-          </View>
-        ) : null}
-      </Pressable>
-    </View>
-  );
 });
 
 export const ThreadListV2SnoozedShelfHeader = memo(function ThreadListV2SnoozedShelfHeader(

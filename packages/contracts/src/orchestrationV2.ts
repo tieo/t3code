@@ -2702,17 +2702,6 @@ export const OrchestrationV2LatestVisibleMessageSummary = Schema.Struct({
 export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
-export const OrchestrationV2HeldQueueSummary = Schema.Struct({
-  count: PositiveInt,
-  earliestHeldAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-  reason: Schema.optional(Schema.NullOr(OrchestrationV2QueueHoldReason)),
-  firstPreview: Schema.optional(Schema.NullOr(Schema.String)),
-  usageLimitResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
-  /** When the queue is sent again on its own after a provider failure. */
-  retryAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
-});
-export type OrchestrationV2HeldQueueSummary = typeof OrchestrationV2HeldQueueSummary.Type;
-
 export const OrchestrationV2ThreadShell = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -2757,7 +2746,6 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   lastErrorClass: Schema.optional(Schema.NullOr(OrchestrationV2ProviderFailureClass)),
   lastErrorCode: Schema.optional(Schema.NullOr(Schema.String)),
   usageLimitResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
-  heldQueue: Schema.optional(Schema.NullOr(OrchestrationV2HeldQueueSummary)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummary),
   /** Guest messages waiting for the owner to send or dismiss. Absent from older servers. */
   pendingGuestMessageCount: Schema.optional(NonNegativeInt),
@@ -2853,7 +2841,6 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   lastErrorClass: OrchestrationV2ThreadShell.fields.lastErrorClass,
   lastErrorCode: OrchestrationV2ThreadShell.fields.lastErrorCode,
   usageLimitResetAt: OrchestrationV2ThreadShell.fields.usageLimitResetAt,
-  heldQueue: OrchestrationV2ThreadShell.fields.heldQueue,
   pendingRuntimeRequest: Schema.optionalKey(
     OrchestrationV2ThreadShell.fields.pendingRuntimeRequest,
   ),
@@ -3565,22 +3552,12 @@ export const OrchestrationV2LatestVisibleMessageSummaryJson =
 export type OrchestrationV2LatestVisibleMessageSummaryJson =
   typeof OrchestrationV2LatestVisibleMessageSummaryJson.Type;
 
-export const OrchestrationV2HeldQueueSummaryJson = OrchestrationV2HeldQueueSummary.mapFields(
-  (fields) => ({
-    ...fields,
-    earliestHeldAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
-    retryAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
-  }),
-);
-export type OrchestrationV2HeldQueueSummaryJson = typeof OrchestrationV2HeldQueueSummaryJson.Type;
-
 export const OrchestrationV2ThreadShellJson = OrchestrationV2ThreadShell.mapFields((fields) => ({
   ...fields,
   latestRunRequestedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   latestRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   latestRunCompletedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtcFromString)),
-  heldQueue: Schema.optional(Schema.NullOr(OrchestrationV2HeldQueueSummaryJson)),
   pendingRuntimeRequest: Schema.NullOr(OrchestrationV2PendingRuntimeRequestSummaryJson),
   latestVisibleMessage: Schema.NullOr(OrchestrationV2LatestVisibleMessageSummaryJson),
   latestUserMessageAt: Schema.NullOr(Schema.DateTimeUtcFromString),

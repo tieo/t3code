@@ -172,17 +172,9 @@
       "upstream": []
     },
     {
-      "id": "held-queue-outbox",
-      "summary": "Held queued messages surface as a docked Outbox tray above the composer and a dynamic top Outbox shelf on mobile, with structured queueHoldReason and queueHeldAt projected onto thread shells so restart, stop, failure, usage-limit, and legacy held states are visible across web, desktop, and mobile",
-      "terms": [
-        "held queue outbox",
-        "queueHoldReason",
-        "queueHeldAt",
-        "heldQueue shell summary",
-        "outbox tray",
-        "outbox shelf",
-        "paused queue"
-      ],
+      "id": "queue-hold-reasons",
+      "summary": "A held queued run records why it is held (queueHoldReason: restart, stop, failure, usage limit) and since when (queueHeldAt); restart resume, the provider-failure retry and the usage-limit release read it, and threads with held user messages never auto-settle",
+      "terms": ["queueHoldReason", "queueHeldAt", "held queue", "paused queue"],
       "upstream": []
     },
     {
