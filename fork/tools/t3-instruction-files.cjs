@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // Declared instruction files into settings.json's agentInstructionFiles (README.md).
 "use strict";
 const fs = require("node:fs");

@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // Restarts per day (systemd's "Stopping" line in the journal) and runs held for a restart (the
 // event log from the kept sequence: a released run loses its hold reason in the projection). A hold
 // within HOLD_WINDOW_MS after a stop was made by it; later ones joined a queue still held.

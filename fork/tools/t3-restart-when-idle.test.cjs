@@ -26,18 +26,41 @@ function makeEnv(statuses) {
     `#!${process.execPath}\nconst fs = require('node:fs');\nconst args = process.argv.slice(2);\nif (args.includes('show')) { process.stdout.write('${process.pid}\\n'); }\nelse { fs.appendFileSync(${JSON.stringify(log)}, args.join(' ') + '\\n'); }\n`,
     { mode: 0o755 },
   );
-  const run = (declared = "/nix/store/aaaa-t3/bin/t3", extraArgs = []) =>
+  // Session scopes are read from a fake cgroup tree under root, empty unless a test fills it.
+  const run = (declared = "/nix/store/aaaa-t3/bin/t3", extraArgs = [], extraEnv = {}) =>
     spawnSync("python3", [script, declared, db, "t3code.service", "--user", ...extraArgs], {
       encoding: "utf8",
       env: {
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
         XDG_RUNTIME_DIR: root,
+        T3_SESSION_CGROUPS: path.join(root, "cg"),
+        T3_PROC_ROOT: path.join(root, "proc"),
+        ...extraEnv,
       },
+    });
+  // A process in a session scope: cgroup.procs lists its pid, /proc/<pid>/cmdline its command.
+  const sessionProcess = (scope, pid, argv) => {
+    const dir = path.join(root, "cg", "app.slice", scope);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, "cgroup.procs"), `${pid}\n`);
+    const proc = path.join(root, "proc", String(pid));
+    fs.mkdirSync(proc, { recursive: true });
+    fs.writeFileSync(path.join(proc, "cmdline"), `${argv.join("\0")}\0`);
+    return proc;
+  };
+  const ageMark = (minutes) => {
+    const at = new Date(Date.now() - minutes * 60_000);
+    fs.utimesSync(mark, at, at);
+  };
+  const runRaw = (args, extraEnv = {}) =>
+    spawnSync("python3", [script, ...args.map((a) => (a === "$DB" ? db : a))], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, XDG_RUNTIME_DIR: root, T3_SESSION_CGROUPS: path.join(root, "cg"), ...extraEnv },
     });
   const mark = path.join(root, "t3code.service-restart-pending");
   const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "");
-  return { run, mark, calls };
+  return { run, runRaw, mark, calls, sessionProcess, ageMark };
 }
 
 test("restarts immediately when idle", () => {
@@ -61,7 +84,21 @@ test("never restarts while a run is active, however long the new build waits", (
   const later = run();
   assert.equal(later.status, 0, later.stderr);
   assert.equal(calls(), "");
-  assert.equal(later.stdout, "");
+  assert.match(later.stdout, /still waiting after 24 h for idle with 1 active run/);
+  assert.equal(fs.existsSync(mark), true);
+});
+
+test("logs that it still waits once per hour, and keeps the wait's start", () => {
+  const { run, mark, ageMark } = makeEnv(["running"]);
+  run();
+  assert.equal(run().stdout, "", "no line within the first hour");
+  ageMark(61);
+  const started = fs.statSync(mark).mtimeMs;
+  assert.match(run().stdout, /still waiting after 1 h/);
+  assert.equal(run().stdout, "", "once per hour");
+  assert.equal(fs.statSync(mark).mtimeMs, started);
+  ageMark(125);
+  assert.match(run().stdout, /still waiting after 2 h/);
 });
 
 test("with --restart-after, a busy server restarts once the build has waited that long", () => {
@@ -93,4 +130,80 @@ test("restarts when --env value differs even if binary matches, and skips when b
   assert.equal(diff.status, 0, diff.stderr);
   assert.match(calls(), /--user restart t3code\.service/);
   assert.match(diff.stdout, /T3CODE_PRE_TOOL_GUARDS changed/);
+});
+
+// A restart ends every session's provider process and the commands it still runs. A
+// turn that ended leaves no active run, so the gate reads the sessions' scopes.
+test("waits while a session still runs a queued or remote job, restarts once it ended", () => {
+  const { run, mark, calls, sessionProcess } = makeEnv(["completed"]);
+  const proc = sessionProcess("t3code-claude-abc12345.scope", 4242, ["node", "/run/current-system/sw/bin/heavy-queue", "run", "--mem", "8", "--", "probe"]);
+  const first = run();
+  assert.equal(first.status, 0, first.stderr);
+  assert.equal(calls(), "", "no restart while the job runs");
+  assert.equal(fs.existsSync(mark), true);
+  assert.match(first.stdout, /waiting for idle with 0 active runs but 1 job\(s\) of sessions \(node \/run\/current-system\/sw\/bin\/heavy-queue/);
+  fs.writeFileSync(path.join(proc, "cmdline"), ["/bin/claude", "--output-format", "stream-json", ""].join("\0"));
+  assert.equal(run().status, 0);
+  assert.match(calls(), /--user restart t3code\.service/);
+  assert.equal(fs.existsSync(mark), false);
+});
+
+test("sessions of any provider hold the restart, a T3 job's scope does not", () => {
+  const { run, calls, sessionProcess } = makeEnv(["completed"]);
+  sessionProcess("t3code-job-abc12345.scope", 5001, ["sh", "-c", "pnpm build"]);
+  assert.equal(run().status, 0);
+  assert.match(calls(), /--user restart t3code\.service/, "a detached T3 job survives the restart");
+  const held = makeEnv(["completed"]);
+  held.sessionProcess("t3code-codex-abc12345.scope", 5002, ["remote-run", "--mem", "10", "--", "vp", "test"]);
+  held.run();
+  assert.equal(held.calls(), "");
+});
+
+test("jobs hold the restart for 3 hours at most", () => {
+  const { run, mark, calls, sessionProcess, ageMark } = makeEnv(["completed"]);
+  sessionProcess("t3code-claude-abc12345.scope", 4242, ["deploy-queue", "somehost"]);
+  run();
+  ageMark(170);
+  assert.equal(run().status, 0);
+  assert.equal(calls(), "");
+  ageMark(181);
+  const r = run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(calls(), /--user restart t3code\.service/);
+  assert.match(r.stdout, /after waiting 181 min with 0 active runs but 1 job/);
+  assert.equal(fs.existsSync(mark), false);
+});
+
+test("--restart-after wins over the job cap when it is shorter, and active runs ignore the job cap", () => {
+  const jobs = makeEnv(["completed"]);
+  jobs.sessionProcess("t3code-claude-abc12345.scope", 4242, ["heavy-queue", "run"]);
+  jobs.run(undefined, ["--restart-after", "30"]);
+  jobs.ageMark(31);
+  assert.equal(jobs.run(undefined, ["--restart-after", "30"]).status, 0);
+  assert.match(jobs.calls(), /--user restart t3code\.service/);
+
+  const busy = makeEnv(["running"]);
+  busy.sessionProcess("t3code-claude-abc12345.scope", 4242, ["heavy-queue", "run"]);
+  busy.run();
+  busy.ageMark(181);
+  assert.equal(busy.run().status, 0);
+  assert.equal(busy.calls(), "", "active runs never time out at 3 h without --restart-after");
+});
+
+test("the system manager's unit form and $T3_SERVER_UNIT still name the unit to restart", () => {
+  const { runRaw, calls } = makeEnv(["completed"]);
+  const named = runRaw(["/nix/store/aaaa-t3/bin/t3", "$DB", "x.service"]);
+  assert.equal(named.status, 0, named.stderr);
+  assert.equal(calls(), "restart x.service\n");
+  const fromEnv = runRaw(["/nix/store/aaaa-t3/bin/t3", "$DB"], { T3_SERVER_UNIT: "y.service" });
+  assert.equal(fromEnv.status, 0, fromEnv.stderr);
+  assert.equal(calls(), "restart x.service\nrestart y.service\n");
+});
+
+test("--help prints the usage and restarts nothing", () => {
+  const { calls } = makeEnv(["completed"]);
+  const r = spawnSync("python3", [script, "--help"], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /Usage: t3-restart-when-idle <declared t3 binary>/);
+  assert.equal(calls(), "");
 });
