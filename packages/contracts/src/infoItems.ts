@@ -55,14 +55,12 @@ export const TellUserInput = Schema.Struct({
   ),
   key: Schema.optional(
     Schema.String.annotate({
-      description:
-        "Any kind: a newer card with the same key replaces the older (`check:nightly`).",
+      description: "Any kind: a newer card with the same key replaces the older (`check:nightly`).",
     }),
   ),
   ended: Schema.optional(
     Schema.Boolean.annotate({
-      description:
-        "With `key` or `itemId`: withdraws that card. A status needs neither.",
+      description: "With `key` or `itemId`: withdraws that card. A status needs neither.",
     }),
   ),
   itemId: Schema.optional(
