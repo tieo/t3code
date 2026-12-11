@@ -338,6 +338,8 @@ const handlers = {
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const remote = yield* RemoteDelegation.RemoteDelegation;
+        // Queued for the environment that linked this one: nothing reached a thread to follow up.
+        if ("state" in sent) return sent;
         const followed = yield* remote.followUp(scope, environmentId, input, sent);
         const sender = scope.thread?.threadId;
         // Only the item the send names is recorded, here where this thread asks.
