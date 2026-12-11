@@ -339,7 +339,8 @@ const make = Effect.gen(function* () {
     }
     const spentKeys = new Set(spent.map((limit) => limitKey(limit.instanceId)));
     for (const item of live) {
-      if (item.key !== undefined && !spentKeys.has(item.key)) yield* infos.endKey(item.key, "t3:limit-reset");
+      if (item.key !== undefined && !spentKeys.has(item.key))
+        yield* infos.endKey(item.key, "t3:limit-reset");
     }
   });
 

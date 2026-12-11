@@ -25,9 +25,7 @@ const infoFailure = (error: InfoItems.InfoItemRefusedError | InfoItems.InfoItems
  * Who a call speaks for. A session changes only the cards it made, and so does a linked
  * environment or an outside client; a full-access client is the operator, like the CLI.
  */
-export const actorOf = (
-  scope: McpInvocationContext.McpInvocationScope,
-): InfoItems.InfoItemActor => {
+const actorOf = (scope: McpInvocationContext.McpInvocationScope): InfoItems.InfoItemActor => {
   if (scope.thread !== undefined) {
     return { by: `thread:${scope.thread.threadId}`, mayChangeAny: false };
   }
