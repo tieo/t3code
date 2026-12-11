@@ -210,6 +210,15 @@ export const isValidPersonalValue = (key: string, value: unknown): boolean => {
   return check(value);
 };
 
+/** The part of a document a client reads and writes: its own settings and theme, not the server's. */
+export const clientPersonalSettingsOf = (
+  document: { readonly entries: Readonly<Record<string, PersonalSettingsEntry>> },
+): PersonalSettingsDocument => ({
+  entries: Object.fromEntries(
+    Object.entries(document.entries).filter(([key]) => !key.startsWith(SERVER_PREFIX)),
+  ),
+});
+
 /**
  * A hybrid logical clock reading: wall milliseconds and a counter, both zero padded so readings
  * order as strings. The counter orders edits within one millisecond and edits made while this
