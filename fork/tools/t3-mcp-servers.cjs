@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // Declared MCP servers into settings.json's mcpServers; servers added in the app stay
 // (README.md).
 "use strict";

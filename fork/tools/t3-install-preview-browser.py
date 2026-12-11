@@ -1,3 +1,4 @@
+#!/usr/bin/env python3
 """Install T3's matching NixOS preview browser without replacing browser state."""
 import errno
 import filecmp
