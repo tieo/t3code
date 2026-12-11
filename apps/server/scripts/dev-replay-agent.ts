@@ -75,6 +75,8 @@ export const SCENARIOS = [
   // Every prompt fails with a usage limit, for the model chain.
   { id: "usage-limit", name: "Usage limit", file: null },
   { id: "usage-limit-2", name: "Usage limit 2", file: null },
+  // Fails like a dropped connection until the file in T3CODE_DEV_NETWORK_PROBE_FILE holds "up", then plays the showcase.
+  { id: "network-drop", name: "Network drop", file: "./dev-replay/showcase_transcript.ndjson" },
   // Runs a tool and answers in part before the limit refuses the rest of the turn.
   { id: "usage-limit-after-work", name: "Usage limit after work", file: null },
 ] as const;
@@ -86,6 +88,15 @@ const usedFlag = process.argv.indexOf("--replay-used");
 const REPLAY_USED_PERCENT = usedFlag === -1 ? 10 : Number(process.argv[usedFlag + 1] ?? 10);
 // Long enough to queue a message behind the prompt that hits the limit.
 const LIMIT_FAILURE_DELAY_MS = 3_000;
+const networkIsDown = () => {
+  const flagFile = process.env.T3CODE_DEV_NETWORK_PROBE_FILE;
+  if (flagFile === undefined || flagFile === "") return false;
+  try {
+    return NodeFS.readFileSync(flagFile, "utf8").trim() !== "up";
+  } catch {
+    return true;
+  }
+};
 const limitedScenario = (scenarioId: string) =>
   SCENARIOS.some((scenario) => scenario.id === scenarioId && scenario.file === null);
 
@@ -407,6 +418,15 @@ function runAgent(): void {
             send({ method: "session/update", params: { sessionId, update } });
             await new Promise((resolve) => setTimeout(resolve, FRAME_DELAY_MS));
           }
+        }
+        if (session.model === "network-drop" && networkIsDown()) {
+          await new Promise((resolve) => setTimeout(resolve, LIMIT_FAILURE_DELAY_MS));
+          throw Object.assign(
+            new Error(
+              "API Error: Can't reach the API server — check your internet or DNS (EAI_AGAIN)",
+            ),
+            { code: -32000 },
+          );
         }
         if (limitedScenario(session.model)) {
           await new Promise((resolve) => setTimeout(resolve, LIMIT_FAILURE_DELAY_MS));
