@@ -17528,13 +17528,13 @@
   "bdae32dec31fc29e": "Levererade senaste dygnet",
   "4e97268cff114a0f": ["Levererade senaste dygnet, det senaste ", ["when"]],
   "310586b81f8214e9": "Kunde inte läsas",
-  "f0c957cc52927ef0": ["At most ", ["count"], " a day"],
-  "bc53e5e368e193ac": ["Environment id ", ["id"]],
+  "f0c957cc52927ef0": ["Högst ", ["count"], " per dag"],
+  "bc53e5e368e193ac": ["Miljö-ID ", ["id"]],
   "ffdacca41b3a9d1f": ["Sluta ta emot meddelanden i ", ["title"]],
   "9a8fb28d671519f0": [
-    "Messages from the other machine reach ",
+    "Meddelanden från den andra datorn når ",
     ["title"],
-    ", which can run commands without asking"
+    ", som kan köra kommandon utan att fråga"
   ],
   "62ab26d95a697fc3": "Välj en tråd som tar emot meddelanden",
   "8b479a8cc85ec5d8": "Sök trådar",

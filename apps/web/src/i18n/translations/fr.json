@@ -17730,13 +17730,13 @@
   "bdae32dec31fc29e": "Remis au cours du dernier jour",
   "4e97268cff114a0f": ["Remis au cours du dernier jour, le dernier ", ["when"]],
   "310586b81f8214e9": "Lecture impossible",
-  "f0c957cc52927ef0": ["At most ", ["count"], " a day"],
-  "bc53e5e368e193ac": ["Environment id ", ["id"]],
+  "f0c957cc52927ef0": ["Au plus ", ["count"], " par jour"],
+  "bc53e5e368e193ac": ["ID de l’environnement ", ["id"]],
   "ffdacca41b3a9d1f": ["Ne plus accepter de messages dans ", ["title"]],
   "9a8fb28d671519f0": [
-    "Messages from the other machine reach ",
+    "Les messages de l’autre machine arrivent dans ",
     ["title"],
-    ", which can run commands without asking"
+    ", qui peut exécuter des commandes sans demander"
   ],
   "62ab26d95a697fc3": "Choisir un fil qui accepte les messages",
   "8b479a8cc85ec5d8": "Rechercher des fils",
