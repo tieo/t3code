@@ -36,6 +36,7 @@ import {
 } from "../voice-input/ComposerDictationControl";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
+import { useSpeechInstallProgress } from "../voice-input/speechInstall";
 
 // The thread composer's editor starts after its attachment button; this keeps the same text inset.
 const EDITOR_LEADING_INSET = 14;
@@ -93,7 +94,12 @@ export function IssueCommentComposer(props: {
     onChangeDraftMessage: changeDraft,
     onChangeSelection: setSelection,
   });
-  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state);
+  const speechInstall = useSpeechInstallProgress();
+  const voicePresentation = resolveVoiceComposerPresentation(
+    voiceInput.state,
+    undefined,
+    speechInstall,
+  );
   // The bars cover the draft from the start of recording until the transcript lands.
   const dictationCoversDraft =
     !voiceInput.draftHadText &&
