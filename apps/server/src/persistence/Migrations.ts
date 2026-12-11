@@ -152,6 +152,7 @@ import Migration0133 from "./Migrations/133_StripStoredToolOutputImageBytes.ts";
 import Migration0134 from "./Migrations/134_ExportOrder.ts";
 import Migration0135 from "./Migrations/135_ExportOrderRestamp.ts";
 import Migration0136 from "./Migrations/136_LinkerOutbox.ts";
+import Migration0137 from "./Migrations/137_LinkerSendHardening.ts";
 import Migration0140 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
 import Migration0141 from "./Migrations/135_ScheduledTaskGateScript.ts";
 import Migration0143 from "./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts";
@@ -294,6 +295,7 @@ const migrationEntries = [
   [134, "ExportOrder", Migration0134],
   [135, "ExportOrderRestamp", Migration0135],
   [136, "LinkerOutbox", Migration0136],
+  [137, "LinkerSendHardening", Migration0137],
   [140, "RefreshLinkLabelSearchText", Migration0140],
   [141, "ScheduledTaskGateScript", Migration0141],
   [143, "DropUnusedNodeAndTurnItemIndexes", Migration0143],

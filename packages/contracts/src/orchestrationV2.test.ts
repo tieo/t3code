@@ -15,7 +15,9 @@ import {
   TurnItemId,
 } from "./index.ts";
 import {
+  isCompactionCommandMessage,
   latestProviderTurnForAttempt,
+  parseGoalCommand,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
@@ -602,6 +604,31 @@ describe("repositoryRewindCheckpoint", () => {
     expect(repositoryRewindCheckpoint(checkpoints, target)?.ordinalWithinScope ?? null).toBe(
       restores,
     );
+  });
+});
+
+describe("text from another machine's agent is never a command", () => {
+  const linkedSender = {
+    environmentId: EnvironmentId.make("e"),
+    threadId: ThreadId.make("r"),
+    title: "x",
+  };
+  it.each(["/goal set x", "/compact", "/clear", "$deploy", "  \n/goal pause", "\n/compact"])(
+    "labels %j and parses it as no command",
+    (text) => {
+      expect(
+        withMessageSenderNote({ createdBy: "agent", creationSource: "mcp", linkedSender }, text),
+      ).toBe(
+        `[T3 Code: the agent in T3 thread "r" on linked environment "e" sent this message, not the user.]\n\n${text}`,
+      );
+      expect(parseGoalCommand({ text, linkedSender })).toBeNull();
+      expect(isCompactionCommandMessage({ role: "user", text, linkedSender })).toBe(false);
+    },
+  );
+
+  it("still reads a person's own /goal and /compact", () => {
+    expect(parseGoalCommand({ text: "/goal set x" })).toEqual({ type: "set", objective: "set x" });
+    expect(isCompactionCommandMessage({ role: "user", text: "/compact" })).toBe(true);
   });
 });
 
