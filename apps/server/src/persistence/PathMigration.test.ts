@@ -268,41 +268,39 @@ it.layer(PathMigration.layer.pipe(Layer.provideMerge(NodeServices.layer)))(
         };
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: databasePath, readonly: true })));
 
-    it.effect(
-      "gives the folder of the project titled differently from the repo its own name",
-      () =>
-        Effect.gen(function* () {
-          const migration = yield* PathMigration.PathMigration;
-          const { stateDir, databasePath } = yield* projectsDb([
-            ["02745696", "Repairipedia", `${CODE}/cardiag-t3-pilot`],
-            ["99f79581", "cardiag", `${CODE}/cardiag`],
-          ]);
-          const moves = [{ from: `${CODE}/cardiag-t3-pilot`, to: `${CODE}/cardiag` }];
-          const input = { databasePath, stateDir, moves, now: NOW };
+    it.effect("gives the folder of the project titled differently from the repo its own name", () =>
+      Effect.gen(function* () {
+        const migration = yield* PathMigration.PathMigration;
+        const { stateDir, databasePath } = yield* projectsDb([
+          ["02745696", "Repairipedia", `${CODE}/cardiag-t3-pilot`],
+          ["99f79581", "cardiag", `${CODE}/cardiag`],
+        ]);
+        const moves = [{ from: `${CODE}/cardiag-t3-pilot`, to: `${CODE}/cardiag` }];
+        const input = { databasePath, stateDir, moves, now: NOW };
 
-          const dry = yield* migration.migrate({ ...input, dryRun: true });
-          assert.deepEqual(dry.moves, [
-            { from: `${CODE}/cardiag-t3-pilot`, to: `${CODE}/cardiag-repairipedia` },
-          ]);
-          assert.deepEqual(dry.renamed, [
-            {
-              from: `${CODE}/cardiag-t3-pilot`,
-              to: `${CODE}/cardiag-repairipedia`,
-              projectId: "02745696",
-              title: "Repairipedia",
-            },
-          ]);
-          assert.lengthOf(dry.collisions, 0);
-          assert.equal(dry.changed.get("projection_projects.workspace_root"), 1);
+        const dry = yield* migration.migrate({ ...input, dryRun: true });
+        assert.deepEqual(dry.moves, [
+          { from: `${CODE}/cardiag-t3-pilot`, to: `${CODE}/cardiag-repairipedia` },
+        ]);
+        assert.deepEqual(dry.renamed, [
+          {
+            from: `${CODE}/cardiag-t3-pilot`,
+            to: `${CODE}/cardiag-repairipedia`,
+            projectId: "02745696",
+            title: "Repairipedia",
+          },
+        ]);
+        assert.lengthOf(dry.collisions, 0);
+        assert.equal(dry.changed.get("projection_projects.workspace_root"), 1);
 
-          yield* migration.migrate({ ...input, dryRun: false });
-          assert.deepEqual(yield* storedState(databasePath), {
-            roots: [`02745696 ${CODE}/cardiag-repairipedia`, `99f79581 ${CODE}/cardiag`],
-            worktrees: [`${CODE}/cardiag-repairipedia/.wt/t3-1`, `${CODE}/cardiag/.wt/t3-1`],
-          });
-          const again = yield* migration.migrate({ ...input, dryRun: false });
-          assert.equal(again.changed.size, 0);
-        }).pipe(Effect.scoped),
+        yield* migration.migrate({ ...input, dryRun: false });
+        assert.deepEqual(yield* storedState(databasePath), {
+          roots: [`02745696 ${CODE}/cardiag-repairipedia`, `99f79581 ${CODE}/cardiag`],
+          worktrees: [`${CODE}/cardiag-repairipedia/.wt/t3-1`, `${CODE}/cardiag/.wt/t3-1`],
+        });
+        const again = yield* migration.migrate({ ...input, dryRun: false });
+        assert.equal(again.changed.size, 0);
+      }).pipe(Effect.scoped),
     );
 
     it.effect("makes a filesystem-safe lower-case name of an awkward title", () =>
