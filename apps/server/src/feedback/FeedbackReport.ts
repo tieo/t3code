@@ -221,6 +221,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 trace",
   "t3 trace summary",
   "t3 doctor",
+  "t3 migrate-paths",
   "t3 policy",
   "t3 policy show",
   "t3 policy check",
