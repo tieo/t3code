@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - A terminal is a property of the raw file descriptor.
+import * as NodeTty from "node:tty";
+
 import {
   AuthMcpClientAccess,
   ENVIRONMENT_NAME_MAX_LENGTH,
@@ -12,6 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as References from "effect/References";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -329,6 +333,38 @@ const environmentUnlinkCommand = Command.make("unlink", {
   ),
 );
 
+export class EnvironmentInboundRefusedError extends Schema.TaggedError<EnvironmentInboundRefusedError>()(
+  "EnvironmentInboundRefusedError",
+  { detail: Schema.String },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
+/** Set in the environment of every agent's shell and tool process, never in a terminal a person opened. */
+const AGENT_ENVIRONMENT_MARKS = ["T3CODE_THREAD_ID", "T3CODE_JOB_ID", "T3CODE_GUARDED_SESSION"];
+/** A script the operator started on purpose sets this, since it has no terminal to show it. */
+export const OPERATOR_ENVIRONMENT_MARK = "T3CODE_OPERATOR";
+
+/**
+ * Why `t3 environment inbound` may not change the switch or the thread list from this process, or
+ * undefined when it may. The command writes the database directly, past the server's access check,
+ * so a thread's agent running it from its shell could widen what another machine reaches.
+ */
+export const inboundWriteRefusal = (input: {
+  readonly environment: NodeJS.ProcessEnv;
+  readonly stdinIsTerminal: boolean;
+}): string | undefined => {
+  if (AGENT_ENVIRONMENT_MARKS.some((name) => (input.environment[name]?.trim() ?? "") !== "")) {
+    return "An agent's shell may not change which threads take messages from another machine. Change it in Settings → Linked environments.";
+  }
+  if (!input.stdinIsTerminal && input.environment[OPERATOR_ENVIRONMENT_MARK] !== "1") {
+    return `Changing which threads take messages from another machine needs a terminal. Run it in one, change it in Settings → Linked environments, or set ${OPERATOR_ENVIRONMENT_MARK}=1 for a script you run yourself.`;
+  }
+  return undefined;
+};
+
 /**
  * Whether the environment linked at `environmentId` may send messages to this one's threads.
  * Off until turned on here; with --thread, only to those threads.
@@ -349,22 +385,33 @@ const environmentInboundCommand = Command.make("inbound", {
     ),
     Flag.atLeast(0),
   ),
-  allowFullAccess: Flag.Boolean("allow-full-access").pipe(
+  allowUnattended: Flag.Boolean("allow-unattended").pipe(
+    Flag.withAlias("allow-full-access"),
     Flag.withDescription(
-      "Confirm that messages from the other machine may reach the threads named with --thread (or every listed thread if none is named) even when they run commands without asking. A listed full-access thread takes nothing until this is given.",
+      "Confirm that messages from the other machine reach the threads named with --thread (or every listed thread if none is named) that can act without asking you. Such a thread takes nothing until this is given; a thread that asks first needs no confirmation.",
     ),
     Flag.withDefault(false),
   ),
 }).pipe(
   Command.withDescription(
-    "Show or change whether a linked environment's agents may send messages to threads here, and search their titles. Off until turned on, and only the threads named with --thread take them.",
+    "Show or change whether a linked environment's agents may send messages to threads here, and search their titles. Off until turned on, and only the threads named with --thread take them. Changing it needs a terminal and is refused inside an agent's shell.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      if (Option.isSome(flags.state)) {
+        const refusal = inboundWriteRefusal({
+          environment: yield* HostProcess.Environment,
+          stdinIsTerminal: yield* Effect.sync(() => NodeTty.isatty(0)),
+        });
+        if (refusal !== undefined) {
+          return yield* new EnvironmentInboundRefusedError({ detail: refusal });
+        }
+      }
       const logLevel = yield* GlobalFlag.LogLevel;
       const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
       return yield* Effect.gen(function* () {
-        const store = LinkerInbound.inboundStore(yield* SqlClient.SqlClient);
+        const sql = yield* SqlClient.SqlClient;
+        const store = LinkerInbound.inboundStore(sql);
         const current = yield* store.get(flags.environmentId);
         if (Option.isNone(flags.state)) {
           yield* Console.log(
@@ -375,17 +422,29 @@ const environmentInboundCommand = Command.make("inbound", {
         // The refusal for an empty whitelist carries its own reason and ends the command with it.
         const threadIds =
           flags.thread.length > 0 ? flags.thread.map((id) => ThreadId.make(id)) : current.threadIds;
+        // Like Settings, a confirmation is kept only for a thread that acts without asking.
+        const supervised =
+          flags.allowUnattended && threadIds.length > 0
+            ? new Set(
+                (yield* sql<{ readonly thread_id: string; readonly runtime_mode: string }>`
+                  SELECT thread_id, runtime_mode FROM orchestration_v2_projection_threads
+                  WHERE thread_id IN ${sql.in(threadIds)}
+                `)
+                  .filter((row) => row.runtime_mode === "approval-required")
+                  .map((row) => row.thread_id),
+              )
+            : new Set<string>();
         const saved = yield* store.set({
           environmentId: flags.environmentId,
           enabled: flags.state.value === "on",
           threadIds,
           // Only an explicit flag adds a confirmation; the stored ones stay for threads still listed.
-          ...(flags.allowFullAccess
+          ...(flags.allowUnattended
             ? {
                 fullAccessThreadIds: [
                   ...new Set([
                     ...current.fullAccessThreadIds,
-                    ...(flags.thread.length > 0 ? threadIds : current.threadIds),
+                    ...threadIds.filter((threadId) => !supervised.has(threadId)),
                   ]),
                 ],
               }
