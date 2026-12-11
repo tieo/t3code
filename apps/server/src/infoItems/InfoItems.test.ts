@@ -793,37 +793,39 @@ it.layer(layer)("InfoItems", (it) => {
     }),
   );
 
-  it.effect("a decision carries a key like any card: a newer one replaces it, ended withdraws it", () =>
-    Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
-      const ask = (text: string) =>
-        infos.tell({
+  it.effect(
+    "a decision carries a key like any card: a newer one replaces it, ended withdraws it",
+    () =>
+      Effect.gen(function* () {
+        const infos = yield* InfoItems.InfoItems;
+        const ask = (text: string) =>
+          infos.tell({
+            threadId: worker,
+            input: { kind: "decide", key: "decide:editor", text, options: ["Build", "Skip"] },
+          });
+        const first = yield* ask("Build the editor?");
+        const second = yield* ask("Build the editor now?");
+        assert.strictEqual(second.replaced?.itemId, first.itemId);
+        const live = (yield* infos.listLive()).items.filter((item) => item.kind === "decide");
+        assert.deepStrictEqual(
+          live.map((item) => item.itemId),
+          [second.itemId],
+        );
+        const ended = yield* infos.tell({
           threadId: worker,
-          input: { kind: "decide", key: "decide:editor", text, options: ["Build", "Skip"] },
+          input: { kind: "result", text: "Built.", key: "decide:editor", ended: true },
         });
-      const first = yield* ask("Build the editor?");
-      const second = yield* ask("Build the editor now?");
-      assert.strictEqual(second.replaced?.itemId, first.itemId);
-      const live = (yield* infos.listLive()).items.filter((item) => item.kind === "decide");
-      assert.deepStrictEqual(
-        live.map((item) => item.itemId),
-        [second.itemId],
-      );
-      const ended = yield* infos.tell({
-        threadId: worker,
-        input: { kind: "result", text: "Built.", key: "decide:editor", ended: true },
-      });
-      assert.strictEqual(ended.withdrawn?.itemId, second.itemId);
-      assert.deepStrictEqual(
-        (yield* infos.listLive()).items.filter((item) => item.kind === "decide"),
-        [],
-      );
-      const history = yield* infos.listHistory();
-      assert.strictEqual(
-        history.find((item) => item.itemId === second.itemId)?.withdrawn?.by,
-        `thread:${worker}`,
-      );
-    }),
+        assert.strictEqual(ended.withdrawn?.itemId, second.itemId);
+        assert.deepStrictEqual(
+          (yield* infos.listLive()).items.filter((item) => item.kind === "decide"),
+          [],
+        );
+        const history = yield* infos.listHistory();
+        assert.strictEqual(
+          history.find((item) => item.itemId === second.itemId)?.withdrawn?.by,
+          `thread:${worker}`,
+        );
+      }),
   );
 
   it.effect("ended with an itemId withdraws a decision that has no key", () =>
@@ -993,7 +995,10 @@ it.layer(layer)("InfoItems", (it) => {
       const refused = yield* infos.restore(told.itemId).pipe(Effect.flip);
       assert.strictEqual(refused._tag, "InfoItemRefusedError");
       // An agent's own withdrawal is not the user's to undo.
-      const other = yield* infos.tell({ threadId: worker, input: { kind: "result", text: "Three" } });
+      const other = yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", text: "Three" },
+      });
       yield* infos.withdraw(other.itemId, { by: `thread:${worker}`, mayChangeAny: false });
       const notUsers = yield* infos.restore(other.itemId).pipe(Effect.flip);
       assert.strictEqual(notUsers._tag, "InfoItemRefusedError");
