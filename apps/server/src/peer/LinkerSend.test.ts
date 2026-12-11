@@ -19,7 +19,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
@@ -1016,7 +1015,6 @@ it.live("a switch the CLI wrote into the database is told to the laptop without 
         laptopServer.outbox.linkers.pipe(
           Effect.repeat({
             until: (all) => all.some((linker) => until(linker.accepting)),
-            schedule: Schedule.spaced(Duration.millis(200)),
           }),
         );
       // The home environment looks for new links every 15 s; its first pull greets with the switch off.
