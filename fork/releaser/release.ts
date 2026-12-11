@@ -90,22 +90,28 @@ function smokeToolsInArchive(archive: string, repo: string): void {
         throw new Error(`tools smoke: ${name} is not executable`);
       }
     }
-    const usage = NodeChildProcess.spawnSync("python3", [
-      NodePath.join(tools, "t3-restart-when-idle.py"),
-      "--help",
-    ], { encoding: "utf8" });
+    const usage = NodeChildProcess.spawnSync(
+      "python3",
+      [NodePath.join(tools, "t3-restart-when-idle.py"), "--help"],
+      { encoding: "utf8" },
+    );
     if (usage.status !== 0 || !usage.stdout.includes("Usage: t3-restart-when-idle")) {
-      throw new Error(`tools smoke: t3-restart-when-idle --help exited ${usage.status}\n${usage.stdout}${usage.stderr}`);
+      throw new Error(
+        `tools smoke: t3-restart-when-idle --help exited ${usage.status}\n${usage.stdout}${usage.stderr}`,
+      );
     }
     const settings = NodePath.join(scratch, "settings.json");
     const rules = NodePath.join(scratch, "rules.md");
     run("node", [NodePath.join(tools, "t3-instruction-files.cjs"), settings, rules]);
-    const synced = (JSON.parse(NodeFS.readFileSync(settings, "utf8")) as { agentInstructionFiles?: unknown })
-      .agentInstructionFiles;
+    const synced = (
+      JSON.parse(NodeFS.readFileSync(settings, "utf8")) as { agentInstructionFiles?: unknown }
+    ).agentInstructionFiles;
     if (JSON.stringify(synced) !== JSON.stringify([rules])) {
       throw new Error(`tools smoke: t3-instruction-files wrote ${JSON.stringify(synced)}`);
     }
-    log(`Tools in the archive: ${shippedTools(repo).join(", ")}; --help and instruction sync ran from it.`);
+    log(
+      `Tools in the archive: ${shippedTools(repo).join(", ")}; --help and instruction sync ran from it.`,
+    );
   } finally {
     NodeFS.rmSync(scratch, { recursive: true, force: true });
   }
