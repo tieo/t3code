@@ -17832,13 +17832,13 @@
   "bdae32dec31fc29e": "Entregues no último dia",
   "4e97268cff114a0f": ["Entregues no último dia, a última ", ["when"]],
   "310586b81f8214e9": "Não foi possível ler",
-  "f0c957cc52927ef0": ["At most ", ["count"], " a day"],
-  "bc53e5e368e193ac": ["Environment id ", ["id"]],
+  "f0c957cc52927ef0": ["No máximo ", ["count"], " por dia"],
+  "bc53e5e368e193ac": ["ID do ambiente ", ["id"]],
   "ffdacca41b3a9d1f": ["Parar de aceitar mensagens em ", ["title"]],
   "9a8fb28d671519f0": [
-    "Messages from the other machine reach ",
+    "As mensagens da outra máquina chegam a ",
     ["title"],
-    ", which can run commands without asking"
+    ", que pode executar comandos sem perguntar"
   ],
   "62ab26d95a697fc3": "Escolher uma conversa que aceita mensagens",
   "8b479a8cc85ec5d8": "Pesquisar threads",
