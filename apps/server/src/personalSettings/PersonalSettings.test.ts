@@ -389,7 +389,9 @@ describe("personal settings between server and the work laptop", () => {
         expect((yield* seed.settings.getSettings).defaultRuntimeMode).toBe(
           DEFAULT_SERVER_SETTINGS.defaultRuntimeMode,
         );
-        expect((yield* seed.personal.document).entries["server.defaultRuntimeMode"]).toBeUndefined();
+        expect(
+          (yield* seed.personal.document).entries["server.defaultRuntimeMode"],
+        ).toBeUndefined();
       }),
     ),
   );
