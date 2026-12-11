@@ -345,7 +345,7 @@ export class EnvironmentInboundRefusedError extends Schema.TaggedError<Environme
 /** Set in the environment of every agent's shell and tool process, never in a terminal a person opened. */
 const AGENT_ENVIRONMENT_MARKS = ["T3CODE_THREAD_ID", "T3CODE_JOB_ID", "T3CODE_GUARDED_SESSION"];
 /** A script the operator started on purpose sets this, since it has no terminal to show it. */
-export const OPERATOR_ENVIRONMENT_MARK = "T3CODE_OPERATOR";
+const OPERATOR_ENVIRONMENT_MARK = "T3CODE_OPERATOR";
 
 /**
  * Why `t3 environment inbound` may not change the switch or the thread list from this process, or
