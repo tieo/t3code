@@ -11,9 +11,9 @@ t3-restart-monitor reports, and restarts anyway only once the build has waited
 
 Usage: t3-restart-when-idle <declared t3 binary> <statev2.sqlite> [<unit> --user] [--env KEY=VALUE ...] [--restart-after MINUTES]
 
-Without a unit it watches t3-code-pilot.service of the system manager; with a
-unit, that unit of the system manager, and with --user that unit of the calling
-user's manager.
+Without a unit it watches $T3_SERVER_UNIT, else t3-code.service, of the system
+manager; with a unit, that unit of the system manager, and with --user that
+unit of the calling user's manager.
 """
 import os
 import sqlite3
@@ -22,9 +22,9 @@ import sys
 import time
 
 ACTIVE = ("queued", "preparing", "starting", "running", "waiting")
-UNIT = "t3-code-pilot.service"
+UNIT = os.environ.get("T3_SERVER_UNIT") or "t3-code.service"
 SYSTEMCTL = ["systemctl"]
-MARK = "/run/t3-code-pilot-restart-pending"
+MARK = f"/run/{UNIT.removesuffix('.service')}-restart-pending"
 
 
 def running_pid() -> str | None:
