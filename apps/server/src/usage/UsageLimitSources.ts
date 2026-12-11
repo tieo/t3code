@@ -5,6 +5,7 @@ import {
   type UsageLimitSourceConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
   type ProviderDriverKind,
+  type ServerProvider,
   type ServerSettings,
   UsageLimitSourceConfig,
   settingsSecretLiteral,
@@ -12,7 +13,7 @@ import {
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes } from "@t3tools/shared/usageLimits";
+import { hubRoutes, instanceHubs } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -431,6 +432,72 @@ export const layerResetFallback = Layer.effect(
           model,
           DateTime.toEpochMillis(yield* DateTime.now),
         );
+      }),
+    };
+  }),
+);
+
+/**
+ * Providers with each model whose hub pool is spent shown as a full window. An instance sent to a
+ * hub reads no local limits, so without this a spent pool shows as unknown and passes for a seat
+ * a thread can move to.
+ */
+export function withHubPoolReadings(
+  providers: ReadonlyArray<ServerProvider>,
+  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
+  now: number,
+): ReadonlyArray<ServerProvider> {
+  return providers.map((provider) => {
+    const hubs = instanceHubs(provider, sources);
+    if (hubs.length === 0) return provider;
+    const windows = provider.models.flatMap((model) => {
+      const resetsAt = hubPoolResetAt(hubs, provider.driver, model.slug, now);
+      return resetsAt === null
+        ? []
+        : [
+            {
+              id: `hub-pool:${model.slug}`,
+              kind: "other" as const,
+              label: "Hub pool",
+              usedPercent: 100,
+              modelIds: [model.slug],
+              resetsAt,
+            },
+          ];
+    });
+    if (windows.length === 0) return provider;
+    const own = provider.usageLimits;
+    const readable = own !== undefined && own.unavailable === undefined && !own.needsUsageAccess;
+    return {
+      ...provider,
+      usageLimits: {
+        checkedAt: readable ? own.checkedAt : DateTime.formatIso(DateTime.makeUnsafe(now)),
+        windows: [...(readable ? own.windows : []), ...windows],
+      },
+    };
+  });
+}
+
+/** Adds the hubs' spent pools to a provider list, as {@link withHubPoolReadings}. */
+export class HubPoolReadings extends Context.Reference<{
+  readonly apply: (
+    providers: ReadonlyArray<ServerProvider>,
+    now: number,
+  ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
+}>("t3/usage/HubPoolReadings", {
+  defaultValue: () => ({ apply: (providers) => Effect.succeed(providers) }),
+}) {}
+
+export const layerHubPoolReadings = Layer.effect(
+  HubPoolReadings,
+  Effect.gen(function* () {
+    const sources = yield* UsageLimitSources;
+    return {
+      apply: Effect.fn("HubPoolReadings.apply")(function* (
+        providers: ReadonlyArray<ServerProvider>,
+        now: number,
+      ) {
+        return withHubPoolReadings(providers, yield* sources.current, now);
       }),
     };
   }),

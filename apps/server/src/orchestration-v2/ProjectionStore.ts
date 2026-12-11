@@ -251,6 +251,13 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 export const SEAT_MOVE_COMMAND_PREFIX = "seat-move:";
 export const LIMIT_CHAIN_COMMAND_PREFIX = "limit-chain:";
 
+/**
+ * How long a usage-limit failure that reports no reset time counts: it can send its thread to
+ * another seat and keeps that seat off the thread's later picks, but a failure this old says
+ * nothing about the seat now.
+ */
+export const UNKNOWN_RESET_HOLD_MS = 30 * 60_000;
+
 export interface ProjectionSeatMoveContext {
   readonly failedInstanceId: ProviderInstanceId;
   /** The model the failed run used, when its run records one. */
@@ -265,6 +272,8 @@ export interface ProjectionSeatMoveContext {
   /** The thread's latest model or seat change was a usage-limit move of the server, not a pick. */
   readonly movedByServer?: boolean;
   readonly projectId?: ProjectId;
+  /** The mode the thread runs in; a seat that lacks it would clamp the thread to approval-required. */
+  readonly runtimeMode?: OrchestrationV2ThreadShell["runtimeMode"];
 }
 
 /**
@@ -6286,13 +6295,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND json_valid(item.payload_json)
             AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
-            AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
             AND (
-              julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
-              -- A delegate the provider refused past the reported reset retries for a while.
+              -- No reset time reported: waiting for one cannot be armed, but a move needs none.
+              (
+                json_extract(item.payload_json, '$.failure.resetAt') IS NULL
+                AND julianday(r.completed_at) + ${UNKNOWN_RESET_HOLD_MS / 86_400_000} > julianday(${DateTime.formatIso(options.now)})
+              )
               OR (
-                json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-                AND julianday(${DateTime.formatIso(options.now)}) - julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= 2
+                json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
+                AND (
+                  julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
+                  -- A delegate the provider refused past the reported reset retries for a while.
+                  OR (
+                    json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                    AND julianday(${DateTime.formatIso(options.now)}) - julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= 2
+                  )
+                )
               )
             )
             AND (
@@ -6307,7 +6325,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
               )
               OR (
-                (
+                json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
+                AND (
                   json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
                   OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
                 )
@@ -6342,7 +6361,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       IS NOT json_extract(r.payload_json, '$.providerInstanceId')
                   )
                 )
-                AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
+                AND (
+                  json_extract(item.payload_json, '$.failure.resetAt') IS NULL
+                  OR julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)})
+                )
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent
                   WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
@@ -6426,6 +6448,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           currentModelSelection: thread.modelSelection,
           limitedInstances,
           ...(thread.projectId === undefined ? {} : { projectId: thread.projectId }),
+          runtimeMode: thread.runtimeMode,
           movedByServer:
             lastCommandId.startsWith(SEAT_MOVE_COMMAND_PREFIX) ||
             lastCommandId.startsWith(LIMIT_CHAIN_COMMAND_PREFIX),
@@ -6440,10 +6463,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const limitedRows = yield* sql<{
           readonly instance_id: string | null;
           readonly reset_at: string | null;
+          readonly completed_at: string | null;
           readonly model: string | null;
         }>`
           SELECT json_extract(run.payload_json, '$.providerInstanceId') AS instance_id,
             json_extract(failure.payload_json, '$.failure.resetAt') AS reset_at,
+            run.completed_at AS completed_at,
             json_extract(run.payload_json, '$.modelSelection.model') AS model
           FROM orchestration_v2_projection_turn_items failure
           INNER JOIN orchestration_v2_projection_runs run ON run.run_id = failure.run_id
@@ -6453,19 +6478,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
               ELSE 0 END
             AND failure.thread_id = ${input.threadId}
-            AND julianday(json_extract(failure.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(input.now)})
+            AND (
+              julianday(json_extract(failure.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(input.now)})
+              -- No reset time reported: the failure holds its seat off for a while after it ended.
+              OR (
+                json_extract(failure.payload_json, '$.failure.resetAt') IS NULL
+                AND julianday(run.completed_at) + ${UNKNOWN_RESET_HOLD_MS / 86_400_000} > julianday(${DateTime.formatIso(input.now)})
+              )
+            )
         `;
-        return limitedRows.flatMap((limited) =>
-          limited.instance_id === null || limited.reset_at === null
+        return limitedRows.flatMap((limited) => {
+          const resetAt =
+            limited.reset_at ??
+            (limited.completed_at === null
+              ? null
+              : DateTime.formatIso(
+                  DateTime.makeUnsafe(Date.parse(limited.completed_at) + UNKNOWN_RESET_HOLD_MS),
+                ));
+          return limited.instance_id === null || resetAt === null
             ? []
             : [
                 {
                   instanceId: ProviderInstanceId.make(limited.instance_id),
-                  resetAt: limited.reset_at,
+                  resetAt,
                   ...(limited.model === null ? {} : { model: limited.model }),
                 },
-              ],
-        );
+              ];
+        });
       },
     );
 

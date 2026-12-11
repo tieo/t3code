@@ -8749,6 +8749,78 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("a usage limit with no reset time can move its thread, while it is fresh", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("limit-no-reset");
+      const original = (yield* store.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      yield* store.apply({
+        id: EventId.make("event:limit-no-reset:error"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("limit-no-reset:error"),
+          threadId,
+          runId: original.id,
+          nodeId: original.rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "failed" as const,
+          title: "Usage limit reached",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "error" as const,
+          failure: {
+            class: "usage_limit" as const,
+            message: "Rate limited.",
+            resetAt: null,
+            code: "QUOTA_EXHAUSTED",
+            retryable: true,
+          },
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("event:limit-no-reset:run"),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...original, status: "failed" as const, completedAt: now },
+      });
+      const options = { now, autoResume: true, snooze: true };
+      const candidate = (overrides: Partial<typeof options & { move: boolean }>) =>
+        store
+          .getLimitRecoveryCandidates({ ...options, ...overrides })
+          .pipe(Effect.map((rows) => rows.find((row) => row.id === threadId)));
+      // Waiting for a reset needs a time; only moving does.
+      assert.isUndefined(yield* candidate({ move: false }));
+      assert.strictEqual((yield* candidate({ move: true }))?.usageLimitResetAt, null);
+      const context = yield* store.getSeatMoveContext({
+        threadId,
+        runId: original.id,
+        now,
+      });
+      assert.strictEqual(context?.runtimeMode, "full-access");
+      // The seat stays off the thread's later picks for a while, so two seats cannot bounce it.
+      const [held] = yield* store.getThreadUsageLimits({ threadId, now });
+      assert.strictEqual(held?.instanceId, original.providerInstanceId);
+      assert.strictEqual(
+        Date.parse(held!.resetAt) - DateTime.toEpochMillis(now),
+        ProjectionStore.UNKNOWN_RESET_HOLD_MS,
+      );
+      const later = DateTime.add(now, {
+        milliseconds: ProjectionStore.UNKNOWN_RESET_HOLD_MS + 1000,
+      });
+      assert.isUndefined(yield* candidate({ move: true, now: later }));
+      assert.deepStrictEqual(yield* store.getThreadUsageLimits({ threadId, now: later }), []);
+    }),
+  );
+
   it.effect("projects only the latest failed root turn's limit into SQL and memory shells", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
