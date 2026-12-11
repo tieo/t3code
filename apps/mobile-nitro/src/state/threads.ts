@@ -32,6 +32,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   sentModelPickBasis,
   threadModelSelection,
+  threadPickAppliesNow,
 } from "@t3tools/client-runtime/state/composer-model-pick";
 import { Atom } from "effect/reactivity";
 
@@ -191,9 +192,9 @@ export function installComposerModelPickReconciliation() {
 }
 
 /**
- * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick on the thread's own
- * provider instance is saved on the thread at once; one on another instance replaces the live
- * session, so it waits in the composer for the next message.
+ * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick that
+ * `threadPickAppliesNow` accepts is saved on the thread at once, any other waits in the composer
+ * for the next message.
  */
 export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection) {
   const pick = { ...modelSelection };
@@ -203,7 +204,7 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
     modelSelection: pick,
   }));
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  if (thread?.modelSelection.instanceId !== pick.instanceId) return;
+  if (!thread || !threadPickAppliesNow(thread, pick)) return;
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, modelSelection: pick },
