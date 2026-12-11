@@ -141,6 +141,8 @@ import { ComposerFeedback } from "./ComposerFeedback.tsx";
 import { ComposerUsageLimits } from "./ComposerUsageLimits.tsx";
 import { useDictation } from "./dictation.ts";
 import type { VoiceUnavailableReason } from "../voice/voiceUnavailable.ts";
+import { useSpeechInstallProgress } from "../voice/speechInstall.ts";
+import { installLabel } from "../voice/voiceInputPresentation.ts";
 import {
   type ComposerSendPresentation,
   FOLLOW_UP_ACTION_LABEL,
@@ -667,6 +669,7 @@ export function Composer(props: {
 
   const dictation = useDictation({
     ownerKey: composerKey,
+    environmentId,
     label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     read: () => {
       const text = draftRef.current;
@@ -685,6 +688,8 @@ export function Composer(props: {
       }
     },
   });
+  const speechInstall = useSpeechInstallProgress();
+  const installText = installLabel(speechInstall, m);
   const phase = dictation.state.phase;
   const capturing = phase === "preparing" || phase === "recording";
   const transcribing = phase === "transcribing" || phase === "post-processing";
@@ -1335,12 +1340,17 @@ export function Composer(props: {
                     {formatElapsed(dictation.elapsedSeconds)}
                   </Text>
                   <Waveform levels={dictation.levels} />
+                  {installText ? (
+                    <Text fontSize={13} color={theme.secondary}>
+                      {installText}
+                    </Text>
+                  ) : null}
                 </View>
               ) : (
                 <>
                   {expanded ? null : attachButton}
                   <ComposerEditor
-                    placeholder={transcribing ? m(msg("Transcribing")) : placeholder}
+                    placeholder={transcribing ? (installText ?? m(msg("Transcribing"))) : placeholder}
                     textColor={theme.foreground}
                     placeholderColor={theme.secondary}
                     fontSize={FONT_SIZE}

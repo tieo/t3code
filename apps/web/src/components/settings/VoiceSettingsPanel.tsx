@@ -97,7 +97,6 @@ import { ComposerSpeechRecordingPill } from "../chat/ComposerSpeechButton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { SpeechProviderIcon as CloudSpeechLogo } from "./SpeechProviderIcon";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import { VoiceInputSetup } from "../chat/VoiceInputSetup";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
@@ -1236,21 +1235,6 @@ function TranscriptionTest(props: {
           </div>
         ) : null}
       </ModelCard>
-      <VoiceInputSetup
-        environmentId={speech.transcriptionEnvironmentId}
-        open={speech.setup.open}
-        step={speech.setup.step}
-        status={speech.status}
-        model={speech.setup.model}
-        language={speech.setup.language}
-        downloading={speech.setup.downloading}
-        error={speech.setup.error}
-        onOpenChange={speech.setup.setOpen}
-        onRetryCatalog={speech.setup.retryCatalog}
-        onDownload={() => void speech.setup.download()}
-        onCancelDownload={() => void speech.setup.cancelDownload()}
-        onStartRecording={() => void speech.setup.startRecording()}
-      />
     </SettingsSearchTarget>
   );
 }

@@ -21,7 +21,7 @@ export function formatVoiceElapsed(seconds: number): string {
   return `${Math.floor(clamped / 60)}:${String(clamped % 60).padStart(2, "0")}`;
 }
 
-function installLabel(install: SpeechModelInstallProgress | null, resolve: MessageResolver) {
+export function installLabel(install: SpeechModelInstallProgress | null, resolve: MessageResolver) {
   if (!install) return null;
   const fraction = speechModelInstallFraction(install);
   return fraction === null
