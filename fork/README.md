@@ -87,7 +87,8 @@ the host's Node binary and the archive copies libatomic out of its Ubuntu packag
 runs `check:changed` against the base and the test suite of every workspace package
 but the evals, all to the end, and stops before the build with the list of every
 failing test; each log stays under `~/scratch/fork-release/logs/<tag>`. After the
-build and the smoke test it copies the archive back, verifies `SHA256SUMS` and creates the
+build it adds `fork/tools` to the archive as `tools/` ([tools README](tools/README.md)) and, after the
+smoke test, checks the files in it and runs two of them. It then copies the archive back, verifies `SHA256SUMS` and creates the
 `fork-<base>-<sha>` release. The host keeps its clone, caches and outputs under
 `~/scratch/fork-release`; a failed build keeps its worktree there.
 
