@@ -670,6 +670,8 @@ async function release(values: Map<string, string | true>): Promise<void> {
   const toolDir = "scratch/fork-release/tool";
   run("ssh", [host, `mkdir -p ${toolDir}`]);
   run("scp", ["-q", ...TOOL_FILES.map((f) => NodePath.join(HERE, f)), `${host}:${toolDir}/`]);
+  // release.ts requires "../connect-config.cjs" from the tool folder, so it ships one level up.
+  run("scp", ["-q", NodePath.join(HERE, "../connect-config.cjs"), `${host}:${toolDir}/../`]);
 
   const node = heavyHostNode(host);
   const output = await new Promise<string>((resolve, reject) => {
