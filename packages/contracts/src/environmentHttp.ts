@@ -1085,6 +1085,15 @@ export class EnvironmentVoiceHttpApi extends HttpApiGroup.make("voice")
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
+    // Installs only the model this environment dictates with, never one the caller names, so
+    // operate scope can start the first-use install that Settings → Voice needs write scope for.
+    HttpApiEndpoint.post("installModel", "/api/voice/models/install", {
+      headers: OptionalBearerHeaders,
+      success: EnvironmentSpeechStatus,
+      error: [...EnvironmentScopedOperationErrors, EnvironmentRequestInvalidError],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
     HttpApiEndpoint.post("unloadModel", "/api/voice/models/unload", {
       headers: OptionalBearerHeaders,
       success: Schema.Void,

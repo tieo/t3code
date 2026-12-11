@@ -405,6 +405,13 @@ export const speechHttpApiLayer = HttpApiBuilder.group(
         }),
       )
       .handle(
+        "installModel",
+        Effect.fn("environment.voice.installModel")(function* (args) {
+          yield* guard(args.endpoint.name);
+          return yield* speech.installModel.pipe(mapSpeechError);
+        }),
+      )
+      .handle(
         "unloadModel",
         Effect.fn("environment.voice.unloadModel")(function* (args) {
           yield* guard(args.endpoint.name, AuthSettingsWriteScope);

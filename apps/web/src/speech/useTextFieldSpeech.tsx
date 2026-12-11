@@ -88,7 +88,7 @@ export function TextFieldSpeechControls({
       <ComposerSpeechRecordingPill
         size="compact"
         state={speech.state}
-        progress={null}
+        progress={speech.install}
         level={speech.level}
         finishShortcutLabel={speech.shortcutLabel}
         cancelShortcutLabel="Esc"

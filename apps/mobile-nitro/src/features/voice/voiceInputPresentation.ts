@@ -1,4 +1,8 @@
-import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
+import {
+  speechModelInstallFraction,
+  type SpeechModelInstallProgress,
+  type VoiceInputState,
+} from "@t3tools/client-runtime/voice-input";
 import { msg } from "gt-i18n";
 
 import { m, type MessageResolver } from "../../i18n/messages.ts";
@@ -17,11 +21,21 @@ export function formatVoiceElapsed(seconds: number): string {
   return `${Math.floor(clamped / 60)}:${String(clamped % 60).padStart(2, "0")}`;
 }
 
+function installLabel(install: SpeechModelInstallProgress | null, resolve: MessageResolver) {
+  if (!install) return null;
+  const fraction = speechModelInstallFraction(install);
+  return fraction === null
+    ? resolve(msg("Preparing the speech model…"))
+    : resolve(msg`Downloading speech model ${{ percent: Math.min(99, Math.floor(fraction * 100)) }}%`);
+}
+
 export function resolveVoiceComposerPresentation(
   state: VoiceInputState,
   elapsedSeconds: number,
   resolve: MessageResolver = m,
+  install: SpeechModelInstallProgress | null = null,
 ): VoiceComposerPresentation {
+  const installing = installLabel(install, resolve);
   switch (state.phase) {
     case "idle":
       return {
@@ -66,7 +80,7 @@ export function resolveVoiceComposerPresentation(
         trailingAction: "confirm",
         showsSend: false,
         statusKind: "active",
-        statusLabel: resolve(msg({ context: "voice input status" })`Transcribing`),
+        statusLabel: installing ?? resolve(msg({ context: "voice input status" })`Transcribing`),
         confirmationEnabled: false,
       };
   }

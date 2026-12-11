@@ -1,5 +1,6 @@
 import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import {
+  ensureEnvironmentSpeechModel,
   requireCloudSpeechKey,
   transcribeCloudPcm,
   getEnvironmentSpeechStatus,
@@ -7,6 +8,7 @@ import {
   openSpeechStream,
   throwIfVoiceTranscriptionAborted,
   transcribeEnvironmentPcm,
+  type SpeechModelInstallProgress,
   type VoiceInputErrorCode,
   VoiceTranscriptionError,
   type VoiceTranscriptionOptions,
@@ -41,6 +43,8 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly onLevel: (level: number) => void;
   readonly onDurationLimit: () => void;
   readonly onText: (text: SpeechStreamText) => void;
+  /** The environment's progress installing its model on first use; null once that is over. */
+  readonly onInstallProgress: (progress: SpeechModelInstallProgress | null) => void;
   readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
 }) {
   return createBrowserPcmCapture(input, async (options, canStream) => {
@@ -100,17 +104,24 @@ export function createBrowserVoiceInputPlatform(input: {
         transcribe: transcribeRecording,
       };
     }
-    const status = await runEnvironmentSpeech(getEnvironmentSpeechStatus(input.prepared), options);
+    let status = await runEnvironmentSpeech(getEnvironmentSpeechStatus(input.prepared), options);
     throwIfVoiceTranscriptionAborted(options.signal);
     onStatus?.(status);
     throwIfVoiceTranscriptionAborted(options.signal);
     if (!status.supported)
       throw new VoiceTranscriptionError({ code: "unavailable", message: status.reason });
-    if (status.state === "missing-model")
-      throw new VoiceTranscriptionError({
-        code: "unavailable",
-        message: m(msg("Could not start voice input")),
-      });
+    if (status.state === "missing-model") {
+      // Recording is already running; the transcript waits for the environment's own install.
+      try {
+        status = await runEnvironmentSpeech(
+          ensureEnvironmentSpeechModel(input.prepared, input.onInstallProgress),
+          options,
+        );
+      } finally {
+        input.onInstallProgress(null);
+      }
+      throwIfVoiceTranscriptionAborted(options.signal);
+    }
     const language = status.languages
       ? effectiveSpeechLanguage(
           {

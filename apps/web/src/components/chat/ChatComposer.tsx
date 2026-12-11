@@ -4704,7 +4704,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       <>
                         <ComposerSpeechRecordingPill
                           state={speechInput.state}
-                          progress={null}
+                          progress={speechInput.install}
                           finishShortcutLabel={dictationShortcutLabel}
                           cancelShortcutLabel="Esc"
                           level={speechInput.level}

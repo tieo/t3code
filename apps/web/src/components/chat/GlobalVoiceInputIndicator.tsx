@@ -18,7 +18,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
   const session = useRetainedVoiceInputSession(useVoiceTranscriptionDestination());
   const { state, target, recordingStartedAt } = useVoiceInputSessionSnapshot(session);
   const presented = useVoiceOwnerPresented(target?.ownerKey ?? null);
-  const { level } = useVoiceInputSessionActivity(
+  const { level, install } = useVoiceInputSessionActivity(
     hidden || presented ? null : session,
     target?.ownerKey ?? null,
   );
@@ -39,7 +39,7 @@ export function GlobalVoiceInputIndicator({ hidden = false }: { hidden?: boolean
         </Button>
         <ComposerSpeechRecordingPill
           state={state}
-          progress={null}
+          progress={install}
           level={level}
           recordingStartedAt={recordingStartedAt}
           onStart={() => void session.start(target)}

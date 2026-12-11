@@ -5,6 +5,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { hideVoicePill, showVoicePill } from "../../ui/uikit.ts";
 import { formatVoiceElapsed, resolveVoiceComposerPresentation } from "./voiceInputPresentation.ts";
+import { useSpeechInstallProgress } from "./speechInstall.ts";
 import { useGlobalVoiceInput } from "./voiceSession.ts";
 
 /**
@@ -16,7 +17,8 @@ export function GlobalVoiceInputControl() {
   const voice = useGlobalVoiceInput();
   const m = useMessages();
   const shownRef = useRef(false);
-  const presentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds, m);
+  const speechInstall = useSpeechInstallProgress();
+  const presentation = resolveVoiceComposerPresentation(voice.state, voice.elapsedSeconds, m, speechInstall);
   const visible =
     presentation.statusLabel !== null &&
     !(voice.ownerKey !== null && voice.focusedOwners.has(voice.ownerKey));
