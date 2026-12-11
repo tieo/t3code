@@ -102,7 +102,12 @@ export function IssueCommentComposer(props: {
   const navigation = useNavigation();
   const openVoiceSettings = () => navigation.navigate("SettingsVoice");
   const speechInstall = useSpeechInstallProgress();
-  const voicePresentation = resolveVoiceComposerPresentation(voiceInput.state, voiceInput.elapsedSeconds, undefined, speechInstall);
+  const voicePresentation = resolveVoiceComposerPresentation(
+    voiceInput.state,
+    voiceInput.elapsedSeconds,
+    undefined,
+    speechInstall,
+  );
   const dictating = voicePresentation.statusKind === "active";
   const {
     startRef: dictationStartRef,
