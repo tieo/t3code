@@ -6,6 +6,9 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
+import type { EnvironmentId } from "@t3tools/contracts";
+
+import { adoptHostVoiceDestination } from "../../state/voice.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
 import { resolvePendingVoiceSend } from "../voice/voiceInputPresentation.ts";
 import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "../../state/voice.ts";
@@ -41,6 +44,8 @@ export type Dictation = {
  */
 export function useDictation(draft: {
   readonly ownerKey: string;
+  /** The host this thread runs on; dictation goes there until a destination is chosen. */
+  readonly environmentId?: EnvironmentId | null;
   readonly label: string;
   readonly read: () => VoiceDraftSnapshot;
   readonly commit: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
@@ -79,7 +84,7 @@ export function useDictation(draft: {
       const captured = draftRef.current;
       if (voiceInputBlocksSubmission(globalVoiceSession.getSnapshot().state)) return;
       const startSnapshot = captured.read();
-      void globalVoiceSession.start({
+      const begin = () => globalVoiceSession.start({
         ownerKey: captured.ownerKey,
         label: captured.label,
         readDraft: () => ({
@@ -94,6 +99,9 @@ export function useDictation(draft: {
           captured.commit(text, selection);
         },
       });
+      void (captured.environmentId
+        ? adoptHostVoiceDestination(captured.environmentId).then(begin, begin)
+        : begin());
     },
     stop: () => globalVoiceSession.stop(),
     dismissError: () => globalVoiceSession.cancel(draft.ownerKey),

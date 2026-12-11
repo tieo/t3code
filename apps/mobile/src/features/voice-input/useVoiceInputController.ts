@@ -5,6 +5,7 @@ import {
   voiceInputBlocksSubmission,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
+import type { EnvironmentId } from "@t3tools/contracts";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { rootNavigationRef } from "../../lib/rootNavigation";
@@ -12,13 +13,19 @@ import { isNewTaskDraftKey } from "../../state/new-task-draft-key";
 import { selectedIssueKeyOf } from "../issues/issueParams";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useGlobalVoiceInput, voiceInputAvailableAtom } from "./VoiceInputProvider";
-import { prewarmVoiceDestination, voicePrewarmConnectionAtom } from "./voiceDestination";
+import {
+  adoptHostVoiceDestination,
+  prewarmVoiceDestination,
+  voicePrewarmConnectionAtom,
+} from "./voiceDestination";
 import { createVoiceInputTarget } from "./voiceInputSession";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
 export function useVoiceInputController(input: {
   readonly ownerKey: string | null;
+  /** The host this draft's thread runs on; dictation goes there until a destination is chosen. */
+  readonly environmentId?: EnvironmentId | null;
   readonly label: string;
   readonly readDraftMessage: () => string | null;
   readonly selection: ComposerEditorSelection;
@@ -56,6 +63,7 @@ export function useVoiceInputController(input: {
     const { ownerKey } = captured;
     if (!ownerKey || captured.disabled) return;
     const ownsDraft = () => mounted.current && latestInput.current.ownerKey === ownerKey;
+    if (captured.environmentId) adoptHostVoiceDestination(captured.environmentId);
     void session.start({
       ...createVoiceInputTarget(
         ownerKey,
