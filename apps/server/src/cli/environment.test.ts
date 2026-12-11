@@ -17,6 +17,7 @@ import { Command } from "effect/cli";
 import { cli } from "../binCli.ts";
 import * as ServerConfig from "../config.ts";
 import { descriptorOf, servePeer } from "../peer/PeerLinks.testkit.ts";
+import { inboundWriteRefusal } from "./environment.ts";
 
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 
@@ -141,3 +142,65 @@ it.effect("links a file of environments, reports each line, and fails when one d
     }),
   ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
 );
+
+it.effect(
+  "an agent's shell cannot change which threads take messages; the listing stays open",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-environment-inbound-" });
+        const inbound = (environment: NodeJS.ProcessEnv, ...args: ReadonlyArray<string>) =>
+          runCli([
+            "environment",
+            "inbound",
+            "environment-laptop",
+            ...args,
+            "--base-dir",
+            baseDir,
+          ]).pipe(Effect.provideService(HostProcess.Environment, environment));
+        const listed = TestConsole.logLines.pipe(
+          Effect.map((lines) => String(lines.filter((line) => typeof line === "string").at(-1))),
+        );
+
+        // Not even the operator mark helps a process that carries an agent's thread.
+        for (const args of [["on", "--thread", "thread:x"], ["off"]]) {
+          const refused = yield* inbound(
+            { T3CODE_THREAD_ID: "thread:agent", T3CODE_OPERATOR: "1" },
+            ...args,
+          ).pipe(Effect.flip);
+          expect(refused).toMatchObject({ _tag: "EnvironmentInboundRefusedError" });
+          expect(refused.message).toContain("Settings → Linked environments");
+        }
+        yield* inbound({ T3CODE_THREAD_ID: "thread:agent" });
+        expect(yield* listed).toContain("refuses messages, no thread chosen");
+
+        // A script the operator marked, and the old flag name for the same confirmation.
+        yield* inbound(
+          { T3CODE_OPERATOR: "1" },
+          "on",
+          "--thread",
+          "thread:x",
+          "--allow-full-access",
+        );
+        expect(yield* listed).toContain("now takes messages, only for thread:x");
+        yield* inbound({ T3CODE_THREAD_ID: "thread:agent" });
+        expect(yield* listed).toContain("takes messages, only for thread:x");
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(layerCliRuntime, TestConsole.layer))),
+);
+
+it("changing the inbound list needs a terminal or the operator's mark, and no agent mark", () => {
+  const refusal = (environment: NodeJS.ProcessEnv, stdinIsTerminal: boolean) =>
+    inboundWriteRefusal({ environment, stdinIsTerminal });
+  expect(refusal({}, true)).toBeUndefined();
+  expect(refusal({ T3CODE_OPERATOR: "1" }, false)).toBeUndefined();
+  expect(refusal({}, false)).toContain("needs a terminal");
+  for (const mark of ["T3CODE_THREAD_ID", "T3CODE_JOB_ID", "T3CODE_GUARDED_SESSION"]) {
+    expect(refusal({ [mark]: "x" }, true), mark).toContain("An agent's shell");
+    expect(refusal({ [mark]: "x", T3CODE_OPERATOR: "1" }, false), mark).toContain(
+      "An agent's shell",
+    );
+  }
+  expect(refusal({ T3CODE_THREAD_ID: "  " }, true)).toBeUndefined();
+});
