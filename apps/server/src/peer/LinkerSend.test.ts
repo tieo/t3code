@@ -97,7 +97,7 @@ const makeHome = (
         searchThreads: (input: {
           readonly query: string;
           readonly limit?: number;
-          readonly titleOnly?: boolean;
+          readonly titleOnly?: boolean | undefined;
         }) =>
           Ref.update(searchLimits, (all) => [...all, input.limit ?? -1]).pipe(
             Effect.andThen(
@@ -767,9 +767,9 @@ const hostileClient = (script: {
                     ? body
                     : JSON.stringify(body),
                 {
-                  status: url.endsWith("/api/peer-link/outbox/pull")
-                    ? script.pullStatus
-                    : undefined,
+                  ...(url.endsWith("/api/peer-link/outbox/pull") && script.pullStatus !== undefined
+                    ? { status: script.pullStatus }
+                    : {}),
                   headers: { "content-type": "application/json" },
                 },
               ),
