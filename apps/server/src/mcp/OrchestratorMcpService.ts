@@ -4298,8 +4298,8 @@ const make = Effect.gen(function* () {
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
         status: result.run.status,
         delivery: result.delivery,
-        queuePosition: result.queuePosition,
-        queueLength: result.queueLength,
+        ...(result.queuePosition === undefined ? {} : { queuePosition: result.queuePosition }),
+        ...(result.queueLength === undefined ? {} : { queueLength: result.queueLength }),
       } satisfies OrchestratorMcpThreadSendResult;
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
