@@ -26,7 +26,9 @@ function installLabel(install: SpeechModelInstallProgress | null, resolve: Messa
   const fraction = speechModelInstallFraction(install);
   return fraction === null
     ? resolve(msg("Preparing the speech model…"))
-    : resolve(msg`Downloading speech model ${{ percent: Math.min(99, Math.floor(fraction * 100)) }}%`);
+    : resolve(
+        msg`Downloading speech model ${{ percent: Math.min(99, Math.floor(fraction * 100)) }}%`,
+      );
 }
 
 export function resolveVoiceComposerPresentation(
