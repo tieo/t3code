@@ -351,24 +351,6 @@ describe("AgentScope service", () => {
     );
   });
 
-  it.effect("waits out a user manager re-executing before it launches an agent", () =>
-    withFakeSystemd(({ scope, calls, failingVerbs }) =>
-      Effect.gen(function* () {
-        const probes = () =>
-          calls.filter(([, verb, property]) => verb === "show" && property === "--property=Version")
-            .length;
-        failingVerbs.add("show");
-        const launch = yield* scope
-          .wrap({ command: "agent", args: [], name: "t", threadId: "a" })
-          .pipe(Effect.forkChild);
-        yield* TestClock.adjust("1 second");
-        expect(launch.pollUnsafe()).toBeUndefined();
-        failingVerbs.delete("show");
-        yield* TestClock.adjust("250 millis");
-        const launched = yield* Fiber.join(launch);
-        expect(unitOf({ args: launched.args })).toMatch(/^t3code-t-[0-9a-f]{8}\.scope$/);
-        expect(probes()).toBe(6);
-
   it.effect("waits out a user manager re-executing before it launches an agent", () => {
     // A launch does real file IO before its first probe, so the test clock only
     // moves once that probe has happened.
