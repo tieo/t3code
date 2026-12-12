@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { IsoDateTime, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderUsageLimits } from "./providerUsageLimits.ts";
 import { ServerProviderAuthStatus, ServerProviderState } from "./server.ts";
@@ -45,3 +45,32 @@ export const ProvidersReadoutQuery = Schema.Struct({
   after: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ProvidersReadoutQuery = typeof ProvidersReadoutQuery.Type;
+
+export const ProviderCatalogQuery = Schema.Struct({
+  cwd: Schema.optionalKey(TrimmedNonEmptyString),
+});
+
+export const ProvidersCatalog = Schema.Struct({
+  expectedInstances: Schema.Array(ProviderInstanceId),
+  catalogs: Schema.Array(
+    Schema.Struct({
+      instanceId: ProviderInstanceId,
+      driver: ProviderDriverKind,
+      enabled: Schema.Boolean,
+      availability: Schema.Literals(["available", "unavailable", "unknown"]),
+      state: Schema.Literals(["ready", "pending", "unavailable"]),
+      scope: Schema.Literals(["machine", "workspace"]),
+      cwd: Schema.NullOr(TrimmedNonEmptyString),
+      checkedAt: IsoDateTime,
+      skills: Schema.Array(
+        Schema.Struct({
+          name: TrimmedNonEmptyString,
+          enabled: Schema.Boolean,
+          userInvocable: Schema.Boolean,
+        }),
+      ),
+      slashCommands: Schema.Array(TrimmedNonEmptyString),
+    }),
+  ),
+});
+export type ProvidersCatalog = typeof ProvidersCatalog.Type;
