@@ -95,7 +95,11 @@ export const compactStepOutput = (output: string, maxLines = 40): string => {
 
 export interface Step<R> {
   readonly name: string;
-  readonly run: Effect.Effect<{ readonly ok: boolean; readonly output: string }, never, R>;
+  readonly run: Effect.Effect<
+    { readonly ok: boolean; readonly output: string; readonly cached?: true },
+    never,
+    R
+  >;
   // Budget slots the step holds: one per worker it runs in parallel.
   readonly weight?: number;
   // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
@@ -128,8 +132,9 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
           onNone: () => "TIMEOUT",
           onSome: ({ ok }) => (ok ? "pass" : "FAIL"),
         });
-        const time =
-          outcome === "TIMEOUT"
+        const time = Option.getOrUndefined(result)?.cached
+          ? "cached"
+          : outcome === "TIMEOUT"
             ? `killed after ${options.timeoutSeconds}s`
             : `${seconds.toFixed(1)}s`;
         if (!options.compact || outcome !== "pass") {
@@ -434,6 +439,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly compact: boolean;
   readonly format: boolean;
   readonly skipTests: boolean;
+  readonly resume: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -526,7 +532,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     };
     const keyHash = NodeCrypto.createHash("sha256");
     // CI changes test behavior (vite.config.ts rejects .only under CI).
-    keyHash.update(`${process.version}\0${base}\0${ci}\0`);
+    keyHash.update(`${process.version}\0${base}\0${ci}\0${input.skipTests}\0`);
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
       keyHash.update(`${category}:${categories[category]}\0`);
     }
@@ -798,9 +804,44 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       : []),
   ];
 
+  const withCheckpoint = (step: Step<never>): Step<ChildProcessSpawner.ChildProcessSpawner> => ({
+    ...step,
+    run: Effect.gen(function* () {
+      const stepId = NodeCrypto.createHash("sha256").update(step.name).digest("hex");
+      const checkpoint = inRoot(`node_modules/.cache/check-changed-steps/${stepId}`);
+      const key = snapshot.key;
+      const stored = yield* fs.readFileString(checkpoint).pipe(Effect.option);
+      if (Option.contains(stored, key)) {
+        return { ok: true, output: "", cached: true } as const;
+      }
+      const result = yield* step.run;
+      if (result.ok) {
+        yield* Effect.gen(function* () {
+          if ((yield* inputSnapshot).key !== key) return;
+          yield* fs.makeDirectory(path.dirname(checkpoint), { recursive: true });
+          const temp = `${checkpoint}.${process.pid}`;
+          yield* fs
+            .writeFileString(temp, key, { flag: "wx" })
+            .pipe(
+              Effect.andThen(fs.rename(temp, checkpoint)),
+              Effect.ensuring(fs.remove(temp, { force: true }).pipe(Effect.ignore)),
+            );
+        }).pipe(
+          Effect.catch((error) =>
+            Console.warn(`  could not checkpoint ${step.name}: ${String(error)}`),
+          ),
+        );
+      }
+      return result;
+    }),
+  });
   const results = [
     ...preResults,
-    ...(yield* runSteps(steps, { concurrency, timeoutSeconds, compact: input.compact })),
+    ...(yield* runSteps(input.resume ? steps.map(withCheckpoint) : steps, {
+      concurrency,
+      timeoutSeconds,
+      compact: input.compact,
+    })),
   ];
 
   const summary = ["check:changed summary"];
@@ -882,6 +923,12 @@ export const checkChangedCommand = Command.make(
     ),
     skipTests: Flag.Boolean("skip-tests").pipe(
       Flag.withDescription("Leave out the test steps, for a caller that runs every suite itself."),
+      Flag.withDefault(false),
+    ),
+    resume: Flag.Boolean("resume").pipe(
+      Flag.withDescription(
+        "Reuse completed checks from the same inputs after a failure or interruption.",
+      ),
       Flag.withDefault(false),
     ),
   },
