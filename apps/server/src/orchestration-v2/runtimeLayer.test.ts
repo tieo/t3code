@@ -4394,17 +4394,15 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       assert.isNull(yield* createdGroup("lifecycle-ungrouped-create"));
 
       const preAutoProjection = yield* orchestrator.getThreadProjection(threadId);
-      const staleAutoSettle = yield* orchestrator
-        .dispatch({
-          type: "thread.auto-settle",
-          commandId: CommandId.make("runtime-layer-lifecycle-auto-settle-stale"),
-          threadId,
-          snapshotAt: DateTime.makeUnsafe(
-            DateTime.toEpochMillis(preAutoProjection.thread.updatedAt) - 1,
-          ),
-        })
-        .pipe(Effect.flip);
-      assert.instanceOf(staleAutoSettle, Orchestrator.OrchestratorDispatchError);
+      const staleAutoSettle = yield* orchestrator.dispatch({
+        type: "thread.auto-settle",
+        commandId: CommandId.make("runtime-layer-lifecycle-auto-settle-stale"),
+        threadId,
+        snapshotAt: DateTime.makeUnsafe(
+          DateTime.toEpochMillis(preAutoProjection.thread.updatedAt) - 1,
+        ),
+      });
+      assert.deepEqual(staleAutoSettle.storedEvents, []);
       yield* orchestrator.dispatch({
         type: "thread.auto-settle",
         commandId: CommandId.make("runtime-layer-lifecycle-auto-settle"),
@@ -4421,15 +4419,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         reason: "user",
       });
       const postUnsettleProjection = yield* orchestrator.getThreadProjection(threadId);
-      const overriddenAutoSettle = yield* orchestrator
-        .dispatch({
-          type: "thread.auto-settle",
-          commandId: CommandId.make("runtime-layer-lifecycle-auto-settle-overridden"),
-          threadId,
-          snapshotAt: postUnsettleProjection.thread.updatedAt,
-        })
-        .pipe(Effect.flip);
-      assert.instanceOf(overriddenAutoSettle, Orchestrator.OrchestratorDispatchError);
+      const overriddenAutoSettle = yield* orchestrator.dispatch({
+        type: "thread.auto-settle",
+        commandId: CommandId.make("runtime-layer-lifecycle-auto-settle-overridden"),
+        threadId,
+        snapshotAt: postUnsettleProjection.thread.updatedAt,
+      });
+      assert.deepEqual(overriddenAutoSettle.storedEvents, []);
 
       yield* orchestrator.dispatch({
         type: "thread.settle",
@@ -5111,7 +5107,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     });
 
   // regression: #29898 settle on merge cancelled a watch wake queued behind the finished run
-  it.effect("automatic settlement refuses a held wake only within the queued-turn grace", () =>
+  it.effect("automatic settlement defers a held wake only within the queued-turn grace", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -5146,10 +5142,16 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             snapshotAt: shell?.updatedAt ?? now,
           }),
         );
-      const early = yield* autoSettle("pr-watch-held-wake-early").pipe(Effect.exit);
-      assert.equal(early._tag, "Failure");
+      const early = yield* autoSettle("pr-watch-held-wake-early");
+      assert.deepEqual(early.storedEvents, []);
+      const deferred = yield* orchestrator.getThreadProjection(threadId);
+      assert.isNull(deferred.thread.settledAt);
+      assert.equal(deferred.runs.find((run) => run.id === wakeRun.id)?.status, "queued");
 
       yield* TestClock.adjust(Orchestrator.QUEUED_TURN_START_GRACE_MS);
+      const replayed = yield* autoSettle("pr-watch-held-wake-early");
+      assert.isTrue(replayed.replayed);
+      assert.deepEqual(replayed.storedEvents, []);
       yield* autoSettle("pr-watch-held-wake-late");
       const after = yield* orchestrator.getThreadProjection(threadId);
       assert.isNotNull(after.thread.settledAt);
