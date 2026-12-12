@@ -1,21 +1,16 @@
-import { zenReading } from "./zenReading.ts";
-import { Button } from "../../ui/Button.tsx";
+import { useAtomValue } from "@effect/atom-react";
 import {
   zenFocus,
   zenMove,
   zenTopicSections,
   zenTopics,
-} from "@t3tools/client-runtime/state/zen-overview";
-import { useAtomValue } from "@effect/atom-react";
-import {
   type ZenLimitPill,
   type ZenOverviewRow,
-  type ZenRowItem,
   type ZenSectionId,
 } from "@t3tools/client-runtime/state/zen-overview";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import {
@@ -34,6 +29,9 @@ import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { Button } from "../../ui/Button.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { zenReading } from "./zenReading.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -41,7 +39,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { SeenTracker, SeenTrackerContext } from "./seenTracker.ts";
-import { formatAt, rowVersion, SECTION_ICON, sectionTitle } from "./zenPresentation.ts";
+import { formatAt, SECTION_ICON, sectionTitle } from "./zenPresentation.ts";
 import { ZenRow, type ZenRowActions, ZenRowActionsContext } from "./ZenOverviewRow.tsx";
 import {
   hostFilterAtom,
@@ -66,9 +64,6 @@ type Rows = {
   section: { readonly section: ZenSectionId | "later" | "history"; readonly count: number };
   row: {
     readonly row: ZenOverviewRow;
-    readonly version: string;
-    readonly browse: boolean;
-    readonly later: boolean;
     readonly select: () => void;
   };
   empty: Record<string, never>;
@@ -118,7 +113,6 @@ function LimitRow(props: { readonly limit: ZenLimitPill }) {
   );
 }
 
-/** The thread list's host filter, which the overview shares; the x shows every host again. */
 /** The host filter the thread list shares: every host, or the one it is narrowed to. */
 function HostRow(props: { readonly hosts: HostChips }) {
   const theme = useTheme();
@@ -255,16 +249,11 @@ const renderers: ListRenderers<Rows> = {
   host: ({ item }) => <HostRow hosts={item.data.hosts} />,
   notice: ({ item }) => <NoticeRow text={item.data.text} />,
   section: ({ item }) => <SectionRow section={item.data.section} count={item.data.count} />,
-  row: ({ item }) =>
-    item.data.browse ? (
-      <TopicLink {...item.data} />
-    ) : (
-      <ZenRow key={item.data.row.key} row={item.data.row} />
-    ),
+  row: ({ item }) => <TopicLink {...item.data} />,
   empty: () => <EmptyRow />,
 };
 
-function TopicLink({ row, later, select }: Rows["row"]) {
+function TopicLink({ row, select }: Rows["row"]) {
   const theme = useTheme();
   const m = useMessages();
   return (
@@ -272,9 +261,11 @@ function TopicLink({ row, later, select }: Rows["row"]) {
       <Text color={theme.foreground} fontSize={15} numberOfLines={2}>
         {row.top?.text || row.title || m(msg("Untitled thread"))}
       </Text>
-      <Text color={theme.secondary} fontSize={13} numberOfLines={1}>
-        {later ? m(msg("Later")) : (row.title ?? "")}
-      </Text>
+      {row.top?.text && row.title && row.title !== row.top.text ? (
+        <Text color={theme.secondary} fontSize={13} numberOfLines={1}>
+          {row.title}
+        </Text>
+      ) : null}
     </Pressable>
   );
 }
@@ -293,44 +284,39 @@ export function ZenOverviewScreen() {
   const active = useSyncExternalStore(subscribeAppState, appActive);
   const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
 
-  const { cursor } = useSyncExternalStore(zenReading.subscribe, zenReading.snapshot);
-  const [browse, setBrowse] = useState(false);
+  const cursor = useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().cursor);
+  const [index, setIndex] = useState(false);
   const topics = zenTopics(overview.sections, { history: true }).map((row) =>
     kept.has(row.key) ? { ...row, section: "res" as const } : row,
   );
   const current = zenFocus(topics, cursor);
-  const index = browse || !current;
   const deferred = current !== null && cursor.later.includes(current.key);
   const move = (action: Parameters<typeof zenMove>[2]) => {
     zenReading.move(zenMove(topics, cursor, action));
-    setBrowse(false);
+    setIndex(false);
   };
-  const sections = zenTopicSections(topics, cursor, index ? null : current);
-  const openThread = (row: ZenOverviewRow) =>
-    selectSplitDetail<DetailRoutes, "Thread">(navigation, role, "Thread", {
-      environmentId: row.thread.environmentId,
-      threadId: row.thread.threadId,
-      title: row.title || m(msg("Untitled thread")),
-      subtitle: "",
-    });
-  const latest = useRef({ openThread, navigation, setKept });
-  useLayoutEffect(() => {
-    latest.current = { openThread, navigation, setKept };
-  });
-  // One object for the screen's life, so a new overview never redraws every row through it.
-  const [actions] = useState<ZenRowActions>(() => ({
-    openThread: (row) => latest.current.openThread(row),
-    openEtaHistory: (row: ZenOverviewRow, item: ZenRowItem) =>
-      latest.current.navigation.push("ZenEtaHistory", {
+  const canStep = !index && current && zenMove(topics, cursor, "next").key !== current.key;
+  const canUndo = topics.some((topic) => cursor.later.includes(topic.key));
+  const actions: ZenRowActions = {
+    openThread: (row) => {
+      const holder = row.top?.subagent;
+      const thread = holder?.thread ?? row.thread;
+      selectSplitDetail<DetailRoutes, "Thread">(navigation, role, "Thread", {
+        environmentId: thread.environmentId,
+        threadId: thread.threadId,
+        title: (holder ? holder.title : row.title) || m(msg("Untitled thread")),
+        subtitle: "",
+      });
+    },
+    openEtaHistory: (row, item) =>
+      navigation.push("ZenEtaHistory", {
         environmentId: row.thread.environmentId,
         threadId: row.thread.threadId,
         itemKey: item.key,
       }),
-    keepSeen: (rowKey: string) =>
-      latest.current.setKept((current) =>
-        current.has(rowKey) ? current : new Set([...current, rowKey]),
-      ),
-  }));
+    keepSeen: (rowKey) =>
+      setKept((current) => (current.has(rowKey) ? current : new Set([...current, rowKey]))),
+  };
 
   const [tracker] = useState(() => new SeenTracker());
   const viewportRef = useRef<ViewRef | null>(null);
@@ -355,9 +341,8 @@ export function ZenOverviewScreen() {
         section: (left, right) =>
           left.data.section === right.data.section && left.data.count === right.data.count,
         row: (left, right) =>
-          left.data.browse === right.data.browse &&
-          left.data.later === right.data.later &&
-          left.data.version === right.data.version,
+          left.data.row.title === right.data.row.title &&
+          left.data.row.top?.text === right.data.row.top?.text,
         empty: () => true,
       },
     }),
@@ -370,9 +355,11 @@ export function ZenOverviewScreen() {
             context: "Zen overview: hosts whose sessions are not known yet",
           })`Not known yet: ${{ machines: unknown.map((id) => labels.get(id) ?? id).join(", ") }}`,
         );
-  const shown = sections.filter((section) => section.rows.length > 0);
+  const bottom = Platform.OS === "android" ? insets.bottom + 88 : 24;
   // The native List owns its rows outside React.
   useEffect(() => {
+    if (!index) return;
+    const shown = zenTopicSections(topics, cursor, null);
     rows.replaceData([
       ...overview.limits.map((limit) => ({
         type: "limit" as const,
@@ -396,14 +383,9 @@ export function ZenOverviewScreen() {
           key: row.key,
           data: {
             row,
-            version: index
-              ? JSON.stringify([row.top?.text, row.title])
-              : rowVersion(row, kept.has(row.key)),
-            browse: index,
-            later: cursor.later.includes(row.key),
             select: () => {
               zenReading.move({ ...zenReading.snapshot().cursor, key: row.key });
-              setBrowse(false);
+              setIndex(false);
             },
           },
         })),
@@ -419,49 +401,114 @@ export function ZenOverviewScreen() {
       <SeenTrackerContext.Provider value={tracker}>
         <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
           <NavigationBar
-            title={{ text: m(msg({ context: "screen title, the Zen overview" })`Zen`) }}
+            title={{
+              text: index
+                ? m(msg("Queue"))
+                : m(msg({ context: "screen title, the Zen overview" })`Zen`),
+            }}
+            actions={{
+              items: [
+                ...(canStep
+                  ? [
+                      {
+                        id: "previous",
+                        title: m(msg({ context: "shows the previous pinned card" })`Previous`),
+                        systemImage: "chevron.left",
+                      },
+                      { id: "next", title: m(msg("Next")), systemImage: "chevron.right" },
+                    ]
+                  : []),
+                ...(index && canUndo
+                  ? [{ id: "undo", title: m(msg("Undo")), systemImage: "arrow.uturn.backward" }]
+                  : []),
+                ...(index || current
+                  ? [
+                      {
+                        id: "queue",
+                        title: index ? m(msg("Back")) : m(msg("Queue")),
+                        systemImage: index ? "xmark" : "list.bullet",
+                      },
+                    ]
+                  : []),
+              ],
+              onSelect: (id) => {
+                if (id === "queue") setIndex(!index);
+                else if (id === "previous" || id === "next" || id === "undo") move(id);
+              },
+            }}
           />
-          <View layout={{ flexDirection: "row", flexWrap: "wrap", padding: 8, gap: 6 }}>
-            <Button
-              compact
-              label={index ? m(msg("Back")) : m(msg("Queue"))}
-              onPress={() => (index && !current ? navigation.goBack() : setBrowse(!index))}
-            />
-            {!index ? (
-              <>
-                {current?.top?.tick !== "answered" ? (
-                  <Button
-                    compact
-                    label={deferred ? m(msg("Resume")) : m(msg("Later"))}
-                    onPress={() => move(deferred ? "resume" : "later")}
-                  />
-                ) : null}
-                <Button
-                  compact
-                  tone="primary"
-                  label={m(msg("Next"))}
-                  onPress={() => move("next")}
-                />
-              </>
-            ) : null}
-            {cursor.later.length ? (
-              <Button compact label={m(msg("Undo"))} onPress={() => move("undo")} />
-            ) : null}
-          </View>
-          <View ref={viewportRef} layout={{ flex: 1 }}>
+          {index ? (
             <List
               dataSource={rows}
               renderers={renderers}
               estimatedItemSize={72}
-              contentPadding={{
-                left: insets.left,
-                right: insets.right,
-                top: 4,
-                bottom: Platform.OS === "android" ? insets.bottom + 88 : 24,
-              }}
+              contentPadding={{ left: insets.left, right: insets.right, top: 4, bottom }}
               layout={{ flex: 1 }}
             />
-          </View>
+          ) : !current ? (
+            <View
+              layout={{
+                flex: 1,
+                paddingLeft: insets.left + 24,
+                paddingRight: insets.right + 24,
+                paddingBottom: bottom,
+                alignItems: "center",
+                justifyContent: "center",
+                gap: 18,
+              }}
+            >
+              <Icon
+                name={unknownText ? "wifi.slash" : canUndo ? "clock" : "checkmark.circle"}
+                size={36}
+                color={unknownText || canUndo ? theme.iconMuted : theme.done}
+              />
+              <Text fontSize={19} fontWeight="medium" textAlign="center" color={theme.foreground}>
+                {unknownText ?? (canUndo ? m(msg("Later")) : m(msg("Nothing waits on you.")))}
+              </Text>
+              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                <Button label={m(msg("Queue"))} onPress={() => setIndex(true)} />
+                {canUndo ? (
+                  <Button tone="text" label={m(msg("Undo"))} onPress={() => move("undo")} />
+                ) : null}
+              </View>
+            </View>
+          ) : (
+            <View layout={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right }}>
+              {unknownText === null ? null : <NoticeRow text={unknownText} />}
+              <View ref={viewportRef} layout={{ flex: 1 }}>
+                <ScrollPage key={current.key} safeArea={false} paddingTop={12} paddingBottom={24}>
+                  <ZenRow row={current} />
+                </ScrollPage>
+              </View>
+              {current.top?.tick !== "answered" || canUndo ? (
+                <View
+                  layout={{
+                    flexDirection: "row",
+                    flexWrap: "wrap",
+                    alignItems: "center",
+                    paddingLeft: 20,
+                    paddingRight: 20,
+                    paddingTop: 8,
+                    paddingBottom: bottom,
+                  }}
+                >
+                  {current.top?.tick !== "answered" ? (
+                    <Button
+                      icon="clock"
+                      label={deferred ? m(msg("Resume")) : m(msg("Later"))}
+                      onPress={() => move(deferred ? "resume" : "later")}
+                    />
+                  ) : null}
+                  <View layout={{ flex: 1 }} />
+                  {canUndo ? (
+                    <Button tone="text" label={m(msg("Undo"))} onPress={() => move("undo")} />
+                  ) : null}
+                </View>
+              ) : (
+                <View layout={{ height: bottom }} />
+              )}
+            </View>
+          )}
         </View>
       </SeenTrackerContext.Provider>
     </ZenRowActionsContext.Provider>
