@@ -4,14 +4,16 @@ import { readAloudController } from "~/speech/readAloud";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useGT } from "gt-react";
 import { HeadphonesIcon, PauseIcon, PlayIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { type RefObject, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Button } from "../ui/button";
+
+type PlaybackMode = "idle" | "starting" | "playing" | "paused" | "failed";
 
 export function ZenListen({ id, lines }: { id: string; lines: readonly string[] }) {
   const gt = useGT();
   const configured = useClientSettings((settings) => settings.readAloud.provider !== "off");
   const audioId = "zen:" + id;
-  const [mode, setMode] = useState<"idle" | "starting" | "playing" | "paused" | "failed">("idle");
+  const [mode, setMode] = useState<PlaybackMode>("idle");
   const [index, setIndex] = useState(0);
   const [rate, setRate] = useState(1);
   const active = useRef<SpeechSynthesisUtterance | null>(null);
@@ -54,41 +56,7 @@ export function ZenListen({ id, lines }: { id: string; lines: readonly string[] 
   if (!synth || typeof SpeechSynthesisUtterance === "undefined" || !lines.length) return null;
   function play(i: number, speed = rate) {
     stop();
-    const line = lines[i];
-    if (!line) {
-      setMode("idle");
-      setIndex(0);
-      return;
-    }
-    const speech = new SpeechSynthesisUtterance(line);
-    const voices = synth
-      .getVoices()
-      .filter((v) => v.localService && v.lang.split("-")[0] === navigator.language.split("-")[0]);
-    if (!voices.length) {
-      setMode("failed");
-      return;
-    }
-    speech.voice = voices[i % Math.min(2, voices.length)]!;
-    speech.rate = speed;
-    active.current = speech;
-    setIndex(i);
-    setMode("starting");
-    speech.onstart = () => {
-      if (active.current === speech) setMode("playing");
-    };
-    speech.onend = () => {
-      if (active.current === speech) {
-        active.current = null;
-        play(i + 1, speed);
-      }
-    };
-    speech.onerror = () => {
-      if (active.current === speech) {
-        active.current = null;
-        setMode("failed");
-      }
-    };
-    synth.speak(speech);
+    playLines(lines, i, speed, synth, active, setIndex, setMode);
   }
   const playing = mode === "starting" || mode === "playing";
   return (
@@ -160,4 +128,53 @@ export function ZenListen({ id, lines }: { id: string; lines: readonly string[] 
       ) : null}
     </div>
   );
+}
+
+function playLines(
+  lines: readonly string[],
+  start: number,
+  speed: number,
+  synth: SpeechSynthesis,
+  active: RefObject<SpeechSynthesisUtterance | null>,
+  setIndex: (index: number) => void,
+  setMode: (mode: PlaybackMode) => void,
+) {
+  function advance(i: number) {
+    const line = lines[i];
+    if (!line) {
+      setMode("idle");
+      setIndex(0);
+      return;
+    }
+    const speech = new SpeechSynthesisUtterance(line);
+    const voices = synth
+      .getVoices()
+      .filter((v) => v.localService && v.lang.split("-")[0] === navigator.language.split("-")[0]);
+    if (!voices.length) {
+      setMode("failed");
+      return;
+    }
+    speech.voice = voices[i % Math.min(2, voices.length)]!;
+    speech.rate = speed;
+    active.current = speech;
+    setIndex(i);
+    setMode("starting");
+    speech.onstart = () => {
+      if (active.current === speech) setMode("playing");
+    };
+    speech.onend = () => {
+      if (active.current === speech) {
+        active.current = null;
+        advance(i + 1);
+      }
+    };
+    speech.onerror = () => {
+      if (active.current === speech) {
+        active.current = null;
+        setMode("failed");
+      }
+    };
+    synth.speak(speech);
+  }
+  advance(start);
 }
