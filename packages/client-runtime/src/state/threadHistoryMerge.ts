@@ -1,3 +1,4 @@
+import { messageFromHistoryTurnItem } from "@t3tools/contracts";
 import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2ProjectedTurnItem,
@@ -308,52 +309,6 @@ export function mergeOlderSubagentsIntoProjection(
   const added = olderSubagents?.filter((agent) => !held.has(agent.id)) ?? [];
   if (added.length === 0) return projection;
   return { ...projection, subagents: [...added, ...projection.subagents] };
-}
-
-function messageFromHistoryTurnItem(
-  item: OrchestrationV2TurnItem,
-): OrchestrationV2ConversationMessage | null {
-  if (item.type === "user_message") {
-    if (item.textOmitted === true) return null;
-    return {
-      id: item.messageId,
-      threadId: item.threadId,
-      runId: item.runId,
-      nodeId: item.nodeId,
-      role: "user",
-      text: item.text,
-      attachments: item.attachments,
-      streaming: false,
-      createdBy: item.createdBy,
-      creationSource: item.creationSource,
-      createdAt: item.startedAt ?? item.updatedAt,
-      updatedAt: item.updatedAt,
-      ...(item.context === undefined ? {} : { context: item.context }),
-      ...(item.scheduledTaskId === undefined ? {} : { scheduledTaskId: item.scheduledTaskId }),
-      ...(item.senderThreadId === undefined ? {} : { senderThreadId: item.senderThreadId }),
-      ...(item.linkedSender === undefined ? {} : { linkedSender: item.linkedSender }),
-      ...(item.idleCompaction === undefined ? {} : { idleCompaction: item.idleCompaction }),
-      ...(item.workflowScript === undefined ? {} : { workflowScript: item.workflowScript }),
-    };
-  }
-  if (item.type === "assistant_message") {
-    if (item.textOmitted === true) return null;
-    return {
-      id: item.messageId,
-      threadId: item.threadId,
-      runId: item.runId,
-      nodeId: item.nodeId,
-      role: "assistant",
-      text: item.text,
-      attachments: item.attachments ?? [],
-      streaming: item.streaming,
-      createdBy: "agent",
-      creationSource: "provider",
-      createdAt: item.startedAt ?? item.updatedAt,
-      updatedAt: item.updatedAt,
-    };
-  }
-  return null;
 }
 
 /** Restores pruned local messages from paged turn items; held records stay. */

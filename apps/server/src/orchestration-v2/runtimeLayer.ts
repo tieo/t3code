@@ -240,6 +240,7 @@ const layerSessionEditor = SessionEditor.layer.pipe(
     Layer.mergeAll(
       ProjectionStore.layer,
       layerSessionEditorRecord,
+      ThreadCommandExecutor.layer,
       layerProviderSessionManagerProvided,
     ),
   ),

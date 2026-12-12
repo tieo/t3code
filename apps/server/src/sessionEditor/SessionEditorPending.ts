@@ -41,9 +41,13 @@ export class SessionEditorPending extends Context.Service<
     readonly arm: (
       input: SessionEditorArmApplyInput,
     ) => Effect.Effect<SessionEditorArmApplyResult, SessionEditorError>;
-    readonly disarm: (threadId: ThreadId) => Effect.Effect<boolean, SessionEditorError>;
+    readonly disarm: (
+      threadId: ThreadId,
+      armId?: string,
+    ) => Effect.Effect<boolean, SessionEditorError>;
     readonly get: (
       threadId: ThreadId,
+      includeChanges?: boolean,
     ) => Effect.Effect<SessionEditorGetPendingApplyResult, SessionEditorError>;
   }
 >()("t3/sessionEditor/SessionEditorPending") {}
@@ -79,12 +83,13 @@ const make = Effect.gen(function* () {
   const store = yield* PendingApply.makeStore(backend);
 
   const isTurnRunning = (threadId: ThreadId) =>
-    editor.status(threadId).pipe(
+    editor.status(threadId, false).pipe(
       Effect.map((status) => status.running),
       // A thread the editor cannot read has no turn to wait for.
       Effect.orElseSucceed(() => false),
     );
 
+  const lastApplied = new Map<ThreadId, string>();
   const pending = PendingApply.make(store, {
     isTurnRunning,
     interruptTurn: Effect.fn("SessionEditorPending.interruptTurn")(function* (threadId) {
@@ -124,6 +129,14 @@ const make = Effect.gen(function* () {
     apply: Effect.fn("SessionEditorPending.apply")(function* (
       entry: PendingApply.PendingApplyEntry,
     ) {
+      const operations = entry.changes as ReadonlyArray<SessionEditorOperation>;
+      if (
+        entry.baseRevision === PendingApply.REVISION_AT_TURN_END &&
+        operations.some((operation) => !operation.expected)
+      )
+        return yield* new PendingApply.PendingApplyError({
+          message: "Reopen the editor to verify these changes.",
+        });
       const revision =
         entry.baseRevision === PendingApply.REVISION_AT_TURN_END
           ? ((yield* editor.status(entry.threadId)).revision ?? entry.baseRevision)
@@ -131,8 +144,9 @@ const make = Effect.gen(function* () {
       yield* editor.apply({
         threadId: entry.threadId,
         revision,
-        operations: entry.changes as ReadonlyArray<SessionEditorOperation>,
+        operations,
       });
+      lastApplied.set(entry.threadId, entry.armId);
     }, Effect.mapError(asPendingError)),
     now: () => clock.currentTimeMillisUnsafe(),
   });
@@ -140,13 +154,21 @@ const make = Effect.gen(function* () {
   const arm: Context.Service.Shape<typeof SessionEditorPending>["arm"] = Effect.fn(
     "SessionEditorPending.arm",
   )(function* (input) {
-    // Refuses a thread whose provider the editor cannot write, before anything is stored.
-    const { running } = yield* editor.status(input.threadId);
+    const { running, revision } = yield* editor.status(input.threadId);
+    if (
+      (!running && revision !== input.revision) ||
+      (running && input.operations.some((operation) => !operation.expected))
+    )
+      return yield* new SessionEditorError({
+        reason: "conflict",
+        detail: "Reopen the editor to verify these changes.",
+      });
     const outcome = yield* pending
       .arm({
         threadId: input.threadId,
         mode: input.mode,
         changes: input.operations,
+        ...(input.expectedArmId !== undefined ? { expectedArmId: input.expectedArmId } : {}),
         baseRevision:
           input.mode === "after_turn" && running
             ? PendingApply.REVISION_AT_TURN_END
@@ -163,12 +185,13 @@ const make = Effect.gen(function* () {
 
   const get: Context.Service.Shape<typeof SessionEditorPending>["get"] = Effect.fn(
     "SessionEditorPending.get",
-  )(function* (threadId) {
-    const { route, running } = yield* editor.status(threadId);
+  )(function* (threadId, includeChanges) {
+    const { route, running } = yield* editor.status(threadId, false);
     const entry = yield* pending.get(threadId).pipe(Effect.mapError(failed));
     return {
       route,
       turnRunning: running,
+      ...(lastApplied.has(threadId) ? { lastAppliedArmId: lastApplied.get(threadId)! } : {}),
       pending:
         entry === null
           ? null
@@ -179,6 +202,10 @@ const make = Effect.gen(function* () {
               reason: entry.reason ?? null,
               operationCount: Array.isArray(entry.changes) ? entry.changes.length : 0,
               armedAt: entry.armedAt,
+              ...(includeChanges
+                ? { operations: entry.changes as ReadonlyArray<SessionEditorOperation> }
+                : {}),
+              revision: entry.baseRevision,
             },
     };
   });
@@ -209,7 +236,7 @@ const make = Effect.gen(function* () {
   return SessionEditorPending.of({
     arm,
     disarm: Effect.fn("SessionEditorPending.disarm")(
-      (threadId: ThreadId) => pending.disarm(threadId),
+      (threadId: ThreadId, armId?: string) => pending.disarm(threadId, armId),
       Effect.mapError(failed),
     ),
     get,

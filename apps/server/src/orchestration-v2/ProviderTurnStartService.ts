@@ -1593,7 +1593,8 @@ export const layer: Layer.Layer<
         checkpointScope,
         sourceOrdinalWithinScope,
       });
-      const brokenNativeThread = providerThread.status === "error";
+      const editedHistory = providerThread.pendingTranscriptEdit === true;
+      const brokenNativeThread = editedHistory || providerThread.status === "error";
       // Opened without the broken native id, a session that was not live starts fresh.
       const opensFreshSession =
         brokenNativeThread &&
@@ -1606,7 +1607,7 @@ export const layer: Layer.Layer<
           modelSelection: run.modelSelection,
           runtimePolicy: resolvedRuntimePolicy,
           expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
-          ...(existingSessionProjection === undefined
+          ...(editedHistory || existingSessionProjection === undefined
             ? {}
             : { resumeFromSession: existingSessionProjection }),
           ...(providerThread.nativeThreadRef?.nativeId == null || brokenNativeThread
@@ -2165,7 +2166,9 @@ export const layer: Layer.Layer<
             type: "provider_resume_fallback",
           });
           const createdAt = yield* DateTime.now;
-          const history = yield* projectionStore.getTurnStartHistory(input.threadId);
+          const history = editedHistory
+            ? (yield* projectionStore.getThreadRecords(input.threadId, ["turnItems"])).turnItems
+            : yield* projectionStore.getTurnStartHistory(input.threadId);
           const boundary = contextBoundaryOrdinal({ runs: projection.runs, turnItems: history });
           const from = Math.max(1, boundary);
           // One kept-run predicate feeds both the stored range and the item filter below, so
@@ -2229,7 +2232,7 @@ export const layer: Layer.Layer<
       let recoveryTurnItem: OrchestrationV2TurnItem | undefined;
       // The summary handoff, its transfer and the item showing it, for a turn moved to a fresh session.
       const recoveryRecords = Effect.fn("ProviderTurnStartService.recoveryRecords")(function* () {
-        if (rewoundHandoff !== undefined)
+        if (!editedHistory && rewoundHandoff !== undefined)
           return { handoff: rewoundHandoff, turnItem: undefined, events: [] };
         const { handoff, transferId, createdAt } = yield* recoveryHandoff;
         const previousRun = projection.runs.findLast(
@@ -2527,7 +2530,7 @@ export const layer: Layer.Layer<
           });
           return loaded;
         }
-        if (providerThread.nativeThreadRef === null) {
+        if (!editedHistory && providerThread.nativeThreadRef === null) {
           // Pass the stored provider row for adoption; adapter-minted duplicates make activeProviderThreadId flap.
           return yield* loadFromProvider(
             session.ensureThread({
@@ -2606,7 +2609,7 @@ export const layer: Layer.Layer<
             }),
           ),
         );
-        if (rejectedHistory && (yield* hasPendingWork(providerThread))) {
+        if ((editedHistory || rejectedHistory) && (yield* hasPendingWork(providerThread))) {
           return yield* failForPendingWork;
         }
         // A provider that cannot truncate rolls back into a fresh native session holding none of the kept turns.
@@ -2648,7 +2651,8 @@ export const layer: Layer.Layer<
           });
         }
         const resumed = yield* Effect.result(
-          uncertainDelivery ||
+          editedHistory ||
+            uncertainDelivery ||
             (nativeSessionLacksKeptTurns && !nativeSessionUnprompted) ||
             rejectedHistory
             ? Effect.fail(
@@ -2744,20 +2748,22 @@ export const layer: Layer.Layer<
           driver: session.driver,
           providerThreadId: providerThread.id,
           runId,
-          reason: uncertainDelivery
-            ? "uncertain_history_delivery"
-            : nativeSessionLacksKeptTurns
-              ? "native_session_lacks_kept_turns"
-              : rejectedHistory
-                ? "rejected_native_history"
-                : resumed._tag === "Success"
-                  ? "handoff_budget_exhausted"
-                  : "resume_failed",
+          reason: editedHistory
+            ? "transcript_edited"
+            : uncertainDelivery
+              ? "uncertain_history_delivery"
+              : nativeSessionLacksKeptTurns
+                ? "native_session_lacks_kept_turns"
+                : rejectedHistory
+                  ? "rejected_native_history"
+                  : resumed._tag === "Success"
+                    ? "handoff_budget_exhausted"
+                    : "resume_failed",
           errorTag: resumed._tag === "Failure" ? resumed.failure._tag : "ContextHandoffBudgetError",
         });
         // Until a replacement starts, a retry must not resume or prompt the abandoned native
         // session, even when opening the replacement fails (an initialize timeout).
-        if (providerThread.status !== "error") {
+        if (!editedHistory && providerThread.status !== "error") {
           const abandonedAt = yield* DateTime.now;
           const abandoned = yield* eventSink.writeIfRunCurrent({
             threadId: projection.thread.id,
@@ -2793,7 +2799,12 @@ export const layer: Layer.Layer<
             runtimePolicy: resolvedRuntimePolicy,
             providerSessionId,
             // Clear the native ref to force a fresh session while preserving row identity.
-            existingProviderThread: { ...providerThread, nativeThreadRef: null },
+            existingProviderThread: {
+              ...providerThread,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              pendingTranscriptEdit: false,
+            },
             // A fresh session that never loaded the broken history needs no replacement.
             ...(opensFreshSession && resumed._tag === "Failure"
               ? {}
@@ -2839,6 +2850,14 @@ export const layer: Layer.Layer<
           events: recoveryEventList,
         });
         if (!replacementWrite.committed) return undefined;
+        if (editedHistory) {
+          effectiveHandoffs = effectiveHandoffs.filter(
+            (candidate) =>
+              candidate.strategy === "manual_context" ||
+              candidate.strategy === "fork_delta_summary" ||
+              candidate.strategy === "checkpoint_summary",
+          );
+        }
         effectiveHandoffs = withRecoveryHandoff(handoff);
         resumeFellBack = true;
         recoveryTurnItem = handoffTurnItem;
@@ -2888,6 +2907,7 @@ export const layer: Layer.Layer<
       }
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
+        ...(editedHistory ? { pendingTranscriptEdit: false } : {}),
         contextUsage: handoffUsage,
         id: providerThread.id,
         driver: session.driver,

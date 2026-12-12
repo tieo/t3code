@@ -1,3 +1,4 @@
+import { SessionMessageEditor } from "./SessionMessageEditor";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, part, plural, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
@@ -2877,6 +2878,13 @@ function renderFeedEntry(
               ) : null}
             </View>
           ) : null}
+          {!entry.pendingMessage && !message.streaming ? (
+            <SessionMessageEditor
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              messageId={message.id}
+            />
+          ) : null}
         </Animated.View>
       );
     }
@@ -2957,6 +2965,13 @@ function renderFeedEntry(
               {props.formatMessageTime(message.updatedAt)}
             </Text>
           </View>
+        ) : null}
+        {!message.streaming ? (
+          <SessionMessageEditor
+            environmentId={props.environmentId}
+            threadId={props.threadId}
+            messageId={message.id}
+          />
         ) : null}
       </Animated.View>
     );
