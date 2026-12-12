@@ -2,9 +2,11 @@ import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import {
-  connectLinkedEnvironment,
+  connectLinkedThread,
+  linkedConnectState,
+  type LinkedEnvironmentConnectState,
+  waitForPresent,
   type LinkedThreadOpen,
-  reportLinkedConnectOutcome,
   resolveLinkedThreadOpen,
 } from "@t3tools/client-runtime/linked-thread";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
@@ -25,7 +27,8 @@ import { buildThreadRouteParams } from "../threadRoutes";
 import { useEnvironment } from "./environments";
 import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
-import { usePreparedConnection } from "./session";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentSession } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
 /**
@@ -170,12 +173,6 @@ export const addEnvironmentPrefillAtom = Atom.make<AddEnvironmentPrefill | null>
   Atom.withLabel("add-environment-prefill"),
 );
 
-export type LinkedEnvironmentConnectState =
-  | { readonly phase: "idle" | "connecting" }
-  | { readonly phase: "unreachable"; readonly label: string }
-  /** The user pairs with a code of their own; `prefill` reopens the dialog for it. */
-  | { readonly phase: "manual"; readonly prefill: AddEnvironmentPrefill };
-
 // Kept like the tab's reads, so the tab still says what happened after a visit to Settings.
 const linkedEnvironmentConnectAtom = Atom.family((key: string) =>
   Atom.make<LinkedEnvironmentConnectState>({ phase: "idle" }).pipe(
@@ -193,7 +190,7 @@ export function useLinkedEnvironmentConnector(viaEnvironmentId: EnvironmentId) {
   const quiet = { reportFailure: false, reportDefect: false } as const;
   const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
   const requestForwardPairing = useAtomCommand(peerLinkEnvironment.pairForward, quiet);
-  const via = usePreparedConnection(viaEnvironmentId);
+  const prepared = environmentSession.preparedConnectionValueAtom(viaEnvironmentId);
   const reaches = useAtomCommand(reachesEnvironment, quiet);
   const pair = useAtomCommand(connectPairing, quiet);
   return (target: {
@@ -202,32 +199,19 @@ export function useLinkedEnvironmentConnector(viaEnvironmentId: EnvironmentId) {
     /** A pairing code from the linked machine, for the forward. */
     readonly forwardPairingCode?: string;
   }) =>
-    connectLinkedEnvironment({
-      label: target.label,
+    connectLinkedThread({
+      target: { ...target, viaEnvironmentId },
+      mayPair,
       ...(target.forwardPairingCode === undefined
         ? {}
         : { forwardPairingCode: target.forwardPairingCode }),
-      requestPairing: async () => {
-        // Without it the linking environment refuses; the user can still pair by hand.
-        if (!mayPair) return null;
-        const result = await requestPairing({
-          environmentId: viaEnvironmentId,
-          input: { environmentId: target.environmentId },
-        });
-        return result._tag === "Success" ? result.value : null;
-      },
-      requestForwardPairing: async (pairingCode) => {
-        if (!mayPair) return null;
-        const result = await requestForwardPairing({
-          environmentId: viaEnvironmentId,
-          input: {
-            environmentId: target.environmentId,
-            ...(pairingCode === undefined ? {} : { pairingCode }),
-          },
-        });
-        return result._tag === "Success" ? result.value : null;
-      },
-      viaHttpBaseUrl: Option.getOrNull(via)?.httpBaseUrl ?? null,
+      viaHttpBaseUrl: () =>
+        waitForPresent(
+          () => Option.getOrNull(appAtomRegistry.get(prepared))?.httpBaseUrl || null,
+          (notify) => appAtomRegistry.subscribe(prepared, notify),
+        ),
+      pairClient: requestPairing,
+      pairForward: requestForwardPairing,
       reaches: async (host) => {
         const result = await reaches({ host, environmentId: target.environmentId });
         return result._tag === "Success" && result.value;
@@ -240,9 +224,6 @@ export function useLinkedEnvironmentConnector(viaEnvironmentId: EnvironmentId) {
         });
         return result._tag === "Success";
       },
-    }).then((outcome) => {
-      reportLinkedConnectOutcome(outcome, viaEnvironmentId);
-      return outcome;
     });
 }
 
@@ -270,7 +251,10 @@ export function useConnectLinkedEnvironment(
     void navigate({ to: "/settings/connections" });
   };
   /** `unasked` leaves a pairing code to the notice's button instead of opening Settings. */
-  const connect = async (options?: { readonly unasked?: boolean }) => {
+  const connect = async (options?: {
+    readonly unasked?: boolean;
+    readonly forwardPairingCode?: string;
+  }) => {
     setState({ phase: "connecting" });
     const startedOn = router.state.location.href;
     let tabClosed = false;
@@ -289,13 +273,10 @@ export function useConnectLinkedEnvironment(
       (panelRef === null ||
         selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelRef)?.id ===
           surface.id);
-    const outcome = await connectThroughLink(surface).finally(stopWatchingTab);
-    if (outcome.type === "unreachable") {
-      setState({ phase: "unreachable", label: outcome.label });
-      return outcome;
-    }
+    const outcome = await connectThroughLink({ ...surface, ...options }).finally(stopWatchingTab);
+    const next = linkedConnectState(outcome);
+    setState(next);
     if (outcome.type === "connected") {
-      setState({ phase: "idle" });
       if (tabClosed) return outcome;
       const shouldNavigate = stayed();
       // The thread opens where every thread on a connected environment does, so its tab is done.
@@ -309,18 +290,12 @@ export function useConnectLinkedEnvironment(
       });
       return outcome;
     }
-    const prefill = {
-      environmentId: surface.environmentId,
-      label: outcome.label,
-      // A forward waiting for a code from the machine: the user pairs with it by hand here, or
-      // gives the code in the Environments map's Add through.
-      host: outcome.type === "manual" ? outcome.host : null,
-    };
-    setState({ phase: "manual", prefill });
-    if (stayed() && options?.unasked !== true) addWithCode(prefill);
+    if (next.phase === "manual" && stayed() && options?.unasked !== true) {
+      addWithCode({ environmentId: surface.environmentId, label: next.label, host: next.host });
+    }
     return outcome;
   };
-  return { state, connect, addWithCode };
+  return { state, connect, addWithCode, dismiss: () => setState({ phase: "idle" }) };
 }
 
 /** Where a linked thread's expanded rows read an item in full: through the linking environment. */
