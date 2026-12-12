@@ -8389,6 +8389,34 @@ describe("Zen Round 10 invariants", () => {
     };
   };
 
+  it("selecting a Zen answer never queues it before confirmation, including after deselection", () => {
+    let n = 0;
+    let machine = zenMachine("reader");
+    const step = (event: ZenEvent) => {
+      const result = zenReduce(machine, event, { now: START, newId: () => String(++n) });
+      machine = result.state;
+      return result.effects.filter((effect) => effect.type === "send" || effect.type === "store");
+    };
+    const { queue, threads, pending } = makeQuestionSetup();
+    step({ type: "stored", write: null, entries: {}, gone: {}, receipts: {} });
+    step({ type: "connected", environmentIds: new Set(), ready: new Set() });
+    step({ type: "queue", items: queue, threads });
+    step({ type: "detail", thread: queue[0]!.thread, pending, outcomes: new Map() });
+    const pick = {
+      type: "toggle",
+      requestId: "r1",
+      questionId: "q1",
+      value: "B",
+      draftOnly: true,
+    } as const;
+    expect(step(pick)).toEqual([]);
+    expect(machine.drafts.r1?.q1?.selectedOptionValues).toEqual(["B"]);
+    expect(step(pick)).toEqual([]);
+    expect(step({ type: "send-answer", requestId: "r1" })).toEqual([]);
+    step(pick);
+    expect(step({ type: "send-answer", requestId: "r1" })).toHaveLength(1);
+  });
+
   it("hands off settle(ok) when queue+claim write is still in flight so a split commit does not re-send", () => {
     let nextId = 1;
     let now = START;
