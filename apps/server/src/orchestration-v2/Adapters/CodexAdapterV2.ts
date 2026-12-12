@@ -10054,9 +10054,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               restartLoads.delete(nativeThreadId);
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.
-              if (unloadInput.archive === true) {
-                yield* client.request("thread/archive", { threadId: nativeThreadId });
-                loadedConfig.delete(nativeThreadId);
+              const archived =
+                unloadInput.archive === true &&
+                (yield* client.request("thread/archive", { threadId: nativeThreadId }).pipe(
+                  Effect.as(true),
+                  // A loaded thread can have no on-disk rollout. It still needs to unsubscribe.
+                  Effect.catchIf(
+                    (cause) =>
+                      isCodexAppServerRequestError(cause) &&
+                      cause.operation === "receive-response" &&
+                      cause.code === -32600 &&
+                      cause.errorMessage === `no rollout found for thread id ${nativeThreadId}`,
+                    () => Effect.succeed(false),
+                  ),
+                ));
+              if (archived) {
+                pinnedMcpServers.delete(nativeThreadId);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
