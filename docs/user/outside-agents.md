@@ -61,3 +61,11 @@ t3 thread unsettle "$id"
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
 - `t3 thread configure` prints a thread's provider and model. With `--provider` and `--model` (and `--option`), it saves them right away, as the `t3_thread_configure` tool does. A running turn keeps its model, and the next turn uses the new one. A running turn blocks a provider change.
 - `t3 thread list` shows a thread that asked a question as `needs input`. `t3 thread send` answers that question instead of queuing a new turn.
+
+## Run a job on a build host
+
+Jobs run locally by default. For a build or test that can run in a copy of the current Git worktree, use `t3 job run --placement capacity --memory-gib 8 'pnpm test'`. The owning thread receives the result and the path to its log. Agents can request the same placement with `t3_job_start`.
+
+Use `--execution-minutes` for the time a capacity job can run after admission and `--max-minutes` for the overall limit, including its queue wait.
+
+On a Linux server whose trusted build hosts have `remote-run` and `heavy-queue`, set `T3CODE_JOB_REMOTE_QUEUE_HOST` to the fallback build host. T3 uses `heavy-host` to find available capacity and queues on the configured host when capacity is unavailable. Use `T3CODE_JOB_REMOTE_EXCLUDE_HOSTS` to exclude other fleet hosts by name. Capacity placement copies the worktree using `remote-run`, so enable it only for hosts trusted with that worktree's contents.
