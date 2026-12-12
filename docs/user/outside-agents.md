@@ -66,3 +66,7 @@ Jobs run locally by default. For a build or test that can run in a copy of the c
 Use `--execution-minutes` for the time a capacity job can run after admission and `--max-minutes` for the overall limit, including its queue wait.
 
 On a Linux server whose trusted build hosts have `remote-run` and `heavy-queue`, set `T3CODE_JOB_REMOTE_QUEUE_HOST` to the fallback build host. T3 uses `heavy-host` to find available capacity and queues on the configured host when capacity is unavailable. Use `T3CODE_JOB_REMOTE_EXCLUDE_HOSTS` to exclude other fleet hosts by name. Capacity placement copies the worktree using `remote-run`, so enable it only for hosts trusted with that worktree's contents.
+
+## Export provider catalogs
+
+Run `t3 providers catalog` to print the running server's cached skill and slash command names as JSON. With `--cwd /path/to/workspace`, instances that discover workspace-specific commands report the cached workspace catalog or a pending state. The command reads the cache without refreshing providers.
