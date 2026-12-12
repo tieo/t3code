@@ -22,7 +22,11 @@ import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  canPullLinkedThread,
+  createPeerLinkEnvironmentAtoms,
+  linkThroughRoutes,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -189,4 +193,16 @@ describe("linkThroughRoutes", () => {
       },
     ]);
   });
+});
+
+it("requires a healthy full access link from the destination to the source alone", () => {
+  const source = id("source");
+  expect(canPullLinkedThread([link("source", { expiresAt: now })], source, now)).toBe(false);
+  expect(canPullLinkedThread([link("source")], source, now)).toBe(true);
+  expect(canPullLinkedThread([link("other")], source, now)).toBe(false);
+  expect(canPullLinkedThread([link("source", { access: "approval-required" })], source, now)).toBe(
+    false,
+  );
+  expect(canPullLinkedThread([link("source", { status: "unreachable" })], source, now)).toBe(false);
+  expect(canPullLinkedThread([link("source", { lastError: "revoked" })], source, now)).toBe(false);
 });

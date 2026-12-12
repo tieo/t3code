@@ -1,4 +1,9 @@
-import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
+import { LinkedHandoff } from "./LinkedHandoff";
+import {
+  linkedHandoffProposal,
+  isLinkedThreadWorking,
+  linkedThreadFailure,
+} from "@t3tools/client-runtime/linked-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
@@ -225,6 +230,8 @@ export function LinkedThread(props: {
       {gt`Open this thread on ${{ label }} to see this visual.`}
     </p>
   ));
+  const proposal =
+    props.visible && failure === null ? linkedHandoffProposal(projection, surface) : undefined;
   const working = projection !== null && isLinkedThreadWorking(projection);
   const historyControls: MessagesTimelineHistoryControls | undefined =
     view === null || view.thread.historyCursor === null
@@ -307,7 +314,19 @@ export function LinkedThread(props: {
                 via={via}
                 working={working}
                 notice={connectNotice}
-                action={connectAction}
+                action={
+                  <div className="flex max-w-[65%] flex-wrap justify-end gap-1">
+                    {proposal && (
+                      <LinkedHandoff
+                        key={proposal.id}
+                        target={surface}
+                        request={proposal}
+                        via={via}
+                      />
+                    )}
+                    {connectAction}
+                  </div>
+                }
               />
             </>
           )}

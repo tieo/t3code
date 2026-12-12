@@ -8,6 +8,7 @@ import {
   type PeerLinkClientPairingResult,
   type PeerLinkForwardPairingResult,
   RunId,
+  ProviderInstanceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
@@ -21,6 +22,8 @@ import { TestClock } from "effect/testing";
 
 import { installClientErrorReporting } from "./errorReporting.ts";
 import {
+  linkedHandoffModel,
+  linkedHandoffProposal,
   connectLinkedEnvironment,
   connectLinkedThread,
   followLinkedThread,
@@ -31,7 +34,7 @@ import {
   reportLinkedConnectOutcome,
   waitForPresent,
 } from "./linkedThread.ts";
-import { v2Now, v2Projection } from "./state/orchestrationV2TestFixtures.ts";
+import { v2Now, v2Projection, v2MessageRow } from "./state/orchestrationV2TestFixtures.ts";
 
 const snapshot = (
   snapshotSequence: number,
@@ -643,4 +646,78 @@ it("keeps a forwarding challenge on the linked thread and avoids empty host form
       probes: 0,
     }).phase,
   ).toBe("blocked");
+});
+
+it("only offers a destination pull for the idle source's own matching pending request", () => {
+  const row = v2MessageRow("move", 1);
+  if (row.item.type !== "user_message") throw new Error("Expected a message fixture");
+  const target = {
+    viaEnvironmentId: EnvironmentId.make("destination"),
+    environmentId: EnvironmentId.make("source"),
+    threadId: row.sourceThreadId,
+  };
+  const item = {
+    ...row.item,
+    type: "handoff_request",
+    handoffStatus: "pending",
+    environmentId: target.viaEnvironmentId,
+  } as const;
+  const proposal = { ...row, item };
+  const projection = { ...v2Projection, visibleTurnItems: [proposal] };
+  expect(linkedHandoffProposal(projection, target)).toEqual(item);
+  expect(
+    linkedHandoffProposal(projection, { ...target, viaEnvironmentId: EnvironmentId.make("other") }),
+  ).toBeUndefined();
+  expect(
+    linkedHandoffProposal(
+      { ...projection, visibleTurnItems: [{ ...proposal, visibility: "inherited" }] },
+      target,
+    ),
+  ).toBeUndefined();
+  expect(
+    linkedHandoffProposal(
+      {
+        ...projection,
+        visibleTurnItems: [{ ...proposal, item: { ...item, handoffStatus: "declined" } }],
+      },
+      target,
+    ),
+  ).toBeUndefined();
+  expect(
+    linkedHandoffProposal(
+      { ...projection, thread: { ...projection.thread, archivedAt: v2Now } },
+      target,
+    ),
+  ).toBeUndefined();
+});
+
+it("pins the destination effort and refuses stale model or effort choices", () => {
+  const selection = { instanceId: ProviderInstanceId.make("destination"), model: "gpt-6.3-astra" };
+  const effort = {
+    type: "select",
+    id: "reasoningEffort",
+    label: "Effort",
+    currentValue: "medium",
+    options: [{ id: "medium", label: "Medium" }],
+  } as const;
+  const model = {
+    slug: selection.model,
+    name: "GPT-6.3 Astra",
+    isCustom: false,
+    capabilities: { optionDescriptors: [effort] },
+  };
+  const medium = { ...selection, options: [{ id: effort.id, value: "medium" }] };
+  expect(linkedHandoffModel(selection, [model])).toEqual(medium);
+  expect(linkedHandoffModel(medium, [])).toBeNull();
+  expect(linkedHandoffModel(medium, [{ ...model, capabilities: null }])).toBeNull();
+  expect(
+    linkedHandoffModel(medium, [
+      {
+        ...model,
+        capabilities: {
+          optionDescriptors: [{ ...effort, options: [{ id: "high", label: "High" }] }],
+        },
+      },
+    ]),
+  ).toBeNull();
 });
