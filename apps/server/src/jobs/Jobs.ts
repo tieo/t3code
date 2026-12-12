@@ -6,11 +6,13 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import {
   CommandId,
   MessageId,
+  T3_JOB_DEFAULT_EXECUTION_MINUTES,
   T3_JOB_DEFAULT_MAX_RUN_MINUTES,
   type T3JobId,
   ThreadId,
@@ -92,10 +94,18 @@ export interface JobsShape {
     readonly threadId: ThreadId;
     readonly command: string;
     readonly cwd: string;
+    readonly placement?: "local" | "capacity" | undefined;
+    readonly memoryGiB?: number | undefined;
     readonly label?: string | undefined;
     readonly maxRunMinutes?: number | undefined;
+    readonly executionMinutes?: number | undefined;
   }) => Effect.Effect<
-    { readonly jobId: T3JobId; readonly outputPath: string; readonly maxRunMinutes: number },
+    {
+      readonly jobId: T3JobId;
+      readonly outputPath: string;
+      readonly maxRunMinutes: number;
+      readonly executionMinutes?: number;
+    },
     JobsError
   >;
   /** Ends a running job without waking its thread. */
@@ -216,6 +226,7 @@ const make = Effect.gen(function* () {
   const jobsDir = NodePath.join(stateDir, "jobs");
   const self = yield* resolveSelfInvocation();
   const platform = yield* HostProcess.Platform;
+  const environment = yield* HostProcess.Environment;
   const storageError = (operation: string) => (cause: unknown) =>
     new JobsError({ reason: "storage", detail: `Could not ${operation} T3 jobs.`, cause });
 
@@ -252,6 +263,47 @@ const make = Effect.gen(function* () {
         detail: `Thread ${input.threadId} does not exist or is archived, so nothing would read the job's result.`,
       });
     const maxRunMinutes = input.maxRunMinutes ?? T3_JOB_DEFAULT_MAX_RUN_MINUTES;
+    const localHost = NodeOS.hostname().split(".")[0]!.toLowerCase();
+    const queueHost = environment.T3CODE_JOB_REMOTE_QUEUE_HOST?.trim();
+    const excludedHosts = [
+      localHost,
+      ...(environment.T3CODE_JOB_REMOTE_EXCLUDE_HOSTS?.split(",")
+        .map((host) => host.trim())
+        .filter(Boolean) ?? []),
+    ];
+    if (
+      input.placement === "capacity" &&
+      (platform !== "linux" ||
+        queueHost === undefined ||
+        !/^[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(queueHost) ||
+        queueHost.split(".")[0]!.toLowerCase() === localHost ||
+        excludedHosts.includes(queueHost))
+    ) {
+      return yield* new JobsError({
+        reason: "invalid",
+        detail:
+          "Capacity placement requires a Linux server with a trusted off-host T3CODE_JOB_REMOTE_QUEUE_HOST.",
+      });
+    }
+    if (
+      input.placement !== "capacity" &&
+      (input.memoryGiB !== undefined || input.executionMinutes !== undefined)
+    ) {
+      return yield* new JobsError({
+        reason: "invalid",
+        detail: "memoryGiB and executionMinutes require capacity placement.",
+      });
+    }
+    if (input.executionMinutes !== undefined && input.executionMinutes > maxRunMinutes) {
+      return yield* new JobsError({
+        reason: "invalid",
+        detail: "executionMinutes must fit within the overall maxRunMinutes deadline.",
+      });
+    }
+    const executionMinutes =
+      input.placement === "capacity"
+        ? (input.executionMinutes ?? Math.min(T3_JOB_DEFAULT_EXECUTION_MINUTES, maxRunMinutes))
+        : undefined;
     const jobId = `t3job-${NodeCrypto.randomBytes(6).toString("hex")}` as T3JobId;
     const dir = NodePath.join(jobsDir, jobId);
     const spec: JobSpec = {
@@ -260,6 +312,16 @@ const make = Effect.gen(function* () {
       cwd: input.cwd,
       maxRunMs: maxRunMinutes * 60_000,
       outputCapBytes: JOB_OUTPUT_CAP_BYTES,
+      ...(executionMinutes !== undefined && queueHost !== undefined
+        ? {
+            capacity: {
+              queueHost,
+              excludedHosts,
+              memoryGiB: input.memoryGiB ?? 4,
+              executionMinutes,
+            },
+          }
+        : {}),
     };
     yield* Effect.try({
       try: () => writeSpec(dir, spec),
@@ -302,7 +364,12 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.ignore),
       ),
     );
-    return { jobId, outputPath: NodePath.join(dir, JOB_FILES.output), maxRunMinutes };
+    return {
+      jobId,
+      outputPath: NodePath.join(dir, JOB_FILES.output),
+      maxRunMinutes,
+      ...(executionMinutes === undefined ? {} : { executionMinutes }),
+    };
   });
 
   const readJob = (jobId: string) =>

@@ -165,7 +165,7 @@ const handlers = {
         );
     }),
   ),
-  t3_job_start: McpToolAccess.writesOwnerWork("run commands on this machine", (input) =>
+  t3_job_start: McpToolAccess.writesOwnerWork("run durable jobs", (input) =>
     Effect.gen(function* () {
       const threadId = yield* jobThread(input.threadId);
       return yield* (yield* Jobs.Jobs)
@@ -173,8 +173,11 @@ const handlers = {
           threadId,
           command: input.command,
           cwd: input.cwd,
+          placement: input.placement,
+          memoryGiB: input.memoryGiB,
           label: input.label,
           maxRunMinutes: input.maxRunMinutes,
+          executionMinutes: input.executionMinutes,
         })
         .pipe(Effect.mapError(jobFailure));
     }),
