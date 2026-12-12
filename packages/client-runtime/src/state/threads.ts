@@ -88,9 +88,6 @@ import {
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
-// Before this, a request with nothing back yet is simply waiting.
-const HOST_SILENCE_AFTER = "5 seconds";
-const HOST_SILENCE_POLL = "1 second";
 const MAX_TEXT_DELTA_RESYNCS = 2;
 
 function statusWithoutLiveData(
@@ -1539,25 +1536,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     defectRetries += 1;
     return retryWait(retryDelay, setStreamError(THREAD_SYNC_ERROR, "apply"));
   });
-  // The request counts as unanswered only once frames came in after it with nothing for it:
-  // a large answer holds back every frame behind it on the socket.
-  let requestGeneration = 0;
-  const watchForSilence = Effect.fn("EnvironmentThreadState.watchForSilence")(function* (
-    inboundFrames: Effect.Effect<number>,
-  ) {
-    const generation = ++requestGeneration;
-    const before = yield* inboundFrames;
-    yield* Effect.sleep(HOST_SILENCE_AFTER);
-    while (generation === requestGeneration && (yield* Ref.get(awaitingCompletion))) {
-      if ((yield* inboundFrames) > before) {
-        yield* markSync("silent");
-        return;
-      }
-      yield* Effect.sleep(HOST_SILENCE_POLL);
-    }
-  });
-  // The host may be slow for good reason, but a sync stuck this long is worth a look where a
-  // session sees reports; unlike the silence mark it also covers a host that acknowledged.
+  // The timeout reports elapsed time. Only this subscription's frames describe its progress.
   let slowSyncGeneration = 0;
   const watchForSlowSync = Effect.fn("EnvironmentThreadState.watchForSlowSync")(function* () {
     const generation = ++slowSyncGeneration;
@@ -1595,7 +1574,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         yield* Ref.set(retryQueued, false);
         yield* markSynchronizing;
         yield* markSync("request");
-        yield* watchForSilence(session.inboundFrames).pipe(Effect.forkIn(syncScope));
         yield* watchForSlowSync().pipe(Effect.forkIn(syncScope));
         yield* Ref.set(resumingLive, false);
 
