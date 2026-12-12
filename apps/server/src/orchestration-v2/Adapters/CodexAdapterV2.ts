@@ -8977,6 +8977,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   cause,
                 }).pipe(Effect.as(false)),
               ),
+              withAppServerDeadline("thread/settings/update"),
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CODEX_PROVIDER,
+                    detail: cause.message,
+                    cause,
+                  }),
+              ),
             );
           if (!applied) return;
           for (const turn of (yield* Ref.get(activeTurns)).values()) {
@@ -9296,6 +9305,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
           steerTurn: Effect.fn("CodexAdapterV2.steerTurn")(
             function* (turnInput) {
+              yield* rejectIfRetired;
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
               const latestTurnId = latestRunTurnId(turnInput.providerTurnId);
               const held = heldGoalTurn(turnInput.providerThread, latestTurnId);
@@ -9354,8 +9364,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   threadId,
                 })
                 .pipe(
-                  // A steer Codex did not take is not waiting to be read; the caller handles the failure.
-                  Effect.onError(() =>
+                  withAppServerDeadline("turn/steer"),
+                  // Only an explicit rejection establishes that Codex never took the message.
+                  Effect.tapError((cause) =>
+                    isCodexAppServerRequestError(cause) &&
+                    cause.operation === "receive-response" &&
                     pendingSteers.delete(clientUserMessageId)
                       ? emitProviderEvent({ ...pendingSteer, status: "completed" })
                       : Effect.void,
