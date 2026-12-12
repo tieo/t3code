@@ -117,6 +117,7 @@ describe("V2 preview upgrade", () => {
         [136, "LinkerOutbox"],
         [137, "LinkerSendHardening"],
         [138, "NetworkResume"],
+        [139, "SeatFailureIndex"],
         [140, "RefreshLinkLabelSearchText"],
         [141, "ScheduledTaskGateScript"],
         [143, "DropUnusedNodeAndTurnItemIndexes"],

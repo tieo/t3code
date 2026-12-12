@@ -201,11 +201,14 @@ export const layerExecutor: Layer.Layer<
                   ) {
                     return Effect.failCause(cause);
                   }
+                  const message = ProviderTurnStartService.startFailureMessage(failure).trim();
                   return providerTurnStart.failStartingRun({
                     threadId: effect.threadId,
                     runId,
                     attemptId: failure.attemptId,
                     rootNodeId: failure.rootNodeId,
+                    // The cause's text tells a removed or disabled instance apart from a plain failure.
+                    ...(message === "" ? {} : { message }),
                   });
                 }),
               ),

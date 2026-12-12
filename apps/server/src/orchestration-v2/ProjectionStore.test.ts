@@ -9510,6 +9510,72 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect(
+    "a seat failure makes its thread a recovery candidate, and keeps its seat off its picks",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = yield* addRolledBackRecoveryCandidate("seat-failure");
+        const original = (yield* store.getThreadProjection(threadId)).runs[0]!;
+        const now = yield* DateTime.now;
+        yield* store.apply({
+          id: EventId.make("event:seat-failure:error"),
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make("seat-failure:error"),
+            threadId,
+            runId: original.id,
+            nodeId: original.rootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 2,
+            status: "failed" as const,
+            title: "Seat unavailable",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            type: "error" as const,
+            failure: {
+              class: "seat_unavailable" as const,
+              message:
+                "Claude Code can't use your Claude subscription, usually because a payment is past due",
+              code: null,
+              retryable: null,
+            },
+          },
+        });
+        yield* store.apply({
+          id: EventId.make("event:seat-failure:run"),
+          type: "run.updated",
+          threadId,
+          occurredAt: now,
+          payload: { ...original, status: "failed" as const, completedAt: now },
+        });
+        const options = { now, autoResume: false, snooze: false };
+        const found = (yield* store.getLimitRecoveryCandidates(options)).find(
+          (row) => row.id === threadId,
+        );
+        assert.strictEqual(found?.lastErrorClass, "seat_unavailable");
+        assert.strictEqual(found?.latestRunId, original.id);
+        const context = yield* store.getSeatMoveContext({ threadId, runId: original.id, now });
+        assert.deepStrictEqual(context?.deadInstances, [original.providerInstanceId]);
+        assert.deepStrictEqual(context?.threadInstances, [original.providerInstanceId]);
+        // An old failure says nothing about the seat now, and days-old work is not continued unasked.
+        const later = DateTime.add(now, {
+          milliseconds: ProjectionStore.SEAT_FAILURE_WINDOW_MS + 1000,
+        });
+        assert.isUndefined(
+          (yield* store.getLimitRecoveryCandidates({ ...options, now: later })).find(
+            (row) => row.id === threadId,
+          ),
+        );
+      }),
+  );
+
   it.effect("projects only the latest failed root turn's limit into SQL and memory shells", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;
