@@ -1,3 +1,4 @@
+import { zenReading } from "./zenReading";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -12,7 +13,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -48,34 +49,44 @@ const DECISION_ORDER: Record<ProviderApprovalDecision, number> = {
 function OptionButtons(props: {
   readonly options: ReadonlyArray<{ readonly key: string; readonly label: string }>;
   readonly disabled?: boolean;
-  /** A decision's first option is the one the session recommends; an approval's last is the grant. */
-  readonly primary?: "first" | "last";
+  readonly topic: string;
   readonly onChoose: (key: string) => Promise<boolean>;
 }) {
+  const gt = useGT();
+  const selected = useSyncExternalStore(zenReading.subscribe, zenReading.snapshot).choices[
+    props.topic
+  ];
+  const setSelected = (value: string | null) => zenReading.choose(props.topic, value);
   const [pending, setPending] = useState<string | null>(null);
   const choose = async (key: string) => {
     if (pending !== null) return;
     setPending(key);
     if (!(await props.onChoose(key))) setPending(null);
+    else zenReading.choose(props.topic, null);
   };
   return (
     <View className="gap-2 pt-1.5">
-      {props.options.map((option, index) => (
+      {props.options.map((option) => (
         <Button
           key={option.key}
           size="compact"
           fullWidth
-          tone={
-            index === (props.primary === "first" ? 0 : props.options.length - 1)
-              ? "primary"
-              : "secondary"
-          }
+          tone={selected === option.key ? "primary" : "secondary"}
           label={option.label}
           loading={pending === option.key}
           disabled={props.disabled === true || (pending !== null && pending !== option.key)}
-          onPress={() => void choose(option.key)}
+          onPress={() => setSelected(selected === option.key ? null : option.key)}
         />
       ))}
+      {selected !== undefined && props.options.some((option) => option.key === selected) ? (
+        <Button
+          fullWidth
+          label={gt`Send answer`}
+          disabled={props.disabled === true || pending !== null}
+          tone="primary"
+          onPress={() => void choose(selected)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -89,7 +100,7 @@ function DecideControls(props: { readonly item: ZenRowItem }) {
   });
   return (
     <OptionButtons
-      primary="first"
+      topic={props.item.key}
       options={(props.item.options ?? []).map((option) => ({ key: option, label: option }))}
       onChoose={async (option) => {
         const result = await answer({
@@ -196,6 +207,7 @@ function LapsedSecretControls(props: { readonly item: ZenRowItem }) {
   });
   return (
     <OptionButtons
+      topic={props.item.key}
       disabled={!canAct}
       options={[
         {
@@ -256,6 +268,7 @@ function ApprovalControls(props: { readonly item: ZenRowItem; readonly thread: S
         </View>
       ) : null}
       <OptionButtons
+        topic={props.item.key}
         options={options.map((option) => ({ key: option.decision, label: option.label }))}
         disabled={!canRespond || !answer.live}
         onChoose={async (decision) => {
@@ -286,6 +299,7 @@ function QuestionControls(props: { readonly item: ZenRowItem; readonly thread: S
   if (requestId === undefined || answer?.kind !== "pick") return null;
   return (
     <OptionButtons
+      topic={props.item.key}
       options={answer.options.map((option) => ({
         key: option.value ?? option.label,
         label: option.label,

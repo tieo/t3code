@@ -31,6 +31,8 @@ import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
+import { editZenDraft, sendZenDraft, useReading } from "../zen/zenReading";
+import { ZenOption } from "../zen/ZenOption";
 import { useZenNow } from "../zen/useZenQueue";
 import type { SeenTracker } from "./useSeen";
 
@@ -253,37 +255,17 @@ export function InfoNeed({
   );
 }
 
-/** `picked` while the user's own answer is on its way: no option can be equal to it. */
-const REPLY_PICKED = "\u0000reply";
-
-/**
- * A decision's options or an action's link and Done. The option picked shows a spinner at once
- * and the others wait until the machine took it; a refusal gives them back.
- */
 export function InfoNeedActions({ item, className }: { item: ClientInfoItem; className?: string }) {
   const gt = useGT();
   const openUrl = useOpenItemUrl(item.environmentId);
   const [picked, setPicked] = useState<string | null>(null);
   const answer = useAtomCommand(serverEnvironment.answerInfoItem);
   const markDone = useAtomCommand(serverEnvironment.markInfoItemsDone);
-  const pick = async (option: string) => {
-    setPicked(option);
-    const result = await answer({
-      environmentId: item.environmentId,
-      input: { itemId: item.itemId, option },
-    });
-    if (result._tag === "Failure") setPicked(null);
-  };
-  const [reply, setReply] = useState("");
-  const sendReply = async () => {
-    if (reply.trim() === "") return;
-    setPicked(REPLY_PICKED);
-    const result = await answer({
-      environmentId: item.environmentId,
-      input: { itemId: item.itemId, reply },
-    });
-    if (result._tag === "Failure") setPicked(null);
-  };
+  const key = JSON.stringify([item.environmentId, item.itemId]);
+  const draft = useReading((state) => state.drafts[key]);
+  const reply = draft?.reply ?? "";
+  const option = item.options?.find((value) => value === draft?.option);
+  const locked = draft?.status === "sending" || draft?.status === "sent";
   const done = async () => {
     setPicked("");
     const result = await markDone({
@@ -294,43 +276,69 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
   };
   return item.kind === "decide" ? (
     <div className={cn("flex flex-col gap-2", className)}>
-      <div className="flex flex-wrap gap-1.5">
-        {(item.options ?? []).map((option, index) => (
-          <Button
-            key={option}
-            size="sm-multiline"
-            variant={index === 0 ? "default" : "outline"}
-            disabled={picked !== null}
-            onClick={() => void pick(option)}
-          >
-            {picked === option ? <Spinner /> : null}
-            {option}
-          </Button>
-        ))}
-      </div>
+      {item.options?.map((value, index) => (
+        <ZenOption
+          key={value}
+          index={index}
+          label={value}
+          recommended={index === 0}
+          certainty={null}
+          multiSelect={false}
+          state={option === value ? (draft?.status === "sending" ? "sending" : "picked") : "idle"}
+          disabled={locked}
+          onSelect={() =>
+            editZenDraft(key, {
+              option: option === value ? undefined : value,
+              reply: "",
+              status: undefined,
+            })
+          }
+        />
+      ))}
       <form
-        className="flex min-w-0 items-center gap-1.5"
+        className="flex flex-wrap gap-2"
         onSubmit={(event) => {
           event.preventDefault();
-          void sendReply();
+          if (locked || (!option && !reply.trim())) return;
+          void sendZenDraft(
+            key,
+            () =>
+              answer({
+                environmentId: item.environmentId,
+                input: { itemId: item.itemId, ...(option ? { option } : { reply }) },
+              }),
+            { ...item, state: "done", answer: option ?? reply },
+          );
         }}
       >
         <Input
           size="sm"
           value={reply}
-          disabled={picked !== null}
+          disabled={locked}
           placeholder={gt`Or write your own answer`}
           aria-label={gt`Your own answer`}
-          onChange={(event) => setReply(event.target.value)}
+          onChange={(event) =>
+            editZenDraft(key, { reply: event.target.value, option: undefined, status: undefined })
+          }
         />
-        <Button
-          type="submit"
-          size="sm"
-          variant="outline"
-          disabled={picked !== null || reply.trim() === ""}
-        >
-          {picked === REPLY_PICKED ? <Spinner /> : null}
-          <T context="verb, sends the user's own answer to a decision">Send</T>
+        {draft?.status ? (
+          <span role="status" className="text-sm">
+            {
+              {
+                sent: gt`Sent`,
+                sending: gt`Sending`,
+                failed: gt`Failed`,
+                unknown: gt`Delivery unknown`,
+              }[draft.status]
+            }
+          </span>
+        ) : null}
+        <Button type="submit" data-zen-primary="" disabled={locked || (!option && !reply.trim())}>
+          {draft?.status === "unknown"
+            ? gt`Retry (may duplicate)`
+            : draft?.status === "failed"
+              ? gt`Retry`
+              : gt`Send answer`}
         </Button>
       </form>
     </div>
