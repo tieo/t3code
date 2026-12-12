@@ -11,7 +11,6 @@ import {
   zenThreadPins,
 } from "@t3tools/client-runtime/state/zen-overview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { useIsFocused } from "@react-navigation/native";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -21,21 +20,16 @@ import { runOnJS } from "react-native-reanimated";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { useAppActive } from "../../lib/appState";
 import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { openZenOverview } from "./zen-overview-navigation";
 import { useZenNow } from "./useZenOverview";
 import { ZEN_TYPE_ICONS, useTypeLabel } from "./ZenOverviewRow";
 import { ZenRowControls } from "./ZenRowControls";
-import { createItemReporter, SEEN_BATCH_MS, useSeenDwell, type ItemReport } from "./zenSeen";
 
 /** The card is one decision tall at most this much of the screen; a longer one scrolls inside. */
 const MAX_CARD_HEIGHT_FRACTION = 0.4;
 const SWIPE_DISTANCE = 48;
 const SWIPE_VELOCITY = 600;
-
-const reportSeen = createItemReporter(SEEN_BATCH_MS);
 
 function Pager(props: {
   readonly index: number;
@@ -86,17 +80,11 @@ function PinCard(props: {
   readonly page: { readonly index: number; readonly total: number };
   readonly maxHeight: number;
   readonly onStep: (delta: -1 | 1) => void;
-  readonly onDismiss: (() => void) | null;
 }) {
   const gt = useGT();
   const typeLabel = useTypeLabel();
   const { item, topic } = props;
-  const tint =
-    item.type === "failure"
-      ? "accent-danger-foreground"
-      : item.type === "result"
-        ? "accent-adaptive-emerald-600-400"
-        : "accent-warning-foreground";
+  const tint = "accent-warning-foreground";
   const { onStep } = props;
   const swipe = usePanGesture({
     activeOffsetX: [-16, 16],
@@ -124,22 +112,6 @@ function PinCard(props: {
           {props.page.total > 1 ? (
             <Pager index={props.page.index} total={props.page.total} onStep={props.onStep} />
           ) : null}
-          {props.onDismiss === null ? null : (
-            <Pressable
-              accessibilityLabel={gt`Mark as read`}
-              accessibilityRole="button"
-              hitSlop={12}
-              onPress={props.onDismiss}
-              className="p-1 active:opacity-60"
-            >
-              <SymbolView
-                name="xmark"
-                size={14}
-                tintColorClassName="accent-icon-muted"
-                type="monochrome"
-              />
-            </Pressable>
-          )}
         </View>
         <Text textRole="footnote" className="font-semibold text-foreground">
           {topic.kind === "openItem"
@@ -161,12 +133,7 @@ function PinCard(props: {
   );
 }
 
-/**
- * What the session told the user and still waits on, pinned above the composer like an approval:
- * the thread's own decisions, actions and unread results, one card at a time with a pager.
- * Answering a card shows the next. A result counts as read once it stayed on screen for its
- * dwell time, and stays here until the thread closes.
- */
+/** Pending actions and decisions above the composer. */
 export function ThreadZenPins(props: {
   readonly thread: ScopedThreadRef;
   /** The session's title, null while it is not known. */
@@ -180,46 +147,22 @@ export function ThreadZenPins(props: {
     serverEnvironment.openItemsLive({ environmentId: thread.environmentId, input: {} }),
   );
   const now = useZenNow();
-  const appActive = useAppActive();
-  const focused = useIsFocused();
   const { height } = useWindowDimensions();
-  const [keep, setKeep] = useState<ReadonlySet<string>>(new Set());
-  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [selected, setSelected] = useState<{ readonly key: string | null; readonly index: number }>(
     { key: null, index: 0 },
   );
-  const markSeen = useAtomCommand(serverEnvironment.markInfoItemsSeen, {
-    label: "info items seen",
-  });
-  const sendSeen: ItemReport = async (environmentId, itemIds) =>
-    (await markSeen({ environmentId, input: { itemIds: [...itemIds] } }))._tag === "Success";
   const items: ReadonlyArray<ClientInfoItem> = AsyncResult.isSuccess(live)
     ? live.value.items.map((item) => ({ ...item, environmentId: thread.environmentId }))
     : [];
-  const pins = zenThreadPins({ items, thread, keep, now: new Date(now).toISOString() }).filter(
-    (item) => item.infoItem === undefined || !dismissed.has(item.infoItem.itemId),
-  );
+  const pins = zenThreadPins({ items, thread, now: new Date(now).toISOString() });
   const page = zenPinPage(pins, selected);
   const shown = page === null ? null : page.item;
-  const unread =
-    shown !== null &&
-    shown.infoItem !== undefined &&
-    (shown.type === "result" || shown.type === "failure") &&
-    (shown.tick === "stored" || shown.tick === "delivered")
-      ? [shown.infoItem]
-      : [];
-  const read = (seen: ReadonlyArray<ClientInfoItem>) => {
-    setKeep((current) => new Set([...current, ...seen.map((item) => item.itemId)]));
-    reportSeen(seen, sendSeen);
-  };
-  useSeenDwell({ items: unread, dwelling: appActive && focused, onSeen: read });
   if (page === null || shown === null) return null;
   const step = (delta: -1 | 1) => {
     const next = zenPinStep(pins, page, delta);
     if (next !== null) setSelected({ key: next.key, index: page.index + delta });
   };
   const info = shown.infoItem;
-  const dismissible = info !== undefined && !shown.open;
   return (
     <View className="px-4 pb-3">
       <PinCard
@@ -233,14 +176,6 @@ export function ThreadZenPins(props: {
         page={page}
         maxHeight={Math.round(height * MAX_CARD_HEIGHT_FRACTION)}
         onStep={step}
-        onDismiss={
-          dismissible
-            ? () => {
-                setDismissed((current) => new Set([...current, info.itemId]));
-                reportSeen([info], sendSeen);
-              }
-            : null
-        }
       />
     </View>
   );

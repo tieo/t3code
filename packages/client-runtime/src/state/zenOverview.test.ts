@@ -614,15 +614,14 @@ describe("zenOwedEtaHistory", () => {
 });
 
 describe("zenThreadPins", () => {
-  const pinned = (items: ReadonlyArray<ClientInfoItem>, keep: ReadonlySet<string> = new Set()) =>
+  const pinned = (items: ReadonlyArray<ClientInfoItem>) =>
     zenThreadPins({
       items,
       thread: { environmentId: env, threadId: ThreadId.make("refund") },
-      keep,
       now: NOW,
     }).map((item) => [item.type, item.text]);
 
-  it("pins what waits on the user first, then results not read yet, newest first", () => {
+  it("pins only what waits on the user, oldest first", () => {
     expect(
       pinned([
         info("refund", { kind: "result", text: "Older result.", createdAt: at("12:00") }),
@@ -645,9 +644,6 @@ describe("zenThreadPins", () => {
     ).toEqual([
       ["act", "Confirm on your phone."],
       ["decide", "Refund or credit?"],
-      ["result", "Newer result."],
-      ["failure", "Upload failed."],
-      ["result", "Older result."],
     ]);
   });
 
@@ -664,9 +660,15 @@ describe("zenThreadPins", () => {
     ).toEqual([]);
   });
 
-  it("keeps a result read while the thread is open, so it does not vanish under the reader", () => {
-    const read = info("refund", { kind: "result", text: "Read here.", state: "seen" });
-    expect(pinned([read], new Set([read.itemId]))).toEqual([["result", "Read here."]]);
+  it("keeps a seen action pending when dozens of result cards arrive", () => {
+    const action = info("refund", {
+      kind: "act",
+      text: "Confirm the move.",
+      url: "https://a.example/",
+      state: "seen",
+    });
+    const results = Array.from({ length: 67 }, () => info("refund", { kind: "result" }));
+    expect(pinned([action, ...results])).toEqual([["act", "Confirm the move."]]);
   });
 });
 
@@ -684,7 +686,6 @@ describe("zenPinPage", () => {
     zenThreadPins({
       items: list,
       thread: { environmentId: env, threadId: ThreadId.make("refund") },
-      keep: new Set(),
       now: NOW,
     });
   const none = { key: null, index: 0 };
