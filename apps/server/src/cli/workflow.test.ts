@@ -174,6 +174,8 @@ it.effect("list pages with --limit and --before, and says on stderr when more ru
     const first = yield* runCli(["list", "--limit", "1"], page(true));
     assert.deepStrictEqual(first.calls, [{ action: "list", limit: 1 }]);
     assert.include(first.errors, "More runs follow: pass --before run-1 for the next page.");
+  }),
+);
 
 it.effect("signal answers as the calling thread on the one session it keeps for signals", () =>
   Effect.gen(function* () {

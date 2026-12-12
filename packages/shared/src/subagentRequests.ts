@@ -10,6 +10,18 @@ export type PendingSubagentRequest = "approval" | "user_input";
 
 export const EMPTY_SUBAGENT_REQUESTS: ReadonlyMap<ThreadId, never> = new Map<ThreadId, never>();
 
+/** What deciding whether a thread asks its parent reads from it. */
+export type AskingThread = Pick<
+  OrchestrationV2ThreadShell,
+  | "activityRunStatus"
+  | "creationSource"
+  | "delegatedFrom"
+  | "lineage"
+  | "pendingBackgroundTasks"
+  | "pendingRuntimeRequest"
+  | "status"
+>;
+
 // An async question outlives the subagent's run, but once that run ends the
 // parent is no longer waiting on the answer, so it stops counting as input.
 // The activity run stays set when a follow-up is queued behind a blocked run;
@@ -22,18 +34,20 @@ const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunSta
       thread.status === "running" ||
       thread.status === "waiting";
 
-const requestOf = (thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null => {
+const requestOf = (
+  thread: Pick<AskingThread, "pendingRuntimeRequest">,
+): PendingSubagentRequest | null => {
   const kind = thread.pendingRuntimeRequest?.kind;
   if (kind === undefined || kind === "auth_refresh") return null;
   return kind === "user_input" ? "user_input" : "approval";
 };
 
 // A wait only the user can end has no card and outlives the child's run; its end wakes the child.
-const waitsOnUser = (thread: OrchestrationV2ThreadShell) =>
+const waitsOnUser = (thread: Pick<AskingThread, "pendingBackgroundTasks">) =>
   backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? []);
 
 /** Provider-native subagents ask on their parent, so they are skipped. */
-export function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null {
+export function subagentRequest(thread: AskingThread): PendingSubagentRequest | null {
   if (
     (thread.lineage.relationshipToParent !== "subagent" && thread.delegatedFrom === undefined) ||
     isProviderNativeSubagentThread(thread)
@@ -49,8 +63,8 @@ export function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSuba
 /** A user-only card or wait keeps its mark through roll-ups; clients see it as user_input. */
 export type RolledUpRequest = PendingSubagentRequest | "user_only_input";
 
-export const rolledUpRequest = (
-  thread: OrchestrationV2ThreadShell,
+const rolledUpRequest = (
+  thread: Pick<AskingThread, "pendingBackgroundTasks" | "pendingRuntimeRequest">,
   request: PendingSubagentRequest | null,
 ): RolledUpRequest | null =>
   request === "user_input" &&
@@ -72,7 +86,9 @@ export function delegatedTaskRollUp(
 }
 
 /** A side chat asks its user directly, so questions roll up to the parent as well as approvals. */
-export function sideChatRequest(thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null {
+export function sideChatRequest(
+  thread: Pick<AskingThread, "lineage" | "pendingBackgroundTasks" | "pendingRuntimeRequest">,
+): PendingSubagentRequest | null {
   if (thread.lineage.sideChat !== true) return null;
   return requestOf(thread) ?? (waitsOnUser(thread) ? "user_input" : null);
 }
