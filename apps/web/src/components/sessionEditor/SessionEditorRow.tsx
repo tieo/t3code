@@ -16,17 +16,19 @@ import {
   WrenchIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import type { PendingInsert } from "./sessionEditorChanges";
+import type { PendingInsert } from "@t3tools/client-runtime/state/sessionEditorChanges";
 
 export interface EditorRowProps {
   readonly row: Row;
-  readonly index: number;
+  readonly children?: ReactNode;
+  readonly locked?: boolean;
+  readonly onDraft: (text: string, role: "user" | "assistant") => void;
   readonly focused: boolean;
   readonly picked: boolean;
   readonly going: boolean;
@@ -38,6 +40,7 @@ export interface EditorRowProps {
     readonly kind: "edit" | "insert";
     readonly text: string;
     readonly loading: boolean;
+    readonly role: "user" | "assistant";
   } | null;
   readonly onFocusRow: () => void;
   readonly onPick: (shift: boolean) => void;
@@ -58,15 +61,16 @@ export function EditorRow(props: EditorRowProps) {
   const gt = useGT();
   const [showOriginal, setShowOriginal] = useState(false);
   const changed = editedText !== undefined || going;
-  const tool = isTool(row);
+  const tool = isTool(row) || row.kind === "reasoning" || row.editable === false;
   const own = row.kind === "user";
   const shownText = editedText ?? row.text;
 
   return (
-    <div className="px-4 py-1" data-testid="editor-row-wrap">
+    <div className="min-w-0" data-testid="editor-row-wrap">
       <div
-        role="option"
-        aria-selected={picked}
+        role="group"
+        aria-label={shownText.slice(0, 100) || row.kind}
+        data-selected={picked || undefined}
         tabIndex={props.focused ? 0 : -1}
         data-row-uuid={row.uuid}
         data-kind={row.kind}
@@ -78,7 +82,7 @@ export function EditorRow(props: EditorRowProps) {
         }}
         className={cn(
           "group/row relative mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-1 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-          own ? "items-end" : "items-start",
+          props.children ? "items-stretch" : own ? "items-end" : "items-start",
           notRead && "opacity-55",
           picked && "ring-2 ring-primary/60",
         )}
@@ -87,15 +91,22 @@ export function EditorRow(props: EditorRowProps) {
           <TextField
             key={props.field.loading ? "loading" : "ready"}
             initialText={props.field.text}
+            role={props.field.role}
+            onDraft={props.onDraft}
             loading={props.field.loading}
             onCommit={(_role, text) => props.onFieldCommit(own ? "user" : "assistant", text)}
             onCancel={props.onFieldCancel}
           />
+        ) : props.children && !changed ? (
+          <>
+            {props.children}
+            {notRead ? <span className="text-xs text-muted-foreground">{gt`Not read`}</span> : null}
+          </>
         ) : (
           <div
             className={cn(
-              "relative max-w-full text-sm",
-              own && "max-w-[85%] rounded-2xl bg-secondary px-3.5 py-2",
+              "relative max-w-full self-start text-sm",
+              own && "self-end max-w-[85%] rounded-2xl bg-secondary px-3.5 py-2",
               row.kind === "compaction" &&
                 "w-full rounded-xl border border-dashed bg-card px-3.5 py-2",
               tool &&
@@ -145,11 +156,11 @@ export function EditorRow(props: EditorRowProps) {
             ) : null}
           </div>
         )}
-        {props.field?.kind === "edit" ? null : (
+        {props.field || props.locked ? null : (
           <div
             className={cn(
-              "absolute -top-3 z-10 flex gap-0.5 rounded-lg border bg-popover p-0.5 opacity-0 shadow-sm transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 group-focus-visible/row:opacity-100 [@media(hover:none)]:opacity-100",
-              own ? "right-0" : "left-0",
+              "flex flex-wrap gap-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100",
+              own ? "self-end" : "self-start",
             )}
           >
             {changed ? (
@@ -166,17 +177,21 @@ export function EditorRow(props: EditorRowProps) {
                 <HistoryIcon aria-hidden />
               </Action>
             ) : null}
-            {tool ? null : (
+            {tool || going ? null : (
               <Action label={gt`Edit`} onClick={props.onEdit}>
                 <PencilIcon aria-hidden />
               </Action>
             )}
-            <Action label={gt`Delete`} onClick={props.onDelete}>
-              <Trash2Icon aria-hidden />
-            </Action>
-            <Action label={gt`Insert`} onClick={props.onInsert}>
-              <PlusIcon aria-hidden />
-            </Action>
+            {!props.inserts.length ? (
+              <Action label={gt`Delete`} onClick={props.onDelete}>
+                <Trash2Icon aria-hidden />
+              </Action>
+            ) : null}
+            {!going && row.kind !== "reasoning" && (!row.portable || row.messageId) ? (
+              <Action label={gt`Insert`} onClick={props.onInsert}>
+                <PlusIcon aria-hidden />
+              </Action>
+            ) : null}
             <Action label={gt`Go back to here`} onClick={props.onGoBackHere}>
               <RewindIcon aria-hidden />
             </Action>
@@ -197,16 +212,20 @@ export function EditorRow(props: EditorRowProps) {
           <div className="flex max-w-[85%] items-start gap-2 rounded-2xl bg-secondary px-3.5 py-2 text-sm ring-1 ring-info/60">
             <Badge variant="info" size="sm">{gt`New`}</Badge>
             <p className="break-words whitespace-pre-wrap">{insert.text}</p>
-            <Action label={gt`Undo`} onClick={() => props.onUndoInsert(insert.key)}>
-              <Undo2Icon aria-hidden />
-            </Action>
+            {!props.locked ? (
+              <Action label={gt`Undo`} onClick={() => props.onUndoInsert(insert.key)}>
+                <Undo2Icon aria-hidden />
+              </Action>
+            ) : null}
           </div>
         </div>
       ))}
       {props.field?.kind === "insert" ? (
         <div className="mx-auto mt-2 w-full max-w-(--chat-content-max-width)">
           <TextField
-            initialText=""
+            initialText={props.field.text}
+            role={props.field.role}
+            onDraft={props.onDraft}
             loading={false}
             withRole
             onCommit={props.onFieldCommit}
@@ -234,7 +253,7 @@ function Action({
       render={
         <Button
           variant="ghost"
-          size="icon-micro"
+          size="icon-xs"
           aria-label={label}
           {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
           onClick={(event) => {
@@ -252,20 +271,23 @@ function Action({
 
 function TextField({
   initialText,
+  role,
+  onDraft,
   loading,
   withRole,
   onCommit,
   onCancel,
 }: {
   readonly initialText: string;
+  readonly role: "user" | "assistant";
+  readonly onDraft: EditorRowProps["onDraft"];
   readonly loading: boolean;
   readonly withRole?: boolean;
   readonly onCommit: (role: "user" | "assistant", text: string) => void;
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
-  const [role, setRole] = useState<"user" | "assistant">("user");
-  const [text, setText] = useState(initialText);
+  const text = initialText;
   return (
     <div
       className="flex w-full flex-col gap-2 rounded-xl border bg-card p-2"
@@ -275,10 +297,11 @@ function TextField({
         autoFocus
         aria-label={withRole ? gt`Insert` : gt`Edit`}
         disabled={loading}
-        className="min-h-24 w-full resize-y rounded-md bg-transparent p-1 text-sm outline-none"
+        className="field-sizing-content max-h-[35dvh] min-h-24 w-full resize-y rounded-md bg-transparent p-1 text-sm outline-none"
         value={text}
-        onChange={(event) => setText(event.target.value)}
+        onChange={(event) => onDraft(event.target.value, role)}
         onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
           if (event.key === "Escape") {
             event.stopPropagation();
             onCancel();
@@ -294,7 +317,7 @@ function TextField({
               size="icon-xs"
               aria-label={gt`User`}
               aria-pressed={role === "user"}
-              onClick={() => setRole("user")}
+              onClick={() => onDraft(text, "user")}
             >
               <UserIcon aria-hidden />
             </Button>
@@ -303,7 +326,7 @@ function TextField({
               size="icon-xs"
               aria-label={gt`Agent`}
               aria-pressed={role === "assistant"}
-              onClick={() => setRole("assistant")}
+              onClick={() => onDraft(text, "assistant")}
             >
               <BotIcon aria-hidden />
             </Button>
@@ -315,7 +338,7 @@ function TextField({
         </Button>
         <Button size="compact" disabled={loading} onClick={() => onCommit(role, text)}>
           <CheckIcon aria-hidden />
-          {withRole ? gt`Insert` : gt`Edit`}
+          {withRole ? gt`Insert` : gt`Save`}
         </Button>
       </div>
     </div>

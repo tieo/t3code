@@ -304,24 +304,27 @@ export const makeMemoryFiles = Effect.gen(function* () {
   ) {
     if (resolved.scope === "rules" || resolved.isIndex) return false;
     const indexPath = path.join(resolved.dir, MEMORY_INDEX_NAME);
-    const current = yield* readIfExists(fs, indexPath, resolved.id);
-    const before = Option.isSome(current) ? new TextDecoder().decode(current.value) : "";
-    const kept = before
-      .split("\n")
-      .filter((line) => !line.includes(`](${resolved.name})`))
-      .join("\n");
-    const after =
-      "add" in change
-        ? `${kept.replace(/\n*$/, "")}${kept.trim() === "" ? "" : "\n"}${indexLineFor(resolved.name, change.add)}\n`
-        : kept;
-    if (after === before) return false;
-    if (Option.isSome(current))
-      yield* makeCopy(ctx, `${resolved.scope}/${MEMORY_INDEX_NAME}`, current.value);
-    yield* fs
-      .makeDirectory(resolved.dir, { recursive: true })
-      .pipe(Effect.mapError(io(resolved.id)));
-    yield* fs.writeFileString(indexPath, after).pipe(Effect.mapError(io(resolved.id)));
-    return true;
+    return yield* withEffectPathLock(
+      "index:" + indexPath,
+      Effect.gen(function* () {
+        const current = yield* readIfExists(fs, indexPath, resolved.id);
+        const before = Option.isSome(current) ? new TextDecoder().decode(current.value) : "";
+        const kept = before
+          .split("\n")
+          .filter((line) => !line.includes(`](${resolved.name})`))
+          .join("\n");
+        const after =
+          "add" in change
+            ? `${kept.replace(/\n*$/, "")}${kept.trim() === "" ? "" : "\n"}${indexLineFor(resolved.name, change.add)}\n`
+            : kept;
+        if (after === before) return false;
+        if (Option.isSome(current))
+          yield* makeCopy(ctx, `${resolved.scope}/${MEMORY_INDEX_NAME}`, current.value);
+        const index = yield* resolve(ctx, path, resolved.scope + "/" + MEMORY_INDEX_NAME);
+        yield* writeAt(ctx, index, after, Option.isSome(current) ? sha(current.value) : null);
+        return true;
+      }),
+    );
   });
 
   const save = Effect.fn("MemoryFiles.save")(function* (
@@ -379,7 +382,19 @@ export const makeMemoryFiles = Effect.gen(function* () {
       });
     }
     const copy = yield* makeCopy(ctx, id, current.value);
-    yield* fs.remove(resolved.path).pipe(Effect.mapError(io(id)));
+    yield* withEffectPathLock(
+      resolved.path,
+      Effect.gen(function* () {
+        const latest = yield* readIfExists(fs, resolved.path, id);
+        if (Option.isNone(latest) || sha(latest.value) !== revision)
+          return yield* new MemoryFileConflictError({
+            fileId: id,
+            current: Option.isSome(latest) ? textOf(resolved, latest.value) : null,
+            attempted: "",
+          });
+        yield* fs.remove(resolved.path).pipe(Effect.mapError(io(id)));
+      }),
+    );
     const indexUpdated = yield* followIndex(ctx, resolved, { remove: true });
     return { copy, indexUpdated };
   });
@@ -389,6 +404,7 @@ export const makeMemoryFiles = Effect.gen(function* () {
     ctx: MemoryContext,
     id: string,
     copyId: string,
+    expectedRevision?: string | null,
   ) {
     const resolved = yield* resolve(ctx, path, id);
     if (copyId.includes("/") || !copyId.endsWith(`__${flat(id)}`)) {
@@ -398,6 +414,15 @@ export const makeMemoryFiles = Effect.gen(function* () {
     if (Option.isNone(saved))
       return yield* new MemoryFileError({ reason: "unknown-file", fileId: id, detail: "copy" });
     const current = yield* readIfExists(fs, resolved.path, id);
+    if (
+      expectedRevision !== undefined &&
+      (Option.isSome(current) ? sha(current.value) : null) !== expectedRevision
+    )
+      return yield* new MemoryFileConflictError({
+        fileId: id,
+        current: Option.isSome(current) ? textOf(resolved, current.value) : null,
+        attempted: new TextDecoder().decode(saved.value),
+      });
     if (Option.isSome(current)) yield* makeCopy(ctx, id, current.value);
     yield* writeAt(
       ctx,

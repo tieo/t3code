@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { SessionEditorRow } from "@t3tools/contracts";
 
-import { changeCount } from "./sessionEditorChanges";
+import { changeCount } from "@t3tools/client-runtime/state/sessionEditorChanges";
 import {
   editorReducer,
   matchesFilter,
@@ -9,7 +9,7 @@ import {
   unreadUuids,
   uuidsAfter,
   uuidsBetween,
-} from "./sessionEditorModel";
+} from "@t3tools/client-runtime/state/sessionEditorModel";
 
 const row = (
   uuid: string,
@@ -76,4 +76,16 @@ describe("sessionEditorModel", () => {
     state = editorReducer(state, { type: "delete", uuids: ["a", "b"] });
     expect(changeCount(state.current)).toBe(0);
   });
+});
+
+it("keeps an insertion anchored until it is undone", () => {
+  const added = editorReducer(NO_EDITOR_CHANGES, {
+    type: "insert",
+    afterUuid: "a",
+    role: "assistant",
+    text: "keep this reply",
+  });
+  const removed = editorReducer(added, { type: "delete", uuids: ["a", "b"] });
+  expect([...removed.current.deletes]).toEqual(["b"]);
+  expect(removed.current.inserts[0]?.text).toBe("keep this reply");
 });
