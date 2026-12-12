@@ -408,6 +408,28 @@ it("--format formats changed files before running checks and caches the post-for
   expect(second.stdout).toContain("  cache: hit");
 });
 
+it("--resume reruns an unsuccessful group and only reuses passes with matching inputs", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+
+  const first = project.run("lint", ["--resume", "--compact"]);
+  expect(first.status, first.stdout + first.stderr).toBe(1);
+  expect(first.stdout).toContain("FAIL  lint");
+  const calls = project.calls().length;
+
+  const resumed = project.run("", ["--resume", "--compact"]);
+  expect(resumed.status, resumed.stdout + resumed.stderr).toBe(0);
+  expect(resumed.stdout).toContain("pass  format  cached");
+  expect(resumed.stdout).toContain("pass  lint");
+  expect(project.calls()).toHaveLength(calls + 1);
+
+  project.write(project.source, "export const value = 3;\n");
+  const changed = project.run("", ["--resume", "--compact"]);
+  expect(changed.status, changed.stdout + changed.stderr).toBe(0);
+  expect(changed.stdout).not.toContain("format  cached");
+  expect(project.calls().length).toBeGreaterThan(calls + 1);
+});
+
 it("--format rebuilds the check plan after formatting so concurrent edits are checked before caching", () => {
   using project = launcherFixture();
   project.write(project.source, "export const value = 2;\n");
