@@ -726,6 +726,7 @@ export const WS_METHODS = {
   peerLinksInbound: "peerLinks.inbound",
   peerLinksSetInbound: "peerLinks.setInbound",
   threadHandoffOptions: "threadHandoff.options",
+  threadHandoffPull: "threadHandoff.pull",
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
@@ -1152,6 +1153,21 @@ export type ThreadHandoffOption = typeof ThreadHandoffOption.Type;
 const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: Schema.Struct({ options: Schema.Array(ThreadHandoffOption) }),
+  error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+/** A user on the destination accepts a specific request on the linked source. */
+export const ThreadHandoffPullInput = Schema.Struct({
+  sourceEnvironmentId: EnvironmentId,
+  threadId: ThreadId,
+  turnItemId: TurnItemId,
+  projectId: ProjectId,
+});
+export type ThreadHandoffPullInput = typeof ThreadHandoffPullInput.Type;
+
+const WsThreadHandoffPullRpc = Rpc.make(WS_METHODS.threadHandoffPull, {
+  payload: ThreadHandoffPullInput,
+  success: OrchestrationV2ThreadHandoff,
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
 });
 
@@ -3071,6 +3087,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksInboundRpc,
   WsPeerLinksSetInboundRpc,
   WsThreadHandoffOptionsRpc,
+  WsThreadHandoffPullRpc,
   WsThreadHandoffStartRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
