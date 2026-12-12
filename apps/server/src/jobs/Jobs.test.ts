@@ -11,6 +11,7 @@ import { ThreadId } from "@t3tools/contracts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -20,6 +21,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import * as Jobs from "./Jobs.ts";
 import { CappedOutput, JOB_FILES, runJob, windowsTreeKill } from "./jobRunner.ts";
 
@@ -161,6 +163,40 @@ it.live("wakes once for a job that outlives the server that started it", () =>
     assert.lengthOf(dispatched, 1);
     const wake = dispatched[0]!;
     if (wake.type === "message.dispatch") assert.include(wake.text, "finished with exit code 0");
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("defers a completed job's wake until server activation", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    const layer = jobsLayer({ stateDir, dispatched, launches: false });
+    const started = yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      return yield* jobs.start({ threadId, command: "true", cwd: stateDir });
+    }).pipe(Effect.provide(layer));
+    NodeFS.writeFileSync(
+      NodePath.join(NodePath.dirname(started.outputPath), JOB_FILES.status),
+      JSON.stringify({
+        endedAt: DateTime.formatIso(yield* DateTime.now),
+        exitCode: 0,
+        stopped: false,
+        timedOut: false,
+      }),
+    );
+
+    const activation = yield* Deferred.make<void>();
+    yield* Effect.gen(function* () {
+      yield* TestClock.adjust("15 seconds");
+      assert.lengthOf(dispatched, 0, "job woke its thread before server activation");
+      yield* Deferred.succeed(activation, undefined);
+      yield* TestClock.adjust("15 seconds");
+      assert.lengthOf(dispatched, 1);
+      assert.include(wakeTexts(dispatched)[0], "finished with exit code 0");
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(ServerActivation, Deferred.await(activation)),
+    );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

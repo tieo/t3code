@@ -33,6 +33,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { forkParked } from "../serverActivation.ts";
 import {
   JOB_FILES,
   type JobRunnerRecord,
@@ -586,7 +587,7 @@ const make = Effect.gen(function* () {
   yield* sweep.pipe(
     Effect.catch((error) => Effect.logWarning("T3 job sweep failed", { error: error.message })),
     Effect.repeat(Schedule.spaced(SWEEP_INTERVAL)),
-    Effect.forkScoped,
+    forkParked,
   );
 
   return { start, stop, sweep } satisfies JobsShape;
