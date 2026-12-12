@@ -95,6 +95,7 @@ type TestThreadInput = OrchestrationV2ThreadStreamItem | Error | typeof TEST_DEF
 function testSession(
   client: WsRpcProtocolClient,
   initialConfig: Effect.Effect<object> = Effect.succeed({}),
+  inboundFrames: Effect.Effect<number> = Effect.succeed(0),
 ): RpcSession.RpcSession {
   return {
     client,
@@ -102,7 +103,7 @@ function testSession(
     subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
     ready: Effect.void,
     probe: Effect.void,
-    inboundFrames: Effect.succeed(0),
+    inboundFrames,
     awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
@@ -137,6 +138,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   readonly historyPaging?: "enabled" | "no-http" | "no-controller";
   readonly socketSnapshots?: true;
   readonly initialConfig?: Effect.Effect<object>;
+  readonly inboundFrames?: Effect.Effect<number>;
   readonly historyHttpClient?: HttpClient.HttpClient;
   readonly getTurnItem?: (input: {
     readonly itemId: TurnItemId;
@@ -205,7 +207,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     options?.initialConfig ??
     Effect.succeed(options?.socketSnapshots ? { threadSnapshotPagination: true } : {});
   const supervisorSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
-    Option.some(testSession(client, sessionConfig)),
+    Option.some(testSession(client, sessionConfig, options?.inboundFrames)),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
     Option.some(PREPARED),
@@ -338,7 +340,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     wakeups,
     replaceSession: SubscriptionRef.set(
       supervisorSession,
-      Option.some(testSession(client, sessionConfig)),
+      Option.some(testSession(client, sessionConfig, options?.inboundFrames)),
     ),
   };
 });
@@ -2278,6 +2280,30 @@ describe("EnvironmentThreads", () => {
       yield* harness.retrySync;
       yield* TestClock.adjust("1 second");
       expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
+    }),
+  );
+
+  it.effect("keeps a large thread waiting while unrelated server frames arrive", () =>
+    Effect.gen(function* () {
+      const frames = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        cached: BASE_PROJECTION,
+        completionMarker: true,
+        inboundFrames: Ref.get(frames),
+      });
+      yield* awaitSubscriptionCount(harness, 1);
+      yield* TestClock.adjust("1 second");
+      yield* Ref.set(frames, 10);
+      yield* TestClock.adjust("8 seconds");
+      const waiting = yield* Ref.get(harness.latest);
+      expect(waiting.sync?.current.map((mark) => mark.step)).toEqual(["request"]);
+      expect(waiting.status).toBe("synchronizing");
+
+      yield* Queue.offer(harness.inputs, { kind: "accepted" });
+      yield* awaitThreadState(
+        harness.observed,
+        (state) => state.sync?.current.at(-1)?.step === "accepted",
+      );
     }),
   );
 
