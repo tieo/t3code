@@ -1877,7 +1877,7 @@ function toggle(ctx: Ctx, requestId: string, questionId: string, value: string, 
 }
 
 /** The question a number key picks an option of: in the section the user is in, the first unpicked. */
-export function zenKeyTarget(s: ZenMachine): {
+function zenKeyTarget(s: ZenMachine): {
   readonly requestId: string;
   readonly questionId: string;
   readonly options: ReadonlyArray<string>;
