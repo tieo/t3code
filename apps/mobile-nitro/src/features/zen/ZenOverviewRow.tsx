@@ -1,3 +1,4 @@
+import { zenReading } from "./zenReading.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { seenDwellMs } from "@t3tools/client-runtime/state/info-items";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -10,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useState, useSyncExternalStore } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
@@ -262,6 +263,10 @@ function useOperate(environmentId: EnvironmentId) {
 /** A decision's options: the tapped one spins at once, the others wait for the answer to land. */
 export function DecideControls(props: { readonly item: ZenRowItem }) {
   const m = useMessages();
+  const selected = useSyncExternalStore(zenReading.subscribe, zenReading.snapshot).choices[
+    props.item.key
+  ];
+  const setSelected = (value: string | null) => zenReading.choose(props.item.key, value);
   const info = props.item.infoItem!;
   const canOperate = useOperate(info.environmentId);
   const theme = useTheme();
@@ -290,12 +295,12 @@ export function DecideControls(props: { readonly item: ZenRowItem }) {
       if (result._tag === "Failure") {
         set((map) => map.delete(info.itemId));
         void showAlert(m(msg("Could not send the answer")), "");
-      }
+      } else zenReading.choose(props.item.key, null);
     });
   };
   return (
     <View layout={{ gap: 8 }}>
-      {(props.item.options ?? []).map((option, index) =>
+      {(props.item.options ?? []).map((option) =>
         pendingAnswer === option ? (
           <View
             key={option}
@@ -309,12 +314,21 @@ export function DecideControls(props: { readonly item: ZenRowItem }) {
             compact
             fullWidth
             label={option}
-            tone={index === 0 ? "primary" : "secondary"}
+            tone={selected === option ? "primary" : "secondary"}
             disabled={!canOperate || pendingAnswer !== undefined}
-            onPress={() => answer(option)}
+            onPress={() => setSelected(selected === option ? null : option)}
           />
         ),
       )}
+      {selected && props.item.options?.includes(selected) ? (
+        <Button
+          fullWidth
+          label={m(msg("Send answer"))}
+          tone="primary"
+          disabled={!canOperate || pendingAnswer !== undefined}
+          onPress={() => answer(selected)}
+        />
+      ) : null}
     </View>
   );
 }
@@ -533,7 +547,9 @@ function QuestionControls(props: { readonly row: ZenOverviewRow; readonly item: 
   const thread = props.row.thread;
   const canOperate = useOperate(thread.environmentId);
   const responding = useAtomValue(respondingRequestsAtom);
-  const [picked, setPicked] = useState<string | null>(null);
+  const picked = useSyncExternalStore(zenReading.subscribe, zenReading.snapshot).choices[
+    props.item.key
+  ];
   const { requestId, inlineAnswer: answer } = props.item;
   if (requestId === undefined || answer?.kind !== "pick") {
     return (
@@ -552,7 +568,7 @@ function QuestionControls(props: { readonly row: ZenOverviewRow; readonly item: 
   const disabled = !canOperate || !answer.live || busy;
   return (
     <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-      {answer.options.map((option, index) => {
+      {answer.options.map((option) => {
         const value = option.value ?? option.label;
         return picked === value && busy ? (
           <View
@@ -566,19 +582,27 @@ function QuestionControls(props: { readonly row: ZenOverviewRow; readonly item: 
             key={value}
             compact
             label={option.label}
-            tone={index === 0 ? "primary" : "secondary"}
+            tone={picked === value ? "primary" : "secondary"}
             disabled={disabled}
-            onPress={() => {
-              setPicked(value);
-              void respondFromShell(thread, requestId, {
-                kind: "pick",
-                questionId: answer.questionId,
-                value,
-              });
-            }}
+            onPress={() => zenReading.choose(props.item.key, picked === value ? null : value)}
           />
         );
       })}
+      {picked !== undefined &&
+      answer.options.some((option) => (option.value ?? option.label) === picked) ? (
+        <Button
+          label={m(msg("Send answer"))}
+          tone="primary"
+          disabled={disabled}
+          onPress={() =>
+            void respondFromShell(thread, requestId, {
+              kind: "pick",
+              questionId: answer.questionId,
+              value: picked,
+            })
+          }
+        />
+      ) : null}
     </View>
   );
 }
@@ -651,7 +675,7 @@ function Body(props: { readonly row: ZenOverviewRow }) {
   if (top.text === "") return null;
   const dim = !top.open && (top.tick === "seen" || top.tick === "answered");
   return (
-    <Text fontSize={13.5} color={dim ? theme.secondary : theme.foreground} numberOfLines={2}>
+    <Text fontSize={16} color={dim ? theme.secondary : theme.foreground}>
       {top.text}
     </Text>
   );
@@ -665,7 +689,7 @@ export function ZenRow(props: { readonly row: ZenOverviewRow }) {
   const { row } = props;
   const top = row.top;
   const project = useAtomValue(projectAtomOrNone(row.thread.environmentId, row.projectId));
-  const unread = row.section === "res" ? row.items.filter(isUnreadResult) : [];
+  const unread = row.section === "res" ? (row.top && isUnreadResult(row.top) ? [row.top] : []) : [];
   const { cardRef, fillRef } = useSeenDwell({
     active: unread.length > 0,
     dwellMs: seenDwellMs(unread.map((item) => item.text).join(" ")),
@@ -770,6 +794,13 @@ export function ZenRow(props: { readonly row: ZenOverviewRow }) {
             </Text>
           </View>
         )}
+        {row.items
+          .filter((item) => item.openItem && item.openItem.itemId === top?.infoItem?.about)
+          .map((item) => (
+            <Text key={item.key} color={theme.secondary} fontSize={14}>
+              {item.text}
+            </Text>
+          ))}
         {top === null ? null : <Controls row={row} item={top} />}
         {unread.length > 0 ? (
           <View

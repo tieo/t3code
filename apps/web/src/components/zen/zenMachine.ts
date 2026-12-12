@@ -569,6 +569,7 @@ export type ZenEvent =
   | { readonly type: "choose"; readonly requestId: string }
   | {
       readonly type: "toggle";
+      readonly draftOnly?: boolean;
       readonly requestId: string;
       readonly questionId: string;
       readonly value: string;
@@ -1836,7 +1837,7 @@ function sendAnswer(
   else ctx.answered = { from, thread, requestId: section.requestId };
 }
 
-function toggle(ctx: Ctx, requestId: string, questionId: string, value: string) {
+function toggle(ctx: Ctx, requestId: string, questionId: string, value: string, draftOnly = false) {
   const section = liveSection(ctx.s, requestId);
   if (section?.kind !== "question") return;
   // Acting in a section puts the user there, whether or not it takes the pick.
@@ -1859,9 +1860,19 @@ function toggle(ctx: Ctx, requestId: string, questionId: string, value: string) 
     setDraft(ctx, requestId, questionId, { customAnswer: "" });
     return;
   }
+  if (
+    draftOnly &&
+    !state.ownQueued &&
+    !question.multiSelect &&
+    isPendingUserInputOptionSelected(question, drafts[questionId], value)
+  ) {
+    setDraft(ctx, requestId, questionId, { customAnswer: "" });
+    return;
+  }
   const next = togglePendingUserInputOptionSelection(question, drafts[questionId], value);
   setDraft(ctx, requestId, questionId, next);
-  if (question.multiSelect || userInput.questions.length > 1) return;
+  if ((draftOnly && !state.ownQueued) || question.multiSelect || userInput.questions.length > 1)
+    return;
   sendAnswer(ctx, section, { ...drafts, [questionId]: next });
 }
 
@@ -3886,7 +3897,7 @@ function apply(ctx: Ctx, event: ZenEvent) {
       choose(ctx, event.requestId);
       return;
     case "toggle":
-      toggle(ctx, event.requestId, event.questionId, event.value);
+      toggle(ctx, event.requestId, event.questionId, event.value, event.draftOnly);
       return;
     case "custom": {
       const section = liveSection(s, event.requestId);

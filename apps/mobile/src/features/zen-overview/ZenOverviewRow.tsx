@@ -323,12 +323,12 @@ function RowBody(props: { readonly row: Row }) {
             size={13}
             tintColorClassName="accent-adaptive-violet-600-400"
           />
-          <Text textRole="footnote" numberOfLines={2} className="flex-1 text-foreground-muted">
+          <Text textRole="footnote" selectable className="flex-1 text-foreground-muted">
             {top.text}
           </Text>
         </View>
         {top.progress === undefined ? null : (
-          <Text textRole="footnote" numberOfLines={2} className="text-foreground-secondary">
+          <Text textRole="footnote" selectable className="text-foreground-secondary">
             {top.progress}
           </Text>
         )}
@@ -340,7 +340,7 @@ function RowBody(props: { readonly row: Row }) {
   return (
     <Text
       textRole="footnote"
-      numberOfLines={top.type === "status" ? 1 : 2}
+      selectable
       className={read ? "text-foreground-muted" : "text-foreground-secondary"}
     >
       {top.text}
@@ -451,6 +451,13 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
       </View>
       <RowBody row={row} />
       <SubagentLine item={top} />
+      {row.items
+        .filter((item) => item.openItem && item.openItem.itemId === top?.infoItem?.about)
+        .map((item) => (
+          <Text key={item.key} selectable textRole="footnote" className="text-foreground-muted">
+            {item.text}
+          </Text>
+        ))}
       {top === null ? null : <ZenRowControls key={top.key} item={top} thread={row.thread} />}
       {active ? <SeenMeter fill={fill} /> : null}
     </Pressable>
