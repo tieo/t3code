@@ -10,8 +10,6 @@ import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
 import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts";
-
-import { projectThreadAwarenessV2, subagentAwaitsUser } from "./agentAwareness.ts";
 import { delegatedTaskRollUp } from "./subagentRequests.ts";
 
 const NOW = "2026-05-22T12:00:00.000Z";
@@ -259,45 +257,6 @@ describe("projectThreadAwarenessV2", () => {
         }),
       }),
     ).toMatchObject({ phase: "running", headline: "Agent is working" });
-  });
-});
-
-describe("subagentAwaitsUser", () => {
-  const child = (
-    lineage: OrchestrationV2ThreadShell["lineage"],
-    kind: "user_input" | "command",
-  ) => ({
-    id: "child" as ThreadId,
-    lineage,
-    creationSource: "web" as const,
-    activityRunStatus: "waiting" as const,
-    status: "waiting" as const,
-    pendingRuntimeRequest: {
-      id: RuntimeRequestId.make("request"),
-      kind,
-      createdAt: DateTime.makeUnsafe(NOW),
-      blocking: true,
-    },
-  });
-  const parent = "parent" as ThreadId;
-
-  it("counts what the shared roll-up counts: a side chat's question too, a subagent's only for the user", () => {
-    const sideChat = {
-      rootThreadId: parent,
-      parentThreadId: parent,
-      relationshipToParent: "fork" as const,
-      sideChat: true,
-    };
-    const subagent = {
-      rootThreadId: parent,
-      parentThreadId: parent,
-      relationshipToParent: "subagent" as const,
-    };
-    expect(subagentAwaitsUser(child(sideChat, "user_input"))).toBe(true);
-    expect(subagentAwaitsUser(child(sideChat, "command"))).toBe(true);
-    expect(subagentAwaitsUser(child(subagent, "command"))).toBe(true);
-    // The coordinator answers its subagent's ordinary questions.
-    expect(subagentAwaitsUser(child(subagent, "user_input"))).toBe(false);
   });
 });
 
