@@ -22,10 +22,22 @@ const runCommand = Command.make("run", {
     Flag.withDescription("Short name for the wake message."),
     Flag.optional,
   ),
+  placement: Flag.Literals("placement", ["local", "capacity"]).pipe(
+    Flag.withDescription("Run locally or queue a copy of the worktree on a trusted build host."),
+    Flag.optional,
+  ),
+  memoryGiB: Flag.Int("memory-gib").pipe(
+    Flag.withDescription("Memory reservation in GiB for capacity placement. Default: 4."),
+    Flag.optional,
+  ),
   maxMinutes: Flag.Int("max-minutes").pipe(
     Flag.withDescription(
-      `Stop it after this many minutes. Default: ${T3_JOB_DEFAULT_MAX_RUN_MINUTES}.`,
+      `Overall deadline in minutes, including queue time. Default: ${T3_JOB_DEFAULT_MAX_RUN_MINUTES}.`,
     ),
+    Flag.optional,
+  ),
+  executionMinutes: Flag.Int("execution-minutes").pipe(
+    Flag.withDescription("Capacity job execution deadline in minutes, starting after admission."),
     Flag.optional,
   ),
   thread: Flag.String("thread").pipe(
@@ -45,11 +57,17 @@ const runCommand = Command.make("run", {
         const threadId =
           Option.getOrUndefined(flags.thread) ?? environment.T3CODE_THREAD_ID?.trim();
         const cwd = (yield* Path.Path).resolve(".");
+        const placement = Option.getOrUndefined(flags.placement);
+        const memoryGiB = Option.getOrUndefined(flags.memoryGiB);
+        const executionMinutes = Option.getOrUndefined(flags.executionMinutes);
         const result = yield* tools.call(
           "t3_job_start",
           {
             command: flags.command,
             cwd,
+            ...(placement === undefined ? {} : { placement }),
+            ...(memoryGiB === undefined ? {} : { memoryGiB }),
+            ...(executionMinutes === undefined ? {} : { executionMinutes }),
             ...(threadId === undefined || threadId === "" ? {} : { threadId }),
             ...Option.match(flags.label, { onNone: () => ({}), onSome: (label) => ({ label }) }),
             ...Option.match(flags.maxMinutes, {
@@ -61,7 +79,13 @@ const runCommand = Command.make("run", {
         );
         yield* flags.json
           ? printJson(result)
-          : Console.log(`Started ${result.jobId}. Output: ${result.outputPath}`);
+          : Console.log(
+              `Started ${result.jobId}.` +
+                (result.executionMinutes === undefined
+                  ? ""
+                  : ` Overall limit: ${result.maxRunMinutes} min. Execution limit after admission: ${result.executionMinutes} min.`) +
+                ` Output: ${result.outputPath}`,
+            );
       }),
     ).pipe(reportThreadErrors),
   ),

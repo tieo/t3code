@@ -58,3 +58,11 @@ t3 thread unsettle "$id"
 - `t3 thread send` never interrupts a running turn: a busy thread puts the message at the end of its queue, behind the messages already waiting, and runs it as a turn of its own. With `--json` the answer carries `queuePosition` (1 = next to run, `null` when the thread started the message at once) and `queueLength`. Agents sending through the `t3_thread_send` tool can also pass `mode: "steer"` to add to the running turn or `mode: "restart"` to interrupt it and start over; `mode: "auto"` starts an idle thread, steers a running one and queues otherwise.
 - `t3 thread queue <id>` lists the waiting messages in the order they run, with position, message id, sender thread, time queued, source and the first 120 characters. `t3 thread show --json` lists them after the delivered messages with `state: "queued"`, so a sender that lost the answer to a send finds its message there instead of sending it again.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
+
+## Run a job on a build host
+
+Jobs run locally by default. For a build or test that can run in a copy of the current Git worktree, use `t3 job run --placement capacity --memory-gib 8 'pnpm test'`. The owning thread receives the result and the path to its log. Agents can request the same placement with `t3_job_start`.
+
+Use `--execution-minutes` for the time a capacity job can run after admission and `--max-minutes` for the overall limit, including its queue wait.
+
+On a Linux server whose trusted build hosts have `remote-run` and `heavy-queue`, set `T3CODE_JOB_REMOTE_QUEUE_HOST` to the fallback build host. T3 uses `heavy-host` to find available capacity and queues on the configured host when capacity is unavailable. Use `T3CODE_JOB_REMOTE_EXCLUDE_HOSTS` to exclude other fleet hosts by name. Capacity placement copies the worktree using `remote-run`, so enable it only for hosts trusted with that worktree's contents.
