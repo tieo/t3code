@@ -2803,7 +2803,7 @@ effectIt.effect("fails the run without a retry when the provider needs sign-in",
         type: "error",
         status: "failed",
         failure: {
-          class: "provider_error",
+          class: "seat_unavailable",
           message: "Failed to open antigravity provider session new-provider-session.",
         },
       },

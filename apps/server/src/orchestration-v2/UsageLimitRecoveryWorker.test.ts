@@ -39,7 +39,11 @@ import {
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import { tellUserRefusal } from "@t3tools/contracts";
 import { delegateLimitHold } from "./DelegatedLimitWait.ts";
-import { limitRecoveryCommand, seatMoveCommands } from "./UsageLimitRecoveryWorker.ts";
+import {
+  limitRecoveryCommand,
+  seatFailureCommands,
+  seatMoveCommands,
+} from "./UsageLimitRecoveryWorker.ts";
 
 const noInfoItems = Layer.mock(InfoItems.InfoItems)({
   listLive: () => Effect.succeed({ items: [] } as never),
@@ -1965,6 +1969,262 @@ describe("a seat move the orchestrator refused", () => {
       assert.deepStrictEqual(result.sent, ["seat-move-resume:thread:limited:run:limited"]);
       assert.deepStrictEqual(result.refusals, ["Info"]);
       assert.deepStrictEqual(result.warnings, []);
+    }),
+  );
+});
+
+describe("a thread whose seat cannot run it", () => {
+  const claudeAgent = ProviderDriverKind.make("claudeAgent");
+  const codex = ProviderDriverKind.make("codex");
+  const seatA = ProviderInstanceId.make("seat-a");
+  const seatB = ProviderInstanceId.make("seat-b");
+  const seatWork = ProviderInstanceId.make("seat-work");
+  const seatCodex = ProviderInstanceId.make("seat-codex");
+  const seat = (
+    instanceId: ProviderInstanceId,
+    driver: ProviderDriverKind = claudeAgent,
+    extra: Partial<ServerProvider> = {},
+  ) =>
+    ({
+      instanceId,
+      driver,
+      enabled: true,
+      status: "ready",
+      models: [{ slug: driver === codex ? "gpt-5" : "claude-opus", name: "M", isCustom: false }],
+      ...extra,
+    }) as unknown as ServerProvider;
+  const groups: ReadonlyMap<string, string> = new Map(
+    [seatA, seatB, seatCodex].map((id) => [id, "personal"] as const),
+  );
+  const failed = {
+    ...failedThread(5 * 60_000, 0),
+    lastErrorClass: "seat_unavailable" as const,
+    usageLimitResetAt: null,
+  } satisfies ProjectionStore.ProjectionLimitRecoveryCandidate;
+  const context = (
+    extra: Partial<ProjectionStore.ProjectionSeatMoveContext> = {},
+  ): ProjectionStore.ProjectionSeatMoveContext => ({
+    failedInstanceId: seatA,
+    currentModelSelection: { instanceId: seatA, model: "claude-opus" },
+    limitedInstances: [],
+    ...extra,
+  });
+  const noChain = { move: false, waitForResetMs: 0 };
+  const targets = (plan: ReturnType<typeof seatFailureCommands>) =>
+    plan?.type === "continue"
+      ? plan.commands.map((command) =>
+          command.type === "provider.switch"
+            ? `${command.commandId}=>${command.modelSelection.instanceId}`
+            : command.commandId,
+        )
+      : plan;
+
+  it("continues on the next ready seat of its group while the dead seat still reads ready", () => {
+    // A billing refusal leaves the seat's own readings ready: only the failure names it dead.
+    const plan = seatFailureCommands(
+      failed,
+      context(),
+      [seat(seatA), seat(seatB)],
+      nowMs,
+      groups,
+      noChain,
+    );
+    assert.deepStrictEqual(targets(plan), [
+      "seat-failure:thread:limited:run:limited:seat-b:claude-opus=>seat-b",
+      "seat-failure-resume:thread:limited:run:limited",
+    ]);
+  });
+
+  it("moves a thread whose instance was removed, in the group its other seats name", () => {
+    const plan = seatFailureCommands(
+      failed,
+      context({ threadInstances: [seatA, seatB] }),
+      // The removed seat is no longer listed at all.
+      [seat(seatB)],
+      nowMs,
+      new Map([[seatB, "personal"]]),
+      noChain,
+    );
+    assert.deepStrictEqual(targets(plan), [
+      "seat-failure:thread:limited:run:limited:seat-b:claude-opus=>seat-b",
+      "seat-failure-resume:thread:limited:run:limited",
+    ]);
+  });
+
+  it("walks down the chain across drivers, skipping a seat that failed earlier", () => {
+    const chain: ReadonlyArray<ModelChainEntry> = [
+      { driver: claudeAgent, model: "claude-opus", seatGroup: "personal" },
+      { driver: codex, model: "gpt-5", seatGroup: "personal" },
+    ];
+    const plan = seatFailureCommands(
+      failed,
+      context({ deadInstances: [seatB] }),
+      [seat(seatA), seat(seatB), seat(seatCodex, codex)],
+      nowMs,
+      groups,
+      { move: false, waitForResetMs: 0, chain },
+    );
+    assert.deepStrictEqual(targets(plan), [
+      "seat-failure:thread:limited:run:limited:seat-codex:gpt-5=>seat-codex",
+      "seat-failure-resume:thread:limited:run:limited",
+    ]);
+  });
+
+  it("says so when every seat is dead, and plans nothing to retry", () => {
+    const plan = seatFailureCommands(
+      failed,
+      context({ deadInstances: [seatB] }),
+      [seat(seatA), seat(seatB), seat(seatCodex, codex, { status: "error" })],
+      nowMs,
+      groups,
+      {
+        move: false,
+        waitForResetMs: 0,
+        chain: [{ driver: codex, model: "gpt-5", seatGroup: "personal" }],
+      },
+    );
+    assert.deepStrictEqual(plan, { type: "exhausted" });
+  });
+
+  it("never picks a work seat for a personal thread", () => {
+    const plan = seatFailureCommands(
+      failed,
+      context(),
+      [seat(seatA), seat(seatWork)],
+      nowMs,
+      new Map([
+        [seatA, "personal"],
+        [seatWork, "work"],
+      ]),
+      noChain,
+    );
+    assert.deepStrictEqual(plan, { type: "exhausted" });
+  });
+
+  it("continues on the seat the user already moved it to, and never moves it again", () => {
+    const plan = seatFailureCommands(
+      failed,
+      context({ currentModelSelection: { instanceId: seatB, model: "claude-opus" } }),
+      [seat(seatA), seat(seatB)],
+      nowMs,
+      groups,
+      noChain,
+    );
+    assert.deepStrictEqual(targets(plan), ["seat-failure-resume:thread:limited:run:limited"]);
+  });
+
+  it("leaves a usage-limited thread to the limit rules and a snoozed one alone", () => {
+    const limited = failedThread(HOUR_MS, -3 * HOUR_MS);
+    assert.isNull(
+      seatFailureCommands(limited, context(), [seat(seatA), seat(seatB)], nowMs, groups, noChain),
+    );
+    assert.isNull(
+      seatMoveCommands(failed, context(), [seat(seatA), seat(seatB)], nowMs, groups, {
+        move: true,
+        waitForResetMs: HOUR_MS,
+      }),
+    );
+    assert.isNull(
+      seatFailureCommands(
+        { ...failed, snoozedUntil: DateTime.makeUnsafe(nowMs + HOUR_MS) },
+        context(),
+        [seat(seatA), seat(seatB)],
+        nowMs,
+        groups,
+        noChain,
+      ),
+    );
+  });
+
+  const sweepSeatFailure = (input: { readonly providers: ReadonlyArray<ServerProvider> }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const sent: Array<string> = [];
+      const told: Array<string | undefined> = [];
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const layer = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Scheduler.layer,
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              // The continue starts a new run, so the thread stops being a candidate once sent.
+              getLimitRecoveryCandidates: () =>
+                Effect.sync(() => (sent.length > 0 ? [] : [failed])),
+              getLimitRecoveryWakeAt: () => Effect.succeed(null),
+              getSeatMoveContext: () => Effect.succeed(context()),
+              getThreadRecords: () => Effect.succeed({ thread: { title: "Dealer" } } as never),
+            }),
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  sent.push(command.commandId);
+                }) as never,
+            }),
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              streamDomainEvents: Stream.fromQueue(events),
+            }),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed(input.providers),
+              streamChanges: Stream.never,
+            }),
+            Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+              getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:test")),
+            } as never),
+            Layer.mock(InfoItems.InfoItems)({
+              listLive: () => Effect.succeed({ items: [] } as never),
+              tell: (tellInput) =>
+                Effect.sync(() => {
+                  told.push(tellInput.input.key);
+                  return {} as never;
+                }),
+              endKey: () => Effect.void,
+            }),
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.succeed({
+                autoResumeLimitedThreads: false,
+                snoozeLimitedThreads: false,
+                moveLimitedThreads: false,
+                limitWaitForResetMinutes: 60,
+                modelChain: [],
+                continueLimitedThreadsDownModelChain: false,
+                providerInstances: {
+                  [seatA]: { driver: claudeAgent, seatGroup: "personal" },
+                  [seatB]: { driver: claudeAgent, seatGroup: "personal" },
+                },
+                projectSettingsOverrides: {},
+              } as never),
+              streamChanges: Stream.never,
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        yield* TestClock.adjust("1 second");
+        // The failure is still the thread's latest: a run event wakes the next sweep.
+        yield* Queue.offer(events, { type: "run.updated", payload: { status: "failed" } } as never);
+        yield* TestClock.adjust("10 seconds");
+      }).pipe(Effect.provide(layer));
+      return { sent, told };
+    });
+
+  it.effect("moves the thread and continues it once, not again on the next sweep", () =>
+    Effect.gen(function* () {
+      const { sent, told } = yield* sweepSeatFailure({ providers: [seat(seatA), seat(seatB)] });
+      assert.deepStrictEqual(sent, [
+        "seat-failure:thread:limited:run:limited:seat-b:claude-opus",
+        "seat-failure-resume:thread:limited:run:limited",
+      ]);
+      assert.deepStrictEqual(told, []);
+    }),
+  );
+
+  it.effect("tells the user once when every seat is dead, across sweeps", () =>
+    Effect.gen(function* () {
+      const { sent, told } = yield* sweepSeatFailure({
+        providers: [seat(seatA), seat(seatB, claudeAgent, { status: "error" })],
+      });
+      assert.deepStrictEqual(sent, []);
+      assert.deepStrictEqual(told, ["seat-failure:thread:limited"]);
     }),
   );
 });

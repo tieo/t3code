@@ -7,6 +7,7 @@ import {
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
   OrchestrationV2DispatchCommandResult,
+  ModelSelection,
   ProjectId,
   RunId,
   ThreadId,
@@ -1518,6 +1519,62 @@ const threadStopRetryingCommand = Command.make("stop-retrying", {
   ),
 );
 
+const ThreadConfigurationRead = Schema.Struct({ modelSelection: ModelSelection });
+const ThreadConfigureResult = Schema.Struct({
+  status: Schema.Literals(["applied", "pending"]),
+  modelSelection: ModelSelection,
+  message: Schema.String,
+});
+
+const threadConfigureCommand = Command.make("configure", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  thread: threadArgument,
+  model: Flag.String("model").pipe(Flag.withDescription("Model slug to run the thread on.")),
+  instance: Flag.String("instance").pipe(
+    Flag.withDescription(
+      "Provider instance (seat) id. Defaults to the thread's current seat; pass another to move a thread off a seat that cannot run it.",
+    ),
+    Flag.optional,
+  ),
+  option: Flag.String("option").pipe(
+    Flag.withDescription("Model option as id=value, as in `thread start`. Repeat for more."),
+    Flag.atLeast(0),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Set a thread's model and seat. A busy thread keeps the change pending until it is free; the next message then runs on it.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const threadId = yield* decodeThreadId(flags.thread);
+      yield* withThreadTools(
+        flags,
+        Effect.fn("cli.thread.configure")(function* (tools) {
+          const provider = Option.isSome(flags.instance)
+            ? flags.instance
+            : Option.some(
+                (yield* tools.call("t3_thread_configure", { threadId }, ThreadConfigurationRead))
+                  .modelSelection.instanceId,
+              );
+          const modelSelection = yield* launchModelSelection({
+            provider,
+            model: Option.some(flags.model),
+            option: flags.option,
+          });
+          const result = yield* tools.call(
+            "t3_thread_configure",
+            { threadId, modelSelection },
+            ThreadConfigureResult,
+          );
+          yield* flags.json ? printJson(result) : Console.log(result.message);
+        }),
+      );
+    }).pipe(reportThreadErrors),
+  ),
+);
+
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
@@ -1527,6 +1584,7 @@ export const threadCommand = Command.make("thread").pipe(
     threadShowCommand,
     threadQueueCommand,
     threadRenameCommand,
+    threadConfigureCommand,
     threadUnsettleCommand,
     threadStopRetryingCommand,
   ]),
