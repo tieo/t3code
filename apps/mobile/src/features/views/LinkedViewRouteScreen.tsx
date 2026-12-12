@@ -1,5 +1,5 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
-import type { StaticScreenProps } from "@react-navigation/native";
+import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { HTML_RENDER_DEFAULT_FONTS } from "@t3tools/shared/htmlRender";
 import * as Option from "effect/Option";
@@ -73,7 +73,7 @@ export function LinkedViewRouteScreen({
   );
   return (
     <SettingsScreen title={view?.label ?? viewId}>
-      <LinkedViewContent key={`${environmentId}:${viewId}`} {...route.params} />
+      <LinkedViewContent key={JSON.stringify([environmentId, viewId])} {...route.params} />
     </SettingsScreen>
   );
 }
@@ -119,7 +119,13 @@ function LinkedViewContent(props: {
     return <LinkedViewError title={gt`Could not load view`} detail={loadError} onRetry={retry} />;
   }
   if (shownUrl !== null) {
-    return <LinkedViewWebView url={shownUrl} onLoadError={setLoadError} />;
+    return (
+      <LinkedViewWebView
+        environmentId={props.environmentId}
+        url={shownUrl}
+        onLoadError={setLoadError}
+      />
+    );
   }
   if (state._tag === "Failure") {
     if (state.reason === "disconnected") {
@@ -170,12 +176,14 @@ function LinkedViewError(props: {
 }
 
 function LinkedViewWebView(props: {
+  readonly environmentId: EnvironmentId;
   readonly url: string;
   readonly onLoadError: (message: string) => void;
 }) {
   const gt = useGT();
   const headerInset = useContentTopInset();
   const theme = useUniwindTheme();
+  const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const webView = useRef<WebView<object>>(null);
   const [loadProgress, setLoadProgress] = useState(0);
@@ -189,6 +197,7 @@ function LinkedViewWebView(props: {
   };
 
   const onMessage = (event: WebViewMessageEvent) => {
+    if (webView.current === null || !navigation.isFocused()) return;
     let data: unknown;
     try {
       data = JSON.parse(event.nativeEvent.data);
@@ -201,14 +210,15 @@ function LinkedViewWebView(props: {
       data !== null &&
       "type" in data &&
       data.type === "t3:open-thread" &&
-      "environmentId" in data &&
-      typeof data.environmentId === "string" &&
       "threadId" in data &&
-      typeof data.threadId === "string"
+      typeof data.threadId === "string" &&
+      data.threadId.trim() !== ""
     ) {
+      const environmentId = "environmentId" in data ? data.environmentId : props.environmentId;
+      if (typeof environmentId !== "string" || environmentId.trim() === "") return;
       selectDetail({
         name: "Thread",
-        params: { environmentId: data.environmentId, threadId: data.threadId },
+        params: { environmentId, threadId: data.threadId },
       });
     }
   };
