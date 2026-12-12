@@ -1,6 +1,7 @@
 import { m } from "../../i18n/messages";
 import {
   createEnvironmentReadAloud,
+  readingVoice,
   createReadAloudController,
   type SpeechPlayback,
   type SpokenWord,
@@ -146,17 +147,26 @@ function prepareReadAloudMath(markdown: string): Promise<SpeakMath> | undefined 
 }
 
 export const readAloudController = createReadAloudController(
-  async (text, settings, signal, from) => {
+  async (text, settings, signal, from, part) => {
     if (settings.provider === "system") {
       const voices =
-        settings.voice || Platform.OS === "android" ? await Speech.getAvailableVoicesAsync() : [];
+        part || settings.voice || Platform.OS === "android"
+          ? await Speech.getAvailableVoicesAsync()
+          : [];
       signal.throwIfAborted();
+      const selected = voices.find((voice) => voice.identifier === settings.voice);
+      const language = part
+        ? (selected?.language ?? (settings.language === "auto" ? getLocale() : settings.language))
+        : undefined;
+      const candidates = language
+        ? voices.filter((voice) => voice.language === language).map((voice) => voice.identifier)
+        : [];
       return systemPlayback(text, {
         ...settings,
-        voice: voices.some((voice) => voice.identifier === settings.voice) ? settings.voice : "",
+        voice: readingVoice(candidates, selected?.identifier ?? "", part),
       });
     }
-    const speech = await environmentReadAloud.start(text, settings, signal, from);
+    const speech = await environmentReadAloud.start(text, settings, signal, from, part);
     const player = createAudioPlayer(speech.url, { updateInterval: 500 });
     if (speech.rate(settings.speed) !== 1) player.setPlaybackRate(speech.rate(settings.speed));
     // Where in the speech the player's audio starts: Android opens it again to seek.

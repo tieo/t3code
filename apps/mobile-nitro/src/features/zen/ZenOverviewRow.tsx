@@ -1,3 +1,4 @@
+import { zenContext } from "@t3tools/client-runtime/state/zen-overview";
 import { zenReading } from "./zenReading.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { seenDwellMs } from "@t3tools/client-runtime/state/info-items";
@@ -688,6 +689,8 @@ export function ZenRow(props: { readonly row: ZenOverviewRow }) {
   const actions = useContext(ZenRowActionsContext);
   const { row } = props;
   const top = row.top;
+  const [expanded, setExpanded] = useState(false);
+  const context = zenContext(row);
   const project = useAtomValue(projectAtomOrNone(row.thread.environmentId, row.projectId));
   const unread = row.section === "res" ? (row.top && isUnreadResult(row.top) ? [row.top] : []) : [];
   const { cardRef, fillRef } = useSeenDwell({
@@ -783,6 +786,11 @@ export function ZenRow(props: { readonly row: ZenOverviewRow }) {
           </Pressable>
           <StateCell row={row} />
         </View>
+        {top?.sourceText ? (
+          <Text color={theme.secondary} fontSize={14}>
+            {top.sourceText}
+          </Text>
+        ) : null}
         <Pressable onPress={openThread}>
           <Body row={row} />
         </Pressable>
@@ -794,13 +802,32 @@ export function ZenRow(props: { readonly row: ZenOverviewRow }) {
             </Text>
           </View>
         )}
-        {row.items
-          .filter((item) => item.openItem && item.openItem.itemId === top?.infoItem?.about)
-          .map((item) => (
-            <Text key={item.key} color={theme.secondary} fontSize={14}>
-              {item.text}
-            </Text>
-          ))}
+        {top?.infoItem?.answer !== undefined ? (
+          <Text color={theme.done} fontSize={15}>
+            {top.infoItem.answer}
+          </Text>
+        ) : null}
+        {context.length ? (
+          <Button
+            compact
+            label={m(msg("Source & context"))}
+            onPress={() => setExpanded(!expanded)}
+          />
+        ) : null}
+        {expanded
+          ? context.map((item) => (
+              <View key={item.key} layout={{ gap: 4 }}>
+                <Text color={theme.secondary} fontSize={14}>
+                  {item.text}
+                </Text>
+                {item.answer !== undefined ? (
+                  <Text color={theme.done} fontSize={14}>
+                    {item.answer}
+                  </Text>
+                ) : null}
+              </View>
+            ))
+          : null}
         {top === null ? null : <Controls row={row} item={top} />}
         {unread.length > 0 ? (
           <View
