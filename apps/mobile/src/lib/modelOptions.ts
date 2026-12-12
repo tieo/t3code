@@ -1,3 +1,4 @@
+import { modelPickerSeats } from "@t3tools/client-runtime/modelPickerSeats";
 import {
   normalizeProviderAccentColor,
   normalizeProviderBadgeIcon,
@@ -586,7 +587,33 @@ function computeModelOptions(
     }
   }
 
-  return [...options.values()];
+  const seats = modelPickerSeats(
+    config?.settings,
+    config?.providers ?? [],
+    fallbackModelSelection,
+    Date.now(),
+    projectId,
+  );
+  // Manage hidden models edits preferences for one concrete instance at a time.
+  if (includeHidden)
+    return [...options.values()].filter((option) => seats.visible(option.selection.instanceId));
+  return seats
+    .project([...options.values()], (option) => ({
+      provider: option.selection.instanceId,
+      model: option.slug,
+    }))
+    .map((option) => {
+      const id = option.selection.instanceId;
+      const label = seats.labelOf(id);
+      return label
+        ? {
+            ...option,
+            providerKey: seats.tabOf(id),
+            providerLabel: label,
+            providerBadge: { displayName: label, showBadge: false },
+          }
+        : option;
+    });
 }
 
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {

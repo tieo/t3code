@@ -1,3 +1,4 @@
+import { modelPickerSeats } from "@t3tools/client-runtime/modelPickerSeats";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -157,7 +158,23 @@ function computeModelOptions(
       });
     }
   }
-  return [...options.values()];
+  const seats = modelPickerSeats(
+    config?.settings,
+    config?.providers ?? [],
+    current,
+    Date.now(),
+    projectId,
+  );
+  return seats
+    .project([...options.values()], (option) => ({
+      provider: option.selection.instanceId,
+      model: option.selection.model,
+    }))
+    .map((option) => {
+      const id = option.selection.instanceId;
+      const label = seats.labelOf(id);
+      return label ? { ...option, providerKey: seats.tabOf(id), providerLabel: label } : option;
+    });
 }
 
 export function groupByProvider(options: ReadonlyArray<ModelOption>): ReadonlyArray<ProviderGroup> {

@@ -1,3 +1,4 @@
+import { pickerFavorites } from "@t3tools/client-runtime/modelPickerSeats";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -8,9 +9,7 @@ import { createV5StackNavigator as createNativeStackNavigator } from "../../nati
 import { useSheetStackOptions } from "../layout/nested-stacks";
 import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
 import {
-  modelFavoriteChanges,
   modelPreferencesMigrationPatch,
-  resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
 import type {
@@ -121,7 +120,6 @@ import {
 } from "./thread-settings-options";
 import {
   favoriteCatalogModels,
-  modelFavoriteKey,
   modelSelectionForPress,
   providerSectionIsCollapsed,
   visibleCatalogModels,
@@ -419,9 +417,18 @@ function ThreadSettingsSessionProvider(
   ]);
   // A favorite saved under an alias sits on its catalog row, in the catalog the rows come from.
   const catalogProviders = serverConfigForCwd(config, props.cwd)?.providers ?? [];
+  const stars = pickerFavorites(
+    manageHidden ? undefined : settings,
+    catalogProviders,
+    modelFavorites,
+  );
   const favoriteKeys = new Set(
-    modelFavorites.map((favorite) =>
-      modelFavoriteKey(favorite.provider, resolveModelFavoriteSlug(catalogProviders, favorite)),
+    providerGroups.flatMap((group) =>
+      group.models
+        .filter((option) =>
+          stars.has({ provider: option.selection.instanceId, model: option.slug }),
+        )
+        .map((option) => option.key),
     ),
   );
   const toggleFavorite = async (option: ModelOption) => {
@@ -436,15 +443,16 @@ function ThreadSettingsSessionProvider(
       favorites: legacyFavorites,
     }).favorites;
     const key = JSON.stringify([environmentId, option.selection.instanceId, option.slug]);
+    const currentStars = pickerFavorites(
+      manageHidden ? undefined : currentSettings,
+      providers,
+      favorites,
+    );
     const previous = pendingFavorites.current.get(key);
     const previousFavorite =
       previous && (previous.pending || previous.settings.favorites === currentSettings.favorites)
         ? previous.favorite
-        : favorites.some(
-            (favorite) =>
-              favorite.provider === row.provider &&
-              resolveModelFavoriteSlug(providers, favorite) === row.model,
-          );
+        : currentStars.has(row);
     const pending = { favorite: !previousFavorite, settings: currentSettings, pending: true };
     pendingFavorites.current.set(key, pending);
     void Haptics.selectionAsync();
@@ -452,7 +460,7 @@ function ThreadSettingsSessionProvider(
       environmentId: environmentId,
       input: {
         patch: {
-          setModelFavorites: modelFavoriteChanges(providers, favorites, row, pending.favorite),
+          setModelFavorites: currentStars.changes(row, pending.favorite),
           ...(currentSettings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
         },
       },
@@ -595,7 +603,7 @@ function ThreadSettingsSessionProvider(
     const next = modelSelectionForPress({
       pressed: option,
       pressedIsApplied: isApplied(option),
-      providerGroups: props.providerGroups,
+      providerGroups,
       restoreSelection: props.restoreSelection,
     });
     if (!next) return;

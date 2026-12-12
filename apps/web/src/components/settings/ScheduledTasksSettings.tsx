@@ -1935,6 +1935,7 @@ function ScheduledTaskEditorForm({
           <Field label={gt`Model`}>
             <div className="flex flex-wrap items-center gap-1.5">
               <ProviderModelPicker
+                groupSeats
                 environmentId={environmentId}
                 // The saved selection only seeds new threads; bound runs ignore it.
                 disabled={saving || !connected || draft.threadId !== ""}

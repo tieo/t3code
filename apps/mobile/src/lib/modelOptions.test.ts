@@ -1,3 +1,5 @@
+import { pickerFavorites } from "@t3tools/client-runtime/modelPickerSeats";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -22,6 +24,81 @@ import {
 } from "./modelOptions";
 
 describe("mobile model options", () => {
+  it("offers one model per driver within the selected seat group, including named singletons", () => {
+    const seat = (instanceId: string, driver: string, seatGroup: string, ...slugs: string[]) => ({
+      instanceId,
+      driver,
+      seatGroup,
+      displayName: "Named " + instanceId,
+      enabled: true,
+      installed: true,
+      auth: { status: "authenticated" },
+      models: slugs.map((slug) => ({
+        slug,
+        name: slug,
+        aliases: [slug + "-old"],
+        isCustom: false,
+        capabilities: null,
+      })),
+    });
+    const providers = [
+      seat("office", "claudeAgent", "work", "opus", "internal"),
+      seat("other", "claudeAgent", "personal", "opus", "extra"),
+      seat("claudeAgent", "claudeAgent", "personal", "opus"),
+      seat("antigravity", "antigravity", "personal", "opus"),
+    ];
+    const config = {
+      providers,
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        providerInstances: Object.fromEntries(providers.map((p) => [p.instanceId, p])),
+        defaultModelSelection: { instanceId: "claudeAgent", model: "opus" },
+      },
+    } as unknown as ServerConfig;
+    const options = buildModelOptions(config, null, undefined, null);
+    expect(groupByProvider(options).map((group) => group.providerLabel)).toEqual([
+      "Claude",
+      "Antigravity",
+    ]);
+    expect(options.map((o) => [o.selection.instanceId, o.slug]).sort()).toEqual([
+      ["antigravity", "opus"],
+      ["claudeAgent", "opus"],
+      ["other", "extra"],
+    ]);
+    const personal = { provider: ProviderInstanceId.make("other"), model: "opus-old" };
+    const work = { provider: ProviderInstanceId.make("office"), model: "opus" };
+    const row = { provider: ProviderInstanceId.make("claudeAgent"), model: "opus" };
+    const favorites = [personal, work, row];
+    const stars = pickerFavorites(config.settings, config.providers, favorites);
+    expect(pickerFavorites(config.settings, config.providers, [personal]).has(row)).toBe(true);
+    expect(pickerFavorites(config.settings, config.providers, [work]).has(row)).toBe(false);
+    expect(
+      applyServerSettingsPatch(config.settings, {
+        migrateModelPreferences: { favorites },
+        setModelFavorites: stars.changes(row, false),
+      }).favorites,
+    ).toEqual([work]);
+    const noPersonalClaude = {
+      ...config,
+      providers: config.providers.filter(
+        (p) => p.driver !== "claudeAgent" || p.instanceId === "office",
+      ),
+    };
+    expect(
+      buildModelOptions(noPersonalClaude, null, undefined, null).map((o) => o.selection.instanceId),
+    ).toEqual(["antigravity"]);
+    for (const id of ["office", "other"]) {
+      const current = { instanceId: ProviderInstanceId.make(id), model: "opus" };
+      const picks = buildModelOptions(config, current, undefined, null);
+      expect(
+        picks
+          .filter((o) => o.slug === "opus" && o.providerDriver === "claudeAgent")
+          .map((o) => o.selection.instanceId),
+      ).toEqual([id]);
+      expect(picks.some((o) => o.slug === "internal")).toBe(id === "office");
+    }
+  });
+
   it("reuses options for the same config and rebuilds them for a pushed one", () => {
     const provider = {
       instanceId: "codex",
