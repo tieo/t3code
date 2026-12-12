@@ -54,20 +54,21 @@ function subscribeSending(listener: () => void) {
     listeners.delete(listener);
   };
 }
+async function submitAnswer(topic: string, send: () => Promise<void>) {
+  if (sending.has(topic)) return;
+  sending.add(topic);
+  for (const listener of listeners) listener();
+  try {
+    await send();
+  } finally {
+    sending.delete(topic);
+    for (const listener of listeners) listener();
+  }
+}
+
 function useSubmission(topic: string) {
   const pending = useSyncExternalStore(subscribeSending, () => sending.has(topic));
-  const submit = async (send: () => Promise<void>) => {
-    if (sending.has(topic)) return;
-    sending.add(topic);
-    for (const listener of listeners) listener();
-    try {
-      await send();
-    } finally {
-      sending.delete(topic);
-      for (const listener of listeners) listener();
-    }
-  };
-  return { pending, submit };
+  return { pending, submit: (send: () => Promise<void>) => submitAnswer(topic, send) };
 }
 
 function OptionButtons(props: {
