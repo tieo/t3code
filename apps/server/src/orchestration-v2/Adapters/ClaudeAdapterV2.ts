@@ -2943,11 +2943,14 @@ export function makeClaudeQueryOptions(input: {
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   const userInstructions = formatUserInstructions(input.userInstructionFiles ?? []);
-  // Claude Code swaps hook context over 10,000 characters for a 2 KB preview, so each section
-  // is its own hook.
-  const subagentContext = [
+  const toolInstructions = [
     ...(browserInstructions ? [CLAUDE_BROWSER_INSTRUCTIONS] : []),
     ...(deviceInstructions ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH] : []),
+  ].join("\n\n");
+  // Claude Code swaps hook context over 10,000 characters for a 2 KB preview, so each user
+  // instruction section is its own hook.
+  const subagentContext = [
+    ...(toolInstructions === "" ? [] : [toolInstructions]),
     ...userInstructionSections(input.userInstructionFiles ?? [], CLAUDE_HOOK_CONTEXT_MAX_BYTES),
   ];
   const options: ClaudeAgentSdkQueryOptions = {
