@@ -15,9 +15,11 @@ import {
   Trash2,
   Undo2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { useGT } from "gt-react";
 
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { useAtomValue } from "@effect/atom-react";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   memoryDelete,
@@ -25,7 +27,7 @@ import {
   memoryRead,
   memoryRestore,
   memorySave,
-} from "../../state/sessionEditorTabs";
+} from "../../state/sessionEditor";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 
@@ -77,8 +79,24 @@ export function MemoryTab(props: {
   const restore = useAtomCommand(memoryRestore, { reportFailure: false });
   const [listing, setListing] = useState<Listing>({ _tag: "loading" });
   const [open, setOpen] = useState<Open | null>(null);
-  const [undo, setUndo] = useState<{ fileId: string; copyId: string; label: string } | null>(null);
+  const [undo, setUndo] = useState<{
+    fileId: string;
+    copyId: string;
+    revision: string | null;
+    label: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
+  const writable = useAtomValue(memorySave.permissionAtom(environmentId));
+  const [error, setError] = useState<string | null>(null);
+  const fail = (result: Parameters<typeof squashAtomCommandFailure>[0]) => {
+    const cause = squashAtomCommandFailure(result);
+    setError(cause instanceof Error ? cause.message : gt`Something went wrong.`);
+  };
+  const problem = error ? (
+    <div role="alert" className="p-2 text-xs break-words text-destructive">
+      {error}
+    </div>
+  ) : null;
 
   const reload = async () => {
     const result = await list({ environmentId, input: { threadId } });
@@ -86,18 +104,25 @@ export function MemoryTab(props: {
     else setListing({ _tag: "failed" });
   };
 
+  const syncList = useEffectEvent(reload);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the server answer for this thread
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the load that fills the list
-    void reload();
-  }, [reload]);
+    void syncList();
+  }, []);
 
   const openFile = async (entry: MemoryFileEntry) => {
+    if (busy) return;
+    setError(null);
+    setBusy(true);
     const result = await read({ environmentId, input: { threadId, fileId: entry.id } });
+    setBusy(false);
     if (result._tag === "Success") setOpen({ mode: "view", file: result.value });
+    else fail(result);
   };
 
   const doSave = async (file: MemoryFileText, draft: string) => {
+    setError(null);
     setBusy(true);
     const result = await save({
       environmentId,
@@ -107,18 +132,26 @@ export function MemoryTab(props: {
     if (result._tag === "Success") {
       setOpen({ mode: "view", file: result.value.file });
       if (result.value.copy !== null)
-        setUndo({ fileId: file.id, copyId: result.value.copy.id, label: gt`Saved` });
+        setUndo({
+          fileId: file.id,
+          copyId: result.value.copy.id,
+          revision: result.value.file.revision,
+          label: gt`Saved`,
+        });
       void reload();
-    } else if (
-      "error" in result &&
-      (result.error as { _tag?: string })._tag === "MemoryFileConflictError"
-    ) {
-      const conflict = result.error as unknown as { current: MemoryFileText | null };
-      setOpen({ mode: "conflict", file, draft, current: conflict.current });
+    } else {
+      const conflict = squashAtomCommandFailure(result) as {
+        _tag?: string;
+        current?: MemoryFileText | null;
+      };
+      if (conflict._tag === "MemoryFileConflictError")
+        setOpen({ mode: "conflict", file, draft, current: conflict.current ?? null });
+      else fail(result);
     }
   };
 
   const doCreate = async (scope: "project" | "global", name: string, draft: string) => {
+    setError(null);
     setBusy(true);
     const fileName = name.endsWith(".md") ? name : `${name}.md`;
     const result = await save({
@@ -129,10 +162,11 @@ export function MemoryTab(props: {
     if (result._tag === "Success") {
       setOpen({ mode: "view", file: result.value.file });
       void reload();
-    }
+    } else fail(result);
   };
 
   const doDelete = async (file: MemoryFileText) => {
+    setError(null);
     setBusy(true);
     const result = await remove({
       environmentId,
@@ -140,23 +174,31 @@ export function MemoryTab(props: {
     });
     setBusy(false);
     if (result._tag === "Success") {
-      setUndo({ fileId: file.id, copyId: result.value.copy.id, label: gt`Deleted` });
+      setUndo({
+        fileId: file.id,
+        copyId: result.value.copy.id,
+        revision: null,
+        label: gt`Deleted`,
+      });
       setOpen(null);
       void reload();
-    }
+    } else fail(result);
   };
 
   const doUndo = async () => {
-    if (undo === null) return;
+    if (undo === null || busy) return;
+    setError(null);
+    setBusy(true);
     const result = await restore({
       environmentId,
-      input: { threadId, fileId: undo.fileId, copyId: undo.copyId },
+      input: { threadId, fileId: undo.fileId, copyId: undo.copyId, revision: undo.revision },
     });
+    setBusy(false);
     if (result._tag === "Success") {
       setUndo(null);
       setOpen((current) => (current === null ? null : { mode: "view", file: result.value.file }));
       void reload();
-    }
+    } else fail(result);
   };
 
   if (listing._tag === "loading") {
@@ -189,39 +231,52 @@ export function MemoryTab(props: {
       );
     return (
       <div className="flex h-full min-h-0 flex-col">
+        {problem}
+        {busy ? <Spinner /> : null}
         <div className="flex items-center gap-1 border-b px-2 py-1.5">
-          <Button size="xs" variant="ghost" onClick={() => setOpen(null)}>
+          <Button
+            size="xs"
+            variant="ghost"
+            disabled={busy}
+            onClick={() => {
+              setError(null);
+              setOpen(null);
+            }}
+          >
             <ArrowLeft />
             {gt`Memory`}
           </Button>
           <span className="min-w-0 flex-1 truncate text-sm font-medium">{title}</span>
           {open.mode === "view" ? (
-            <>
-              {!open.file.id.startsWith("rules/") && !open.file.id.endsWith("/MEMORY.md") ? (
+            writable && !open.file.readOnly ? (
+              <>
+                {!open.file.id.startsWith("rules/") && !open.file.id.endsWith("/MEMORY.md") ? (
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={gt`Delete`}
+                    disabled={busy}
+                    onClick={() => void doDelete(open.file)}
+                  >
+                    <Trash2 />
+                  </Button>
+                ) : null}
                 <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={gt`Delete`}
-                  disabled={busy}
-                  onClick={() => void doDelete(open.file)}
+                  size="xs"
+                  variant="outline"
+                  onClick={() => setOpen({ mode: "edit", file: open.file, draft: open.file.text })}
                 >
-                  <Trash2 />
+                  <Pencil />
+                  {gt`Edit`}
                 </Button>
-              ) : null}
-              <Button
-                size="xs"
-                variant="outline"
-                onClick={() => setOpen({ mode: "edit", file: open.file, draft: open.file.text })}
-              >
-                <Pencil />
-                {gt`Edit`}
-              </Button>
-            </>
+              </>
+            ) : null
           ) : (
             <>
               <Button
                 size="xs"
                 variant="ghost"
+                disabled={busy}
                 onClick={() =>
                   setOpen(open.mode === "new" ? null : { mode: "view", file: open.file })
                 }
@@ -256,7 +311,7 @@ export function MemoryTab(props: {
             {open.file.path}
           </div>
         )}
-        {undo !== null && undo.fileId === (open.mode === "new" ? "" : open.file.id) ? (
+        {undo !== null && open.mode === "view" && undo.fileId === open.file.id ? (
           <UndoBar label={undo.label} onUndo={() => void doUndo()} />
         ) : null}
         {open.mode === "conflict" ? (
@@ -267,6 +322,8 @@ export function MemoryTab(props: {
             <textarea
               className="min-h-40 bg-background p-3 font-mono text-xs outline-none"
               value={draft}
+              disabled={busy}
+              aria-label={gt`Edit`}
               onChange={(event) => setDraft(event.target.value)}
             />
           </div>
@@ -274,6 +331,8 @@ export function MemoryTab(props: {
           <textarea
             className="min-h-0 flex-1 resize-none bg-background p-3 font-mono text-xs outline-none"
             value={draft}
+            disabled={busy}
+            aria-label={gt`Edit`}
             onChange={(event) => setDraft(event.target.value)}
           />
         ) : (
@@ -287,54 +346,65 @@ export function MemoryTab(props: {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-center justify-end border-b px-2 py-1.5">
-        <Button
-          size="xs"
-          variant="outline"
-          onClick={() => setOpen({ mode: "new", scope: "project", name: "", draft: "" })}
-        >
-          <FilePlus />
-          {gt`Add`}
-        </Button>
-      </div>
+      {problem}
+      {busy ? <Spinner /> : null}
       {undo !== null ? <UndoBar label={undo.label} onUndo={() => void doUndo()} /> : null}
       <div className="min-h-0 flex-1 overflow-y-auto" data-testid="memory-list">
-        {listing.groups.map((group) => (
-          <section key={group.scope}>
-            <h3 className="sticky top-0 flex items-center gap-1.5 border-b bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground">
-              {group.scope === "rules" ? (
-                <ScrollText className="size-3.5" />
-              ) : (
-                <FileText className="size-3.5" />
-              )}
-              {group.scope === "project"
-                ? gt`This project`
-                : group.scope === "global"
-                  ? gt`Every project`
-                  : gt`Rules`}
-              <span className="ml-auto tabular-nums">{group.files.length}</span>
-            </h3>
-            {group.files.map((file) => (
-              <button
-                key={file.id}
-                type="button"
-                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent"
-                onClick={() => void openFile(file)}
-              >
-                <span className="min-w-0 flex-1 truncate">{file.location ?? file.name}</span>
-                {file.writtenByThread ? (
-                  <PenLine className="size-3.5 shrink-0 text-muted-foreground" />
+        {listing.groups
+          .filter((group) => group.folder !== null || group.files.length > 0)
+          .map((group) => (
+            <section key={group.scope}>
+              <h3 className="sticky top-0 flex items-center gap-1.5 border-b bg-background px-3 py-1.5 text-xs font-medium text-muted-foreground">
+                {group.scope === "rules" ? (
+                  <ScrollText className="size-3.5" />
+                ) : (
+                  <FileText className="size-3.5" />
+                )}
+                {group.scope === "project"
+                  ? gt`This project`
+                  : group.scope === "global"
+                    ? gt`Every project`
+                    : gt`Rules`}
+                <span className="ml-auto tabular-nums">
+                  {group.files.length}
+                  {group.truncated ? "+" : ""}
+                </span>
+                {writable && group.scope !== "rules" && group.folder ? (
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    disabled={busy}
+                    onClick={() => {
+                      if (group.scope !== "rules")
+                        setOpen({ mode: "new", scope: group.scope, name: "", draft: "" });
+                    }}
+                  >
+                    <FilePlus />
+                    {gt`Add`}
+                  </Button>
                 ) : null}
-                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                  {formatSize(file.bytes)}
-                </span>
-                <span className="hidden shrink-0 text-xs tabular-nums text-muted-foreground sm:inline">
-                  {formatTime(file.modifiedAt)}
-                </span>
-              </button>
-            ))}
-          </section>
-        ))}
+              </h3>
+              {group.files.map((file) => (
+                <button
+                  key={file.id}
+                  type="button"
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-accent"
+                  onClick={() => void openFile(file)}
+                >
+                  <span className="min-w-0 flex-1 truncate">{file.location ?? file.name}</span>
+                  {file.writtenByThread ? (
+                    <PenLine className="size-3.5 shrink-0 text-muted-foreground" />
+                  ) : null}
+                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                    {formatSize(file.bytes)}
+                  </span>
+                  <span className="hidden shrink-0 text-xs tabular-nums text-muted-foreground sm:inline">
+                    {formatTime(file.modifiedAt)}
+                  </span>
+                </button>
+              ))}
+            </section>
+          ))}
       </div>
     </div>
   );

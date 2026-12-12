@@ -1,3 +1,4 @@
+import { SessionMessageEditor } from "./SessionMessageEditor.tsx";
 import { sameModelSwitch } from "@t3tools/client-runtime/handoff";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -592,6 +593,7 @@ const UserMessage = memo(function UserMessage(props: {
           </Text>
           {text.length > 0 ? <CopyButton text={shown} /> : null}
         </View>
+        {!message.streaming ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
       </View>
     </View>
   );
@@ -671,6 +673,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           </Text>
         </View>
       ) : null}
+      {!message.streaming ? <SessionMessageEditor {...threadRef} messageId={message.id} /> : null}
     </View>
   );
 });

@@ -5,11 +5,11 @@ import type {
   ThreadMessageEntry,
 } from "@t3tools/contracts";
 import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useGT } from "gt-react";
 
 import { useAtomCommand } from "../../state/use-atom-command";
-import { messagesList } from "../../state/sessionEditorTabs";
+import { messagesList } from "../../state/sessionEditor";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 
@@ -41,9 +41,12 @@ export function MessagesTab(props: {
   const [cursor, setCursor] = useState<string | null>(null);
   const [state, setState] = useState<"loading" | "idle" | "failed">("loading");
   const generation = useRef(0);
+  const loading = useRef(false);
 
   const load = async (after: string | null, direction: Filter) => {
-    const mine = after === null ? ++generation.current : generation.current;
+    if (after !== null && loading.current) return;
+    loading.current = true;
+    const mine = ++generation.current;
     setState("loading");
     const result = await list({
       environmentId,
@@ -55,6 +58,7 @@ export function MessagesTab(props: {
       },
     });
     if (mine !== generation.current) return;
+    loading.current = false;
     if (result._tag !== "Success") {
       setState("failed");
       return;
@@ -66,21 +70,30 @@ export function MessagesTab(props: {
     setState("idle");
   };
 
+  const initialLoad = useEffectEvent((direction: Filter) => load(null, direction));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the server answer for this thread
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- the effect starts the load that fills the list
-    void load(null, filter);
-  }, [load, filter]);
+    void initialLoad(filter);
+  }, [filter]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="flex gap-1 border-b px-2 py-1.5" role="tablist">
+      <div className="flex gap-1 border-b px-2 py-1.5" role="group" aria-label={gt`Messages`}>
         {(["all", "sent", "received"] as const).map((kind) => (
           <Button
             key={kind}
             size="xs"
             variant={filter === kind ? "secondary" : "ghost"}
-            onClick={() => setFilter(kind)}
+            aria-pressed={kind === filter}
+            onClick={() => {
+              if (kind !== filter) {
+                generation.current++;
+                setCursor(null);
+                setRows([]);
+                setFilter(kind);
+              }
+            }}
           >
             {kind === "sent" ? <ArrowUpRight /> : kind === "received" ? <ArrowDownLeft /> : null}
             {kind === "all" ? gt`All` : kind === "sent" ? gt`Sent` : gt`Received`}
@@ -151,6 +164,13 @@ export function MessagesTab(props: {
               onClick={() => void load(cursor, filter)}
             >{gt`Retry`}</Button>
           </div>
+        ) : null}
+        {state === "idle" && cursor ? (
+          <Button
+            variant="ghost"
+            size="xs"
+            onClick={() => void load(cursor, filter)}
+          >{gt`Load more`}</Button>
         ) : null}
         {state === "idle" && rows.length === 0 ? (
           <div className="p-4 text-sm text-muted-foreground">{gt`No messages`}</div>
