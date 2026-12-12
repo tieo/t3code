@@ -125,7 +125,7 @@ case "\${2:-}" in
     # A started server publishes its runtime record, which the launch waits for.
     # The fake nohup runs in the background, so wait for it instead of racing it.
     if [ -e "$HOME/picked-port" ]; then
-      while [ ! -e "$HOME/started-server" ]; do /bin/sleep 0.01; done
+      while [ ! -e "$HOME/started-server" ]; do PATH="$TEST_REAL_PATH" sleep 0.01; done
     fi
     if [ -e "$HOME/started-server" ]; then
       printf 'record %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"
@@ -187,7 +187,7 @@ if [ -n "$TEST_SERVER_UID$TEST_SERVER_RUID" ] && [ "$*" = "-o ruid= -o uid= -p $
   printf '%s %s\\n' "\${TEST_SERVER_RUID:-$(id -u)}" "\${TEST_SERVER_UID:-$(id -u)}"
   exit 0
 fi
-PATH=/usr/bin:/bin exec ps "$@"`,
+PATH="$TEST_REAL_PATH" exec ps "$@"`,
     );
     if (options.recordedKind) {
       const state = NodePath.join(home, ".t3/ssh-launch/test-target");
@@ -233,6 +233,7 @@ esac
     using _serving = options.serviceServing
       ? holdLock(NodePath.join(runtime, "service-serving.lock"))
       : undefined;
+    const systemPath = process.env.PATH ?? "/usr/bin:/bin";
     const result = NodeChildProcess.spawnSync("/bin/sh", ["-s", "--", "test-target"], {
       input: `kill() {
   if [ "$1" = -0 ]; then command kill "$@"; else
@@ -246,7 +247,8 @@ ${script}`,
       env: {
         ...process.env,
         HOME: home,
-        PATH: `${bin}:/usr/bin:/bin`,
+        PATH: `${bin}${NodePath.delimiter}${systemPath}`,
+        TEST_REAL_PATH: systemPath,
         TEST_REAL_NODE: process.execPath,
         TEST_CLEAR_MARKER: options.clearMarkerOnReady ? "1" : "0",
         TEST_CLOCK_JUMP: options.clockJump === undefined ? "" : String(options.clockJump),
