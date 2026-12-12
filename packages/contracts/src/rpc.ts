@@ -1,3 +1,4 @@
+import { ModelSelection } from "./modelSelection.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -1158,6 +1159,7 @@ const WsThreadHandoffOptionsRpc = Rpc.make(WS_METHODS.threadHandoffOptions, {
 
 /** A user on the destination accepts a specific request on the linked source. */
 export const ThreadHandoffPullInput = Schema.Struct({
+  modelSelection: Schema.optionalKey(ModelSelection),
   sourceEnvironmentId: EnvironmentId,
   threadId: ThreadId,
   turnItemId: TurnItemId,
