@@ -1084,6 +1084,31 @@ describe("CodexAdapterV2 process exit", () => {
   );
 });
 
+// The no-op notification lands right after the request is written, so the
+// test advances the clock only once the app-server is known to be silent.
+const requestWritten: CodexReplay.CodexAppServerReplayEntry = {
+  type: "emit_inbound",
+  label: "request-written",
+  frame: { method: "t3/test/requestWritten", params: {} },
+};
+const awaitRequestWritten =
+  (written: Deferred.Deferred<void>) =>
+  (
+    entry: Parameters<NonNullable<CodexReplay.CodexAppServerReplayDriver["beforeEmitInbound"]>>[0],
+  ) =>
+    entry.label === "request-written" ? Deferred.succeed(written, undefined) : Effect.void;
+const UNANSWERED_REQUEST_BUDGET = "5 minutes";
+// ProviderTurnStartService skips retries and fresh-thread fallback on this tag.
+const failedOnDeadline = (exit: Exit.Exit<unknown, unknown>): boolean => {
+  if (!Exit.isFailure(exit)) return false;
+  let error: unknown = Cause.squash(exit.cause);
+  while (Predicate.hasProperty(error, "cause")) {
+    if (Predicate.isTagged(error, "CodexAppServerUnresponsiveError")) return true;
+    error = error.cause;
+  }
+  return Predicate.isTagged(error, "CodexAppServerUnresponsiveError");
+};
+
 describe("CodexAdapterV2 session initialize", () => {
   const openReplaySession = (
     transcript: CodexReplay.CodexAppServerReplayTranscript,
@@ -1308,33 +1333,6 @@ describe("CodexAdapterV2 session initialize", () => {
       ),
     ),
   );
-
-  // The no-op notification lands right after the request is written, so the
-  // test advances the clock only once the app-server is known to be silent.
-  const requestWritten: CodexReplay.CodexAppServerReplayEntry = {
-    type: "emit_inbound",
-    label: "request-written",
-    frame: { method: "t3/test/requestWritten", params: {} },
-  };
-  const awaitRequestWritten =
-    (written: Deferred.Deferred<void>) =>
-    (
-      entry: Parameters<
-        NonNullable<CodexReplay.CodexAppServerReplayDriver["beforeEmitInbound"]>
-      >[0],
-    ) =>
-      entry.label === "request-written" ? Deferred.succeed(written, undefined) : Effect.void;
-  const UNANSWERED_REQUEST_BUDGET = "5 minutes";
-  // ProviderTurnStartService skips retries and fresh-thread fallback on this tag.
-  const failedOnDeadline = (exit: Exit.Exit<unknown, unknown>): boolean => {
-    if (!Exit.isFailure(exit)) return false;
-    let error: unknown = Cause.squash(exit.cause);
-    while (Predicate.hasProperty(error, "cause")) {
-      if (Predicate.isTagged(error, "CodexAppServerUnresponsiveError")) return true;
-      error = error.cause;
-    }
-    return Predicate.isTagged(error, "CodexAppServerUnresponsiveError");
-  };
 
   // regression: #24300 a wedged shared app-server left thread/start pending and stayed ready
   it.effect("fails and retires a shared app-server that never answers thread/start", () =>
@@ -2389,6 +2387,89 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ? [{ messageId: steerMessageId, status: "completed", runId: turnInput.runId }]
             : []),
         ],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("retires a Codex app-server that never answers a steer", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "steer-unanswered-thread";
+      const nativeTurnId = "steer-unanswered-turn";
+      const steerMessageId = MessageId.make("steer-unanswered-message");
+      const written = yield* Deferred.make<void>();
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "steer-unanswered",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Work." }),
+            {
+              type: "expect_outbound",
+              label: "turn/steer",
+              frame: {
+                id: 4,
+                method: "turn/steer",
+                params: {
+                  threadId: nativeThreadId,
+                  clientUserMessageId: steerMessageId,
+                  expectedTurnId: nativeTurnId,
+                  input: [{ type: "text", text: "Keep going." }],
+                },
+              },
+            },
+            requestWritten,
+          ],
+        }),
+        undefined,
+        undefined,
+        undefined,
+        awaitRequestWritten(written),
+      );
+      const turnInput = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("steer-unanswered"),
+        text: "Work.",
+      });
+      yield* harness.runtime.startTurn(turnInput);
+      yield* harness.until(() =>
+        harness.events.some((event) => event.type === "provider_turn.updated"),
+      );
+      const providerTurn = harness.events.find((event) => event.type === "provider_turn.updated");
+      assert.isDefined(providerTurn);
+      if (providerTurn?.type !== "provider_turn.updated") return;
+      const steer = yield* harness.runtime
+        .steerTurn({
+          ...turnInput,
+          providerTurnId: providerTurn.providerTurn.id,
+          message: { ...turnInput.message, messageId: steerMessageId, text: "Keep going." },
+        })
+        .pipe(
+          Effect.exit,
+          Effect.timeoutOption(UNANSWERED_REQUEST_BUDGET),
+          Effect.forkChild({ startImmediately: true }),
+        );
+      yield* Deferred.await(written);
+      yield* TestClock.adjust(UNANSWERED_REQUEST_BUDGET);
+      const settled = yield* Fiber.join(steer);
+      assert.isTrue(Option.isSome(settled) && failedOnDeadline(settled.value));
+      assert.deepEqual(
+        harness.events.flatMap((event) =>
+          event.type === "steer.updated" && event.messageId === steerMessageId
+            ? [event.status]
+            : [],
+        ),
+        ["pending"],
       );
     }).pipe(
       Effect.scoped,
