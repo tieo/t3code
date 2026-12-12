@@ -8,12 +8,16 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as ServerConfig from "../config.ts";
+import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import { codexRollout } from "./fixtures/codexRollout.ts";
 import * as SessionEditor from "./SessionEditor.ts";
 import { SessionEditorRecord } from "./TranscriptRecord.ts";
 import { registerLiveWorkProbe } from "./transcriptEditedSignal.ts";
+import { readSnapshot, writeSnapshot } from "./TimelineHistory.ts";
 import { revisionOf } from "./transcriptEdit.ts";
 
 const threadId = ThreadId.make("thread_safety");
@@ -46,17 +50,33 @@ const editorLayer = (
   detached: Array<string>,
   detachFails: boolean,
   driver: string,
+  withoutFile = false,
 ) => {
   const projection = {
-    getThreadProjection: () =>
+    getThreadRecords: () =>
       Effect.succeed({
         runs: [],
+        thread: { activeProviderThreadId: "pt1" },
+        messages: withoutFile ? [{ id: "m1", role: "user", text: "hello" }] : [],
+        turnItems: withoutFile
+          ? [
+              {
+                id: "item1",
+                type: "user_message",
+                threadId,
+                messageId: "m1",
+                ordinal: 1,
+                text: "hello",
+              },
+            ]
+          : [],
         providerThreads: [
           {
             appThreadId: threadId,
+            id: "pt1",
             driver,
             providerSessionId: "ps1",
-            nativeThreadRef: { nativeId: "native1" },
+            nativeThreadRef: withoutFile ? null : { nativeId: "native1" },
           },
         ],
       }),
@@ -73,13 +93,16 @@ const editorLayer = (
         Layer.succeed(ProjectionStore.ProjectionStoreV2, projection as never),
         Layer.succeed(ProviderSessionManager.ProviderSessionManagerV2, sessions as never),
         Layer.succeed(HostProcess.HomeDirectory, home),
+        ThreadCommandExecutor.layer,
+        Layer.succeed(ServerConfig.ServerConfig, { stateDir: home } as never),
         Layer.succeed(
           SessionEditorRecord,
           SessionEditorRecord.of({
+            prepare: () => Effect.succeed({} as never),
             record: (input) =>
               Effect.sync(() => {
                 recorded.push(input);
-                return null;
+                return {} as never;
               }),
           }),
         ),
@@ -142,5 +165,79 @@ it.effect("a Claude apply is refused while the agent has background work", () =>
     expect(error.detail).toContain("background work");
     expect(recorded).toHaveLength(0);
     expect(Buffer.compare(yield* Effect.promise(() => NodeFSP.readFile(path)), before)).toBe(0);
+  }),
+);
+
+it.effect.each(BUILT_IN_DRIVERS.map((driver) => driver.driverKind))(
+  "%s without a local file opens the thread through the portable editor",
+  (driver) =>
+    Effect.gen(function* () {
+      const editor = yield* SessionEditor.SessionEditor;
+      const page = yield* editor.read({ threadId });
+      expect(page.rows[0]?.uuid).toBe("item1");
+      expect((yield* editor.status(threadId)).route).toBe("fallback");
+      expect((yield* editor.readEntry({ threadId, uuid: "item1" })).text).toBe("hello");
+    }).pipe(Effect.provide(editorLayer(NodeOS.tmpdir(), [], false, driver, true))),
+);
+
+it.effect("an armed edit cannot follow a line id onto different content at turn end", () =>
+  Effect.gen(function* () {
+    const { home, path } = yield* Effect.promise(() => setup("claudeAgent"));
+    yield* Effect.gen(function* () {
+      const editor = yield* SessionEditor.SessionEditor;
+      const before = yield* editor.read({ threadId });
+      const text = yield* Effect.promise(() => NodeFSP.readFile(path, "utf8"));
+      yield* Effect.promise(() => NodeFSP.writeFile(path, text.replace('"hi"', '"replacement"')));
+      const later = yield* editor.read({ threadId });
+      const result = yield* editor
+        .apply({
+          threadId,
+          revision: later.revision,
+          operations: [
+            { _tag: "edit", uuid: "u1", text: "changed", expected: before.rows[0]!.fingerprint! },
+          ],
+        })
+        .pipe(Effect.result);
+      expect(result._tag).toBe("Failure");
+      expect(yield* Effect.promise(() => NodeFSP.readFile(path, "utf8"))).toContain("replacement");
+    }).pipe(Effect.provide(editorLayer(home, [], false, "claudeAgent")));
+  }),
+);
+
+it("refuses a saved conversation cut off between whole records", async () => {
+  const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "editor-copy-"));
+  try {
+    const file = NodePath.join(folder, "copy");
+    const empty = { lineage: "a", messages: [], items: [] };
+    await writeSnapshot(folder, "copy", empty);
+    expect(await readSnapshot(file)).toEqual(empty);
+    await NodeFSP.writeFile(file, JSON.stringify({ lineage: "a", messages: 1, items: 0 }) + "\n");
+    await expect(readSnapshot(file)).rejects.toThrow();
+  } finally {
+    await NodeFSP.rm(folder, { recursive: true, force: true });
+  }
+});
+
+it.effect("a provider copy from before paired snapshots can still be restored and undone", () =>
+  Effect.gen(function* () {
+    const { home, path } = yield* Effect.promise(() => setup("claudeAgent"));
+    yield* Effect.gen(function* () {
+      const editor = yield* SessionEditor.SessionEditor;
+      const copyId = NodePath.basename(path) + ".2026-12-10T10-00-00-000Z.editor-copy";
+      const file = NodePath.join(NodePath.dirname(path), copyId);
+      const original = yield* Effect.promise(() => NodeFSP.readFile(path, "utf8"));
+      const prior = original.replace('"hi"', '"before"');
+      yield* Effect.promise(() => NodeFSP.writeFile(file, prior));
+      const first = yield* editor.read({ threadId });
+      yield* editor.putBack({ threadId, copyId, revision: first.revision });
+      expect(yield* Effect.promise(() => NodeFSP.readFile(path, "utf8"))).toBe(prior);
+      const second = yield* editor.read({ threadId });
+      const undo = second.copies.find((copy) => copy.id !== copyId)!;
+      yield* editor.putBack({ threadId, copyId: undo.id, revision: second.revision });
+      expect(yield* Effect.promise(() => NodeFSP.readFile(path, "utf8"))).toBe(original);
+    }).pipe(
+      Effect.provide(editorLayer(home, [], false, "claudeAgent")),
+      Effect.ensuring(Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }))),
+    );
   }),
 );

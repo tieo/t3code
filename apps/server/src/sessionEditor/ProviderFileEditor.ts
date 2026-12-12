@@ -4,6 +4,7 @@ import type {
   SessionEditorReadResult,
   SessionEditorRow,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
@@ -26,6 +27,7 @@ const editorKinds: ReadonlySet<EditorRow["kind"]> = new Set([
   "tool_call",
   "tool_result",
   "compaction",
+  "reasoning",
 ]);
 
 const rowIndex = (row: EditorRow) => Math.min(...row.lines);
@@ -34,9 +36,13 @@ const toSessionRow = (row: EditorRow): SessionEditorRow => {
   const text = row.text ?? "";
   return {
     uuid: row.id,
+    editable: row.canEditText,
     kind: row.kind as SessionEditorRow["kind"],
     text: text.length > ENTRY_TEXT_CAP ? text.slice(0, ENTRY_TEXT_CAP) : text,
     textTruncated: text.length > ENTRY_TEXT_CAP,
+    ...(text.length > ENTRY_TEXT_CAP
+      ? { fingerprint: NodeCrypto.createHash("sha256").update(text).digest("hex") }
+      : {}),
     toolName: null,
     pairUuid: null,
   };
@@ -49,13 +55,14 @@ export async function readWithWriter(
   path: string,
   writer: ProviderTranscript,
   before: number | undefined,
+  limit = PAGE_SIZE,
 ): Promise<Omit<SessionEditorReadResult, "copies">> {
   const info = await NodeFSP.stat(path);
   const { rows, unreadableLines } = writer.readRows(await readLines(path));
   const shown = rows.filter(
     (row) => editorKinds.has(row.kind) && rowIndex(row) < (before ?? Infinity),
   );
-  const page = shown.slice(-PAGE_SIZE);
+  const page = shown.slice(-limit);
   const pairs = new Map<string, Array<string>>();
   for (const row of rows) {
     if (row.pairId !== null) pairs.set(row.pairId, [...(pairs.get(row.pairId) ?? []), row.id]);

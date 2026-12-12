@@ -1413,6 +1413,8 @@ export const OrchestrationV2ProviderGoal = Schema.Struct({
 export type OrchestrationV2ProviderGoal = typeof OrchestrationV2ProviderGoal.Type;
 
 export const OrchestrationV2ProviderThread = Schema.Struct({
+  /** The next turn must seed a fresh native conversation from the edited timeline. */
+  pendingTranscriptEdit: Schema.optional(Schema.Boolean),
   id: ProviderThreadId,
   driver: ProviderDriverKind,
   providerInstanceId: ProviderInstanceId,
@@ -2352,6 +2354,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       type: Schema.Literal("compaction"),
+      editedAt: Schema.optional(IsoDateTime),
       driver: Schema.NullOr(ProviderDriverKind),
       summary: Schema.optional(Schema.String),
       beforeTokenCount: Schema.optional(NonNegativeInt),
@@ -2446,6 +2449,54 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
 
 export const OrchestrationV2TurnItem = turnItemSchema(Schema.DateTimeUtc);
 export type OrchestrationV2TurnItem = typeof OrchestrationV2TurnItem.Type;
+
+export function messageFromHistoryTurnItem(
+  item: OrchestrationV2TurnItem,
+): OrchestrationV2ConversationMessage | null {
+  if (item.type === "user_message") {
+    if (item.textOmitted === true) return null;
+    return {
+      id: item.messageId,
+      ...(item.editedAt === undefined ? {} : { editedAt: item.editedAt }),
+      threadId: item.threadId,
+      runId: item.runId,
+      nodeId: item.nodeId,
+      role: "user",
+      text: item.text,
+      attachments: item.attachments,
+      streaming: false,
+      createdBy: item.createdBy,
+      creationSource: item.creationSource,
+      createdAt: item.startedAt ?? item.updatedAt,
+      updatedAt: item.updatedAt,
+      ...(item.context === undefined ? {} : { context: item.context }),
+      ...(item.scheduledTaskId === undefined ? {} : { scheduledTaskId: item.scheduledTaskId }),
+      ...(item.senderThreadId === undefined ? {} : { senderThreadId: item.senderThreadId }),
+      ...(item.linkedSender === undefined ? {} : { linkedSender: item.linkedSender }),
+      ...(item.idleCompaction === undefined ? {} : { idleCompaction: item.idleCompaction }),
+      ...(item.workflowScript === undefined ? {} : { workflowScript: item.workflowScript }),
+    };
+  }
+  if (item.type === "assistant_message") {
+    if (item.textOmitted === true) return null;
+    return {
+      id: item.messageId,
+      ...(item.editedAt === undefined ? {} : { editedAt: item.editedAt }),
+      threadId: item.threadId,
+      runId: item.runId,
+      nodeId: item.nodeId,
+      role: "assistant",
+      text: item.text,
+      attachments: item.attachments ?? [],
+      streaming: item.streaming,
+      createdBy: "agent",
+      creationSource: "provider",
+      createdAt: item.startedAt ?? item.updatedAt,
+      updatedAt: item.updatedAt,
+    };
+  }
+  return null;
+}
 
 const isUnknownTurnItem = hasUnknownUnionTag(OrchestrationV2TurnItem.members, "type");
 

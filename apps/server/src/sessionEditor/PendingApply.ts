@@ -115,7 +115,10 @@ export const fileBackend = Effect.fn("PendingApply.fileBackend")(function* (file
 
 export interface PendingApplyStore {
   /** Replaces the thread's entry unless it is firing; returns false then. */
-  readonly put: (entry: PendingApplyEntry) => Effect.Effect<boolean, PendingApplyError>;
+  readonly put: (
+    entry: PendingApplyEntry,
+    expectedArmId?: string | null,
+  ) => Effect.Effect<boolean, PendingApplyError>;
   /** armed to firing, once: the caller that gets the entry may fire it. */
   readonly claim: (
     threadId: ThreadId,
@@ -128,7 +131,10 @@ export interface PendingApplyStore {
     outcome: { readonly refused: string } | null,
   ) => Effect.Effect<void, PendingApplyError>;
   readonly get: (threadId: ThreadId) => Effect.Effect<PendingApplyEntry | null, PendingApplyError>;
-  readonly remove: (threadId: ThreadId) => Effect.Effect<boolean, PendingApplyError>;
+  readonly remove: (
+    threadId: ThreadId,
+    armId?: string,
+  ) => Effect.Effect<boolean, PendingApplyError>;
   readonly list: () => Effect.Effect<ReadonlyArray<PendingApplyEntry>, PendingApplyError>;
   /** After a restart: an entry left firing never reported back, so it is refused with its changes kept. */
   readonly settleInterrupted: () => Effect.Effect<void, PendingApplyError>;
@@ -150,10 +156,14 @@ export const makeStore = Effect.fn("PendingApply.makeStore")(function* (
       }),
     );
   const store: PendingApplyStore = {
-    put: (entry) =>
+    put: (entry, expectedArmId) =>
       guarded((entries) => {
         const existing = entries.find((candidate) => candidate.threadId === entry.threadId);
-        if (existing?.state === "firing") return { value: false };
+        if (
+          existing?.state === "firing" ||
+          (expectedArmId !== undefined && (existing?.armId ?? null) !== expectedArmId)
+        )
+          return { value: false };
         return {
           next: [...entries.filter((candidate) => candidate.threadId !== entry.threadId), entry],
           value: true,
@@ -189,11 +199,16 @@ export const makeStore = Effect.fn("PendingApply.makeStore")(function* (
       guarded((entries) => ({
         value: entries.find((candidate) => candidate.threadId === threadId) ?? null,
       })),
-    remove: (threadId) =>
+    remove: (threadId, armId) =>
       guarded((entries) => {
         const existing = entries.find((candidate) => candidate.threadId === threadId);
         // A firing entry is already being written; removing it would hide the write.
-        if (existing === undefined || existing.state === "firing") return { value: false };
+        if (
+          existing === undefined ||
+          (armId !== undefined && existing.armId !== armId) ||
+          existing.state === "firing"
+        )
+          return { value: false };
         return { next: entries.filter((candidate) => candidate !== existing), value: true };
       }),
     list: () => guarded((entries) => ({ value: entries })),
@@ -237,8 +252,12 @@ export interface PendingApplyServiceShape {
     readonly mode: ApplyMode;
     readonly changes: unknown;
     readonly baseRevision: string;
+    readonly expectedArmId?: string | null;
   }) => Effect.Effect<ArmOutcome, PendingApplyError>;
-  readonly disarm: (threadId: ThreadId) => Effect.Effect<boolean, PendingApplyError>;
+  readonly disarm: (
+    threadId: ThreadId,
+    armId?: string,
+  ) => Effect.Effect<boolean, PendingApplyError>;
   /** Call when a thread's turn ended. */
   readonly onTurnEnded: (threadId: ThreadId) => Effect.Effect<void, PendingApplyError>;
   /** Call once at startup, after the store is open. */
@@ -266,17 +285,24 @@ export const make = (
       .pipe(Effect.as({ _tag: "Refused", armId: entry.armId, reason } as const));
 
   /** Writes the claimed entry once, or refuses it and keeps its changes. */
-  const fire = Effect.fn("PendingApply.fire")(function* (entry: PendingApplyEntry) {
+  const fire = Effect.fn("PendingApply.fire")(function* (
+    entry: PendingApplyEntry,
+    stopped = false,
+  ) {
     const claimed = yield* store.claim(entry.threadId, entry.armId);
     if (claimed === null) return null;
     if (yield* ports.isTurnRunning(claimed.threadId))
       return yield* refuse(claimed, "A turn started before the changes were applied.");
     const revision = yield* Effect.result(ports.currentRevision(claimed.threadId));
     if (revision._tag === "Failure") return yield* refuse(claimed, revision.failure.message);
-    if (claimed.baseRevision !== REVISION_AT_TURN_END && revision.success !== claimed.baseRevision)
+    if (
+      !stopped &&
+      claimed.baseRevision !== REVISION_AT_TURN_END &&
+      revision.success !== claimed.baseRevision
+    )
       return yield* refuse(claimed, "The conversation changed since it was read.");
     const written = yield* Effect.result(
-      ports.apply(claimed).pipe(
+      ports.apply(stopped ? { ...claimed, baseRevision: REVISION_AT_TURN_END } : claimed).pipe(
         Effect.timeoutOrElse({
           duration: applyTimeout,
           orElse: () => Effect.fail(new PendingApplyError({ message: "Applying timed out." })),
@@ -299,7 +325,11 @@ export const make = (
       baseRevision: input.baseRevision,
       state: "armed",
     };
-    const stored = yield* store.put(entry);
+    const stored = yield* store.put(entry, input.expectedArmId);
+    if (!stored && input.expectedArmId !== undefined)
+      return yield* new PendingApplyError({
+        message: "The pending apply changed on another device.",
+      });
     if (!stored)
       return {
         _tag: "Refused",
@@ -312,12 +342,16 @@ export const make = (
     if (input.mode === "now" && running) {
       const stopped = yield* Effect.result(ports.interruptTurn(input.threadId));
       if (stopped._tag === "Failure") return yield* refuse(entry, stopped.failure.message);
-      // The stopped turn appended to the file after the client read it; the changes address entries
-      // by id, so the file as it stands after the stop is the base.
-      yield* store.put({ ...entry, baseRevision: REVISION_AT_TURN_END });
     }
-    const outcome = yield* fire(entry);
-    return outcome ?? ({ _tag: "Armed", armId: entry.armId, waitingForTurn: false } as const);
+    const outcome = yield* fire(entry, input.mode === "now" && running);
+    return (
+      outcome ??
+      ({
+        _tag: "Refused",
+        armId: entry.armId,
+        reason: "The pending apply was cancelled or replaced.",
+      } as const)
+    );
   });
 
   const onTurnEnded: PendingApplyServiceShape["onTurnEnded"] = Effect.fn(
@@ -341,8 +375,8 @@ export const make = (
 
   return PendingApplyService.of({
     arm,
-    disarm: Effect.fn("PendingApply.disarm")(function* (threadId) {
-      return yield* store.remove(threadId);
+    disarm: Effect.fn("PendingApply.disarm")(function* (threadId, armId) {
+      return yield* store.remove(threadId, armId);
     }),
     onTurnEnded,
     recover,

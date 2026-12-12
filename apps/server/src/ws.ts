@@ -2277,6 +2277,22 @@ export const layerWsRpc = (
             ),
             Effect.provideService(ProjectService.ProjectService, projectService),
           ),
+        ruleHome: (driver, instanceId) => {
+          const variable = driver === "pi" ? "PI_CODING_AGENT_DIR" : "CODEX_HOME";
+          const fallback =
+            hostEnvironment[variable] ||
+            (driver === "pi" ? `${hostHome}/.pi/agent` : `${hostHome}/.codex`);
+          return serverSettings.getSettings.pipe(
+            Effect.map((settings) => {
+              const instance = settings.providerInstances[ProviderInstanceId.make(instanceId)];
+              const home = instance?.environment?.findLast(
+                (entry) => entry.name === variable,
+              )?.value;
+              return typeof home === "string" && home.trim() ? home : fallback;
+            }),
+            Effect.orElseSucceed(() => fallback),
+          );
+        },
         claudeHomes: (instanceId) =>
           serverSettings.getSettings.pipe(
             Effect.map((settings) => {
@@ -4329,7 +4345,12 @@ export const layerWsRpc = (
         [WS_METHODS.sessionEditorMemoryDelete]: (input) =>
           sessionEditorTabs.memoryDelete(input.threadId, input.fileId, input.revision),
         [WS_METHODS.sessionEditorMemoryRestore]: (input) =>
-          sessionEditorTabs.memoryRestore(input.threadId, input.fileId, input.copyId),
+          sessionEditorTabs.memoryRestore(
+            input.threadId,
+            input.fileId,
+            input.copyId,
+            input.revision,
+          ),
         [WS_METHODS.sessionEditorMessagesList]: (input) => sessionEditorTabs.messagesList(input),
         [WS_METHODS.agentSessionsImport]: (input) =>
           agentSessionImporter.importRecentAgentThreads(input),
@@ -4340,10 +4361,10 @@ export const layerWsRpc = (
         [WS_METHODS.sessionEditorArmApply]: (input) => sessionEditorPending.arm(input),
         [WS_METHODS.sessionEditorDisarmApply]: (input) =>
           sessionEditorPending
-            .disarm(input.threadId)
+            .disarm(input.threadId, input.armId)
             .pipe(Effect.map((disarmed) => ({ disarmed }))),
         [WS_METHODS.sessionEditorGetPendingApply]: (input) =>
-          sessionEditorPending.get(input.threadId),
+          sessionEditorPending.get(input.threadId, input.includeChanges),
         [WS_METHODS.assetsCreateUrl]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
