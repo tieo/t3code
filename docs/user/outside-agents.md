@@ -69,4 +69,4 @@ On a Linux server whose trusted build hosts have `remote-run` and `heavy-queue`,
 
 ## Export provider catalogs
 
-Run `t3 providers catalog` to print the running server's cached skill and slash command names as JSON. With `--cwd /path/to/workspace`, instances that discover workspace-specific commands report the cached workspace catalog or a pending state. The command reads the cache without refreshing providers.
+Run `t3 providers catalog` to print the running server's cached skill and slash command names as JSON. With `--cwd /path/to/workspace`, instances that discover workspace-specific commands report the cached workspace catalog or a pending state. Add `--refresh-pending` to update pending or stale skill and command catalogs for that workspace. A scan that cannot finish within the request leaves its entry pending.
