@@ -1953,6 +1953,8 @@ export const OrchestrationV2ProviderFailureClass = Schema.Literals([
   "usage_limit",
   /** The turn never reached the provider or lost it to a connectivity failure (DNS, refused, reset, timeout). */
   "network",
+  /** The seat, not the request, is at fault: removed or disabled, signed out, billing or subscription refused, verification required. Another seat can run the thread. */
+  "seat_unavailable",
   "provider_error",
   "transport_error",
   "permission_error",

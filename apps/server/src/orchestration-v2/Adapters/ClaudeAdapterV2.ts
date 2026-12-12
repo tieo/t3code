@@ -5941,6 +5941,7 @@ function providerFailureFromResult(
   receivedAt: DateTime.Utc,
   failureHint?: string,
   usageLimited = false,
+  seatUnavailable = false,
 ): OrchestrationV2ProviderFailure | null {
   const gatewayResetAt =
     failureHint === undefined &&
@@ -5967,7 +5968,9 @@ function providerFailureFromResult(
   const failureClass =
     (message.subtype === "success" && message.api_error_status === 429) || usageLimited
       ? "usage_limit"
-      : "provider_error";
+      : seatUnavailable
+        ? "seat_unavailable"
+        : "provider_error";
   const listedError = resultUserFacingError(message);
   const apiErrorMessage =
     message.subtype === "success" &&
@@ -13207,6 +13210,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   cwd: path.resolve(context.input.runtimePolicy.cwd ?? "."),
                 });
               }
+              // The CLI answers a refused subscription (past due, verification, organization)
+              // as a synthetic assistant message; its text is the reason the seat cannot run.
+              if (message.error === "billing_error") {
+                context.authenticationFailureMessage =
+                  textFromClaudeContent(message.message.content).trim() ||
+                  "Claude Code can't use this seat's Claude subscription, usually because a payment is past due.";
+              }
             }
           }
 
@@ -14284,6 +14294,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     bufferedResultArrivals.get(message) ?? completedAt,
                     failureHint,
                     usageLimited,
+                    context.authenticationFailureMessage !== undefined,
                   );
             const resultResetAt =
               resultFailure?.class === "usage_limit" ? resultFailure.resetAt : null;

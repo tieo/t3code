@@ -3826,6 +3826,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly uuid: string;
     readonly error:
       | "authentication_failed"
+      | "billing_error"
       | "invalid_request"
       | "rate_limit"
       | "server_error"
@@ -8369,6 +8370,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.include(terminal.failure.message, configDir);
       assert.include(terminal.failure.message, JSON.stringify(cwd));
       assert.notInclude(terminal.failure.message, "repeated API errors");
+      assert.equal(terminal.failure.class, "seat_unavailable");
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
