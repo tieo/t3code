@@ -1,3 +1,4 @@
+import { modelPickerSeats, pickerFavorites } from "@t3tools/client-runtime/modelPickerSeats";
 import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
@@ -348,6 +349,7 @@ function WindowKeyDownListener({ onKeyDown }: { onKeyDown: (event: KeyboardEvent
 
 export const ModelPickerContent = memo(function ModelPickerContent(props: {
   environmentId: EnvironmentId | null;
+  groupSeats: boolean;
   /** Keeps the open provider tab's catalog fresh for this directory. */
   workspaceCwd?: string | null;
   activeInstanceId: ProviderInstanceId;
@@ -381,7 +383,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     searchInputRef,
     keybindings: providedKeybindings,
     modelOptionsByInstance,
-    instanceEntries,
     getModelDisabledReason,
     onInstanceModelChange,
     onToggleModel,
@@ -394,7 +395,32 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes this picker's mount to global keydown handlers
   useLayoutEffect(() => registerModelPickerContent(), []);
   const highlightedModelKeyRef = useRef<string | null>(null);
-  const { favorites } = useEnvironmentModelPreferences(props.environmentId);
+  const { favorites, settings } = useEnvironmentModelPreferences(props.environmentId);
+  const catalog = props.instanceEntries.map((entry) =>
+    entry.enabled === entry.snapshot.enabled
+      ? entry.snapshot
+      : { ...entry.snapshot, enabled: entry.enabled },
+  );
+  const seatSettings = props.groupSeats ? (settings ?? undefined) : undefined;
+  const [openedAt] = useState(Date.now);
+  const seats = modelPickerSeats(
+    seatSettings,
+    catalog,
+    {
+      instanceId: props.activeInstanceId,
+      model: props.model,
+    },
+    openedAt,
+  );
+  const instanceEntries = props.instanceEntries
+    .filter((entry) => seats.visible(entry.instanceId))
+    .map((entry) => {
+      const displayName = seats.labelOf(entry.instanceId);
+      return displayName
+        ? { ...entry, displayName, badgeIcon: undefined, accentColor: undefined }
+        : entry;
+    });
+  const stars = pickerFavorites(seatSettings, props.groupSeats ? catalog : [], favorites);
   const activeEntry = props.instanceEntries.find(
     (entry) => entry.instanceId === props.activeInstanceId,
   );
@@ -438,40 +464,103 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       activeEntry,
       modelOptionsByInstance.get(props.activeInstanceId) ?? [],
     );
-  const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(
-    () => {
-      if (
-        props.lockedProvider !== null ||
-        activeInstanceHasSelectableUnavailableModel ||
-        activeInstanceNeedsSetup
-      ) {
-        return props.activeInstanceId;
-      }
-      const hasPickableFavorite = favorites.some((favorite) => {
-        const entry = instanceEntries.find((entry) => entry.instanceId === favorite.provider);
-        return (
-          entry !== undefined &&
-          (modelOptionsByInstance.get(favorite.provider) ?? []).some(
-            (option) =>
-              option.slug === favorite.model &&
-              shouldIncludeModelPickerOption({
-                entry,
-                option,
-                activeInstanceId: props.activeInstanceId,
-                activeModel: activeModelSlug,
-              }),
-          )
-        );
-      });
-      return hasPickableFavorite ? "favorites" : props.activeInstanceId;
-    },
+  const lockedProvider = props.lockedProvider;
+  const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
+  const canOpenProviderSetup = onOpenProviderSetup !== undefined;
+
+  const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
+  // A seat move carries the composer's model, so the rail marks seats full for that model.
+  const limitedInstanceIds = new Set(
+    instanceEntries
+      .filter((entry) =>
+        usageReadingsShowFull(
+          entry.snapshot,
+          seatModelSlug(entry.snapshot, activeModelSlug) ?? activeModelSlug,
+        ),
+      )
+      .map((entry) => entry.instanceId),
   );
+  const matchesLockedProvider = (
+    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
+  ): boolean => {
+    if (lockedProvider === null) return true;
+    if (entry.driverKind !== lockedProvider) return false;
+    if (!lockedContinuationGroupKey) return true;
+    return entry.continuationGroupKey === lockedContinuationGroupKey;
+  };
+
+  const flatModels = (() => {
+    const out: ModelPickerItem[] = [];
+    const seenKeys = new Set<string>();
+    for (const [instanceId, models] of modelOptionsByInstance) {
+      const entry = entryByInstanceId.get(instanceId);
+      if (!entry || !matchesLockedProvider(entry)) {
+        continue;
+      }
+      for (const model of models) {
+        const key = modelPickerModelKey(instanceId, model.slug);
+        if (
+          seenKeys.has(key) ||
+          !shouldIncludeModelPickerOption({
+            entry,
+            option: model,
+            activeInstanceId: props.activeInstanceId,
+            activeModel: activeModelSlug,
+          })
+        ) {
+          continue;
+        }
+        seenKeys.add(key);
+        out.push({
+          slug: model.slug,
+          name: model.name,
+          ...(model.shortName ? { shortName: model.shortName } : {}),
+          ...(model.subProvider ? { subProvider: model.subProvider } : {}),
+          ...(model.badge ? { badge: model.badge } : {}),
+          ...(model.isLegacy ? { isLegacy: true } : {}),
+          ...(model.isUnavailable ? { isUnavailable: true } : {}),
+          instanceId,
+          driverKind: entry.driverKind,
+          instanceDisplayName: entry.displayName,
+          ...(entry.accentColor ? { instanceAccentColor: entry.accentColor } : {}),
+          ...(entry.badgeIcon ? { instanceBadgeIcon: entry.badgeIcon } : {}),
+          ...(entry.acpRegistryAgentId ? { acpRegistryAgentId: entry.acpRegistryAgentId } : {}),
+          ...(entry.acpRegistryIconUrl ? { acpRegistryIconUrl: entry.acpRegistryIconUrl } : {}),
+          ...(entry.continuationGroupKey
+            ? { continuationGroupKey: entry.continuationGroupKey }
+            : {}),
+        });
+      }
+    }
+    return seats.project(
+      out,
+      (model) => ({ provider: model.instanceId, model: model.slug }),
+      (model) => !!model.isUnavailable || !!getModelDisabledReason?.(model.instanceId, model.slug),
+      (model) => selectedModelKeySet.has(modelPickerModelKey(model.instanceId, model.slug)),
+    );
+  })();
+
+  const favoritesSet = new Set(
+    flatModels
+      .filter((model) => stars.has({ provider: model.instanceId, model: model.slug }))
+      .map((model) => providerModelKey(model.instanceId, model.slug)),
+  );
+  const [selectedTab, setSelectedInstanceId] = useState<ProviderInstanceId | "favorites">(() => {
+    if (
+      props.lockedProvider !== null ||
+      activeInstanceHasSelectableUnavailableModel ||
+      activeInstanceNeedsSetup
+    ) {
+      return props.activeInstanceId;
+    }
+    return favoritesSet.size > 0 ? "favorites" : props.activeInstanceId;
+  });
+  const selectedInstanceId = selectedTab === "favorites" ? selectedTab : seats.tabOf(selectedTab);
   const { scanning: workspaceModelsScanning } = useProviderWorkspaceSnapshotRefresh({
     environmentId: props.environmentId,
     gitCwd: props.workspaceCwd ?? null,
     instanceId: selectedInstanceId === "favorites" ? undefined : selectedInstanceId,
   });
-  const favoritesSet = new Set(favorites.map((fav) => providerModelKey(fav.provider, fav.model)));
   const [expandedLegacyInstances, setExpandedLegacyInstances] = useState(
     () =>
       new Set<ProviderInstanceId>(
@@ -493,7 +582,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const serverKeybindings = useAtomValue(primaryServerKeybindingsAtom);
   const keybindings = providedKeybindings ?? serverKeybindings;
   const [searchHeight, setSearchHeight] = useState(0);
-  const toggleFavorite = useToggleEnvironmentModelFavorite(props.environmentId);
+  const toggleFavorite = useToggleEnvironmentModelFavorite(
+    props.environmentId,
+    props.groupSeats ? catalog : undefined,
+  );
 
   const focusSearchInput = () => {
     searchInputRef.current?.focus({ preventScroll: true });
@@ -559,31 +651,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     terminalOpen: props.terminalOpen,
     modelPickerOpen: true,
   } as const;
-  const lockedProvider = props.lockedProvider;
-  const lockedContinuationGroupKey = props.lockedContinuationGroupKey;
-  const canOpenProviderSetup = onOpenProviderSetup !== undefined;
-
-  const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
-  // A seat move carries the composer's model, so the rail marks seats full for that model.
-  const limitedInstanceIds = new Set(
-    instanceEntries
-      .filter((entry) =>
-        usageReadingsShowFull(
-          entry.snapshot,
-          seatModelSlug(entry.snapshot, activeModelSlug) ?? activeModelSlug,
-        ),
-      )
-      .map((entry) => entry.instanceId),
-  );
-  const matchesLockedProvider = (
-    entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
-  ): boolean => {
-    if (lockedProvider === null) return true;
-    if (entry.driverKind !== lockedProvider) return false;
-    if (!lockedContinuationGroupKey) return true;
-    return entry.continuationGroupKey === lockedContinuationGroupKey;
-  };
-
   const selectableUnavailableInstanceIds = (() => {
     const instanceIds = new Set<ProviderInstanceId>();
     if (activeInstanceHasSelectableUnavailableModel) {
@@ -599,52 +666,6 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }
     }
     return instanceIds.size > 0 ? instanceIds : undefined;
-  })();
-
-  const flatModels = (() => {
-    const out: ModelPickerItem[] = [];
-    const seenKeys = new Set<string>();
-    for (const [instanceId, models] of modelOptionsByInstance) {
-      const entry = entryByInstanceId.get(instanceId);
-      if (!entry) {
-        continue;
-      }
-      for (const model of models) {
-        const key = modelPickerModelKey(instanceId, model.slug);
-        if (
-          seenKeys.has(key) ||
-          !shouldIncludeModelPickerOption({
-            entry,
-            option: model,
-            activeInstanceId: props.activeInstanceId,
-            activeModel: activeModelSlug,
-          })
-        ) {
-          continue;
-        }
-        seenKeys.add(key);
-        out.push({
-          slug: model.slug,
-          name: model.name,
-          ...(model.shortName ? { shortName: model.shortName } : {}),
-          ...(model.subProvider ? { subProvider: model.subProvider } : {}),
-          ...(model.badge ? { badge: model.badge } : {}),
-          ...(model.isLegacy ? { isLegacy: true } : {}),
-          ...(model.isUnavailable ? { isUnavailable: true } : {}),
-          instanceId,
-          driverKind: entry.driverKind,
-          instanceDisplayName: entry.displayName,
-          ...(entry.accentColor ? { instanceAccentColor: entry.accentColor } : {}),
-          ...(entry.badgeIcon ? { instanceBadgeIcon: entry.badgeIcon } : {}),
-          ...(entry.acpRegistryAgentId ? { acpRegistryAgentId: entry.acpRegistryAgentId } : {}),
-          ...(entry.acpRegistryIconUrl ? { acpRegistryIconUrl: entry.acpRegistryIconUrl } : {}),
-          ...(entry.continuationGroupKey
-            ? { continuationGroupKey: entry.continuationGroupKey }
-            : {}),
-        });
-      }
-    }
-    return out;
   })();
 
   const subProvidersByInstance = new Map(
@@ -668,13 +689,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     };
     const tabsWithLegacyRow = new Set<ProviderInstanceId>();
     for (const model of flatModels) {
-      if (!matchesLockedProvider(model)) continue;
       const isFavorite = favoritesSet.has(providerModelKey(model.instanceId, model.slug));
       if (isFavorite) addRow("favorites");
       if (model.isLegacy && !isFavorite) {
-        tabsWithLegacyRow.add(model.instanceId);
+        tabsWithLegacyRow.add(seats.tabOf(model.instanceId));
       } else {
-        addRow(model.instanceId);
+        addRow(seats.tabOf(model.instanceId));
       }
     }
     for (const instanceId of tabsWithLegacyRow) addRow(instanceId);
@@ -696,7 +716,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return disabled;
   })();
   const sidebarInstanceEntries = (() => {
-    const enabledEntries = instanceEntries.filter(isProviderInstancePickerVisible);
+    const enabledEntries = instanceEntries.filter(
+      (entry) =>
+        seats.tabOf(entry.instanceId) === entry.instanceId &&
+        isProviderInstancePickerVisible(entry),
+    );
     if (!isLocked) {
       return enabledEntries;
     }
@@ -715,12 +739,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const instanceOrder = instanceEntries.map((entry) => entry.instanceId);
 
   const filteredModels = (() => {
-    let result = flatModels;
-
     if (searchQuery.trim()) {
-      const candidates =
-        lockedProvider !== null ? result.filter((m) => matchesLockedProvider(m)) : result;
-      return rankModelPickerSearch(candidates, searchQuery, (model) => ({
+      return rankModelPickerSearch(flatModels, searchQuery, (model) => ({
         name: model.name,
         slug: model.slug,
         ...(model.shortName ? { shortName: model.shortName } : {}),
@@ -731,19 +751,11 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       }));
     }
 
-    if (lockedProvider !== null) {
-      result = result.filter((m) => matchesLockedProvider(m));
-      if (selectedInstanceId === "favorites") {
-        result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-      } else {
-        result = result.filter((m) => m.instanceId === selectedInstanceId);
-      }
-    } else if (selectedInstanceId === "favorites") {
-      result = result.filter((m) => favoritesSet.has(providerModelKey(m.instanceId, m.slug)));
-    } else {
-      result = result.filter((m) => m.instanceId === selectedInstanceId);
-    }
-
+    const result = flatModels.filter((model) =>
+      selectedInstanceId === "favorites"
+        ? favoritesSet.has(providerModelKey(model.instanceId, model.slug))
+        : seats.tabOf(model.instanceId) === selectedInstanceId,
+    );
     return sortProviderModelItems(result, {
       favoriteModelKeys: favoritesSet,
       groupFavorites: selectedInstanceId !== "favorites",
@@ -903,7 +915,10 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const badgedInstanceIds = new Set(
     instanceEntries
-      .filter((entry) => shouldShowInstanceBadge(entry, instanceEntries))
+      .filter(
+        (entry) =>
+          !seats.labelOf(entry.instanceId) && shouldShowInstanceBadge(entry, instanceEntries),
+      )
       .map((entry) => entry.instanceId),
   );
   const modelListExtraData = {
