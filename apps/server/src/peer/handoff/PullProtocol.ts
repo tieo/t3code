@@ -19,6 +19,7 @@ import { HttpClient, HttpClientRequest } from "effect/http";
 import type { ResolvedPeerLink } from "../PeerLinks.ts";
 import { MAX_HANDOFF_BUNDLE_BYTES } from "./HandoffGit.ts";
 
+export const isHandoffError = Schema.is(ThreadHandoffError);
 export const route = "/api/peer-link/thread-handoff";
 export const maxAttachments = 100 * 1024 * 1024;
 const maxHeader = 16 * 1024 * 1024;
@@ -125,7 +126,7 @@ export const exchange = Effect.fn("ThreadPull.exchange")(
   },
   Effect.timeout("2 minutes"),
   Effect.mapError((error) =>
-    Schema.is(ThreadHandoffError)(error)
+    isHandoffError(error)
       ? error
       : new ThreadHandoffError({
           reason: "failed",
