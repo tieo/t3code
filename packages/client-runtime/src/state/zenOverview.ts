@@ -675,35 +675,23 @@ export function zenUnknownHosts(input: {
   ].filter((id) => hostFilterAdmits(input.shown, id));
 }
 
-/**
- * What a session's thread pins above its composer: decisions and actions still waiting on the
- * user, oldest first, then results and failures not read yet, newest first. `keep` holds items
- * read while the thread is open, so they stay until it closes.
- */
+/** Outstanding decisions and actions for this thread, oldest first. */
 export function zenThreadPins(input: {
   readonly items: ReadonlyArray<ClientInfoItem>;
   readonly thread: ScopedThreadRef;
-  readonly keep: ReadonlySet<string>;
   readonly now: string;
 }): ReadonlyArray<ZenRowItem> {
   const now = Date.parse(input.now);
-  const own = input.items.filter(
-    (item) =>
-      item.environmentId === input.thread.environmentId &&
-      item.threadId === input.thread.threadId &&
-      item.state !== "done",
-  );
-  const needs = own
-    .filter((item) => item.kind === "decide" || item.kind === "act")
-    .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-  const results = own
+  return input.items
     .filter(
       (item) =>
-        (item.kind === "result" || item.kind === "failure") &&
-        (item.state !== "seen" || input.keep.has(item.itemId)),
+        item.environmentId === input.thread.environmentId &&
+        item.threadId === input.thread.threadId &&
+        item.state !== "done" &&
+        (item.kind === "decide" || item.kind === "act"),
     )
-    .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
-  return [...needs, ...results].map((item) => fromInfo(item, now));
+    .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+    .map((item) => fromInfo(item, now));
 }
 
 export interface ZenEtaHistoryEntry {
