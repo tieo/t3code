@@ -1,7 +1,14 @@
+import { zenReading } from "./zenReading.ts";
+import { Button } from "../../ui/Button.tsx";
+import {
+  zenFocus,
+  zenMove,
+  zenTopicSections,
+  zenTopics,
+} from "@t3tools/client-runtime/state/zen-overview";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type ZenLimitPill,
-  type ZenOverview,
   type ZenOverviewRow,
   type ZenRowItem,
   type ZenSectionId,
@@ -34,13 +41,7 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { SeenTracker, SeenTrackerContext } from "./seenTracker.ts";
-import {
-  formatAt,
-  isUnreadResult,
-  rowVersion,
-  SECTION_ICON,
-  sectionTitle,
-} from "./zenPresentation.ts";
+import { formatAt, rowVersion, SECTION_ICON, sectionTitle } from "./zenPresentation.ts";
 import { ZenRow, type ZenRowActions, ZenRowActionsContext } from "./ZenOverviewRow.tsx";
 import {
   hostFilterAtom,
@@ -62,47 +63,20 @@ type Rows = {
   limit: { readonly limit: ZenLimitPill };
   host: { readonly hosts: HostChips };
   notice: { readonly text: string };
-  section: { readonly section: ZenSectionId; readonly count: number };
-  row: { readonly row: ZenOverviewRow; readonly version: string };
+  section: { readonly section: ZenSectionId | "later"; readonly count: number };
+  row: {
+    readonly row: ZenOverviewRow;
+    readonly version: string;
+    readonly browse: boolean;
+    readonly later: boolean;
+    readonly select: () => void;
+  };
   empty: Record<string, never>;
 };
 
 const NONE = {} as Record<string, never>;
 const subscribeAppState = (onChange: () => void) => onAppStateChange(onChange);
 const appActive = () => currentAppState() === "active";
-
-/**
- * Results seen while the overview is open stay under New results until it closes, so a row
- * never jumps away under the reader; `kept` names the rows this screen marked seen.
- */
-function withKeptResults(
-  sections: ZenOverview["sections"],
-  kept: ReadonlySet<string>,
-): ZenOverview["sections"] {
-  if (kept.size === 0) return sections;
-  const moved: ZenOverviewRow[] = [];
-  const rest = sections.map((section) => {
-    if (section.id === "need" || section.id === "res") return section;
-    const rows = section.rows.filter((row) => {
-      const result = row.items.find((item) => item.type === "result" || item.type === "failure");
-      if (!kept.has(row.key) || result === undefined) return true;
-      moved.push({ ...row, section: "res", top: result });
-      return false;
-    });
-    return { ...section, rows };
-  });
-  if (moved.length === 0) return sections;
-  return rest.map((section) =>
-    section.id === "res"
-      ? {
-          ...section,
-          rows: [...section.rows, ...moved].sort((left, right) =>
-            (right.top?.at ?? "").localeCompare(left.top?.at ?? ""),
-          ),
-        }
-      : section,
-  );
-}
 
 function LimitRow(props: { readonly limit: ZenLimitPill }) {
   const theme = useTheme();
@@ -219,7 +193,7 @@ function NoticeRow(props: { readonly text: string }) {
   );
 }
 
-function SectionRow(props: { readonly section: ZenSectionId; readonly count: number }) {
+function SectionRow(props: { readonly section: ZenSectionId | "later"; readonly count: number }) {
   const theme = useTheme();
   const m = useMessages();
   const color =
@@ -240,9 +214,13 @@ function SectionRow(props: { readonly section: ZenSectionId; readonly count: num
         paddingBottom: 4,
       }}
     >
-      <Icon name={SECTION_ICON[props.section]} size={14} color={color} />
+      <Icon
+        name={SECTION_ICON[props.section === "later" ? "run" : props.section]}
+        size={14}
+        color={color}
+      />
       <Text fontSize={13} fontWeight="medium" color={color}>
-        {sectionTitle(props.section, m)}
+        {props.section === "later" ? m(msg("Later")) : sectionTitle(props.section, m)}
       </Text>
       <Text fontSize={13} color={theme.secondary}>
         {String(props.count)}
@@ -266,15 +244,30 @@ const renderers: ListRenderers<Rows> = {
   host: ({ item }) => <HostRow hosts={item.data.hosts} />,
   notice: ({ item }) => <NoticeRow text={item.data.text} />,
   section: ({ item }) => <SectionRow section={item.data.section} count={item.data.count} />,
-  row: ({ item }) => <ZenRow row={item.data.row} />,
+  row: ({ item }) =>
+    item.data.browse ? (
+      <TopicLink {...item.data} />
+    ) : (
+      <ZenRow key={item.data.row.key} row={item.data.row} />
+    ),
   empty: () => <EmptyRow />,
 };
 
-/**
- * Z1-Z10: every session once, in the section its strongest item puts it in, with what needs
- * the user answerable in place. Nitro has no Zen card: a row opens its session's thread, where
- * the pending item waits, and Start opens the first session that needs the user or has news.
- */
+function TopicLink({ row, later, select }: Rows["row"]) {
+  const theme = useTheme();
+  const m = useMessages();
+  return (
+    <Pressable onPress={select} layout={{ padding: 14, gap: 4 }}>
+      <Text color={theme.foreground} fontSize={15} numberOfLines={2}>
+        {row.top?.text || row.title || m(msg("Untitled thread"))}
+      </Text>
+      <Text color={theme.secondary} fontSize={13} numberOfLines={1}>
+        {later ? m(msg("Later")) : (row.title ?? "")}
+      </Text>
+    </Pressable>
+  );
+}
+
 export function ZenOverviewScreen() {
   const theme = useTheme();
   const m = useMessages();
@@ -289,13 +282,19 @@ export function ZenOverviewScreen() {
   const active = useSyncExternalStore(subscribeAppState, appActive);
   const [kept, setKept] = useState<ReadonlySet<string>>(() => new Set());
 
-  const sections = withKeptResults(overview.sections, kept);
-  const startRows = sections
-    .filter((section) => section.id === "need" || section.id === "res")
-    .flatMap((section) => section.rows)
-    .filter((row) => row.section === "need" || (row.top !== null && isUnreadResult(row.top)));
-  const startCount = startRows.length;
-
+  const { cursor } = useSyncExternalStore(zenReading.subscribe, zenReading.snapshot);
+  const [browse, setBrowse] = useState(false);
+  const topics = zenTopics(overview.sections).map((row) =>
+    kept.has(row.key) ? { ...row, section: "res" as const } : row,
+  );
+  const current = zenFocus(topics, cursor);
+  const index = browse || !current;
+  const deferred = current !== null && cursor.later.includes(current.key);
+  const move = (action: Parameters<typeof zenMove>[2]) => {
+    zenReading.move(zenMove(topics, cursor, action));
+    setBrowse(false);
+  };
+  const sections = zenTopicSections(topics, cursor, index ? null : current);
   const openThread = (row: ZenOverviewRow) =>
     selectSplitDetail<DetailRoutes, "Thread">(navigation, role, "Thread", {
       environmentId: row.thread.environmentId,
@@ -344,7 +343,10 @@ export function ZenOverviewScreen() {
         notice: (left, right) => left.data.text === right.data.text,
         section: (left, right) =>
           left.data.section === right.data.section && left.data.count === right.data.count,
-        row: (left, right) => left.data.version === right.data.version,
+        row: (left, right) =>
+          left.data.browse === right.data.browse &&
+          left.data.later === right.data.later &&
+          left.data.version === right.data.version,
         empty: () => true,
       },
     }),
@@ -381,7 +383,16 @@ export function ZenOverviewScreen() {
         ...section.rows.map((row) => ({
           type: "row" as const,
           key: row.key,
-          data: { row, version: rowVersion(row, kept.has(row.key)) },
+          data: {
+            row,
+            version: rowVersion(row, kept.has(row.key)),
+            browse: index,
+            later: cursor.later.includes(row.key),
+            select: () => {
+              zenReading.move({ ...zenReading.snapshot().cursor, key: row.key });
+              setBrowse(false);
+            },
+          },
         })),
       ]),
       ...(shown.length === 0 && unknown.length === 0
@@ -396,25 +407,32 @@ export function ZenOverviewScreen() {
         <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
           <NavigationBar
             title={{ text: m(msg({ context: "screen title, the Zen overview" })`Zen`) }}
-            actions={{
-              items: [
-                {
-                  id: "zen-start",
-                  title: m(
-                    msg({
-                      context: "button, opens the first session that needs the user",
-                    })`Start Zen`,
-                  ),
-                  systemImage: "play.fill",
-                  ...(startCount === 0 ? {} : { badge: String(startCount) }),
-                },
-              ],
-              onSelect: (id) => {
-                const first = startRows[0];
-                if (id === "zen-start" && first !== undefined) openThread(first);
-              },
-            }}
           />
+          <View layout={{ flexDirection: "row", flexWrap: "wrap", padding: 8, gap: 6 }}>
+            <Button
+              compact
+              label={index ? m(msg("Back")) : m(msg("Queue"))}
+              onPress={() => (index && !current ? navigation.goBack() : setBrowse(!index))}
+            />
+            {!index ? (
+              <>
+                <Button
+                  compact
+                  label={deferred ? m(msg("Resume")) : m(msg("Later"))}
+                  onPress={() => move(deferred ? "resume" : "later")}
+                />
+                <Button
+                  compact
+                  tone="primary"
+                  label={m(msg("Next"))}
+                  onPress={() => move("next")}
+                />
+              </>
+            ) : null}
+            {cursor.later.length ? (
+              <Button compact label={m(msg("Undo"))} onPress={() => move("undo")} />
+            ) : null}
+          </View>
           <View ref={viewportRef} layout={{ flex: 1 }}>
             <List
               dataSource={rows}
