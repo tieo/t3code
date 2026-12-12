@@ -51,6 +51,18 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
 
+## Moving a thread back over a private link
+
+A linked thread's stream stays read-only. An operator on the linking environment can accept a
+proposal addressed to it through [ThreadPull](../../apps/server/src/peer/handoff/ThreadPull.ts).
+The source checks the full-access peer session on every request and binds the move to that
+session, proposal and project. The destination keeps the approved model locally.
+
+The destination journals its decision before asking the source to freeze the thread. Only the
+destination can settle that move. The source's ordinary push recovery must leave it alone, even
+if a reverse link later appears. A lost acknowledgement replays the receipt, and an uncertain
+import keeps the source frozen until the destination can confirm the local write.
+
 ## Messages back to the environment that linked this one
 
 An environment that was linked (the work laptop) can send to threads of the one that linked it (home)

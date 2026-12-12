@@ -989,6 +989,8 @@ const make = Effect.gen(function* () {
           return yield* deny();
         const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(notFound));
         if (shell === null) return yield* notFound();
+        if (shell.activeRunId !== null)
+          return yield* PullProtocol.refused("Finish the current turn before moving this thread.");
         if (shell.pendingBackgroundTasks?.some((task) => task.kind === "subagent"))
           return yield* PullProtocol.refused(SUBAGENTS_STILL_WORK);
         yield* setHandoff(
@@ -1004,7 +1006,8 @@ const make = Effect.gen(function* () {
               ? {}
               : { continuationPrompt: card.continuationPrompt }),
           },
-          "pull",
+          // A busy-thread refusal gets a durable command receipt. Only the move id spans attempts.
+          `pull:${yield* random.uuidV4()}`,
           undefined,
           turnItemId,
         );

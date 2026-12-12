@@ -1767,7 +1767,8 @@ it.live("pulls an approved proposal over the destination's only link and replays
       expect((yield* read).thread.handoff).toBeUndefined();
       yield* Effect.flip(target.pull.pull({ ...input, modelSelection }));
       expect((yield* read).thread.handoff).toBeUndefined();
-      expect((yield* Effect.flip(target.pull.pull(input))).reason).toBe("failed");
+      const lost = yield* Effect.flip(target.pull.pull(input));
+      expect(lost.reason, lost.message).toBe("failed");
       expect((yield* read).thread.handoff?.state).toBe("departed");
       const moved = yield* target.pull.pull(input);
       expect(moved.state).toBe("departed");

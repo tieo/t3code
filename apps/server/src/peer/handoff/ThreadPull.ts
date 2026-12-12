@@ -218,7 +218,7 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.mapError((e) =>
-          Schema.is(ThreadHandoffError)(e)
+          PullProtocol.isHandoffError(e)
             ? e
             : new ThreadHandoffError({ reason: "failed", message: e.message }),
         ),
