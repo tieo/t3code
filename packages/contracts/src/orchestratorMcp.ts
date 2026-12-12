@@ -1359,6 +1359,7 @@ export const T3JobId = TrimmedNonEmptyString.check(Schema.isPattern(/^t3job-[0-9
 export type T3JobId = typeof T3JobId.Type;
 
 export const T3_JOB_DEFAULT_MAX_RUN_MINUTES = 360;
+export const T3_JOB_DEFAULT_EXECUTION_MINUTES = 120;
 const T3_JOB_MAX_RUN_MINUTES = 24 * 60;
 
 export const OrchestratorMcpJobStartInput = Schema.Struct({
@@ -1366,6 +1367,17 @@ export const OrchestratorMcpJobStartInput = Schema.Struct({
     description: "Shell command, run with sh -c (cmd /c on Windows).",
   }),
   cwd: TrimmedNonEmptyString.annotate({ description: "Absolute directory to run it in." }),
+  placement: Schema.optional(
+    Schema.Literals(["local", "capacity"]).annotate({
+      description:
+        "Local by default. Use capacity for a build or test that can run in a copied worktree on a trusted build host.",
+    }),
+  ),
+  memoryGiB: Schema.optional(
+    PositiveInt.annotate({
+      description: "Memory reservation in GiB for capacity placement. Default: 4.",
+    }),
+  ),
   label: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(120)).annotate({
       description: "Short name for the wake message.",
@@ -1373,7 +1385,12 @@ export const OrchestratorMcpJobStartInput = Schema.Struct({
   ),
   maxRunMinutes: Schema.optional(
     PositiveInt.check(Schema.isLessThanOrEqualTo(T3_JOB_MAX_RUN_MINUTES)).annotate({
-      description: `Stopped after this. Default: ${T3_JOB_DEFAULT_MAX_RUN_MINUTES}.`,
+      description: `Overall deadline in minutes, including queue time. Default: ${T3_JOB_DEFAULT_MAX_RUN_MINUTES}.`,
+    }),
+  ),
+  executionMinutes: Schema.optional(
+    PositiveInt.check(Schema.isLessThanOrEqualTo(T3_JOB_MAX_RUN_MINUTES)).annotate({
+      description: `Capacity job execution deadline in minutes, starting after admission. Default: ${T3_JOB_DEFAULT_EXECUTION_MINUTES}, capped by the overall deadline.`,
     }),
   ),
   threadId: Schema.optional(
@@ -1386,6 +1403,7 @@ export const OrchestratorMcpJobStartResult = Schema.Struct({
   jobId: T3JobId,
   outputPath: TrimmedNonEmptyString,
   maxRunMinutes: PositiveInt,
+  executionMinutes: Schema.optionalKey(PositiveInt),
 });
 export type OrchestratorMcpJobStartResult = typeof OrchestratorMcpJobStartResult.Type;
 
