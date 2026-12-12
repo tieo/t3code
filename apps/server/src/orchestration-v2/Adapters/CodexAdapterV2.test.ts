@@ -11408,6 +11408,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   it.effect.each([
     "Codex completes it later",
     "its thread is unloaded",
+    "its thread has no rollout to archive",
     "Codex completes it after the session's Stop deadline",
     "Codex completes it after a second Stop fails",
   ] as const)("keeps a turn open after an unconfirmed Stop until %s", (ending) =>
@@ -11422,6 +11423,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         reasoningOutputTokens: 1,
       };
       const pastDeadline = ending === "Codex completes it after the session's Stop deadline";
+      const archive = ending === "its thread has no rollout to archive";
+      const unload = archive || ending === "its thread is unloaded";
+      const unsubscribeId = archive ? 6 : 5;
       const harness = yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
           scenario: `unconfirmed-stop-${ending.length}`,
@@ -11455,13 +11459,37 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               ...(pastDeadline ? { afterMs: 6_000 } : {}),
               frame: { id: 4, result: {} },
             },
-            ...(ending === "its thread is unloaded"
+            ...(unload
               ? ([
+                  ...(archive
+                    ? ([
+                        {
+                          type: "expect_outbound",
+                          label: "thread/archive",
+                          frame: {
+                            id: 5,
+                            method: "thread/archive",
+                            params: { threadId: nativeThreadId },
+                          },
+                        },
+                        {
+                          type: "emit_inbound",
+                          label: "thread/archive",
+                          frame: {
+                            id: 5,
+                            error: {
+                              code: -32600,
+                              message: `no rollout found for thread id ${nativeThreadId}`,
+                            },
+                          },
+                        },
+                      ] satisfies Array<CodexReplay.CodexAppServerReplayEntry>)
+                    : []),
                   {
                     type: "expect_outbound",
                     label: "thread/unsubscribe",
                     frame: {
-                      id: 5,
+                      id: unsubscribeId,
                       method: "thread/unsubscribe",
                       params: { threadId: nativeThreadId },
                     },
@@ -11469,7 +11497,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   {
                     type: "emit_inbound",
                     label: "thread/unsubscribe",
-                    frame: { id: 5, result: { status: "unsubscribed" } },
+                    frame: { id: unsubscribeId, result: { status: "unsubscribed" } },
                   },
                 ] satisfies Array<CodexReplay.CodexAppServerReplayEntry>)
               : ([
@@ -11563,8 +11591,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.equal(second._tag, "Failure");
         assert.deepEqual(harness.terminalEvents(), []);
       }
-      if (ending === "its thread is unloaded") {
-        yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
+      if (unload) {
+        yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread, archive });
       } else {
         yield* TestClock.adjust("20 seconds");
       }
