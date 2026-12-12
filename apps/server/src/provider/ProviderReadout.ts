@@ -2,13 +2,16 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
+  isProviderWorkspaceSnapshotCurrent,
   type ProviderInstanceConfigMap,
   type ProviderInstanceId,
   type ProviderReadout as ProviderReadoutEntry,
+  type ProvidersCatalog,
   type ProvidersReadout,
   type ServerProvider,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -84,6 +87,7 @@ export class ProviderReadout extends Context.Service<
      * ask again without the request outliving proxies.
      */
     readonly read: (input: { readonly after?: string }) => Effect.Effect<ProvidersReadout>;
+    readonly catalog: (input: { readonly cwd?: string }) => Effect.Effect<ProvidersCatalog>;
   }
 >()("t3/provider/ProviderReadout") {}
 
@@ -133,7 +137,64 @@ const make = Effect.gen(function* () {
     return Option.isSome(changed) ? changed.value : yield* current;
   });
 
-  return ProviderReadout.of({ read });
+  const catalog = Effect.fn("ProviderReadout.catalog")(function* (input: {
+    readonly cwd?: string;
+  }) {
+    const providers = yield* registry.getProviders;
+    const instances = yield* instanceRegistry.listInstances;
+    const workspaceInstances = new Set(
+      instances
+        .filter((instance) => instance.snapshotForCwd !== undefined)
+        .map((instance) => instance.instanceId),
+    );
+    const now = yield* Clock.currentTimeMillis;
+    const catalogs = providers.map((provider): ProvidersCatalog["catalogs"][number] => {
+      const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
+      const source = workspace ?? provider;
+      const unavailable =
+        !provider.enabled ||
+        provider.status === "disabled" ||
+        provider.status === "error" ||
+        provider.availability === "unavailable";
+      const availability = unavailable
+        ? "unavailable"
+        : (provider.availability ?? (provider.status === "ready" ? "available" : "unknown"));
+      const awaitingWorkspace =
+        input.cwd !== undefined &&
+        workspaceInstances.has(provider.instanceId) &&
+        (workspace === undefined ||
+          workspace.slashCommandsPending === true ||
+          !isProviderWorkspaceSnapshotCurrent(workspace, now));
+      return {
+        instanceId: provider.instanceId,
+        driver: provider.driver,
+        enabled: provider.enabled,
+        availability,
+        state: unavailable
+          ? "unavailable"
+          : availability === "unknown" || awaitingWorkspace
+            ? "pending"
+            : "ready",
+        scope: workspace === undefined ? "machine" : "workspace",
+        cwd: workspace?.cwd ?? null,
+        checkedAt: source.checkedAt,
+        skills: source.skills.map(({ name, enabled, userInvocable }) => ({
+          name,
+          enabled,
+          userInvocable: userInvocable !== false,
+        })),
+        slashCommands: source.slashCommands.map(({ name }) => name),
+      };
+    });
+    return {
+      expectedInstances: [
+        ...new Set([...providers, ...instances].map(({ instanceId }) => instanceId)),
+      ],
+      catalogs,
+    };
+  });
+
+  return ProviderReadout.of({ read, catalog });
 });
 
 export const layer = Layer.effect(ProviderReadout, make);
