@@ -308,3 +308,37 @@ it("classifies connectivity failures as network and keeps the adapter's other cl
     "network",
   );
 });
+
+it("classifies a seat's own failure, never overriding a limit or a bad request", () => {
+  const billing =
+    "Claude Code can't use your Claude subscription, usually because a payment is past due";
+  assert.equal(makeProviderFailure({ message: billing }).class, "seat_unavailable");
+  assert.equal(
+    makeProviderFailure({ message: billing, class: "provider_error" }).class,
+    "seat_unavailable",
+  );
+  assert.equal(
+    makeProviderFailure({ message: billing, class: "permission_error" }).class,
+    "seat_unavailable",
+  );
+  assert.equal(
+    makeProviderFailure({ message: billing, class: "usage_limit" }).class,
+    "usage_limit",
+  );
+  assert.equal(
+    makeProviderFailure({ message: billing, class: "validation_error" }).class,
+    "validation_error",
+  );
+  assert.equal(
+    makeProviderFailure({
+      message: "No orchestration provider adapter is registered for seat-boslmari6.",
+      class: "provider_error",
+    }).class,
+    "seat_unavailable",
+  );
+  assert.equal(
+    makeProviderFailure({ message: "Identity verification is required" }).class,
+    "seat_unavailable",
+  );
+  assert.equal(makeProviderFailure({ message: "API Error: 502 Bad Gateway" }).class, "unknown");
+});
