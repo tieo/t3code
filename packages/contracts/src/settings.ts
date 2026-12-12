@@ -1642,6 +1642,7 @@ export const ServerSettings = Schema.Struct({
    * groups and refuses agent edits; threads keep their group.
    */
   threadGroupsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /**
    * The environment whose personal settings this one trusts: on first sync its values beat any
    * never-synced value elsewhere, its replies are applied here, and only its own edits carry the
    * keys that change what agents are told or allowed. Null keeps every exchange one-way: a machine
