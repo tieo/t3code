@@ -1,3 +1,4 @@
+import * as ThreadPull from "./peer/handoff/ThreadPull.ts";
 import {
   AgentToolsListError,
   AuthDiagnosticsReadScope,
@@ -2302,6 +2303,7 @@ export const layerWsRpc = (
       const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const peerEnvironmentForward = yield* PeerEnvironmentForward.PeerEnvironmentForward;
+      const threadPull = yield* ThreadPull.ThreadPull;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
@@ -3900,6 +3902,7 @@ export const layerWsRpc = (
             Effect.andThen(threadHandoff.options(threadId)),
             Effect.map((options) => ({ options })),
           ),
+        [WS_METHODS.threadHandoffPull]: (input) => threadPull.pull(input),
         [WS_METHODS.threadHandoffStart]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(threadHandoff.start(input)),
@@ -5020,6 +5023,7 @@ export const layer = Layer.unwrap(
     const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
     const peerEnvironmentForward = yield* PeerEnvironmentForward.PeerEnvironmentForward;
     const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+    const threadPull = yield* ThreadPull.ThreadPull;
     const sql = yield* SqlClient.SqlClient;
     return HttpRouter.add(
       "GET",
@@ -5149,7 +5153,12 @@ export const layer = Layer.unwrap(
                   peerEnvironmentForward,
                 ),
               ),
-              Layer.provide(Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff)),
+              Layer.provide(
+                Layer.merge(
+                  Layer.succeed(ThreadPull.ThreadPull, threadPull),
+                  Layer.succeed(ThreadHandoff.ThreadHandoff, threadHandoff),
+                ),
+              ),
               Layer.provide(
                 SourceControlDiscovery.layer.pipe(
                   Layer.provide(

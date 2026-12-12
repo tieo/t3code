@@ -231,7 +231,14 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId, input }) =>
-          JSON.stringify([environmentId, input.sourceEnvironmentId, input.threadId, input.turnItemId, input.projectId]),
+          JSON.stringify([
+            environmentId,
+            input.sourceEnvironmentId,
+            input.threadId,
+            input.turnItemId,
+            input.projectId,
+            input.modelSelection,
+          ]),
       },
     }),
     start: createEnvironmentRpcCommand(runtime, {
