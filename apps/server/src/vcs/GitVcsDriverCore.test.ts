@@ -407,6 +407,7 @@ const initRepoWithCommit = (
         repoTemplate = template;
       }
       yield* fileSystem.copy(repoTemplate, cwd);
+      yield* git(cwd, ["config", "core.hooksPath", pathService.join(cwd, ".git", "hooks")]);
     } else {
       yield* commitInitialRepo(cwd);
     }
@@ -419,6 +420,7 @@ const commitInitialRepo = (cwd: string, initArgs: ReadonlyArray<string> = []) =>
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     yield* git(cwd, ["init", ...initArgs]);
+    yield* git(cwd, ["config", "core.hooksPath", pathService.join(cwd, ".git", "hooks")]);
     // Newer Git detaches auto-maintenance after commit; its lock file would race the template copy.
     yield* fileSystem.writeFileString(
       pathService.join(cwd, ".git", "config"),
@@ -8321,12 +8323,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
           yield* git(cwd, ["init"]);
+          const path = yield* Path.Path;
+          yield* git(cwd, ["config", "core.hooksPath", path.join(cwd, ".git", "hooks")]);
           yield* git(cwd, ["config", "user.email", "test@test.com"]);
           yield* git(cwd, ["config", "user.name", "Test"]);
           yield* writeTextFile(cwd, "initial.txt", "hello\n");
           yield* writeTextFile(cwd, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
           const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
           yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
           const driver = yield* GitVcsDriver.GitVcsDriver;
 
