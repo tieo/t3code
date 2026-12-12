@@ -3454,7 +3454,6 @@
   "95aa1ee493ef0d9d": "Asking linked machines…",
   "eb1ec0903b8ed338": "This machine has no linked machines.",
   "e2037b82572fb3c6": "It moves with its conversation and its code, uncommitted changes included. This copy becomes read-only.",
-  "ef6e33947cebd566": "Only someone who can run agents on this machine can move it or decline.",
   "4a60f0faf05b4ef1": "Machine",
   "172369da3b8a662e": "Not linked yet",
   "4fe8a3bf8d87dc66": [
@@ -12129,7 +12128,6 @@
   "47d48991411b7be7": "Keep the current session",
   "c3b53d05717c10dd": "Source control",
   "f857fb59247dda45": "Move this thread to another machine?",
-  "6b2743e5e1d65c18": "Only someone who can run agents on this machine can move it or decline.",
   "8ecb601325fea12b": ["Open ", ["title"]],
   "d9209e3f3cade31a": ["Reload ", ["title"]],
   "12f0890f800baa7a": "Page unavailable",
