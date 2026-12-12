@@ -27,6 +27,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
+  PullRequestUnavailableError,
+  SourceControlProviderKind,
   type ApplicationStoredEvent,
   CheckpointId,
   CheckpointRef,
