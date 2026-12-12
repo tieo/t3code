@@ -1,3 +1,5 @@
+import * as PullHttp from "./peer/handoff/PullHttp.ts";
+import * as ThreadPull from "./peer/handoff/ThreadPull.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
@@ -1003,6 +1005,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
+    PullHttp.layer,
     PersonalSettingsSync.routeLayer,
     DeviceHubProxy.layer,
     PeerEnvironmentForward.layerRoute,
@@ -1040,6 +1043,7 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
   ),
+  Layer.effectDiscard(ThreadPull.ThreadPull.pipe(Effect.flatMap((service) => service.start()))),
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
@@ -1057,8 +1061,10 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.provide(
     Layer.merge(
       ThreadHandoff.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
-      HandoffImport.layer,
-    ).pipe(Layer.provideMerge(HandoffGit.layer)),
+      ThreadPull.layer.pipe(
+        Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
+      ),
+    ).pipe(Layer.provideMerge(HandoffImport.layer), Layer.provideMerge(HandoffGit.layer)),
   ),
   // Share the service so HTTP/WS clients single-flight reads and invalidate each other's cached patches.
   Layer.provide(layerPullRequestService),

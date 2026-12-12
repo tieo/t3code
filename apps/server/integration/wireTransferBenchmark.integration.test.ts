@@ -147,6 +147,7 @@ import * as PeerLinkRequests from "../src/peer/PeerLinkRequests.ts";
 import * as LinkerInbound from "../src/peer/LinkerInbound.ts";
 import * as PeerLinks from "../src/peer/PeerLinks.ts";
 import * as PeerThreadRelay from "../src/peer/PeerThreadRelay.ts";
+import * as ThreadPull from "../src/peer/handoff/ThreadPull.ts";
 import * as ThreadHandoff from "../src/peer/handoff/ThreadHandoff.ts";
 import * as DatabaseStorage from "../src/persistence/DatabaseStorage.ts";
 import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
@@ -1360,6 +1361,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(PeerClientPairing.PeerClientPairing)({}),
         Layer.mock(PeerEnvironmentForward.PeerEnvironmentForward)({}),
         Layer.mock(ThreadHandoff.ThreadHandoff)({}),
+        Layer.mock(ThreadPull.ThreadPull)({}),
         Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
         Layer.mock(PreviewManager.PreviewManager)({}),
         Layer.mock(ProcessDiagnostics.ProcessDiagnostics)({}),

@@ -1,3 +1,13 @@
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as PullProtocol from "./PullProtocol.ts";
+import type { McpClientSession } from "../../auth/EnvironmentAuth.ts";
+import {
+  parseThreadSegmentFromAttachmentId,
+  resolveAttachmentPath,
+  toSafeThreadAttachmentSegment,
+} from "../../attachmentStore.ts";
+import * as ServerConfig from "../../config.ts";
+import { makeImportedThreadId } from "../../orchestration-v2/ThreadImportService.ts";
 import {
   CommandId,
   type EnvironmentId,
@@ -61,6 +71,10 @@ type HandoffState = OrchestrationV2ThreadHandoff["state"];
 export class ThreadHandoff extends Context.Service<
   ThreadHandoff,
   {
+    readonly answerPull: (
+      caller: McpClientSession,
+      input: PullProtocol.Request,
+    ) => Effect.Effect<Uint8Array, ThreadHandoffError>;
     /** Where the thread can go: linked environments with a project of its repository. */
     readonly options: (
       threadId: ThreadId,
@@ -364,6 +378,73 @@ const make = Effect.gen(function* () {
     return prepared.attachmentId;
   });
 
+  const packWorkspace = Effect.fn("ThreadHandoff.packWorkspace")(function* (
+    thread: OrchestrationV2AppThread,
+    handoff: Extract<OrchestrationV2ThreadHandoff, { state: "departing" }>,
+  ) {
+    const project = yield* projects.getById(thread.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const cwd = thread.worktreePath ?? project?.workspaceRoot;
+    // The other repositories the thread works in: its task folder's worktrees, or the
+    // project's folders when it runs in the project folder itself. A retry confirming an
+    // import skips them: the attempt that sent it already found them clean.
+    const taskFolder =
+      thread.worktreePath === null || handoff.confirmingImport === true
+        ? null
+        : yield* taskFolders
+            .find(thread.worktreePath)
+            .pipe(
+              Effect.mapError(
+                (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+              ),
+            );
+    const trackedFolders =
+      handoff.confirmingImport === true
+        ? []
+        : taskFolder !== null
+          ? taskFolder.repositories.map(({ worktreePath, name }) => ({
+              path: worktreePath,
+              name,
+            }))
+          : project !== undefined && cwd === project.workspaceRoot
+            ? yield* projectFolders({
+                workspaceRoot: project.workspaceRoot,
+                trackedFolders: project.trackedFolders ?? [],
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              )
+            : [];
+    const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
+      Effect.mapError(
+        () =>
+          new ThreadHandoffError({
+            reason: "failed",
+            message: "No temp space for the move.",
+          }),
+      ),
+    );
+    const packed =
+      cwd === undefined
+        ? undefined
+        : yield* git
+            .pack({
+              cwd,
+              handoffId: handoff.handoffId,
+              outDir: tempDir,
+              trackedFolders,
+            })
+            .pipe(
+              // A folder outside git is refused too: moving only the conversation leaves its files behind.
+              Effect.mapError(
+                (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
+              ),
+            );
+    return packed;
+  });
+
   /** The move itself, from `departing`: package, send, import, then mark departed. */
   const recovering = new Map<ThreadId, string>();
   const departOnce = Effect.fn("ThreadHandoff.depart")(function* (
@@ -384,66 +465,7 @@ const make = Effect.gen(function* () {
         thread.projectId,
         handoff.projectId,
       );
-      const project = yield* projects.getById(thread.projectId).pipe(
-        Effect.map(Option.getOrUndefined),
-        Effect.orElseSucceed(() => undefined),
-      );
-      const cwd = thread.worktreePath ?? project?.workspaceRoot;
-      // The other repositories the thread works in: its task folder's worktrees, or the
-      // project's folders when it runs in the project folder itself. A retry confirming an
-      // import skips them: the attempt that sent it already found them clean.
-      const taskFolder =
-        thread.worktreePath === null || handoff.confirmingImport === true
-          ? null
-          : yield* taskFolders
-              .find(thread.worktreePath)
-              .pipe(
-                Effect.mapError(
-                  (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
-                ),
-              );
-      const trackedFolders =
-        handoff.confirmingImport === true
-          ? []
-          : taskFolder !== null
-            ? taskFolder.repositories.map(({ worktreePath, name }) => ({
-                path: worktreePath,
-                name,
-              }))
-            : project !== undefined && cwd === project.workspaceRoot
-              ? yield* projectFolders({
-                  workspaceRoot: project.workspaceRoot,
-                  trackedFolders: project.trackedFolders ?? [],
-                }).pipe(
-                  Effect.provideService(FileSystem.FileSystem, fileSystem),
-                  Effect.provideService(Path.Path, path),
-                )
-              : [];
-      const tempDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-" }).pipe(
-        Effect.mapError(
-          () =>
-            new ThreadHandoffError({
-              reason: "failed",
-              message: "No temp space for the move.",
-            }),
-        ),
-      );
-      const packed =
-        cwd === undefined
-          ? undefined
-          : yield* git
-              .pack({
-                cwd,
-                handoffId: handoff.handoffId,
-                outDir: tempDir,
-                trackedFolders,
-              })
-              .pipe(
-                // A folder outside git is refused too: moving only the conversation leaves its files behind.
-                Effect.mapError(
-                  (error) => new ThreadHandoffError({ reason: "refused", message: error.message }),
-                ),
-              );
+      const packed = yield* packWorkspace(thread, handoff);
       const attachmentId =
         packed === undefined ? undefined : yield* upload(scope, handoff.environmentId, packed);
       const importThere = forwarding.call(
@@ -547,6 +569,7 @@ const make = Effect.gen(function* () {
       return handoff;
     }
     const { handoffId } = handoff;
+    if (handoffId.startsWith("pull-")) return handoff;
     if (departing.has(handoffId)) return undefined;
     departing.add(handoffId);
     return yield* departOnce(thread, handoff).pipe(
@@ -631,6 +654,187 @@ const make = Effect.gen(function* () {
         Effect.mapError(notFound),
       );
   type RequestCard = Effect.Success<ReturnType<typeof requestCards>>[number];
+
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+  const hash = yield* PullProtocol.makeDigest;
+  const importedThreadId = yield* makeImportedThreadId;
+  const pulls = yield* KeyedLock.make<ThreadId>();
+  const answerPull: ThreadHandoff["Service"]["answerPull"] = Effect.fn("ThreadHandoff.answerPull")(
+    function* (caller, input) {
+      const { threadId, turnItemId, projectId, sourceEnvironmentId } = input;
+      const environmentId = caller.peerEnvironmentId;
+      const deny = () =>
+        PullProtocol.refused("There is no matching handoff request for this link and project.");
+      if (
+        !caller.peerLink ||
+        caller.access !== "full-access" ||
+        environmentId === undefined ||
+        sourceEnvironmentId !== hereId ||
+        environmentId === hereId
+      )
+        return yield* deny();
+      // The public move id binds all retries to the exact authenticated session and approval.
+      const handoffId =
+        "pull-" +
+        (yield* hash(
+          caller.sessionId,
+          environmentId,
+          hereId,
+          threadId,
+          turnItemId,
+          projectId,
+        )).slice(0, 32);
+      const label = caller.label.replace(/^T3 Code · /, "");
+      const { thread } = yield* threads
+        .getThreadRecords(threadId, [])
+        .pipe(Effect.mapError(notFound));
+      const current = thread.handoff;
+      if (current?.handoffId !== handoffId) {
+        if (
+          input.step !== "prepare" ||
+          (current !== undefined && current.state !== "failed") ||
+          thread.archivedAt !== null ||
+          thread.deletedAt !== null ||
+          (thread.linkOrigin !== undefined && linkOriginIsFenced(thread.linkOrigin))
+        )
+          return yield* deny();
+        const card = (yield* requestCards(threadId)).find(
+          (candidate) => candidate.id === turnItemId,
+        );
+        if (
+          card?.handoffStatus !== "pending" ||
+          card.environmentId !== environmentId ||
+          (card.projectId !== undefined && card.projectId !== projectId)
+        )
+          return yield* deny();
+        const shell = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(notFound));
+        if (shell === null) return yield* notFound();
+        if (shell.pendingBackgroundTasks?.some((task) => task.kind === "subagent"))
+          return yield* PullProtocol.refused(SUBAGENTS_STILL_WORK);
+        yield* setHandoff(
+          threadId,
+          current?.state ?? null,
+          {
+            state: "departing",
+            handoffId,
+            projectId,
+            environmentId,
+            label,
+            ...(card.continuationPrompt === undefined
+              ? {}
+              : { continuationPrompt: card.continuationPrompt }),
+          },
+          "pull",
+          undefined,
+          turnItemId,
+        );
+        return yield* PullProtocol.encode({ state: "ready", handoffId });
+      }
+      if (current.state === "departed")
+        return yield* PullProtocol.encode({
+          state: "departed",
+          handoffId,
+          threadId: current.threadId,
+        });
+      if (current.state === "failed")
+        return yield* PullProtocol.encode({ state: "aborted", handoffId });
+      if (current.state !== "departing") return yield* deny();
+      if (input.step === "prepare")
+        return yield* PullProtocol.encode({ state: "ready", handoffId });
+      if (input.step === "abort") {
+        yield* setHandoff(
+          threadId,
+          "departing",
+          {
+            state: "failed",
+            handoffId,
+            environmentId,
+            label,
+            lastError: "The destination could not import the thread.",
+          },
+          "failed",
+        );
+        return yield* PullProtocol.encode({ state: "aborted", handoffId });
+      }
+      if (input.step === "complete") {
+        const landed = yield* importedThreadId({ environmentId: hereId, threadId, handoffId });
+        yield* setHandoff(
+          threadId,
+          "departing",
+          { state: "departed", handoffId, environmentId, label, threadId: landed },
+          "departed",
+        );
+        return yield* PullProtocol.encode({ state: "departed", handoffId, threadId: landed });
+      }
+      const packed = yield* packWorkspace(thread, current);
+      if (packed === undefined)
+        return yield* PullProtocol.refused("The source workspace was not found.");
+      const records = yield* threads
+        .getThreadRecords(threadId, ["messages"], {
+          messageRoles: ["user", "assistant"],
+          recentMessageLimit: 2001,
+        })
+        .pipe(Effect.mapError(notFound));
+      const messages = records.messages
+        .filter(
+          (m) =>
+            !m.streaming &&
+            m.notification === undefined &&
+            m.delegatedCompletion === undefined &&
+            (m.text.trim() !== "" || m.attachments.length > 0),
+        )
+        .map((m) => ({
+          role: m.role === "user" ? ("user" as const) : ("assistant" as const),
+          text: m.text,
+          createdAt: DateTime.formatIso(m.createdAt),
+          attachments: m.attachments,
+        }));
+      if (records.messages.length > 2000 || messages.some((m) => m.text.length > 200000)) {
+        return yield* PullProtocol.refused("This conversation exceeds the handoff history limit.");
+      }
+      const missing = () => PullProtocol.refused("A handoff file is missing or incomplete.");
+      const files = [yield* fileSystem.readFile(packed.bundlePath).pipe(Effect.mapError(missing))];
+      let total = 0;
+      for (const m of messages) {
+        for (const attachment of m.attachments) {
+          const file = resolveAttachmentPath({ attachmentsDir, attachment });
+          total += attachment.sizeBytes;
+          if (total > PullProtocol.maxAttachments)
+            return yield* PullProtocol.refused("The attachments exceed the handoff size limit.");
+          if (
+            file === null ||
+            parseThreadSegmentFromAttachmentId(attachment.id) !==
+              toSafeThreadAttachmentSegment(threadId)
+          )
+            return yield* missing();
+          const info = yield* fileSystem.stat(file).pipe(Effect.mapError(missing));
+          if (Number(info.size) !== attachment.sizeBytes) return yield* missing();
+          files.push(yield* fileSystem.readFile(file).pipe(Effect.mapError(missing)));
+        }
+      }
+      return yield* PullProtocol.encode(
+        {
+          state: "package",
+          handoffId,
+          title: thread.title,
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+          messages,
+          continuationPrompt: current.continuationPrompt ?? DEFAULT_CONTINUATION,
+          bundle: {
+            branch: packed.branch,
+            tip: packed.tip,
+            snapshot: packed.snapshot,
+            sizeBytes: packed.bundleBytes,
+          },
+        },
+        files,
+      );
+    },
+    Effect.scoped,
+    (effect, _caller, input) => pulls.withLock(input.threadId, effect),
+  );
 
   const recordRequest = (
     card: Pick<
@@ -1009,7 +1213,7 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return ThreadHandoff.of({ options, propose, start, cancel, adopt, start_, settle });
+  return ThreadHandoff.of({ answerPull, options, propose, start, cancel, adopt, start_, settle });
 });
 
 export const layer = Layer.effect(ThreadHandoff, make);
