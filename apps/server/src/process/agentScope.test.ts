@@ -13,7 +13,6 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
-
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { vi } from "vite-plus/test";
@@ -36,6 +35,7 @@ interface FakeUnit {
   result: string;
   oomPolicy?: string;
   controlGroup?: string;
+  disappearsOnStop?: true;
 }
 
 const withFakeSystemd = <A, E>(
@@ -99,6 +99,8 @@ const withFakeSystemd = <A, E>(
           const [, verb, unit = ""] = args;
           if (failingVerbs.has(verb!)) return output("", 1);
           if (stopFails && verb === "stop") {
+            const stoppedUnit = args.at(-1)!;
+            if (units.get(stoppedUnit)?.disappearsOnStop) units.delete(stoppedUnit);
             return {
               ...output(""),
               stderr: `Failed to stop ${args.at(-1)}: Unit not loaded.`,
@@ -446,5 +448,32 @@ describe("AgentScope service", () => {
         expect(yield* scope.oomKilled("a")).toBe(false);
       }),
     ),
+  );
+
+  it.effect.each([true, false])(
+    "reports a failed scope stop only if the scope still exists (disappears: %s)",
+    (disappears) => {
+      const warnings: string[] = [];
+      const logger = Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn") warnings.push(String(message));
+      });
+      return withFakeSystemd(
+        ({ scope, units, calls, cgroupRoot }) =>
+          Effect.gen(function* () {
+            const agent = yield* scope.wrap({ command: "agent", args: [], name: "t" });
+            const unit = unitOf(agent);
+            exitedAgent(units, cgroupRoot, unit, { populated: true, oomKills: 0 });
+            if (disappears) units.get(unit)!.disappearsOnStop = true;
+            yield* scope.stop(unit);
+            expect(stopsOf(calls)).toEqual([["--user", "stop", "--no-block", unit]]);
+            expect(
+              warnings.filter((message) =>
+                message.includes("Could not stop an exited agent's scope"),
+              ),
+            ).toHaveLength(disappears ? 0 : 1);
+          }),
+        { stopFails: true },
+      ).pipe(Effect.provide(Logger.layer([logger])));
+    },
   );
 });
