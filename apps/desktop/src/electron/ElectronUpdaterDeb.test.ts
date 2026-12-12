@@ -66,14 +66,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         const installedPath = path.join(dir, "installed");
         yield* fileSystem.makeDirectory(bin);
         const tools = {
-          pkexec: '[ "$1" = --disable-internal-agent ] && shift\nexec "$@"',
+          pkexec:
+            '[ "$1" = --disable-internal-agent ] && [ "$2" = /bin/bash ] || exit 1\nshift 2\nexec bash "$@"',
           // Blocks on one read of a FIFO that only the main event loop's watcher writes to. The
           // read's bound only lets a blocked main thread (the bug) fail instead of hanging forever.
           dpkg: `mkfifo '${releasedPath}'\nexec 3<>'${releasedPath}'\ntouch '${startedPath}'\nread -t 10 _ <&3 || exit 1\necho "$@" > '${installedPath}'`,
           "apt-get": "exit 1",
         };
         for (const [name, script] of Object.entries(tools)) {
-          yield* fileSystem.writeFileString(path.join(bin, name), `#!/bin/bash\n${script}\n`);
+          yield* fileSystem.writeFileString(
+            path.join(bin, name),
+            `#!/usr/bin/env bash\n${script}\n`,
+          );
           yield* fileSystem.chmod(path.join(bin, name), 0o755);
         }
         yield* Effect.acquireRelease(
@@ -82,6 +86,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         );
 
         assert.instanceOf(autoUpdater, DebUpdater);
+        yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            vi
+              .spyOn(
+                autoUpdater as unknown as { determineSudoCommand(): string },
+                "determineSudoCommand",
+              )
+              .mockReturnValue("pkexec"),
+          ),
+          (spy) => Effect.sync(() => spy.mockRestore()),
+        );
         autoUpdater.logger = null;
         Object.assign(autoUpdater, {
           downloadedUpdateHelper: {
