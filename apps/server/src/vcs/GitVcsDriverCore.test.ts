@@ -380,6 +380,7 @@ const initRepoWithCommit = (
         repoTemplate = template;
       }
       yield* fileSystem.copy(repoTemplate, cwd);
+      yield* git(cwd, ["config", "core.hooksPath", pathService.join(cwd, ".git", "hooks")]);
     } else {
       yield* commitInitialRepo(cwd);
     }
@@ -392,6 +393,7 @@ const commitInitialRepo = (cwd: string, initArgs: ReadonlyArray<string> = []) =>
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
     yield* git(cwd, ["init", ...initArgs]);
+    yield* git(cwd, ["config", "core.hooksPath", pathService.join(cwd, ".git", "hooks")]);
     // Newer Git detaches auto-maintenance after commit; its lock file would race the template copy.
     yield* fileSystem.writeFileString(
       pathService.join(cwd, ".git", "config"),
