@@ -23147,10 +23147,7 @@
   "f8de8a4d83ba3292": "Wartende Elemente",
   "5ad17e619ed4e704": ["Zu ", ["item"], " wechseln"],
   "b22f1f463fc275b0": "Zen verlassen",
-  "5d288770212fa750": "Zurück zu Zen (Esc)",
   "dd875531932531d4": "Zen verlassen (Esc)",
-  "9c1ac0d02cba33f9": "Geh durch, was dich braucht, und neue Ergebnisse, Karte für Karte",
-  "b72df9d5d3b24446": ["Zen starten, ", ["count"], " warten"],
   "7f564ea5db9d43ef": "Limitiert",
   "c30ddbfb0a21359b": [
     "Limitiert · wird ",
@@ -23160,7 +23157,6 @@
     },
     " zurückgesetzt"
   ],
-  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "Vorheriges Element",
   "1bc21c4e81de4496": "Vorheriges Element (←)",
   "49c03292943f1a4c": "Nächstes Element",
@@ -23197,7 +23193,6 @@
   "725969e56df2f477": "Steht noch aus",
   "4f5ccc08dfda4778": "Läuft",
   "b2c11d23bb58a396": "Ruhig",
-  "5d80ea274106a67f": "Zurück zu Zen",
   "9b2273a9a2920122": "Eine offline gegebene Antwort konnte nicht gesendet werden",
   "3372d09908f4443c": "Eine offline geschriebene Nachricht konnte nicht gesendet werden",
   "0cb7dcee8d3bfa94": "Es hat länger als einen Tag gewartet.",
@@ -23259,19 +23254,9 @@
   "8bcddaea4218af28": "Runde ohne Ergebnis beendet",
   "fa8fbe85a49a6291": "Abgeleitet",
   "4642f3ad4bdd462e": "Kein Ergebnis",
-  "d0f17d0b953e8ea5": "Senden",
   "ca8ee344191f0540": "Öffnen",
   "9126a9a42269252a": "Verwerfen",
   "6054c81543820e09": "Erledigt",
-  "856f2d451f5f1dd6": [
-    "Derzeit unbekannt: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8a875ee7655c5b72": "Sessions auf diesen Rechnern sind derzeit unbekannt",
-  "cd31776ba029da94": "Keine Sessions",
   "99d1652dc32c0403": "Frage",
   "076f205ed8ed452f": "Genehmigung",
   "0130af441187f104": "Anmeldung",
@@ -23635,5 +23620,24 @@
   "39ffd911fca4dce1": ["Anweisungsdatei ", ["number"]],
   "c9d91c629435fd6d": ["Anweisungsdatei ", ["number"], " entfernen"],
   "1226b0dae6156f2a": "Datei hinzufügen",
-  "28bc55d489ac5548": "Agent Regeln AGENTS.md CLAUDE.md Systemprompt Kontext Datei Pfad"
+  "28bc55d489ac5548": "Agent Regeln AGENTS.md CLAUDE.md Systemprompt Kontext Datei Pfad",
+  "d903e67e2412c53b": "Zustellung unklar",
+  "43f96370abe3db63": "Erneut versuchen (evtl. doppelt)",
+  "e72fde0355deef79": "Antwort senden",
+  "8a0239bb4178dfdb": "Quelle und Kontext",
+  "f8962773eb6a6afc": "Nachfragen",
+  "8b3919b7fbb667a5": "Kein weiterer Kontext verfügbar",
+  "4b8ba6ee976e1e32": "Nach Kontext fragen",
+  "8b78112ac757c7c0": "Frage senden",
+  "434e56cd74e98446": "Pause",
+  "37212e001d149f71": "Anhören",
+  "b381ceb8bff7a478": "Wiedergabe nicht verfügbar",
+  "bad6e827ba648d3d": "Wiedergabe läuft",
+  "bb2aa8853ce84449": "Themen suchen",
+  "297f415036fbc412": "Verlauf",
+  "bd9bc0d18fb455f7": "Unbekanntes Thema",
+  "5eb8c8980296dbfb": "Weiter",
+  "620eae62fc233510": "Session öffnen",
+  "eab2455801060827": ["Noch unbekannt: ", ["machines"]],
+  "201d23b39a70d0df": "Fortsetzen"
 }

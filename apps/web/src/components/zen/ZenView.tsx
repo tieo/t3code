@@ -1,79 +1,152 @@
-import type { ZenItem as ZenQueueItem } from "@t3tools/client-runtime/state/zen-queue";
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useState, useLayoutEffect, useRef } from "react";
 
 import { undoLatestThreadAction, useThreadUndoNotice } from "~/hooks/showThreadUndoNotice";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { isEditableFocused } from "~/lib/editableFocus";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { environmentThreadDetails } from "~/state/threads";
+
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { getMainAppHref } from "../sidebar/mainAppLocation";
 import { ZenEmpty, ZenUndoBar } from "./ZenControls";
 import { ZenItem } from "./ZenItem";
-import { ZenQueueSheet, type ZenQueueGroup } from "./ZenQueueSheet";
-import { ZenTopBar, type ZenSegment } from "./ZenTopBar";
-import { useZenNow, useZenQueue, type ZenQueueState } from "./useZenQueue";
+import {
+  zenNarration,
+  zenTopics,
+  zenFocus,
+  zenMove,
+  type ZenOverviewRow,
+} from "@t3tools/client-runtime/state/zen-overview";
+import {
+  ArrowLeftIcon,
+  ClockIcon,
+  CloudOffIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  LayersIcon,
+  UndoIcon,
+  XIcon,
+} from "lucide-react";
+import { ZenOverviewRow as TopicRow } from "./ZenOverviewRow";
+import { ZenContext } from "./ZenContext";
+import { ZenListen } from "./ZenListen";
+import { ZenIndex } from "./ZenOverviewPage";
+import { useReading } from "./zenReading";
+import { Button } from "../ui/button";
+
+import { useZenQueue } from "./useZenQueue";
 import { useZenOverview } from "./useZenOverview";
 import { zenThreadKey } from "./zen.logic";
-import { zenCanUndo, zenKeyTarget } from "./zenMachine";
+import { zenCanUndo } from "./zenMachine";
 import { dispatchZen, useZenStore } from "./zenStore";
 
 const UNDO_SHOWN_MS = 6_000;
 
-function itemLabel(queue: ZenQueueState, item: ZenQueueItem) {
-  const thread = queue.threads.get(zenThreadKey(item.thread));
-  const project = thread ? queue.projects.get(`${thread.environmentId}:${thread.projectId}`) : null;
-  const title = item.kind === "openItem" ? (item.openItems[0]?.text ?? "") : (thread?.title ?? "");
-  // The server sends one line of what a pending request asks; the list drops its markdown marks.
-  const asked =
-    item.kind === "question" || item.kind === "approval"
-      ? thread?.source.pendingRuntimeRequest?.prompt?.replaceAll("**", "").replaceAll("`", "")
-      : undefined;
-  return {
-    project: project ?? null,
-    title,
-    said: asked || title,
-    groupKey: project ? project.id : item.thread.environmentId,
-  };
-}
-
-/** Holds the next item's requests warm, so moving on shows them at once. */
-function ZenPrefetch({ item }: { item: ZenQueueItem }) {
-  useAtomValue(environmentThreadDetails.pendingRequestsAtom(item.thread));
-  return null;
-}
-
-export function ZenView() {
+export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const gt = useGT();
   const navigate = useNavigate();
   const queue = useZenQueue();
-  const sessionCount = useZenOverview().overview.sections.reduce(
-    (count, section) => count + section.rows.length,
-    0,
+  const overview = useZenOverview();
+  const [openedAt] = useState(() => new Date().toISOString());
+  const receipts = useReading((state) => state.receipts);
+  const live = zenTopics(overview.overview.sections).map((row) =>
+    row.top?.seenAt &&
+    row.top.seenAt >= openedAt &&
+    (row.top.type === "result" || row.top.type === "failure")
+      ? { ...row, section: "res" as const }
+      : row,
   );
+  const topics = [...live];
+  const sessions = new Map(live.map((row) => [zenThreadKey(row.thread), row]));
+  const byKey = new Map(live.map((row, index) => [row.key, index]));
+  for (const item of receipts) {
+    const key = `info:${item.environmentId}:${item.itemId}`;
+    const session = sessions.get(`${item.environmentId}:${item.threadId}`);
+    if (!session) continue;
+    const top = {
+      key,
+      type: item.kind,
+      text: item.text,
+      at: item.createdAt,
+      tick: "answered" as const,
+      open: false,
+      infoItem: item,
+    };
+    const receipt = { ...session, key, section: "quiet" as const, top };
+    const stale = byKey.get(key);
+    if (stale === undefined) topics.push(receipt);
+    else topics[stale] = receipt;
+  }
+  const cursor = useReading((state) => state.cursor);
+  const topic = zenFocus(topics, cursor);
+  const wide = useMediaQuery("lg");
   const phone = useMediaQuery("max-sm");
   const view = useZenStore((state) => state.machine.view);
   const lastUndo = useZenStore((state) => state.machine.undo);
   const canUndo = useZenStore((state) => zenCanUndo(state.machine));
   const threadUndo = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const [listOpen, setListOpen] = useState(false);
-  const [listFocus, setListFocus] = useState<string | null>(null);
   const [mock, setMock] = useState({ key: null as string | null, full: false, index: 0 });
-  // When the machines went offline, as seen here; unknown when Zen opened already offline.
-  const now = useZenNow();
-  const [offline, setOffline] = useState<{ since: string | null } | null>(() =>
-    queue.connection === "offline" ? { since: null } : null,
-  );
-  if (queue.connection === "offline" && offline === null) setOffline({ since: now });
-  if (queue.connection !== "offline" && offline !== null) setOffline(null);
-
-  const { items, current, index, keptShown, ended, refused } = view;
-  const next = items.length > 1 && current ? items[(index + 1) % items.length] : null;
+  const current = view.current;
+  const card =
+    topic && !topic.top?.infoItem && topic.top?.type !== "secret"
+      ? view.items.find(
+          (item) =>
+            zenThreadKey(item.thread) === zenThreadKey(topic.thread) &&
+            (topic.top?.type === "owed"
+              ? item.kind === "openItem" && item.openItems[0]?.itemId === topic.top.openItem?.itemId
+              : topic.top === null
+                ? item.kind === "reply"
+                : item.kind === "question" || item.kind === "approval"),
+        )
+      : undefined;
+  const cardKey = card?.key;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind the existing outbox and request detail subscription before revealing the selected card
+  useLayoutEffect(() => {
+    if (!queueOpen && cardKey && cardKey !== current?.key)
+      dispatchZen({ type: "go", key: cardKey });
+  }, [cardKey, current?.key, queueOpen]);
+  const key = topic?.key;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep the reading cursor stable when an older request arrives from another host
+  useLayoutEffect(() => {
+    if (!queueOpen && key && cursor.key !== key && !overview.unknown.length)
+      useReading.setState({ cursor: { ...cursor, key } });
+  }, [key, cursor, queueOpen, overview.unknown.length]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restore reading position after the card mounts and retain it before DOM removal
+  useLayoutEffect(() => {
+    if (!key || queueOpen || (cardKey && cardKey !== current?.key)) return;
+    const element = document.querySelector<HTMLElement>("[data-zen-scroll]");
+    if (!element) return;
+    element.scrollTop = useReading.getState().positions[key] ?? 0;
+    const save = () => {
+      const y = element.scrollTop;
+      useReading.setState((state) => ({ positions: { ...state.positions, [key]: y } }));
+    };
+    window.addEventListener("pagehide", save);
+    return () => {
+      window.removeEventListener("pagehide", save);
+      save();
+    };
+  }, [key, queueOpen, cardKey, current?.key]);
+  const deferred = topic !== null && cursor.later.includes(topic.key);
+  const move = (action: Parameters<typeof zenMove>[2]) =>
+    useReading.setState({ cursor: zenMove(topics, cursor, action) });
+  const select = (row: ZenOverviewRow) => {
+    useReading.setState({ cursor: { ...cursor, key: row.key } });
+    if (queueOpen) void navigate({ to: "/zen" });
+  };
+  const step = (direction: 1 | -1) => move(direction === 1 ? "next" : "previous");
+  const leave = () => void navigate({ href: getMainAppHref() });
+  const back = () => void navigate({ to: "/zen" });
+  const showQueue = () =>
+    void navigate({
+      to: "/zen/overview",
+      search: { from: "zen", ...(topic ? { card: topic.key } : {}) },
+    });
   const mockState =
     mock.key === current?.key ? mock : { key: current?.key ?? null, full: false, index: 0 };
 
@@ -87,18 +160,13 @@ export function ZenView() {
     return () => window.clearTimeout(timer);
   }, [lastUndo]);
 
-  const go = (key: string) => {
-    setListOpen(false);
-    dispatchZen({ type: "go", key });
+  const openSession = () => {
+    if (topic)
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(topic.top?.subagent?.thread ?? topic.thread),
+      });
   };
-  const step = (direction: 1 | -1) => dispatchZen({ type: "step", direction });
-  const leave = () => void navigate({ href: getMainAppHref() });
-  const openThread = (item: ZenQueueItem) =>
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(item.thread),
-    });
-
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
     const target = event.target;
@@ -132,10 +200,36 @@ export function ZenView() {
         return;
       }
       event.preventDefault();
-      leave();
+      if (!queueOpen && click('[data-zen-source][aria-expanded="true"]')) return;
+      if (queueOpen) back();
+      else showQueue();
       return;
     }
-    if (current === null) return;
+    if (key === "/" || key === "q") {
+      event.preventDefault();
+      if (key === "/") document.querySelector<HTMLInputElement>("[data-zen-search]")?.focus();
+      if (!queueOpen && (key === "q" || !wide)) showQueue();
+      return;
+    }
+    if (queueOpen || !topic) return;
+    if (key === "l") {
+      event.preventDefault();
+      move(deferred ? "resume" : "later");
+      return;
+    }
+    if (key === "c") {
+      click("[data-zen-source]");
+      return;
+    }
+    if (key === "a") {
+      click("[data-zen-ask]");
+      return;
+    }
+    if (key === " " && !(target instanceof HTMLElement && target.closest("button,a"))) {
+      document.querySelector<HTMLElement>("[data-zen-listen]")?.click();
+      event.preventDefault();
+      return;
+    }
     if (key === "ArrowRight" || key === "j") {
       event.preventDefault();
       step(1);
@@ -143,25 +237,16 @@ export function ZenView() {
       event.preventDefault();
       step(-1);
     } else if (/^[1-9]$/.test(key)) {
-      // The machine picks the question the user is in; the page only shows the pick.
-      if (zenKeyTarget(useZenStore.getState().machine) === null) return;
-      event.preventDefault();
-      dispatchZen({ type: "key", digit: Number(key) });
+      click(`[data-zen-option="${Number(key) - 1}"]`);
     } else if (key === "Enter") {
       // A focused control answers its own Enter.
       if (target instanceof HTMLElement && target.closest("button, a[href], [role=button]")) return;
       click("[data-zen-primary]");
-    } else if (key === "/") {
-      const field = root?.querySelector<HTMLTextAreaElement>("[data-zen-dock] textarea");
-      if (field) {
-        event.preventDefault();
-        field.focus();
-      }
     } else if (key === "s") {
       click("[data-zen-snooze]");
     } else if (key === "o") {
       event.preventDefault();
-      openThread(current);
+      openSession();
     } else if (key === "f") {
       click('[data-zen-mock-action="full"]');
     } else if (key === "h") {
@@ -188,123 +273,207 @@ export function ZenView() {
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const segments: ZenSegment[] = items.map((item) => {
-    const label = itemLabel(queue, item);
-    return {
-      key: item.key,
-      tone: refused.includes(item.key)
-        ? "refused"
-        : item.repliedWithoutAnswer
-          ? "behind"
-          : item.kind === "reply" || item.kind === "openItem"
-            ? "read"
-            : "ask",
-      label: label.project ? `${label.project.title} / ${label.title}` : label.title,
-    };
-  });
-  const groups = new Map<string, ZenQueueGroup & { rows: ZenQueueGroup["rows"][number][] }>();
-  for (const item of items) {
-    const label = itemLabel(queue, item);
-    const group = groups.get(label.groupKey) ?? {
-      key: label.groupKey,
-      project: label.project,
-      title: label.project?.title ?? gt`Other`,
-      rows: [],
-    };
-    group.rows.push({ key: item.key, kind: item.kind, text: label.said });
-    groups.set(label.groupKey, group);
-  }
-
-  const thread = current ? (queue.threads.get(zenThreadKey(current.thread)) ?? null) : null;
+  const thread = topic ? (queue.threads.get(zenThreadKey(topic.thread)) ?? null) : null;
   const project = thread
     ? (queue.projects.get(`${thread.environmentId}:${thread.projectId}`) ?? null)
     : null;
   const undoShortcut = shortcutLabelForCommand(keybindings, "thread.undo");
-
+  const lines = topic ? zenNarration(topic) : [];
+  const touch = useRef<{ x: number; y: number } | null>(null);
   return (
     <div
       data-zen=""
-      className="relative flex h-dvh min-h-0 w-full flex-col overflow-hidden bg-background text-foreground"
+      className="flex h-dvh min-h-0 w-full overflow-hidden bg-background text-foreground"
     >
-      <ZenTopBar
-        segments={segments}
-        currentKey={keptShown ? null : (current?.key ?? null)}
-        connection={queue.connection}
-        offlineSince={offline?.since ?? null}
-        onSelect={go}
-        onPrevious={() => step(-1)}
-        onNext={() => step(1)}
-        sessionCount={sessionCount}
-        onOpenOverview={() =>
-          void navigate({
-            to: "/zen/overview",
-            search: current ? { from: "zen", card: current.key } : { from: "zen" },
-          })
-        }
-        onOpenConnections={() => void navigate({ to: "/settings/connections" })}
-        onLeave={leave}
-        hostScope={queue.hostScope}
-        onClearHostScope={queue.clearHostScope}
-      />
-      {current === null ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <ZenEmpty unknownMachines={queue.unknownMachines} onLeave={leave} />
-        </div>
-      ) : (
-        <div
-          key={current.key}
-          data-zen-current=""
-          className="relative flex min-h-0 flex-1 motion-safe:animate-zen-enter"
-        >
-          <ZenItem
-            key={current.key}
-            item={current}
-            thread={thread}
-            project={project}
-            online={queue.connectedEnvironmentIds.has(current.thread.environmentId)}
-            ended={ended}
-            phone={phone}
-            mockFull={mockState.full}
-            mockIndex={mockState.index}
-            onMockFullChange={(full) => setMock({ ...mockState, full })}
-            onMockIndexChange={(mockIndex) => setMock({ ...mockState, index: mockIndex })}
-            onOpenThread={() => openThread(current)}
-            onOpenProject={() => {
-              setListFocus(itemLabel(queue, current).groupKey);
-              setListOpen(true);
-            }}
+      {!queueOpen && wide ? (
+        <aside className="w-72 shrink-0 border-e bg-muted/20">
+          <ZenIndex
+            compact
+            topics={topics}
+            current={topic?.key ?? null}
+            overview={overview}
+            select={select}
           />
-        </div>
-      )}
-      {next ? <ZenPrefetch item={next} /> : null}
-      {lastUndo !== null || threadUndo !== null ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center px-4 sm:bottom-28">
-          {lastUndo !== null ? (
-            <ZenUndoBar
-              key={lastUndo.id}
-              action={lastUndo.action}
-              shortcutLabel={undoShortcut}
-              onUndo={canUndo ? () => dispatchZen({ type: "undo" }) : null}
-            />
-          ) : (
-            <ZenUndoBar
-              action="snoozed"
-              shortcutLabel={undoShortcut}
-              onUndo={() => {
-                undoLatestThreadAction();
-              }}
-            />
-          )}
-        </div>
+        </aside>
       ) : null}
-      <ZenQueueSheet
-        open={listOpen}
-        groups={[...groups.values()]}
-        currentKey={current?.key ?? null}
-        focusGroupKey={listFocus}
-        onOpenChange={setListOpen}
-        onSelect={go}
-      />
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        <header
+          className="relative z-20 flex h-14 shrink-0 items-center gap-1 border-b pe-3 sm:gap-3"
+          style={{ paddingInlineStart: "var(--workspace-controls-left)" }}
+        >
+          <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Leave Zen`} onClick={leave}>
+            <XIcon />
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => (queueOpen ? back() : showQueue())}>
+            {queueOpen ? <ArrowLeftIcon /> : <LayersIcon />}
+            {queueOpen ? gt`Back` : gt`Queue`}
+          </Button>
+          {queue.connection !== "online" ? (
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              aria-label={gt`Connections`}
+              onClick={() => void navigate({ to: "/settings/connections" })}
+            >
+              <CloudOffIcon />
+            </Button>
+          ) : null}
+          <div className="flex-1" />
+          {!queueOpen && topic ? (
+            <>
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                aria-label={gt`Previous item`}
+                onClick={() => step(-1)}
+              >
+                <ChevronLeftIcon />
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => step(1)}>
+                {gt`Next`}
+                <ChevronRightIcon />
+              </Button>
+              {topic.top?.type !== "secret" ? (
+                <ZenListen key={topic.key} id={topic.key} lines={lines} />
+              ) : null}
+              {topic.sessionEnded === null ? (
+                <Button
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  aria-label={gt`Open session`}
+                  onClick={openSession}
+                >
+                  <ExternalLinkIcon />
+                </Button>
+              ) : null}
+            </>
+          ) : null}
+        </header>
+        {overview.unknown.length ? (
+          <div
+            role="status"
+            className="px-5 py-1 text-xs text-muted-foreground"
+          >{gt`Not known yet: ${{ machines: overview.unknown.join(", ") }}`}</div>
+        ) : null}
+        {queueOpen ? (
+          <div className="min-h-0 flex-1" data-zen-overview="">
+            <ZenIndex
+              topics={topics}
+              current={topic?.key ?? null}
+              overview={overview}
+              select={select}
+            />
+          </div>
+        ) : topic ? (
+          <div
+            key={topic.key}
+            className="flex min-h-0 flex-1 flex-col"
+            data-zen-current=""
+            onTouchStart={(event) => {
+              const start = event.touches[0];
+              touch.current =
+                start &&
+                event.touches.length === 1 &&
+                event.target instanceof Element &&
+                !event.target.closest("button,input,textarea,a,iframe,[data-zen-mock]")
+                  ? { x: start.clientX, y: start.clientY }
+                  : null;
+            }}
+            onTouchEnd={(event) => {
+              const start = touch.current;
+              touch.current = null;
+              const end = event.changedTouches[0];
+              if (!start || !end || window.getSelection()?.toString()) return;
+              const dx = end.clientX - start.x;
+              if (Math.abs(dx) > 75 && Math.abs(dx) > 2 * Math.abs(end.clientY - start.y))
+                step(dx < 0 ? 1 : -1);
+            }}
+          >
+            {topic.top?.type !== "secret" && topic.sessionEnded === null ? (
+              <ZenContext
+                row={topic}
+                thread={
+                  topic.top?.subagent
+                    ? (queue.threads.get(zenThreadKey(topic.top.subagent.thread)) ?? null)
+                    : thread
+                }
+              />
+            ) : null}
+            {card ? (
+              current?.key === card.key ? (
+                <ZenItem
+                  key={card.key}
+                  item={current}
+                  thread={thread}
+                  project={project}
+                  online={queue.connectedEnvironmentIds.has(current.thread.environmentId)}
+                  ended={view.ended}
+                  phone={phone}
+                  mockFull={mockState.full}
+                  mockIndex={mockState.index}
+                  onMockFullChange={(full) => setMock({ ...mockState, full })}
+                  onMockIndexChange={(index) => setMock({ ...mockState, index })}
+                  onOpenThread={openSession}
+                  onOpenProject={showQueue}
+                />
+              ) : (
+                <div aria-busy />
+              )
+            ) : (
+              <div
+                data-zen-scroll=""
+                className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto"
+              >
+                <div className="mx-auto max-w-3xl px-3 py-5 sm:py-10">
+                  <TopicRow row={topic} project={project} hasCard={false} onOpen={openSession} />
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <ZenEmpty unknownMachines={queue.unknownMachines} onLeave={leave} />
+        )}
+        {!queueOpen ? (
+          <footer className="mx-auto flex w-full max-w-3xl shrink-0 items-center justify-between border-t px-5 py-2">
+            {topic ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => move(deferred ? "resume" : "later")}
+              >
+                <ClockIcon />
+                {deferred ? gt`Resume` : gt`Later`}
+              </Button>
+            ) : null}
+            {cursor.later.some((key) => topics.some((row) => row.key === key)) ? (
+              <Button size="sm" variant="ghost" onClick={() => move("undo")}>
+                <UndoIcon />
+                {gt`Undo`}
+              </Button>
+            ) : null}
+          </footer>
+        ) : null}
+        {lastUndo !== null || threadUndo !== null ? (
+          <div className="pointer-events-none absolute inset-x-0 bottom-24 z-30 flex justify-center px-4 sm:bottom-28">
+            {lastUndo !== null ? (
+              <ZenUndoBar
+                key={lastUndo.id}
+                action={lastUndo.action}
+                shortcutLabel={undoShortcut}
+                onUndo={canUndo ? () => dispatchZen({ type: "undo" }) : null}
+              />
+            ) : (
+              <ZenUndoBar
+                action="snoozed"
+                shortcutLabel={undoShortcut}
+                onUndo={() => {
+                  undoLatestThreadAction();
+                }}
+              />
+            )}
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }

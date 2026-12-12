@@ -22918,10 +22918,7 @@
   "f8de8a4d83ba3292": "Väntande objekt",
   "5ad17e619ed4e704": ["Gå till ", ["item"]],
   "b22f1f463fc275b0": "Lämna Zen",
-  "5d288770212fa750": "Tillbaka till Zen (Esc)",
   "dd875531932531d4": "Lämna Zen (Esc)",
-  "9c1ac0d02cba33f9": "Gå igenom det som behöver dig och nya resultat, ett kort i taget",
-  "b72df9d5d3b24446": ["Starta Zen. Väntar: ", ["count"]],
   "7f564ea5db9d43ef": "Begränsad",
   "c30ddbfb0a21359b": [
     "Begränsad · återställs ",
@@ -22930,7 +22927,6 @@
       "v": "v"
     }
   ],
-  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "Föregående objekt",
   "1bc21c4e81de4496": "Föregående objekt (←)",
   "49c03292943f1a4c": "Nästa objekt",
@@ -22967,7 +22963,6 @@
   "725969e56df2f477": "Skyldiga dig",
   "4f5ccc08dfda4778": "Pågår",
   "b2c11d23bb58a396": "Tysta",
-  "5d80ea274106a67f": "Tillbaka till Zen",
   "9b2273a9a2920122": "Ett svar som gavs offline kunde inte skickas",
   "3372d09908f4443c": "Ett meddelande som skrevs offline kunde inte skickas",
   "0cb7dcee8d3bfa94": "Det väntade mer än en dag.",
@@ -23007,7 +23002,7 @@
   "33efb7a5185bf312": "Sen",
   "24b0cbd8ab357c84": "Visa hur den förväntade tiden ändrades",
   "16b642ef8175df30": "hölls",
-  "e6dea5b013f2c7d3": "Unknown topic",
+  "e6dea5b013f2c7d3": "Okänt ämne",
   "88df08fb65007acc": "Svaret räknades inte",
   "afeb5b2ccdb36f24": "Beslutet räknades inte",
   "fa13dc15ab16de43": "Sparad",
@@ -23026,19 +23021,9 @@
   "8bcddaea4218af28": "Turen slutade utan resultat",
   "fa8fbe85a49a6291": "Härlett",
   "4642f3ad4bdd462e": "Inte ett resultat",
-  "d0f17d0b953e8ea5": "Send",
   "ca8ee344191f0540": "Öppna",
   "9126a9a42269252a": "Avfärda",
   "6054c81543820e09": "Klar",
-  "856f2d451f5f1dd6": [
-    "Okänt just nu: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8a875ee7655c5b72": "Sessionerna på dessa maskiner är okända just nu",
-  "cd31776ba029da94": "Inga sessioner",
   "99d1652dc32c0403": "Fråga",
   "076f205ed8ed452f": "Godkännande",
   "0130af441187f104": "Inloggning",
@@ -23401,5 +23386,24 @@
   "39ffd911fca4dce1": ["Instruktionsfil ", ["number"]],
   "c9d91c629435fd6d": ["Ta bort instruktionsfil ", ["number"]],
   "1226b0dae6156f2a": "Lägg till fil",
-  "28bc55d489ac5548": "agent regler AGENTS.md CLAUDE.md systemprompt kontext fil sökväg"
+  "28bc55d489ac5548": "agent regler AGENTS.md CLAUDE.md systemprompt kontext fil sökväg",
+  "d903e67e2412c53b": "Leverans okänd",
+  "43f96370abe3db63": "Försök igen (risk för dubblett)",
+  "e72fde0355deef79": "Skicka svar",
+  "8a0239bb4178dfdb": "Källa och sammanhang",
+  "f8962773eb6a6afc": "Fråga",
+  "8b3919b7fbb667a5": "Mer sammanhang saknas",
+  "4b8ba6ee976e1e32": "Be om sammanhang",
+  "8b78112ac757c7c0": "Skicka fråga",
+  "434e56cd74e98446": "Pausa",
+  "37212e001d149f71": "Lyssna",
+  "b381ceb8bff7a478": "Uppspelning saknas",
+  "bad6e827ba648d3d": "Spelar upp",
+  "bb2aa8853ce84449": "Sök ämnen",
+  "297f415036fbc412": "Historik",
+  "bd9bc0d18fb455f7": "Okänt ämne",
+  "5eb8c8980296dbfb": "Nästa",
+  "620eae62fc233510": "Öppna session",
+  "eab2455801060827": ["Ännu okänt: ", ["machines"]],
+  "201d23b39a70d0df": "Återuppta"
 }

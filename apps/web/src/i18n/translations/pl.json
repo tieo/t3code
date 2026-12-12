@@ -24710,10 +24710,7 @@
   "f8de8a4d83ba3292": "Oczekujące elementy",
   "5ad17e619ed4e704": ["Przejdź do: ", ["item"]],
   "b22f1f463fc275b0": "Opuść Zen",
-  "5d288770212fa750": "Wróć do Zen (Esc)",
   "dd875531932531d4": "Opuść Zen (Esc)",
-  "9c1ac0d02cba33f9": "Przejrzyj, co wymaga Ciebie, i nowe wyniki, kartę po karcie",
-  "b72df9d5d3b24446": ["Uruchom Zen. Oczekujących: ", ["count"]],
   "7f564ea5db9d43ef": "Ograniczone",
   "c30ddbfb0a21359b": [
     "Ograniczone · reset ",
@@ -24722,7 +24719,6 @@
       "v": "v"
     }
   ],
-  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "Poprzedni element",
   "1bc21c4e81de4496": "Poprzedni element (←)",
   "49c03292943f1a4c": "Następny element",
@@ -24759,7 +24755,6 @@
   "725969e56df2f477": "Zalegają Ci",
   "4f5ccc08dfda4778": "Działają",
   "b2c11d23bb58a396": "Spokojne",
-  "5d80ea274106a67f": "Wróć do Zen",
   "9b2273a9a2920122": "Nie udało się wysłać odpowiedzi udzielonej offline",
   "3372d09908f4443c": "Nie udało się wysłać wiadomości napisanej offline",
   "0cb7dcee8d3bfa94": "Czekało dłużej niż dzień.",
@@ -24799,7 +24794,7 @@
   "33efb7a5185bf312": "Opóźnione",
   "24b0cbd8ab357c84": "Pokaż, jak zmieniał się oczekiwany czas",
   "16b642ef8175df30": "dotrzymano",
-  "e6dea5b013f2c7d3": "Unknown topic",
+  "e6dea5b013f2c7d3": "Nieznany temat",
   "88df08fb65007acc": "Odpowiedź nie została uwzględniona",
   "afeb5b2ccdb36f24": "Decyzja nie została uwzględniona",
   "fa13dc15ab16de43": "Zapisano",
@@ -24818,19 +24813,9 @@
   "8bcddaea4218af28": "Tura zakończyła się bez wyniku",
   "fa8fbe85a49a6291": "Wywnioskowane",
   "4642f3ad4bdd462e": "To nie wynik",
-  "d0f17d0b953e8ea5": "Send",
   "ca8ee344191f0540": "Otwórz",
   "9126a9a42269252a": "Odrzuć",
   "6054c81543820e09": "Gotowe",
-  "856f2d451f5f1dd6": [
-    "Brak danych: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8a875ee7655c5b72": "Sesje na tych maszynach są teraz nieznane",
-  "cd31776ba029da94": "Brak sesji",
   "99d1652dc32c0403": "Pytanie",
   "076f205ed8ed452f": "Zatwierdzenie",
   "0130af441187f104": "Logowanie",
@@ -25195,5 +25180,24 @@
   "39ffd911fca4dce1": ["Plik z instrukcjami ", ["number"]],
   "c9d91c629435fd6d": ["Usuń plik z instrukcjami ", ["number"]],
   "1226b0dae6156f2a": "Dodaj plik",
-  "28bc55d489ac5548": "agent reguły AGENTS.md CLAUDE.md prompt systemowy kontekst plik ścieżka"
+  "28bc55d489ac5548": "agent reguły AGENTS.md CLAUDE.md prompt systemowy kontekst plik ścieżka",
+  "d903e67e2412c53b": "Dostarczenie niepotwierdzone",
+  "43f96370abe3db63": "Ponów (możliwy duplikat)",
+  "e72fde0355deef79": "Wyślij odpowiedź",
+  "8a0239bb4178dfdb": "Źródło i kontekst",
+  "f8962773eb6a6afc": "Zapytaj",
+  "8b3919b7fbb667a5": "Brak dodatkowego kontekstu",
+  "4b8ba6ee976e1e32": "Poproś o kontekst",
+  "8b78112ac757c7c0": "Wyślij pytanie",
+  "434e56cd74e98446": "Pauza",
+  "37212e001d149f71": "Słuchaj",
+  "b381ceb8bff7a478": "Odtwarzanie niedostępne",
+  "bad6e827ba648d3d": "Odtwarzanie",
+  "bb2aa8853ce84449": "Szukaj tematów",
+  "297f415036fbc412": "Historia",
+  "bd9bc0d18fb455f7": "Nieznany temat",
+  "5eb8c8980296dbfb": "Dalej",
+  "620eae62fc233510": "Otwórz sesję",
+  "eab2455801060827": ["Brak danych: ", ["machines"]],
+  "201d23b39a70d0df": "Wznów"
 }

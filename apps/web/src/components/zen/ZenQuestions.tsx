@@ -1,5 +1,6 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import {
+  buildPendingUserInputAnswers,
   isPendingUserInputOptionSelected,
   resolvePendingUserInputAnswer,
   type PendingUserInputAnswer,
@@ -111,7 +112,8 @@ export function ZenQuestions({
     (question) => resolvePendingUserInputAnswer(question, drafts[question.id]) !== null,
   );
   const answeredCount = answered.filter(Boolean).length;
-  const needsSend = several || questions.some((question) => question.multiSelect);
+  const needsSend =
+    several || questions.some((question) => question.multiSelect || question.options.length > 0);
   const locked = disabled || sending || answers !== undefined;
   return (
     <div className="flex flex-col gap-9 [@media(max-height:700px)]:gap-6">
@@ -131,20 +133,7 @@ export function ZenQuestions({
               threadRef={threadRef}
             />
             {question.options.length > 0 ? (
-              <div
-                className={cn(
-                  "grid gap-2",
-                  // Two short options sit side by side on a wide screen.
-                  question.options.length === 2 &&
-                    question.options.every(
-                      (option) =>
-                        option.label.length <= 28 &&
-                        !option.description &&
-                        !readOptionLabel(option.label).recommended,
-                    ) &&
-                    "sm:grid-cols-2",
-                )}
-              >
+              <div className="grid gap-2">
                 {question.options.map((option, optionIndex) => {
                   const value = option.value ?? option.label;
                   const read = readOptionLabel(option.label);
@@ -202,7 +191,7 @@ export function ZenQuestions({
           <Button
             size="lg"
             data-zen-primary=""
-            disabled={locked || answeredCount < questions.length}
+            disabled={locked || buildPendingUserInputAnswers(questions, drafts) === null}
             onClick={onSend}
             title={gt`Send the answers to the thread`}
           >
@@ -234,17 +223,19 @@ export function ZenQuestions({
                       aria-current={part === index}
                       aria-label={gt`Question ${{ number: index + 1 }}`}
                       onClick={() => onPart?.(index)}
-                      className="grid size-6 place-items-center rounded-full disabled:cursor-default"
+                      className="grid size-10 place-items-center rounded-full disabled:cursor-default"
                     />
                   }
                 >
-                  <i
+                  <span
                     className={cn(
-                      "size-2 rounded-full",
-                      done ? "bg-success" : "bg-border",
+                      "grid size-7 place-items-center rounded-full text-sm",
+                      done ? "bg-success/15 text-success" : "bg-muted",
                       part === index && "ring-2 ring-foreground/40",
                     )}
-                  />
+                  >
+                    {index + 1}
+                  </span>
                 </SharedTooltipTrigger>
               ))}
             </span>

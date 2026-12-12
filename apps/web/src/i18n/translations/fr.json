@@ -23185,10 +23185,7 @@
   "f8de8a4d83ba3292": "Éléments en attente",
   "5ad17e619ed4e704": ["Aller à ", ["item"]],
   "b22f1f463fc275b0": "Quitter Zen",
-  "5d288770212fa750": "Retour à Zen (Esc)",
   "dd875531932531d4": "Quitter Zen (Esc)",
-  "9c1ac0d02cba33f9": "Parcourez ce qui a besoin de vous et les nouveaux résultats, carte par carte",
-  "b72df9d5d3b24446": ["Démarrer Zen, ", ["count"], " en attente"],
   "7f564ea5db9d43ef": "Limité",
   "c30ddbfb0a21359b": [
     "Limité · réinitialisation ",
@@ -23197,7 +23194,6 @@
       "v": "v"
     }
   ],
-  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "Élément précédent",
   "1bc21c4e81de4496": "Élément précédent (←)",
   "49c03292943f1a4c": "Élément suivant",
@@ -23238,7 +23234,6 @@
   "725969e56df2f477": "Vous sont dus",
   "4f5ccc08dfda4778": "En cours",
   "b2c11d23bb58a396": "Calme",
-  "5d80ea274106a67f": "Retour à Zen",
   "9b2273a9a2920122": "Une réponse donnée hors ligne n’a pas pu être envoyée",
   "3372d09908f4443c": "Un message écrit hors ligne n’a pas pu être envoyé",
   "0cb7dcee8d3bfa94": "Il a attendu plus d’un jour.",
@@ -23278,7 +23273,7 @@
   "33efb7a5185bf312": "En retard",
   "24b0cbd8ab357c84": "Afficher comment l’heure attendue a évolué",
   "16b642ef8175df30": "respectée",
-  "e6dea5b013f2c7d3": "Unknown topic",
+  "e6dea5b013f2c7d3": "Sujet inconnu",
   "88df08fb65007acc": "Réponse non prise en compte",
   "afeb5b2ccdb36f24": "Décision non prise en compte",
   "fa13dc15ab16de43": "Enregistré",
@@ -23297,19 +23292,9 @@
   "8bcddaea4218af28": "Le tour s’est terminé sans résultat",
   "fa8fbe85a49a6291": "Déduit",
   "4642f3ad4bdd462e": "Pas un résultat",
-  "d0f17d0b953e8ea5": "Send",
   "ca8ee344191f0540": "Ouvrir",
   "9126a9a42269252a": "Ignorer",
   "6054c81543820e09": "Fait",
-  "856f2d451f5f1dd6": [
-    "Inconnu pour l’instant : ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8a875ee7655c5b72": "Les sessions de ces machines sont inconnues pour l’instant",
-  "cd31776ba029da94": "Aucune session",
   "99d1652dc32c0403": "Question",
   "076f205ed8ed452f": "Approbation",
   "0130af441187f104": "Connexion",
@@ -23672,5 +23657,24 @@
   "39ffd911fca4dce1": ["Fichier d’instructions ", ["number"]],
   "c9d91c629435fd6d": ["Supprimer le fichier d’instructions ", ["number"]],
   "1226b0dae6156f2a": "Ajouter un fichier",
-  "28bc55d489ac5548": "agent règles AGENTS.md CLAUDE.md prompt système contexte fichier chemin"
+  "28bc55d489ac5548": "agent règles AGENTS.md CLAUDE.md prompt système contexte fichier chemin",
+  "d903e67e2412c53b": "Envoi non confirmé",
+  "43f96370abe3db63": "Réessayer (doublon possible)",
+  "e72fde0355deef79": "Envoyer la réponse",
+  "8a0239bb4178dfdb": "Source et contexte",
+  "f8962773eb6a6afc": "Demander",
+  "8b3919b7fbb667a5": "Aucun autre contexte disponible",
+  "4b8ba6ee976e1e32": "Demander du contexte",
+  "8b78112ac757c7c0": "Envoyer la question",
+  "434e56cd74e98446": "Pause",
+  "37212e001d149f71": "Écouter",
+  "b381ceb8bff7a478": "Lecture indisponible",
+  "bad6e827ba648d3d": "Lecture en cours",
+  "bb2aa8853ce84449": "Rechercher des sujets",
+  "297f415036fbc412": "Historique",
+  "bd9bc0d18fb455f7": "Sujet inconnu",
+  "5eb8c8980296dbfb": "Suivant",
+  "620eae62fc233510": "Ouvrir la session",
+  "eab2455801060827": ["État inconnu : ", ["machines"]],
+  "201d23b39a70d0df": "Reprendre"
 }

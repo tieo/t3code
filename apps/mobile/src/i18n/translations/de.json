@@ -14029,7 +14029,6 @@
   "8d401bed9ecbd120": ["Limitiert · wird ", ["at"], " zurückgesetzt"],
   "daf4d93e69ebbc7a": "Keine Sessions",
   "ef4ca51cb08c1802": ["Noch unbekannt: ", ["machines"]],
-  "92770784df888dc9": "Zen starten",
   "743046b086d02fea": "Frage",
   "0dc37ba565f45d08": "Genehmigung",
   "7efda3fe10b30d5c": "Anmeldung",
@@ -14059,7 +14058,6 @@
   "ef96099b4c60bce9": "Läuft",
   "4342fe9a566cf60c": "Ruhig",
   "b1b86a4602b2542e": ["Zeigt nur ", ["host"], ". Zeigt alle Hosts"],
-  "370648aa2419e74b": ["Erste Session öffnen, die auf dich wartet, ", ["count"], " warten"],
   "9d024b02d187df48": "Öffnet Nutzung und Limits",
   "0d00519aeac7e6b3": "Limitiert",
   "7ab27b388daab4ca": ["Limitiert · wird ", ["time"], " zurückgesetzt"],
@@ -14090,7 +14088,7 @@
   "70130c3d39a795b0": "Als gelesen markieren",
   "7ed02194a2a63a14": "Unbekanntes Thema",
   "da21e8a6df0a5531": "Öffnet die Zen-Übersicht",
-  "61aeccf750989a95": "Next",
+  "61aeccf750989a95": "Weiter",
   "909f5ae40e4985ce": "Konnte die Anmeldung nicht erneut anfragen",
   "3ea36ed6687f3e45": "Verwerfen",
   "7050385c5a4c10a7": "Erneut versuchen",
@@ -14135,5 +14133,8 @@
   "84173d68900b5a55": "Nachrichten",
   "368eb73a01ecd1b4": "Synchronisierung",
   "5faf0c9cfdacd037": "Vorheriger Versuch",
-  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]]
+  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]],
+  "e72fde0355deef79": "Antwort senden",
+  "a30cf22729b62ba6": "Queue",
+  "5eb8c8980296dbfb": "Weiter"
 }

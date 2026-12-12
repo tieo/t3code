@@ -22777,10 +22777,7 @@
   "f8de8a4d83ba3292": "Waiting items",
   "5ad17e619ed4e704": ["Go to ", ["item"]],
   "b22f1f463fc275b0": "Leave Zen",
-  "5d288770212fa750": "Back to Zen (Esc)",
   "dd875531932531d4": "Leave Zen (Esc)",
-  "9c1ac0d02cba33f9": "Go through what needs you and new results, one card at a time",
-  "b72df9d5d3b24446": ["Start Zen with ", ["count"], " waiting"],
   "7f564ea5db9d43ef": "Limited",
   "c30ddbfb0a21359b": [
     "Limited · resets ",
@@ -22789,7 +22786,6 @@
       "v": "v"
     }
   ],
-  "92c0f72bf16f8a3d": "Zen",
   "f85e96ecc7665a61": "Previous item",
   "1bc21c4e81de4496": "Previous item (←)",
   "49c03292943f1a4c": "Next item",
@@ -22827,7 +22823,6 @@
   "725969e56df2f477": "Owed you",
   "4f5ccc08dfda4778": "Running",
   "b2c11d23bb58a396": "Quiet",
-  "5d80ea274106a67f": "Back to Zen",
   "9b2273a9a2920122": "An answer given offline could not be sent",
   "3372d09908f4443c": "A message written offline could not be sent",
   "0cb7dcee8d3bfa94": "It waited more than a day.",
@@ -22885,19 +22880,9 @@
   "8bcddaea4218af28": "Turn ended without a result",
   "fa8fbe85a49a6291": "Inferred",
   "4642f3ad4bdd462e": "Not a result",
-  "d0f17d0b953e8ea5": "Send",
   "ca8ee344191f0540": "Open",
   "9126a9a42269252a": "Dismiss",
   "6054c81543820e09": "Done",
-  "856f2d451f5f1dd6": [
-    "Not known now: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "8a875ee7655c5b72": "Sessions on these machines are not known now",
-  "cd31776ba029da94": "No sessions",
   "99d1652dc32c0403": "Question",
   "076f205ed8ed452f": "Approval",
   "0130af441187f104": "Sign-in",
@@ -23266,5 +23251,24 @@
   "39ffd911fca4dce1": ["Instruction file ", ["number"]],
   "c9d91c629435fd6d": ["Remove instruction file ", ["number"]],
   "1226b0dae6156f2a": "Add file",
-  "28bc55d489ac5548": "agent rules AGENTS.md CLAUDE.md system prompt context file path"
+  "28bc55d489ac5548": "agent rules AGENTS.md CLAUDE.md system prompt context file path",
+  "d903e67e2412c53b": "Delivery unknown",
+  "43f96370abe3db63": "Retry (may duplicate)",
+  "e72fde0355deef79": "Send answer",
+  "8a0239bb4178dfdb": "Source & context",
+  "f8962773eb6a6afc": "Ask",
+  "8b3919b7fbb667a5": "No additional context available",
+  "4b8ba6ee976e1e32": "Ask for context",
+  "8b78112ac757c7c0": "Send question",
+  "434e56cd74e98446": "Pause",
+  "37212e001d149f71": "Listen",
+  "b381ceb8bff7a478": "Playback unavailable",
+  "bad6e827ba648d3d": "Playing",
+  "bb2aa8853ce84449": "Search topics",
+  "297f415036fbc412": "History",
+  "bd9bc0d18fb455f7": "Unknown topic",
+  "5eb8c8980296dbfb": "Next",
+  "620eae62fc233510": "Open session",
+  "eab2455801060827": ["Not known yet: ", ["machines"]],
+  "201d23b39a70d0df": "Resume"
 }

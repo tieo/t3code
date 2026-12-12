@@ -13769,7 +13769,6 @@
   "8d401bed9ecbd120": ["Limited · resets ", ["at"]],
   "daf4d93e69ebbc7a": "No sessions",
   "ef4ca51cb08c1802": ["Not known yet: ", ["machines"]],
-  "92770784df888dc9": "Start Zen",
   "743046b086d02fea": "Question",
   "0dc37ba565f45d08": "Approval",
   "7efda3fe10b30d5c": "Sign-in",
@@ -13799,7 +13798,6 @@
   "ef96099b4c60bce9": "Running",
   "4342fe9a566cf60c": "Quiet",
   "b1b86a4602b2542e": ["Showing ", ["host"], " only. Shows every host"],
-  "370648aa2419e74b": ["Open the first session waiting on you, ", ["count"], " waiting"],
   "9d024b02d187df48": "Opens usage and limits",
   "0d00519aeac7e6b3": "Limited",
   "7ab27b388daab4ca": ["Limited · resets ", ["time"]],
@@ -13875,5 +13873,8 @@
   "84173d68900b5a55": "Messages",
   "368eb73a01ecd1b4": "Sync",
   "5faf0c9cfdacd037": "Previous attempt",
-  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]]
+  "bc8706b8415428dd": ["Started on ", ["ranOn"], " from the model list · recorded on ", ["picked"]],
+  "e72fde0355deef79": "Send answer",
+  "a30cf22729b62ba6": "Queue",
+  "5eb8c8980296dbfb": "Next"
 }
