@@ -430,7 +430,12 @@ export function LinkedThreadView(props: {
     (connectState.phase === "connecting" && trimmedCode !== "");
   const connect = async (forwardPairingCode?: string) => {
     const outcome = await connection.connect(forwardPairingCode);
-    if (outcome.type === "unreachable" || outcome.type === "forward_code" || !shown.current) return;
+    setCode("");
+    if (
+      !shown.current ||
+      (outcome.type !== "connected" && !(outcome.type === "manual" && outcome.host))
+    )
+      return;
     // The read-only view gives way either way: the thread opens where the app is now connected,
     // or the add-environment screen takes its place. In the inspector the thread replaces it there.
     if (outcome.type === "connected") {
@@ -618,7 +623,8 @@ export function LinkedThreadView(props: {
               ) : (
                 <Button
                   tone="secondary"
-                  label={gt`Connect to interact`}
+                  disabled={!connection.mayPair}
+                  label={connection.mayPair ? gt`Connect to interact` : gt`Limited permissions`}
                   loading={connectState.phase === "connecting"}
                   onPress={() => void connect()}
                 />
@@ -659,6 +665,12 @@ export function LinkedThreadView(props: {
                   className="px-2 text-xs text-foreground-muted"
                 >
                   {gt`Connecting to ${{ environment: label }}...`}
+                </Text>
+              ) : connectState.phase === "blocked" || connectState.phase === "failed" ? (
+                <Text accessibilityLiveRegion="polite" className="text-sm text-danger-foreground">
+                  {connectState.phase === "blocked"
+                    ? gt`Limited permissions`
+                    : gt`Connection failed`}
                 </Text>
               ) : connectState.phase === "unreachable" ? (
                 <View

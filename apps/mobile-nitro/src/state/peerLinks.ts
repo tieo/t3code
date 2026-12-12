@@ -6,6 +6,8 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import {
   connectLinkedThread,
+  linkedConnectState,
+  type LinkedEnvironmentConnectState,
   type LinkedThreadTarget,
   waitForPresent,
 } from "@t3tools/client-runtime/linked-thread";
@@ -78,12 +80,6 @@ export function useLinkableMachines(
   });
 }
 
-export type LinkedEnvironmentConnectState =
-  | { readonly phase: "idle" | "connecting" }
-  | { readonly phase: "unreachable"; readonly label: string }
-  /** The linking environment forwards it once given a pairing code minted on the linked machine. */
-  | { readonly phase: "code" | "code_refused"; readonly label: string };
-
 /**
  * Connects this app to the environment `target` lives in. One step when the linking environment
  * can get a pairing for this app; with the forward's pairing code from the linked machine when it
@@ -134,16 +130,11 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
         return result._tag === "Success";
       },
     });
-    setState(
-      outcome.type === "unreachable"
-        ? { phase: "unreachable", label: outcome.label }
-        : outcome.type === "forward_code"
-          ? { phase: outcome.refused ? "code_refused" : "code", label: outcome.label }
-          : { phase: "idle" },
-    );
+    const next = linkedConnectState(outcome);
+    setState(next);
     return outcome;
   };
-  return { state, connect };
+  return { state, connect, mayPair };
 }
 
 /**

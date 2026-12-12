@@ -15,6 +15,7 @@ export type HandoffRequestItem = Extract<
 
 export type HandoffRequestDisplay =
   | { readonly kind: "pending" }
+  | { readonly kind: "blocked"; readonly label: string }
   /** Inherited by a fork: only the thread that asked can move. */
   | { readonly kind: "pending-elsewhere"; readonly label: string }
   | { readonly kind: "answered"; readonly accepted: boolean; readonly label: string };
@@ -22,13 +23,15 @@ export type HandoffRequestDisplay =
 export function handoffRequestDisplay(
   item: Pick<HandoffRequestItem, "handoffStatus" | "acceptedLabel">,
   visibility: "local" | "inherited" | "synthetic",
+  canMove: boolean,
   resolve: M = mFallback,
 ): HandoffRequestDisplay {
   switch (item.handoffStatus) {
     case "pending":
-      return visibility === "local"
-        ? { kind: "pending" }
-        : { kind: "pending-elsewhere", label: resolve(msg("Waiting in the original thread")) };
+      if (visibility !== "local") {
+        return { kind: "pending-elsewhere", label: resolve(msg("Waiting in the original thread")) };
+      }
+      return canMove ? { kind: "pending" } : { kind: "blocked", label: resolve(msg("Read-only")) };
     case "accepted":
       return {
         kind: "answered",
