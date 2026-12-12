@@ -113,7 +113,12 @@ import {
   OrchestrationV2ThreadTranscript,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
-import { ProvidersReadout, ProvidersReadoutQuery } from "./providerReadout.ts";
+import {
+  ProviderCatalogQuery,
+  ProvidersCatalog,
+  ProvidersReadout,
+  ProvidersReadoutQuery,
+} from "./providerReadout.ts";
 import {
   PullRequestDiffInput,
   PullRequestDiffResult,
@@ -896,6 +901,12 @@ class EnvironmentProvidersHttpApi extends HttpApiGroup.make("providers").add(
     headers: OptionalBearerHeaders,
     query: ProvidersReadoutQuery,
     success: ProvidersReadout,
+    error: EnvironmentProvidersReadoutErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.get("catalog", "/api/providers/catalog", {
+    headers: OptionalBearerHeaders,
+    query: ProviderCatalogQuery,
+    success: ProvidersCatalog,
     error: EnvironmentProvidersReadoutErrors,
   }).middleware(EnvironmentAuthenticatedAuth),
 ) {}

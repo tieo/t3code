@@ -11,15 +11,24 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const readout = yield* ProviderReadout.ProviderReadout;
 
-    return handlers.handle(
-      "readout",
-      Effect.fn("environment.providers.readout")(function* (args) {
-        yield* annotateEnvironmentRequest(args.endpoint.name);
-        yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-        return yield* readout.read(
-          args.query.after === undefined ? {} : { after: args.query.after },
-        );
-      }),
-    );
+    return handlers
+      .handle(
+        "readout",
+        Effect.fn("environment.providers.readout")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* readout.read(
+            args.query.after === undefined ? {} : { after: args.query.after },
+          );
+        }),
+      )
+      .handle(
+        "catalog",
+        Effect.fn("environment.providers.catalog")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* readout.catalog(args.query);
+        }),
+      );
   }),
 );
