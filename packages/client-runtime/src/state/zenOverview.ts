@@ -825,3 +825,176 @@ export function zenPinStep(
 ): ZenRowItem | null {
   return pins[page.index + delta] ?? null;
 }
+
+/** One focus target per report or request, even when several share a session. */
+export function zenTopics(sections: ZenOverview["sections"]): ZenOverviewRow[] {
+  const topics = sections.flatMap(({ rows }) =>
+    rows.flatMap((row) => {
+      if (!row.top)
+        return [
+          row.activity.kind === "waiting" && !row.snoozed
+            ? { ...row, section: "res" as const }
+            : row,
+        ];
+      return row.items.map((top) => ({
+        ...row,
+        key: top.key,
+        top,
+        marks: [],
+        section: top === row.top ? row.section : sectionOf(top, row.activity, row.snoozed),
+      }));
+    }),
+  );
+  return topics.sort(
+    (a, b) =>
+      ZEN_SECTION_ORDER.indexOf(a.section) - ZEN_SECTION_ORDER.indexOf(b.section) ||
+      compareRows(a.section)(a, b),
+  );
+}
+
+export interface ZenCursor {
+  readonly key: string | null;
+  readonly later: readonly string[];
+}
+
+export function zenFocus(topics: readonly ZenOverviewRow[], cursor: ZenCursor) {
+  const selected = topics.find((row) => row.key === cursor.key);
+  if (selected) return selected;
+  const deferred = new Set(cursor.later);
+  return (
+    topics.find(
+      (row) =>
+        !deferred.has(row.key) &&
+        (row.section === "need" || row.section === "res" || row.section === "owed"),
+    ) ?? null
+  );
+}
+
+export function zenMove(
+  topics: readonly ZenOverviewRow[],
+  cursor: ZenCursor,
+  action: "next" | "previous" | "later" | "undo" | "resume",
+): ZenCursor {
+  const current = zenFocus(topics, cursor);
+  if (action === "undo") {
+    const key = cursor.later.findLast((id) => topics.some((row) => row.key === id));
+    return key === undefined ? cursor : { key, later: cursor.later.filter((id) => id !== key) };
+  }
+  if (!current) return cursor;
+  if (action === "resume")
+    return { key: current.key, later: cursor.later.filter((id) => id !== current.key) };
+  const deferred = new Set(cursor.later);
+  const deck = topics.filter(
+    (row) =>
+      row.key === current.key ||
+      (!deferred.has(row.key) &&
+        (row.section === current.section ||
+          (["need", "res", "owed"].includes(current.section) &&
+            ["need", "res", "owed"].includes(row.section)))),
+  );
+  const next =
+    deck[(deck.indexOf(current) + (action === "previous" ? -1 : 1) + deck.length) % deck.length]!;
+  if (action === "later") deferred.add(current.key);
+  return { key: action === "later" && next === current ? null : next.key, later: [...deferred] };
+}
+
+interface ZenReading {
+  readonly cursor: ZenCursor;
+  readonly choices: Readonly<Record<string, string>>;
+}
+
+/** Native list cells are recycled. Keep drafts by topic outside the cell, with writes in order. */
+export function createZenReadingStore(
+  read: () => Promise<string | null | undefined>,
+  write: (value: string) => Promise<unknown>,
+) {
+  let value: ZenReading = { cursor: { key: null, later: [] }, choices: {} };
+  const subscribers = new Set<() => void>();
+  const notify = () => {
+    for (const listener of subscribers) listener();
+  };
+  let writes: Promise<void> | undefined;
+  const early: ((previous: ZenReading) => ZenReading)[] = [];
+  let loaded = false;
+  const report = (error: unknown) => console.error("Could not persist Zen reading state", error);
+  const load = () =>
+    (writes ??= read()
+      .then((raw) => {
+        if (!raw) return;
+        const saved = JSON.parse(raw) as ZenReading;
+        if (
+          !Array.isArray(saved.cursor.later) ||
+          !saved.cursor.later.every((key) => typeof key === "string") ||
+          !saved.choices
+        )
+          throw new Error("Invalid Zen cursor");
+        value = early.reduce((previous, update) => update(previous), saved);
+        notify();
+      })
+      .catch(report)
+      .finally(() => {
+        loaded = true;
+        early.length = 0;
+      }));
+  function change(update: (previous: ZenReading) => ZenReading) {
+    const before = load();
+    if (!loaded) early.push(update);
+    value = update(value);
+    notify();
+    writes = before
+      .then(async () => {
+        await write(JSON.stringify(value));
+      })
+      .catch(report);
+  }
+  return {
+    subscribe(listener: () => void) {
+      subscribers.add(listener);
+      void load();
+      return () => {
+        subscribers.delete(listener);
+      };
+    },
+    snapshot: () => value,
+    move: (cursor: ZenCursor) => change((state) => ({ ...state, cursor })),
+    choose: (key: string, option: string | null) =>
+      change((state) => {
+        const choices = { ...state.choices };
+        if (option === null) delete choices[key];
+        else choices[key] = option;
+        return { ...state, choices };
+      }),
+  };
+}
+
+export function zenNarration(row: ZenOverviewRow): string[] {
+  const item = row.top;
+  if (!item || item.type === "secret") return [];
+  const source = item.infoItem?.about;
+  const request = source
+    ? row.items.find((candidate) => candidate.openItem?.itemId === source)?.text
+    : undefined;
+  const options =
+    item.inlineAnswer?.kind === "pick"
+      ? item.inlineAnswer.options.map((option) => option.label)
+      : (item.options ?? []);
+  return [request, item.text, item.progress, ...options].filter((line): line is string =>
+    Boolean(line),
+  );
+}
+
+export function zenTopicSections(
+  topics: readonly ZenOverviewRow[],
+  cursor: ZenCursor,
+  focus: ZenOverviewRow | null,
+) {
+  const later = new Set(cursor.later);
+  const sections: Array<{ id: ZenSectionId | "later"; rows: ZenOverviewRow[] }> =
+    ZEN_SECTION_ORDER.map((id) => ({ id, rows: [] }));
+  sections.push({ id: "later", rows: [] });
+  for (const topic of focus ? [focus] : topics) {
+    const section = later.has(topic.key) ? "later" : topic.section;
+    sections.find((candidate) => candidate.id === section)!.rows.push(topic);
+  }
+  return sections.filter((section) => section.rows.length > 0);
+}
