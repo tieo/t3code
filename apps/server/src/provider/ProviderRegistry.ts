@@ -107,6 +107,7 @@ export class ProviderRegistry extends Context.Service<
       /** Directory the driver scans; the snapshot stays keyed by `cwd`. Defaults to `cwd`. */
       readonly scanCwd?: string;
       readonly fresh?: boolean;
+      readonly catalogOnly?: boolean;
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /**
@@ -1330,6 +1331,7 @@ export const layer = Layer.effect(
       readonly cwd: string;
       readonly scanCwd?: string;
       readonly fresh?: boolean;
+      readonly catalogOnly?: boolean;
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
     }) {
@@ -1368,7 +1370,9 @@ export const layer = Layer.effect(
         (!input.fresh &&
           !input.rescan &&
           scannedFrom &&
-          !isProviderWorkspaceSnapshotPending(scannedFrom) &&
+          !(input.catalogOnly
+            ? scannedFrom.slashCommandsPending
+            : isProviderWorkspaceSnapshotPending(scannedFrom)) &&
           isProviderWorkspaceSnapshotCurrent(scannedFrom, DateTime.toEpochMillis(now)))
       ) {
         return providers;
@@ -1396,10 +1400,15 @@ export const layer = Layer.effect(
           )
         : Effect.succeed(scannedFrom);
       const runScan = refreshMachineSnapshot.pipe(
-        Effect.zipWith(snapshotForCwd(input.scanCwd ?? input.cwd), (scanBase, scopedSnapshot) => ({
-          scanBase,
-          scopedSnapshot,
-        })),
+        Effect.flatMap((scanBase) =>
+          Effect.map(
+            snapshotForCwd(input.scanCwd ?? input.cwd, { catalogOnly: input.catalogOnly === true }),
+            (scopedSnapshot) => ({
+              scanBase,
+              scopedSnapshot,
+            }),
+          ),
+        ),
         // Scans fail on error; returned inventory remains valid even when provider health reports an error.
         Effect.flatMap(({ scanBase, scopedSnapshot }) =>
           instanceRegistry.getInstance(input.instanceId).pipe(

@@ -167,6 +167,10 @@ const catalogCommand = Command.make("catalog", {
     Flag.withDescription("Read the cached composer catalog for this workspace directory."),
     Flag.optional,
   ),
+  refreshPending: Flag.Boolean("refresh-pending").pipe(
+    Flag.withDescription("Refresh pending or stale skill and command discovery for --cwd."),
+    Flag.withDefault(false),
+  ),
 }).pipe(
   Command.withDescription("Print the cached provider skill and slash command catalogs as JSON."),
   Command.withHandler((flags) =>
@@ -175,12 +179,17 @@ const catalogCommand = Command.make("catalog", {
       Effect.fn("cli.providers.catalog")(function* (origin) {
         const path = yield* Path.Path;
         const cwd = Option.map(flags.cwd, (value) => path.resolve(value));
+        if (flags.refreshPending && Option.isNone(cwd)) {
+          return yield* new ThreadUsageError({ detail: "--refresh-pending requires --cwd." });
+        }
         const result = yield* RunningServer.serverClient(origin, [AuthOrchestrationReadScope]).pipe(
           Effect.flatMap((client) =>
-            client.providers.catalog({
-              headers: {},
-              query: Option.match(cwd, { onNone: () => ({}), onSome: (cwd) => ({ cwd }) }),
-            }),
+            flags.refreshPending && Option.isSome(cwd)
+              ? client.providers.refreshCatalog({ headers: {}, payload: { cwd: cwd.value } })
+              : client.providers.catalog({
+                  headers: {},
+                  query: Option.match(cwd, { onNone: () => ({}), onSome: (cwd) => ({ cwd }) }),
+                }),
           ),
           Effect.timeout(READ_TIMEOUT),
           Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })),

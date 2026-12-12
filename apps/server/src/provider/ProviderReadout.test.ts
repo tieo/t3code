@@ -166,3 +166,69 @@ it.effect("exports cached workspace and machine catalogs without provider creden
     ),
   );
 });
+
+it.effect("refreshes only pending and stale workspace skill catalogs", () => {
+  const cwd = "/fixture/workspace";
+  const scanCwd = "/fixture/project";
+  const current = "1970-01-01T00:00:00.000Z";
+  const stale = "1969-12-31T23:54:59.000Z";
+  const snapshot = { cwd, checkedAt: current, slashCommands: [], skills: [] };
+  const pending = { ...snapshot, slashCommandsPending: true };
+  const providers = [
+    { ...provider("pending", "antigravity"), workspaceSnapshots: [pending] },
+    { ...provider("stale", "opencode"), workspaceSnapshots: [{ ...snapshot, checkedAt: stale }] },
+    { ...provider("current", "codex"), workspaceSnapshots: [{ ...snapshot, modelsPending: true }] },
+    { ...provider("disabled", "codex"), enabled: false },
+    { ...provider("unavailable", "codex"), availability: "unavailable" as const },
+    provider("machine-only", "muse"),
+  ].map((entry) => ({ ...entry, checkedAt: current, skills: [], slashCommands: [] }));
+  const instances = providers.map((entry) => ({
+    ...instance(entry.instanceId),
+    enabled: entry.enabled,
+    ...(entry.instanceId === "machine-only"
+      ? {}
+      : { snapshotForCwd: () => Effect.die("the registry owns workspace discovery") }),
+  }));
+  const requests: Array<
+    Parameters<ProviderRegistry.ProviderRegistry["Service"]["refreshWorkspaceSnapshot"]>[0]
+  > = [];
+  return Effect.gen(function* () {
+    const readout = yield* ProviderReadout.ProviderReadout;
+    yield* readout.catalog({ cwd });
+    assert.isEmpty(requests);
+    const result = yield* readout.refreshCatalog({ cwd, scanCwd });
+    assert.deepEqual(requests.map(({ instanceId }) => instanceId).toSorted(), ["pending", "stale"]);
+    for (const request of requests) {
+      assert.deepEqual(request, {
+        instanceId: request.instanceId,
+        cwd,
+        scanCwd,
+        catalogOnly: true,
+      });
+    }
+    assert.strictEqual(result.catalogs[0]?.state, "pending");
+    assert.strictEqual(result.catalogs[4]?.availability, "unavailable");
+  }).pipe(
+    Effect.provide(
+      ProviderReadout.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed(providers),
+              streamChanges: Stream.never,
+              refreshWorkspaceSnapshot: (input) =>
+                Effect.sync(() => {
+                  requests.push(input);
+                  return providers;
+                }),
+            }),
+            Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+              listInstances: Effect.succeed(instances),
+            }),
+            ServerSettings.ServerSettingsService.layerTest({}),
+          ),
+        ),
+      ),
+    ),
+  );
+});
