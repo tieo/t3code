@@ -20,6 +20,7 @@ import type { MigrationError } from "effect/sql/Migrator";
 import type { SqlError } from "effect/sql/SqlError";
 
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
@@ -359,6 +360,8 @@ export function layerWithRegistry<Error>(
       ),
     ),
     layerProjectionStore,
+    layerServerConfig,
+    IdAllocator.layer,
     CommandOutputRecorder.layer.pipe(
       Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, ProjectionStore.layer)),
     ),

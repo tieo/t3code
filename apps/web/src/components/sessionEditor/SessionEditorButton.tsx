@@ -6,7 +6,6 @@ import { sessionEditorModeKey, useSessionEditorMode } from "../../state/sessionE
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-/** Switches the thread view between chatting and editing the transcript. */
 export function SessionEditorButton(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -21,12 +20,12 @@ export function SessionEditorButton(props: {
         <Button
           variant={active ? "secondary" : "ghost"}
           size="icon-sm"
-          aria-label={gt`Edit`}
+          aria-label={gt`Edit session`}
           aria-pressed={active}
           onClick={() => toggle(key)}
         />
       }
-      label={gt`Edit`}
+      label={gt`Edit session`}
     >
       <PencilLineIcon aria-hidden />
     </SharedTooltipTrigger>

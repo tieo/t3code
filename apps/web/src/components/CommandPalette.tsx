@@ -88,9 +88,11 @@ import {
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
+  PencilLineIcon,
   WavesIcon,
   WorkflowIcon,
 } from "lucide-react";
+import { sessionEditorModeKey, useSessionEditorMode } from "../state/sessionEditorMode";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
@@ -604,6 +606,10 @@ function OpenCommandPaletteDialog(props: {
   );
   const canShareActiveThreadWithGuest = useAtomValue(
     canShareWithGuestAtom(activeThread?.environmentId ?? ("" as EnvironmentId)),
+  );
+  const canEditSession = useEnvironmentScope(
+    activeThread?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
   );
   const activeThreadReferenceCopyTarget = useActiveCopyReferenceTarget({
     panelRef: referencePanelRef,
@@ -1675,6 +1681,22 @@ function OpenCommandPaletteDialog(props: {
           ],
         },
       ],
+    });
+  }
+
+  if (activeThread && canEditSession && !activeDraftThread) {
+    actionItems.push({
+      kind: "action",
+      value: "edit-session",
+      title: gt`Edit session`,
+      searchTerms: ["transcript", "memory", "messages", "history"],
+      icon: <PencilLineIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "chat.editSession",
+      run: async () => {
+        useSessionEditorMode
+          .getState()
+          .toggle(sessionEditorModeKey(activeThread.environmentId, activeThread.id));
+      },
     });
   }
 

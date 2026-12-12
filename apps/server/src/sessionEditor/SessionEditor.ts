@@ -11,9 +11,15 @@ import {
   type SessionEditorReadInput,
   type SessionEditorReadResult,
   type SessionEditorRow,
+  type SessionEditorOperation,
   type ProviderSessionId,
   type ThreadId,
 } from "@t3tools/contracts";
+import {
+  handoffByteCap,
+  handoffTokenCapConfig,
+  DEFAULT_HANDOFF_TOKEN_CAP,
+} from "@t3tools/provider-core/server/handoffBudget";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -44,8 +50,19 @@ import {
   readWithWriter,
   writerForDriver,
 } from "./ProviderFileEditor.ts";
-import { changeRoute, type ChangeRoute } from "./FallbackSession.ts";
-import { SessionEditorRecord } from "./TranscriptRecord.ts";
+import { type ChangeRoute } from "./FallbackSession.ts";
+import { SessionEditorRecord, restorePlan } from "./TranscriptRecord.ts";
+import {
+  bindTimeline,
+  measureHandoff,
+  timelineOf,
+  snapshotOf,
+  writeSnapshot,
+  readSnapshot,
+  digest,
+} from "./TimelineHistory.ts";
+import * as ServerConfig from "../config.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 
 const COPY_SUFFIX = ".editor-copy";
 
@@ -70,7 +87,7 @@ async function copyBeside(path: string): Promise<SessionEditorCopy> {
       `Not enough free disk space for a copy of ${info.size} bytes.`,
     );
   }
-  const id = `${NodePath.basename(path)}.${DateTime.formatIso(DateTime.nowUnsafe()).replace(/[:.]/g, "-")}${COPY_SUFFIX}`;
+  const id = `${NodePath.basename(path)}.${SecureRandom.uuidV4Unsafe()}${COPY_SUFFIX}`;
   await NodeFSP.copyFile(
     path,
     NodePath.join(NodePath.dirname(path), id),
@@ -100,7 +117,10 @@ export class SessionEditor extends Context.Service<
       input: SessionEditorPutBackInput,
     ) => Effect.Effect<SessionEditorPutBackResult, SessionEditorError>;
     /** Where an apply on this thread writes, whether a turn is running, and the file's revision now. */
-    readonly status: (threadId: ThreadId) => Effect.Effect<
+    readonly status: (
+      threadId: ThreadId,
+      includeRevision?: boolean,
+    ) => Effect.Effect<
       {
         readonly route: ChangeRoute;
         readonly running: boolean;
@@ -115,7 +135,14 @@ const make = Effect.gen(function* () {
   const projection = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const home = yield* HostProcess.HomeDirectory;
+  const config = yield* ServerConfig.ServerConfig;
+  const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const copiesDir = (threadId: ThreadId) =>
+    NodePath.join(config.stateDir, "session-history", digest(threadId));
   const transcriptRecord = yield* SessionEditorRecord;
+  const budget = handoffByteCap(
+    yield* handoffTokenCapConfig.pipe(Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP)),
+  );
 
   // The signal aborts when the calling fiber is interrupted (a timed-out apply), which stops the write.
   const attempt = <A>(what: string, run: (signal: AbortSignal) => Promise<A>) =>
@@ -127,28 +154,49 @@ const make = Effect.gen(function* () {
           : failure("failed", `${what}: ${cause instanceof Error ? cause.message : String(cause)}`),
     });
 
-  // The thread's Claude session, its transcript file, and whether a turn is running.
-  const locate = Effect.fn("SessionEditor.locate")(function* (threadId: ThreadId) {
+  const locate = Effect.fn("SessionEditor.locate")(function* (
+    threadId: ThreadId,
+    includeHistory = true,
+  ) {
     const state = yield* projection
-      .getThreadProjection(threadId)
-      .pipe(Effect.mapError((cause) => failure("failed", `Thread not readable: ${cause.message}`)));
-    const providerThread = state.providerThreads.find(
-      (candidate) => candidate.appThreadId === threadId && candidate.nativeThreadRef?.nativeId,
-    );
-    const driver = providerThread?.driver;
-    const writer = driver === undefined ? undefined : writerForDriver(driver);
-    if (
-      providerThread === undefined ||
-      driver === undefined ||
-      (driver !== "claudeAgent" && writer === undefined)
-    ) {
-      return yield* failure(
-        "unsupported-provider",
-        "Editing is not supported for this provider yet.",
-      );
-    }
-    const nativeId = providerThread.nativeThreadRef!.nativeId!;
+      .getThreadRecords(
+        threadId,
+        includeHistory
+          ? ["providerThreads", "runs", "messages", "turnItems"]
+          : ["providerThreads", "runs"],
+      )
+      .pipe(Effect.mapError(() => failure("failed", "The thread could not be read.")));
+    const providerThread =
+      state.providerThreads.find(
+        (candidate) =>
+          candidate.id === state.thread.activeProviderThreadId &&
+          candidate.appThreadId === threadId,
+      ) ??
+      state.providerThreads
+        .filter((candidate) => candidate.appThreadId === threadId && candidate.ownerNodeId === null)
+        .toSorted((a, b) => (b.lastRunOrdinal ?? 0) - (a.lastRunOrdinal ?? 0))[0];
+    if (!providerThread)
+      return yield* failure("no-transcript", "This thread has no conversation yet.");
+    const driver = providerThread.driver;
+    const nativeId = providerThread.nativeThreadRef?.nativeId;
     const running = state.runs.some((run) => ACTIVE_RUN_STATUSES.has(run.status));
+    const base = {
+      state,
+      providerThread,
+      running,
+      driver,
+      providerSessionId: providerThread.providerSessionId,
+    };
+    const writer = writerForDriver(driver);
+    const portable = {
+      ...base,
+      path: null,
+      writer: undefined,
+      nativeId: null,
+      route: "fallback" as const,
+    };
+    if (providerThread.pendingTranscriptEdit || !nativeId || (driver !== "claudeAgent" && !writer))
+      return portable;
     const path = yield* attempt("Locating the transcript", async () => {
       if (writer !== undefined) {
         return findProviderHistoryFile(driver, nativeId, home, process.env);
@@ -172,25 +220,21 @@ const make = Effect.gen(function* () {
       }
       return newest?.path;
     });
-    if (path === undefined) {
-      return yield* failure("no-transcript", "The transcript file of this thread was not found.");
-    }
-    return {
-      path,
-      nativeId,
-      running,
-      driver,
-      writer,
-      providerSessionId: providerThread.providerSessionId,
-    };
+    if (path === undefined) return portable;
+    return { ...base, path, nativeId, writer, route: "in_place" as const };
   });
+  type Location = Effect.Success<ReturnType<typeof locate>>;
 
-  const listCopies = (path: string) =>
+  const listCopies = (threadId: ThreadId, path: string | null) =>
     attempt("Listing copies", async (): Promise<ReadonlyArray<SessionEditorCopy>> => {
-      const dir = NodePath.dirname(path);
-      const prefix = `${NodePath.basename(path)}.`;
+      const dir = path === null ? copiesDir(threadId) : NodePath.dirname(path);
+      const prefix = path === null ? "timeline." : `${NodePath.basename(path)}.`;
       const copies: Array<SessionEditorCopy> = [];
-      for (const name of await NodeFSP.readdir(dir)) {
+      const names = await NodeFSP.readdir(dir).catch((cause: NodeJS.ErrnoException) => {
+        if (path === null && cause.code === "ENOENT") return [];
+        throw cause;
+      });
+      for (const name of names) {
         if (!name.startsWith(prefix) || !name.endsWith(COPY_SUFFIX)) continue;
         const info = await NodeFSP.stat(NodePath.join(dir, name));
         copies.push({
@@ -204,15 +248,13 @@ const make = Effect.gen(function* () {
       return copies.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
     });
 
-  const read = Effect.fn("SessionEditor.read")(function* (input: SessionEditorReadInput) {
-    const { path, writer } = yield* locate(input.threadId);
-    if (writer !== undefined) {
-      const result = yield* attempt("Reading the transcript", () =>
-        readWithWriter(path, writer, input.before),
+  const nativeRows = Effect.fn("SessionEditor.nativeRows")(function* (location: Location) {
+    const { path, writer } = location;
+    if (path === null) return { rows: [], revision: "", unparseableLines: 0 };
+    if (writer)
+      return yield* attempt("Reading the transcript", () =>
+        readWithWriter(path, writer, undefined, Infinity),
       );
-      const copies = yield* listCopies(path);
-      return { ...result, copies };
-    }
     return yield* attempt("Reading the transcript", async () => {
       const before = await NodeFSP.stat(path);
       const scan = await scanTranscript(path);
@@ -223,16 +265,13 @@ const make = Effect.gen(function* () {
         for (const id of line.toolUseIds) callOwner.set(id, line.uuid);
         for (const id of line.toolResultIds) resultOwner.set(id, line.uuid);
       }
-      const shown = scan.lines.filter(
-        (line) =>
-          line.kind !== null && line.uuid !== null && line.index < (input.before ?? Infinity),
-      );
-      const page = shown.slice(-PAGE_SIZE);
-      const rows: Array<SessionEditorRow> = page.toReversed().map((line) => ({
+      const shown = scan.lines.filter((line) => line.kind !== null && line.uuid !== null);
+      const rows: Array<SessionEditorRow> = shown.toReversed().map((line) => ({
         uuid: line.uuid!,
         kind: line.kind!,
         text: line.text,
         textTruncated: line.textTruncated,
+        ...(line.fingerprint ? { fingerprint: line.fingerprint } : {}),
         toolName: line.toolName,
         pairUuid:
           line.kind === "tool_call"
@@ -244,21 +283,60 @@ const make = Effect.gen(function* () {
       return {
         revision: revisionOf(before),
         rows,
-        nextBefore: shown.length > page.length ? page[0]!.index : null,
         unparseableLines: scan.unparseableLines,
-        copies: [] as ReadonlyArray<SessionEditorCopy>,
       };
-    }).pipe(
-      Effect.flatMap((result) =>
-        listCopies(path).pipe(Effect.map((copies) => ({ ...result, copies }))),
-      ),
-    );
+    });
   });
-
+  const conversation = Effect.fn("SessionEditor.conversation")(function* (location: Location) {
+    const timeline = timelineOf(location.state);
+    const native = yield* nativeRows(location);
+    const rows =
+      location.path === null ? timeline.rows : bindTimeline(native.rows.toReversed(), timeline);
+    const identified = rows.map((row) => ({
+      ...row,
+      fingerprint: digest(
+        JSON.stringify([
+          location.providerThread.id,
+          location.nativeId,
+          row.uuid,
+          row.kind,
+          row.itemId,
+          row.messageId,
+          row.pairUuid,
+          row.fingerprint ?? row.text,
+        ]),
+      ),
+    }));
+    return {
+      rows: identified,
+      texts: timeline.texts,
+      revision: location.path === null ? timeline.revision : native.revision,
+      unparseableLines: native.unparseableLines,
+    };
+  });
+  const read = Effect.fn("SessionEditor.read")(function* (input: SessionEditorReadInput) {
+    const location = yield* locate(input.threadId);
+    const { rows, revision, unparseableLines } = yield* conversation(location);
+    const end = Math.min(rows.length, input.before ?? rows.length);
+    const start = Math.max(0, end - PAGE_SIZE);
+    const copies = yield* listCopies(input.threadId, location.path);
+    const portable = location.path === null ? [] : yield* listCopies(input.threadId, null);
+    return {
+      revision,
+      route: location.route,
+      unparseableLines,
+      rows: rows.slice(start, end).reverse(),
+      nextBefore: start || null,
+      copies: [...copies, ...portable].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    };
+  });
   const readEntry = Effect.fn("SessionEditor.readEntry")(function* (
     input: SessionEditorReadEntryInput,
   ) {
-    const { path, writer } = yield* locate(input.threadId);
+    const { path, writer, state } = yield* locate(input.threadId);
+    const value = timelineOf(state).texts.get(input.uuid);
+    if (value !== undefined) return { text: value };
+    if (path === null) return yield* failure("unknown-entry", "The entry no longer exists.");
     if (writer !== undefined) {
       const text = yield* attempt("Reading the entry", () =>
         readEntryWithWriter(path, writer, input.uuid),
@@ -291,115 +369,198 @@ const make = Effect.gen(function* () {
             ),
           );
 
-  const apply = Effect.fn("SessionEditor.apply")(function* (input: SessionEditorApplyInput) {
-    const { path, nativeId, running, writer, providerSessionId } = yield* locate(input.threadId);
-    if (running) {
-      return yield* failure("running", "The thread has a running turn. Apply when it ends.");
-    }
-    if (writer === undefined) {
-      // A Claude process that keeps background work or a scheduled wakeup is never replaced, so the
-      // edit would not reach it.
-      if (yield* liveWorkOf(nativeId)) {
-        return yield* failure(
-          "running",
-          "Apply is refused while the agent has background work or a scheduled wakeup.",
-        );
-      }
-    } else {
-      yield* endLiveSession(input.threadId, providerSessionId ?? null);
-    }
-    // T3's own timeline finds the changed messages again by the text they had before the write.
-    const originals = new Map<string, string>();
-    for (const operation of input.operations) {
-      const uuid = operation._tag === "insert" ? operation.afterUuid : operation.uuid;
-      if (originals.has(uuid)) continue;
-      const text = yield* attempt("Reading the entry", async () =>
-        writer === undefined
-          ? ((await readEntryText(path, uuid))?.text ?? null)
-          : await readEntryWithWriter(path, writer, uuid),
+  const prepareWrite = Effect.fn("SessionEditor.prepareWrite")(function* (
+    location: Location,
+    threadId: ThreadId,
+  ) {
+    if (
+      location.running ||
+      location.providerThread.pendingBackgroundTasks?.length ||
+      (location.nativeId !== null && !location.writer && (yield* liveWorkOf(location.nativeId)))
+    )
+      return yield* failure("running", "Apply is unavailable during a turn or background work.");
+    if (location.writer || location.path === null)
+      yield* endLiveSession(threadId, location.providerSessionId);
+  });
+  const copyCurrent = async (location: Location, threadId: ThreadId, portable: boolean) => {
+    const snapshot = snapshotOf(location.state);
+    if (portable || !location.path)
+      return writeSnapshot(
+        copiesDir(threadId),
+        `timeline.${SecureRandom.uuidV4Unsafe()}${COPY_SUFFIX}`,
+        snapshot,
       );
-      if (text !== null) originals.set(uuid, text);
-    }
-    const nowMs = yield* Clock.currentTimeMillis;
-    const applied = yield* attempt("Writing the transcript", (signal) =>
-      writer === undefined
-        ? applyToFile({
-            path,
-            expectedRevision: input.revision,
-            operations: input.operations,
-            makeCopy: () => copyBeside(path),
-            signal,
-          })
-        : applyWithWriter({
-            path,
-            writer,
-            expectedRevision: input.revision,
-            operations: input.operations,
-            makeCopy: () => copyBeside(path),
-            nowMs,
-            newId: () => SecureRandom.uuidV4Unsafe(),
-            signal,
-          }),
+    const copy = await copyBeside(location.path);
+    await writeSnapshot(copiesDir(threadId), digest(copy.id), snapshot);
+    return copy;
+  };
+  const apply = Effect.fn("SessionEditor.apply")(function* (input: SessionEditorApplyInput) {
+    const { threadId } = input;
+    const location = yield* locate(threadId);
+    const { path, nativeId, writer } = location;
+    const current = yield* conversation(location);
+    if (current.revision !== input.revision)
+      return yield* failure("conflict", "The conversation changed since it was read.");
+    const originals = new Map<string, string>();
+    const byId = new Map(current.rows.map((row) => [row.uuid, row]));
+    const operations: SessionEditorOperation[] = [];
+    const deleted = new Set(
+      input.operations.flatMap((op) => (op._tag === "delete" ? [op.uuid] : [])),
     );
-    markTranscriptEdited(nativeId);
-    yield* transcriptRecord.record({
-      threadId: input.threadId,
-      operations: input.operations,
-      originals,
-      copies: [applied.copy],
+    if (input.operations.some((op) => op._tag === "insert" && deleted.has(op.afterUuid)))
+      return yield* failure("not-editable", "An inserted message needs its original anchor.");
+    let portable = path === null;
+    let nativeOnly = false;
+    for (const operation of input.operations) {
+      const id = operation._tag === "insert" ? operation.afterUuid : operation.uuid;
+      const row = byId.get(id);
+      if (!row) return yield* failure("unknown-entry", "The selected entry no longer exists.");
+      if (operation.expected !== undefined && operation.expected !== row.fingerprint)
+        return yield* failure("conflict", "The selected entry changed since it was read.");
+      if (operation._tag === "edit" && row.editable === false)
+        return yield* failure("not-editable", "This entry can only be deleted.");
+      if (row.portable) portable = true;
+      if (!row.itemId) nativeOnly = true;
+      const target = row.itemId ?? id;
+      if (row.itemId) originals.set(target, current.texts.get(target) ?? "");
+      operations.push(
+        operation._tag === "insert"
+          ? { ...operation, afterUuid: target }
+          : { ...operation, uuid: target },
+      );
+    }
+    if (!operations.length || (portable && nativeOnly))
+      return yield* failure("not-editable", "Apply provider-only entries separately.");
+    const plan = yield* transcriptRecord.prepare(location.state, operations, originals);
+    if (portable) {
+      if (plan.unmatched)
+        return yield* failure(
+          "unknown-entry",
+          "A selected entry no longer belongs to this conversation.",
+        );
+      const size = measureHandoff(location.state, plan, budget);
+      if (size.omitted > 0)
+        return yield* failure(
+          "over-budget",
+          `The edited conversation needs ${size.bytes} bytes. The handoff limit is ${size.budget} bytes.`,
+        );
+    }
+    yield* prepareWrite(location, threadId);
+    const nowMs = yield* Clock.currentTimeMillis;
+    const makeCopy = () => copyCurrent(location, threadId, portable);
+    const copy =
+      portable || path === null
+        ? yield* attempt("Saving the original conversation", makeCopy)
+        : (yield* attempt("Writing the transcript", (signal) => {
+            const values = {
+              path,
+              expectedRevision: input.revision,
+              operations: input.operations,
+              makeCopy,
+              signal,
+            };
+            return writer
+              ? applyWithWriter({
+                  ...values,
+                  writer,
+                  nowMs,
+                  newId: () => SecureRandom.uuidV4Unsafe(),
+                })
+              : applyToFile(values);
+          })).copy;
+    if (nativeId && !portable) markTranscriptEdited(nativeId);
+    const recorded = yield* transcriptRecord.record({
+      threadId,
+      plan,
+      copies: [copy],
+      ...(!portable ? { rewrittenProviderId: location.providerThread.id } : {}),
     });
-    return applied;
+    if (!recorded)
+      return yield* failure(
+        "failed",
+        "The timeline could not be updated. The original is in History.",
+      );
+    const revision =
+      portable || path === null
+        ? (yield* status(threadId)).revision!
+        : revisionOf(yield* attempt("Reading the revision", () => NodeFSP.stat(path)));
+    return { revision, copy };
   });
 
   const putBack = Effect.fn("SessionEditor.putBack")(function* (input: SessionEditorPutBackInput) {
-    const { path, nativeId, running, writer, providerSessionId } = yield* locate(input.threadId);
-    if (running)
-      return yield* failure("running", "The thread has a running turn. Put back when it ends.");
-    const prefix = `${NodePath.basename(path)}.`;
-    if (
-      !input.copyId.startsWith(prefix) ||
-      !input.copyId.endsWith(COPY_SUFFIX) ||
-      input.copyId.includes("/")
-    ) {
-      return yield* failure("unknown-entry", "That copy does not belong to this thread.");
-    }
-    if (writer === undefined) {
-      if (yield* liveWorkOf(nativeId)) {
-        return yield* failure(
-          "running",
-          "Put back is refused while the agent has background work or a scheduled wakeup.",
-        );
-      }
-    } else {
-      yield* endLiveSession(input.threadId, providerSessionId ?? null);
-    }
-    const copyPath = NodePath.join(NodePath.dirname(path), input.copyId);
-    yield* attempt("Restoring the copy", (signal) =>
-      withPathLock(path, async () => {
-        // The current file is copied first, so a put back can be put back.
-        const before = await NodeFSP.stat(path);
-        await copyBeside(path);
-        await replaceFile({
-          path,
-          expectedRevision: revisionOf(before),
-          signal,
-          write: (temporary) =>
-            NodeFSP.copyFile(copyPath, temporary, NodeFS.constants.COPYFILE_EXCL),
-        });
-      }),
+    const { threadId, copyId } = input;
+    const location = yield* locate(threadId);
+    const { path, nativeId, state } = location;
+    const revision = (yield* status(threadId)).revision!;
+    if (input.revision !== undefined && input.revision !== revision)
+      return yield* failure("conflict", "The conversation changed since it was read.");
+    const portable = copyId.startsWith("timeline.");
+    if (!(yield* listCopies(threadId, portable ? null : path)).some((copy) => copy.id === copyId))
+      return yield* failure("unknown-entry", "That copy does not belong to this conversation.");
+    const snapshot = yield* attempt("Reading the saved conversation", async () => {
+      const file = NodePath.join(copiesDir(threadId), portable ? copyId : digest(copyId));
+      // Timestamped copies predate timeline snapshots. Only those can restore
+      // the provider file alone. A missing companion for a new copy is an error.
+      if (!portable && /\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.editor-copy$/.test(copyId))
+        return null;
+      return readSnapshot(file);
+    });
+    if (snapshot && snapshot.lineage !== snapshotOf(state).lineage)
+      return yield* failure(
+        "conflict",
+        "New turns have changed this conversation since the copy was made.",
+      );
+    yield* prepareWrite(location, threadId);
+    const copy = yield* attempt("Saving the current conversation", () =>
+      copyCurrent(location, threadId, portable),
     );
-    markTranscriptEdited(nativeId);
-    const after = yield* attempt("Reading the revision", () => NodeFSP.stat(path));
-    return { revision: revisionOf(after) };
+    if (!portable && path !== null) {
+      yield* attempt("Restoring the copy", (signal) =>
+        withPathLock(path, () =>
+          replaceFile({
+            path,
+            expectedRevision: revision,
+            signal,
+            write: (temporary) =>
+              NodeFSP.copyFile(
+                NodePath.join(NodePath.dirname(path), copyId),
+                temporary,
+                NodeFS.constants.COPYFILE_EXCL,
+              ),
+          }),
+        ),
+      );
+      if (nativeId) markTranscriptEdited(nativeId);
+    }
+    if (!snapshot) return { revision: (yield* status(threadId)).revision! };
+    const recorded = yield* transcriptRecord.record({
+      threadId,
+      copies: [copy],
+      plan: restorePlan(snapshotOf(state), snapshot),
+      ...(!portable ? { rewrittenProviderId: location.providerThread.id } : {}),
+    });
+    if (!recorded) return yield* failure("failed", "The timeline could not be restored.");
+    return { revision: (yield* status(threadId)).revision! };
   });
-
-  const status = Effect.fn("SessionEditor.status")(function* (threadId: ThreadId) {
-    const { path, running, driver } = yield* locate(threadId);
-    const info = yield* attempt("Reading the revision", () => NodeFSP.stat(path));
-    return { route: changeRoute(driver), running, revision: revisionOf(info) };
+  const status = Effect.fn("SessionEditor.status")(function* (
+    threadId: ThreadId,
+    includeRevision = true,
+  ) {
+    const { path, running, state, route } = yield* locate(threadId, includeRevision);
+    if (!includeRevision) return { route, running, revision: null };
+    const revision =
+      path === null
+        ? timelineOf(state).revision
+        : revisionOf(yield* attempt("Reading the revision", () => NodeFSP.stat(path)));
+    return { route, running, revision };
   });
-
-  return SessionEditor.of({ read, readEntry, apply, putBack, status });
+  return SessionEditor.of({
+    read,
+    readEntry,
+    status,
+    apply: (input) => executor.withLock(input.threadId, apply(input)),
+    putBack: (input) => executor.withLock(input.threadId, putBack(input)),
+  });
 });
 
 export const layer = Layer.effect(SessionEditor, make);
