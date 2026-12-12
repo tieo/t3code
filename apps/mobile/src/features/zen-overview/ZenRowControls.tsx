@@ -13,8 +13,8 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { createContext, useContext, useState, useSyncExternalStore } from "react";
-import { View } from "react-native";
+import { createContext, useContext, useSyncExternalStore } from "react";
+import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -28,7 +28,8 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
-  if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return false;
+  if (result._tag !== "Failure") return false;
+  if (isAtomCommandInterrupted(result)) return true;
   Dialog.alert(title, String(squashAtomCommandFailure(result)));
   return true;
 }
@@ -43,6 +44,31 @@ const DECISION_ORDER: Record<ProviderApprovalDecision, number> = {
 };
 
 export const ZenPauseContext = createContext<(() => void) | null>(null);
+
+// A send can outlive its reader or also be visible in the thread's pinned controls.
+const sending = new Set<string>();
+const listeners = new Set<() => void>();
+function subscribeSending(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+function useSubmission(topic: string) {
+  const pending = useSyncExternalStore(subscribeSending, () => sending.has(topic));
+  const submit = async (send: () => Promise<void>) => {
+    if (sending.has(topic)) return;
+    sending.add(topic);
+    for (const listener of listeners) listener();
+    try {
+      await send();
+    } finally {
+      sending.delete(topic);
+      for (const listener of listeners) listener();
+    }
+  };
+  return { pending, submit };
+}
 
 function OptionButtons(props: {
   readonly options: ReadonlyArray<{ readonly key: string; readonly label: string }>;
@@ -59,32 +85,46 @@ function OptionButtons(props: {
     pause?.();
     zenReading.choose(props.topic, value);
   };
-  const [pending, setPending] = useState<string | null>(null);
-  const choose = async (key: string) => {
-    if (pending !== null) return;
-    setPending(key);
-    if (!(await props.onChoose(key))) setPending(null);
-    else zenReading.choose(props.topic, null);
-  };
+  const { pending, submit } = useSubmission(props.topic);
+  const choose = (key: string) =>
+    submit(async () => {
+      if (await props.onChoose(key)) zenReading.choose(props.topic, null);
+    });
   return (
     <View className="gap-2 pt-1.5">
-      {props.options.map((option) => (
-        <Button
-          key={option.key}
-          size="compact"
-          fullWidth
-          tone={selected === option.key ? "primary" : "secondary"}
-          label={option.label}
-          loading={pending === option.key}
-          disabled={props.disabled === true || (pending !== null && pending !== option.key)}
-          onPress={() => setSelected(selected === option.key ? null : option.key)}
-        />
-      ))}
+      {props.options.map((option) => {
+        const checked = selected === option.key;
+        const disabled = props.disabled === true || pending;
+        return (
+          <Pressable
+            key={option.key}
+            accessibilityRole="radio"
+            accessibilityState={{ checked, disabled }}
+            disabled={disabled}
+            onPress={() => setSelected(checked ? null : option.key)}
+            className={
+              checked
+                ? "min-h-14 flex-row items-center gap-3 rounded-2xl border border-primary bg-subtle px-4 py-3"
+                : "min-h-14 flex-row items-center gap-3 rounded-2xl border border-border px-4 py-3 active:bg-subtle"
+            }
+          >
+            <SymbolView
+              name={checked ? "checkmark.circle.fill" : "circle"}
+              size={20}
+              tintColorClassName={checked ? "accent-primary-text" : "accent-icon-muted"}
+            />
+            <Text textRole="body" className={disabled ? "flex-1 text-foreground-muted" : "flex-1"}>
+              {option.label}
+            </Text>
+          </Pressable>
+        );
+      })}
       {selected !== undefined && props.options.some((option) => option.key === selected) ? (
         <Button
           fullWidth
           label={gt`Send answer`}
-          disabled={props.disabled === true || pending !== null}
+          loading={pending}
+          disabled={props.disabled === true || pending}
           tone="primary"
           onPress={() => void choose(selected)}
         />
@@ -122,31 +162,29 @@ function ActControls(props: { readonly item: ZenRowItem }) {
     label: "info item done",
     reportFailure: false,
   });
-  const [pending, setPending] = useState(false);
-  const markDone = async () => {
-    if (pending) return;
-    setPending(true);
-    const result = await done({
-      environmentId: info.environmentId,
-      input: { itemIds: [info.itemId] },
+  const { pending, submit } = useSubmission(props.item.key);
+  const markDone = () =>
+    submit(async () => {
+      const result = await done({
+        environmentId: info.environmentId,
+        input: { itemIds: [info.itemId] },
+      });
+      reportFailure(gt`Could not mark it done`, result);
     });
-    if (reportFailure(gt`Could not mark it done`, result)) setPending(false);
-  };
   const url = props.item.url;
-  // The session ends a phone step once the user has acted, so it has no Done; one the session
-  // never ends can still be dismissed from its menu.
-  if (props.item.step === "phone") {
-    return (
-      <View className="flex-row flex-wrap items-center gap-2 pt-1.5">
-        {url === undefined || !isWebUrl(url) ? null : (
-          <Button
-            size="compact"
-            tone="primary"
-            icon="iphone"
-            label={gt({ context: "verb, opens the page where the user acts" })`Open`}
-            onPress={() => void tryOpenExternalUrl(url)}
-          />
-        )}
+  const phone = props.item.step === "phone";
+  const canOpen = url !== undefined && isWebUrl(url);
+  return (
+    <View className="flex-row flex-wrap items-center gap-2">
+      {canOpen ? (
+        <Button
+          tone="primary"
+          icon={phone ? "iphone" : "arrow.up.right"}
+          label={gt({ context: "verb, opens the page where the user acts" })`Open`}
+          onPress={() => void tryOpenExternalUrl(url)}
+        />
+      ) : null}
+      {phone ? (
         <Menu
           title={gt`Phone step`}
           actions={[
@@ -169,27 +207,14 @@ function ActControls(props: { readonly item: ZenRowItem }) {
             <SymbolView name="ellipsis" size={18} tintColorClassName="accent-icon-muted" />
           </View>
         </Menu>
-      </View>
-    );
-  }
-  return (
-    <View className="flex-row flex-wrap gap-2 pt-1.5">
-      {url === undefined || !isWebUrl(url) ? null : (
+      ) : (
         <Button
-          size="compact"
-          tone="secondary"
-          icon="arrow.up.right"
-          label={gt({ context: "verb, opens the page where the user acts" })`Open`}
-          onPress={() => void tryOpenExternalUrl(url)}
+          tone={canOpen ? "text" : "primary"}
+          label={gt({ context: "verb, marks an action as done" })`Done`}
+          loading={pending}
+          onPress={() => void markDone()}
         />
       )}
-      <Button
-        size="compact"
-        tone="primary"
-        label={gt({ context: "verb, marks an action as done" })`Done`}
-        loading={pending}
-        onPress={() => void markDone()}
-      />
     </View>
   );
 }
@@ -256,36 +281,22 @@ function ApprovalControls(props: { readonly item: ZenRowItem; readonly thread: S
     ]),
   ].sort((left, right) => DECISION_ORDER[left.decision] - DECISION_ORDER[right.decision]);
   return (
-    <View className="gap-1.5">
-      {props.item.text ? (
-        <View className="mt-1.5 rounded-lg bg-subtle px-2.5 py-1.5">
-          <Text
-            textRole="label"
-            numberOfLines={2}
-            ellipsizeMode="middle"
-            className="font-mono text-foreground"
-          >
-            {props.item.text}
-          </Text>
-        </View>
-      ) : null}
-      <OptionButtons
-        topic={props.item.key}
-        options={options.map((option) => ({ key: option.decision, label: option.label }))}
-        disabled={!canRespond || !answer.live}
-        onChoose={async (decision) => {
-          const result = await respond({
-            environmentId: props.thread.environmentId,
-            input: {
-              threadId: props.thread.threadId,
-              requestId,
-              decision: decision as ProviderApprovalDecision,
-            },
-          });
-          return !reportFailure(gt`Failed to submit approval decision.`, result);
-        }}
-      />
-    </View>
+    <OptionButtons
+      topic={props.item.key}
+      options={options.map((option) => ({ key: option.decision, label: option.label }))}
+      disabled={!canRespond || !answer.live}
+      onChoose={async (decision) => {
+        const result = await respond({
+          environmentId: props.thread.environmentId,
+          input: {
+            threadId: props.thread.threadId,
+            requestId,
+            decision: decision as ProviderApprovalDecision,
+          },
+        });
+        return !reportFailure(gt`Failed to submit approval decision.`, result);
+      }}
+    />
   );
 }
 
