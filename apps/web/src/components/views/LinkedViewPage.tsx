@@ -83,18 +83,15 @@ export function LinkedViewPage() {
     frame.current?.contentWindow?.postMessage({ type: "t3:theme", tokens: themeTokens() }, "*");
 
   const onMessage = (event: MessageEvent) => {
-    if (event.source !== frame.current?.contentWindow) return;
+    if (event.source === null || event.source !== frame.current?.contentWindow) return;
     const data = event.data as { type?: unknown; environmentId?: unknown; threadId?: unknown };
-    if (
-      data?.type === "t3:open-thread" &&
-      typeof data.environmentId === "string" &&
-      typeof data.threadId === "string"
-    ) {
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: { environmentId: data.environmentId, threadId: data.threadId },
-      });
-    }
+    if (data?.type !== "t3:open-thread" || typeof data.threadId !== "string") return;
+    const targetEnvironmentId = "environmentId" in data ? data.environmentId : environmentId;
+    if (typeof targetEnvironmentId !== "string") return;
+    void navigate({
+      to: "/$environmentId/$threadId",
+      params: { environmentId: targetEnvironmentId, threadId: data.threadId },
+    });
   };
 
   return (
