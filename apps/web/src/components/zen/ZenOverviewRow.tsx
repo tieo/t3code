@@ -50,6 +50,8 @@ import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
+import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
+import { ZenOption } from "./ZenOption";
 import { EtaHistoryTrigger } from "./ZenEtaHistory";
 import { useZenNow } from "./useZenQueue";
 import { formatMinutes, minutesSince } from "./zenOverview.logic";
@@ -281,38 +283,73 @@ function RowQuestion({
   const respond = useOrchestrationCommand(threadEnvironment.respondToUserInput, {
     reportFailure: false,
   });
-  const [picked, setPicked] = useState<string | null>(null);
-  if (!answer.live) return null;
-  const pick = async (value: string) => {
-    setPicked(value);
-    const result = await respond({
-      environmentId: thread.environmentId,
-      input: {
-        threadId: thread.threadId,
-        requestId,
-        answers: { [answer.questionId]: value },
-      },
-    });
-    if (result._tag === "Failure") setPicked(null);
-  };
+  const gt = useGT();
+  const key = JSON.stringify([thread.environmentId, thread.threadId, requestId, answer.questionId]);
+  const draft = useReading((state) => state.drafts[key]);
+  const selected = answer.options.find(
+    (option) => (option.value ?? option.label) === draft?.option,
+  );
+  const locked =
+    !canRespond || !answer.live || draft?.status === "sending" || draft?.status === "sent";
   return (
-    <div className="flex flex-wrap gap-1.5">
+    <div className="grid gap-2">
       {answer.options.map((option, index) => {
         const value = option.value ?? option.label;
         return (
-          <Button
+          <ZenOption
             key={value}
-            size="sm"
-            variant={index === 0 ? "default" : "outline"}
-            disabled={!canRespond || picked !== null}
-            title={option.description}
-            onClick={() => void pick(value)}
-          >
-            {picked === value ? <Spinner /> : null}
-            {option.label}
-          </Button>
+            index={index}
+            label={option.label}
+            description={option.description}
+            recommended={false}
+            certainty={null}
+            multiSelect={false}
+            state={selected === option ? "picked" : "idle"}
+            disabled={locked}
+            onSelect={() =>
+              editZenDraft(key, {
+                option: selected === option ? undefined : value,
+                status: undefined,
+              })
+            }
+          />
         );
       })}
+      {draft?.status ? (
+        <span role="status">
+          {
+            {
+              sent: gt`Sent`,
+              sending: gt`Sending`,
+              failed: gt`Failed`,
+              unknown: gt`Delivery unknown`,
+            }[draft.status]
+          }
+        </span>
+      ) : null}
+      <Button
+        data-zen-primary=""
+        disabled={locked || !selected}
+        onClick={() => {
+          if (!selected) return;
+          void sendZenDraft(key, () =>
+            respond({
+              environmentId: thread.environmentId,
+              input: {
+                threadId: thread.threadId,
+                requestId,
+                answers: { [answer.questionId]: selected.value ?? selected.label },
+              },
+            }),
+          );
+        }}
+      >
+        {draft?.status === "unknown"
+          ? gt`Retry (may duplicate)`
+          : draft?.status === "failed"
+            ? gt`Retry`
+            : gt`Send answer`}
+      </Button>
     </div>
   );
 }
@@ -540,10 +577,10 @@ export function ZenOverviewRow({
         <>
           <p className="pointer-events-none relative m-0 flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground">
             <QuoteIcon aria-hidden className="mt-0.5 size-3 shrink-0 text-owed-foreground" />
-            <span className="line-clamp-2 wrap-anywhere">{top.text}</span>
+            <span className="whitespace-pre-wrap wrap-anywhere">{top.text}</span>
           </p>
           {top.progress !== undefined ? (
-            <p className="pointer-events-none relative m-0 line-clamp-2 text-sm leading-snug text-foreground/85 wrap-anywhere">
+            <p className="relative m-0 whitespace-pre-wrap py-4 text-xl font-medium leading-snug select-text text-foreground/85 wrap-anywhere">
               {top.progress}
             </p>
           ) : null}
@@ -558,16 +595,21 @@ export function ZenOverviewRow({
       {top !== null && top.type === "owed" ? null : top !== null && top.text !== "" ? (
         <p
           className={cn(
-            "pointer-events-none relative m-0 line-clamp-2 text-sm leading-snug wrap-anywhere",
+            "relative m-0 whitespace-pre-wrap py-4 text-xl font-medium leading-snug select-text wrap-anywhere",
             seenResult ? "text-muted-foreground" : "text-foreground/85",
           )}
         >
           {top.text}
         </p>
       ) : top === null && row.turnEnd !== null && row.turnEnd.lastMessage.trim() !== "" ? (
-        <p className="pointer-events-none relative m-0 truncate text-xs text-muted-foreground">
+        <p className="pointer-events-none relative m-0 wrap-anywhere text-xs text-muted-foreground">
           {row.turnEnd.lastMessage}
         </p>
+      ) : null}
+      {top?.infoItem?.answer !== undefined ? (
+        <blockquote className="relative whitespace-pre-wrap rounded-xl bg-muted p-4 text-base wrap-anywhere">
+          {top.infoItem.answer}
+        </blockquote>
       ) : null}
       {top !== null ? (
         <div className="relative flex flex-col gap-1.5 pt-1 empty:hidden">
