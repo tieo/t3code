@@ -424,6 +424,11 @@ export const make = Effect.gen(function* () {
     )
       return;
     const stopped = yield* run(scope.systemctl, ["--user", "stop", "--no-block", unit]);
+    // Systemd can unload an empty scope between the state read and the stop request.
+    if (stopped._tag === "Some" && stopped.value.code === 5) {
+      const afterStop = yield* readScope(scope.systemctl, unit);
+      if (afterStop?.loadState === "not-found") return;
+    }
     if (stopped._tag === "None" || stopped.value.code !== 0) {
       yield* Effect.logWarning("Could not stop an exited agent's scope", {
         unit,
