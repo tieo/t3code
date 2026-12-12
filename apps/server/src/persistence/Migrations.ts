@@ -149,6 +149,7 @@ import Migration0135 from "./Migrations/135_ExportOrderRestamp.ts";
 import Migration0136 from "./Migrations/136_LinkerOutbox.ts";
 import Migration0137 from "./Migrations/137_LinkerSendHardening.ts";
 import Migration0138 from "./Migrations/138_NetworkResume.ts";
+import Migration0139 from "./Migrations/139_SeatFailureIndex.ts";
 import Migration0140 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
 import Migration0141 from "./Migrations/135_ScheduledTaskGateScript.ts";
 
@@ -292,6 +293,7 @@ const migrationEntries = [
   [136, "LinkerOutbox", Migration0136],
   [137, "LinkerSendHardening", Migration0137],
   [138, "NetworkResume", Migration0138],
+  [139, "SeatFailureIndex", Migration0139],
   [140, "RefreshLinkLabelSearchText", Migration0140],
   [141, "ScheduledTaskGateScript", Migration0141],
 ] as const;
