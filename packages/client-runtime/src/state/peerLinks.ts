@@ -1,5 +1,13 @@
+import type { createEnvironmentSessionAtoms } from "./session.ts";
+import type { HandoffRequestItem } from "../handoffRequest.ts";
+import { offersLinkedEnvironments } from "../linkRequest.ts";
 import {
   type EnvironmentId,
+  type ServerConfig,
+  type ModelSelection,
+  type ProjectId,
+  AuthAccessReadScope,
+  sessionGrantsScope,
   isMovedThreadId,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
@@ -18,9 +26,12 @@ import {
   followLinkedThread,
   keepLinkedThreadView,
   type LinkedThreadView,
+  type LinkedThreadTarget,
 } from "../linkedThread.ts";
 import { request, subscribe } from "../rpc/client.ts";
 import {
+  runAtomCommand,
+  squashAtomCommandFailure,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   followStreamInEnvironment,
@@ -375,4 +386,70 @@ export function linkThroughRoutes(input: {
     }
   }
   return routes;
+}
+
+/** Check only the destination's link to the source. The reverse link can be absent or revoked. */
+export function createHandoffPullLinks(input: {
+  readonly configs: Atom.Atom<ReadonlyMap<EnvironmentId, ServerConfig>>;
+  readonly session: ReturnType<typeof createEnvironmentSessionAtoms>["sessionStateAtom"];
+  readonly peers: Pick<ReturnType<typeof createPeerLinkEnvironmentAtoms>, "list">;
+  readonly handoff: Pick<ReturnType<typeof createThreadHandoffEnvironmentAtoms>, "pull">;
+}) {
+  return Atom.family((destination: EnvironmentId) =>
+    Atom.make((get) => {
+      const config = get(input.configs).get(destination);
+      if (
+        !config?.environment.capabilities.threadHandoffPull ||
+        !offersLinkedEnvironments(config) ||
+        !get(input.handoff.pull.permissionAtom(destination))
+      )
+        return null;
+      const session = get(input.session(destination));
+      if (session._tag !== "Success" || !sessionGrantsScope(session.value, AuthAccessReadScope))
+        return null;
+      const result = get(input.peers.list({ environmentId: destination, input: {} }));
+      return result._tag === "Success" && !result.waiting ? result.value.links : null;
+    }),
+  );
+}
+
+export function canPullLinkedThread(
+  links: readonly PeerLinkSummary[] | null,
+  source: EnvironmentId,
+  now = DateTime.nowUnsafe(),
+) {
+  const link = links?.find((candidate) => candidate.environmentId === source);
+  return link?.access === "full-access" && peerLinkHealth(link, now).kind === "reachable";
+}
+
+export async function pullLinkedThread(
+  registry: AtomRegistry.AtomRegistry,
+  handoff: Pick<ReturnType<typeof createThreadHandoffEnvironmentAtoms>, "pull">,
+  target: LinkedThreadTarget,
+  request: HandoffRequestItem,
+  projectId: ProjectId,
+  modelSelection: ModelSelection,
+) {
+  const result = await runAtomCommand(
+    registry,
+    handoff.pull,
+    {
+      environmentId: target.viaEnvironmentId,
+      input: {
+        sourceEnvironmentId: target.environmentId,
+        threadId: target.threadId,
+        turnItemId: request.id,
+        projectId,
+        modelSelection,
+      },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    const failure = squashAtomCommandFailure(result);
+    return { error: failure instanceof Error ? failure.message : null } as const;
+  }
+  return result.value.state === "departed" && result.value.environmentId === target.viaEnvironmentId
+    ? ({ moved: result.value } as const)
+    : ({ error: result.value.state === "failed" ? result.value.lastError : null } as const);
 }
