@@ -21,6 +21,12 @@ export interface JobSpec {
   readonly cwd: string;
   readonly maxRunMs: number;
   readonly outputCapBytes: number;
+  readonly capacity?: {
+    readonly queueHost: string;
+    readonly excludedHosts: ReadonlyArray<string>;
+    readonly memoryGiB: number;
+    readonly executionMinutes?: number;
+  };
 }
 
 export interface JobRunnerRecord {
@@ -146,7 +152,36 @@ const shellCommand = (spec: JobSpec): [string, ReadonlyArray<string>] => {
   if (spec.platform === "win32")
     return [process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command]];
   // Termux and similar hosts have no /bin/sh, only an `sh` on PATH.
-  return [NodeFS.existsSync("/bin/sh") ? "/bin/sh" : "sh", ["-c", command]];
+  const shell = NodeFS.existsSync("/bin/sh") ? "/bin/sh" : "sh";
+  if (spec.capacity === undefined) return [shell, ["-c", command]];
+  const { queueHost, excludedHosts, memoryGiB, executionMinutes } = spec.capacity;
+  return [
+    shell,
+    [
+      "-c",
+      [
+        "if ! git rev-parse --show-toplevel >/dev/null; then",
+        '  echo "Capacity jobs require a Git worktree." >&2; exit 2',
+        "fi",
+        'if ! host=$(heavy-host --mem "$1" --not "$2"); then',
+        '  host="$3"',
+        "fi",
+        'case "$host" in ""|[![:alnum:]]*|*[![:alnum:].-]*)',
+        '  echo "Capacity host selection returned an invalid host." >&2; exit 2;;',
+        "esac",
+        'case ",$2," in *,"${host%%.*}",*|*,"$host",*)',
+        '  echo "Capacity host selection returned an excluded host." >&2; exit 2;;',
+        "esac",
+        'exec remote-run --host "$host" --mem "$1" --max-time "$4" -- sh -c "$5"',
+      ].join("\n"),
+      "t3-job-capacity",
+      String(memoryGiB),
+      excludedHosts.join(","),
+      queueHost,
+      String(executionMinutes ?? spec.maxRunMs / 60_000),
+      command,
+    ],
+  ];
 };
 
 export function runJob(jobDir: string): Promise<JobStatus> {
