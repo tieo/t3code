@@ -179,8 +179,8 @@ export const zenOverviewAtom = Atom.make((get) => {
 /** Sessions Zen walks through first: what needs the user and results not read yet. */
 export const zenStartCountAtom = Atom.map(zenOverviewAtom, (overview) => overview.start);
 
-/** Answers sent and not yet reflected by the server, by item: the card shows them pending. */
-export const pendingAnswersAtom = Atom.make<ReadonlyMap<InfoItemId, string>>(new Map()).pipe(
+/** Answers sent and not yet reflected by the server, by environment-qualified topic key. */
+export const pendingAnswersAtom = Atom.make<ReadonlyMap<string, string>>(new Map()).pipe(
   Atom.keepAlive,
 );
 

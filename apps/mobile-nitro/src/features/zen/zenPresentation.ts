@@ -1,11 +1,11 @@
 import { formatEta } from "@t3tools/client-runtime/state/info-items";
 import type {
   ZenItemType,
-  ZenOverviewRow,
   ZenRowItem,
   ZenSectionId,
   ZenTick,
 } from "@t3tools/client-runtime/state/zen-overview";
+import { isWebUrl } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -105,35 +105,25 @@ export const isUnreadResult = (item: ZenRowItem) =>
   (item.type === "result" || item.type === "failure") &&
   (item.tick === "stored" || item.tick === "delivered");
 
-/** Everything a row draws, so the native list redraws a cell only when it changed. */
-export function rowVersion(row: ZenOverviewRow, kept: boolean): string {
-  return JSON.stringify([
-    row.section,
-    row.title,
-    row.projectId,
-    row.marks,
-    row.top?.sourceText,
-    row.top?.infoItem?.about,
-    row.top?.infoItem?.earlier,
-    row.top?.infoItem?.answer,
-    row.top?.text,
-    row.history?.map((item) => [item.key, item.text, item.infoItem?.answer, item.infoItem?.about]),
-    row.activity,
-    kept,
-    row.items.map((item) => [
-      item.key,
-      item.infoItem?.about,
-      item.text,
-      item.tick,
-      item.open,
-      item.options,
-      item.eta,
-      item.etaKind,
-      item.overdueMinutes,
-      item.progress,
-      item.owedMinutes,
-      item.stale,
-      item.infoItem?.answer,
-    ]),
-  ]);
+export interface ZenChoice<Value extends string> {
+  readonly value: Value;
+  readonly label: string;
+  readonly description?: string;
+  readonly warning?: string;
+}
+
+export function zenChoiceState<Value extends string>(
+  options: readonly ZenChoice<Value>[],
+  draft: string | undefined,
+  pending: boolean,
+  disabled: boolean,
+) {
+  const selected = options.find((option) => option.value === draft);
+  const locked = pending || disabled;
+  return { selected, locked, send: locked ? undefined : selected };
+}
+
+export function zenActionState(item: Pick<ZenRowItem, "url" | "step">) {
+  const link = item.url && isWebUrl(item.url) ? item.url : undefined;
+  return { link, phone: item.step === "phone", doneTone: link ? "text" : "primary" } as const;
 }
