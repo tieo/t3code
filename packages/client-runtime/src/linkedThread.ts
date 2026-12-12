@@ -1,4 +1,6 @@
 import type {
+  ModelSelection,
+  ServerProviderModel,
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ThreadHistoryPage,
@@ -8,6 +10,8 @@ import type {
   PeerLinkForwardPairingResult,
   ThreadId,
 } from "@t3tools/contracts";
+import { createModelSelection, getProviderOptionCurrentValue } from "@t3tools/shared/model";
+import { isReasoningSelect, selectableProviderOptionChoices } from "./modelTraits.ts";
 import { environmentBasePath } from "@t3tools/shared/advertisedEndpoint";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -748,3 +752,60 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
       );
     }),
   );
+
+/** Only the environment reading this thread can accept a proposal naming itself. */
+export function linkedHandoffProposal(
+  projection: OrchestrationV2ThreadProjection | null,
+  target: Pick<LinkedThreadTarget, "threadId" | "environmentId" | "viaEnvironmentId">,
+) {
+  if (
+    !projection ||
+    projection.thread.id !== target.threadId ||
+    target.environmentId === target.viaEnvironmentId ||
+    projection.thread.archivedAt !== null ||
+    projection.thread.deletedAt !== null ||
+    (projection.thread.handoff && projection.thread.handoff.state !== "failed")
+  )
+    return;
+  const row = projection.visibleTurnItems.findLast(
+    ({ item, visibility, sourceThreadId }) =>
+      visibility === "local" &&
+      sourceThreadId === target.threadId &&
+      item.type === "handoff_request" &&
+      item.threadId === target.threadId &&
+      item.handoffStatus === "pending",
+  );
+  if (
+    row?.item.type !== "handoff_request" ||
+    row.item.environmentId !== target.viaEnvironmentId ||
+    isLinkedThreadWorking(projection)
+  )
+    return;
+  return row.item;
+}
+
+// Pin the effort shown at pick time so a changed provider default cannot change the first turn.
+export function linkedHandoffModel(picked: ModelSelection, models: readonly ServerProviderModel[]) {
+  const model = models.find((candidate) => candidate.slug === picked.model);
+  if (!model) return null;
+  const descriptors = model.capabilities?.optionDescriptors ?? [];
+  const options = [...(picked.options ?? [])];
+  for (const descriptor of descriptors) {
+    if (!isReasoningSelect(descriptor) || options.some((option) => option.id === descriptor.id))
+      continue;
+    const value = getProviderOptionCurrentValue(descriptor);
+    if (value === undefined) return null;
+    options.push({ id: descriptor.id, value });
+  }
+  for (const { id, value } of options) {
+    const descriptor = descriptors.find((candidate) => candidate.id === id);
+    if (
+      !descriptor ||
+      (descriptor.type === "boolean"
+        ? typeof value !== "boolean"
+        : !selectableProviderOptionChoices(descriptor).some((choice) => choice.id === value))
+    )
+      return null;
+  }
+  return createModelSelection(picked.instanceId, picked.model, options);
+}
