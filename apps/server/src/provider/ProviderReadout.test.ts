@@ -82,3 +82,87 @@ it.effect("reports the home each instance really uses on this host beside the co
     ),
   ),
 );
+
+it.effect("exports cached workspace and machine catalogs without provider credentials", () => {
+  const cwd = "/fixture/workspace";
+  const checkedAt = "1970-01-01T00:00:00.000Z";
+  const codex = {
+    ...provider("test-codex", "codex"),
+    checkedAt,
+    skills: [{ name: "machine", enabled: true, path: "/fixture/provider/home/skill" }],
+    slashCommands: [{ name: "compact" }],
+    workspaceSnapshots: [
+      {
+        cwd,
+        checkedAt,
+        slashCommands: [{ name: "resume", description: "Do not export this description" }],
+        skills: [
+          { name: "catch", enabled: true, path: "/fixture/workspace/catch" },
+          {
+            name: "internal",
+            enabled: true,
+            path: "/fixture/workspace/internal",
+            userInvocable: false,
+          },
+        ],
+      },
+    ],
+  } satisfies ServerProvider;
+  const disabled = { ...codex, instanceId: ProviderInstanceId.make("disabled"), enabled: false };
+  const scoped = {
+    ...instance(codex.instanceId, "/fixture/provider/home"),
+    snapshotForCwd: () => Effect.die("catalog export must not run a workspace scan"),
+  };
+  const notObserved = instance("not-observed");
+  return Effect.gen(function* () {
+    const readout = yield* ProviderReadout.ProviderReadout;
+    const result = yield* readout.catalog({ cwd });
+    assert.deepEqual(result.expectedInstances, [
+      codex.instanceId,
+      disabled.instanceId,
+      notObserved.instanceId,
+    ]);
+    assert.deepEqual(result.catalogs[0], {
+      instanceId: codex.instanceId,
+      driver: codex.driver,
+      enabled: true,
+      availability: "available",
+      state: "ready",
+      scope: "workspace",
+      cwd,
+      checkedAt,
+      skills: [
+        { name: "catch", enabled: true, userInvocable: true },
+        { name: "internal", enabled: true, userInvocable: false },
+      ],
+      slashCommands: ["resume"],
+    });
+    assert.strictEqual(result.catalogs[1]?.state, "unavailable");
+    const pending = yield* readout.catalog({ cwd: "/fixture/uncached" });
+    assert.strictEqual(pending.catalogs[0]?.state, "pending");
+    assert.strictEqual(pending.catalogs[0]?.scope, "machine");
+    assert.isNull(pending.catalogs[0]?.cwd);
+    const machine = yield* readout.catalog({});
+    assert.strictEqual(machine.catalogs[0]?.state, "ready");
+    assert.deepEqual(machine.catalogs[0]?.skills, [
+      { name: "machine", enabled: true, userInvocable: true },
+    ]);
+  }).pipe(
+    Effect.provide(
+      ProviderReadout.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Effect.succeed([codex, disabled]),
+              streamChanges: Stream.never,
+            }),
+            Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+              listInstances: Effect.succeed([scoped, notObserved]),
+            }),
+            ServerSettings.ServerSettingsService.layerTest({}),
+          ),
+        ),
+      ),
+    ),
+  );
+});

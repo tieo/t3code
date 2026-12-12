@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
@@ -76,6 +77,30 @@ const printText = (readout: ProvidersReadout) =>
     );
   }).pipe(Effect.asVoid);
 
+const withLocalProviderServer = Effect.fn("cli.providers.localServer")(function* <A, E, R>(
+  flags: { readonly baseDir: Option.Option<string> },
+  read: (origin: string) => Effect.Effect<A, E, R>,
+) {
+  const logLevel = yield* GlobalFlag.LogLevel;
+  const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
+  const minimumLogLevel = "Error" as const;
+  return yield* Effect.gen(function* () {
+    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+    if (Option.isNone(runtimeState)) {
+      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
+    }
+    return yield* read(runtimeState.value.origin);
+  }).pipe(
+    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
+    Effect.provide(
+      EnvironmentAuth.layerRuntime.pipe(
+        Layer.provide(ServerConfig.layer(config)),
+        Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
+      ),
+    ),
+  );
+});
+
 const runProviders = Effect.fn("cli.providers")(function* (flags: {
   readonly baseDir: Option.Option<string>;
   readonly environment: Option.Option<string>;
@@ -96,56 +121,75 @@ const runProviders = Effect.fn("cli.providers")(function* (flags: {
       }),
     );
   }
-  const logLevel = yield* GlobalFlag.LogLevel;
-  const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: true });
-  const minimumLogLevel = "Error" as const;
-  return yield* Effect.gen(function* () {
-    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-    if (Option.isNone(runtimeState)) {
-      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
-    }
-    const { origin } = runtimeState.value;
-    const unreachable = (cause: unknown) => new ThreadServerUnreachableError({ origin, cause });
-    const readWith = (client: RunningServer.ServerClient) => (after: string | undefined) =>
-      client.providers
-        .readout({ headers: {}, query: after === undefined ? {} : { after } })
-        .pipe(Effect.timeout(READ_TIMEOUT), Effect.mapError(unreachable));
+  return yield* withLocalProviderServer(
+    flags,
+    Effect.fnUntraced(function* (origin) {
+      const unreachable = (cause: unknown) => new ThreadServerUnreachableError({ origin, cause });
+      const readWith = (client: RunningServer.ServerClient) => (after: string | undefined) =>
+        client.providers
+          .readout({ headers: {}, query: after === undefined ? {} : { after } })
+          .pipe(Effect.timeout(READ_TIMEOUT), Effect.mapError(unreachable));
 
-    if (!flags.watch) {
-      const readout = yield* RunningServer.serverClient(origin, [AuthOrchestrationReadScope]).pipe(
-        Effect.mapError(unreachable),
-        Effect.flatMap((client) => readWith(client)(undefined)),
-      );
-      return yield* flags.json ? printJson(readout) : printText(readout);
-    }
-
-    let seen: string | undefined;
-    // Each pass holds one session; it reads until the session nears its end, then signs in again.
-    const pass = Effect.gen(function* () {
-      const client = yield* RunningServer.serverClient(origin, [AuthOrchestrationReadScope]).pipe(
-        Effect.mapError(unreachable),
-      );
-      const read = readWith(client);
-      const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(SESSION_REUSE);
-      while ((yield* Clock.currentTimeMillis) < until) {
-        const readout = yield* read(seen);
-        if (readout.revision !== seen) {
-          seen = readout.revision;
-          yield* printJson(readout);
-        }
+      if (!flags.watch) {
+        const readout = yield* RunningServer.serverClient(origin, [
+          AuthOrchestrationReadScope,
+        ]).pipe(
+          Effect.mapError(unreachable),
+          Effect.flatMap((client) => readWith(client)(undefined)),
+        );
+        return yield* flags.json ? printJson(readout) : printText(readout);
       }
-    });
-    return yield* Effect.forever(pass);
-  }).pipe(
-    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
-    Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
-        Layer.provide(ServerConfig.layer(config)),
-        Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
-      ),
-    ),
+
+      let seen: string | undefined;
+      // Each pass holds one session; it reads until the session nears its end, then signs in again.
+      const pass = Effect.gen(function* () {
+        const client = yield* RunningServer.serverClient(origin, [AuthOrchestrationReadScope]).pipe(
+          Effect.mapError(unreachable),
+        );
+        const read = readWith(client);
+        const until = (yield* Clock.currentTimeMillis) + Duration.toMillis(SESSION_REUSE);
+        while ((yield* Clock.currentTimeMillis) < until) {
+          const readout = yield* read(seen);
+          if (readout.revision !== seen) {
+            seen = readout.revision;
+            yield* printJson(readout);
+          }
+        }
+      });
+      return yield* Effect.forever(pass);
+    }),
   );
 });
+
+const catalogCommand = Command.make("catalog", {
+  ...projectLocationFlags,
+  cwd: Flag.String("cwd").pipe(
+    Flag.withDescription("Read the cached composer catalog for this workspace directory."),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription("Print the cached provider skill and slash command catalogs as JSON."),
+  Command.withHandler((flags) =>
+    withLocalProviderServer(
+      flags,
+      Effect.fn("cli.providers.catalog")(function* (origin) {
+        const path = yield* Path.Path;
+        const cwd = Option.map(flags.cwd, (value) => path.resolve(value));
+        const result = yield* RunningServer.serverClient(origin, [AuthOrchestrationReadScope]).pipe(
+          Effect.flatMap((client) =>
+            client.providers.catalog({
+              headers: {},
+              query: Option.match(cwd, { onNone: () => ({}), onSome: (cwd) => ({ cwd }) }),
+            }),
+          ),
+          Effect.timeout(READ_TIMEOUT),
+          Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })),
+        );
+        yield* printJson(result);
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
 
 const instanceFlag = Flag.String("instance").pipe(
   Flag.withSchema(ProviderInstanceId),
@@ -400,5 +444,5 @@ export const providersCommand = Command.make("providers", {
     "Each provider instance's signed-in account, home and usage limits, read from the running server.",
   ),
   Command.withHandler((flags) => runProviders(flags).pipe(reportThreadErrors)),
-  Command.withSubcommands([addCommand, signInCommand]),
+  Command.withSubcommands([addCommand, signInCommand, catalogCommand]),
 );
