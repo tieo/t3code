@@ -1,6 +1,8 @@
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import {
   connectLinkedThread,
+  linkedConnectState,
+  type LinkedEnvironmentConnectState,
   type LinkedThreadTarget,
   waitForPresent,
 } from "@t3tools/client-runtime/linked-thread";
@@ -41,12 +43,6 @@ export function useLinkedThreadReach(
   const links = useLinkedEnvironments(remote.length > 0 ? environmentId : null, remote);
   return { ownConnection, isLinked: (id: EnvironmentId) => links.has(id) };
 }
-
-export type LinkedEnvironmentConnectState =
-  | { readonly phase: "idle" | "connecting" }
-  | { readonly phase: "unreachable"; readonly label: string }
-  /** The linking environment forwards it once given a pairing code minted on the linked machine. */
-  | { readonly phase: "code" | "code_refused"; readonly label: string };
 
 /**
  * Connects this app to the environment `target` lives in. One step when the linking environment
@@ -92,19 +88,14 @@ export function useConnectLinkedEnvironment(target: LinkedThreadTarget) {
         return result._tag === "Success";
       },
     });
-    setState(
-      outcome.type === "unreachable"
-        ? { phase: "unreachable", label: outcome.label }
-        : outcome.type === "forward_code"
-          ? { phase: outcome.refused ? "code_refused" : "code", label: outcome.label }
-          : { phase: "idle" },
-    );
-    if (outcome.type === "manual") {
-      setPrefill({ environmentId: target.environmentId, label: outcome.label, host: outcome.host });
+    const next = linkedConnectState(outcome);
+    setState(next);
+    if (next.phase === "manual") {
+      setPrefill({ environmentId: target.environmentId, label: next.label, host: next.host });
     }
     return outcome;
   };
-  return { state, connect };
+  return { state, connect, mayPair };
 }
 
 /**
