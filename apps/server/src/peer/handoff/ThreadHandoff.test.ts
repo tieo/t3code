@@ -1286,17 +1286,12 @@ it.live("pulls an approved proposal over the destination's only link and replays
             Layer.succeed(ThreadHandoff.ThreadHandoff, {
               ...source.handoff,
               answerPull: (caller, request) =>
-                source.handoff
-                  .answerPull(caller, request)
-                  .pipe(
-                    Effect.flatMap((bytes) =>
-                      request.step === "complete"
-                        ? Ref.getAndSet(loseReceipt, false).pipe(
-                            Effect.map((drop) => (drop ? bytes.subarray(0, 4) : bytes)),
-                          )
-                        : Effect.succeed(bytes),
-                    ),
-                  ),
+                Effect.gen(function* () {
+                  const bytes = yield* source.handoff.answerPull(caller, request);
+                  return request.step === "complete" && (yield* Ref.getAndSet(loseReceipt, false))
+                    ? bytes.subarray(0, 4)
+                    : bytes;
+                }),
             }),
           ),
         ),
@@ -1373,10 +1368,13 @@ it.live("pulls an approved proposal over the destination's only link and replays
         projectId: project.id,
       };
       expect((yield* read).thread.handoff).toBeUndefined();
-      yield* Effect.flip(target.pull.pull(input));
+      expect((yield* Effect.flip(target.pull.pull(input))).message).toContain("current turn");
       yield* Deferred.succeed(finish, undefined);
       yield* idle(source.orchestrator, threadId);
       yield* fs.writeFileString(path.join(laptopRepo, "notes.md"), "work");
+      const supported = yield* Ref.getAndSet(peer.descriptor, laptop);
+      expect((yield* Effect.flip(target.pull.pull(input))).message).toContain("Update");
+      yield* Ref.set(peer.descriptor, supported);
       const [session] = yield* peer.linkedSessions;
       const access = (level: "read-only" | "full-access") =>
         peer.auth.setClientAccess(AuthEnvironmentScope.literals, session!.sessionId, level);
@@ -1395,7 +1393,9 @@ it.live("pulls an approved proposal over the destination's only link and replays
       );
       expect(denied.reason).toBe("refused");
       expect((yield* read).thread.handoff).toBeUndefined();
-      yield* Effect.flip(target.pull.pull({ ...input, modelSelection }));
+      expect(
+        (yield* Effect.flip(target.pull.pull({ ...input, modelSelection }))).message,
+      ).toContain("unavailable");
       expect((yield* read).thread.handoff).toBeUndefined();
       const lost = yield* Effect.flip(target.pull.pull(input));
       expect(lost.reason, lost.message).toBe("failed");
@@ -1426,6 +1426,18 @@ it.live("pulls an approved proposal over the destination's only link and replays
       expect(yield* target.pull.pull(input)).toEqual(moved);
       expect((yield* target.orchestrator.getThreadProjection(moved.threadId)).runs).toHaveLength(1);
       expect(yield* source.links.list).toEqual([]);
+      // A replacement session naming the same environment cannot collect the receipt or files.
+      const replacement = yield* layerLinkingEnvironment(box).pipe(Layer.build);
+      const replacementLinks = Context.get(replacement, PeerLinks.PeerLinks);
+      yield* linkTo(replacementLinks, peer, "full-access");
+      const second = yield* replacementLinks.resolve(laptop.environmentId);
+      for (const step of ["prepare", "export"] as const) {
+        const error = yield* PullProtocol.exchange(second, { ...input, step }).pipe(
+          Effect.provide(FetchHttpClient.layer),
+          Effect.flip,
+        );
+        expect(error.reason).toBe("refused");
+      }
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
