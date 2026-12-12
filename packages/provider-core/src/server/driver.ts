@@ -56,6 +56,7 @@ export interface ProviderInstance {
   readonly snapshot: ManagedServerProvider;
   readonly snapshotForCwd?: (
     cwd: string,
+    options?: { readonly catalogOnly?: boolean },
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
   /**
    * Modes this instance offers that cannot run in `cwd`. Must stay cheap: clients ask whenever a
