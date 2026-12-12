@@ -4097,6 +4097,9 @@ export default function ChatView(props: ChatViewProps) {
                     citationRequest={citationRequest}
                     citationHistory={citationHistory}
                     onCiteAssistantText={citeAssistantTextStable}
+                    {...(sideChat.available && sideChatDisabledReason === null
+                      ? { onAskAssistantTextInSideChat: askInSideChatStable }
+                      : {})}
                     onReplyToResponse={replyToResponseStable}
                     {...(activeProject && !runsOutsideHostCheckout
                       ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }

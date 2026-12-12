@@ -3926,7 +3926,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         followsGroupDrag={outline !== undefined && outline === draggedOutline}
                         dragInGroup={
                           dragState?.activeKey === threadKey && !isContextDrag
-                            ? dragState.targetSection !== "settled" && dragState.targetGroup !== null
+                            ? dragState.targetSection !== "settled" &&
+                              dragState.targetGroup !== null
                             : null
                         }
                         activeGroup={outline?.active}
@@ -4064,12 +4065,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     grouped
                       ? "outline"
                       : folderRow
-                      ? folderRowsMultiline
-                        ? "folder-multiline"
-                        : "folder"
-                      : section === "active" || section === "pinned" || section === "working"
-                        ? "card"
-                        : "slim";
+                        ? folderRowsMultiline
+                          ? "folder-multiline"
+                          : "folder"
+                        : section === "active" || section === "pinned" || section === "working"
+                          ? "card"
+                          : "slim";
                   // The shelves sit at the bottom of a short list, as the first shelf's top margin did.
                   let shelfSpacerAdded = false;
                   const addShelfSpacer = () => {
@@ -4090,9 +4091,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           canSettle={canOperateThreads(outline.members, true)}
                           canPin={
                             pinTargets.length > 0 &&
-                            pinTargets.every((member) =>
-                              serverConfigs.has(member.environmentId),
-                            ) &&
+                            pinTargets.every((member) => serverConfigs.has(member.environmentId)) &&
                             canOperateThreads(pinTargets)
                           }
                           onPin={pinThreadGroup}
