@@ -3318,6 +3318,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly uuid: string;
     readonly error:
       | "authentication_failed"
+      | "billing_error"
       | "invalid_request"
       | "rate_limit"
       | "server_error"
@@ -8054,6 +8055,53 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.include(terminal.failure.message, configDir);
       assert.include(terminal.failure.message, JSON.stringify(cwd));
       assert.notInclude(terminal.failure.message, "repeated API errors");
+      assert.equal(terminal.failure.class, "seat_unavailable");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("fails a refused Claude subscription as an unusable seat", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-billing-refused"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      const refusal =
+        "Claude Code can't use your Claude subscription, usually because a payment is past due";
+      yield* Queue.offerAll(harness.sdkMessages, [
+        makeAssistantErrorFrame({
+          uuid: "00000000-0000-4000-8000-000000000616",
+          error: "billing_error",
+          text: refusal,
+        }),
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000617",
+          result: refusal,
+          isError: true,
+        }),
+      ]);
+
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, "seat_unavailable");
+      assert.include(terminal.failure.message, "payment is past due");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

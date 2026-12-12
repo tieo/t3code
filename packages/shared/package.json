@@ -36,6 +36,10 @@
       "types": "./src/authScopeOptions.ts",
       "import": "./src/authScopeOptions.ts"
     },
+    "./providerSeatFailure": {
+      "types": "./src/providerSeatFailure.ts",
+      "import": "./src/providerSeatFailure.ts"
+    },
     "./providerNetworkFailure": {
       "types": "./src/providerNetworkFailure.ts",
       "import": "./src/providerNetworkFailure.ts"

@@ -259,8 +259,22 @@ export const LIMIT_CHAIN_COMMAND_PREFIX = "limit-chain:";
  */
 export const UNKNOWN_RESET_HOLD_MS = 30 * 60_000;
 
+/** Command id prefix of the continue that follows a seat failure's move, so a later sweep knows it was its own. */
+export const SEAT_FAILURE_COMMAND_PREFIX = "seat-failure:";
+
+/**
+ * How long a seat-unavailable failure counts: it sends its thread to another seat and keeps the
+ * seat off the thread's later picks. An older failure says nothing about the seat now, and
+ * continuing days-old work unasked would surprise the user.
+ */
+export const SEAT_FAILURE_WINDOW_MS = 6 * 60 * 60_000;
+
 export interface ProjectionSeatMoveContext {
   readonly failedInstanceId: ProviderInstanceId;
+  /** Instances a seat-unavailable failure of this thread named within {@link SEAT_FAILURE_WINDOW_MS}. */
+  readonly deadInstances?: ReadonlyArray<ProviderInstanceId>;
+  /** Every instance the thread has run on, to name the group of a seat that no longer exists. */
+  readonly threadInstances?: ReadonlyArray<ProviderInstanceId>;
   /** The model the failed run used, when its run records one. */
   readonly failedModel?: string;
   readonly currentModelSelection: OrchestrationV2ThreadShell["modelSelection"];
@@ -887,6 +901,10 @@ export interface ProjectionStoreV2Shape {
   readonly findThread: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread | null, ProjectionStoreV2Error>;
+  /**
+   * Usage-limited threads, and with them threads whose latest run failed on the seat, not the
+   * request (`lastErrorClass: "seat_unavailable"`, within {@link SEAT_FAILURE_WINDOW_MS}).
+   */
   readonly getLimitRecoveryCandidates: (options: {
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
@@ -6267,7 +6285,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
     );
 
-    const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
+    const getUsageLimitCandidates = Effect.fn("ProjectionStore.getUsageLimitCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
           readonly payload_json: string;
@@ -6453,6 +6471,102 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
+    const getSeatFailureCandidates = Effect.fn("ProjectionStore.getSeatFailureCandidates")(
+      function* (options: { readonly now: DateTime.Utc }) {
+        const nowIso = DateTime.formatIso(options.now);
+        const rows = yield* sql<{
+          readonly payload_json: string;
+          readonly run_id: string;
+          readonly completed_at: string | null;
+          readonly failure_payload_json: string;
+        }>`
+          SELECT t.payload_json, r.run_id, r.completed_at, item.payload_json AS failure_payload_json
+          FROM orchestration_v2_projection_threads t
+          INNER JOIN orchestration_v2_projection_runs r ON r.run_id = (
+            SELECT latest.run_id FROM orchestration_v2_projection_runs latest
+            WHERE latest.thread_id = t.thread_id
+              AND latest.status <> 'queued'
+              AND NOT (
+                latest.status = 'cancelled'
+                AND json_extract(latest.payload_json, '$.startedAt') IS NULL
+              )
+            -- latestExecutedRun: the run that ended last (runRanAfter).
+            ORDER BY latest.completed_at IS NULL DESC, latest.completed_at DESC,
+              latest.ordinal DESC, latest.run_id DESC
+            LIMIT 1
+          ) AND r.status = 'failed'
+          INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
+            SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
+            WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
+              AND error.type = 'error' AND error.status = 'failed'
+              AND error.node_id IS json_extract(r.payload_json, '$.rootNodeId')
+            ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+            LIMIT 1
+          )
+          WHERE t.deleted_at IS NULL
+            -- Spelled as in 139_SeatFailureIndex so the partial index serves the scan.
+            AND t.thread_id IN (
+              SELECT failure.thread_id FROM orchestration_v2_projection_turn_items failure
+              WHERE failure.type = 'error' AND failure.status = 'failed'
+                AND CASE WHEN json_valid(failure.payload_json) THEN
+                  json_extract(failure.payload_json, '$.failure.class') = 'seat_unavailable'
+                  ELSE 0 END
+            )
+            AND t.archived_at IS NULL
+            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            AND json_valid(item.payload_json)
+            AND json_extract(item.payload_json, '$.failure.class') = 'seat_unavailable'
+            AND julianday(r.completed_at) + ${SEAT_FAILURE_WINDOW_MS / 86_400_000} > julianday(${nowIso})
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+              WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+            )
+            -- A subagent of a settled, archived or deleted parent is abandoned work.
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_threads parent
+              WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+                AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
+                AND (
+                  json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                  OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
+                  OR parent.deleted_at IS NOT NULL
+                )
+            )
+          ORDER BY t.thread_id
+        `;
+        const candidates: Array<ProjectionLimitRecoveryCandidate> = [];
+        for (const row of rows) {
+          const thread = yield* decodeThreadPayload(row.payload_json);
+          candidates.push({
+            id: thread.id,
+            status: "failed",
+            lastErrorClass: "seat_unavailable",
+            usageLimitResetAt: null,
+            latestRunId: RunId.make(row.run_id),
+            latestRunCompletedAt:
+              row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
+            updatedAt: thread.updatedAt,
+            archivedAt: thread.archivedAt,
+            settledOverride: thread.settledOverride,
+            pendingRuntimeRequest: null,
+            limitRecovery: thread.limitRecovery ?? null,
+            snoozedUntil: thread.snoozedUntil ?? null,
+            ...(thread.lineage.relationshipToParent === "subagent" ? { delegate: true } : {}),
+          });
+        }
+        return candidates;
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
+    const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
+      function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
+        const limited = yield* getUsageLimitCandidates(options);
+        const seatFailed = yield* getSeatFailureCandidates(options);
+        return [...limited, ...seatFailed];
+      },
+    );
+
     const getSeatMoveContext = Effect.fn("ProjectionStore.getSeatMoveContext")(
       function* (input: Parameters<ProjectionStoreV2Shape["getSeatMoveContext"]>[0]) {
         const threadRows = yield* sql<{
@@ -6472,6 +6586,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         if (row === undefined || row.failed_instance_id === null) return null;
         const thread = yield* decodeThreadPayload(row.payload_json);
         const limitedInstances = yield* readThreadUsageLimits(input);
+        const deadRows = yield* sql<{ readonly instance_id: string | null }>`
+          SELECT DISTINCT json_extract(run.payload_json, '$.providerInstanceId') AS instance_id
+          FROM orchestration_v2_projection_turn_items failure
+          INNER JOIN orchestration_v2_projection_runs run ON run.run_id = failure.run_id
+          -- Spelled as in 139_SeatFailureIndex so the partial index serves it.
+          WHERE failure.type = 'error' AND failure.status = 'failed'
+            AND CASE WHEN json_valid(failure.payload_json) THEN
+              json_extract(failure.payload_json, '$.failure.class') = 'seat_unavailable'
+              ELSE 0 END
+            AND failure.thread_id = ${input.threadId}
+            AND julianday(run.completed_at) + ${SEAT_FAILURE_WINDOW_MS / 86_400_000} > julianday(${DateTime.formatIso(input.now)})
+        `;
+        const instanceRows = yield* sql<{ readonly instance_id: string | null }>`
+          SELECT DISTINCT json_extract(payload_json, '$.providerInstanceId') AS instance_id
+          FROM orchestration_v2_projection_runs
+          WHERE thread_id = ${input.threadId}
+        `;
+        const instanceIds = (rows: ReadonlyArray<{ readonly instance_id: string | null }>) =>
+          rows.flatMap((entry) =>
+            entry.instance_id === null ? [] : [ProviderInstanceId.make(entry.instance_id)],
+          );
         const lastChange = yield* sql<{ readonly command_id: string | null }>`
           SELECT command_id FROM orchestration_v2_events
           WHERE thread_id = ${input.threadId}
@@ -6485,6 +6620,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ...(row.failed_model === null ? {} : { failedModel: row.failed_model }),
           currentModelSelection: thread.modelSelection,
           limitedInstances,
+          deadInstances: instanceIds(deadRows),
+          threadInstances: instanceIds(instanceRows),
           ...(thread.projectId === undefined ? {} : { projectId: thread.projectId }),
           runtimeMode: thread.runtimeMode,
           movedByServer:
