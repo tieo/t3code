@@ -1,4 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
+import { linkedConnectState } from "@t3tools/client-runtime/linked-thread";
+import { ForwardPairingForm } from "../ForwardPairingForm";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -891,7 +893,7 @@ function AddThroughLink({
   const gt = useGT();
   const connect = useLinkedEnvironmentConnector(viaEnvironmentId);
   const [phase, setPhase] = useState<
-    "idle" | "connecting" | "unreachable" | "code" | "code_refused"
+    "idle" | "connecting" | "unreachable" | "code" | "code_refused" | "blocked" | "failed"
   >("idle");
   const [code, setCode] = useState("");
   const run = async (forwardPairingCode?: string) => {
@@ -901,65 +903,35 @@ function AddThroughLink({
       label,
       ...(forwardPairingCode === undefined ? {} : { forwardPairingCode }),
     });
-    switch (outcome.type) {
-      case "unreachable":
-        setPhase("unreachable");
-        return;
-      case "forward_code":
-        setPhase(outcome.refused ? "code_refused" : "code");
-        return;
-      case "manual":
-        setPhase("idle");
-        onManual({ environmentId, label: outcome.label, host: outcome.host });
-        return;
-      case "connected":
-        // The machine turns into a saved environment of this client and this panel goes.
-        setPhase("idle");
-        return;
+    const next = linkedConnectState(outcome);
+    if (next.phase === "manual") {
+      setPhase("idle");
+      onManual({ environmentId, label: next.label, host: next.host });
+    } else {
+      setPhase(next.phase);
     }
   };
   const connecting = phase === "connecting";
   if (phase === "code" || phase === "code_refused" || (connecting && code.trim() !== "")) {
-    const trimmed = code.trim();
     return (
-      <form
-        className="flex flex-wrap items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (trimmed !== "") void run(trimmed);
-        }}
-      >
-        {phase === "code_refused" ? (
-          <span className="inline-flex items-center gap-1 text-warning">
-            <TriangleAlertIcon className="size-3" />
-            {gt`${{ label }} did not take that code`}
-          </span>
-        ) : null}
-        <Input
-          size="sm"
-          className="w-48"
-          autoFocus
-          aria-label={gt`Pairing code from ${{ label }}`}
-          placeholder={gt`Pairing code from ${{ label }}`}
-          value={code}
-          disabled={connecting}
-          onChange={(event) => setCode(event.target.value)}
-        />
-        <Button
-          size="xs"
-          type="submit"
-          disabled={connecting || trimmed === ""}
-          title={gt`Connect to ${{ label }} through ${{ via: viaLabel }} with this code`}
-        >
-          {connecting ? <Spinner size="xs" /> : <ArrowRightIcon className="size-3" />}
-          {gt({ context: "verb, connect to a machine" })`Connect`}
-        </Button>
-      </form>
+      <ForwardPairingForm
+        label={label}
+        viaLabel={viaLabel}
+        code={code}
+        setCode={setCode}
+        connecting={connecting}
+        refused={phase === "code_refused"}
+        onConnect={(value) => void run(value)}
+      />
     );
   }
   return (
     <>
-      {phase === "unreachable" ? (
+      {phase === "blocked" || phase === "failed" ? (
+        <span className="text-warning">
+          {phase === "blocked" ? gt`Limited permissions` : gt`Connection failed`}
+        </span>
+      ) : phase === "unreachable" ? (
         <span className="inline-flex items-center gap-1 text-warning">
           <TriangleAlertIcon className="size-3" />
           {gt`${{ via: viaLabel }} cannot reach it now`}

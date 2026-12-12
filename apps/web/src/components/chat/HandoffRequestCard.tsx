@@ -44,12 +44,12 @@ export function HandoffRequestCard(props: {
   readonly visibility: OrchestrationV2ProjectedTurnItem["visibility"];
 }) {
   const m = useMessages();
-  const display = handoffRequestDisplay(props.item, props.visibility, m);
+  const canMove = useAtomValue(canMoveThreadsAtom(props.environmentId));
+  const display = handoffRequestDisplay(props.item, props.visibility, canMove, m);
   if (display.kind === "pending") {
     return <PendingHandoffRequest environmentId={props.environmentId} item={props.item} />;
   }
-  const Icon =
-    display.kind === "pending-elsewhere" ? LockIcon : display.accepted ? CheckIcon : MinusIcon;
+  const Icon = display.kind !== "answered" ? LockIcon : display.accepted ? CheckIcon : MinusIcon;
   return (
     <WorkLogRow
       data-v2-item-type={props.item.type}
@@ -70,7 +70,6 @@ function PendingHandoffRequest(props: {
   const gt = useGT();
   const m = useMessages();
   const { item } = props;
-  const canMove = useAtomValue(canMoveThreadsAtom(props.environmentId));
   const targets = useEnvironmentQuery(
     threadHandoffEnvironment.options({
       environmentId: props.environmentId,
@@ -107,6 +106,8 @@ function PendingHandoffRequest(props: {
   const toLink = linkable.find((machine) => machine.environmentId === wanted);
   const chosen = toLink === undefined ? handoffRequestTarget(options, wanted) : undefined;
   const target = toLink ?? chosen;
+  const blocked =
+    target === undefined ? options.find((option) => option.environmentId === wanted) : undefined;
   const suggestedProject =
     target?.environmentId === item.environmentId ? item.projectId : undefined;
   const needsProject =
@@ -116,7 +117,7 @@ function PendingHandoffRequest(props: {
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
     needsProject,
-    submitting || !canMove,
+    submitting,
     chosen?.projectChoices,
   );
 
@@ -133,7 +134,7 @@ function PendingHandoffRequest(props: {
     const failure = squashAtomCommandFailure(result);
     setError(failure instanceof Error ? failure.message : gt`The thread could not be moved.`);
   };
-  const disabled = submitting || !canMove;
+  const disabled = submitting;
 
   const move = (environmentId: EnvironmentId, projectId?: ProjectId) =>
     start({
@@ -217,7 +218,7 @@ function PendingHandoffRequest(props: {
         <SelectTrigger size="sm" aria-label={gt`Machine to continue on`}>
           <SelectValue>
             {target?.label ??
-              (targets.data === null && targets.error === null
+              (targets.data === null && targets.isPending && targets.error === null
                 ? gt`Asking linked machines…`
                 : gt`Choose a machine`)}
           </SelectValue>
@@ -241,6 +242,20 @@ function PendingHandoffRequest(props: {
           ))}
         </SelectPopup>
       </Select>
+      {blocked?.reason ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {blocked.label}: {blocked.reason}
+        </p>
+      ) : targets.data !== null && options.length === 0 && linkable.length === 0 ? (
+        <p className="text-xs text-muted-foreground">{gt`This machine has no linked machines.`}</p>
+      ) : null}
+      {targets.error || blocked || (targets.data === null && !targets.isPending) ? (
+        <div>
+          <Button size="xs" variant="outline" onClick={targets.refresh}>
+            <T>Try again</T>
+          </Button>
+        </div>
+      ) : null}
       {toLink !== undefined ? (
         <div className="flex min-w-0 flex-col gap-2">
           <p className="text-xs text-muted-foreground">
@@ -258,10 +273,6 @@ function PendingHandoffRequest(props: {
       {(error ?? targets.error) !== null ? (
         <p role="alert" className="text-xs text-destructive">
           {error ?? targets.error}
-        </p>
-      ) : !canMove ? (
-        <p className="text-xs text-muted-foreground">
-          <T>Only someone who can run agents on this machine can move it or decline.</T>
         </p>
       ) : null}
       <div className="flex items-center justify-end gap-2">

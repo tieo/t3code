@@ -598,7 +598,49 @@ describe("connectLinkedThread", () => {
 
   it("does not ask the linking environment for a pairing the client may not have", async () => {
     const press = run({ mayPair: false });
-    expect(await press.outcome).toMatchObject({ type: "manual", reason: "pairing_null" });
+    expect(await press.outcome).toMatchObject({ type: "manual", reason: "permission" });
     expect(press.asked).toEqual([]);
   });
+});
+
+it("keeps a relayed handoff read-only until the client can operate the source", async () => {
+  const { handoffRequestDisplay, handoffRequestTarget } = await import("./handoffRequest.ts");
+  const pending = { handoffStatus: "pending" } as const;
+  expect(handoffRequestDisplay(pending, "local", false)).toEqual({
+    kind: "blocked",
+    label: "Read-only",
+  });
+  expect(handoffRequestDisplay(pending, "local", true)).toEqual({ kind: "pending" });
+  expect(handoffRequestDisplay(pending, "inherited", true).kind).toBe("pending-elsewhere");
+  const revoked = {
+    environmentId: EnvironmentId.make("destination"),
+    reason: "The linked environment no longer accepts this link. It may have been revoked there.",
+  };
+  expect(handoffRequestTarget([revoked], revoked.environmentId)).toBeUndefined();
+});
+
+it("keeps a forwarding challenge on the linked thread and avoids empty host forms", async () => {
+  const { linkedConnectState } = await import("./linkedThread.ts");
+  expect(linkedConnectState({ type: "forward_code", label: "Laptop", refused: false })).toEqual({
+    phase: "code",
+    label: "Laptop",
+  });
+  expect(linkedConnectState({ type: "forward_code", label: "Laptop", refused: true }).phase).toBe(
+    "code_refused",
+  );
+  expect(
+    linkedConnectState({ type: "manual", label: "Laptop", host: null, reason: "pairing_null" })
+      .phase,
+  ).toBe("failed");
+  expect(
+    linkedConnectState({ type: "manual", label: "Laptop", host: "https://example.test" }).phase,
+  ).toBe("manual");
+  expect(
+    linkedConnectState({
+      type: "unreachable",
+      label: "Laptop",
+      reason: "forward_unsupported:client_access",
+      probes: 0,
+    }).phase,
+  ).toBe("blocked");
 });

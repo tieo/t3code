@@ -14,13 +14,14 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
 import { useState } from "react";
-import { useRoute } from "nitro-ui-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { peerLinkEnvironment } from "../../state/peerLinks.ts";
+import { prompt } from "../../ui/uikit.ts";
+import { peerLinkEnvironment, useConnectLinkedEnvironment } from "../../state/peerLinks.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -111,7 +112,7 @@ export type LinkedThreadInspectorProps = DetailRoutes["LinkedThread"] & {
 
 /**
  * apps/mobile's LinkedThreadSheet: a linked environment's thread, read through the environment
- * this app is connected to. The app never connects to the linked one, so the view only reads.
+ * this app is connected to until the user pairs with the linked one.
  */
 export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadInspectorProps }) {
   const theme = useTheme();
@@ -127,6 +128,32 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
     label: params.label,
     title: params.title ?? null,
   }));
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const connection = useConnectLinkedEnvironment(target);
+  const phase = connection.state.phase;
+  const connect = async () => {
+    const code =
+      phase === "code" || phase === "code_refused"
+        ? ((
+            await prompt({
+              title: m(msg`Pairing code from ${{ label: target.label }}`),
+              initialValue: "",
+              confirmText: m(msg({ context: "verb, connect to a machine" })`Connect`),
+            })
+          )?.trim() ?? "")
+        : undefined;
+    if (code === "" || !navigation.isFocused()) return;
+    const outcome = await connection.connect(code);
+    if (outcome.type !== "connected" || !navigation.isFocused()) return;
+    const thread = {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+      title: target.title ?? target.label,
+      subtitle: "",
+    };
+    if (inspector) navigation.push("Thread", thread);
+    else navigation.replace("Thread", thread);
+  };
   const [viewTarget] = useState(() => ({
     environmentId: target.viaEnvironmentId,
     input: { environmentId: target.environmentId, threadId: target.threadId },
@@ -248,6 +275,33 @@ export function LinkedThreadScreen(props?: { readonly inspector?: LinkedThreadIn
             ? m(msg`On ${{ label: target.label }} via ${{ via }} · Working`)
             : m(msg`On ${{ label: target.label }} via ${{ via }}`)}
         </Text>
+        {phase === "code_refused" ||
+        phase === "failed" ||
+        phase === "manual" ||
+        phase === "unreachable" ||
+        phase === "blocked" ? (
+          <Text fontSize={13} color={theme.danger}>
+            {phase === "code_refused"
+              ? m(msg`${{ label: target.label }} did not take that code`)
+              : phase === "blocked"
+                ? m(msg("Limited permissions"))
+                : m(msg("Connection failed"))}
+          </Text>
+        ) : null}
+        <Button
+          compact
+          disabled={phase === "connecting" || !connection.mayPair}
+          label={
+            !connection.mayPair
+              ? m(msg("Limited permissions"))
+              : phase === "connecting"
+                ? m(msg`Connecting to ${{ machine: target.label }}…`)
+                : phase === "code" || phase === "code_refused"
+                  ? m(msg`Pairing code from ${{ label: target.label }}`)
+                  : m(msg("Connect to interact"))
+          }
+          onPress={() => void connect()}
+        />
       </View>
     </View>
   );

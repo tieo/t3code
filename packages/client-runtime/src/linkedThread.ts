@@ -101,13 +101,47 @@ export type LinkedEnvironmentConnection =
       readonly type: "manual";
       readonly label: string;
       readonly host: string | null;
-      readonly reason?: "pairing_null";
+      readonly reason?: "pairing_null" | "permission";
     }
   /**
    * The linking environment forwards it once given a pairing code minted on the linked machine;
    * `refused` when the code given was not taken.
    */
   | { readonly type: "forward_code"; readonly label: string; readonly refused: boolean };
+
+export function linkedConnectState(outcome: LinkedEnvironmentConnection) {
+  switch (outcome.type) {
+    case "connected":
+      return { phase: "idle" } as const;
+    case "forward_code":
+      return { phase: outcome.refused ? "code_refused" : "code", label: outcome.label } as const;
+    case "manual":
+      if (outcome.reason === "permission")
+        return { phase: "blocked", label: outcome.label } as const;
+      return outcome.host
+        ? ({ phase: "manual", label: outcome.label, host: outcome.host } as const)
+        : ({ phase: "failed", label: outcome.label } as const);
+    case "unreachable":
+      if (
+        outcome.reason === "forward_unsupported:client_access" ||
+        outcome.reason === "forward_unsupported:refused"
+      ) {
+        return { phase: "blocked", label: outcome.label } as const;
+      }
+      return {
+        phase:
+          outcome.reason === "forward_unsupported:unreachable" ||
+          outcome.reason === "forward_not_requested"
+            ? "unreachable"
+            : "failed",
+        label: outcome.label,
+      } as const;
+  }
+}
+
+export type LinkedEnvironmentConnectState =
+  | ReturnType<typeof linkedConnectState>
+  | { readonly phase: "connecting" };
 
 /**
  * Where the linking environment forwards `path` for this client: on the origin the client reaches
@@ -259,8 +293,8 @@ export type LinkedCommandResult<T> =
   | { readonly _tag: "Failure" };
 
 /**
- * Connects a mobile client to the environment `target` lives in and reports a press that did not
- * end in a connection. Shared by both mobile apps, which supply only how a command runs: the
+ * Connects a client to the environment `target` lives in and reports a press that did not
+ * end in a connection. Shared by the apps, which supply only how a command runs: the
  * forward's pairing code reaches the linking environment, and its address is waited for.
  */
 export async function connectLinkedThread(input: {
@@ -286,6 +320,8 @@ export async function connectLinkedThread(input: {
   }) => Promise<boolean>;
 }): Promise<LinkedEnvironmentConnection> {
   const { target } = input;
+  if (!input.mayPair)
+    return { type: "manual", label: target.label, host: null, reason: "permission" };
   const viaHttpBaseUrl = await input.viaHttpBaseUrl();
   const outcome = await connectLinkedEnvironment({
     label: target.label,
@@ -293,8 +329,6 @@ export async function connectLinkedThread(input: {
       ? {}
       : { forwardPairingCode: input.forwardPairingCode }),
     requestPairing: async () => {
-      // Without it the linking environment refuses; the user can still pair by hand.
-      if (!input.mayPair) return null;
       const result = await input.pairClient({
         environmentId: target.viaEnvironmentId,
         input: { environmentId: target.environmentId },
@@ -302,7 +336,6 @@ export async function connectLinkedThread(input: {
       return result._tag === "Success" ? result.value : null;
     },
     requestForwardPairing: async (pairingCode) => {
-      if (!input.mayPair) return null;
       const result = await input.pairForward({
         environmentId: target.viaEnvironmentId,
         input: {

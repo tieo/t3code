@@ -99,14 +99,14 @@ export function HandoffRequestCard(props: {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }) {
   const m = useMessages();
+  const canMove = useCanMoveThreads(props.environmentId);
   const { item, visibility } = props.projectedItem;
   if (item.type !== "handoff_request") return null;
-  const display = handoffRequestDisplay(item, visibility, m);
+  const display = handoffRequestDisplay(item, visibility, canMove, m);
   if (display.kind === "pending") {
     return <PendingHandoffRequest environmentId={props.environmentId} item={item} />;
   }
-  const icon =
-    display.kind === "pending-elsewhere" ? "lock" : display.accepted ? "checkmark" : "minus";
+  const icon = display.kind !== "answered" ? "lock" : display.accepted ? "checkmark" : "minus";
   return <RequestOutcome icon={icon} label={`${m(TITLE)} · ${display.label}`} />;
 }
 
@@ -117,7 +117,6 @@ function PendingHandoffRequest(props: {
   const theme = useTheme();
   const m = useMessages();
   const { item } = props;
-  const canMove = useCanMoveThreads(props.environmentId);
   const optionsAtom = threadHandoffEnvironment.options({
     environmentId: props.environmentId,
     input: { threadId: item.threadId },
@@ -163,7 +162,7 @@ function PendingHandoffRequest(props: {
     { environmentId: props.environmentId, threadId: item.threadId },
     target?.environmentId,
     needsProject,
-    busy !== null || !canMove,
+    busy !== null,
     chosen?.projectChoices,
     item.id,
   );
@@ -279,13 +278,7 @@ function PendingHandoffRequest(props: {
                   )}
         </RequestNote>
       </View>
-      {error !== null ? (
-        <RequestError message={error} />
-      ) : !canMove ? (
-        <RequestNote>
-          {m(msg("Only someone who can run agents on this machine can move it or decline."))}
-        </RequestNote>
-      ) : null}
+      {error !== null ? <RequestError message={error} /> : null}
       {options.length > 0 || linkable.length > 0 ? (
         <GroupedSection title={m(msg("Machine"))}>
           {[
@@ -296,9 +289,7 @@ function PendingHandoffRequest(props: {
                 {...(option.reason === null ? {} : { description: option.reason })}
                 selected={chosen?.environmentId === option.environmentId}
                 disabled={
-                  busy !== null ||
-                  (option.reason !== null && !option.projectSelectionRequired) ||
-                  !canMove
+                  busy !== null || (option.reason !== null && !option.projectSelectionRequired)
                 }
                 onPress={() => setPicked(option.environmentId)}
               />
@@ -309,7 +300,7 @@ function PendingHandoffRequest(props: {
                 label={machine.label}
                 description={m(msg("Not linked yet"))}
                 selected={pickedLinkable?.environmentId === machine.environmentId}
-                disabled={busy !== null || !canMove}
+                disabled={busy !== null}
                 onPress={() => setPicked(machine.environmentId)}
               />
             )),
@@ -365,7 +356,6 @@ function PendingHandoffRequest(props: {
         disabled={
           busy !== null ||
           outboxWaiting ||
-          !canMove ||
           target === undefined ||
           (needsProject && !project.projectId && !project.clone)
         }
@@ -383,7 +373,7 @@ function PendingHandoffRequest(props: {
         label={m(msg("Not now"))}
         tone="text"
         fullWidth
-        disabled={busy !== null || !canMove}
+        disabled={busy !== null}
         onPress={() =>
           void answer("decline", () =>
             runAtomCommand(
