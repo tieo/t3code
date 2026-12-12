@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./modelPickerSeats": "./src/modelPickerSeats.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./personal-settings-sync": {
       "types": "./src/personalSettingsSync.ts",
