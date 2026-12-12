@@ -11,14 +11,8 @@ import {
   zenTopics,
 } from "@t3tools/client-runtime/state/zen-overview";
 import { LegendList } from "@legendapp/list/react-native";
-import {
-  canSee,
-  formatEta,
-  SEEN_VISIBLE_RATIO,
-  type ClientInfoItem,
-} from "@t3tools/client-runtime/state/info-items";
+import { canSee, formatEta, type ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
 import type {
-  ZenOverview,
   ZenOverviewRow as Row,
   ZenSectionId,
 } from "@t3tools/client-runtime/state/zen-overview";
@@ -57,7 +51,7 @@ type ListRow =
   | {
       readonly kind: "row";
       readonly key: string;
-      readonly section: ZenSectionId;
+
       readonly row: Row;
     };
 
@@ -77,32 +71,27 @@ const SECTION_TINTS: Record<ZenSectionId, string> = {
   quiet: "accent-icon-muted",
 };
 
-// A row counts as on screen while half of it shows; its own dwell timer does the waiting.
-const VIEWABILITY = { itemVisiblePercentThreshold: SEEN_VISIBLE_RATIO * 100 };
-
 // Each item goes to the server once per app run, however often the lists change.
 const reportSeen = createItemReporter(SEEN_BATCH_MS);
 
-/**
- * A result read while the overview is open stays under New results until the overview closes,
- * so the row the user is reading does not jump away from under them.
- */
-function keepReadResults(overview: ZenOverview, openedAt: string) {
-  const kept = (row: Row) =>
-    row.top !== null &&
-    (row.top.type === "result" || row.top.type === "failure") &&
-    row.top.tick === "seen" &&
-    row.top.seenAt !== undefined &&
-    Date.parse(row.top.seenAt) >= Date.parse(openedAt);
-  const quiet = overview.sections.find((section) => section.id === "quiet")?.rows ?? [];
-  const keep = quiet.filter(kept);
-  if (keep.length === 0) return overview.sections;
-  return overview.sections.map((section) =>
-    section.id === "res"
-      ? { ...section, rows: [...section.rows, ...keep] }
-      : section.id === "quiet"
-        ? { ...section, rows: section.rows.filter((row) => !kept(row)) }
-        : section,
+function NavigationAction(props: { label: string; onPress: () => void; disabled?: boolean }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: Boolean(props.disabled) }}
+      disabled={props.disabled}
+      onPress={props.onPress}
+      className="min-h-12 min-w-12 items-center justify-center px-2 active:opacity-60"
+    >
+      <Text
+        textRole="footnote"
+        className={
+          props.disabled ? "text-foreground-muted" : "font-t3-medium text-foreground-secondary"
+        }
+      >
+        {props.label}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -119,7 +108,7 @@ export function ZenOverviewRouteScreen() {
   const appActive = useAppActive();
   const focused = useIsFocused();
   const [openedAt] = useState(() => new Date().toISOString());
-  const [visibleKeys, setVisibleKeys] = useState<ReadonlySet<string>>(new Set());
+
   const markSeen = useAtomCommand(serverEnvironment.markInfoItemsSeen, {
     label: "info items seen",
   });
@@ -128,8 +117,15 @@ export function ZenOverviewRouteScreen() {
 
   const onSeen = (seen: ReadonlyArray<ClientInfoItem>) => reportSeen(seen, sendSeen);
 
-  const source = keepReadResults(overview, openedAt);
-  const topics = zenTopics(source, { history: true });
+  // Dwell marks a result seen while it is being read. Keep it in the deck until Zen closes.
+  const topics = zenTopics(overview.sections, { history: true }).map((row) =>
+    (row.top?.type === "result" || row.top?.type === "failure") &&
+    row.top.tick === "seen" &&
+    row.top.seenAt &&
+    Date.parse(row.top.seenAt) >= Date.parse(openedAt)
+      ? { ...row, section: "res" as const }
+      : row,
+  );
   const { cursor } = useSyncExternalStore(zenReading.subscribe, zenReading.snapshot);
   const [browse, setBrowse] = useState(false);
   const current = zenFocus(topics, cursor);
@@ -155,7 +151,7 @@ export function ZenOverviewRouteScreen() {
     zenReading.move(zenMove(topics, cursor, action));
     setBrowse(false);
   };
-  const sections = zenTopicSections(topics, cursor, index ? null : current);
+  const sections = index ? zenTopicSections(topics, cursor, null) : [];
 
   const rows: ListRow[] = sections.flatMap(({ id, rows: sectionRows }): ListRow[] =>
     sectionRows.length === 0
@@ -165,7 +161,7 @@ export function ZenOverviewRouteScreen() {
           ...sectionRows.map((row): ListRow => ({
             kind: "row",
             key: row.key,
-            section: row.section,
+
             row,
           })),
         ],
@@ -198,10 +194,16 @@ export function ZenOverviewRouteScreen() {
       }),
     );
 
+  const projectFor = (row: Row) =>
+    row.projectId === null
+      ? null
+      : (projectsByKey.get(`${row.thread.environmentId}:${row.projectId}`) ?? null);
+  const deferred = new Set(cursor.later);
+  const canUndo = topics.some((topic) => deferred.has(topic.key));
   const header = (
     <View className="gap-2 px-4 pb-1 pt-2">
-      <View className="flex-row flex-wrap items-center gap-2">
-        {hosts.shown.length === 0 ? null : (
+      <View className="flex-row flex-wrap items-center gap-1">
+        {!index || hosts.shown.length === 0 ? null : (
           <Chip
             icon="desktopcomputer"
             trailingIcon="xmark"
@@ -211,25 +213,16 @@ export function ZenOverviewRouteScreen() {
             onPress={() => hosts.show(null)}
           />
         )}
-        <Button
-          size="compact"
-          tone="secondary"
-          label={index ? gt`Back` : gt`Queue`}
-          onPress={() => (index && !current ? navigation.goBack() : setBrowse(!index))}
-        />
-        {current && !index ? (
-          <>
-            {current?.top?.tick !== "answered" ? (
-              <Button
-                size="compact"
-                tone="secondary"
-                label={cursor.later.includes(current.key) ? gt`Resume` : gt`Later`}
-                onPress={() => move(cursor.later.includes(current.key) ? "resume" : "later")}
-              />
-            ) : null}
-            <Button size="compact" tone="primary" label={gt`Next`} onPress={() => move("next")} />
-          </>
+        {!index ? (
+          <Button
+            size="compact"
+            tone="secondary"
+            label={gt`Queue`}
+            onPress={() => setBrowse(true)}
+          />
         ) : null}
+        {canUndo ? <NavigationAction label={gt`Undo`} onPress={() => move("undo")} /> : null}
+        <View className="flex-1" />
         {visibleAudio && transcript?.markdown ? (
           <ReadAloudButton
             responseAt={transcript.responseAt}
@@ -239,8 +232,20 @@ export function ZenOverviewRouteScreen() {
             iconSize={18}
           />
         ) : null}
-        {cursor.later.length ? (
-          <Button size="compact" tone="secondary" label={gt`Undo`} onPress={() => move("undo")} />
+        {!index && current ? (
+          <>
+            {current.top?.tick !== "answered" ? (
+              <NavigationAction
+                label={deferred.has(current.key) ? gt`Resume` : gt`Later`}
+                onPress={() => move(deferred.has(current.key) ? "resume" : "later")}
+              />
+            ) : null}
+            <NavigationAction
+              label={gt`Next`}
+              disabled={zenMove(topics, cursor, "next").key === current.key}
+              onPress={() => move("next")}
+            />
+          </>
         ) : null}
       </View>
       {unknownMachines.length === 0 ? null : (
@@ -251,58 +256,64 @@ export function ZenOverviewRouteScreen() {
           </Text>
         </View>
       )}
-      {overview.limits.map((limit) => (
-        <Pressable
-          key={`${limit.environmentId}:${limit.key}`}
-          accessibilityRole="button"
-          accessibilityHint={gt`Opens usage and limits`}
-          onPress={() => openSettings(navigation, "SettingsUsage")}
-          className="min-h-8 flex-row items-center gap-2 rounded-lg bg-warning px-2.5 py-1.5 active:opacity-70"
-        >
-          <SymbolView name="bolt" size={13} tintColorClassName="accent-warning-foreground" />
-          <Text textRole="label" className="font-t3-medium text-warning-foreground">
-            {limit.provider}
-          </Text>
-          <View className="flex-1" />
-          <Text textRole="label" className="text-warning-foreground">
-            {limit.eta === undefined
-              ? gt({ context: "a provider's usage limit is reached" })`Limited`
-              : gt`Limited · resets ${{
-                  time: formatEta({
-                    eta: limit.eta,
-                    etaKind: limit.etaKind ?? "estimate",
-                    now,
-                    locale,
-                  }),
-                }}`}
-          </Text>
-        </Pressable>
-      ))}
-      {overview.global.map((item) => (
-        <View
-          key={`${item.environmentId}:${item.itemId}`}
-          className="flex-row items-center gap-2 rounded-lg bg-subtle px-2.5 py-1.5"
-        >
-          <SymbolView
-            name={item.kind === "failure" ? "exclamationmark.triangle" : "info.circle"}
-            size={13}
-            tintColorClassName={
-              item.kind === "failure" ? "accent-danger-foreground" : "accent-icon-muted"
-            }
-          />
-          <Text textRole="label" numberOfLines={2} className="flex-1 text-foreground-secondary">
-            {item.text}
-          </Text>
-        </View>
-      ))}
+      {index &&
+        overview.limits.map((limit) => (
+          <Pressable
+            key={`${limit.environmentId}:${limit.key}`}
+            accessibilityRole="button"
+            accessibilityHint={gt`Opens usage and limits`}
+            onPress={() => openSettings(navigation, "SettingsUsage")}
+            className="min-h-8 flex-row items-center gap-2 rounded-lg bg-warning px-2.5 py-1.5 active:opacity-70"
+          >
+            <SymbolView name="bolt" size={13} tintColorClassName="accent-warning-foreground" />
+            <Text textRole="label" className="font-t3-medium text-warning-foreground">
+              {limit.provider}
+            </Text>
+            <View className="flex-1" />
+            <Text textRole="label" className="text-warning-foreground">
+              {limit.eta === undefined
+                ? gt({ context: "a provider's usage limit is reached" })`Limited`
+                : gt`Limited · resets ${{
+                    time: formatEta({
+                      eta: limit.eta,
+                      etaKind: limit.etaKind ?? "estimate",
+                      now,
+                      locale,
+                    }),
+                  }}`}
+            </Text>
+          </Pressable>
+        ))}
+      {index &&
+        overview.global.map((item) => (
+          <View
+            key={`${item.environmentId}:${item.itemId}`}
+            className="flex-row items-center gap-2 rounded-lg bg-subtle px-2.5 py-1.5"
+          >
+            <SymbolView
+              name={item.kind === "failure" ? "exclamationmark.triangle" : "info.circle"}
+              size={13}
+              tintColorClassName={
+                item.kind === "failure" ? "accent-danger-foreground" : "accent-icon-muted"
+              }
+            />
+            <Text textRole="label" selectable className="flex-1 text-foreground-secondary">
+              {item.text}
+            </Text>
+          </View>
+        ))}
     </View>
   );
 
   return (
     <View collapsable={false} className="flex-1 bg-screen">
       <AppBar
-        title={gt({ context: "page title, the overview of every session" })`Zen`}
-        onBack={() => (browse ? setBrowse(false) : navigation.goBack())}
+        title={
+          index && topics.length
+            ? gt`Queue`
+            : gt({ context: "page title, the overview of every session" })`Zen`
+        }
+        onBack={() => (browse && current ? setBrowse(false) : navigation.goBack())}
         menus={
           hosts.options.length < 2 && hosts.shown.length === 0
             ? []
@@ -326,116 +337,126 @@ export function ZenOverviewRouteScreen() {
         }
       />
       {visibleAudio && current ? <ReadAloudBar id={visibleAudio} {...current.thread} /> : null}
-      <LegendList
-        renderScrollComponent={NativeScrollView}
-        className="flex-1"
-        contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ paddingBottom: 32 }}
-        key={index ? "queue" : current.key}
-        data={rows}
-        extraData={`${reading}:${now}:${[...visibleKeys].join()}`}
-        estimatedItemSize={64}
-        getItemType={(row) => row.kind}
-        keyExtractor={(row) => row.key}
-        ListHeaderComponent={header}
-        ListEmptyComponent={
-          <EmptyState
-            variant="plain"
-            title={unknownMachines.length === 0 ? gt`No sessions` : gt`Nothing known yet`}
-            detail={
-              unknownMachines.length === 0
-                ? gt`Sessions on your hosts show up here.`
-                : gt`Your hosts have not answered yet.`
-            }
-          />
-        }
-        viewabilityConfig={VIEWABILITY}
-        onViewableItemsChanged={({ viewableItems }) => {
-          const next = new Set(
-            viewableItems.filter((token) => token.isViewable).map((token) => token.item.key),
-          );
-          setVisibleKeys((previous) =>
-            previous.size === next.size && [...next].every((key) => previous.has(key))
-              ? previous
-              : next,
-          );
-        }}
-        renderItem={({ item: listRow }) =>
-          listRow.kind === "section" ? (
-            <View className="flex-row items-center gap-2 px-4 pb-1 pt-4">
-              <SymbolView
-                name={
-                  SECTION_ICONS[
-                    listRow.section === "history" || listRow.section === "later"
-                      ? "run"
-                      : listRow.section
-                  ]
-                }
-                size={14}
-                tintColorClassName={
-                  SECTION_TINTS[
-                    listRow.section === "history" || listRow.section === "later"
-                      ? "run"
-                      : listRow.section
-                  ]
-                }
-              />
-              <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {listRow.section === "history"
-                  ? gt`History`
-                  : listRow.section === "later"
-                    ? gt`Later`
-                    : sectionTitle[listRow.section]}
-              </Text>
-              <Text textRole="caption" className="tabular-nums text-foreground-muted">
-                {listRow.count}
-              </Text>
-            </View>
-          ) : index ? (
-            <Pressable
-              accessibilityRole="button"
-              className="gap-1 px-5 py-3 active:bg-subtle"
-              onPress={() => {
-                zenReading.move({ ...cursor, key: listRow.row.key });
-                setBrowse(false);
-              }}
-            >
-              <Text textRole="label" numberOfLines={2}>
-                {listRow.row.top?.text || listRow.row.title || gt`Unknown session`}
-              </Text>
-              <Text textRole="caption" className="text-foreground-muted">
-                {cursor.later.includes(listRow.key) ? gt`Later` : listRow.row.title}
-              </Text>
-            </Pressable>
-          ) : (
+      {!index && current ? (
+        <NativeScrollView
+          key={current.key}
+          className="flex-1"
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={{ paddingBottom: 48 }}
+        >
+          <View className="w-full max-w-3xl self-center">
+            {header}
             <ZenPauseContext.Provider
               value={() => {
                 if (visibleAudio) readAloudController.interrupt(visibleAudio, "pause");
               }}
             >
               <ZenOverviewRow
-                key={listRow.key}
                 audioId={visibleAudio}
-                row={listRow.row}
-                section={listRow.section}
-                project={
-                  listRow.row.projectId === null
-                    ? null
-                    : (projectsByKey.get(
-                        `${listRow.row.thread.environmentId}:${listRow.row.projectId}`,
-                      ) ?? null)
-                }
+                row={current}
+                project={projectFor(current)}
                 now={now}
-                dwelling={reading && visibleKeys.has(listRow.key)}
+                dwelling={reading}
                 onSeen={onSeen}
-                onOpen={() => openSession(listRow.row)}
-                onOpenEta={() => openEta(listRow.row)}
+                onOpen={() => openSession(current)}
+                onOpenEta={() => openEta(current)}
               />
             </ZenPauseContext.Provider>
-          )
-        }
-        showsVerticalScrollIndicator={false}
-      />
+          </View>
+        </NativeScrollView>
+      ) : (
+        <LegendList
+          renderScrollComponent={NativeScrollView}
+          className="flex-1"
+          contentInsetAdjustmentBehavior="automatic"
+          contentContainerStyle={{ paddingBottom: 32 }}
+          data={rows}
+          extraData={projects}
+          estimatedItemSize={64}
+          getItemType={(row) => row.kind}
+          keyExtractor={(row) => row.key}
+          ListHeaderComponent={header}
+          ListEmptyComponent={
+            <View className="w-full max-w-lg items-center self-center pt-10">
+              <SymbolView
+                name={unknownMachines.length ? "wifi.slash" : "circle.dashed.inset.filled"}
+                size={32}
+                tintColorClassName="accent-icon-muted"
+              />
+              <EmptyState
+                variant="plain"
+                title={unknownMachines.length === 0 ? gt`No sessions` : gt`Nothing known yet`}
+                detail={
+                  unknownMachines.length === 0
+                    ? gt`Sessions on your hosts show up here.`
+                    : gt`Your hosts have not answered yet.`
+                }
+              />
+            </View>
+          }
+          renderItem={({ item: listRow }) =>
+            listRow.kind === "section" ? (
+              <View className="flex-row items-center gap-2 px-4 pb-1 pt-4">
+                <SymbolView
+                  name={
+                    SECTION_ICONS[
+                      listRow.section === "history" || listRow.section === "later"
+                        ? "run"
+                        : listRow.section
+                    ]
+                  }
+                  size={14}
+                  tintColorClassName={
+                    SECTION_TINTS[
+                      listRow.section === "history" || listRow.section === "later"
+                        ? "run"
+                        : listRow.section
+                    ]
+                  }
+                />
+                <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
+                  {listRow.section === "history"
+                    ? gt`History`
+                    : listRow.section === "later"
+                      ? gt`Later`
+                      : sectionTitle[listRow.section]}
+                </Text>
+                <Text textRole="caption" className="tabular-nums text-foreground-muted">
+                  {listRow.count}
+                </Text>
+              </View>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ selected: current?.key === listRow.key }}
+                className={
+                  current?.key === listRow.key
+                    ? "gap-1 bg-subtle px-5 py-3"
+                    : "gap-1 px-5 py-3 active:bg-subtle"
+                }
+                onPress={() => {
+                  zenReading.move({ ...cursor, key: listRow.row.key });
+                  setBrowse(false);
+                }}
+              >
+                <Text textRole="body" numberOfLines={2}>
+                  {listRow.row.top?.text || listRow.row.title || gt`Unknown session`}
+                </Text>
+                <Text textRole="caption" className="text-foreground-muted">
+                  {[
+                    projectFor(listRow.row)?.title,
+                    listRow.row.top?.text ? listRow.row.title : null,
+                    listRow.row.top?.infoItem?.answer,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              </Pressable>
+            )
+          }
+          showsVerticalScrollIndicator={false}
+        />
+      )}
     </View>
   );
 }
