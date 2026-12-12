@@ -27,11 +27,13 @@ export function alertReadAloudError(id: string, title: string) {
 export function ReadAloudButton({
   id,
   text,
+  responseAt,
   buttonSize,
   iconSize,
 }: {
   id: string;
   text: string;
+  responseAt?: number | undefined;
   buttonSize: number;
   iconSize: number;
 }) {
@@ -62,7 +64,7 @@ export function ReadAloudButton({
       className="items-center justify-center"
       style={{ width: buttonSize, height: buttonSize }}
       onPress={async () => {
-        await readAloudController.toggle(id, text, settings);
+        await readAloudController.toggle(id, text, settings, responseAt);
         alertReadAloudError(id, gt`Could not read aloud`);
       }}
     >
