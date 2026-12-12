@@ -3,7 +3,10 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/models";
-import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
+import {
+  resolvePendingUserInputAnswer,
+  type PendingUserInputDraftAnswer,
+} from "@t3tools/client-runtime/state/pending-user-input";
 import {
   seedUserInputDraftAnswers,
   type ThreadPendingApproval,
@@ -26,6 +29,7 @@ import { useAssistantMessageText, useThreadVisibleTurnItems } from "~/state/enti
 import { environmentThreadDetails } from "~/state/threads";
 import { requestCustomSnooze } from "../customSnoozeDialogStore";
 import { resolveSnoozePresets } from "../Sidebar.snooze";
+
 import { ZenRequestInfo } from "../infoItems/ZenRequestInfo";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/skeleton";
@@ -70,9 +74,6 @@ import { dispatchZen, setZenFocusPin, setZenPart, useZenStore } from "./zenStore
 
 const NO_DRAFTS: Record<string, PendingUserInputDraftAnswer> = {};
 const NO_PINS: ReadonlyArray<ZenPin> = [];
-// On a phone, a picked option shows a moment before the next question of the message takes its place.
-const LEAVE_DELAY_MS = 260;
-
 /** One message of the agent's, its text read from the thread. */
 function ZenAgentMessage({ threadRef, itemId }: { threadRef: ScopedThreadRef; itemId: string }) {
   const text = useAssistantMessageText(threadRef, itemId);
@@ -138,8 +139,14 @@ export function ZenItem(props: ZenItemProps) {
   const showYouAsked = item.kind === "reply" && item.openItems.length === 0 && turn.userMessage;
   // The user's own requests and the thread's requests, oldest first, all shown together.
   const parts = [
-    ...item.openItems.map((openItem) => ({ at: openItem.createdAt, openItem, section: null })),
-    ...sections.map((section) => ({ at: section.createdAt, openItem: null, section })),
+    ...item.openItems
+      .filter(() => !asks)
+      .map((openItem) => ({ at: openItem.createdAt, openItem, section: null })),
+    ...sections
+      .filter(
+        (section) => section.requestId === target || (target === null && section === sections[0]),
+      )
+      .map((section) => ({ at: section.createdAt, openItem: null, section })),
   ].toSorted((left, right) => left.at.localeCompare(right.at));
 
   const body = (
@@ -163,7 +170,7 @@ export function ZenItem(props: ZenItemProps) {
       {showYouAsked && turn.userMessage ? (
         <ZenYouAsked text={turn.userMessage.text} at={turn.userMessage.at} />
       ) : null}
-      {words.length > 0 ? (
+      {!asks && words.length > 0 ? (
         item.kind === "reply" && (item.openItems.length > 0 || showYouAsked) ? (
           <ZenAnswerMark>{words}</ZenAnswerMark>
         ) : (
@@ -181,6 +188,21 @@ export function ZenItem(props: ZenItemProps) {
         />
       ) : null}
       {loading ? <ZenRequestSkeleton /> : null}
+      {waitingCount > 1 ? (
+        <nav className="flex flex-wrap gap-2">
+          {sections.map((section, index) => (
+            <Button
+              key={section.requestId}
+              size="sm"
+              disabled={section.ended !== null}
+              variant={section.requestId === target ? "default" : "outline"}
+              onClick={() => choose(section)}
+            >
+              {index + 1}
+            </Button>
+          ))}
+        </nav>
+      ) : null}
       {parts.map(({ openItem, section }, index) =>
         openItem !== null ? (
           <div key={openItem.itemId} className="flex flex-col gap-3">
@@ -224,7 +246,6 @@ export function ZenItem(props: ZenItemProps) {
                 side={turn.pages.length > 0 && !phone}
                 threadRef={threadRef}
                 userInput={section.userInput}
-                phone={phone}
                 ended={section.ended !== null}
               />
             )}
@@ -609,7 +630,6 @@ function ZenQuestionItem({
   side,
   threadRef,
   userInput,
-  phone,
   ended,
 }: {
   machine: ZenMachine;
@@ -617,7 +637,6 @@ function ZenQuestionItem({
   side: boolean;
   threadRef: ScopedThreadRef;
   userInput: ThreadPendingUserInput;
-  phone: boolean;
   /** The request left the list without an answer from here. */
   ended: boolean;
 }) {
@@ -626,7 +645,14 @@ function ZenQuestionItem({
     userInput.questions,
     machine.drafts[requestId] ?? NO_DRAFTS,
   );
-  const part = useZenStore((state) => state.parts[requestId]) ?? 0;
+  const part =
+    useZenStore((state) => state.parts[requestId]) ??
+    Math.max(
+      0,
+      userInput.questions.findIndex(
+        (question) => resolvePendingUserInputAnswer(question, drafts[question.id]) === null,
+      ),
+    );
   const state = zenRequestState(machine, threadRef, requestId);
   const canRespond = userInput.responseCapability !== "not_resumable";
   const several = userInput.questions.length > 1;
@@ -640,15 +666,12 @@ function ZenQuestionItem({
       answers={ended ? {} : undefined}
       sending={state.sending || state.fixed}
       disabled={ended || !canRespond || (!online && !machine.offline)}
-      part={phone && several ? Math.min(part, userInput.questions.length - 1) : null}
+      part={several ? Math.min(part, userInput.questions.length - 1) : null}
       threadRef={threadRef}
       onPart={(next) => setZenPart(requestId, next)}
       onToggle={(questionId, value) => {
-        dispatchZen({ type: "toggle", requestId, questionId, value });
-        const question = userInput.questions.find((entry) => entry.id === questionId);
-        const index = question === undefined ? -1 : userInput.questions.indexOf(question);
-        if (phone && several && !question?.multiSelect && index < userInput.questions.length - 1)
-          window.setTimeout(() => setZenPart(requestId, index + 1), LEAVE_DELAY_MS);
+        setZenPart(requestId, part);
+        dispatchZen({ type: "toggle", requestId, questionId, value, draftOnly: true });
       }}
       onCustomAnswer={(questionId, text) =>
         dispatchZen({ type: "custom", requestId, questionId, text })

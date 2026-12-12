@@ -3,7 +3,6 @@ import type { ZenOpenItem } from "@t3tools/client-runtime/state/zen-queue";
 
 import {
   InfoInferredTag,
-  InfoNeed,
   InfoNotAResultButton,
   InfoResultNote,
   InfoTick,
@@ -27,7 +26,7 @@ export function ZenRequestInfo({ openItem }: { openItem: ZenOpenItem }) {
   });
   const result = info.result;
   const tracker = useSeen(result);
-  if (result === null && info.needs.length === 0 && info.turnEnded === null) return null;
+  if (result === null && info.turnEnded === null) return null;
   const inferred = result?.source === "inferred";
   return (
     <div className="flex flex-col gap-3">
@@ -49,9 +48,6 @@ export function ZenRequestInfo({ openItem }: { openItem: ZenOpenItem }) {
         </>
       ) : null}
       {info.turnEnded !== null ? <InfoTurnEnded end={info.turnEnded} /> : null}
-      {info.needs.map((need) => (
-        <InfoNeed key={need.itemId} item={need} />
-      ))}
     </div>
   );
 }

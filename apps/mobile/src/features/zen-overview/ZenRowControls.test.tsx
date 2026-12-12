@@ -9,6 +9,15 @@ const { harness } = vi.hoisted(() => ({
   harness: { detailReads: vi.fn(() => ({})) },
 }));
 
+vi.mock("./zenReading", async () => {
+  const { createZenReadingStore } = await import("@t3tools/client-runtime/state/zen-overview");
+  return {
+    zenReading: createZenReadingStore(
+      async () => null,
+      async () => {},
+    ),
+  };
+});
 vi.mock("react-native", () => ({
   View: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));

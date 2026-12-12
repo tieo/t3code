@@ -22,6 +22,12 @@ import {
   zenPinStep,
   zenThreadPins,
   zenUnknownHosts,
+  zenTopicSections,
+  createZenReadingStore,
+  zenNarration,
+  zenTopics,
+  zenMove,
+  zenFocus,
 } from "./zenOverview.ts";
 import type { HostFilterOption } from "./hostFilter.ts";
 import type { ZenOpenItem } from "./zenQueue.ts";
@@ -862,5 +868,51 @@ describe("stabilizeZenOverview", () => {
       .flatMap((section) => section.rows)
       .find((row) => row.thread.threadId === "refund");
     expect(refund?.top?.eta).toBe(at("15:00"));
+  });
+});
+
+it("keeps decisions on one session separate and resumes the deferred one by identity", () => {
+  const overview = deriveZenOverview({
+    threads: [thread("Sink cabinet")],
+    openItems: [],
+    turnEnds: [],
+    now: NOW,
+    infoItems: ["Machine removal", "Lid guide length"].map((text) =>
+      info("Sink cabinet", { kind: "decide", text, options: ["Rear", "Front"] }),
+    ),
+  });
+  const topics = zenTopics(overview.sections);
+  expect(topics.map((row) => row.top?.text)).toEqual(["Machine removal", "Lid guide length"]);
+  const first = topics[0]!;
+  const later = zenMove(topics, { key: first.key, later: [] }, "later");
+  expect(zenNarration(first)).toEqual(["Machine removal", "Rear", "Front"]);
+  expect(
+    zenTopicSections(topics, later, null).map((section) => [section.id, section.rows.length]),
+  ).toEqual([
+    ["need", 1],
+    ["later", 1],
+  ]);
+  expect(zenFocus(topics, later)?.key).toBe(topics[1]!.key);
+  expect(zenMove(topics, later, "undo")).toEqual({ key: first.key, later: [] });
+  expect(zenMove(topics, later, "next").later).toEqual([first.key]);
+});
+
+it("keeps a native edit made before storage responds and retains the other draft", async () => {
+  const initial = Promise.withResolvers<string>();
+  const written = Promise.withResolvers<string>();
+  const store = createZenReadingStore(
+    () => initial.promise,
+    async (text) => written.resolve(text),
+  );
+  store.choose("machine", "Rear");
+  initial.resolve(
+    JSON.stringify({
+      cursor: { key: "machine", later: ["guide"] },
+      choices: { machine: "Front", guide: "Measure" },
+    }),
+  );
+  expect(JSON.parse(await written.promise)).toEqual({
+    cursor: { key: "machine", later: ["guide"] },
+    choices: { machine: "Rear", guide: "Measure" },
   });
 });
