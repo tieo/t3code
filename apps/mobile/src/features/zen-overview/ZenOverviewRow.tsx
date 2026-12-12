@@ -2,13 +2,14 @@ import { readAloudController } from "../read-aloud/playback";
 import { alertReadAloudError } from "../read-aloud/ReadAloudButton";
 import { useState, useSyncExternalStore } from "react";
 import { Button } from "../../components/ui/Button";
+import { isWebUrl } from "@t3tools/contracts";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { zenContext, zenTranscript } from "@t3tools/client-runtime/state/zen-overview";
 import { formatEta, type ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
 import type {
   ZenItemType,
   ZenOverviewRow as Row,
   ZenRowItem,
-  ZenSectionId,
   ZenTick,
 } from "@t3tools/client-runtime/state/zen-overview";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -36,14 +37,6 @@ export const ZEN_TYPE_ICONS: Record<ZenItemType, AppSymbolName> = {
   owed: "quote.opening",
   status: "clock",
 };
-
-const NEED_TYPES: ReadonlySet<ZenItemType> = new Set([
-  "question",
-  "approval",
-  "secret",
-  "decide",
-  "act",
-]);
 
 /** Words for an age: minutes, then hours, then days. */
 export function useCompactAge() {
@@ -215,49 +208,20 @@ function StateCell(props: {
     }
     return activity.since === null ? null : <Cell>{time(activity.since)}</Cell>;
   }
-  if (top.open) {
+  if (top.open || top.type === "result" || top.type === "failure" || top.tick === "answered") {
+    const tone = top.type === "failure" ? "danger" : top.type === "result" ? "success" : "muted";
     return (
-      <Cell icon={ZEN_TYPE_ICONS[top.type]} tone="warning">
-        <View className="flex-row items-center gap-1">
-          <Text textRole="label" className="text-warning-foreground">
-            {top.type === "secret" && top.infoItem !== undefined
-              ? gt({
-                  context: "a sign-in request closed before the user answered it",
-                })`Sign-in lapsed`
-              : typeLabel(top.type)}
-          </Text>
-          {top.tick === null ? null : <Tick tick={top.tick} />}
-        </View>
-      </Cell>
-    );
-  }
-  if (top.type === "result" || top.type === "failure") {
-    if (top.tick === "stored" || top.tick === "delivered") {
-      return (
-        <Cell icon={ZEN_TYPE_ICONS[top.type]} tone={top.type === "result" ? "success" : "danger"}>
-          <View className="flex-row items-center gap-1">
-            <Text
-              textRole="label"
-              className={
-                top.type === "result" ? "text-adaptive-emerald-600-400" : "text-danger-foreground"
-              }
-            >
-              {typeLabel(top.type)}
-            </Text>
-            <Tick tick={top.tick} />
-          </View>
+      <View className="flex-row flex-wrap items-center gap-2">
+        <Cell icon={ZEN_TYPE_ICONS[top.type]} tone={tone}>
+          {top.type === "secret" && top.infoItem !== undefined
+            ? gt({
+                context: "a sign-in request closed before the user answered it",
+              })`Sign-in lapsed`
+            : typeLabel(top.type)}
         </Cell>
-      );
-    }
-    return (
-      <Cell>
-        <View className="flex-row items-center gap-1">
-          {top.tick === null ? null : <Tick tick={top.tick} />}
-          <Text textRole="label" className="tabular-nums text-foreground-muted">
-            {time(top.seenAt ?? top.at)}
-          </Text>
-        </View>
-      </Cell>
+        {top.tick === null ? null : <Tick tick={top.tick} />}
+        <Cell>{time(top.seenAt ?? top.at)}</Cell>
+      </View>
     );
   }
   if (top.eta !== undefined) {
@@ -301,55 +265,10 @@ function SubagentLine(props: { readonly item: ZenRowItem | null }) {
   return (
     <View className="flex-row items-center gap-1.5">
       <SymbolView name="person.2" size={12} tintColorClassName="accent-icon-muted" />
-      <Text textRole="label" numberOfLines={1} className="flex-1 text-foreground-muted">
+      <Text textRole="label" className="flex-1 text-foreground-muted">
         {subagent.title ?? gt`Subagent`}
       </Text>
     </View>
-  );
-}
-
-function RowBody(props: { readonly row: Row }) {
-  const { row } = props;
-  const top = row.top;
-  if (top === null) {
-    const last = row.turnEnd?.lastMessage ?? "";
-    return last === "" ? null : (
-      <Text textRole="footnote" numberOfLines={1} className="text-foreground-muted">
-        {last}
-      </Text>
-    );
-  }
-  if (top.type === "owed") {
-    return (
-      <>
-        <View className="flex-row items-start gap-1.5">
-          <SymbolView
-            name="quote.opening"
-            size={13}
-            tintColorClassName="accent-adaptive-violet-600-400"
-          />
-          <Text textRole="footnote" selectable className="flex-1 text-foreground-muted">
-            {top.text}
-          </Text>
-        </View>
-        {top.progress === undefined ? null : (
-          <Text textRole="footnote" selectable className="text-foreground-secondary">
-            {top.progress}
-          </Text>
-        )}
-      </>
-    );
-  }
-  if (top.text === "") return null;
-  const read = !top.open && top.tick === "seen";
-  return (
-    <Text
-      textRole="footnote"
-      selectable
-      className={read ? "text-foreground-muted" : "text-foreground-secondary"}
-    >
-      {top.text}
-    </Text>
   );
 }
 
@@ -377,7 +296,7 @@ function Transcript({ id, row }: { id: string; row: Row }) {
           }}
         >
           <Text
-            textRole="footnote"
+            textRole="body"
             className={active === index ? "text-foreground" : "text-foreground-secondary"}
           >
             {text}
@@ -391,8 +310,6 @@ function Transcript({ id, row }: { id: string; row: Row }) {
 export interface ZenOverviewRowProps {
   readonly audioId: string | null;
   readonly row: Row;
-  /** The section the row shows in, which differs from its own while a read result is kept. */
-  readonly section: ZenSectionId;
   readonly project: EnvironmentProject | null;
   readonly now: number;
   /** On screen, in an active app: the row is being read. */
@@ -426,119 +343,154 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
     dwelling: props.dwelling,
     onSeen: props.onSeen,
   });
-  const bar =
-    props.section === "need"
-      ? "bg-warning-foreground"
-      : props.section === "res" && (top?.tick === "stored" || top?.tick === "delivered")
-        ? top.type === "failure"
-          ? "bg-danger-foreground"
-          : "bg-adaptive-emerald-600-400"
-        : null;
-  const dim =
-    top !== null && (top.type === "result" || top.type === "failure") && top.tick === "seen";
-  const title = row.title ?? gt`Unknown session`;
-  // An archived or deleted session has nothing to open; only what it owes stays.
+  const project = props.project;
+  const task = top ? top.text : row.turnEnd?.lastMessage;
+  const source = top?.sourceText;
+  const link =
+    top && (top.type === "result" || top.type === "failure") && top.url && isWebUrl(top.url)
+      ? top.url
+      : null;
   const ended = row.sessionEnded;
   return (
-    <Pressable
-      accessibilityRole={ended === null ? "button" : "none"}
-      {...(ended === null ? { accessibilityHint: gt`Opens the session` } : {})}
-      disabled={ended !== null}
-      onPress={props.onOpen}
-      className={cn(
-        "relative mx-2 gap-1 rounded-xl py-2.5 pl-4 pr-3 active:bg-subtle",
-        bar !== null && "bg-subtle/50",
-      )}
-    >
-      {bar === null ? null : (
-        <View className={cn("absolute bottom-2.5 left-1 top-2.5 w-[3px] rounded-full", bar)} />
-      )}
-      <View className="h-5 flex-row items-center gap-2">
-        {props.project === null ? null : (
+    <View className="gap-5 px-5 pb-6 pt-3">
+      <Pressable
+        accessibilityRole={ended === null ? "button" : "none"}
+        accessibilityHint={ended === null ? gt`Opens the session` : undefined}
+        disabled={ended !== null}
+        onPress={props.onOpen}
+        className="min-h-12 flex-row items-center gap-3 active:opacity-60"
+      >
+        {project ? (
           <ProjectFavicon
-            environmentId={props.project.environmentId}
-            faviconPath={props.project.faviconPath}
-            projectIcon={props.project.projectIcon}
-            projectTitle={props.project.title}
-            workspaceRoot={props.project.workspaceRoot}
-            size={16}
+            environmentId={project.environmentId}
+            faviconPath={project.faviconPath}
+            projectIcon={project.projectIcon}
+            projectTitle={project.title}
+            workspaceRoot={project.workspaceRoot}
+            size={24}
           />
-        )}
-        <Text
-          textRole="body"
-          numberOfLines={1}
-          className={cn("flex-1", dim ? "text-foreground-muted" : "text-foreground")}
-        >
-          {title}
-        </Text>
-        {ended === null ? null : (
+        ) : null}
+        <View className="min-w-0 flex-1 gap-0.5">
+          {project ? (
+            <Text textRole="label" className="text-foreground-muted">
+              {project.title}
+            </Text>
+          ) : null}
+          <Text textRole="body" className="font-t3-medium">
+            {row.title ?? gt`Unknown session`}
+          </Text>
+          <SubagentLine item={top} />
+        </View>
+        {ended === null ? (
+          <SymbolView name="arrow.up.right" size={16} tintColorClassName="accent-icon-muted" />
+        ) : (
           <Cell icon="archivebox">
             {ended === "archived"
               ? gt({ context: "the session that owes this was archived" })`Archived`
               : gt({ context: "the session that owes this was deleted" })`Deleted`}
           </Cell>
         )}
-        {row.snoozed ? (
-          <View accessible accessibilityLabel={gt`Snoozed`}>
-            <SymbolView name="alarm" size={13} tintColorClassName="accent-icon-muted" />
-          </View>
-        ) : null}
-        {row.marks.map((type, index) => (
-          <SymbolView
-            // oxlint-disable-next-line react/no-array-index-key -- marks repeat a type and never reorder within a render
-            key={`${type}:${index}`}
-            name={ZEN_TYPE_ICONS[type]}
-            size={13}
-            tintColorClassName={
-              NEED_TYPES.has(type) ? "accent-warning-foreground" : "accent-icon-muted"
-            }
-          />
-        ))}
-        <StateCell row={row} now={props.now} onOpenEta={props.onOpenEta} />
+      </Pressable>
+      <View className="gap-3 border-t border-border-subtle pt-5">
+        <View className="flex-row flex-wrap items-center gap-2">
+          <StateCell row={row} now={props.now} onOpenEta={props.onOpenEta} />
+          {row.snoozed ? <Cell icon="alarm">{gt`Snoozed`}</Cell> : null}
+        </View>
+        {playing && props.audioId ? (
+          <Transcript id={props.audioId} row={row} />
+        ) : (
+          <>
+            {task ? (
+              <Text
+                selectable
+                accessibilityRole="header"
+                textRole={top?.type === "approval" || task.length > 180 ? "body" : "title"}
+                className={
+                  top?.type === "approval"
+                    ? "rounded-xl bg-subtle p-4 font-mono"
+                    : task.length > 180
+                      ? "leading-relaxed"
+                      : "font-t3-medium"
+                }
+              >
+                {task}
+              </Text>
+            ) : null}
+            {top?.progress ? (
+              <Text selectable textRole="body" className="text-foreground-secondary">
+                {top.progress}
+              </Text>
+            ) : null}
+            {top?.infoItem?.answer !== undefined ? (
+              <View className="flex-row items-start gap-2 rounded-xl bg-subtle p-4">
+                <SymbolView
+                  name="checkmark.circle"
+                  size={20}
+                  tintColorClassName="accent-primary-text"
+                />
+                <Text selectable textRole="body" className="flex-1 font-t3-medium">
+                  {top.infoItem.answer}
+                </Text>
+              </View>
+            ) : null}
+          </>
+        )}
       </View>
-      {playing && props.audioId ? (
-        <Transcript id={props.audioId} row={row} />
-      ) : (
-        <>
-          {top?.sourceText ? (
-            <Text selectable textRole="footnote" className="text-foreground-muted">
-              {top.sourceText}
-            </Text>
-          ) : null}
-          <RowBody row={row} />
-
-          {top?.infoItem?.answer !== undefined ? (
-            <Text selectable textRole="label">
-              {top.infoItem.answer}
-            </Text>
-          ) : null}
-        </>
-      )}
-      <SubagentLine item={top} />
-      {context.length ? (
+      {top ? <ZenRowControls key={top.key} item={top} thread={row.thread} /> : null}
+      {link ? (
         <Button
-          size="compact"
-          tone="secondary"
-          label={gt`Source & context`}
-          onPress={() => setExpanded(!expanded)}
+          tone="primary"
+          icon="arrow.up.right"
+          label={gt({ context: "verb, opens the page where the user acts" })`Open`}
+          onPress={() => void tryOpenExternalUrl(link)}
         />
       ) : null}
-      {expanded
-        ? context.map((item) => (
-            <View key={item.key} className="gap-1">
-              <Text selectable textRole="footnote" className="text-foreground-muted">
-                {item.text}
-              </Text>
-              {item.answer !== undefined ? (
-                <Text selectable textRole="label">
-                  {item.answer}
+      {(source && source !== task) || context.length ? (
+        <View className="gap-3 border-t border-border-subtle">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded }}
+            onPress={() => setExpanded(!expanded)}
+            className="min-h-12 flex-row items-center gap-2 active:opacity-60"
+          >
+            <Text
+              textRole="footnote"
+              className="flex-1 font-t3-medium text-foreground-secondary"
+            >{gt`Source & context`}</Text>
+            <SymbolView
+              name={expanded ? "chevron.up" : "chevron.down"}
+              size={16}
+              tintColorClassName="accent-icon-muted"
+            />
+          </Pressable>
+          {expanded ? (
+            <>
+              {source && source !== task ? (
+                <Text
+                  selectable
+                  textRole="body"
+                  className="border-l-2 border-border pl-3 text-foreground-secondary"
+                >
+                  {source}
                 </Text>
               ) : null}
-            </View>
-          ))
-        : null}
-      {top === null ? null : <ZenRowControls key={top.key} item={top} thread={row.thread} />}
+              {context.map((item) => (
+                <View key={item.key} className="gap-2 border-l-2 border-border pl-3">
+                  <Text selectable textRole="body" className="text-foreground-secondary">
+                    {item.text}
+                  </Text>
+                  {item.answer !== undefined ? (
+                    <Text selectable textRole="body" className="font-t3-medium">
+                      {item.answer}
+                    </Text>
+                  ) : null}
+                </View>
+              ))}
+            </>
+          ) : null}
+        </View>
+      ) : null}
       {active ? <SeenMeter fill={fill} /> : null}
-    </Pressable>
+    </View>
   );
 }
