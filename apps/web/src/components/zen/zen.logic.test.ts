@@ -1,5 +1,6 @@
 import {
   MessageId,
+  EnvironmentId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ProjectedTurnItem,
@@ -16,6 +17,7 @@ import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 
 import {
   addZenPin,
+  bindZenCards,
   readLatestTurn,
   readOptionLabel,
   resolveZenSections,
@@ -792,4 +794,21 @@ describe("openZenDraftStore", () => {
     tab1.release();
     tab2.release();
   });
+});
+
+it("retains a refused runtime card after its host drops the session from the overview", () => {
+  const card: ZenItem = {
+    thread: { environmentId: EnvironmentId.make("host"), threadId: ThreadId.make("thread") },
+    key: "request:host:thread",
+    kind: "question",
+    requestId: null,
+    openItems: [],
+    since: 0,
+    revision: "1",
+    repliedWithoutAnswer: false,
+  };
+  const result = bindZenCards([], [card], [card.key]);
+  expect(result.topics.map((topic) => topic.key)).toEqual([card.key]);
+  expect(result.cards.get(card.key)).toBe(card);
+  expect(bindZenCards([], [card], []).topics).toEqual([]);
 });
