@@ -990,7 +990,11 @@ const layerMakeRoutes = Layer.mergeAll(
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(PullRequestHttp.layer),
       Layer.provide(ProjectHttp.layer),
-      Layer.provide(ProviderHttp.layer.pipe(Layer.provide(ProviderReadout.layer))),
+      Layer.provide(
+        ProviderHttp.layer.pipe(
+          Layer.provide(Layer.mergeAll(ProviderReadout.layer, RuntimeLayer.layerProjectService)),
+        ),
+      ),
       Layer.provide(speechHttpApiLayer),
       Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
       Layer.provide(WebhookRoute.layer.pipe(Layer.provide(RelayDeliveryProof.layer))),
