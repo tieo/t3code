@@ -91,6 +91,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverGetPersonalSettings]: "server",
   [WS_METHODS.serverRecordPersonalSettings]: "server",
   [WS_METHODS.threadHandoffOptions]: "threadHandoff",
+  [WS_METHODS.threadHandoffPull]: "threadHandoff",
   [WS_METHODS.threadHandoffStart]: "threadHandoff",
   [WS_METHODS.threadHandoffCancel]: "threadHandoff",
   [WS_METHODS.threadHandoffAdopt]: "threadHandoff",

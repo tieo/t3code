@@ -225,6 +225,15 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
       // Each read asks every linked environment for a matching project.
       staleTimeMs: 15_000,
     }),
+    pull: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:thread-handoff:pull",
+      tag: WS_METHODS.threadHandoffPull,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.sourceEnvironmentId, input.threadId, input.turnItemId, input.projectId]),
+      },
+    }),
     start: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:thread-handoff:start",
       tag: WS_METHODS.threadHandoffStart,
