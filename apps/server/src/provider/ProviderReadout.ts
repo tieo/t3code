@@ -9,6 +9,7 @@ import {
   type ProvidersCatalog,
   type ProvidersReadout,
   type ServerProvider,
+  type ServerProviderWorkspaceSnapshot,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -22,6 +23,20 @@ import * as Stream from "effect/Stream";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+
+const unavailableForCatalog = (provider: ServerProvider) =>
+  !provider.enabled ||
+  provider.status === "disabled" ||
+  provider.status === "error" ||
+  provider.availability === "unavailable";
+
+const needsWorkspaceCatalog = (
+  snapshot: ServerProviderWorkspaceSnapshot | undefined,
+  now: number,
+) =>
+  snapshot === undefined ||
+  snapshot.slashCommandsPending === true ||
+  !isProviderWorkspaceSnapshotCurrent(snapshot, now);
 
 /** How long a read that names a seen revision waits for a change before it answers anyway. */
 const CHANGE_WAIT = Duration.seconds(25);
@@ -88,6 +103,10 @@ export class ProviderReadout extends Context.Service<
      */
     readonly read: (input: { readonly after?: string }) => Effect.Effect<ProvidersReadout>;
     readonly catalog: (input: { readonly cwd?: string }) => Effect.Effect<ProvidersCatalog>;
+    readonly refreshCatalog: (input: {
+      readonly cwd: string;
+      readonly scanCwd: string;
+    }) => Effect.Effect<ProvidersCatalog>;
   }
 >()("t3/provider/ProviderReadout") {}
 
@@ -151,20 +170,14 @@ const make = Effect.gen(function* () {
     const catalogs = providers.map((provider): ProvidersCatalog["catalogs"][number] => {
       const workspace = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === input.cwd);
       const source = workspace ?? provider;
-      const unavailable =
-        !provider.enabled ||
-        provider.status === "disabled" ||
-        provider.status === "error" ||
-        provider.availability === "unavailable";
+      const unavailable = unavailableForCatalog(provider);
       const availability = unavailable
         ? "unavailable"
         : (provider.availability ?? (provider.status === "ready" ? "available" : "unknown"));
       const awaitingWorkspace =
         input.cwd !== undefined &&
         workspaceInstances.has(provider.instanceId) &&
-        (workspace === undefined ||
-          workspace.slashCommandsPending === true ||
-          !isProviderWorkspaceSnapshotCurrent(workspace, now));
+        needsWorkspaceCatalog(workspace, now);
       return {
         instanceId: provider.instanceId,
         driver: provider.driver,
@@ -194,7 +207,41 @@ const make = Effect.gen(function* () {
     };
   });
 
-  return ProviderReadout.of({ read, catalog });
+  const refreshCatalog = Effect.fn("ProviderReadout.refreshCatalog")(function* (input: {
+    readonly cwd: string;
+    readonly scanCwd: string;
+  }) {
+    const { cwd, scanCwd } = input;
+    const providers = yield* registry.getProviders;
+    const instances = yield* instanceRegistry.listInstances;
+    const now = yield* Clock.currentTimeMillis;
+    const targets = instances.filter((instance) => {
+      if (!instance.enabled || instance.snapshotForCwd === undefined) return false;
+      const provider = providers.find((candidate) => candidate.instanceId === instance.instanceId);
+      return (
+        provider !== undefined &&
+        !unavailableForCatalog(provider) &&
+        needsWorkspaceCatalog(
+          provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd),
+          now,
+        )
+      );
+    });
+    yield* Effect.forEach(
+      targets,
+      (instance) =>
+        registry.refreshWorkspaceSnapshot({
+          instanceId: instance.instanceId,
+          cwd,
+          scanCwd,
+          catalogOnly: true,
+        }),
+      { concurrency: 2, discard: true },
+    ).pipe(Effect.timeoutOption("25 seconds"));
+    return yield* catalog({ cwd });
+  });
+
+  return ProviderReadout.of({ read, catalog, refreshCatalog });
 });
 
 export const layer = Layer.effect(ProviderReadout, make);

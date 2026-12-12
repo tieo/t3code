@@ -910,6 +910,12 @@ class EnvironmentProvidersHttpApi extends HttpApiGroup.make("providers").add(
     success: ProvidersCatalog,
     error: EnvironmentProvidersReadoutErrors,
   }).middleware(EnvironmentAuthenticatedAuth),
+  HttpApiEndpoint.post("refreshCatalog", "/api/providers/catalog/refresh", {
+    headers: OptionalBearerHeaders,
+    payload: Schema.Struct({ cwd: TrimmedNonEmptyString }),
+    success: ProvidersCatalog,
+    error: EnvironmentProvidersReadoutErrors,
+  }).middleware(EnvironmentAuthenticatedAuth),
 ) {}
 
 class EnvironmentPullRequestsHttpApi extends HttpApiGroup.make("pullRequests").add(
