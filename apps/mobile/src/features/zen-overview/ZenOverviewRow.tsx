@@ -1,3 +1,8 @@
+import { readAloudController } from "../read-aloud/playback";
+import { alertReadAloudError } from "../read-aloud/ReadAloudButton";
+import { useState, useSyncExternalStore } from "react";
+import { Button } from "../../components/ui/Button";
+import { zenContext, zenTranscript } from "@t3tools/client-runtime/state/zen-overview";
 import { formatEta, type ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
 import type {
   ZenItemType,
@@ -348,7 +353,43 @@ function RowBody(props: { readonly row: Row }) {
   );
 }
 
+function Transcript({ id, row }: { id: string; row: Row }) {
+  const gt = useGT();
+  const { passages } = zenTranscript(row);
+  const active = useSyncExternalStore(readAloudController.subscribeHighlight, () => {
+    const highlight = readAloudController.getHighlight();
+    return highlight?.id === id
+      ? passages.findLastIndex((passage) => passage.start <= highlight.word.start)
+      : -1;
+  });
+  return (
+    <View className="gap-1">
+      {passages.map(({ text, start }, index) => (
+        <Pressable
+          key={start}
+          accessibilityRole="button"
+          accessibilityState={{ selected: active === index }}
+          className={cn("rounded-lg px-2 py-2", active === index && "bg-subtle")}
+          onPress={() => {
+            void readAloudController
+              .jump(id, start)
+              ?.then(() => alertReadAloudError(id, gt`Could not read aloud`));
+          }}
+        >
+          <Text
+            textRole="footnote"
+            className={active === index ? "text-foreground" : "text-foreground-secondary"}
+          >
+            {text}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 export interface ZenOverviewRowProps {
+  readonly audioId: string | null;
   readonly row: Row;
   /** The section the row shows in, which differs from its own while a read result is kept. */
   readonly section: ZenSectionId;
@@ -374,6 +415,12 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
   const gt = useGT();
   const { row } = props;
   const top = row.top;
+  const [expanded, setExpanded] = useState(false);
+  const context = zenContext(row);
+  const playing = useSyncExternalStore(
+    readAloudController.subscribe,
+    () => props.audioId !== null && readAloudController.isReading(props.audioId),
+  );
   const { fill, active } = useSeenDwell({
     items: unseenOf(row),
     dwelling: props.dwelling,
@@ -449,15 +496,47 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
         ))}
         <StateCell row={row} now={props.now} onOpenEta={props.onOpenEta} />
       </View>
-      <RowBody row={row} />
+      {playing && props.audioId ? (
+        <Transcript id={props.audioId} row={row} />
+      ) : (
+        <>
+          {top?.sourceText ? (
+            <Text selectable textRole="footnote" className="text-foreground-muted">
+              {top.sourceText}
+            </Text>
+          ) : null}
+          <RowBody row={row} />
+
+          {top?.infoItem?.answer !== undefined ? (
+            <Text selectable textRole="label">
+              {top.infoItem.answer}
+            </Text>
+          ) : null}
+        </>
+      )}
       <SubagentLine item={top} />
-      {row.items
-        .filter((item) => item.openItem && item.openItem.itemId === top?.infoItem?.about)
-        .map((item) => (
-          <Text key={item.key} selectable textRole="footnote" className="text-foreground-muted">
-            {item.text}
-          </Text>
-        ))}
+      {context.length ? (
+        <Button
+          size="compact"
+          tone="secondary"
+          label={gt`Source & context`}
+          onPress={() => setExpanded(!expanded)}
+        />
+      ) : null}
+      {expanded
+        ? context.map((item) => (
+            <View key={item.key} className="gap-1">
+              <Text selectable textRole="footnote" className="text-foreground-muted">
+                {item.text}
+              </Text>
+              {item.answer !== undefined ? (
+                <Text selectable textRole="label">
+                  {item.answer}
+                </Text>
+              ) : null}
+            </View>
+          ))
+        : null}
       {top === null ? null : <ZenRowControls key={top.key} item={top} thread={row.thread} />}
       {active ? <SeenMeter fill={fill} /> : null}
     </Pressable>

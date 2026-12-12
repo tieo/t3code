@@ -257,6 +257,14 @@ export type RunEnvironmentSpeech = <A, E>(
   signal?: AbortSignal,
 ) => Promise<A>;
 
+type ReadingPart = "source" | "response";
+
+export function readingVoice(voices: readonly string[], selected: string, part?: ReadingPart) {
+  if (!part || voices.length < 2) return selected;
+  const primary = voices.includes(selected) ? selected : voices[0]!;
+  return part === "source" ? (voices.find((voice) => voice !== primary) ?? primary) : primary;
+}
+
 /**
  * Speech made on the read-aloud environment, for clients to play with their own player.
  * `connection` finds a connected environment, or null.
@@ -285,6 +293,7 @@ export function createEnvironmentReadAloud(options: {
       settings: ReadAloudSettings,
       signal: AbortSignal,
       from: number | undefined,
+      part?: ReadingPart,
     ) => {
       const { provider } = settings;
       if (provider === "off") throw new Error("Enable read aloud in Settings → Voice.");
@@ -303,7 +312,14 @@ export function createEnvironmentReadAloud(options: {
         startSpeechSynthesis(prepared, provider, {
           text,
           model,
-          voice: settings.voice,
+          voice:
+            part && catalog.supportsVoiceSelection
+              ? readingVoice(
+                  catalog.models.find((entry) => entry.id === model)?.voices ?? [],
+                  settings.voice,
+                  part,
+                )
+              : settings.voice,
           speed: settings.speed,
           language: settings.language,
           ...(from === undefined ? {} : { from }),
@@ -367,6 +383,7 @@ export function createReadAloudController(
     settings: ReadAloudSettings,
     signal: AbortSignal,
     from?: number,
+    part?: ReadingPart,
   ) => Promise<SpeechPlayback>,
   resolve: M = mFallback,
   /** Words for the reply's formulas when replies render them, so they are not read as TeX. */
@@ -439,11 +456,13 @@ export function createReadAloudController(
   let reading: {
     readonly id: string;
     readonly markdown: string;
+    readonly responseAt: number | undefined;
     readonly settings: ReadAloudSettings;
     readonly words: ReadAloudWords;
   } | null = null;
   // Counts starts and user stops, so a start still waiting for its words knows it was superseded.
   let requests = 0;
+  let preparingId: string | null = null;
   const release = () => {
     reading = null;
     stopFollowing();
@@ -459,6 +478,7 @@ export function createReadAloudController(
   };
   const stop = () => {
     requests++;
+    preparingId = null;
     release();
   };
   /**
@@ -472,10 +492,18 @@ export function createReadAloudController(
     markdown: string,
     settings: ReadAloudSettings,
     from?: number,
-    fromWord = false,
-    keepPaused = false,
+    {
+      fromWord = false,
+      keepPaused = false,
+      responseAt,
+    }: {
+      fromWord?: boolean;
+      keepPaused?: boolean;
+      responseAt?: number | undefined;
+    } = {},
   ) => {
     const request = ++requests;
+    preparingId = id;
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
     const pendingMath = prepareMath(markdown);
     const pendingEmoji = prepareReadAloudEmoji(markdown);
@@ -484,6 +512,7 @@ export function createReadAloudController(
       emoji: pendingEmoji && (await pendingEmoji.catch(() => undefined)),
     };
     if (request !== requests) return;
+    preparingId = null;
     const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
     const offset =
       from === undefined
@@ -497,7 +526,7 @@ export function createReadAloudController(
     const startPaused = keepPaused && paused;
     release();
     if (settings.provider === "off") return;
-    reading = { id, markdown, settings, words };
+    reading = { id, markdown, settings, words, responseAt };
     // Environments make speech picked up mid-sentence from the sentence's start, for context.
     // Platform engines cannot start partway into their audio, so they start at the word.
     const leadIn =
@@ -505,10 +534,19 @@ export function createReadAloudController(
         ? readAloudSentenceStart(speech.text, offset)
         : offset;
     // Platform speech engines cap utterance length; environments stream a whole reply.
-    const chunks = splitReadAloudSpans(
-      speech.text.slice(leadIn),
-      settings.provider === "system" ? undefined : SPEECH_SYNTHESIS_MAX_TEXT,
-    ).map((chunk) => ({ ...chunk, start: leadIn + chunk.start }));
+    const boundary =
+      responseAt === undefined ? undefined : readAloudBlockFrom(speech, responseAt)?.spokenStart;
+    const spans = (begin: number, end: number, part?: ReadingPart) =>
+      splitReadAloudSpans(
+        speech.text.slice(begin, end),
+        settings.provider === "system" ? undefined : SPEECH_SYNTHESIS_MAX_TEXT,
+      ).map((chunk) => ({ ...chunk, start: begin + chunk.start, part }));
+    const chunks = !boundary
+      ? spans(leadIn, speech.text.length)
+      : [
+          ...spans(leadIn, boundary, "source"),
+          ...spans(Math.max(leadIn, boundary), speech.text.length, "response"),
+        ];
     if (!chunks.length) return;
     paused = startPaused;
     const owner = new AbortController();
@@ -523,6 +561,7 @@ export function createReadAloudController(
           reading?.settings ?? settings,
           owner.signal,
           from > 0 ? from : undefined,
+          chunk.part,
         );
         if (active !== owner) {
           dispose(next);
@@ -594,6 +633,16 @@ export function createReadAloudController(
       };
     },
     stop,
+    interrupt(id: string, action: "pause" | "stop") {
+      // Formula and emoji preparation can outlive the view before a player owns the id.
+      if (preparingId === id) {
+        requests++;
+        preparingId = null;
+      }
+      if (!isReading(id)) return;
+      if (action === "pause") controller.pause();
+      else release();
+    },
     pause() {
       if (disposing || !active || (state.status !== "playing" && state.status !== "loading"))
         return;
@@ -635,11 +684,11 @@ export function createReadAloudController(
     },
     start,
     /** What message `id`'s read-aloud button does; see `readAloudButtonAction`. */
-    async toggle(id: string, markdown: string, settings: ReadAloudSettings) {
+    async toggle(id: string, markdown: string, settings: ReadAloudSettings, responseAt?: number) {
       const action = readAloudButtonAction(state, id);
       if (action === "stop" || action === "cancel") stop();
       else if (action === "resume") await controller.resume();
-      else await start(id, markdown, settings);
+      else await start(id, markdown, settings, undefined, { responseAt });
     },
     /** Whether message `id` is being read, paused, or made into speech. */
     isReading,
@@ -648,7 +697,9 @@ export function createReadAloudController(
      * settings; null when it is not being read.
      */
     jump(id: string, from: number) {
-      return reading && isReading(id) ? start(id, reading.markdown, reading.settings, from) : null;
+      return reading && isReading(id)
+        ? start(id, reading.markdown, reading.settings, from, { responseAt: reading.responseAt })
+        : null;
     },
     /**
      * While message `id` is being read, moves to the word at markdown offset `from`: within the
@@ -666,7 +717,10 @@ export function createReadAloudController(
       if (at === undefined) return null;
       if (at >= chunkFrom && at < chunkEnd && playback?.seek?.(at - chunkStart))
         return Promise.resolve();
-      return start(id, reading.markdown, reading.settings, from, true);
+      return start(id, reading.markdown, reading.settings, from, {
+        fromWord: true,
+        responseAt: reading.responseAt,
+      });
     },
     /** Reads on at `speed`; players that cannot change rate read again from the current word. */
     setSpeed(speed: number) {
@@ -685,7 +739,11 @@ export function createReadAloudController(
       const from = speech.sources.slice(spokenAt).find((source) => source >= 0);
       return from === undefined
         ? null
-        : start(current.id, current.markdown, reading.settings, from, true, true);
+        : start(current.id, current.markdown, reading.settings, from, {
+            fromWord: true,
+            keepPaused: true,
+            responseAt: current.responseAt,
+          });
     },
     /** How loud the reply being read is, from 0 to 1, while it plays. */
     subscribeLevel(listener: (level: number) => void) {

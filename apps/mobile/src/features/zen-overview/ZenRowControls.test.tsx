@@ -27,7 +27,11 @@ vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));
 vi.mock("../../components/ui/Button", () => ({
-  Button: ({ label }: { label: string }) => <button type="button">{label}</button>,
+  Button: ({ label, onPress }: { label: string; onPress: () => void }) => (
+    <button type="button" onClick={onPress}>
+      {label}
+    </button>
+  ),
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
 vi.mock("../../components/ui/Menu", () => ({ Menu: () => null }));
@@ -40,7 +44,7 @@ vi.mock("../../state/threads", () => ({
   threadEnvironment: {},
 }));
 
-const { ZenRowControls } = await import("./ZenRowControls");
+const { ZenRowControls, ZenPauseContext } = await import("./ZenRowControls");
 
 const approval = (index: number): ZenRowItem => ({
   key: `request:${index}`,
@@ -57,9 +61,10 @@ it("answers approvals from the thread shell without opening any thread's detail"
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement("div");
   const root = createRoot(container);
+  const pause = vi.fn();
   act(() =>
     root.render(
-      <>
+      <ZenPauseContext.Provider value={pause}>
         {[1, 2, 3].map((index) => (
           <ZenRowControls
             key={index}
@@ -70,11 +75,18 @@ it("answers approvals from the thread shell without opening any thread's detail"
             }}
           />
         ))}
-      </>,
+      </ZenPauseContext.Provider>,
     ),
   );
   expect(harness.detailReads).toHaveBeenCalledTimes(0);
   expect(container.querySelectorAll("button")).toHaveLength(6);
   expect(container.textContent).toContain("rm -rf build-3");
+  const choice = container.querySelector("button")!;
+  act(() => choice.click());
+  expect(pause).toHaveBeenCalledOnce();
+  expect(container.querySelectorAll("button")).toHaveLength(7);
+  act(() => choice.click());
+  expect(pause).toHaveBeenCalledTimes(2);
+  expect(container.querySelectorAll("button")).toHaveLength(6);
   act(() => root.unmount());
 });

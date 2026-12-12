@@ -13,7 +13,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react-native";
-import { useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -42,10 +42,8 @@ const DECISION_ORDER: Record<ProviderApprovalDecision, number> = {
   accept: 4,
 };
 
-/**
- * The options of one choice in a row. The tapped one spins at once and the others wait; on
- * success the row changes with the server's next list, so the spinner stays until then.
- */
+export const ZenPauseContext = createContext<(() => void) | null>(null);
+
 function OptionButtons(props: {
   readonly options: ReadonlyArray<{ readonly key: string; readonly label: string }>;
   readonly disabled?: boolean;
@@ -56,7 +54,11 @@ function OptionButtons(props: {
   const selected = useSyncExternalStore(zenReading.subscribe, zenReading.snapshot).choices[
     props.topic
   ];
-  const setSelected = (value: string | null) => zenReading.choose(props.topic, value);
+  const pause = useContext(ZenPauseContext);
+  const setSelected = (value: string | null) => {
+    pause?.();
+    zenReading.choose(props.topic, value);
+  };
   const [pending, setPending] = useState<string | null>(null);
   const choose = async (key: string) => {
     if (pending !== null) return;
