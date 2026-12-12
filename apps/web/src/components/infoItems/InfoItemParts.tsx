@@ -11,7 +11,6 @@ import {
   CircleDashedIcon,
   EllipsisIcon,
   ScanSearchIcon,
-  SignpostIcon,
   SmartphoneIcon,
   ThumbsDownIcon,
   TriangleAlertIcon,
@@ -228,30 +227,6 @@ export function InfoNotAResultButton({ item }: { item: ClientInfoItem }) {
       {pending ? <Spinner /> : <ThumbsDownIcon />}
       <T>Not a result</T>
     </Button>
-  );
-}
-
-/** A decision to pick or an action to do: it stays until the user has done it. */
-export function InfoNeed({
-  item,
-  attach,
-}: {
-  item: ClientInfoItem;
-  attach?: SeenTracker["attach"];
-}) {
-  const gt = useGT();
-  return (
-    <div ref={attach} className="flex flex-col gap-2">
-      <div className="grid grid-cols-[1.125rem_minmax(0,1fr)] items-start gap-2 text-sm text-foreground">
-        <SignpostIcon
-          role="img"
-          aria-label={item.kind === "decide" ? gt`Decide` : gt`To do`}
-          className="mt-0.5 size-4 text-warning-foreground"
-        />
-        <p className="m-0 whitespace-pre-wrap wrap-anywhere">{item.text}</p>
-      </div>
-      <InfoNeedActions key={item.itemId} item={item} className="ps-6.5" />
-    </div>
   );
 }
 

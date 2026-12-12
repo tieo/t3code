@@ -9,6 +9,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
 
 import { hostFilterAdmits, isHostReachable, type HostFilterOption } from "./hostFilter.ts";
 import type { ClientInfoItem, ClientTurnEnd } from "./infoItems.ts";
@@ -948,7 +949,8 @@ export function createZenReadingStore(
   let writes: Promise<void> | undefined;
   const early: ((previous: ZenReading) => ZenReading)[] = [];
   let loaded = false;
-  const report = (error: unknown) => console.error("Could not persist Zen reading state", error);
+  const report = (error: unknown) =>
+    Effect.runSync(Effect.logError("Could not persist Zen reading state", error));
   const load = () =>
     (writes ??= read()
       .then((raw) => {
