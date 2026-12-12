@@ -40,7 +40,7 @@ import { Button } from "../ui/button";
 
 import { useZenQueue } from "./useZenQueue";
 import { useZenOverview } from "./useZenOverview";
-import { zenThreadKey } from "./zen.logic";
+import { bindZenCards, zenThreadKey } from "./zen.logic";
 import { zenCanUndo } from "./zenMachine";
 import { dispatchZen, useZenStore } from "./zenStore";
 
@@ -60,7 +60,8 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
       ? { ...row, section: "res" as const }
       : row,
   );
-  const topics = [...live];
+  const view = useZenStore((state) => state.machine.view);
+  const { topics, cards } = bindZenCards(live, view.items, view.refused);
   const sessions = new Map(live.map((row) => [zenThreadKey(row.thread), row]));
   const byKey = new Map(live.map((row, index) => [row.key, index]));
   for (const item of receipts) {
@@ -85,25 +86,13 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const topic = zenFocus(topics, cursor);
   const wide = useMediaQuery("lg");
   const phone = useMediaQuery("max-sm");
-  const view = useZenStore((state) => state.machine.view);
   const lastUndo = useZenStore((state) => state.machine.undo);
   const canUndo = useZenStore((state) => zenCanUndo(state.machine));
   const threadUndo = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [mock, setMock] = useState({ key: null as string | null, full: false, index: 0 });
   const current = view.current;
-  const card =
-    topic && !topic.top?.infoItem && topic.top?.type !== "secret"
-      ? view.items.find(
-          (item) =>
-            zenThreadKey(item.thread) === zenThreadKey(topic.thread) &&
-            (topic.top?.type === "owed"
-              ? item.kind === "openItem" && item.openItems[0]?.itemId === topic.top.openItem?.itemId
-              : topic.top === null
-                ? item.kind === "reply"
-                : item.kind === "question" || item.kind === "approval"),
-        )
-      : undefined;
+  const card = topic ? cards.get(topic.key) : undefined;
   const cardKey = card?.key;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind the existing outbox and request detail subscription before revealing the selected card
   useLayoutEffect(() => {
@@ -139,7 +128,10 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
     useReading.setState({ cursor: { ...cursor, key: row.key } });
     if (queueOpen) void navigate({ to: "/zen" });
   };
-  const step = (direction: 1 | -1) => move(direction === 1 ? "next" : "previous");
+  const step = (direction: 1 | -1) => {
+    if (card && view.ended) dispatchZen({ type: "next" });
+    move(direction === 1 ? "next" : "previous");
+  };
   const leave = () => void navigate({ href: getMainAppHref() });
   const back = () => void navigate({ to: "/zen" });
   const showQueue = () =>
@@ -298,7 +290,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
       ) : null}
       <div className="relative flex min-w-0 flex-1 flex-col">
         <header
-          className="relative z-20 flex h-14 shrink-0 items-center gap-1 border-b pe-3 sm:gap-3"
+          className="drag-region relative z-20 flex h-14 shrink-0 items-center gap-1 border-b pe-2 sm:gap-3 [&_button]:[-webkit-app-region:no-drag]"
           style={{ paddingInlineStart: "var(--workspace-controls-left)" }}
         >
           <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Leave Zen`} onClick={leave}>
@@ -329,8 +321,8 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
               >
                 <ChevronLeftIcon />
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => step(1)}>
-                {gt`Next`}
+              <Button size="sm" variant="ghost" aria-label={gt`Next`} onClick={() => step(1)}>
+                <span className="hidden min-[380px]:inline">{gt`Next`}</span>
                 <ChevronRightIcon />
               </Button>
               {topic.top?.type !== "secret" ? (
