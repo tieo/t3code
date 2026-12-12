@@ -1,7 +1,13 @@
+import * as ThreadPull from "./ThreadPull.ts";
+import * as PullProtocol from "./PullProtocol.ts";
+import * as PullHttp from "./PullHttp.ts";
+import { createAttachmentId, resolveAttachmentPath } from "../../attachmentStore.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthEnvironmentScope,
+  ProviderDriverKind,
   CommandId,
   EnvironmentId,
   EventId,
@@ -304,9 +310,10 @@ const makeLaptop = (
   taskFolder?: TaskFolder,
   // Runs after each settle reads a thread's turns, before it acts on them.
   afterSettleReadsTurns?: Effect.Effect<void>,
+  descriptor = laptop,
 ) =>
   Effect.gen(function* () {
-    const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+    const linking = yield* layerLinkingEnvironment(descriptor).pipe(Layer.build);
     const core = yield* layerOrchestration("laptop", laptopRepo, captured, holdTurn).pipe(
       Layer.provideMerge(
         ServerSecretStore.layer.pipe(
@@ -393,7 +400,39 @@ const makeLaptop = (
               });
             }),
           ).pipe(Layer.provide(Layer.succeedContext(core)));
-    const layerHere = ThreadHandoff.layer.pipe(
+    const layerHere = Layer.merge(
+      ThreadHandoff.layer,
+      ThreadPull.layer.pipe(
+        Layer.provide(HandoffImport.layer),
+        Layer.provide(ThreadImportService.layer),
+        Layer.provide(
+          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+            list: () => Effect.succeed([modelSelection.instanceId]),
+          }),
+        ),
+        Layer.provide(
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([
+              {
+                instanceId: modelSelection.instanceId,
+                driver: ProviderDriverKind.make("codex"),
+                enabled: true,
+                installed: true,
+                version: null,
+                status: "ready" as const,
+                auth: { status: "authenticated" as const },
+                checkedAt: "2026-10-01T00:00:00.000Z",
+                models: [
+                  { slug: "gpt-6.3-astra", name: "Astra", isCustom: false, capabilities: null },
+                ],
+                slashCommands: [],
+                skills: [],
+              },
+            ]),
+          }),
+        ),
+      ),
+    ).pipe(
       Layer.provideMerge(forwarding),
       Layer.provide(handoffGit),
       Layer.provide(
@@ -409,8 +448,8 @@ const makeLaptop = (
       ),
       Layer.provide(
         Layer.succeed(ServerEnvironment.ServerEnvironment, {
-          getEnvironmentId: Effect.succeed(laptop.environmentId),
-          getDescriptor: Effect.succeed(laptop),
+          getEnvironmentId: Effect.succeed(descriptor.environmentId),
+          getDescriptor: Effect.succeed(descriptor),
         }),
       ),
       Layer.provide(Layer.succeedContext(linking)),
@@ -429,6 +468,8 @@ const makeLaptop = (
       sink: Context.get(core, EventSink.EventSinkV2),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
+      pull: Context.get(here, ThreadPull.ThreadPull),
+      attachmentsDir: Context.get(core, ServerConfig.ServerConfig).attachmentsDir,
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
     };
   });
@@ -1592,6 +1633,168 @@ it.live("a move accepted while startup recovery runs departs when its turn ends"
         threadId,
         (projection) => projection.thread.handoff?.state === "departed",
       );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("pulls an approved proposal over the destination's only link and replays its receipt", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const finish = yield* Deferred.make<void>();
+      const source = yield* makeLaptop(laptopRepo, turns, Deferred.await(finish));
+      const loseReceipt = yield* Ref.make(true);
+      const peer = yield* servePeer(
+        { ...laptop, capabilities: { ...laptop.capabilities, threadHandoffPull: true } },
+        Layer.empty,
+        PullHttp.layer.pipe(
+          Layer.provide(
+            Layer.succeed(ThreadHandoff.ThreadHandoff, {
+              ...source.handoff,
+              answerPull: (caller, request) =>
+                source.handoff
+                  .answerPull(caller, request)
+                  .pipe(
+                    Effect.flatMap((bytes) =>
+                      request.step === "complete"
+                        ? Ref.getAndSet(loseReceipt, false).pipe(
+                            Effect.map((drop) => (drop ? bytes.subarray(0, 4) : bytes)),
+                          )
+                        : Effect.succeed(bytes),
+                    ),
+                  ),
+            }),
+          ),
+        ),
+      );
+      const project = projectAt("project:box", boxRepo);
+      const target = yield* makeLaptop(
+        boxRepo,
+        turns,
+        undefined,
+        undefined,
+        undefined,
+        [project],
+        undefined,
+        undefined,
+        box,
+      );
+      yield* linkTo(target.links, peer, "full-access");
+      yield* createThread(source, laptopRepo);
+      const attachment = {
+        type: "file" as const,
+        id: createAttachmentId(threadId, "txt")!,
+        name: "context.txt",
+        mimeType: "text/plain",
+        sizeBytes: 5,
+      };
+      yield* fs.writeFileString(
+        resolveAttachmentPath({ attachmentsDir: source.attachmentsDir, attachment })!,
+        "hello",
+      );
+      yield* source.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:pull"),
+        threadId,
+        messageId: MessageId.make("message:pull"),
+        text: "Bring my changes home",
+        attachments: [attachment],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* until(source.orchestrator, threadId, (p) =>
+        p.runs.some((run) => run.status === "running"),
+      );
+      yield* source.handoff.propose(
+        {
+          environmentId: laptop.environmentId,
+          requestNamespace: "test",
+          thread: {
+            threadId,
+            providerSessionId: "session",
+            providerInstanceId: modelSelection.instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration"]),
+          issuedAt: 0,
+        },
+        {
+          environmentId: box.environmentId,
+          projectId: project.id,
+          continuationPrompt: "Pick up here.",
+        },
+      );
+      const read = source.orchestrator.getThreadProjection(threadId);
+      const card = (yield* read).turnItems.find((item) => item.type === "handoff_request")!;
+      const selected = {
+        ...modelSelection,
+        model: "gpt-6.3-astra",
+        options: [{ id: "reasoningEffort", value: "medium" }],
+      };
+      const input = {
+        modelSelection: selected,
+        sourceEnvironmentId: laptop.environmentId,
+        threadId,
+        turnItemId: card.id,
+        projectId: project.id,
+      };
+      expect((yield* read).thread.handoff).toBeUndefined();
+      yield* Effect.flip(target.pull.pull(input));
+      yield* Deferred.succeed(finish, undefined);
+      yield* idle(source.orchestrator, threadId);
+      yield* fs.writeFileString(path.join(laptopRepo, "notes.md"), "work");
+      const [session] = yield* peer.linkedSessions;
+      const access = (level: "read-only" | "full-access") =>
+        peer.auth.setClientAccess(AuthEnvironmentScope.literals, session!.sessionId, level);
+      expect(yield* access("read-only")).toBe(true);
+      expect((yield* Effect.flip(target.pull.pull(input))).reason).toBe("refused");
+      expect(yield* access("full-access")).toBe(true);
+      const other = yield* layerLinkingEnvironment(descriptorOf("environment-other", "Other")).pipe(
+        Layer.build,
+      );
+      const otherLinks = Context.get(other, PeerLinks.PeerLinks);
+      yield* linkTo(otherLinks, peer, "full-access");
+      const wrong = yield* otherLinks.resolve(laptop.environmentId);
+      const denied = yield* PullProtocol.exchange(wrong, { ...input, step: "prepare" }).pipe(
+        Effect.provide(FetchHttpClient.layer),
+        Effect.flip,
+      );
+      expect(denied.reason).toBe("refused");
+      expect((yield* read).thread.handoff).toBeUndefined();
+      yield* Effect.flip(target.pull.pull({ ...input, modelSelection }));
+      expect((yield* read).thread.handoff).toBeUndefined();
+      expect((yield* Effect.flip(target.pull.pull(input))).reason).toBe("failed");
+      expect((yield* read).thread.handoff?.state).toBe("departed");
+      const moved = yield* target.pull.pull(input);
+      expect(moved.state).toBe("departed");
+      if (moved.state !== "departed") return;
+      expect((yield* read).thread.handoff).toEqual(moved);
+      const there = yield* idle(target.orchestrator, moved.threadId);
+      expect(there.thread.projectId).toBe(project.id);
+      expect(there.thread.modelSelection).toEqual(selected);
+      expect(there.runs[0]?.modelSelection).toEqual(selected);
+      expect(yield* fs.readFileString(path.join(there.thread.worktreePath!, "notes.md"))).toBe(
+        "work",
+      );
+      const message = there.messages.find((m) => m.text === "Bring my changes home")!;
+      expect(
+        yield* fs.readFileString(
+          resolveAttachmentPath({
+            attachmentsDir: target.attachmentsDir,
+            attachment: message.attachments[0]!,
+          })!,
+        ),
+      ).toBe("hello");
+      const first = (yield* Ref.get(turns)).at(-1)?.text;
+      expect(first).toContain("Pick up here.");
+      expect(first).toContain("Bring my changes home");
+      expect(yield* target.pull.pull(input)).toEqual(moved);
+      expect((yield* target.orchestrator.getThreadProjection(moved.threadId)).runs).toHaveLength(1);
+      expect(yield* source.links.list).toEqual([]);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
