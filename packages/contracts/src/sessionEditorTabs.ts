@@ -100,6 +100,7 @@ export const MemoryRestoreInput = Schema.Struct({
   threadId: ThreadId,
   fileId: MemoryFileId,
   copyId: Schema.String,
+  revision: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export const MemoryRestoreResult = Schema.Struct({ file: MemoryFileText });
 

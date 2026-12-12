@@ -37,14 +37,11 @@ export interface SessionEditorTabsDeps {
   readonly workspaceRoot: (threadId: ThreadId) => Effect.Effect<string | undefined>;
   /** Claude config homes the thread's provider instance may use, most likely first. */
   readonly claudeHomes: (providerInstanceId: string) => Effect.Effect<ReadonlyArray<string>>;
+  readonly ruleHome: (driver: "codex" | "pi", instanceId: string) => Effect.Effect<string>;
   readonly stateDir: string;
   readonly userHome: string;
 }
 
-/**
- * Memory files and thread messages for the session editor's side tabs. Only Claude keeps memory
- * files T3 knows; any other provider answers "unknown".
- */
 export const makeSessionEditorTabs = Effect.fn("makeSessionEditorTabs")(function* (
   deps: SessionEditorTabsDeps,
 ) {
@@ -60,21 +57,46 @@ export const makeSessionEditorTabs = Effect.fn("makeSessionEditorTabs")(function
     });
 
   const contextOf = Effect.fn("SessionEditorTabs.contextOf")(function* (threadId: ThreadId) {
-    const rows = yield* sql<{ readonly payload: string }>`
-        SELECT payload_json AS payload FROM orchestration_v2_projection_provider_threads
-        WHERE thread_id = ${threadId} AND provider = 'claudeAgent'
-        ORDER BY updated_at DESC`;
-    let nativeId: string | undefined;
-    let instanceId = "claudeAgent";
-    for (const row of rows) {
-      const payload = parse(row.payload);
-      const id = str(obj(payload.nativeThreadRef).nativeId);
-      if (id === undefined) continue;
-      nativeId = id;
-      instanceId = str(payload.providerInstanceId) ?? instanceId;
-      break;
+    const [active] = yield* sql<{ readonly payload: string; readonly provider: string }>`
+      SELECT p.payload_json AS payload,p.provider FROM orchestration_v2_projection_provider_threads p
+      JOIN orchestration_v2_projection_threads t ON t.thread_id=p.thread_id
+      WHERE p.thread_id=${threadId} AND p.owner_node_id IS NULL
+      ORDER BY (p.provider_thread_id=t.active_provider_thread_id) DESC,p.updated_at DESC LIMIT 1`;
+    if (!active) return null;
+    const payload = parse(active.payload);
+    const cwd = (yield* deps.workspaceRoot(threadId)) ?? null;
+    const driver = str(payload.driver) ?? active.provider;
+    const nativeId = str(obj(payload.nativeThreadRef).nativeId);
+    const instanceId = str(payload.providerInstanceId) ?? driver;
+    const copiesDir = path.join(deps.stateDir, "session-editor-copies", threadId);
+    if (driver !== "claudeAgent" || !nativeId) {
+      const rules: MemoryContext["rules"][number][] = [];
+      if (cwd) {
+        const project = path.join(cwd, "AGENTS.md");
+        if (yield* fs.exists(project))
+          rules.push({ id: "rules/project/AGENTS.md", path: project, location: project });
+      }
+      if (driver === "codex" || driver === "pi") {
+        const home = yield* deps.ruleHome(driver, instanceId);
+        const file = path.join(home, "AGENTS.md");
+        if (yield* fs.exists(file))
+          rules.push({ id: "rules/home/AGENTS.md", path: file, location: file });
+      }
+      if (!rules.length) return null;
+      const writtenPaths = new Set<string>();
+      for (const rule of rules) {
+        const [change] = yield* sql`SELECT 1 FROM orchestration_v2_projection_turn_items
+          WHERE thread_id=${threadId} AND type='file_change' AND instr(payload_json,${rule.path})>0 LIMIT 1`;
+        if (change) writtenPaths.add(rule.path);
+      }
+      return {
+        rules,
+        copiesDir,
+        memoryDir: null,
+        globalDir: null,
+        writtenPaths,
+      } satisfies MemoryContext;
     }
-    if (nativeId === undefined) return null;
     let found: { readonly home: string; readonly projectDir: string } | undefined;
     for (const home of yield* deps.claudeHomes(instanceId)) {
       const projects = path.join(home, "projects");
@@ -91,7 +113,7 @@ export const makeSessionEditorTabs = Effect.fn("makeSessionEditorTabs")(function
       if (found !== undefined) break;
     }
     if (found === undefined) return null;
-    const cwd = (yield* deps.workspaceRoot(threadId)) ?? null;
+
     const memoryDir = path.join(found.projectDir, "memory");
     const globalDir = path.join(found.home, "memory");
     const rules = yield* discoverRules({
@@ -120,7 +142,7 @@ export const makeSessionEditorTabs = Effect.fn("makeSessionEditorTabs")(function
       memoryDir,
       globalDir,
       rules,
-      copiesDir: path.join(deps.stateDir, "session-editor-copies", threadId),
+      copiesDir,
       writtenPaths: written,
     } satisfies MemoryContext;
   });
@@ -209,7 +231,10 @@ export const makeSessionEditorTabs = Effect.fn("makeSessionEditorTabs")(function
           otherThreadId,
           // A linked sender's thread lives on another environment this server cannot read, so
           // only the recorded title is known and the thread's state stays unknown.
-          otherThreadTitle: titles.get(otherThreadId) ?? recordedTitle ?? null,
+          otherThreadTitle:
+            environmentId === undefined
+              ? (titles.get(otherThreadId) ?? null)
+              : (recordedTitle ?? null),
           ...(environmentId === undefined ? {} : { linkedEnvironmentId: environmentId }),
           hostThreadId: row.threadId as ThreadId,
           at: row.createdAt as ThreadMessageEntry["at"],
@@ -235,8 +260,8 @@ export const makeSessionEditorTabs = Effect.fn("makeSessionEditorTabs")(function
       withContext(threadId, (ctx) => files.save(ctx, fileId, text, revision)),
     memoryDelete: (threadId: ThreadId, fileId: string, revision: string) =>
       withContext(threadId, (ctx) => files.remove(ctx, fileId, revision)),
-    memoryRestore: (threadId: ThreadId, fileId: string, copyId: string) =>
-      withContext(threadId, (ctx) => files.restore(ctx, fileId, copyId)),
+    memoryRestore: (threadId: ThreadId, fileId: string, copyId: string, revision?: string | null) =>
+      withContext(threadId, (ctx) => files.restore(ctx, fileId, copyId, revision)),
     messagesList,
   } as const;
 });

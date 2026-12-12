@@ -25,6 +25,8 @@ import {
 export function PendingApplyBar(
   props: PendingApplyBarInput & {
     readonly route: ApplyRoute;
+    readonly disabled?: boolean;
+    readonly canCancelRefusal?: boolean;
     readonly onApply: () => void;
     readonly onArm: (mode: ApplyMode) => void;
     readonly onCancel: () => void;
@@ -58,7 +60,7 @@ export function PendingApplyBar(
       role="status"
       data-testid="pending-apply-bar"
       data-view={view.kind}
-      className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-popover px-3 py-2 text-sm text-foreground shadow-lg/10"
+      className="flex flex-wrap items-center gap-2 bg-muted/40 px-3 py-1.5 text-sm"
     >
       <Badge variant="secondary" data-testid="apply-pending-count">
         {props.pendingCount}
@@ -66,17 +68,22 @@ export function PendingApplyBar(
       {routeBadge}
       <span className="flex-1" />
       {view.kind === "apply" ? (
-        <Button size="sm" onClick={props.onApply}>
+        <Button disabled={props.disabled} size="sm" onClick={props.onApply}>
           <T>Apply</T>
         </Button>
       ) : null}
       {view.kind === "choose" ? (
         <>
-          <Button size="sm" variant="outline" onClick={() => props.onArm("after_turn")}>
+          <Button
+            disabled={props.disabled}
+            size="sm"
+            variant="outline"
+            onClick={() => props.onArm("after_turn")}
+          >
             <HourglassIcon />
             <T>Apply after this turn</T>
           </Button>
-          <Button size="sm" onClick={() => props.onArm("now")}>
+          <Button disabled={props.disabled} size="sm" onClick={() => props.onArm("now")}>
             <ZapIcon />
             <T>Apply now</T>
           </Button>
@@ -118,7 +125,13 @@ export function PendingApplyBar(
               </>
             ) : null}
           </Badge>
-          <Button size="sm" onClick={props.onApply}>
+          {props.canCancelRefusal ? (
+            <Button size="sm" variant="ghost" onClick={props.onCancel}>
+              <XIcon />
+              <T>Cancel</T>
+            </Button>
+          ) : null}
+          <Button disabled={props.disabled} size="sm" onClick={props.onApply}>
             <T>Apply</T>
           </Button>
         </>
