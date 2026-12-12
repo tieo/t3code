@@ -25,6 +25,8 @@ import {
   zenTopicSections,
   createZenReadingStore,
   zenNarration,
+  zenTranscript,
+  zenContext,
   zenTopics,
   zenMove,
   zenFocus,
@@ -915,4 +917,52 @@ it("keeps a native edit made before storage responds and retains the other draft
     cursor: { key: "machine", later: ["guide"] },
     choices: { machine: "Rear", guide: "Measure" },
   });
+});
+
+it("keeps the original request across sessions and reviews only server answers", () => {
+  const request = owed("source", { text: "320 mm above floor. Distance unknown." });
+  const decision = info("reader", {
+    about: request.itemId,
+    kind: "decide",
+    text: "Within 300 mm?",
+    options: ["Measure", "Later"],
+  });
+  const overview = deriveZenOverview({
+    threads: [thread("reader"), thread("source"), thread("quiet")],
+    openItems: [
+      request,
+      { ...request, environmentId: EnvironmentId.make("elsewhere"), text: "Wrong host" },
+    ],
+    turnEnds: [],
+    now: NOW,
+    infoItems: [
+      decision,
+      info("reader", {
+        ...decision,
+        itemId: "info:old" as InfoItemId,
+        state: "done",
+        answer: "Measure",
+      }),
+      info("reader", { kind: "decide", state: "done", text: "Dismissed" }),
+    ],
+  });
+  const topics = zenTopics(overview.sections, { history: true });
+  const active = topics[0]!;
+  expect(zenNarration(active)).toEqual([request.text, decision.text, "Measure", "Later"]);
+  expect(zenContext(active)).toEqual([
+    { key: "info:environment-1:info:old", text: decision.text, answer: "Measure" },
+  ]);
+  const transcript = zenTranscript(active);
+  expect(transcript.markdown.slice(transcript.responseAt)).toBe(
+    "Within 300 mm?\n\nMeasure\n\nLater",
+  );
+  const history = zenTopicSections(topics, { key: null, later: [] }, null).find(
+    (section) => section.id === "history",
+  );
+  expect(history?.rows).toHaveLength(1);
+  const review = history!.rows[0]!;
+  expect(review.top?.open).toBe(false);
+  expect(zenNarration(review)).toEqual([request.text, decision.text, "Measure"]);
+  expect(zenFocus(topics, { key: review.key, later: [] })).toBe(review);
+  expect(zenMove(topics, { key: review.key, later: [] }, "next").key).toBe(review.key);
 });

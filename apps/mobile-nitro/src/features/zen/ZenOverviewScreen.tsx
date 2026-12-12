@@ -63,7 +63,7 @@ type Rows = {
   limit: { readonly limit: ZenLimitPill };
   host: { readonly hosts: HostChips };
   notice: { readonly text: string };
-  section: { readonly section: ZenSectionId | "later"; readonly count: number };
+  section: { readonly section: ZenSectionId | "later" | "history"; readonly count: number };
   row: {
     readonly row: ZenOverviewRow;
     readonly version: string;
@@ -193,7 +193,10 @@ function NoticeRow(props: { readonly text: string }) {
   );
 }
 
-function SectionRow(props: { readonly section: ZenSectionId | "later"; readonly count: number }) {
+function SectionRow(props: {
+  readonly section: ZenSectionId | "later" | "history";
+  readonly count: number;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const color =
@@ -215,12 +218,20 @@ function SectionRow(props: { readonly section: ZenSectionId | "later"; readonly 
       }}
     >
       <Icon
-        name={SECTION_ICON[props.section === "later" ? "run" : props.section]}
+        name={
+          SECTION_ICON[
+            props.section === "history" || props.section === "later" ? "run" : props.section
+          ]
+        }
         size={14}
         color={color}
       />
       <Text fontSize={13} fontWeight="medium" color={color}>
-        {props.section === "later" ? m(msg("Later")) : sectionTitle(props.section, m)}
+        {props.section === "history"
+          ? m(msg("History"))
+          : props.section === "later"
+            ? m(msg("Later"))
+            : sectionTitle(props.section, m)}
       </Text>
       <Text fontSize={13} color={theme.secondary}>
         {String(props.count)}
@@ -284,7 +295,7 @@ export function ZenOverviewScreen() {
 
   const { cursor } = useSyncExternalStore(zenReading.subscribe, zenReading.snapshot);
   const [browse, setBrowse] = useState(false);
-  const topics = zenTopics(overview.sections).map((row) =>
+  const topics = zenTopics(overview.sections, { history: true }).map((row) =>
     kept.has(row.key) ? { ...row, section: "res" as const } : row,
   );
   const current = zenFocus(topics, cursor);
@@ -385,7 +396,9 @@ export function ZenOverviewScreen() {
           key: row.key,
           data: {
             row,
-            version: rowVersion(row, kept.has(row.key)),
+            version: index
+              ? JSON.stringify([row.top?.text, row.title])
+              : rowVersion(row, kept.has(row.key)),
             browse: index,
             later: cursor.later.includes(row.key),
             select: () => {
@@ -416,11 +429,13 @@ export function ZenOverviewScreen() {
             />
             {!index ? (
               <>
-                <Button
-                  compact
-                  label={deferred ? m(msg("Resume")) : m(msg("Later"))}
-                  onPress={() => move(deferred ? "resume" : "later")}
-                />
+                {current?.top?.tick !== "answered" ? (
+                  <Button
+                    compact
+                    label={deferred ? m(msg("Resume")) : m(msg("Later"))}
+                    onPress={() => move(deferred ? "resume" : "later")}
+                  />
+                ) : null}
                 <Button
                   compact
                   tone="primary"

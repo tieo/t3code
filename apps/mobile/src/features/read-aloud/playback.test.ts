@@ -21,6 +21,7 @@ vi.mock("react-native", () => ({
   },
 }));
 vi.mock("expo-speech", () => ({
+  VoiceQuality: { Default: "Default" },
   getAvailableVoicesAsync: vi.fn(async () => []),
   speak: vi.fn(),
   resume: vi.fn(async () => {}),
@@ -299,3 +300,38 @@ it.each(["system", "xai"] as const)(
     }
   },
 );
+
+it("uses a second installed voice in the selected language only for the source", async () => {
+  const voice = (identifier: string, language: string) => ({
+    identifier,
+    language,
+    name: identifier,
+    quality: Speech.VoiceQuality.Default,
+  });
+  vi.mocked(Speech.getAvailableVoicesAsync).mockResolvedValue([
+    voice("other", "fr-FR"),
+    voice("reader", "en-US"),
+    voice("guest", "en-US"),
+  ]);
+  vi.mocked(Speech.speak)
+    .mockClear()
+    .mockImplementation((_text, options) => options?.onDone?.());
+  const source = "Original request.";
+  try {
+    await readAloudController.toggle(
+      "topic",
+      source + "\n\nDecision.",
+      { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system", voice: "reader" },
+      source.length + 2,
+    );
+    expect(
+      vi.mocked(Speech.speak).mock.calls.map(([text, options]) => [text, options?.voice]),
+    ).toEqual([
+      [source, "guest"],
+      ["Decision.", "reader"],
+    ]);
+  } finally {
+    readAloudController.stop();
+    vi.mocked(Speech.getAvailableVoicesAsync).mockResolvedValue([]);
+  }
+});

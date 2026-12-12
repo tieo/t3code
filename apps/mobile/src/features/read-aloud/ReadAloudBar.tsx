@@ -40,6 +40,7 @@ const BAR_SHAPE = { borderRadius: 22, borderCurve: "circular", overflow: "hidden
  * loudness, speed, pause and stop, and a way back to the word read once it is scrolled away.
  */
 export function ReadAloudBar(props: {
+  readonly id?: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
 }) {
@@ -49,6 +50,7 @@ export function ReadAloudBar(props: {
   );
   const id = state.id;
   if (
+    (props.id !== undefined && props.id !== id) ||
     !id?.startsWith(`${props.environmentId}:${props.threadId}:`) ||
     (state.status !== "loading" && state.status !== "playing" && state.status !== "paused")
   )
