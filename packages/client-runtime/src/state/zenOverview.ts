@@ -58,6 +58,7 @@ export interface ZenRowItem {
   readonly inlineAnswer?: OrchestrationV2PendingRuntimeRequestSummary["inlineAnswer"];
   readonly infoItem?: ClientInfoItem;
   readonly openItem?: ZenOpenItem;
+  readonly sourceText?: string;
   readonly eta?: string;
   readonly etaKind?: InfoItemEtaKind;
   /** Minutes past an eta the session set itself; absent while it holds or T3 read it. */
@@ -87,6 +88,7 @@ export interface ZenOverviewRow {
   readonly projectId: ProjectId | null;
   readonly section: ZenSectionId;
   readonly top: ZenRowItem | null;
+  readonly history?: readonly ZenRowItem[];
   /** The types of the row's other items, in the order they rank. */
   readonly marks: ReadonlyArray<ZenItemType>;
   /** Every item of the row, the top one first. */
@@ -390,6 +392,9 @@ export function deriveZenOverview(input: {
 
   const limits: ZenLimitPill[] = [];
   const global: ClientInfoItem[] = [];
+  const sources = new Map(
+    input.openItems.map((item) => [JSON.stringify([item.environmentId, item.itemId]), item.text]),
+  );
   for (const item of input.infoItems) {
     if (item.threadId === null) {
       if (item.source === "t3" && item.key?.startsWith("limit:") === true) {
@@ -406,9 +411,16 @@ export function deriveZenOverview(input: {
       }
       continue;
     }
-    // Done items left the session; an answered decision lives on as what it became.
-    if (item.state === "done") continue;
-    add({ environmentId: item.environmentId, threadId: item.threadId }, fromInfo(item, now));
+    if (item.state === "done" && !(item.kind === "decide" && item.answer !== undefined)) continue;
+    const sourceText =
+      item.about === undefined
+        ? undefined
+        : sources.get(JSON.stringify([item.environmentId, item.about]));
+    const report = fromInfo(item, now);
+    add(
+      { environmentId: item.environmentId, threadId: item.threadId },
+      sourceText === undefined ? report : { ...report, sourceText },
+    );
   }
   // What a session still owes stays after it is archived or deleted, so no request vanishes.
   for (const item of input.openItems) {
@@ -425,7 +437,8 @@ export function deriveZenOverview(input: {
   const sections = new Map<ZenSectionId, ZenOverviewRow[]>(ZEN_SECTION_ORDER.map((id) => [id, []]));
   for (const [key, entry] of rowItems) {
     const thread = threads.get(key);
-    const items = [...entry.items].sort(compareItems);
+    const history = entry.items.filter((item) => item.tick === "answered").sort(byNewest);
+    const items = entry.items.filter((item) => item.tick !== "answered").sort(compareItems);
     const top = items[0] ?? null;
     const sessionEnded = ended.get(key) ?? null;
     const activity = sessionEnded === null ? activityOf(thread) : activityOf(undefined);
@@ -439,6 +452,7 @@ export function deriveZenOverview(input: {
       projectId: thread?.projectId ?? null,
       section,
       top,
+      ...(history.length ? { history } : {}),
       marks: items.slice(1).map((item) => item.type),
       items,
       activity,
@@ -483,8 +497,10 @@ function sameItem(left: ZenRowItem, right: ZenRowItem): boolean {
     left.subagent?.thread.threadId === right.subagent?.thread.threadId &&
     left.subagent?.title === right.subagent?.title &&
     (left.options ?? []).join("\n") === (right.options ?? []).join("\n") &&
+    left.sourceText === right.sourceText &&
+    left.infoItem?.about === right.infoItem?.about &&
     left.infoItem?.answer === right.infoItem?.answer &&
-    (left.infoItem?.earlier?.length ?? 0) === (right.infoItem?.earlier?.length ?? 0) &&
+    JSON.stringify(left.infoItem?.earlier) === JSON.stringify(right.infoItem?.earlier) &&
     (left.infoItem?.etaHistory?.length ?? 0) === (right.infoItem?.etaHistory?.length ?? 0) &&
     left.openItem?.lastProgressAt === right.openItem?.lastProgressAt &&
     (left.openItem?.waitHistory?.length ?? 0) === (right.openItem?.waitHistory?.length ?? 0)
@@ -504,6 +520,8 @@ function sameRow(left: ZenOverviewRow, right: ZenOverviewRow): boolean {
     left.turnEnd?.endedAt === right.turnEnd?.endedAt &&
     left.turnEnd?.lastMessage === right.turnEnd?.lastMessage &&
     left.marks.join() === right.marks.join() &&
+    left.history?.length === right.history?.length &&
+    (left.history ?? []).every((item, i) => sameItem(item, right.history![i]!)) &&
     left.items.length === right.items.length &&
     left.items.every((item, index) => sameItem(item, right.items[index]!))
   );
@@ -827,8 +845,11 @@ export function zenPinStep(
 }
 
 /** One focus target per report or request, even when several share a session. */
-export function zenTopics(sections: ZenOverview["sections"]): ZenOverviewRow[] {
-  const topics = sections.flatMap(({ rows }) =>
+export function zenTopics(
+  sections: ZenOverview["sections"],
+  options?: { history: boolean },
+): ZenOverviewRow[] {
+  const topics: ZenOverviewRow[] = sections.flatMap(({ rows }) =>
     rows.flatMap((row) => {
       if (!row.top)
         return [
@@ -845,6 +866,15 @@ export function zenTopics(sections: ZenOverview["sections"]): ZenOverviewRow[] {
       }));
     }),
   );
+  if (options?.history) {
+    for (const { rows } of sections) {
+      for (const row of rows) {
+        for (const top of row.history ?? []) {
+          topics.push({ ...row, key: "history:" + top.key, top, marks: [], section: "quiet" });
+        }
+      }
+    }
+  }
   return topics.sort(
     (a, b) =>
       ZEN_SECTION_ORDER.indexOf(a.section) - ZEN_SECTION_ORDER.indexOf(b.section) ||
@@ -884,10 +914,12 @@ export function zenMove(
   if (action === "resume")
     return { key: current.key, later: cursor.later.filter((id) => id !== current.key) };
   const deferred = new Set(cursor.later);
+  const reviewing = current.top?.tick === "answered";
   const deck = topics.filter(
     (row) =>
       row.key === current.key ||
       (!deferred.has(row.key) &&
+        (row.top?.tick === "answered") === reviewing &&
         (row.section === current.section ||
           (["need", "res", "owed"].includes(current.section) &&
             ["need", "res", "owed"].includes(row.section)))),
@@ -967,13 +999,44 @@ export function createZenReadingStore(
   };
 }
 
+export function zenContext(row: ZenOverviewRow) {
+  const top = row.top;
+  if (!top || top.type === "secret") return [];
+  const about = top.infoItem?.about ?? top.openItem?.itemId;
+  const related =
+    about === undefined
+      ? []
+      : [...row.items, ...(row.history ?? [])]
+          .filter(
+            (item) =>
+              item.key !== top.key && item.type !== "secret" && item.infoItem?.about === about,
+          )
+          .map((item) => ({ key: item.key, text: item.text, answer: item.infoItem?.answer }));
+  return [
+    ...related,
+    ...(top.infoItem?.earlier ?? [])
+      .filter((item) => item.kind !== "secret")
+      .map((item, index) => ({
+        key: top.key + ":" + item.at + ":" + index,
+        text: item.text,
+        answer: undefined,
+      })),
+  ];
+}
+
 export function zenNarration(row: ZenOverviewRow): string[] {
   const item = row.top;
   if (!item || item.type === "secret") return [];
-  const source = item.infoItem?.about;
-  const request = source
-    ? row.items.find((candidate) => candidate.openItem?.itemId === source)?.text
-    : undefined;
+  const about = item.infoItem?.about;
+  const request =
+    item.sourceText ??
+    (about === undefined
+      ? undefined
+      : row.items.find((candidate) => candidate.openItem?.itemId === about)?.text);
+  if (item.infoItem?.answer !== undefined)
+    return [request, item.text, item.infoItem.answer].filter((line): line is string =>
+      Boolean(line),
+    );
   const options =
     item.inlineAnswer?.kind === "pick"
       ? item.inlineAnswer.options.map((option) => option.label)
@@ -983,17 +1046,29 @@ export function zenNarration(row: ZenOverviewRow): string[] {
   );
 }
 
+export function zenTranscript(row: ZenOverviewRow) {
+  const passages: Array<{ start: number; text: string }> = [];
+  let markdown = "";
+  for (const text of zenNarration(row)) {
+    if (markdown) markdown += "\n\n";
+    passages.push({ start: markdown.length, text });
+    markdown += text;
+  }
+  return { markdown, passages, responseAt: row.top?.sourceText ? passages[1]?.start : undefined };
+}
+
 export function zenTopicSections(
   topics: readonly ZenOverviewRow[],
   cursor: ZenCursor,
   focus: ZenOverviewRow | null,
 ) {
   const later = new Set(cursor.later);
-  const sections: Array<{ id: ZenSectionId | "later"; rows: ZenOverviewRow[] }> =
+  const sections: Array<{ id: ZenSectionId | "later" | "history"; rows: ZenOverviewRow[] }> =
     ZEN_SECTION_ORDER.map((id) => ({ id, rows: [] }));
-  sections.push({ id: "later", rows: [] });
+  sections.push({ id: "later", rows: [] }, { id: "history", rows: [] });
   for (const topic of focus ? [focus] : topics) {
-    const section = later.has(topic.key) ? "later" : topic.section;
+    const section =
+      topic.top?.tick === "answered" ? "history" : later.has(topic.key) ? "later" : topic.section;
     sections.find((candidate) => candidate.id === section)!.rows.push(topic);
   }
   return sections.filter((section) => section.rows.length > 0);

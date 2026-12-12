@@ -14063,6 +14063,8 @@
   "e72fde0355deef79": "Send answer",
   "a30cf22729b62ba6": "Queue",
   "5eb8c8980296dbfb": "Next",
+  "297f415036fbc412": "History",
+  "8a0239bb4178dfdb": "Source & context",
   "ed38905fcb789a13": ["Your session on ", ["targetName"], " cannot create pairing codes."],
   "1ea17acfdb86b419": "Use a pairing code instead",
   "0f383e3376d7de0b": ["Checking access on ", ["target"], "…"],

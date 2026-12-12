@@ -1,9 +1,10 @@
 import { zenReading } from "./zenReading";
+import { ZenPauseContext } from "./ZenRowControls";
 import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import { readAloudController } from "../read-aloud/playback";
 import {
-  zenNarration,
+  zenTranscript,
   zenFocus,
   zenMove,
   zenTopicSections,
@@ -50,7 +51,7 @@ type ListRow =
   | {
       readonly kind: "section";
       readonly key: string;
-      readonly section: ZenSectionId | "later";
+      readonly section: ZenSectionId | "later" | "history";
       readonly count: number;
     }
   | {
@@ -128,23 +129,28 @@ export function ZenOverviewRouteScreen() {
   const onSeen = (seen: ReadonlyArray<ClientInfoItem>) => reportSeen(seen, sendSeen);
 
   const source = keepReadResults(overview, openedAt);
-  const topics = zenTopics(source);
+  const topics = zenTopics(source, { history: true });
   const { cursor } = useSyncExternalStore(zenReading.subscribe, zenReading.snapshot);
   const [browse, setBrowse] = useState(false);
   const current = zenFocus(topics, cursor);
   const index = browse || !current;
-  const audioId =
-    !index && focused
-      ? `${current.thread.environmentId}:${current.thread.threadId}:zen:${current.key}`
-      : null;
-  const transcript = current ? zenNarration(current).join("\n\n") : "";
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stop only the topic leaving the native reader
+  const audioId = current
+    ? `${current.thread.environmentId}:${current.thread.threadId}:zen:${current.key}`
+    : null;
+  const transcript = current ? zenTranscript(current) : null;
+  const markdown = transcript?.markdown;
+  const visibleAudio = focused && !index ? audioId : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a replaced transcript, including a late synthesis request
   useEffect(
     () => () => {
-      if (audioId && readAloudController.isReading(audioId)) readAloudController.stop();
+      if (audioId && markdown) readAloudController.interrupt(audioId, "stop");
     },
-    [audioId],
+    [audioId, markdown],
   );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain the playhead behind the queue or another screen
+  useEffect(() => {
+    if (audioId && !visibleAudio) readAloudController.interrupt(audioId, "pause");
+  }, [audioId, visibleAudio]);
   const move = (action: Parameters<typeof zenMove>[2]) => {
     zenReading.move(zenMove(topics, cursor, action));
     setBrowse(false);
@@ -213,17 +219,25 @@ export function ZenOverviewRouteScreen() {
         />
         {current && !index ? (
           <>
-            <Button
-              size="compact"
-              tone="secondary"
-              label={cursor.later.includes(current.key) ? gt`Resume` : gt`Later`}
-              onPress={() => move(cursor.later.includes(current.key) ? "resume" : "later")}
-            />
+            {current?.top?.tick !== "answered" ? (
+              <Button
+                size="compact"
+                tone="secondary"
+                label={cursor.later.includes(current.key) ? gt`Resume` : gt`Later`}
+                onPress={() => move(cursor.later.includes(current.key) ? "resume" : "later")}
+              />
+            ) : null}
             <Button size="compact" tone="primary" label={gt`Next`} onPress={() => move("next")} />
           </>
         ) : null}
-        {audioId && transcript ? (
-          <ReadAloudButton id={audioId} text={transcript} buttonSize={44} iconSize={18} />
+        {visibleAudio && transcript?.markdown ? (
+          <ReadAloudButton
+            responseAt={transcript.responseAt}
+            id={visibleAudio}
+            text={transcript.markdown}
+            buttonSize={44}
+            iconSize={18}
+          />
         ) : null}
         {cursor.later.length ? (
           <Button size="compact" tone="secondary" label={gt`Undo`} onPress={() => move("undo")} />
@@ -311,7 +325,7 @@ export function ZenOverviewRouteScreen() {
               ]
         }
       />
-      {audioId && current ? <ReadAloudBar {...current.thread} /> : null}
+      {visibleAudio && current ? <ReadAloudBar id={visibleAudio} {...current.thread} /> : null}
       <LegendList
         renderScrollComponent={NativeScrollView}
         className="flex-1"
@@ -350,14 +364,28 @@ export function ZenOverviewRouteScreen() {
           listRow.kind === "section" ? (
             <View className="flex-row items-center gap-2 px-4 pb-1 pt-4">
               <SymbolView
-                name={SECTION_ICONS[listRow.section === "later" ? "run" : listRow.section]}
+                name={
+                  SECTION_ICONS[
+                    listRow.section === "history" || listRow.section === "later"
+                      ? "run"
+                      : listRow.section
+                  ]
+                }
                 size={14}
                 tintColorClassName={
-                  SECTION_TINTS[listRow.section === "later" ? "run" : listRow.section]
+                  SECTION_TINTS[
+                    listRow.section === "history" || listRow.section === "later"
+                      ? "run"
+                      : listRow.section
+                  ]
                 }
               />
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {listRow.section === "later" ? gt`Later` : sectionTitle[listRow.section]}
+                {listRow.section === "history"
+                  ? gt`History`
+                  : listRow.section === "later"
+                    ? gt`Later`
+                    : sectionTitle[listRow.section]}
               </Text>
               <Text textRole="caption" className="tabular-nums text-foreground-muted">
                 {listRow.count}
@@ -380,22 +408,30 @@ export function ZenOverviewRouteScreen() {
               </Text>
             </Pressable>
           ) : (
-            <ZenOverviewRow
-              row={listRow.row}
-              section={listRow.section}
-              project={
-                listRow.row.projectId === null
-                  ? null
-                  : (projectsByKey.get(
-                      `${listRow.row.thread.environmentId}:${listRow.row.projectId}`,
-                    ) ?? null)
-              }
-              now={now}
-              dwelling={reading && visibleKeys.has(listRow.key)}
-              onSeen={onSeen}
-              onOpen={() => openSession(listRow.row)}
-              onOpenEta={() => openEta(listRow.row)}
-            />
+            <ZenPauseContext.Provider
+              value={() => {
+                if (visibleAudio) readAloudController.interrupt(visibleAudio, "pause");
+              }}
+            >
+              <ZenOverviewRow
+                key={listRow.key}
+                audioId={visibleAudio}
+                row={listRow.row}
+                section={listRow.section}
+                project={
+                  listRow.row.projectId === null
+                    ? null
+                    : (projectsByKey.get(
+                        `${listRow.row.thread.environmentId}:${listRow.row.projectId}`,
+                      ) ?? null)
+                }
+                now={now}
+                dwelling={reading && visibleKeys.has(listRow.key)}
+                onSeen={onSeen}
+                onOpen={() => openSession(listRow.row)}
+                onOpenEta={() => openEta(listRow.row)}
+              />
+            </ZenPauseContext.Provider>
           )
         }
         showsVerticalScrollIndicator={false}
