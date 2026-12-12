@@ -597,3 +597,40 @@ it("toggles a reply's reading: read, cancel while speech is made, stop, and resu
   await controller.toggle("1", "reply", settings);
   expect(controller.getSnapshot().status).toBe("idle");
 });
+
+it("cancels a leaving topic before its words arrive without stopping another reader", async () => {
+  const words = deferred<undefined>();
+  const prepare = vi.fn(async () => ({
+    play: async () => {},
+    pause: () => {},
+    stop: () => {},
+    finished: Promise.resolve(),
+  }));
+  const controller = createReadAloudController(prepare, undefined, () => words.promise);
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const run = controller.start("topic", "Quote $x$", settings);
+  controller.interrupt("topic", "pause");
+  words.resolve(undefined);
+  await run;
+  expect(prepare).not.toHaveBeenCalled();
+  const next = controller.start("chat", "Reply", settings);
+  controller.interrupt("topic", "stop");
+  await next;
+  expect(prepare).toHaveBeenCalledOnce();
+});
+
+it("splits the source and response at the spoken boundary after markdown conversion", async () => {
+  const calls: unknown[] = [];
+  const controller = createReadAloudController(async (text, _settings, _signal, _from, part) => {
+    calls.push([text, part]);
+    return { play: async () => {}, pause: () => {}, stop: () => {}, finished: Promise.resolve() };
+  });
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const source = "**Original** request.";
+  await controller.toggle("topic", source + "\n\nDecision.", settings, source.length + 2);
+  expect(calls).toEqual([
+    ["Original request.", "source"],
+    ["Decision.", "response"],
+  ]);
+  expect(controller.getSnapshot().status).toBe("idle");
+});
