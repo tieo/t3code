@@ -1,3 +1,4 @@
+import type { ZenOverviewRow } from "@t3tools/client-runtime/state/zen-overview";
 import type {
   PendingThreadRequests,
   ThreadPendingApproval,
@@ -423,4 +424,58 @@ export function addZenPin(
 ): ReadonlyArray<ZenPin> | null {
   if (!reader.pinMode || !reader.userActive || pins.length >= ZEN_MAX_PINS) return null;
   return [...pins, { ...pin, note: "" }];
+}
+
+/** Runtime requests share a thread card. A refusal can outlive every shell row for the thread. */
+export function bindZenCards(
+  rows: readonly ZenOverviewRow[],
+  items: readonly ZenItem[],
+  refused: readonly string[],
+) {
+  const byThread = new Map<string, ZenOverviewRow>();
+  const requests = new Map<string, ZenOverviewRow>();
+  const owed = new Map<string, ZenOverviewRow>();
+  for (const row of rows) {
+    const key = zenThreadKey(row.thread);
+    byThread.set(key, row);
+    if (row.top?.type === "question" || row.top?.type === "approval") requests.set(key, row);
+    if (row.top?.openItem) owed.set(row.top.key, row);
+  }
+  const cards = new Map<string, ZenItem>();
+  const topics = [...rows];
+  const failures = new Set(refused);
+  for (const item of items) {
+    const key = zenThreadKey(item.thread);
+    const session = byThread.get(key);
+    const target =
+      item.kind === "openItem"
+        ? owed.get(item.key)
+        : item.kind === "reply"
+          ? session?.top === null
+            ? session
+            : undefined
+          : requests.get(key);
+    if (target) {
+      cards.set(target.key, item);
+      continue;
+    }
+    if (!failures.has(item.key) && !(item.kind === "reply" && session)) continue;
+    const row: ZenOverviewRow = {
+      key: item.key,
+      thread: item.thread,
+      title: session?.title ?? null,
+      projectId: session?.projectId ?? null,
+      section: failures.has(item.key) ? "need" : "res",
+      top: null,
+      marks: [],
+      items: [],
+      activity: session?.activity ?? { kind: "idle", since: null },
+      snoozed: false,
+      sessionEnded: null,
+      turnEnd: null,
+    };
+    topics.push(row);
+    cards.set(row.key, item);
+  }
+  return { topics, cards };
 }
