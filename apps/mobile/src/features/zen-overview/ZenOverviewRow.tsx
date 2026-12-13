@@ -360,8 +360,10 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
       ? top.url
       : null;
   const ended = row.sessionEnded;
+  const compactDecision = top?.open && top.type === "decide" && !row.snoozed;
+  const locale = useFormattingLocale();
   return (
-    <View className="gap-5 px-5 pb-6 pt-3">
+    <View className="grow gap-3 px-5 pb-3 pt-1">
       <Pressable
         accessibilityRole={ended === null ? "button" : "none"}
         accessibilityHint={ended === null ? gt`Opens the session` : undefined}
@@ -376,6 +378,9 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
           </Text>
           <SubagentLine item={top} />
         </View>
+        {compactDecision ? (
+          <Cell>{formatEta({ eta: top.at, etaKind: "known", now: props.now, locale })}</Cell>
+        ) : null}
         {ended === null ? (
           <SymbolView name="arrow.up.right" size={16} tintColorClassName="accent-icon-muted" />
         ) : (
@@ -417,10 +422,12 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
             </Text>
           </View>
         ) : null}
-        <View className="flex-row flex-wrap items-center gap-2">
-          <StateCell row={row} now={props.now} onOpenEta={props.onOpenEta} />
-          {row.snoozed ? <Cell icon="alarm">{gt`Snoozed`}</Cell> : null}
-        </View>
+        {compactDecision ? null : (
+          <View className="flex-row flex-wrap items-center gap-2">
+            <StateCell row={row} now={props.now} onOpenEta={props.onOpenEta} />
+            {row.snoozed ? <Cell icon="alarm">{gt`Snoozed`}</Cell> : null}
+          </View>
+        )}
         {playing && props.audioId ? (
           <Transcript id={props.audioId} row={row} />
         ) : (
@@ -508,7 +515,11 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
           ) : null}
         </View>
       ) : null}
-      {top ? <ZenRowControls key={top.key} item={top} thread={row.thread} /> : null}
+      {top ? (
+        <View className={top.open ? "mt-auto" : undefined}>
+          <ZenRowControls key={top.key} item={top} thread={row.thread} />
+        </View>
+      ) : null}
       {link ? (
         <Button
           tone="primary"
@@ -528,17 +539,6 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
             {props.viewed ? gt`Viewed in Zen` : gt`Read status unknown`}
           </Text>
         </View>
-      ) : null}
-      {ended === null ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={props.onOpen}
-          className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle active:opacity-60"
-        >
-          <SymbolView name="bubble.left.and.bubble.right" size={20} tintColor={colors.ink} />
-          <Text textRole="body" className="flex-1">{gt`Source conversation`}</Text>
-          <SymbolView name="chevron.right" size={17} tintColor={colors.muted} />
-        </Pressable>
       ) : null}
       {active ? <SeenMeter fill={fill} /> : null}
     </View>

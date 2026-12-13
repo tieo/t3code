@@ -309,29 +309,6 @@ export function ZenOverviewRouteScreen() {
             iconSize={18}
           />
         ) : null}
-        {!reviewing && position >= 0 && actions.length > 1 ? (
-          <View className="flex-row items-center">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Previous`}
-              className="size-11 items-center justify-center"
-              onPress={() => page(-1)}
-            >
-              <SymbolView name="chevron.left" size={20} tintColor={colors.ink} />
-            </Pressable>
-            <Text textRole="footnote" style={{ color: colors.muted }}>
-              {position + 1} / {actions.length}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Next`}
-              className="size-11 items-center justify-center"
-              onPress={() => page(1)}
-            >
-              <SymbolView name="chevron.right" size={20} tintColor={colors.ink} />
-            </Pressable>
-          </View>
-        ) : null}
       </View>
       {unknownMachines.length === 0 ? null : (
         <View className="flex-row items-center gap-2">
@@ -389,6 +366,31 @@ export function ZenOverviewRouteScreen() {
             </Text>
           </View>
         }
+        trailing={
+          !reviewing && position >= 0 && actions.length > 1 ? (
+            <View className="flex-row items-center">
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Previous`}
+                className="size-11 items-center justify-center"
+                onPress={() => page(-1)}
+              >
+                <SymbolView name="chevron.left" size={20} tintColor={colors.ink} />
+              </Pressable>
+              <Text textRole="footnote" style={{ color: colors.muted }}>
+                {position + 1} / {actions.length}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={gt`Next`}
+                className="size-11 items-center justify-center"
+                onPress={() => page(1)}
+              >
+                <SymbolView name="chevron.right" size={20} tintColor={colors.ink} />
+              </Pressable>
+            </View>
+          ) : null
+        }
         actions={
           index && fromChat
             ? [
@@ -431,10 +433,14 @@ export function ZenOverviewRouteScreen() {
             key={JSON.stringify([current.key, reviewing])}
             className="flex-1"
             contentInsetAdjustmentBehavior="automatic"
-            contentContainerStyle={{ paddingBottom: 48 }}
+            contentContainerStyle={{ flexGrow: 1 }}
           >
-            <View className="w-full max-w-3xl self-center">
-              {header}
+            <View className="w-full max-w-3xl grow self-center">
+              {(canUndo && !reviewing) ||
+              (visibleAudio && transcript?.markdown) ||
+              unknownMachines.length > 0
+                ? header
+                : null}
               <ZenPauseContext.Provider
                 value={() => {
                   if (visibleAudio) readAloudController.interrupt(visibleAudio, "pause");
