@@ -1103,16 +1103,18 @@ const make = Effect.gen(function* () {
   const openStatus = sql`(about_item_id IS NULL OR EXISTS
     (SELECT 1 FROM open_items o WHERE o.item_id = info_items.about_item_id AND o.closed_at IS NULL))`;
   // Keep the membership across restarts. A reminder can queue longer than the wait it quotes.
-  const rememberReminder: InfoItems["Service"]["rememberReminder"] = (thread, id, parts) =>
-    Effect.gen(function* () {
+  const rememberReminder = Effect.fn("InfoItems.rememberReminder")(
+    function* (...[thread, id, parts]: Parameters<InfoItems["Service"]["rememberReminder"]>) {
       const at = yield* now;
       yield* sql`INSERT OR IGNORE INTO info_reminder_parts
         SELECT ${id}, j.key, ${thread}, json_extract(j.value,'$.itemId'),
           json_extract(j.value,'$.wait'), json_extract(j.value,'$.line'), ${at}
         FROM json_each(${encodeJson(parts)}) j`;
-    }).pipe(Effect.mapError(storageError("record queued reminder")));
-  const currentReminder: InfoItems["Service"]["currentReminder"] = (thread, id, text) =>
-    Effect.gen(function* () {
+    },
+    Effect.mapError(storageError("record queued reminder")),
+  );
+  const currentReminder = Effect.fn("InfoItems.currentReminder")(
+    function* (...[thread, id, text]: Parameters<InfoItems["Service"]["currentReminder"]>) {
       const rows = yield* sql<{ line: string; live: number }>`
         SELECT p.line, CASE WHEN p.wait_until IS NULL THEN EXISTS (
           SELECT 1 FROM info_items WHERE item_id = p.item_id AND thread_id = p.thread_id
@@ -1127,7 +1129,9 @@ const make = Effect.gen(function* () {
       if (!rows.length || text !== reminderHeader + original) return text;
       const lines = rows.filter((row) => row.live).map((row) => row.line);
       return lines.length ? reminderHeader + lines.join("\n") : "";
-    }).pipe(Effect.mapError(storageError("refresh queued reminder")));
+    },
+    Effect.mapError(storageError("refresh queued reminder")),
+  );
 
   const statusStillDue = (itemId: InfoItemId) =>
     sql`SELECT 1 FROM info_items WHERE item_id = ${itemId} AND kind = 'status'
