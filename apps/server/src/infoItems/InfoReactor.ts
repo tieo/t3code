@@ -241,16 +241,31 @@ const make = Effect.gen(function* () {
       if (slot.threadId !== null && slot.key !== undefined) entry(slot.threadId).slots.push(slot);
     }
     for (const item of owed) entry(item.ownerThreadId).owed.push(item);
-    for (const [threadId, due] of byThread) {
+    for (const [threadId, snapshot] of byThread) {
       const state = alertStates.get(threadId) ?? initialCheckState;
       if (!checkMayRun(state, at)) continue;
+      const lookup = yield* Effect.result(projections.getThreadShell(threadId));
+      if (lookup._tag === "Failure") {
+        yield* Effect.logWarning("Could not check the session for overdue alerts", {
+          threadId,
+          error: lookup.failure,
+        });
+        continue;
+      }
+      const shell = lookup.success;
+      // A queued reminder can outlive the status it quotes. Leave it unclaimed until idle.
+      const due: OverdueOfThread = { slots: [], owed: snapshot.owed };
+      for (const slot of snapshot.slots) {
+        if (slot.kind === "status" && shell && !shell.archivedAt && !shell.deletedAt) {
+          if (shell.activeRunId !== null || !(yield* infos.statusStillDue(slot.itemId))) continue;
+        }
+        due.slots.push(slot);
+      }
+      if (!due.slots.length && !due.owed.length) continue;
       const claim = infos.claimOverdue({
         slots: due.slots.map((slot) => slot.itemId),
         owed: due.owed.map(({ itemId, waitUntil }) => ({ itemId, waitUntil })),
       });
-      const shell = yield* projections
-        .getThreadShell(threadId)
-        .pipe(Effect.orElseSucceed(() => null));
       if (shell === null || shell.archivedAt !== null || shell.deletedAt !== null) {
         alertStates.delete(threadId);
         yield* claim;
