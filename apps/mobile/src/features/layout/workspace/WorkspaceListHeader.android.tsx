@@ -99,7 +99,8 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
           <View>
             <AndroidHeaderIconButton
               accessibilityLabel={gt`Zen overview, ${{ count: zenCount }} waiting`}
-              icon="square.grid.2x2"
+              icon="water.waves"
+              iconScale={20 / 24}
               onPress={openZenOverview}
             />
             {zenCount === 0 ? null : (

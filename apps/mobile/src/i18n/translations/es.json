@@ -14100,10 +14100,6 @@
   "9d024b02d187df48": "Abre el uso y los límites",
   "0d00519aeac7e6b3": "Limitado",
   "7ab27b388daab4ca": ["Limitado · se restablece ", ["time"]],
-  "4a6bd5b4b4129c49": "Sin sesiones",
-  "da2660c2e3b0ebe3": "Aún no se sabe nada",
-  "253197767d87f3ce": "Las sesiones de tus hosts aparecen aquí.",
-  "5ac87581891203d7": "Tus hosts aún no han respondido.",
   "d0af065480b04e24": [["count"], " h"],
   "cea9408a178e3019": [["count"], " d"],
   "2b793aa3fd53b8d7": "Pregunta",
@@ -14177,5 +14173,16 @@
   "a30cf22729b62ba6": "Cola",
   "5eb8c8980296dbfb": "Siguiente",
   "297f415036fbc412": "Historial",
-  "8a0239bb4178dfdb": "Fuente y contexto"
+  "8a0239bb4178dfdb": "Fuente y contexto",
+  "f4b08cea366fc2bd": "Respuestas recibidas",
+  "ffd2db8c9de902a9": "Visto en Zen",
+  "ebaf2ad53363739d": "Revisar respuesta",
+  "02c5c180da75f50e": "Estado de lectura desconocido",
+  "d324b09482ed9f0c": "Solicitud original",
+  "03c9c7be8bb5a0a3": "Respuesta recibida",
+  "274d58df44f692d0": "Todo al día",
+  "5e5859a0211552fb": "Conversación de origen",
+  "45ce513fb5d120c0": "¿Enviar esta respuesta?",
+  "ae5c594130a957ab": "Entrega sin confirmar",
+  "8a1f9bbe21d7c3c8": "Anterior"
 }
