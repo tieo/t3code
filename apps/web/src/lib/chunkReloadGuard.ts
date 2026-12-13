@@ -91,10 +91,8 @@ export function trackRequiredChunkLoad<T>(load: () => Promise<T>): Promise<T> {
   });
 }
 
-function scheduleChunkReload(): boolean {
-  if (!reloadOnceForChunkLoadError()) return false;
-  chunkLoadState.reloadScheduled = true;
-  return true;
+function scheduleChunkReload(): void {
+  if (reloadOnceForChunkLoadError()) chunkLoadState.reloadScheduled = true;
 }
 
 // Registered from the entry before main loads, so main-chunk and route-chunk failures share one decision.
@@ -110,6 +108,7 @@ export function handleChunkLoadErrors() {
       }, 0);
       return;
     }
-    if (scheduleChunkReload()) event.preventDefault();
+    // Canceling the event makes Vite resolve the import with undefined while React.lazy still awaits it.
+    scheduleChunkReload();
   });
 }
