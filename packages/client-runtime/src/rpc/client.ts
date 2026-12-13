@@ -130,7 +130,7 @@ export const isLostTransportCause = (cause: Cause.Cause<unknown>) =>
   Cause.hasInterruptsOnly(cause) ||
   cause.reasons.some((reason) => reason._tag === "Fail" && isRpcClientError(reason.error));
 
-const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
+export const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 export function scopeRequiredError(scope: AuthEnvironmentScope): EnvironmentAuthorizationError {
   const text = msg`This connection requires ${{ scope }}.`;
