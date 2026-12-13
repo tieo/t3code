@@ -61,6 +61,11 @@ vi.mock("../layout/workspace/useAndroidWorkspaceNavigation", () => ({
 vi.mock("./ThreadScreenHost", () => ({
   ThreadScreenFallback: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
+vi.mock("../sharing/IncomingSharePicker", () => ({
+  IncomingSharePicker: ({ shareId, onNew }: { shareId: string; onNew: () => void }) => (
+    <button onClick={onNew}>{shareId}</button>
+  ),
+}));
 vi.mock("./NewTaskDraftScreen", () => ({
   NewTaskDraftScreen: (props: { initialProjectRef: { branch?: string | null } }) => {
     harness.draftProjectRefs.push(props.initialProjectRef);
@@ -136,4 +141,26 @@ it("hands the draft screen the same project ref across re-renders", async () => 
   // A stable ref lets the compiled screen skip re-rendering the draft screen at all; an unstable
   // one re-renders it with a second ref.
   expect(new Set(harness.draftProjectRefs).size).toBe(1);
+});
+
+it("waits for a share destination before creating a new draft", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  harness.draftProjectRefs.length = 0;
+  harness.set({ projects: [project], catalog: connected });
+  const draft = { incomingShareId: "shared-image" };
+  harness.route = { key: "share-route", name: "Thread", params: { draft } };
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  act(() =>
+    root.render(
+      <NewTaskDraftRouteScreen
+        route={{ key: "share-route", name: "Thread", params: draft } as never}
+      />,
+    ),
+  );
+  expect(container.textContent).toBe("shared-image");
+  expect(harness.draftProjectRefs).toHaveLength(0);
+  act(() => container.querySelector("button")!.click());
+  expect(harness.draftProjectRefs).toHaveLength(1);
 });
