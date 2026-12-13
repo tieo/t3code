@@ -281,7 +281,11 @@ import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceSt
 import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTarget";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
-import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadActions";
+import {
+  draftModelSelectionApplies,
+  rememberedModelSelection,
+  threadHasStarted,
+} from "../lib/chatThreadActions";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
@@ -991,6 +995,9 @@ export default function ChatView(props: ChatViewProps) {
     }
   }
   const nowMinute = useNowMinute();
+  const rememberedSelection = useComposerDraftStore((store) =>
+    draftThread ? rememberedModelSelection(store) : null,
+  );
   const draftDefaultModelSelection = draftThread
     ? resolveProjectSettings(
         settings,
@@ -1002,6 +1009,7 @@ export default function ChatView(props: ChatViewProps) {
     ? resolveNewThreadModelSelection({
         defaultSelection:
           draftDefaultModelSelection ??
+          rememberedSelection ??
           resolveProjectDefaultProviderModelSelection(
             providersByEnvironment.get(draftThread.environmentId) ?? [],
             settings,
@@ -3086,6 +3094,7 @@ export default function ChatView(props: ChatViewProps) {
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
       draftDefaultModelSelection ??
+      rememberedSelection ??
       resolveProjectDefaultProviderModelSelection(
         providerStatuses,
         settings,
