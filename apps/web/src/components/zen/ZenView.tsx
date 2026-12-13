@@ -298,7 +298,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const touch = useRef<{ x: number; y: number } | null>(null);
   const context =
     topic && topic.top?.type !== "secret" && topic.sessionEnded === null ? (
-      <ZenContext embedded={!card} row={topic} />
+      <ZenContext key={topic.key} embedded={!card} row={topic} />
     ) : null;
   const recipient = topic?.top?.subagent
     ? queue.threads.get(zenThreadKey(topic.top.subagent.thread))
