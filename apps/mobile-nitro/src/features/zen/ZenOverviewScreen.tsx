@@ -3,7 +3,6 @@ import {
   zenFocus,
   zenMove,
   zenTopicSections,
-  zenReadingResult,
   zenTopics,
   type ZenLimitPill,
   type ZenOverviewRow,
@@ -288,9 +287,7 @@ export function ZenOverviewScreen() {
   const cursor = useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().cursor);
   const [index, setIndex] = useState(false);
   const topics = zenTopics(overview.sections, { history: true }).map((row) =>
-    row.top && zenReadingResult(row.top) && kept.has(row.key)
-      ? { ...row, section: "res" as const }
-      : row,
+    kept.has(row.key) ? { ...row, section: "res" as const } : row,
   );
   const current = zenFocus(topics, cursor);
   const deferred = current !== null && cursor.later.includes(current.key);
