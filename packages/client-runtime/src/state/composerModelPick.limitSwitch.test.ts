@@ -64,7 +64,7 @@ describe("threadPickAppliesNow", () => {
 
   it("keeps the pick waiting on a thread that failed for another reason", () => {
     expect(
-      threadPickAppliesNow(thread({ status: "failed", lastErrorClass: "auth" }), {
+      threadPickAppliesNow(thread({ status: "failed", lastErrorClass: "permission_error" }), {
         instanceId: seatB,
       }),
     ).toBe(false);
