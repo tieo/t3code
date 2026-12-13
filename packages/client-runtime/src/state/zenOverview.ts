@@ -833,6 +833,23 @@ export function zenPinStep(
   return pins[page.index + delta] ?? null;
 }
 
+export function zenActionCount(sections: ZenOverview["sections"], later: ReadonlySet<string>) {
+  let count = 0;
+  for (const section of sections) {
+    for (const row of section.rows) {
+      for (const item of row.items) {
+        if (
+          item.open &&
+          !later.has(item.key) &&
+          sectionOf(item, row.activity, row.snoozed) === "need"
+        )
+          count++;
+      }
+    }
+  }
+  return count;
+}
+
 /** One focus target per report or request, even when several share a session. */
 export function zenTopics(
   sections: ZenOverview["sections"],
@@ -920,6 +937,8 @@ export function zenMove(
 }
 
 interface ZenReading {
+  readonly delivery?: Readonly<Record<string, { option: string; state: "unconfirmed" | "failed" }>>;
+  readonly viewed?: readonly string[];
   readonly cursor: ZenCursor;
   readonly choices: Readonly<Record<string, string>>;
 }
@@ -947,6 +966,7 @@ export function createZenReadingStore(
         if (
           !Array.isArray(saved.cursor.later) ||
           !saved.cursor.later.every((key) => typeof key === "string") ||
+          (saved.viewed !== undefined && !Array.isArray(saved.viewed)) ||
           !saved.choices
         )
           throw new Error("Invalid Zen cursor");
@@ -979,6 +999,20 @@ export function createZenReadingStore(
     },
     snapshot: () => value,
     move: (cursor: ZenCursor) => change((state) => ({ ...state, cursor })),
+    viewed: (key: string) =>
+      change((state) => ({
+        ...state,
+        viewed: [...(state.viewed ?? []).filter((id) => id !== key).slice(-499), key],
+      })),
+    recordDelivery: (key: string, option: string, state: "unconfirmed" | "failed" | "sent") =>
+      change((previous) => {
+        const delivery = { ...previous.delivery };
+        if (state === "sent") delete delivery[key];
+        else delivery[key] = { option, state };
+        const choices = { ...previous.choices };
+        if (state === "sent" && choices[key] === option) delete choices[key];
+        return { ...previous, delivery, choices };
+      }),
     choose: (key: string, option: string | null) =>
       change((state) => {
         const choices = { ...state.choices };
