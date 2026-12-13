@@ -1,5 +1,7 @@
 import type { ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
 import type { ZenOverviewRow } from "@t3tools/client-runtime/state/zen-overview";
+import { zenNarration } from "@t3tools/client-runtime/state/zen-overview";
+import { ZenListen } from "./ZenListen";
 import { useGT } from "gt-react";
 import { MessageCircleQuestionIcon, ReplyIcon } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
@@ -81,7 +83,10 @@ export function ZenDecision({
         );
       })}
       <div className="flex items-center justify-between gap-2">
-        {later}
+        <div className="flex items-center">
+          {later}
+          <ZenListen id={row.key} lines={zenNarration(row)} />
+        </div>
         {thread ? (
           <Button
             size="sm"
