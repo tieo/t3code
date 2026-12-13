@@ -1178,7 +1178,7 @@ it.effect("a decision nobody answered for 7 days shows as old and is never remov
   }).pipe(Effect.provide(layer)),
 );
 
-it.effect("newer routine reports cannot evict a decision or an unread answer", () =>
+it.effect("newer routine reports cannot evict a decision or an answer while it is being read", () =>
   Effect.gen(function* () {
     const infos = yield* InfoItems.InfoItems;
     const decision = yield* infos.tell({
@@ -1201,5 +1201,9 @@ it.effect("newer routine reports cannot evict a decision or an unread answer", (
       items.map((item) => item.itemId),
       [decision.itemId, answer.itemId],
     );
+    yield* infos.markSeen([answer.itemId]);
+    const reading = (yield* infos.listLive()).items.find((item) => item.itemId === answer.itemId);
+    assert.strictEqual(reading?.state, "seen");
+    assert.strictEqual(reading?.zenContext, "Did the retry pass?");
   }).pipe(Effect.provide(layer)),
 );
