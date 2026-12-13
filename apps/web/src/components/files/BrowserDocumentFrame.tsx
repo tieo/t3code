@@ -439,3 +439,78 @@ export function HtmlRenderDocument(props: {
       return;
     }
     if (frame.ownerDocument.activeElement !== frame) return;
+    const key = readHtmlRenderKeyDown(event.data);
+    // Escape does not grant transient user activation.
+    if (key?.key === "Escape") {
+      if (expandedImage === null) props.onUnhandledEscape?.();
+      return;
+    }
+    const view = frame.ownerDocument.defaultView ?? window;
+    if (view.navigator.userActivation?.isActive === false) return;
+    const pin = readHtmlRenderMockPin(event.data);
+    if (pin !== undefined) {
+      props.onMockPin?.(pin);
+      return;
+    }
+    const linkRequest = readHtmlRenderLinkRequest(event.data);
+    if (linkRequest !== undefined) {
+      open(linkRequest.url, linkRequest);
+      frame.contentWindow?.postMessage(htmlRenderResult(linkRequest.id), "*");
+      return;
+    }
+    if (key !== undefined) {
+      if (isShortcut(key)) {
+        frame.dispatchEvent(
+          new KeyboardEvent("keydown", { ...key, bubbles: true, cancelable: true }),
+        );
+      }
+      return;
+    }
+    const imageRequest = readHtmlRenderImageRequest(event.data);
+    if (imageRequest !== undefined) {
+      setExpandedImage({ images: [...imageRequest.images], index: imageRequest.index });
+    }
+  });
+  // Attach at commit because a fast page may post its initial height before passive effects run.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches a window message listener for the iframe at commit, before its first height post
+  useLayoutEffect(() => {
+    const frame = frameRef.current;
+    if (frame === null) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.source === frame.contentWindow) onFrameMessage(frame, event);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [frameRef]);
+  return (
+    <>
+      <iframe
+        ref={frameRef}
+        src={src}
+        title={props.title}
+        // Never allow-same-origin: the opaque origin keeps the page out of the app's session.
+        sandbox="allow-scripts allow-forms"
+        // Lets a page's video or image viewer take the screen.
+        allow="fullscreen"
+        loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
+        onLoad={(event) => {
+          setLoaded(true);
+          const frame = event.currentTarget;
+          // A navigation can leave the frame element focused while keys still go to the old document.
+          if (props.onUnhandledEscape !== undefined && document.activeElement === frame) {
+            frame.contentWindow?.focus();
+          }
+          // Covers a theme change that landed while the page was loading.
+          postTheme();
+          postShortcuts();
+        }}
+        // Match the blank document's scheme to avoid dark-mode white flashes, then follow the app after load.
+        className={cn("border-0 scheme-light", props.className)}
+        style={loaded ? { colorScheme: theme.appearance } : undefined}
+      />
+      {expandedImage !== null ? (
+        <ExpandedImageDialog preview={expandedImage} onClose={() => setExpandedImage(null)} />
+      ) : null}
+    </>
+  );
+}

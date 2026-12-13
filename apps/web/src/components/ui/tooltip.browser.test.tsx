@@ -255,3 +255,4 @@ it("shows hover cards again once an open popover unmounts without closing", asyn
 
   await userEvent.hover(screen.getByRole("button", { name: "Thread row" }));
   await expect.element(page.getByText("Thread card")).toBeVisible();
+});
