@@ -90,8 +90,10 @@ checkout, a verified ancestor and matching suite, runtime, configuration, launch
 and image fingerprints. Missing evidence or unknown changes run all workspace
 suites except the evals. Failures stop the build. Logs stay under
 `~/scratch/fork-release/logs/<tag>`. A release that reused results queues a separate
-full test pass after publication. This pass refreshes the evidence without rebuilding
-the archive. Use `--full --dry-run` for a full rehearsal including archive smoke. After the
+validation pass after publication. It runs the remaining suites when the published
+revision and build inputs match the recorded passes, otherwise all suites. When the
+web suite already passed, validation uses the ordinary batch queue to leave timing
+cores free. Successful combined coverage refreshes the full baseline. Use `--full --dry-run` for a full rehearsal including archive smoke. After the
 build it adds `fork/tools` to the archive as `tools/` ([tools README](tools/README.md)) and, after the
 smoke test, checks the files in it and runs two of them. It then copies the archive back, verifies `SHA256SUMS` and creates the
 `fork-<base>-<sha>` release. The host keeps its clone, caches and outputs under
