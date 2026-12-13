@@ -33,7 +33,7 @@ export function ZenContext({ embedded, row }: { embedded: boolean; row: ZenOverv
         <blockquote
           className={
             embedded
-              ? "mb-2 text-sm whitespace-pre-wrap text-muted-foreground wrap-anywhere"
+              ? "mb-1 text-[15px] leading-relaxed whitespace-pre-wrap text-muted-foreground wrap-anywhere"
               : "mb-2 max-h-24 overflow-y-auto wrap-anywhere text-sm whitespace-pre-wrap text-muted-foreground"
           }
         >
@@ -127,7 +127,7 @@ export function ZenFollowUp({
       <div className="min-w-20 flex-1">
         <Textarea
           rows={1}
-          size="sm"
+          unstyled
           ref={textareaRef}
           placeholder={gt`Ask`}
           readOnly={speech.freezesEditor}
