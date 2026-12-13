@@ -68,6 +68,8 @@ export interface ApplyOptions {
 
 export interface ProviderTranscript {
   readonly provider: "codex" | "pi";
+  readRecords(records: ReadonlyArray<Record<string, unknown> | null>): ReadRowsResult;
+  projectRecord?(record: Record<string, unknown>): Record<string, unknown>;
   readRows(lines: ReadonlyArray<TranscriptLine>): ReadRowsResult;
   /** Refuses when the result has a fault the original did not have, naming it; nothing is returned then. */
   applyChanges(
