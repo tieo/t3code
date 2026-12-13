@@ -43,8 +43,8 @@ import { serverEnvironment } from "~/state/server";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
-import { InfoNeedActions, InfoTick, InfoTime } from "../infoItems/InfoItemParts";
-import { useSeen, type SeenTracker } from "../infoItems/useSeen";
+import { InfoNeedActions, InfoTime } from "../infoItems/InfoItemParts";
+import { useSeen } from "../infoItems/useSeen";
 import { DEFAULT_APPROVAL_OPTIONS } from "../chat/ComposerPendingApprovalActions";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
@@ -141,25 +141,8 @@ function StateCell({ row, heading }: { row: Row; heading: ReactNode }) {
         <T context="a sign-in request closed before the user answered it">Sign-in lapsed</T>
       </span>
     ) : (
-      <InfoTime at={top.at} className={cn(base, "text-muted-foreground")} />
-    );
-  }
-  if (top.type === "result" || top.type === "failure") {
-    const unseen = top.tick === "stored" || top.tick === "delivered";
-    return unseen ? (
-      <span
-        className={cn(
-          base,
-          top.type === "failure" ? "text-destructive-foreground" : "text-success-foreground",
-        )}
-      >
-        <Icon aria-hidden />
-        {label(top.type)}
-        {top.infoItem !== undefined ? <InfoTick state={top.infoItem.state} /> : null}
-      </span>
-    ) : (
       <span className={cn(base, "text-muted-foreground")}>
-        {top.infoItem !== undefined ? <InfoTick state={top.infoItem.state} /> : null}
+        <Icon role="img" aria-label={label(top.type)} />
         <InfoTime at={top.at} />
       </span>
     );
@@ -192,7 +175,12 @@ function StateCell({ row, heading }: { row: Row; heading: ReactNode }) {
       </span>
     );
   }
-  return <InfoTime at={top.at} className={cn(base, "text-muted-foreground")} />;
+  return (
+    <span className={cn(base, "text-muted-foreground")}>
+      <Icon role="img" aria-label={label(top.type)} />
+      <InfoTime at={top.at} />
+    </span>
+  );
 }
 
 type InlineAnswer = NonNullable<OrchestrationV2PendingRuntimeRequestSummary["inlineAnswer"]>;
@@ -391,10 +379,12 @@ function RowLapsedSecret({ item }: { item: ClientInfoItem }) {
 }
 
 function Controls({
+  later,
   row,
   item,
   onOpenSession,
 }: {
+  later: ReactNode;
   row: Row;
   item: ZenRowItem;
   onOpenSession: () => void;
@@ -430,32 +420,9 @@ function Controls({
     );
   }
   if ((item.type === "decide" || item.type === "act") && item.infoItem !== undefined) {
-    return <InfoNeedActions key={item.infoItem.itemId} item={item.infoItem} />;
+    return <InfoNeedActions later={later} key={item.infoItem.itemId} item={item.infoItem} />;
   }
   return null;
-}
-
-/** Fills once along the row's foot while an unseen item stays on screen. */
-function RowSeenMeter({
-  unseen,
-  dwelling,
-  dwellMs,
-}: Pick<SeenTracker, "unseen" | "dwelling" | "dwellMs">) {
-  if (!unseen) return null;
-  return (
-    <span
-      aria-hidden
-      className="pointer-events-none absolute inset-x-2.5 bottom-0.5 h-0.5 overflow-hidden rounded-full bg-foreground/6"
-    >
-      <span
-        className="block h-full bg-info-foreground transition-[width] ease-linear"
-        style={{
-          width: dwelling ? "100%" : "0%",
-          transitionDuration: `${dwelling ? dwellMs : 0}ms`,
-        }}
-      />
-    </span>
-  );
 }
 
 /**
@@ -463,20 +430,21 @@ function RowSeenMeter({
  * The heading opens the session while the request and response remain selectable.
  */
 export function ZenOverviewRow({
+  later,
   row,
   project,
   context,
   onOpen,
 }: {
+  later: ReactNode;
   row: Row;
   project: EnvironmentProject | null;
   context: ReactNode;
   onOpen: (row: Row) => void;
 }) {
   const gt = useGT();
-  const label = useTypeLabel();
   const top = row.top;
-  const { attach, unseen, dwelling, dwellMs } = useSeen(top?.infoItem ?? null);
+  const { attach } = useSeen(top?.infoItem ?? null);
   const title = row.title ?? gt({ context: "a session whose title is not known" })`Unknown topic`;
   const seenResult =
     top !== null &&
@@ -536,21 +504,6 @@ export function ZenOverviewRow({
             className="size-3.5 shrink-0 text-muted-foreground"
           />
         ) : null}
-        {row.marks.length > 0 ? (
-          <span className="flex shrink-0 items-center gap-1 text-muted-foreground">
-            {[...new Set(row.marks)].map((type) => {
-              const Icon = TYPE_ICON[type];
-              return (
-                <Icon
-                  key={type}
-                  role="img"
-                  aria-label={gt`Also: ${{ type: label(type) }}`}
-                  className="size-3.5"
-                />
-              );
-            })}
-          </span>
-        ) : null}
         <StateCell row={row} heading={heading} />
       </div>
       {context}
@@ -593,11 +546,11 @@ export function ZenOverviewRow({
         </blockquote>
       ) : null}
       {top !== null ? (
-        <div className="sticky bottom-0 flex flex-col gap-1.5 bg-background py-2 empty:hidden">
-          <Controls row={row} item={top} onOpenSession={open} />
+        <div className="flex flex-col gap-2 empty:hidden">
+          <Controls later={later} row={row} item={top} onOpenSession={open} />
         </div>
       ) : null}
-      <RowSeenMeter unseen={unseen} dwelling={dwelling} dwellMs={dwellMs} />
+      {top?.open && top.type === "act" && top.infoItem?.url ? null : <div>{later}</div>}
     </div>
   );
 }

@@ -1,18 +1,18 @@
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import { useNavigation, useNavigationState } from "@react-navigation/native";
-import { BackHandler, Keyboard, View, type TextInputInstance } from "react-native";
+import { BackHandler, Keyboard, type TextInputInstance } from "react-native";
 
 import { AndroidHeaderIconButton } from "../../../components/ui/AndroidScreenHeader.android";
 import { AppBar } from "../../../components/ui/AppBar";
-import { AppText as Text } from "../../../components/ui/AppText";
+
 import { useWorkspaceConnectionState } from "../../../state/workspace";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 import { openZenOverview } from "../../zen-overview/zen-overview-navigation";
-import { useZenStartCount } from "../../zen-overview/useZenOverview";
+import { useZenActionCount } from "../../zen-overview/useZenOverview";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -27,7 +27,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const homeFocused = useNavigationState((state) => state.routes[state.index]?.name === "Home");
   const listFocused = homeFocused && (workspace === null || threadsSelected === true);
   const connectionState = useWorkspaceConnectionState();
-  const zenCount = useZenStartCount();
+  const zenCount = useZenActionCount();
   const { search, sidebar } = props;
   const onSearchQueryChange = search.onChangeText;
   const searchInputRef = useRef<TextInputInstance>(null);
@@ -96,24 +96,12 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
       }}
       trailing={
         connectionState.hasConnections ? (
-          <View>
-            <AndroidHeaderIconButton
-              accessibilityLabel={gt`Zen overview, ${{ count: zenCount }} waiting`}
-              icon="water.waves"
-              iconScale={20 / 24}
-              onPress={openZenOverview}
-            />
-            {zenCount === 0 ? null : (
-              <View
-                pointerEvents="none"
-                className="absolute right-1 top-1 h-4 min-w-4 items-center justify-center rounded-full bg-warning-foreground px-1"
-              >
-                <Text textRole="micro" className="font-t3-bold tabular-nums text-screen">
-                  {zenCount}
-                </Text>
-              </View>
-            )}
-          </View>
+          <AndroidHeaderIconButton
+            accessibilityLabel={gt`Zen overview, ${{ count: zenCount }} waiting`}
+            icon="water.waves"
+            iconScale={20 / 24}
+            onPress={openZenOverview}
+          />
         ) : undefined
       }
       menus={
