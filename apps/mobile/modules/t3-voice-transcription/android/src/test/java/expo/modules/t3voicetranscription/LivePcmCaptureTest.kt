@@ -66,14 +66,16 @@ class LivePcmCaptureTest {
   @Test fun hostCaptureWritesTheEntireFileWithoutALocalReader() = runTest {
     val source = Source()
     val file = File.createTempFile("host-capture-test-", ".pcm")
-    val block = ByteArray(3200) { it.toByte() }
+    val audio = ByteArray(12 * 32000) { (it % 251).toByte() }
     val capture = LivePcmCapture(source, file, null, testScheduler.timeSource)
     try {
-      repeat(120) { source.chunks.trySend(block).getOrThrow() }
+      for (offset in audio.indices step 3200) {
+        source.chunks.trySend(audio.copyOfRange(offset, offset + 3200)).getOrThrow()
+      }
       capture.start(this, 12.0) {}
       capture.awaitFinished()
       assertTrue(source.released)
-      assertArrayEquals(ByteArray(120 * block.size) { it.toByte() }, file.readBytes())
+      assertArrayEquals(audio, file.readBytes())
     } finally {
       file.delete()
     }
