@@ -77,7 +77,7 @@ export function ZenListen({ id, lines }: { id: string; lines: readonly string[] 
         {playing ? <PauseIcon /> : mode === "paused" ? <PlayIcon /> : <HeadphonesIcon />}
       </Button>
       {mode !== "idle" ? (
-        <div className="absolute inset-x-0 top-full z-30 mx-auto max-w-xl rounded-xl border bg-popover p-3 shadow-lg">
+        <div className="absolute inset-x-0 bottom-full z-30 mb-2 mx-auto max-w-xl rounded-xl border bg-popover p-3 shadow-lg">
           <div className="flex items-center justify-between">
             <span role="status">
               {mode === "failed"
