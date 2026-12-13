@@ -131,10 +131,12 @@ function MachineName({ machine }: { readonly machine: LinkableMachine }) {
 /** The user's other machines, including those on their T3 Connect account, then an address. */
 export function LinkMachineSelect({
   machines,
+  addressLabel = null,
   value,
   onChange,
   disabled,
 }: {
+  readonly addressLabel?: string | null;
   readonly machines: ReadonlyArray<LinkableMachine>;
   readonly value: string | null;
   readonly onChange: (value: string) => void;
@@ -157,7 +159,7 @@ export function LinkMachineSelect({
         <SelectTrigger aria-labelledby={labelId}>
           <SelectValue>
             {(selected: string | null) => {
-              if (selected === ANOTHER_ADDRESS) return gt`Another address…`;
+              if (selected === ANOTHER_ADDRESS) return addressLabel ?? gt`Another address…`;
               const machine = machines.find((candidate) => candidate.environmentId === selected);
               return machine === undefined ? (
                 gt`Choose a machine`
@@ -177,7 +179,7 @@ export function LinkMachineSelect({
             </SelectItem>
           ))}
           <SelectItem value={ANOTHER_ADDRESS} hideIndicator>
-            <T>Another address…</T>
+            {addressLabel ?? gt`Another address…`}
           </SelectItem>
         </SelectPopup>
       </Select>
