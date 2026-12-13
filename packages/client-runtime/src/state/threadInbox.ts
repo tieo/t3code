@@ -1,5 +1,9 @@
 // @effect-diagnostics globalTimers:off - Shelf placement timers run in web and native clients, outside an Effect runtime.
-import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
+import {
+  resolveThreadConnectionStatus,
+  threadRuntimeIsActive,
+  type EnvironmentThreadShell,
+} from "./models.ts";
 import {
   activeOrderKeyAt,
   sortActiveThreadsByOrderKey,
@@ -18,9 +22,15 @@ type WorkingThreadInput = Pick<
   | "latestRun"
   | "runtime"
   | "remoteWorking"
->;
+  | "connectionPhase"
+> &
+  Partial<Pick<EnvironmentThreadShell, "pendingBackgroundTasks">>;
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
+  return resolveThreadConnectionStatus(thread) === null && lastReportedWorking(thread);
+}
+
+function lastReportedWorking(thread: WorkingThreadInput): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
   if (thread.pendingSubagentRequest != null) return false;
   if (thread.remoteWorking) return true;
@@ -272,7 +282,8 @@ export function createInboxReturnTracker() {
         const key = keyOf(thread);
         present.add(key);
         const previous = states.get(key);
-        const actual = isThreadWorking(thread);
+        // Keep the last report for return ordering. Losing the connection is not a completion.
+        const actual = lastReportedWorking(thread);
         const placement =
           actual || previous?.working
             ? JSON.stringify([
@@ -338,12 +349,15 @@ export function createInboxReturnTracker() {
       states.forEach((state, key) => observedWorking.set(key, state.working));
       const observedReturns = new Map(returns);
       return {
-        isWorking: (thread) => observedWorking.get(keyOf(thread)) ?? isThreadWorking(thread),
+        isWorking: (thread) =>
+          resolveThreadConnectionStatus(thread) === null &&
+          (observedWorking.get(keyOf(thread)) ?? lastReportedWorking(thread)),
         returnedAt: (thread) => observedReturns.get(keyOf(thread)),
       };
     },
     isWorking: (thread: WorkingThreadInput & ThreadKeyInput) =>
-      states.get(keyOf(thread))?.working ?? isThreadWorking(thread),
+      resolveThreadConnectionStatus(thread) === null &&
+      (states.get(keyOf(thread))?.working ?? lastReportedWorking(thread)),
     returnedAt: (thread: ThreadKeyInput) => returns.get(keyOf(thread)),
   };
 }
