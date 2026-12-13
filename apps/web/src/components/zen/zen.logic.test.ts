@@ -811,4 +811,6 @@ it("retains a refused runtime card after its host drops the session from the ove
   expect(result.topics.map((topic) => topic.key)).toEqual([card.key]);
   expect(result.cards.get(card.key)).toBe(card);
   expect(bindZenCards([], [card], []).topics).toEqual([]);
+  const reply: ZenItem = { ...card, kind: "reply", key: "reply:host:thread" };
+  expect(bindZenCards(result.topics, [reply], []).cards.size).toBe(0);
 });
