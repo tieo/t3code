@@ -208,6 +208,7 @@ function StateCell(props: {
     }
     return activity.since === null ? null : <Cell>{time(activity.since)}</Cell>;
   }
+  if (top.open && top.type === "act") return null;
   if (top.open || top.type === "result" || top.type === "failure" || top.tick === "answered") {
     const tone = top.type === "failure" ? "danger" : top.type === "result" ? "success" : "muted";
     return (
@@ -219,7 +220,7 @@ function StateCell(props: {
               })`Sign-in lapsed`
             : typeLabel(top.type)}
         </Cell>
-        {top.tick === null ? null : <Tick tick={top.tick} />}
+        {top.open || top.tick === null ? null : <Tick tick={top.tick} />}
         <Cell>{time(top.seenAt ?? top.at)}</Cell>
       </View>
     );
