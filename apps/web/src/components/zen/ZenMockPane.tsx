@@ -528,7 +528,7 @@ function ZenPageFrame({
   frameRef: RefObject<HTMLIFrameElement | null>;
   onLoaded: () => void;
   onMockStates: (states: ZenPageStates) => void;
-  onMockPin: (event: HtmlRenderMockPinEvent) => void;
+  onMockPin: ((event: HtmlRenderMockPinEvent) => void) | undefined;
   onEscape: () => void;
 }) {
   const gt = useGT();
