@@ -9,6 +9,7 @@ import com.google.mlkit.genai.speechrecognition.SpeechRecognizerOptions
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
 import com.google.mlkit.genai.speechrecognition.speechRecognizerOptions
 import com.google.mlkit.genai.speechrecognition.speechRecognizerRequest
+import expo.modules.kotlin.exception.CodedException
 import java.io.Closeable
 import java.util.Locale
 import kotlinx.coroutines.NonCancellable
@@ -17,10 +18,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 internal class VoiceTranscriptionException(
-  val code: String,
+  code: String,
   message: String,
   cause: Throwable? = null
-) : Exception(message, cause)
+) : CodedException(code, message, cause)
 
 // ML Kit reports every mode UNAVAILABLE for tags with Unicode extensions, which Android adds
 // for regional preferences such as the temperature unit (en-US-u-mu-celsius).

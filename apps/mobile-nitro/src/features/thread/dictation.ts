@@ -38,7 +38,7 @@ export function useDictation(draft: {
   readonly read: () => VoiceDraftSnapshot;
   readonly commit: (text: string, selection: VoiceDraftSnapshot["selection"]) => void;
 }): Dictation {
-  const global = useGlobalVoiceInput();
+  const global = useGlobalVoiceInput(draft.environmentId ?? null);
   const isFocused = useIsFocused();
   const draftRef = useRef(draft);
   useLayoutEffect(() => {
@@ -69,6 +69,7 @@ export function useDictation(draft: {
       const begin = () =>
         globalVoiceSession.start({
           ownerKey: captured.ownerKey,
+          environmentId: captured.environmentId,
           label: captured.label,
           readDraft: () => ({
             ownerKey: captured.ownerKey,

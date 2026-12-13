@@ -99,7 +99,7 @@ export const voiceInputAtom = Atom.make((get) => {
     // Android's live recorder writes raw PCM as it captures, which an environment can stream.
     create: (destination) =>
       destination === "local" || Platform.OS === "android"
-        ? createVoiceRecorder(VOICE_RECORDING_OPTIONS)
+        ? createVoiceRecorder(VOICE_RECORDING_OPTIONS, destination)
         : new AudioModule.AudioRecorder(VOICE_RECORDING_OPTIONS),
     onStatus: (status: RecordingStatus) => {
       session.controller.handleRecorderStatus({

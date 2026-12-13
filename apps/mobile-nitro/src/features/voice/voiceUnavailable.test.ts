@@ -7,6 +7,12 @@ describe("dictation unavailable reason", () => {
     expect(resolveVoiceUnavailableReason({ route: null, localSpeech: "unknown" })).toBeNull();
   });
 
+  it("offers a ready host even when local recognition is unavailable", () => {
+    expect(
+      resolveVoiceUnavailableReason({ route: null, localSpeech: "unavailable", hostReady: true }),
+    ).toBeNull();
+  });
+
   it("says this device cannot transcribe once it has answered", () => {
     expect(resolveVoiceUnavailableReason({ route: null, localSpeech: "unavailable" })).toBe(
       "device-unsupported",

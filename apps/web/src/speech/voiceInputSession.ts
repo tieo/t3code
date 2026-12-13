@@ -1,3 +1,4 @@
+import { reportVoiceFinishFailure } from "@t3tools/client-runtime/errorReporting";
 import {
   postProcessEnvironmentTranscript,
   VoiceInputController,
@@ -225,6 +226,8 @@ export class VoiceInputSession {
       ).then((result) => result.text);
     };
     this.controller = new VoiceInputController({
+      onFinishFailure: (stage, reason) =>
+        reportVoiceFinishFailure(stage, reason, this.target?.readContext().environmentId),
       resolve: m,
       retryFailedRecording: true,
       recorder: platform.recorder,

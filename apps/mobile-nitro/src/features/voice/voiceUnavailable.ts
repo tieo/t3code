@@ -7,10 +7,12 @@ export type VoiceUnavailableReason = "destination-unreachable" | "device-unsuppo
  * so the microphone neither appears nor reports a reason.
  */
 export function resolveVoiceUnavailableReason(input: {
+  readonly hostReady?: boolean;
   readonly route: { readonly transcriber: unknown } | null;
   readonly localSpeech: "available" | "unavailable" | "unknown";
 }): VoiceUnavailableReason | null {
   if (input.route !== null)
     return input.route.transcriber === null ? "destination-unreachable" : null;
+  if (input.hostReady) return null;
   return input.localSpeech === "unavailable" ? "device-unsupported" : null;
 }

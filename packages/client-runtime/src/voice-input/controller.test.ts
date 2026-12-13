@@ -124,6 +124,32 @@ describe("environment voice input", () => {
     expect(harness.deleted).toEqual(["file:///voice.m4a"]);
   });
 
+  it("reports failed recording steps without leaking recording paths or draft content", async () => {
+    const onFinishFailure = vi.fn();
+    const harness = createHarness({ onFinishFailure });
+    harness.recorder.stop.mockRejectedValueOnce(
+      Object.assign(new Error("file:///private.wav"), { code: "incomplete-audio" }),
+    );
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(harness.controller.currentState.errorCode).toBe("finish-failed");
+    expect(onFinishFailure.mock.calls).toEqual([["stop", "incomplete-audio"]]);
+    harness.recorder.uri = null;
+    await harness.controller.start();
+    await harness.controller.stop();
+    expect(onFinishFailure.mock.calls[1]).toEqual(["capture", "missing-uri"]);
+    const commit = createHarness({
+      onFinishFailure,
+      commitDraft: () => {
+        throw Object.assign(new Error("private transcript"), { code: "private draft" });
+      },
+    });
+    await commit.controller.start();
+    await commit.controller.stop();
+    expect(onFinishFailure.mock.calls[2]).toEqual(["commit", "unknown"]);
+    expect(onFinishFailure).toHaveBeenCalledTimes(3);
+  });
+
   it("flushes capture before finishing a stream and commits once without a file", async () => {
     const events: string[] = [];
     const harness = createHarness({

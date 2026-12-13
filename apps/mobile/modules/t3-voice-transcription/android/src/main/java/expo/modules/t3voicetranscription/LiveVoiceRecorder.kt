@@ -25,6 +25,7 @@ internal class LiveVoiceRecorder(
   private val context: Context,
   appContext: AppContext,
   private val scope: CoroutineScope,
+  private val localRecognition: Boolean = true,
   private val onRelease: (String) -> Unit
 ) : SharedObject(appContext) {
   val id = UUID.randomUUID().toString()
@@ -64,7 +65,7 @@ internal class LiveVoiceRecorder(
       .build()
     try {
       check(recorder.state == AudioRecord.STATE_INITIALIZED) { "The microphone could not prepare." }
-      val output = PcmPipe.open()
+      val output = if (localRecognition) PcmPipe.open() else null
       try {
         val file = File.createTempFile("dictation-live-", ".pcm", context.cacheDir)
         capture = LivePcmCapture(
@@ -103,7 +104,7 @@ internal class LiveVoiceRecorder(
         audio = recorder
         pipe = output
       } catch (error: Throwable) {
-        output.close()
+        output?.close()
         throw error
       }
     } catch (error: Throwable) {

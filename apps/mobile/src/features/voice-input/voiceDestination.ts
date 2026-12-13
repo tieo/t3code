@@ -62,6 +62,7 @@ const chosenFlag = Atom.make(false).pipe(Atom.keepAlive);
 const destinationChosenAtom = Atom.make(
   (get) =>
     get(chosenFlag) ||
+    !AsyncResult.isSuccess(get(storedGrant)) ||
     get(voiceGrantAtom) !== null ||
     AsyncResult.getOrElse(get(storedChosen), () => true),
 );
@@ -106,8 +107,7 @@ export function chooseVoiceDestination(
  * the person's own environment. Settings → Voice keeps on-device and every other destination.
  */
 export function adoptHostVoiceDestination(environmentId: EnvironmentId) {
-  if (appAtomRegistry.get(destinationChosenAtom)) return;
-  if (appAtomRegistry.get(voiceConnectionAtom(environmentId)) === null) return;
+  if (!appAtomRegistry.get(hostVoiceReadyAtom(environmentId))) return;
   chooseVoiceDestination(environmentId);
 }
 
@@ -145,6 +145,11 @@ const voiceConnections = (capability: "voiceTranscription" | "cloudVoiceTranscri
     }),
   );
 export const voiceConnectionAtom = voiceConnections("voiceTranscription");
+export const hostVoiceReadyAtom = Atom.family((id: EnvironmentId | null) =>
+  Atom.make(
+    (get) => id !== null && !get(destinationChosenAtom) && get(voiceConnectionAtom(id)) !== null,
+  ),
+);
 export const cloudVoiceConnectionAtom = voiceConnections("cloudVoiceTranscription");
 
 // React Native's XMLHttpRequest fetch follows redirects. Expo's native transport honors redirect: "error".
