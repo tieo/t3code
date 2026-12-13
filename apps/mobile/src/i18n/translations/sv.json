@@ -14032,10 +14032,6 @@
   "9d024b02d187df48": "Öppnar användning och gränser",
   "0d00519aeac7e6b3": "Begränsad",
   "7ab27b388daab4ca": ["Begränsad · återställs ", ["time"]],
-  "4a6bd5b4b4129c49": "Inga sessioner",
-  "da2660c2e3b0ebe3": "Inget känt ännu",
-  "253197767d87f3ce": "Sessioner på dina värdar visas här.",
-  "5ac87581891203d7": "Dina värdar har inte svarat ännu.",
   "d0af065480b04e24": [["count"], " h"],
   "cea9408a178e3019": [["count"], " d"],
   "2b793aa3fd53b8d7": "Fråga",
@@ -14109,5 +14105,16 @@
   "a30cf22729b62ba6": "Kö",
   "5eb8c8980296dbfb": "Nästa",
   "297f415036fbc412": "Historik",
-  "8a0239bb4178dfdb": "Källa och sammanhang"
+  "8a0239bb4178dfdb": "Källa och sammanhang",
+  "f4b08cea366fc2bd": "Mottagna svar",
+  "ffd2db8c9de902a9": "Visat i Zen",
+  "ebaf2ad53363739d": "Granska svar",
+  "02c5c180da75f50e": "Okänd lässtatus",
+  "d324b09482ed9f0c": "Ursprunglig förfrågan",
+  "03c9c7be8bb5a0a3": "Svar mottaget",
+  "274d58df44f692d0": "Allt är klart",
+  "5e5859a0211552fb": "Ursprunglig konversation",
+  "45ce513fb5d120c0": "Skicka det här svaret?",
+  "ae5c594130a957ab": "Leverans inte bekräftad",
+  "8a1f9bbe21d7c3c8": "Föregående"
 }

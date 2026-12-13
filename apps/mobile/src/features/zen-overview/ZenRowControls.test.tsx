@@ -19,6 +19,9 @@ vi.mock("./zenReading", async () => {
     ),
   };
 });
+vi.mock("../settings/appearance/AppearancePreferencesProvider", () => ({
+  useAppearancePreferences: () => ({ themeAppearance: "dark" }),
+}));
 vi.mock("react-native", () => ({
   Pressable: ({
     children,
@@ -68,7 +71,7 @@ vi.mock("../../state/threads", () => ({
   threadEnvironment: {},
 }));
 
-const { ZenRowControls, ZenPauseContext } = await import("./ZenRowControls");
+const { ZenRowControls, ZenPauseContext, ZenReviewContext } = await import("./ZenRowControls");
 
 const approval = (index: number): ZenRowItem => ({
   key: `request:${index}`,
@@ -144,5 +147,54 @@ it("locks the draft during submission and retains it on interruption", async () 
   await act(async () => pending.resolve({ _tag: "Failure", cause: Cause.interrupt() }));
   expect(container.textContent).toContain("Send answer");
   expect(resumedSend.disabled).toBe(false);
+  act(() => root.unmount());
+});
+
+it("reviews a draft before sending and retries the same interrupted decision", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const { useZenColors } = await import("./ZenStyle");
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const onReview = vi.fn();
+  const thread = {
+    environmentId: EnvironmentId.make("environment"),
+    threadId: ThreadId.make("thread"),
+  };
+  const item = approval(8);
+  harness.command
+    .mockClear()
+    .mockResolvedValueOnce({ _tag: "Failure", cause: Cause.interrupt() })
+    .mockResolvedValueOnce({ _tag: "Success" });
+  function Reader({ reviewing }: { reviewing: boolean }) {
+    const colors = useZenColors();
+    return (
+      <>
+        {[false, true].map((footer) => (
+          <ZenReviewContext.Provider
+            key={String(footer)}
+            value={{ colors, footer, reviewing, onReview }}
+          >
+            <ZenRowControls thread={thread} item={item} />
+          </ZenReviewContext.Provider>
+        ))}
+      </>
+    );
+  }
+  act(() => root.render(<Reader reviewing={false} />));
+  const [, allow, review] = container.querySelectorAll("button");
+  expect(review!.disabled).toBe(true);
+  act(() => allow!.click());
+  act(() => review!.click());
+  expect(onReview).toHaveBeenCalledWith("accept");
+  expect(harness.command).not.toHaveBeenCalled();
+  act(() => root.render(<Reader reviewing />));
+  expect(container.textContent).toContain("Allow once");
+  const confirm = container.querySelector("button")!;
+  await act(async () => confirm.click());
+  expect(confirm.textContent).toBe("Retry");
+  await act(async () => confirm.click());
+  expect(harness.command).toHaveBeenCalledTimes(2);
+  expect(harness.command.mock.calls[0]).toEqual(harness.command.mock.calls[1]);
+  expect(confirm.disabled).toBe(true);
   act(() => root.unmount());
 });

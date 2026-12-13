@@ -15282,10 +15282,6 @@
   "9d024b02d187df48": "Otwiera zużycie i limity",
   "0d00519aeac7e6b3": "Ograniczone",
   "7ab27b388daab4ca": ["Ograniczone · reset ", ["time"]],
-  "4a6bd5b4b4129c49": "Brak sesji",
-  "da2660c2e3b0ebe3": "Jeszcze nic nie wiadomo",
-  "253197767d87f3ce": "Sesje z Twoich hostów pojawią się tutaj.",
-  "5ac87581891203d7": "Twoje hosty jeszcze nie odpowiedziały.",
   "d0af065480b04e24": [["count"], " godz."],
   "cea9408a178e3019": [["count"], " dni"],
   "2b793aa3fd53b8d7": "Pytanie",
@@ -15359,5 +15355,16 @@
   "a30cf22729b62ba6": "Kolejka",
   "5eb8c8980296dbfb": "Dalej",
   "297f415036fbc412": "Historia",
-  "8a0239bb4178dfdb": "Źródło i kontekst"
+  "8a0239bb4178dfdb": "Źródło i kontekst",
+  "f4b08cea366fc2bd": "Odebrane odpowiedzi",
+  "ffd2db8c9de902a9": "Wyświetlono w Zen",
+  "ebaf2ad53363739d": "Sprawdź odpowiedź",
+  "02c5c180da75f50e": "Nieznany stan odczytu",
+  "d324b09482ed9f0c": "Pierwotna prośba",
+  "03c9c7be8bb5a0a3": "Odebrano odpowiedź",
+  "274d58df44f692d0": "Wszystko nadrobione",
+  "5e5859a0211552fb": "Rozmowa źródłowa",
+  "45ce513fb5d120c0": "Wysłać tę odpowiedź?",
+  "ae5c594130a957ab": "Dostarczenie niepotwierdzone",
+  "8a1f9bbe21d7c3c8": "Poprzednie"
 }

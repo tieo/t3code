@@ -11,6 +11,7 @@ import { shellEnvironment } from "../../state/shell";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+import { openZenOverview } from "../zen-overview/zen-overview-navigation";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
 import {
@@ -57,6 +58,14 @@ export function ThreadHeader(props: {
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const agentsVisible = props.inspectorMode === "agents" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
+  if (!props.draft)
+    actions.push({
+      accessibilityLabel: gt`Opens the Zen overview`,
+      icon: "water.waves",
+      iconScale: 20 / 24,
+      separateBackground: false,
+      onPress: openZenOverview,
+    });
   if (props.hasSubagents && props.onOpenAgentsInspector) {
     actions.push({
       accessibilityLabel: gt`Agents`,

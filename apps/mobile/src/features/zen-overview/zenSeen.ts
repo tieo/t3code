@@ -75,7 +75,9 @@ export function useSeenDwell(input: {
   const { items, dwelling, onSeen } = input;
   const active = dwelling && items.length > 0;
   const ms = seenDwellMs(items.map((item) => item.text).join(" "));
-  const ids = items.map((item) => item.itemId).join("\n");
+  const ids = items
+    .map((item) => JSON.stringify([item.environmentId, item.itemId, item.createdAt]))
+    .join("\n");
   // The timer reads the items when it fires; ones that changed meanwhile start a new timer.
   const markRead = useEffectEvent((expected: string) => {
     if (expected === ids) onSeen(items);

@@ -18,22 +18,22 @@ import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import Animated, { useAnimatedStyle, type SharedValue } from "react-native-reanimated";
 
-import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { useSeenDwell } from "./zenSeen";
-import { ZenRowControls } from "./ZenRowControls";
+import { useZenColors } from "./ZenStyle";
+import { ZenRowControls, useZenDelivery } from "./ZenRowControls";
 
 export const ZEN_TYPE_ICONS: Record<ZenItemType, AppSymbolName> = {
   question: "questionmark.bubble",
   approval: "exclamationmark.shield",
   secret: "key",
-  decide: "signpost.right",
+  decide: "arrow.triangle.split",
   act: "hand.tap",
-  result: "flag",
-  failure: "exclamationmark.triangle",
+  result: "text.bubble.fill",
+  failure: "exclamationmark.circle",
   owed: "quote.opening",
   status: "clock",
 };
@@ -314,16 +314,18 @@ export interface ZenOverviewRowProps {
   readonly now: number;
   /** On screen, in an active app: the row is being read. */
   readonly dwelling: boolean;
+  readonly viewed: boolean;
+  readonly reviewing: boolean;
   readonly onSeen: (items: ReadonlyArray<ClientInfoItem>) => void;
   readonly onOpen: () => void;
   readonly onOpenEta: () => void;
 }
 
-/** Unread results and failures of a row; reading the row marks them seen. */
-function unseenOf(row: Row): ReadonlyArray<ClientInfoItem> {
+/** A server-side seen flag carries no information about which surface showed the item. */
+function resultItems(row: Row): ReadonlyArray<ClientInfoItem> {
   const top = row.top;
   if (top === null || (top.type !== "result" && top.type !== "failure")) return [];
-  if (top.tick !== "stored" && top.tick !== "delivered") return [];
+
   return top.infoItem === undefined ? [] : [top.infoItem];
 }
 
@@ -332,6 +334,12 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
   const gt = useGT();
   const { row } = props;
   const top = row.top;
+  const colors = useZenColors();
+  const delivery = useZenDelivery(row.key);
+  const unconfirmed = delivery?.state === "unconfirmed";
+  const failed = delivery?.state === "failed";
+  const typeLabel = useTypeLabel();
+  const received = top?.tick === "answered";
   const [expanded, setExpanded] = useState(false);
   const context = zenContext(row);
   const playing = useSyncExternalStore(
@@ -339,7 +347,7 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
     () => props.audioId !== null && readAloudController.isReading(props.audioId),
   );
   const { fill, active } = useSeenDwell({
-    items: unseenOf(row),
+    items: resultItems(row),
     dwelling: props.dwelling,
     onSeen: props.onSeen,
   });
@@ -360,24 +368,10 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
         onPress={props.onOpen}
         className="min-h-12 flex-row items-center gap-3 active:opacity-60"
       >
-        {project ? (
-          <ProjectFavicon
-            environmentId={project.environmentId}
-            faviconPath={project.faviconPath}
-            projectIcon={project.projectIcon}
-            projectTitle={project.title}
-            workspaceRoot={project.workspaceRoot}
-            size={24}
-          />
-        ) : null}
-        <View className="min-w-0 flex-1 gap-0.5">
-          {project ? (
-            <Text textRole="label" className="text-foreground-muted">
-              {project.title}
-            </Text>
-          ) : null}
-          <Text textRole="body" className="font-t3-medium">
-            {row.title ?? gt`Unknown session`}
+        <SymbolView name="folder" size={17} tintColor={colors.muted} />
+        <View className="min-w-0 flex-1">
+          <Text textRole="footnote" style={{ color: colors.muted }}>
+            {[project?.title, row.title ?? gt`Unknown session`].filter(Boolean).join(" / ")}
           </Text>
           <SubagentLine item={top} />
         </View>
@@ -391,7 +385,37 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
           </Cell>
         )}
       </Pressable>
-      <View className="gap-3 border-t border-border-subtle pt-5">
+      <View className="gap-3">
+        {received || failed || unconfirmed || props.reviewing ? (
+          <View className="flex-row items-center gap-2">
+            <SymbolView
+              name={
+                failed
+                  ? "exclamationmark.circle"
+                  : received
+                    ? "checkmark.circle"
+                    : unconfirmed
+                      ? "questionmark.circle"
+                      : "arrow.up.circle"
+              }
+              size={20}
+              tintColor={failed ? colors.red : unconfirmed ? colors.gold : colors.mint}
+            />
+            <Text
+              textRole="largeTitle"
+              className="flex-1 font-t3-medium"
+              style={{ color: colors.ink }}
+            >
+              {failed
+                ? typeLabel("failure")
+                : received
+                  ? gt`Answer received`
+                  : unconfirmed
+                    ? gt`Delivery unconfirmed`
+                    : gt`Send this answer?`}
+            </Text>
+          </View>
+        ) : null}
         <View className="flex-row flex-wrap items-center gap-2">
           <StateCell row={row} now={props.now} onOpenEta={props.onOpenEta} />
           {row.snoozed ? <Cell icon="alarm">{gt`Snoozed`}</Cell> : null}
@@ -404,9 +428,10 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
               <Text
                 selectable
                 accessibilityRole="header"
-                textRole={top?.type === "approval" || task.length > 180 ? "body" : "title"}
+                textRole={props.reviewing || received || task.length > 180 ? "body" : "largeTitle"}
+                style={{ color: props.reviewing || received ? colors.muted : colors.ink }}
                 className={
-                  top?.type === "approval"
+                  top?.type === "approval" && task.length > 180
                     ? "rounded-xl bg-subtle p-4 font-mono"
                     : task.length > 180
                       ? "leading-relaxed"
@@ -445,7 +470,27 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
           onPress={() => void tryOpenExternalUrl(link)}
         />
       ) : null}
-      {(source && source !== task) || context.length ? (
+      {top?.type === "result" || top?.type === "failure" ? (
+        <View className="flex-row items-center gap-2">
+          <SymbolView
+            name={props.viewed ? "eye" : "questionmark.circle"}
+            size={17}
+            tintColor={colors.muted}
+          />
+          <Text textRole="footnote" style={{ color: colors.muted }}>
+            {props.viewed ? gt`Viewed in Zen` : gt`Read status unknown`}
+          </Text>
+        </View>
+      ) : null}
+      {!props.reviewing && source && source !== task ? (
+        <View className="gap-2">
+          <Text textRole="headline" className="font-t3-medium">{gt`Original request`}</Text>
+          <Text textRole="body" selectable>
+            {source}
+          </Text>
+        </View>
+      ) : null}
+      {!props.reviewing && context.length ? (
         <View className="gap-3 border-t border-border-subtle">
           <Pressable
             accessibilityRole="button"
@@ -465,15 +510,6 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
           </Pressable>
           {expanded ? (
             <>
-              {source && source !== task ? (
-                <Text
-                  selectable
-                  textRole="body"
-                  className="border-l-2 border-border pl-3 text-foreground-secondary"
-                >
-                  {source}
-                </Text>
-              ) : null}
               {context.map((item) => (
                 <View key={item.key} className="gap-2 border-l-2 border-border pl-3">
                   <Text selectable textRole="body" className="text-foreground-secondary">
@@ -489,6 +525,17 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
             </>
           ) : null}
         </View>
+      ) : null}
+      {ended === null ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={props.onOpen}
+          className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle active:opacity-60"
+        >
+          <SymbolView name="bubble.left.and.bubble.right" size={20} tintColor={colors.ink} />
+          <Text textRole="body" className="flex-1">{gt`Source conversation`}</Text>
+          <SymbolView name="chevron.right" size={17} tintColor={colors.muted} />
+        </Pressable>
       ) : null}
       {active ? <SeenMeter fill={fill} /> : null}
     </View>

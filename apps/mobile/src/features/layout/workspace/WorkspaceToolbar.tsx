@@ -247,7 +247,7 @@ export function WorkspaceToolbar(props: {
           {selectedTab === "threads" ? (
             <Toolbar.Button
               accessibilityLabel={gt`Zen overview, ${{ count: zenCount }} waiting`}
-              icon="square.grid.2x2"
+              icon="water.waves"
               badge={zenCount > 0 ? String(zenCount) : undefined}
               onPress={openZenOverview}
             />

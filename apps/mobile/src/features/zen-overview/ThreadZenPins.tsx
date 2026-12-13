@@ -22,8 +22,9 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { serverEnvironment } from "../../state/server";
 import { openZenOverview } from "./zen-overview-navigation";
-import { useZenNow } from "./useZenOverview";
+import { useZenNow, useZenActionCount } from "./useZenOverview";
 import { ZEN_TYPE_ICONS, useTypeLabel } from "./ZenOverviewRow";
+import { useZenColors } from "./ZenStyle";
 import { ZenRowControls } from "./ZenRowControls";
 
 /** The card is one decision tall at most this much of the screen; a longer one scrolls inside. */
@@ -134,7 +135,7 @@ function PinCard(props: {
 }
 
 /** Pending actions and decisions above the composer. */
-export function ThreadZenPins(props: {
+function ThreadPins(props: {
   readonly thread: ScopedThreadRef;
   /** The session's title, null while it is not known. */
   readonly threadTitle: string | null;
@@ -178,5 +179,39 @@ export function ThreadZenPins(props: {
         onStep={step}
       />
     </View>
+  );
+}
+
+export function ThreadZenPins(props: { thread: ScopedThreadRef; threadTitle: string | null }) {
+  const gt = useGT();
+  const colors = useZenColors();
+  const count = useZenActionCount();
+  return (
+    <>
+      <ThreadPins {...props} />
+      <Pressable
+        accessibilityRole="button"
+        onPress={openZenOverview}
+        accessibilityHint={gt`Opens the Zen overview`}
+        className="min-h-11 flex-row items-center gap-2 px-4 active:opacity-60"
+      >
+        <SymbolView name="water.waves" size={20} tintColor={colors.zen} />
+        <Text textRole="body" className="font-t3-medium">{gt({
+          context: "page title, the overview of every session",
+        })`Zen`}</Text>
+        <View className="flex-1" />
+        {count > 0 ? (
+          <Text
+            textRole="footnote"
+            className="shrink font-t3-medium"
+            style={{ color: colors.gold }}
+          >
+            {gt({ context: "Zen overview section, sessions waiting on the user" })`Needs you`}{" "}
+            {count}
+          </Text>
+        ) : null}
+        <SymbolView name="chevron.right" size={17} tintColor={colors.muted} />
+      </Pressable>
+    </>
   );
 }
