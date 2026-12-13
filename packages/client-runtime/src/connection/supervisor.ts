@@ -217,6 +217,7 @@ type EstablishmentEvent =
 
 export interface EnvironmentSupervisorOptions {
   readonly initiallyDesired?: boolean;
+  readonly persisted?: boolean;
   readonly learnRoutes?: (input: {
     readonly activeRoute: ConnectionRoute;
     readonly reported: ReadonlyArray<ReportedEndpoint>;
@@ -1655,12 +1656,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     // Approval waits count as attempts but not toward backoff, so a later outage starts low.
     let backoffFailures = 0;
     let approvalWaits = 0;
+    let loopbackFailures = 0;
     let latestFailure: ConnectionAttemptError | null = null;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
       failureCount = 0;
       backoffFailures = 0;
       approvalWaits = 0;
+      loopbackFailures = 0;
       pendingRetry = Option.none();
     };
     let replacing = false;
@@ -1671,6 +1674,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         failureCount = 0;
         backoffFailures = 0;
         approvalWaits = 0;
+        loopbackFailures = 0;
         latestFailure = null;
         pendingRetry = Option.none();
       }
@@ -1745,7 +1749,22 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (!outcome.established) {
         latestFailure = error;
       }
-      if (error._tag === "ConnectionBlockedError") {
+      // A saved local forward may have been retired. Once retries hit the delay cap,
+      // wait for a wakeup or manual retry without disabling the registration.
+      const savedForwardFailure =
+        options?.persisted === true &&
+        !outcome.established &&
+        error.reason === "network" &&
+        (yield* currentRoutes).every(
+          (route) =>
+            route.target._tag === "BearerConnectionTarget" &&
+            connectionRouteKind(route) === "loopback",
+        );
+      loopbackFailures = savedForwardFailure ? loopbackFailures + 1 : 0;
+      if (
+        error._tag === "ConnectionBlockedError" ||
+        RETRY_BASE_DELAY_MS * 2 ** loopbackFailures >= RETRY_MAX_DELAY_MS
+      ) {
         const blockedIntent = yield* Ref.get(intent);
         yield* setState({
           desired: blockedIntent.desired,

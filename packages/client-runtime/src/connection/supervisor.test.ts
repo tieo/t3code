@@ -557,6 +557,63 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect.each([
+    { host: "localhost", persisted: true, resume: "manual" },
+    { host: "127.0.0.1", persisted: true, resume: "application" },
+    { host: "localhost", persisted: false, resume: "automatic" },
+    { host: "remote.example", persisted: true, resume: "automatic" },
+  ])(
+    "recovers $host after repeated network failures via $resume retry (persisted $persisted)",
+    ({ host, persisted, resume }) =>
+      Effect.gen(function* () {
+        const target = new BearerConnectionTarget({
+          environmentId: TARGET.environmentId,
+          label: "Forwarded host",
+          connectionId: "bearer:forward",
+        });
+        const entry = {
+          target,
+          enabled: true,
+          profile: Option.some(
+            new BearerConnectionProfile({
+              connectionId: target.connectionId,
+              environmentId: target.environmentId,
+              label: target.label,
+              httpBaseUrl: `http://${host}:16647/`,
+              wsBaseUrl: `ws://${host}:16647/`,
+            }),
+          ),
+        };
+        let restored = false;
+        const harness = yield* makeHarness({
+          prepare: (attempt) =>
+            !restored && (resume !== "automatic" || attempt <= 9)
+              ? Effect.fail(
+                  new ConnectionTransientError({ reason: "network", detail: "Connection refused" }),
+                )
+              : Effect.succeed(preparedFor(target)),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(entry, {
+          initiallyDesired: true,
+          persisted,
+        }).pipe(Effect.provide(harness.dependencies));
+        yield* TestClock.adjust("30 minutes");
+        if (resume !== "automatic") {
+          const parked = yield* SubscriptionRef.get(supervisor.state);
+          expect(parked).toMatchObject({ phase: "blocked", retryAt: null, attempt: 9 });
+          expect(presentConnectionState(parked)).toMatchObject({
+            phase: "error",
+            error: "Connection refused",
+          });
+          expect(yield* Ref.get(harness.prepareCount)).toBe(9);
+          restored = true;
+          yield* resume === "manual" ? supervisor.retryNow : harness.wake("application-active");
+        }
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        expect(yield* Ref.get(harness.prepareCount)).toBe(10);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("explicit retry interrupts the current backoff", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
