@@ -310,32 +310,33 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
     >
       <div className="relative flex min-w-0 flex-1 flex-col">
         <header
-          className="drag-region relative z-20 flex h-14 shrink-0 items-center gap-1 border-b pe-2 sm:gap-3 [&_button]:[-webkit-app-region:no-drag]"
+          className="drag-region relative z-20 flex h-13 shrink-0 items-center gap-1 pe-2 sm:gap-3 [&_button]:[-webkit-app-region:no-drag]"
           style={{ paddingInlineStart: "var(--workspace-controls-left)" }}
         >
           <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Leave Zen`} onClick={leave}>
             <XIcon />
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label={queueOpen ? gt`Back` : gt`Queue`}
-            onClick={() => (queueOpen ? back() : showQueue())}
-          >
-            {queueOpen ? <ArrowLeftIcon /> : <LayersIcon />}
-            {queueOpen ? (
-              gt`Back`
-            ) : topic && position >= 0 ? (
-              <>
-                {deferred ? gt`Later` : sectionTitle(topic.section)}{" "}
-                <span className="tabular-nums text-muted-foreground">
-                  {position + 1} / {waiting.length}
-                </span>
-              </>
-            ) : (
-              gt`Queue`
-            )}
-          </Button>
+          <div className="flex min-w-0 flex-1 justify-center sm:absolute sm:left-1/2 sm:-translate-x-1/2">
+            <Button
+              variant="ghost"
+              aria-label={queueOpen ? gt`Back` : gt`Queue`}
+              onClick={() => (queueOpen ? back() : showQueue())}
+            >
+              {queueOpen ? <ArrowLeftIcon /> : <LayersIcon />}
+              {queueOpen ? (
+                gt`Back`
+              ) : topic && position >= 0 ? (
+                <>
+                  {deferred ? gt`Later` : sectionTitle(topic.section)}{" "}
+                  <span className="tabular-nums text-muted-foreground">
+                    {position + 1} / {waiting.length}
+                  </span>
+                </>
+              ) : (
+                gt`Queue`
+              )}
+            </Button>
+          </div>
           {queue.connection !== "online" ? (
             <Button
               size="icon-sm"
@@ -346,7 +347,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
               <CloudOffIcon />
             </Button>
           ) : null}
-          <div className="flex-1" />
+          <div className="hidden sm:block sm:flex-1" />
           {!queueOpen && topic ? (
             <>
               <Button
@@ -377,7 +378,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
         {!queueOpen && queuePosition >= 0 ? (
           <progress
             aria-label={gt`Queue`}
-            className="h-0.5 w-full shrink-0 appearance-none overflow-hidden border-0 bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:bg-primary"
+            className="mx-4 h-0.5 w-auto shrink-0 appearance-none overflow-hidden border-0 bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-muted-foreground [&::-moz-progress-bar]:bg-muted-foreground"
             value={queuePosition + 1}
             max={active.length}
           />
@@ -448,7 +449,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                 data-zen-scroll=""
                 className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto"
               >
-                <div className="m-auto w-full max-w-3xl px-5 py-5 sm:py-8">
+                <div className="m-auto w-full max-w-[600px] px-5 py-5 sm:py-8">
                   <TopicRow
                     later={later}
                     row={topic}
@@ -464,8 +465,9 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
         ) : (
           <ZenEmpty unknownMachines={queue.unknownMachines} onLeave={leave} />
         )}
-        {!queueOpen ? (
-          <footer className="mx-auto flex w-full max-w-3xl shrink-0 items-center justify-between gap-1 border-t px-2 py-2 sm:px-5">
+        {!queueOpen &&
+        (topic || cursor.later.some((key) => topics.some((row) => row.key === key))) ? (
+          <footer className="relative mx-auto mb-4 mt-2 flex min-h-[52px] w-[calc(100%-2rem)] max-w-[560px] shrink-0 items-center justify-between gap-1 rounded-3xl border border-input bg-card p-1.5 focus-within:ring-2 focus-within:ring-ring/40 sm:mb-7">
             {cursor.later.some((key) => topics.some((row) => row.key === key)) ? (
               <Button size="sm" variant="ghost" onClick={() => move("undo")}>
                 <UndoIcon />
