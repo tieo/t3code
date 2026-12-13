@@ -34,7 +34,7 @@ export function ZenContext({ embedded, row }: { embedded: boolean; row: ZenOverv
           className={
             embedded
               ? cn(
-                  "mb-1 text-[15px] leading-relaxed whitespace-pre-wrap text-muted-foreground wrap-anywhere",
+                  "mb-1 text-reading whitespace-pre-wrap text-muted-foreground wrap-anywhere",
                   !open && "line-clamp-3",
                 )
               : "mb-2 max-h-24 overflow-y-auto wrap-anywhere text-sm whitespace-pre-wrap text-muted-foreground"
