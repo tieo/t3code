@@ -270,11 +270,15 @@ it.effect("a busy session defers status reminders without delaying its open requ
       assert.lengthOf(alerts, 1);
       assert.include(alerts[0]!.text, request.itemId);
       assert.notInclude(alerts[0]!.text, "First build");
-      assert.lengthOf((yield* infos.overdue()).slots, 1);
+      const pending = (yield* infos.overdue()).slots;
+      assert.lengthOf(pending, 1);
+      yield* reactions.sweep();
+      assert.lengthOf(yield* Ref.get(sent), 1);
       yield* infos.tell({
         threadId: live,
         input: { kind: "status", text: "Next build", eta: yield* inMinutes(5) },
       });
+      assert.isFalse(yield* infos.statusStillDue(pending[0]!.itemId));
       yield* Ref.set(busy, false);
       yield* reactions.sweep();
       assert.lengthOf(yield* Ref.get(sent), 1);
