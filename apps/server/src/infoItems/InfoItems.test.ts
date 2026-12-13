@@ -357,8 +357,18 @@ it.layer(layer)("InfoItems", (it) => {
       const infos = yield* InfoItems.InfoItems;
       const told = yield* infos.tell({
         threadId: worker,
-        input: { kind: "decide", text: "Ship now?", options: ["Now", "With the release"] },
+        input: {
+          kind: "decide",
+          text: "Ship now?",
+          options: ["Now", "With the release"],
+          zenContext: "Now restarts the server. Friday uses the planned restart.",
+        },
       });
+      const pending = (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId);
+      assert.strictEqual(
+        pending?.zenContext,
+        "Now restarts the server. Friday uses the planned restart.",
+      );
       const answered = yield* infos.answer(told.itemId, { option: "With the release" });
       assert.strictEqual(answered.threadId, worker);
       const live = (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId);
