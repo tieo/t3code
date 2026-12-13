@@ -795,7 +795,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
             void (
               from === null
                 ? readAloudController.start(id, markdown, readAloudSettings)
-                : readAloudController.start(id, markdown, readAloudSettings, from, true)
+                : readAloudController.start(id, markdown, readAloudSettings, from, {
+                    fromWord: true,
+                  })
             ).then(() => toastReadAloudError(id, gt`Could not read aloud`));
           },
         };
