@@ -333,7 +333,6 @@ function suitePlan(
         JSON.stringify([
           stringFlag(values, "image-id"),
           process.version,
-          process.arch,
           config,
           stringFlag(values, "base"),
           TOOL_FILES.map((name) => sha256(NodePath.join(HERE, name))),
