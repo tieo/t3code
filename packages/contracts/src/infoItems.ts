@@ -55,7 +55,7 @@ export const TellUserInput = Schema.Struct({
   zenContext: Schema.optional(
     ZenContext.annotate({
       description:
-        "Result or failure only. Include only if worth reading in Zen. Quote the relevant question or briefly name the affected user goal. Omit for routine reports, even with about.",
+        "For a decision, show what each option changes with a concrete example per line in option order. For results or failures, name the question or goal only when worth reading.",
     }),
   ),
   about: Schema.optional(
@@ -112,8 +112,13 @@ export const isWebUrl = (value: string): boolean =>
  * here rather than in the schema, so an agent gets one sentence it can act on.
  */
 export function tellUserRefusal(input: TellUserInput, now: string): string | null {
-  if (input.zenContext !== undefined && input.kind !== "result" && input.kind !== "failure") {
-    return "zenContext applies to a result or failure.";
+  if (
+    input.zenContext !== undefined &&
+    input.kind !== "result" &&
+    input.kind !== "failure" &&
+    input.kind !== "decide"
+  ) {
+    return "zenContext applies to a decision, result or failure.";
   }
   if (codePoints(input.text) > INFO_ITEM_TEXT_LIMIT) {
     return `text is ${codePoints(input.text)} characters; keep it to ${INFO_ITEM_TEXT_LIMIT}, the part the user needs, and link the rest with \`url\`.`;
