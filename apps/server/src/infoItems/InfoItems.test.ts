@@ -45,8 +45,9 @@ it.layer(layer)("InfoItems", (it) => {
     Effect.gen(function* () {
       const openItems = yield* OpenItems.OpenItems;
       const infos = yield* InfoItems.InfoItems;
+      const requestText = "find what the server was doing";
       const request = yield* openItems.create({
-        text: "find what the server was doing",
+        text: requestText,
         kind: "request",
         askerThreadId: asker,
         blockedOnThreadId: worker,
@@ -56,7 +57,7 @@ it.layer(layer)("InfoItems", (it) => {
         input: {
           kind: "result",
           text: "Cause found.",
-          zenContext: request.text,
+          zenContext: requestText,
           about: request.itemId,
         },
       });
@@ -67,7 +68,7 @@ it.layer(layer)("InfoItems", (it) => {
       const delivered = (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId);
       assert.strictEqual(delivered?.state, "delivered");
       assert.strictEqual(delivered?.about, request.itemId);
-      assert.strictEqual(delivered?.zenContext, request.text);
+      assert.strictEqual(delivered?.zenContext, requestText);
 
       yield* infos.markSeen([told.itemId]);
       // Seen once is seen on every client: the state lives on the server.
@@ -932,8 +933,9 @@ it.layer(layer)("InfoItems", (it) => {
     Effect.gen(function* () {
       const openItems = yield* OpenItems.OpenItems;
       const infos = yield* InfoItems.InfoItems;
+      const requestText = "build the editor";
       const request = yield* openItems.create({
-        text: "build the editor",
+        text: requestText,
         kind: "request",
         askerThreadId: asker,
         blockedOnThreadId: worker,
@@ -951,7 +953,7 @@ it.layer(layer)("InfoItems", (it) => {
         input: {
           kind: "result",
           text: "The editor is available in chat.",
-          zenContext: request.text,
+          zenContext: requestText,
           about: request.itemId,
         },
       });
