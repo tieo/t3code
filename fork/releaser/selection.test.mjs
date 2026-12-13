@@ -61,3 +61,20 @@ test("validation only credits suites passed at the exact revision and toolchain"
   ])
     NodeAssert.deepEqual(remaining(receipt), names);
 });
+
+test("only the measured validation workload can use the smaller reservation", () => {
+  const measured = [
+    "effect-codex-app-server",
+    "@t3tools/task-cache",
+    "effect-acp",
+    "@t3tools/oxlint-plugin-t3code",
+  ];
+  const key = selection.smallValidationKey(measured, evidence.fingerprint);
+  NodeAssert.equal(key, evidence.fingerprint);
+  NodeAssert.equal(selection.smallValidationKey(measured.toReversed(), evidence.fingerprint), key);
+  for (const other of [[], [...measured, "t3"], ["t3", ...measured.slice(1)], measured.slice(1)]) {
+    NodeAssert.equal(selection.smallValidationKey(other, evidence.fingerprint), undefined);
+  }
+  NodeAssert.equal(selection.smallValidationKey(measured, "unknown"), undefined);
+  NodeAssert.notEqual(selection.smallValidationKey(measured, "c".repeat(64)), key);
+});
