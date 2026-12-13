@@ -24,7 +24,7 @@ import { WorkspaceTabToolbarButtons } from "./WorkspaceSectionToolbar";
 import { useWorkspaceCompose } from "./useWorkspaceCompose";
 import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 import { openZenOverview } from "../../zen-overview/zen-overview-navigation";
-import { useZenStartCount } from "../../zen-overview/useZenOverview";
+import { useZenActionCount } from "../../zen-overview/useZenOverview";
 
 const SEARCH_LABELS = {
   threads: msg("Search threads"),
@@ -39,7 +39,7 @@ export function WorkspaceToolbar(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const zenCount = useZenStartCount();
+  const zenCount = useZenActionCount();
   const workspace = useWorkspaceTabs()!;
   const activeNewTask = useActiveNewTask();
   const deviceType = useDeviceType();
@@ -248,7 +248,6 @@ export function WorkspaceToolbar(props: {
             <Toolbar.Button
               accessibilityLabel={gt`Zen overview, ${{ count: zenCount }} waiting`}
               icon="water.waves"
-              badge={zenCount > 0 ? String(zenCount) : undefined}
               onPress={openZenOverview}
             />
           ) : null}

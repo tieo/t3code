@@ -16,6 +16,7 @@ import { ZenItem } from "./ZenItem";
 import {
   zenNarration,
   zenTopics,
+  zenDeck,
   zenFocus,
   zenMove,
   type ZenOverviewRow,
@@ -121,15 +122,26 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
       save();
     };
   }, [key, queueOpen, cardKey, current?.key]);
-  const waiting = topics.filter((row) => row.section === "need" && !cursor.later.includes(row.key));
-  const position = waiting.findIndex((row) => row.key === topic?.key);
   const deferred = topic !== null && cursor.later.includes(topic.key);
+  const laterKeys = new Set(cursor.later);
+  const active = topic ? zenDeck(topics, topic, laterKeys) : [];
+  const waiting = deferred
+    ? topics.filter((row) => laterKeys.has(row.key))
+    : active.filter((row) => row.section === topic?.section);
+  const position = waiting.findIndex((row) => row.key === topic?.key);
+  const queuePosition = active.findIndex((row) => row.key === topic?.key);
   const move = (action: Parameters<typeof zenMove>[2]) =>
     useReading.setState({ cursor: zenMove(topics, cursor, action) });
   const select = (row: ZenOverviewRow) => {
     useReading.setState({ cursor: { ...cursor, key: row.key } });
     if (queueOpen) void navigate({ to: "/zen" });
   };
+  const later = topic ? (
+    <Button size="sm" variant="ghost-muted" onClick={() => move(deferred ? "resume" : "later")}>
+      <ClockIcon />
+      {deferred ? gt`Resume` : gt`Later`}
+    </Button>
+  ) : null;
   const step = (direction: 1 | -1) => {
     if (card && view.ended) dispatchZen({ type: "next" });
     move(direction === 1 ? "next" : "previous");
@@ -313,9 +325,9 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
             {queueOpen ? <ArrowLeftIcon /> : <LayersIcon />}
             {queueOpen ? (
               gt`Back`
-            ) : position >= 0 ? (
+            ) : topic && position >= 0 ? (
               <>
-                {sectionTitle("need")}{" "}
+                {deferred ? gt`Later` : sectionTitle(topic.section)}{" "}
                 <span className="tabular-nums text-muted-foreground">
                   {position + 1} / {waiting.length}
                 </span>
@@ -362,6 +374,14 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
             </>
           ) : null}
         </header>
+        {!queueOpen && queuePosition >= 0 ? (
+          <progress
+            aria-label={gt`Queue`}
+            className="h-0.5 w-full shrink-0 appearance-none overflow-hidden border-0 bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary [&::-moz-progress-bar]:bg-primary"
+            value={queuePosition + 1}
+            max={active.length}
+          />
+        ) : null}
         {overview.unknown.length ? (
           <div
             role="status"
@@ -429,26 +449,23 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                 className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto"
               >
                 <div className="m-auto w-full max-w-3xl px-5 py-5 sm:py-8">
-                  <TopicRow row={topic} project={project} context={context} onOpen={openSession} />
+                  <TopicRow
+                    later={later}
+                    row={topic}
+                    project={project}
+                    context={context}
+                    onOpen={openSession}
+                  />
                 </div>
               </div>
             )}
+            {card ? <div className="mx-auto w-full max-w-3xl px-5">{later}</div> : null}
           </div>
         ) : (
           <ZenEmpty unknownMachines={queue.unknownMachines} onLeave={leave} />
         )}
         {!queueOpen ? (
           <footer className="mx-auto flex w-full max-w-3xl shrink-0 items-center justify-between gap-1 border-t px-2 py-2 sm:px-5">
-            {topic ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => move(deferred ? "resume" : "later")}
-              >
-                <ClockIcon />
-                {deferred ? gt`Resume` : gt`Later`}
-              </Button>
-            ) : null}
             {cursor.later.some((key) => topics.some((row) => row.key === key)) ? (
               <Button size="sm" variant="ghost" onClick={() => move("undo")}>
                 <UndoIcon />
