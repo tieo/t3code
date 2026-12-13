@@ -181,6 +181,7 @@ const handlers = {
           threadId,
           command: input.command,
           cwd: input.cwd,
+          receiptOnlyOnSuccess: input.receiptOnlyOnSuccess,
           placement: input.placement,
           memoryGiB: input.memoryGiB,
           label: input.label,

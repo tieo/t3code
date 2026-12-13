@@ -100,6 +100,7 @@ export interface JobsShape {
     readonly label?: string | undefined;
     readonly maxRunMinutes?: number | undefined;
     readonly executionMinutes?: number | undefined;
+    readonly receiptOnlyOnSuccess?: boolean | undefined;
   }) => Effect.Effect<
     {
       readonly jobId: T3JobId;
@@ -244,6 +245,15 @@ const make = Effect.gen(function* () {
     sql`CREATE INDEX IF NOT EXISTS t3_jobs_ended_idx ON t3_jobs(ended_at)`,
   ]).pipe(Effect.mapError(storageError("create the table for")));
 
+  const columns = yield* sql<{ name: string }>`PRAGMA table_info(t3_jobs)`.pipe(
+    Effect.mapError(storageError("inspect")),
+  );
+  if (!columns.some(({ name }) => name === "receipt_only_on_success")) {
+    yield* sql`ALTER TABLE t3_jobs ADD COLUMN receipt_only_on_success INTEGER NOT NULL DEFAULT 0`.pipe(
+      Effect.mapError(storageError("upgrade")),
+    );
+  }
+
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
   const start: JobsShape["start"] = Effect.fn("Jobs.start")(function* (input) {
@@ -338,9 +348,10 @@ const make = Effect.gen(function* () {
       survivesRestart: true,
     });
     yield* sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
-        max_run_ms, created_at, wake)
+        max_run_ms, created_at, wake, receipt_only_on_success)
       VALUES (${jobId}, ${input.threadId}, ${input.label ?? null}, ${input.command}, ${input.cwd},
-        ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${yield* now}, 'pending')`.pipe(
+        ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${yield* now}, 'pending',
+        ${input.receiptOnlyOnSuccess === true ? 1 : 0})`.pipe(
       Effect.mapError(storageError("record")),
     );
     yield* Effect.try({
@@ -411,7 +422,9 @@ const make = Effect.gen(function* () {
     update: { state: JobState; exitCode: number | null; endedAt: string },
   ) =>
     sql`UPDATE t3_jobs SET state = ${update.state}, exit_code = ${update.exitCode},
-        ended_at = ${update.endedAt}
+        ended_at = ${update.endedAt},
+        wake = CASE WHEN receipt_only_on_success = 1 AND ${update.state} = 'exited'
+          THEN 'none' ELSE wake END
       WHERE job_id = ${row.job_id} AND state = 'running'`.pipe(
       Effect.mapError(storageError("update")),
     );
