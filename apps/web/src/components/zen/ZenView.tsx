@@ -208,6 +208,17 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
       return true;
     };
     const key = event.key;
+    if (decision && !queueOpen && !mockState.full && /^\p{L}$/u.test(key)) {
+      const field = root?.querySelector<HTMLTextAreaElement>("[data-zen-question-input]");
+      if (field && !field.disabled && !field.readOnly) {
+        field.focus();
+        return;
+      }
+    }
+    if (event.repeat && decision && (key === "Enter" || /^[1-9]$/.test(key))) {
+      event.preventDefault();
+      return;
+    }
     if (key === "Escape") {
       if (mockState.full) {
         event.preventDefault();
@@ -507,7 +518,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
             {!decision && !card && context && topic && recipient ? (
               <ZenFollowUp key={`reply:${topic.key}`} row={topic} thread={recipient} />
             ) : null}
-            {topic && topic.top?.type !== "secret" ? (
+            {!decision && topic && topic.top?.type !== "secret" ? (
               <ZenListen key={`listen:${topic.key}`} id={topic.key} lines={lines} />
             ) : null}
           </footer>
