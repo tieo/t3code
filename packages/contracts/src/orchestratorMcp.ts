@@ -1446,7 +1446,8 @@ export const OrchestratorMcpJobStartInput = Schema.Struct({
   ),
   label: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(120)).annotate({
-      description: "Short name for the wake message.",
+      description:
+        "Short name for the wake message and automatic running status. Receipt-only checks stay quiet.",
     }),
   ),
   maxRunMinutes: Schema.optional(
