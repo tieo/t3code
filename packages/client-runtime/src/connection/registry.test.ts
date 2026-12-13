@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   ORCHESTRATION_PROTOCOL_VERSION,
+  type PeerLinkForward,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
@@ -17,6 +18,8 @@ import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
+import { Atom, AtomRegistry } from "effect/reactivity";
+import { createEnvironmentCatalogAtoms } from "../state/connections.ts";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -71,6 +74,7 @@ import {
   wakeBackedOffDiscoveredEnvironments,
   watchDiscoveredCompatibility,
 } from "./layer.ts";
+import * as LinkedEnvironmentForwards from "./forwards.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import { v2ShellSnapshot } from "../state/orchestrationV2TestFixtures.ts";
@@ -526,6 +530,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
 
   return {
     layer,
+    targetStore,
     storedTargets,
     shellCache,
     cacheClears,
@@ -1002,6 +1007,124 @@ describe("EnvironmentRegistry", () => {
           yield* list(discovered(first));
           yield* saved(first);
           expect(yield* entry(second)).toBeUndefined();
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "saves what a connected environment forwards with no step here, and a removed one stays removed",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness(
+          [BEARER_TARGET],
+          [BEARER_PROFILE],
+          [[BEARER_TARGET.connectionId, BEARER_CREDENTIAL]],
+        );
+        yield* Effect.gen(function* () {
+          const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+          const hub = BEARER_TARGET.environmentId;
+          const box = EnvironmentId.make("environment-box");
+          const laptop = EnvironmentId.make("environment-laptop");
+          const broken = EnvironmentId.make("environment-broken");
+          const forward = (environmentId: EnvironmentId): PeerLinkForward => ({
+            environmentId,
+            label: environmentId,
+          });
+          const listing = yield* SubscriptionRef.make<ReadonlyArray<PeerLinkForward>>([]);
+          const paired = yield* Ref.make<ReadonlyArray<EnvironmentId>>([]);
+          const failures = yield* SubscriptionRef.make<
+            ReadonlyMap<EnvironmentId, LinkedEnvironmentForwards.ForwardAdoptionFailure>
+          >(new Map());
+          const platformReady = yield* Deferred.make<void>();
+          yield* Deferred.succeed(platformReady, undefined);
+          const forwards = LinkedEnvironmentForwards.LinkedEnvironmentForwards.of({
+            platformReady,
+            removed: harness.targetStore.listRemoved,
+            listed: (viaEnvironmentId) =>
+              viaEnvironmentId === hub ? SubscriptionRef.changes(listing) : Stream.never,
+            // As the hub's forward pairs: a route under its origin at the forwarded path.
+            connect: (viaEnvironmentId, { environmentId, label }) =>
+              Effect.gen(function* () {
+                yield* Ref.update(paired, (current) => [...current, environmentId]);
+                if (environmentId === broken) {
+                  return yield* Effect.fail({
+                    viaEnvironmentId,
+                    label,
+                    reason: "unreachable" as const,
+                    detail: null,
+                  });
+                }
+                const connectionId = `bearer:${environmentId}:https://bearer.example.test`;
+                yield* registry
+                  .register(
+                    new BearerConnectionRegistration({
+                      target: new BearerConnectionTarget({ environmentId, label, connectionId }),
+                      profile: new BearerConnectionProfile({
+                        connectionId,
+                        environmentId,
+                        label,
+                        httpBaseUrl: `https://bearer.example.test/peers/${environmentId}/`,
+                        wsBaseUrl: `wss://bearer.example.test/peers/${environmentId}/`,
+                      }),
+                      credential: BEARER_CREDENTIAL,
+                    }),
+                    { onlyIfNew: true },
+                  )
+                  .pipe(Effect.orDie);
+              }),
+            failures,
+          });
+          const run = Effect.gen(function* () {
+            const atoms = AtomRegistry.make();
+            const runtime = Atom.runtime(
+              Layer.merge(
+                Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry),
+                Layer.succeed(LinkedEnvironmentForwards.LinkedEnvironmentForwards, forwards),
+              ),
+            );
+            const release = atoms.mount(createEnvironmentCatalogAtoms(runtime).catalogValueAtom);
+            yield* Effect.addFinalizer(() =>
+              Effect.sync(() => {
+                release();
+                atoms.dispose();
+              }),
+            );
+            yield* Effect.never;
+          }).pipe(Effect.scoped, Effect.forkScoped);
+          const saved = (environmentId: EnvironmentId) =>
+            SubscriptionRef.changes(registry.entries).pipe(
+              Stream.filter((entries) => entries.has(environmentId)),
+              Stream.runHead,
+            );
+          const entry = (environmentId: EnvironmentId) =>
+            SubscriptionRef.get(registry.entries).pipe(
+              Effect.map((entries) => entries.get(environmentId)),
+            );
+
+          const first = yield* run;
+          // Another client gave the hub the code: this one is told and pairs by itself.
+          yield* SubscriptionRef.set(listing, [forward(box)]);
+          yield* saved(box);
+          expect(yield* Ref.get(paired)).toEqual([box]);
+
+          yield* registry.remove(box);
+          yield* SubscriptionRef.set(listing, [forward(box), forward(laptop)]);
+          yield* saved(laptop);
+          yield* Fiber.interrupt(first);
+
+          yield* run;
+          yield* SubscriptionRef.set(listing, [forward(box), forward(laptop), forward(broken)]);
+          yield* SubscriptionRef.changes(failures).pipe(
+            Stream.filter((current) => current.has(broken)),
+            Stream.runHead,
+          );
+          // Removed here: not paired again after a restart. Saved: not paired twice.
+          expect(yield* entry(box)).toBeUndefined();
+          expect(yield* Ref.get(paired)).toEqual([box, laptop, broken]);
+          expect((yield* SubscriptionRef.get(failures)).get(broken)).toMatchObject({
+            viaEnvironmentId: hub,
+            reason: "unreachable",
+          });
         }).pipe(Effect.provide(harness.layer), Effect.scoped);
       }),
   );
