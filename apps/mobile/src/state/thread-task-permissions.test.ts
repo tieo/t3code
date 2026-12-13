@@ -565,6 +565,7 @@ describe("mobile task permissions", () => {
     expect(state.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({
         modelSelection: expect.objectContaining({ instanceId: claude }),
+        modelPickBasis: state.thread.modelSelection,
       }),
     );
   });

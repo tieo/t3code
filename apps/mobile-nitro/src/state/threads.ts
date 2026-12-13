@@ -260,6 +260,8 @@ export function sendMessage(
     readonly compactFirst?: boolean;
     /** The model the composer shows; without it, the composer's pick. */
     readonly modelSelection?: ModelSelection | null;
+    /** The stored seed under a displayed fallback for an unstarted thread. */
+    readonly unstartedModelBasis?: ModelSelection;
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
@@ -270,7 +272,8 @@ export function sendMessage(
     pick && !modelSelectionsEqual(pick, threadModelSelection(thread.projection.thread))
       ? {
           modelSelection: pick,
-          modelPickBasis: sentModelPickBasis(pick, settings.modelPickBasis),
+          modelPickBasis:
+            input.unstartedModelBasis ?? sentModelPickBasis(pick, settings.modelPickBasis),
         }
       : undefined;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
