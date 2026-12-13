@@ -63,7 +63,6 @@ const sectionIcons: Record<Section, AppSymbolName> = {
   need: "hand.raised",
   later: "clock",
   res: "text.bubble.fill",
-  updates: "text.bubble.fill",
   answers: "checkmark.circle",
   viewed: "eye",
   unknown: "questionmark.circle",
@@ -254,7 +253,6 @@ export function ZenOverviewRouteScreen() {
   const reading = canSee({ visible: appActive, focused });
   const sectionTitle: Record<Section, string> = {
     later: gt`Later`,
-    updates: gt`Updates`,
     answers: gt`Answers received`,
     viewed: gt`Viewed in Zen`,
     unknown: gt`Read status unknown`,

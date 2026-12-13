@@ -15,7 +15,6 @@ import { ZenEmpty, ZenUndoBar } from "./ZenControls";
 import { ZenItem } from "./ZenItem";
 import {
   zenNarration,
-  zenReadingResult,
   zenTopics,
   zenDeck,
   zenFocus,
@@ -56,7 +55,9 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const [openedAt] = useState(() => new Date().toISOString());
   const receipts = useReading((state) => state.receipts);
   const live = zenTopics(overview.overview.sections).map((row) =>
-    row.top?.seenAt && row.top.seenAt >= openedAt && zenReadingResult(row.top)
+    row.top?.seenAt &&
+    row.top.seenAt >= openedAt &&
+    (row.top.type === "result" || row.top.type === "failure")
       ? { ...row, section: "res" as const }
       : row,
   );
