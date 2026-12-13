@@ -22,14 +22,14 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
-  FlagIcon,
+  CircleCheckIcon,
   KeyRoundIcon,
   MessageCircleQuestionIcon,
-  MousePointerClickIcon,
-  QuoteIcon,
+  HandIcon,
+  HourglassIcon,
   RotateCwIcon,
-  ShieldQuestionIcon,
-  SignpostIcon,
+  ShieldAlertIcon,
+  CircleHelpIcon,
   SmartphoneIcon,
   TriangleAlertIcon,
   XIcon,
@@ -58,13 +58,13 @@ import { formatMinutes, minutesSince } from "./zenOverview.logic";
 
 const TYPE_ICON: Record<ZenItemType, LucideIcon> = {
   question: MessageCircleQuestionIcon,
-  approval: ShieldQuestionIcon,
+  approval: ShieldAlertIcon,
   secret: KeyRoundIcon,
-  decide: SignpostIcon,
-  act: MousePointerClickIcon,
-  result: FlagIcon,
+  decide: CircleHelpIcon,
+  act: HandIcon,
+  result: CircleCheckIcon,
   failure: TriangleAlertIcon,
-  owed: QuoteIcon,
+  owed: HourglassIcon,
   status: ClockIcon,
 };
 
@@ -168,7 +168,7 @@ function StateCell({ row, heading }: { row: Row; heading: ReactNode }) {
     const stale = top.stale === true || (top.owedMinutes ?? 0) >= OWED_STALE_MINUTES;
     return (
       <span className={cn(base, stale ? "text-warning-foreground" : "text-muted-foreground")}>
-        <QuoteIcon aria-hidden />
+        <HourglassIcon aria-hidden />
         <T context="the user asked this a time such as 6h ago">
           Owed <Var>{formatMinutes(top.owedMinutes ?? 0, m)}</Var>
         </T>
@@ -510,7 +510,6 @@ export function ZenOverviewRow({
       {top !== null && top.type === "owed" ? (
         <>
           <p className="pointer-events-none relative m-0 flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground">
-            <QuoteIcon aria-hidden className="mt-0.5 size-3 shrink-0 text-owed-foreground" />
             <span className="whitespace-pre-wrap wrap-anywhere">{top.text}</span>
           </p>
           {top.progress !== undefined ? (
@@ -546,7 +545,7 @@ export function ZenOverviewRow({
         </blockquote>
       ) : null}
       {top !== null ? (
-        <div className="flex flex-col gap-2 empty:hidden">
+        <div className="sticky bottom-0 flex flex-col gap-2 bg-background py-2 empty:hidden">
           <Controls later={later} row={row} item={top} onOpenSession={open} />
         </div>
       ) : null}
