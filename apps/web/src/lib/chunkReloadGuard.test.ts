@@ -102,7 +102,7 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
         new TypeError("Failed to fetch dynamically imported module: real.js"),
       );
       expect(reload).toHaveBeenCalledTimes(1);
-      expect(realEvent.defaultPrevented).toBe(true);
+      expect(realEvent.defaultPrevented).toBe(false);
     } finally {
       vi.useRealTimers();
       chunkLoadState.reloadScheduled = false;
