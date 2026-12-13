@@ -261,7 +261,7 @@ export function ZenDecisionContext({
           </Button>
         ) : null}
       </div>
-      <div className="max-h-[28dvh] space-y-3 overflow-y-auto wrap-anywhere">
+      <div className="space-y-3 wrap-anywhere">
         {request && request !== source ? (
           <blockquote className="mb-3 border-s-2 border-foreground/20 ps-3">
             <ZenWords text={request} threadRef={ref} />
@@ -286,10 +286,19 @@ export function ZenDecisionContext({
             <ZenWords text={source} threadRef={ref} />
           </blockquote>
         ) : null}
-        {turn.messageItemIds.map((id) => (
-          <SourceMessage key={id} id={id} row={row} />
-        ))}
-        {!source && !turn.messageItemIds.length && !turn.pages.length && !item.url ? (
+        {turn.messageItemIds.length ? (
+          <div className="max-h-[28dvh] space-y-3 overflow-y-auto">
+            {turn.messageItemIds.map((id) => (
+              <SourceMessage key={id} id={id} row={row} />
+            ))}
+          </div>
+        ) : null}
+        {!source &&
+        !request &&
+        !comparison &&
+        !turn.messageItemIds.length &&
+        !turn.pages.length &&
+        !item.url ? (
           <p className="text-sm text-muted-foreground">{gt`No additional context available`}</p>
         ) : null}
       </div>
