@@ -36,6 +36,10 @@
       "types": "./src/authScopeOptions.ts",
       "import": "./src/authScopeOptions.ts"
     },
+    "./providerSeatFailure": {
+      "types": "./src/providerSeatFailure.ts",
+      "import": "./src/providerSeatFailure.ts"
+    },
     "./providerNetworkFailure": {
       "types": "./src/providerNetworkFailure.ts",
       "import": "./src/providerNetworkFailure.ts"
@@ -95,6 +99,10 @@
     "./model": {
       "types": "./src/model.ts",
       "import": "./src/model.ts"
+    },
+    "./reasoningDefault": {
+      "types": "./src/reasoningDefault.ts",
+      "import": "./src/reasoningDefault.ts"
     },
     "./advertisedEndpoint": {
       "types": "./src/advertisedEndpoint.ts",

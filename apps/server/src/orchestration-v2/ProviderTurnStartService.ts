@@ -977,6 +977,7 @@ export const layer: Layer.Layer<
           readonly error: Error;
           readonly message?: string;
           readonly code?: string;
+          readonly class?: "seat_unavailable";
         }) {
           yield* settleRunBeforeStart({
             run,
@@ -994,7 +995,7 @@ export const layer: Layer.Layer<
               failure: makeProviderFailure({
                 cause: failed.error,
                 message: failed.message ?? startFailureMessage(failed.error),
-                class: "provider_error",
+                class: failed.class ?? "provider_error",
                 code: failed.code,
               }),
             },
@@ -1427,6 +1428,8 @@ export const layer: Layer.Layer<
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",
           error: failure,
+          // The provider refused the session because the seat is signed out.
+          ...(requiresSignIn ? { class: "seat_unavailable" as const } : {}),
           ...(workspaceMissing
             ? { code: WORKSPACE_MISSING_ERROR_CODE, message: failure.message }
             : {}),

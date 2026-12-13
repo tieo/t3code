@@ -31,6 +31,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as InfoItems from "../infoItems/InfoItems.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -100,6 +101,7 @@ export interface JobsShape {
     readonly label?: string | undefined;
     readonly maxRunMinutes?: number | undefined;
     readonly executionMinutes?: number | undefined;
+    readonly receiptOnlyOnSuccess?: boolean | undefined;
   }) => Effect.Effect<
     {
       readonly jobId: T3JobId;
@@ -189,6 +191,43 @@ const formatDuration = (ms: number) => {
   return minutes === 0 ? `${seconds}s` : `${minutes}m ${seconds}s`;
 };
 
+// Keep unfamiliar output and diagnostics in order, even when a test command exits successfully.
+const successTail = (tail: string) => {
+  const plain = tail.replaceAll(/\u001b\[[0-9;]*m/g, "");
+  if (
+    !plain.split("\n").some((line) => line.trim() === "check:changed summary") &&
+    !/^ *Test Files +\d+ /m.test(plain)
+  )
+    return plain;
+  const output: string[] = [];
+  const passed: string[] = [];
+  const flush = () => {
+    if (passed.length) output.push(`Passed: ${passed.splice(0).join(", ")}`);
+  };
+  for (const line of plain.split("\n")) {
+    const text = line.trim();
+    const check =
+      /^pass +([a-z0-9]+(?: [a-z0-9]+)*(?: \(\d+ (?:files?|packages?)\))?) +(?:[\d.]+s|cached)$/.exec(
+        text,
+      );
+    if (check) {
+      passed.push(check[1]!);
+      continue;
+    }
+    flush();
+    if (
+      !text ||
+      text === "check:changed summary" ||
+      /^Start at +\d\d:\d\d:\d\d$/.test(text) ||
+      /^gate elapsed seconds [\d.]+ exit 0$/.test(text)
+    )
+      continue;
+    output.push(line);
+  }
+  flush();
+  return output.join("\n");
+};
+
 /** The thread's one message when its job ends. */
 const jobWakeText = (input: {
   readonly jobId: string;
@@ -199,6 +238,8 @@ const jobWakeText = (input: {
   readonly outputPath: string;
   readonly tail: string;
 }) => {
+  const tail =
+    input.state === "exited" && input.exitCode === 0 ? successTail(input.tail) : input.tail;
   const name = input.label === null ? input.jobId : `${input.label} (${input.jobId})`;
   const how =
     input.state === "exited"
@@ -214,7 +255,7 @@ const jobWakeText = (input: {
             : "ended without reporting its result (its runner died, for example in an out-of-memory kill or a reboot)";
   return [
     `T3 job ${name} ${how} after ${formatDuration(input.durationMs)}. Full output: ${input.outputPath}`,
-    ...(input.tail.length === 0 ? [] : ["Last lines:", "```", input.tail, "```"]),
+    ...(tail.length === 0 ? [] : ["Last lines:", "```", tail, "```"]),
   ].join("\n");
 };
 
@@ -244,7 +285,30 @@ const make = Effect.gen(function* () {
     sql`CREATE INDEX IF NOT EXISTS t3_jobs_ended_idx ON t3_jobs(ended_at)`,
   ]).pipe(Effect.mapError(storageError("create the table for")));
 
+  const columns = yield* sql<{ name: string }>`PRAGMA table_info(t3_jobs)`.pipe(
+    Effect.mapError(storageError("inspect")),
+  );
+  if (!columns.some(({ name }) => name === "receipt_only_on_success")) {
+    yield* sql`ALTER TABLE t3_jobs ADD COLUMN receipt_only_on_success INTEGER NOT NULL DEFAULT 0`.pipe(
+      Effect.mapError(storageError("upgrade")),
+    );
+  }
+
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+  const infos = yield* InfoItems.InfoItems;
+  // Reconcile on activation and transitions only. A failed projection must
+  // never turn a successful launch into a retry of the command.
+  let statusesPending = true;
+  const refreshStatuses = Effect.gen(function* () {
+    statusesPending = false;
+    yield* infos.syncJobStatuses().pipe(
+      Effect.catch((error) => {
+        statusesPending = true;
+        return Effect.logWarning("Could not sync T3 job statuses", { error: error.message });
+      }),
+    );
+  });
 
   const start: JobsShape["start"] = Effect.fn("Jobs.start")(function* (input) {
     if (
@@ -338,9 +402,10 @@ const make = Effect.gen(function* () {
       survivesRestart: true,
     });
     yield* sql`INSERT INTO t3_jobs (job_id, thread_id, label, command, cwd, dir, unit, state,
-        max_run_ms, created_at, wake)
+        max_run_ms, created_at, wake, receipt_only_on_success)
       VALUES (${jobId}, ${input.threadId}, ${input.label ?? null}, ${input.command}, ${input.cwd},
-        ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${yield* now}, 'pending')`.pipe(
+        ${dir}, ${launch.unit ?? null}, 'running', ${spec.maxRunMs}, ${yield* now}, 'pending',
+        ${input.receiptOnlyOnSuccess === true ? 1 : 0})`.pipe(
       Effect.mapError(storageError("record")),
     );
     yield* Effect.try({
@@ -365,6 +430,7 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.ignore),
       ),
     );
+    yield* refreshStatuses;
     return {
       jobId,
       outputPath: NodePath.join(dir, JOB_FILES.output),
@@ -411,9 +477,16 @@ const make = Effect.gen(function* () {
     update: { state: JobState; exitCode: number | null; endedAt: string },
   ) =>
     sql`UPDATE t3_jobs SET state = ${update.state}, exit_code = ${update.exitCode},
-        ended_at = ${update.endedAt}
+        ended_at = ${update.endedAt},
+        wake = CASE WHEN receipt_only_on_success = 1 AND ${update.state} = 'exited'
+          THEN 'none' ELSE wake END
       WHERE job_id = ${row.job_id} AND state = 'running'`.pipe(
       Effect.mapError(storageError("update")),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          statusesPending = true;
+        }),
+      ),
     );
 
   const settleRunning = Effect.fn("Jobs.settleRunning")(function* (row: JobRow) {
@@ -566,6 +639,7 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    if (statusesPending) yield* refreshStatuses;
     const owed = yield* sql<JobRow>`
       SELECT * FROM t3_jobs WHERE state != 'running' AND wake = 'pending'
         AND (wake_next_at IS NULL OR wake_next_at <= ${yield* now})`.pipe(

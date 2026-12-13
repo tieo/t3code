@@ -39,6 +39,7 @@ import {
 import {
   draftModelSelectionApplies,
   hasExplicitComposerModelSelection,
+  rememberedModelSelection,
   resolveNewDraftStartFromOrigin,
   resolveNewThreadModelSelectionOverride,
   threadHasStarted,
@@ -182,34 +183,33 @@ export function createNewThreadHandler(router: AnyRouter) {
       project,
     );
     const configuredDefaultModelSelection = projectSettings.settings.defaultModelSelection ?? null;
-    const fallbackResolution = resolveNewThreadModelSelection({
-      defaultSelection:
-        configuredDefaultModelSelection ??
-        (carryModelSelection || useComposerDraftStore.getState().stickyActiveProvider !== null
-          ? null
-          : resolveProjectDefaultProviderModelSelection(
-              environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
-              targetServerSettings,
-              projectRef.projectId,
-            )),
-      modelChain: targetServerSettings.modelChain,
-      providers: environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
-      settings: targetServerSettings,
-      projectId: projectRef.projectId,
-      now: Date.now(),
-    });
-    const projectDefaultModelSelection = fallbackResolution.moved
-      ? fallbackResolution.selection
-      : configuredDefaultModelSelection;
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
-    const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
-      resolveNewThreadModelSelectionOverride({
-        projectDefaultSelection: projectDefaultModelSelection ?? null,
+    const resolveModelSelectionOverride = (destinationDraftId: DraftId) => {
+      const override = resolveNewThreadModelSelectionOverride({
+        projectDefaultSelection: configuredDefaultModelSelection,
         carrySelection: carryModelSelection,
         carrySourceDraftId:
           currentRouteTarget?.kind === "draft" ? currentRouteTarget.draftId : null,
         destinationDraftId,
       });
+      const providers = environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [];
+      const resolution = resolveNewThreadModelSelection({
+        defaultSelection:
+          override ??
+          rememberedModelSelection(useComposerDraftStore.getState()) ??
+          resolveProjectDefaultProviderModelSelection(
+            providers,
+            targetServerSettings,
+            projectRef.projectId,
+          ),
+        modelChain: targetServerSettings.modelChain,
+        providers,
+        settings: targetServerSettings,
+        projectId: projectRef.projectId,
+        now: Date.now(),
+      });
+      return resolution.moved ? resolution.selection : override;
+    };
     const envModeFor = (projectFile: T3ProjectFile | null): DraftThreadEnvMode =>
       resolveNewThreadEnvMode({
         projectSettings: resolveProjectSettings(

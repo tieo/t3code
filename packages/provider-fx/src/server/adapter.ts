@@ -17,7 +17,6 @@ import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProv
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
 import {
-  applyFxEffortDefault,
   applyFxModelSelection,
   FX_DRIVER_KIND,
   FX_SESSION_META,
@@ -235,7 +234,7 @@ function makeFxAcpAdapterFlavor(options: FxAdapterV2Options): AcpAdapterV2Flavor
         runtime,
         modelSelection,
         cwd === undefined ? undefined : options.defaultChoice?.(cwd),
-      ).pipe(Effect.tap(() => applyFxEffortDefault(runtime, modelSelection)));
+      );
     },
     ownedModelOptionIds: [FX_MODE_CONFIG_ID],
     lockSessionModeToPolicy: true,

@@ -26,7 +26,6 @@ import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts"
 import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
-  codexDefaultReasoningEffortOverride,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
 import {
@@ -59,6 +58,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { codexExecutableFingerprint } from "../../provider/codexExecutableFingerprint.ts";
 import {
   COMPUTER_USE_TOOL_SOURCE,
   dynamicToolSurface,
@@ -956,8 +956,7 @@ function codexReasoningEffort(
     ?.capabilities?.optionDescriptors?.find((candidate) => candidate.id === "reasoningEffort");
   return (
     getModelSelectionStringOptionValue(modelSelection, "reasoningEffort") ??
-    (descriptor?.type === "select" ? descriptor.currentValue : undefined) ??
-    codexDefaultReasoningEffortOverride(modelSelection.model)
+    (descriptor?.type === "select" ? descriptor.currentValue : undefined)
   );
 }
 
@@ -2347,6 +2346,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const pathService = yield* Path.Path;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
@@ -2434,13 +2434,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
+        const launchSettings = resolvedRuntime?.config ?? adapterOptions.settings;
+        const launchEnvironment = resolvedRuntime?.environment ?? adapterOptions.environment;
+        const launchCommand = launchSettings.binaryPath || "codex";
+        const fingerprint = (command: string) =>
+          codexExecutableFingerprint(command, codexAppServerEnvironment(launchEnvironment)).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, pathService),
+          );
+        // Read before the spawn, so an update landing in between shows up as replaced.
+        const spawnedFingerprint = yield* fingerprint(launchCommand);
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
-          settings: resolvedRuntime?.config ?? adapterOptions.settings,
-          environment: resolvedRuntime?.environment ?? adapterOptions.environment,
+          settings: launchSettings,
+          environment: launchEnvironment,
         });
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const codexHome = codexHomeOf(
@@ -9086,6 +9096,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.
           backgroundTasksEndWithProcess: true,
+          // An app-server keeps the binary it started from, so an update would otherwise wait for a restart.
+          executableReplaced: (
+            resolvedRuntime?.currentExecutablePath ?? Effect.succeed(launchCommand)
+          ).pipe(
+            Effect.flatMap((command) =>
+              command === null ? Effect.succeed(null) : fingerprint(command),
+            ),
+            Effect.map(
+              (current) =>
+                spawnedFingerprint !== null && current !== null && current !== spawnedFingerprint,
+            ),
+          ),
           // Idle release can beat delayed subagent resumes: Codex reports them completed between turns with no resume-expected signal.
           hasPendingBackgroundWork: Effect.gen(function* () {
             for (const items of (yield* Ref.get(runningCommandItemsByTurn)).values()) {

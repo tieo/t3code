@@ -240,7 +240,14 @@ interface Eta {
   readonly source: "agent" | "t3";
 }
 
-export const reminderHeader = "[T3 Code, not the user] Past their time:\n";
+const reminderHeader = "[T3 Code, not the user] Past their time:\n";
+export function reminderText(lines: readonly string[], hasRequests: boolean) {
+  if (!lines.length) return "";
+  const header = hasRequests
+    ? "[T3 Code, not the user] Overdue. For requests, open_item_progress with a new waitUntil or open_item_close when done.\n"
+    : reminderHeader;
+  return header + lines.join("\n");
+}
 
 export interface OwedOverdue {
   readonly itemId: OpenItemId;
@@ -299,6 +306,7 @@ export class InfoItems extends Context.Service<
      * Withdraws statuses whose eta passed long ago, and tells subscribers when a decision turned
      * old, since nothing else changes then.
      */
+    readonly syncJobStatuses: () => Effect.Effect<void, InfoItemsStorageError>;
     readonly sweepStale: () => Effect.Effect<void, InfoItemsStorageError>;
     readonly markDelivered: (
       itemIds: ReadonlyArray<InfoItemId>,
@@ -697,11 +705,23 @@ const make = Effect.gen(function* () {
         input.eta === undefined ? undefined : (openItemWaitUntilInstant(input.eta) ?? undefined);
       // The slot's row is read and replaced in one transaction, so two steps of one key at once
       // still leave one live slot.
-      const { previous, eta } = yield* sql.withTransaction(
+      const { previous, eta, repeatedJob } = yield* sql.withTransaction(
         Effect.gen(function* () {
           const previous = key === undefined ? undefined : yield* liveKeyRow(key);
           if (previous !== undefined && !caller.mayChangeAny && ownerOf(previous) !== caller.by) {
             return yield* refusedForOwner();
+          }
+          if (
+            isStatus &&
+            !input.ended &&
+            input.about === undefined &&
+            input.key === undefined &&
+            input.url === undefined &&
+            previous?.source === "t3" &&
+            previous.itemId.startsWith("info:job:") &&
+            previous.text === input.text
+          ) {
+            return { previous, eta: undefined, repeatedJob: previous };
           }
           // An agent's eta is a guess unless it says a system reported it; T3's own data is
           // known. A step without one has none: an older eta may not fit the new step.
@@ -787,9 +807,12 @@ const make = Effect.gen(function* () {
                 AND replaced_by IS NULL AND ended_at IS NULL AND done_at IS NULL`;
             yield* keepEnded(sql.and([sql`thread_id = ${threadId}`, sql`step = 'phone'`]));
           }
-          return { previous, eta };
+          return { previous, eta, repeatedJob: undefined };
         }),
       );
+      if (repeatedJob !== undefined) {
+        return { itemId: repeatedJob.itemId, state: stateOf(repeatedJob) };
+      }
       yield* changed;
       return {
         itemId,
@@ -1121,8 +1144,8 @@ const make = Effect.gen(function* () {
   );
   const currentReminder = Effect.fn("InfoItems.currentReminder")(
     function* (...[thread, id, text]: Parameters<InfoItems["Service"]["currentReminder"]>) {
-      const rows = yield* sql<{ line: string; live: number }>`
-        SELECT p.line, CASE WHEN p.wait_until IS NULL THEN EXISTS (
+      const rows = yield* sql<{ line: string; live: number; owed: number }>`
+        SELECT p.line, p.wait_until IS NOT NULL AS owed, CASE WHEN p.wait_until IS NULL THEN EXISTS (
           SELECT 1 FROM info_items WHERE item_id = p.item_id AND thread_id = p.thread_id
             AND replaced_by IS NULL AND ended_at IS NULL AND (kind != 'status' OR ${openStatus})
         ) ELSE EXISTS (
@@ -1131,10 +1154,16 @@ const make = Effect.gen(function* () {
             AND o.wait_until = p.wait_until
         ) END AS live FROM info_reminder_parts p
         WHERE p.message_id = ${id} AND p.thread_id = ${thread} ORDER BY p.position`;
-      const original = rows.map((row) => row.line).join("\n");
-      if (!rows.length || text !== reminderHeader + original) return text;
-      const lines = rows.filter((row) => row.live).map((row) => row.line);
-      return lines.length ? reminderHeader + lines.join("\n") : "";
+      if (!rows.length) return text;
+      // Reminders queued by earlier versions carry instructions in each stored line.
+      const legacy = text === reminderHeader + rows.map((row) => row.line).join("\n");
+      const render = (parts: typeof rows) =>
+        reminderText(
+          parts.map((part) => part.line),
+          !legacy && parts.some((part) => part.owed),
+        );
+      if (text !== render(rows)) return text;
+      return render(rows.filter((row) => row.live));
     },
     Effect.mapError(storageError("refresh queued reminder")),
   );
@@ -1538,6 +1567,37 @@ const make = Effect.gen(function* () {
   );
 
   let lastOldCount = 0;
+  const syncJobStatuses = Effect.fn("InfoItems.syncJobStatuses")(
+    function* () {
+      const at = yield* now;
+      const updated = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const ended = yield* sql`
+          UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}),
+            withdrawn_at = COALESCE(withdrawn_at, ${at}), withdrawn_by = 't3:job-ended'
+          WHERE item_id GLOB 'info:job:*' AND kind = 'status' AND source = 't3'
+            AND replaced_by IS NULL AND (ended_at IS NULL OR withdrawn_by IN ('user','operator'))
+            AND NOT EXISTS (SELECT 1 FROM t3_jobs j
+              WHERE j.job_id = substr(info_items.item_id, 10) AND j.state = 'running')
+          RETURNING item_id`;
+          // The live key keeps manual updates ahead of jobs. The stable id prevents
+          // a dismissed or replaced job from reappearing on the next restart.
+          const added = yield* sql`
+          INSERT INTO info_items (item_id, kind, text, source, thread_id, key, created_at, created_by)
+          SELECT 'info:job:' || job_id, 'status', label, 't3', thread_id,
+            'status:' || thread_id, created_at, 'thread:' || thread_id
+          FROM t3_jobs WHERE state = 'running' AND receipt_only_on_success = 0
+            AND stop_reason IS NULL AND trim(label) != ''
+          ORDER BY created_at, rowid
+          ON CONFLICT DO NOTHING RETURNING item_id`;
+          return ended.length > 0 || added.length > 0;
+        }),
+      );
+      if (updated) yield* changed;
+    },
+    Effect.mapError(storageError("sync job statuses in")),
+  );
+
   const sweepStale = Effect.fn("InfoItems.sweepStale")(
     function* () {
       const at = yield* now;
@@ -1683,6 +1743,7 @@ const make = Effect.gen(function* () {
     withdraw,
     restore,
     listHistory,
+    syncJobStatuses,
     sweepStale,
     markDelivered,
     markSeen,

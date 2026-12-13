@@ -209,7 +209,7 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
 
 const JobStartTool = Tool.make("t3_job_start", {
   description:
-    "Run a long command (a test suite, build, render: minutes or more) as a T3 job instead of your own background shell. It survives T3 restarts and wakes this thread once when it ends, with its exit code, output file and last lines. Quick commands: run them yourself. Do not poll or wait for it.",
+    "Run a long command (a test suite, build, render: minutes or more) as a T3 job instead of your own background shell. Give a short label for automatic status. Skip manual status and cleanup. It survives T3 restarts and by default wakes this thread once when it ends, with its exit code, output file and last lines. Quick commands: run them yourself. Do not poll or wait for it.",
   parameters: OrchestratorMcpJobStartInput,
   success: OrchestratorMcpJobStartResult,
   failure: OrchestratorMcpFailure,
@@ -323,7 +323,7 @@ const OpenItemListTool = Tool.make("open_item_list", {
 
 const TellUserTool = Tool.make("tell_user", {
   description:
-    "Tell the user what they need from this turn, once, where they look. `result`: work finished. `failure`: it did not work. `decide`: a choice only they make, with `options` (recommended first). `act`: something only they can do, with `url`. `status`: what this session is doing while it runs on (a deploy, a build), with `eta`. `about`: the open item it answers. For result or failure, read the conversation. Set `zenContext` only for an answer the user sought or something that matters to them now (a receipt, requested artifact, changed deadline or real blocker). Name the question or affected goal. Skip routine checks, agent coordination and progress unless explicitly requested. A card of any kind may carry a `key`; a newer card with it replaces the older. `ended:true` with a `key` or `itemId` withdraws a card you made; `info_item_list` finds it. No call for acks or progress steps.",
+    "Tell the user what they need from this turn, once, where they look. `result`: work finished. `failure`: it did not work. `decide`: a choice only they make, with `options` (recommended first). `act`: something only they can do, with `url`. `status`: what this session is doing while it runs outside T3 jobs, with `eta`. `about`: the open item it answers. For result or failure, read the conversation. Set `zenContext` only for an answer the user sought or something that matters to them now (a receipt, requested artifact, changed deadline or real blocker). Name the question or affected goal. Skip routine checks, agent coordination and progress unless explicitly requested. A card of any kind may carry a `key`; a newer card with it replaces the older. `ended:true` with a `key` or `itemId` withdraws a card you made; `info_item_list` finds it. No call for acks or progress steps.",
   parameters: TellUserInput,
   success: TellUserResult,
   failure: OrchestratorMcpFailure,

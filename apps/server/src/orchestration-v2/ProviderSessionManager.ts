@@ -14,6 +14,7 @@ import {
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  DEFAULT_REASONING_LEVEL,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -565,6 +566,12 @@ export const layerWithOptions = (
         : serverSettings.value.getSettings.pipe(
             Effect.map((settings) => settings.promptSuggestionsEnabled),
             Effect.orElseSucceed(() => false),
+          );
+      const defaultReasoningLevel = Option.isNone(serverSettings)
+        ? Effect.succeed(DEFAULT_REASONING_LEVEL)
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => settings.defaultReasoningLevel),
+            Effect.orElseSucceed(() => DEFAULT_REASONING_LEVEL),
           );
       // Read per turn, so the feedback instruction follows the setting without a restart.
       const agentFeedbackMode = Option.isNone(serverSettings)
@@ -2813,25 +2820,10 @@ export const layerWithOptions = (
         );
       });
 
-      /** An exclusive runtime configures MCP at open, so it reopens once nothing would be lost. */
-      const releaseForLinkedEnvironments = Effect.fn(
-        "ProviderSessionManager.releaseForLinkedEnvironments",
-      )(function* (entry: LiveSessionEntry) {
-        if (
-          entry.supportsMultipleProviderThreads ||
-          entry.runtime.canResumeAfterRestart === false ||
-          entry.openedWithLinkedEnvironments === undefined ||
-          entry.busyTurns.size > 0
-        ) {
-          return;
-        }
-        const linkedEnvironments = yield* readLinkedEnvironments;
-        if (
-          typeof linkedEnvironments !== "boolean" ||
-          linkedEnvironments === entry.openedWithLinkedEnvironments
-        ) {
-          return;
-        }
+      /** Closes an idle session unless that would lose background work, a live request or a listening agent server. */
+      const releaseWhenNothingWouldBeLost = Effect.fn(
+        "ProviderSessionManager.releaseWhenNothingWouldBeLost",
+      )(function* (entry: LiveSessionEntry, detail: string) {
         const providerSessionId = entry.runtime.providerSessionId;
         // Any activity during these reads bumps the generation and keeps the runtime.
         const generation = entry.idleGeneration;
@@ -2868,10 +2860,57 @@ export const layerWithOptions = (
         yield* releaseEntry({
           providerSessionId,
           reason: "idle_timeout",
-          detail: "Linked environments changed; reopening the provider session.",
+          detail,
           onlyIfIdleGeneration: generation,
           keepIf: hasUnfinishedRecords,
         }).pipe(logReleaseFailure(providerSessionId));
+      });
+
+      /** An exclusive runtime configures MCP at open, so it reopens once nothing would be lost. */
+      const releaseForLinkedEnvironments = Effect.fn(
+        "ProviderSessionManager.releaseForLinkedEnvironments",
+      )(function* (entry: LiveSessionEntry) {
+        if (
+          entry.supportsMultipleProviderThreads ||
+          entry.runtime.canResumeAfterRestart === false ||
+          entry.openedWithLinkedEnvironments === undefined ||
+          entry.busyTurns.size > 0
+        ) {
+          return;
+        }
+        const linkedEnvironments = yield* readLinkedEnvironments;
+        if (
+          typeof linkedEnvironments !== "boolean" ||
+          linkedEnvironments === entry.openedWithLinkedEnvironments
+        ) {
+          return;
+        }
+        yield* releaseWhenNothingWouldBeLost(
+          entry,
+          "Linked environments changed; reopening the provider session.",
+        );
+      });
+
+      /** A session on a replaced executable reopens at the next run once idle, so an update takes effect without a restart. */
+      const releaseForReplacedExecutable = Effect.fn(
+        "ProviderSessionManager.releaseForReplacedExecutable",
+      )(function* (entry: LiveSessionEntry) {
+        if (
+          entry.runtime.executableReplaced === undefined ||
+          entry.runtime.canResumeAfterRestart === false ||
+          entry.busyTurns.size > 0
+        ) {
+          return;
+        }
+        // An unreadable executable keeps the session: a failed read is no evidence of an update.
+        const replaced = yield* entry.runtime.executableReplaced.pipe(
+          Effect.catchCause(() => Effect.succeed(false)),
+        );
+        if (!replaced) return;
+        yield* releaseWhenNothingWouldBeLost(
+          entry,
+          "The provider program was replaced; reopening the provider session.",
+        );
       });
 
       const observeActivity = (
@@ -3740,7 +3779,11 @@ export const layerWithOptions = (
               }
               const key = sessionKey(input.providerSessionId);
               const live = (yield* Ref.get(sessions)).get(key);
-              if (live !== undefined) yield* releaseForLinkedEnvironments(live);
+              if (live !== undefined) {
+                yield* releaseForLinkedEnvironments(live);
+                const stillLive = (yield* Ref.get(sessions)).get(key);
+                if (stillLive !== undefined) yield* releaseForReplacedExecutable(stillLive);
+              }
               const existing = (yield* Ref.get(sessions)).get(key);
               const target = {
                 providerSessionId: input.providerSessionId,
@@ -3801,6 +3844,7 @@ export const layerWithOptions = (
                     modelSelection: input.modelSelection,
                     runtimePolicy: input.runtimePolicy,
                     promptSuggestions: promptSuggestionsEnabled,
+                    defaultReasoningLevel,
                     userInstructions: userInstructionsFor(input.threadId),
                     ...(input.resumeFromSession === undefined
                       ? {}
