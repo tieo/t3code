@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/sessionEditor";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { msg, useMessages } from "gt-react-native";
-import { View, Pressable } from "react-native";
+import { View, Pressable, type ColorValue } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -16,7 +16,16 @@ import { appAtomRegistry } from "../../state/atom-registry";
 
 const sessions = createNativeSessionEditor(connectionAtomRuntime, appAtomRegistry);
 
-export function SessionMessageEditor(props: ScopedThreadRef & { readonly messageId: string }) {
+export function SessionMessageEditor(
+  props: ScopedThreadRef & {
+    readonly messageId: string;
+    readonly action?: {
+      readonly button: number;
+      readonly icon: number;
+      readonly tintColor: ColorValue;
+    };
+  },
+) {
   const m = useMessages();
 
   const permitted = useAtomValue(sessions.permission(props.environmentId));
@@ -25,19 +34,24 @@ export function SessionMessageEditor(props: ScopedThreadRef & { readonly message
     current?.messageId === props.messageId ? current : null,
   );
   if (!permitted) return null;
-  const open = () => editor.open(props.messageId, m);
-  if (!state)
+  const { action } = props;
+  if (action) {
+    if (state) return null;
+    const open = () => editor.open(props.messageId, m);
     return (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={m(msg("Edit session"))}
         onPress={open}
         hitSlop={6}
-        className="size-8 items-center justify-center"
+        className="items-center justify-center"
+        style={{ width: action.button, height: action.button }}
       >
-        <SymbolView name="pencil" size={14} tintColorClassName="accent-foreground-secondary" />
+        <SymbolView name="pencil" size={action.icon} tintColor={action.tintColor} />
       </Pressable>
     );
+  }
+  if (!state) return null;
   return <ActiveEditor threadRef={props} editor={editor} state={state} />;
 }
 
