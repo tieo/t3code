@@ -1043,3 +1043,21 @@ it("omits 173 routine reports and keeps a consequential result without a trackin
     "decide",
   );
 });
+
+it("keeps a dictated edit when an older answer finishes and isolates other topics", () => {
+  const store = createZenReadingStore(
+    async () => null,
+    async () => {},
+  );
+  store.choose("one", "Yes");
+  store.reply("one", "Custom");
+  store.reply("two", "Another");
+  expect(store.snapshot().choices).toEqual({});
+  store.recordDelivery("one", "Custom", "failed");
+  expect(store.snapshot().replies?.one).toBe("Custom");
+  store.reply("one", "Edited");
+  store.recordDelivery("one", "Custom", "sent");
+  expect(store.snapshot().replies).toEqual({ one: "Edited", two: "Another" });
+  store.recordDelivery("one", "Edited", "sent");
+  expect(store.snapshot().replies).toEqual({ two: "Another" });
+});

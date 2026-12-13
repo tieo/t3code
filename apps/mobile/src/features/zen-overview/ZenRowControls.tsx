@@ -51,6 +51,8 @@ export const ZenReviewContext = createContext<{
   colors: ReturnType<typeof useZenColors>;
   reviewing: boolean;
   footer: boolean;
+  reply?: string;
+  recording?: boolean;
   onReview: (key: string | null) => void;
 } | null>(null);
 
@@ -108,9 +110,11 @@ function OptionButtons(props: {
       const outcome = await props.onChoose(key);
       zenReading.recordDelivery(props.topic, key, outcome);
     });
-  const choice = props.options.find((option) => option.key === selected);
+  const choice = review?.reply?.trim()
+    ? { key: review.reply, label: review.reply }
+    : props.options.find((option) => option.key === selected);
   if (review?.footer) {
-    const disabled = !choice || props.disabled === true || pending;
+    const disabled = !choice || review.recording || props.disabled === true || pending;
     return (
       <Pressable
         accessibilityRole="button"
@@ -153,7 +157,8 @@ function OptionButtons(props: {
     <View className="gap-2 pt-1.5">
       {props.options.map((option) => {
         const checked = selected === option.key;
-        const disabled = props.disabled === true || pending;
+        const disabled =
+          props.disabled === true || pending || !!review?.reply?.trim() || !!review?.recording;
         return (
           <Pressable
             key={option.key}
@@ -214,6 +219,7 @@ function OptionButtons(props: {
 function DecideControls(props: { readonly item: ZenRowItem }) {
   const gt = useGT();
   const info = props.item.infoItem!;
+  const review = useContext(ZenReviewContext);
   const answer = useAtomCommand(serverEnvironment.answerInfoItem, {
     label: "info item answer",
     reportFailure: false,
@@ -225,7 +231,10 @@ function DecideControls(props: { readonly item: ZenRowItem }) {
       onChoose={async (option) => {
         const result = await answer({
           environmentId: info.environmentId,
-          input: { itemId: info.itemId, option },
+          input: {
+            itemId: info.itemId,
+            ...(review?.reply?.trim() ? { reply: option } : { option }),
+          },
         });
         return reportFailure(gt`Could not send the answer`, result);
       }}

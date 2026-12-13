@@ -946,6 +946,7 @@ export function zenMove(
 }
 
 interface ZenReading {
+  readonly replies?: Readonly<Record<string, string>>;
   readonly delivery?: Readonly<Record<string, { option: string; state: "unconfirmed" | "failed" }>>;
   readonly viewed?: readonly string[];
   readonly cursor: ZenCursor;
@@ -1020,7 +1021,21 @@ export function createZenReadingStore(
         else delivery[key] = { option, state };
         const choices = { ...previous.choices };
         if (state === "sent" && choices[key] === option) delete choices[key];
+        if (state === "sent" && previous.replies?.[key] === option) {
+          const replies = { ...previous.replies };
+          delete replies[key];
+          return { ...previous, delivery, choices, replies };
+        }
         return { ...previous, delivery, choices };
+      }),
+    reply: (key: string, text: string) =>
+      change((state) => {
+        const replies = { ...state.replies };
+        const choices = { ...state.choices };
+        if (text) replies[key] = text;
+        else delete replies[key];
+        delete choices[key];
+        return { ...state, replies, choices };
       }),
     choose: (key: string, option: string | null) =>
       change((state) => {

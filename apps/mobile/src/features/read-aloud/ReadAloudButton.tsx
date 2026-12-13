@@ -30,12 +30,14 @@ export function ReadAloudButton({
   responseAt,
   buttonSize,
   iconSize,
+  headphones,
 }: {
   id: string;
   text: string;
   responseAt?: number | undefined;
   buttonSize: number;
   iconSize: number;
+  headphones?: boolean;
 }) {
   const settings = useReadAloudSettings();
   const state = useSyncExternalStore(
@@ -70,7 +72,7 @@ export function ReadAloudButton({
     >
       {/* The same speaker as web; the player above the composer shows what is being read. */}
       <SymbolView
-        name="speaker.wave.2"
+        name={headphones ? "headphones" : "speaker.wave.2"}
         size={iconSize}
         tintColorClassName={reading ? "accent-foreground" : "accent-foreground-secondary"}
       />

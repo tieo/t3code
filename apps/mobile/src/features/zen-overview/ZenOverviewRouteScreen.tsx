@@ -1,6 +1,9 @@
 import { zenReading } from "./zenReading";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { ZenPauseContext, ZenReviewContext, ZenRowControls } from "./ZenRowControls";
+import { DictationField } from "../voice-input/DictationField";
+import { useVoiceInputController } from "../voice-input/useVoiceInputController";
+import { useReadAloudSettings } from "../read-aloud/useReadAloudSettings";
 import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import { readAloudController } from "../read-aloud/playback";
@@ -159,8 +162,46 @@ export function ZenOverviewRouteScreen() {
     top?.open &&
     ((top.infoItem && (top.type === "decide" || top.type === "secret")) ||
       (top.requestId !== undefined && top.inlineAnswer !== undefined));
-  const reviewing = !!current && !!hasOptions && review !== null && choices[current.key] === review;
-  const reviewContext = { colors, reviewing, onReview: setReview };
+  const target = top?.open && top.type === "decide" && top.infoItem ? top : null;
+  const reply = target ? (zenReading.snapshot().replies?.[target.key] ?? "") : "";
+  const reviewing =
+    !!top &&
+    !!hasOptions &&
+    review !== null &&
+    (reply.trim() ? reply : choices[top.key]) === review;
+  const [caret, setCaret] = useState<{
+    key: string;
+    selection: { start: number; end: number };
+  } | null>(null);
+  const editReply = (text: string) => {
+    if (target) zenReading.reply(target.key, text);
+  };
+  const selection =
+    target && caret?.key === target.key
+      ? caret.selection
+      : { start: reply.length, end: reply.length };
+  const select = (value: typeof selection) => {
+    if (target) setCaret({ key: target.key, selection: value });
+  };
+  const voice = useVoiceInputController({
+    ownerKey: target ? "zen:" + target.key : null,
+    label: gt`Reply…`,
+    environmentId: target?.infoItem?.environmentId ?? null,
+    selection,
+    hidden: !target || reviewing,
+    readDraftMessage: () => (target ? (zenReading.snapshot().replies?.[target.key] ?? "") : null),
+    onChangeDraftMessage: editReply,
+    onChangeSelection: select,
+  });
+  const settings = useReadAloudSettings();
+  const openSettings = () => navigation.navigate("SettingsVoice");
+  const reviewContext = {
+    colors,
+    reviewing,
+    onReview: setReview,
+    reply,
+    recording: voice.blocksSubmission,
+  };
   const back = () => {
     if (reviewing) setReview(null);
     else if (current) {
@@ -284,6 +325,32 @@ export function ZenOverviewRouteScreen() {
       ? null
       : (projectsByKey.get(`${row.thread.environmentId}:${row.projectId}`) ?? null);
   const canUndo = topics.some((topic) => deferred.has(topic.key));
+  const listen =
+    visibleAudio && transcript?.markdown && !voice.isBusy ? (
+      settings.provider === "off" ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={gt`Voice`}
+          className="size-11 items-center justify-center"
+          onPress={openSettings}
+        >
+          <SymbolView
+            name="headphones"
+            size={21}
+            tintColorClassName="accent-foreground-secondary"
+          />
+        </Pressable>
+      ) : (
+        <ReadAloudButton
+          id={visibleAudio}
+          text={transcript.markdown}
+          responseAt={transcript.responseAt}
+          buttonSize={44}
+          iconSize={21}
+          headphones
+        />
+      )
+    ) : null;
   const header = (
     <View className="gap-2 px-4 pb-1 pt-2">
       <View className="flex-row flex-wrap items-center gap-1">
@@ -299,15 +366,6 @@ export function ZenOverviewRouteScreen() {
         )}
         {!reviewing && canUndo ? (
           <NavigationAction label={gt`Undo`} onPress={() => move("undo")} />
-        ) : null}
-        {visibleAudio && transcript?.markdown ? (
-          <ReadAloudButton
-            responseAt={transcript.responseAt}
-            id={visibleAudio}
-            text={transcript.markdown}
-            buttonSize={44}
-            iconSize={18}
-          />
         ) : null}
       </View>
       {unknownMachines.length === 0 ? null : (
@@ -426,7 +484,7 @@ export function ZenOverviewRouteScreen() {
               ]
         }
       />
-      {visibleAudio && current ? <ReadAloudBar id={visibleAudio} {...current.thread} /> : null}
+
       {!index && current ? (
         <>
           <NativeScrollView
@@ -436,11 +494,7 @@ export function ZenOverviewRouteScreen() {
             contentContainerStyle={{ flexGrow: 1 }}
           >
             <View className="w-full max-w-3xl grow self-center">
-              {(canUndo && !reviewing) ||
-              (visibleAudio && transcript?.markdown) ||
-              unknownMachines.length > 0
-                ? header
-                : null}
+              {(canUndo && !reviewing) || unknownMachines.length > 0 ? header : null}
               <ZenPauseContext.Provider
                 value={() => {
                   if (visibleAudio) readAloudController.interrupt(visibleAudio, "pause");
@@ -468,6 +522,30 @@ export function ZenOverviewRouteScreen() {
               </ZenPauseContext.Provider>
             </View>
           </NativeScrollView>
+          {visibleAudio ? <ReadAloudBar id={visibleAudio} {...current.thread} /> : null}
+          {target && !reviewing ? (
+            <View className="mx-4 mt-2 rounded-2xl bg-subtle px-3 py-1">
+              <DictationField
+                key={target.key}
+                compact
+                placeholder={gt`Reply…`}
+                value={reply}
+                onChange={editReply}
+                selection={selection}
+                onChangeSelection={select}
+                disabled={false}
+                voiceInput={{
+                  ...voice,
+                  start: () => {
+                    if (visibleAudio) readAloudController.interrupt(visibleAudio, "pause");
+                    return voice.start();
+                  },
+                }}
+                onSettings={openSettings}
+                trailing={listen}
+              />
+            </View>
+          ) : null}
           <View
             className="flex-row flex-wrap items-center gap-3 border-t border-border-subtle px-4 pt-3"
             style={{ paddingBottom: Math.max(insets.bottom, 12) }}
@@ -484,6 +562,7 @@ export function ZenOverviewRouteScreen() {
                 onPress={() => move(deferred.has(current.key) ? "resume" : "later")}
               />
             )}
+            {!target ? listen : null}
             {hasOptions && top ? (
               <ZenReviewContext.Provider value={{ ...reviewContext, footer: true }}>
                 <ZenRowControls key={top.key} item={top} thread={current.thread} />
