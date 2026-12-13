@@ -322,7 +322,8 @@ export function InfoNeedActions({ item, later }: { item: ClientInfoItem; later: 
     // session never ends can still be dismissed from its menu.
     <div className="grid gap-2">
       <Button
-        size="lg"
+        size="2xl"
+        variant="contrast"
         data-zen-primary=""
         title={item.step === "phone" ? gt`Open the page to finish this on your phone` : undefined}
         onClick={() => openUrl(item.url!)}
