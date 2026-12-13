@@ -970,3 +970,26 @@ it("keeps the original request across sessions and reviews only server answers",
   expect(zenFocus(topics, { key: review.key, later: [] })).toBe(review);
   expect(zenMove(topics, { key: review.key, later: [] }, "next").key).toBe(review.key);
 });
+
+it("keeps 173 unrelated reports out of automatic reading while retaining them for review", () => {
+  const request = owed("work");
+  const reports = Array.from({ length: 173 }, () => info("work", { text: "Tests passed" }));
+  const topics = (items: ClientInfoItem[]) =>
+    zenTopics(deriveZenOverview({
+      threads: [thread("work")],
+      infoItems: items,
+      openItems: [request],
+      turnEnds: [],
+      now: NOW,
+    }).sections);
+  const background = topics(reports);
+  const cursor = { key: null, later: [] };
+  expect(zenFocus(background, cursor)).toBeNull();
+  expect(background.filter((row) => row.section === "res")).toHaveLength(0);
+  expect(background.filter((row) => row.top?.type === "result")).toHaveLength(173);
+  const answer = info("work", { about: request.itemId, createdAt: at("11:00") });
+  const mixed = topics([...reports, answer]);
+  expect(zenFocus(mixed, cursor)?.top?.sourceText).toBe(request.text);
+  expect(zenFocus(topics([...reports, { ...answer, state: "seen" }]), cursor)).toBeNull();
+  expect(zenFocus(topics([...reports, info("work", { kind: "failure" })]), cursor)?.top?.type).toBe("failure");
+});
