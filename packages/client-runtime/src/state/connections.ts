@@ -6,6 +6,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import * as Forwards from "../connection/forwards.ts";
+import { isEnvironmentAuthorizationError } from "../rpc/client.ts";
 import { createForwardPairCommand } from "./peerLinks.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
@@ -85,7 +86,13 @@ export function createEnvironmentCatalogAtoms<R, E>(
           const forwards = yield* Effect.serviceOption(Forwards.LinkedEnvironmentForwards);
           if (Option.isSome(forwards)) {
             yield* Forwards.adoptForwardedEnvironments((environmentId, target) =>
-              pairForward.run(registry, { environmentId, input: { environmentId: target } }),
+              pairForward
+                .run(registry, { environmentId, input: { environmentId: target } })
+                .pipe(
+                  Effect.mapError((error): "client_access" | "failed" =>
+                    isEnvironmentAuthorizationError(error) ? "client_access" : "failed",
+                  ),
+                ),
             ).pipe(
               Effect.provideService(Forwards.LinkedEnvironmentForwards, forwards.value),
               Effect.forkScoped,
