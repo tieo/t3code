@@ -112,7 +112,7 @@ export function ZenOverviewRouteScreen() {
   const colors = useZenColors();
   const insets = useSafeAreaInsets();
   const [expanded, setExpanded] = useState<Section[]>([]);
-  const [detail, setDetail] = useState<string | null>(null);
+  const [detail, setDetail] = useState<string | null>();
   const [review, setReview] = useState<string | null>(null);
   const [offset, setOffset] = useState(0);
   const listOffset = useRef(0);
@@ -132,8 +132,14 @@ export function ZenOverviewRouteScreen() {
   const views = new Set(viewed);
   const groups = groupZenTopics(topics, deferred, views);
   const actions = groups.get("need") ?? [];
+  // Undefined waits for the first actionable topic. Null is an explicit return to the queue.
+  const initial = actions[0] ?? groups.get("res")?.[0];
+  if (detail === undefined && initial) {
+    setDetail(initial.key);
+    setReview(delivery?.[initial.key]?.option ?? null);
+  }
   const current =
-    detail === null
+    detail === null || detail === undefined
       ? null
       : (topics.find((row) => row.key === detail || row.top?.key === detail) ?? null);
   const index = !current;
