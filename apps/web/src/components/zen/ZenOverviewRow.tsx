@@ -452,14 +452,14 @@ export function ZenOverviewRow({
     !(top.tick === "stored" || top.tick === "delivered");
   const heading = (
     <span className="flex min-w-0 items-center gap-2">
-      {project !== null ? <ProjectFavicon project={project} className="size-4 shrink-0" /> : null}
+      {project !== null ? <ProjectFavicon project={project} className="size-6 shrink-0" /> : null}
       <span className="truncate">{title}</span>
     </span>
   );
   const open = () => onOpen(row);
   const ended = row.sessionEnded;
   return (
-    <div ref={attach} className="group/row relative flex flex-col gap-3">
+    <div ref={attach} className="group/row relative flex flex-col gap-3.5">
       {/* An archived or deleted session has nothing to open; only what it owes stays. */}
       {ended !== null ? null : (
         <SharedTooltipTrigger
@@ -469,21 +469,21 @@ export function ZenOverviewRow({
               type="button"
               aria-label={gt`Open the thread ${{ title }}`}
               onClick={open}
-              className="absolute inset-x-0 top-0 h-6 cursor-pointer rounded-[inherit] outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              className="absolute inset-x-0 top-0 h-8 cursor-pointer rounded-[inherit] outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             />
           }
         />
       )}
-      <div className="pointer-events-none relative flex h-5 min-w-0 items-center gap-2">
-        {project !== null ? <ProjectFavicon project={project} className="size-4 shrink-0" /> : null}
+      <div className="pointer-events-none relative flex min-h-8 min-w-0 items-center gap-2">
+        {project !== null ? <ProjectFavicon project={project} className="size-6 shrink-0" /> : null}
         <span
           className={cn(
-            "min-w-0 flex-1 truncate text-sm",
+            "min-w-0 flex-1 text-sm wrap-anywhere",
             seenResult || row.section === "quiet" ? "text-muted-foreground" : "text-foreground",
           )}
         >
           {project && project.title !== title ? (
-            <span className="text-muted-foreground">{project.title} / </span>
+            <span className="font-semibold text-foreground">{project.title} / </span>
           ) : null}
           {title}
         </span>
@@ -513,7 +513,7 @@ export function ZenOverviewRow({
             <span className="whitespace-pre-wrap wrap-anywhere">{top.text}</span>
           </p>
           {top.progress !== undefined ? (
-            <p className="relative m-0 whitespace-pre-wrap py-4 text-xl font-medium leading-snug select-text text-foreground/85 wrap-anywhere">
+            <p className="relative m-0 whitespace-pre-wrap py-4 text-[21px] font-semibold leading-[1.3] tracking-tight text-pretty select-text text-foreground/85 wrap-anywhere">
               {top.progress}
             </p>
           ) : null}
@@ -528,8 +528,8 @@ export function ZenOverviewRow({
       {top !== null && top.type === "owed" ? null : top !== null && top.text !== "" ? (
         <p
           className={cn(
-            "relative m-0 whitespace-pre-wrap text-xl font-medium leading-snug select-text wrap-anywhere",
-            seenResult ? "text-muted-foreground" : "text-foreground/85",
+            "relative m-0 whitespace-pre-wrap text-[21px] font-semibold leading-[1.3] tracking-tight text-pretty select-text wrap-anywhere",
+            seenResult ? "text-muted-foreground" : "text-foreground",
           )}
         >
           {top.text}
