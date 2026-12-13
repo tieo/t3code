@@ -76,7 +76,9 @@ Native modules in `Modules/`:
 ## Installing a cached build
 
 A Debug build loads its JavaScript from `nitro-ui start`, so one native build serves every checkout
-whose native inputs match. Install it instead of building:
+whose native inputs match. The start and bundle commands run Nitro preparation so the checkout
+has the generated JavaScript modules even when the native build came from another machine.
+Install the cached build with the following commands.
 
 ```sh
 vp run mobile:install ios [simulator-udid] --app nitro
