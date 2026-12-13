@@ -87,7 +87,7 @@ export function ZenMockPane({
   onFullChange,
 }: {
   /** The item the pages belong to; notes pinned on them go out with its answer. */
-  pinKey: string;
+  pinKey: string | null;
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef;
   pages: ReadonlyArray<HtmlRenderReference>;
@@ -160,8 +160,10 @@ export function ZenMockPane({
     else stateGroups.push({ label: state.group, states: [state] });
   }
 
-  const pins = useZenStore((state) => state.machine.pins[pinKey]?.pins) ?? NO_PINS;
-  const pinMode = useZenStore((state) => state.machine.pinMode);
+  const pins =
+    useZenStore((state) => (pinKey === null ? undefined : state.machine.pins[pinKey]?.pins)) ??
+    NO_PINS;
+  const pinMode = useZenStore((state) => pinKey !== null && state.machine.pinMode);
   const onPage = (pin: ZenPin) =>
     pin.page === page.attachmentId && pin.state === (currentState?.id ?? null);
   const pagePins = pins.filter(onPage);
@@ -329,35 +331,39 @@ export function ZenMockPane({
         >
           <HandIcon />
         </Button>
-        <Button
-          size="icon-sm"
-          variant="ghost-muted"
-          className="relative"
-          data-zen-mock-action="pin"
-          aria-pressed={pinMode}
-          data-pressed={pinMode ? "" : undefined}
-          aria-label={
-            pinMode
-              ? pins.length > 0
-                ? gt`Stop pinning notes, ${{ count: pins.length }} pinned`
-                : gt`Stop pinning notes`
-              : pins.length > 0
-                ? gt`Pin notes on the page, ${{ count: pins.length }} pinned`
-                : gt`Pin notes on the page`
-          }
-          title={pinMode ? gt`Stop pinning notes (P)` : gt`Pin notes: click a spot on the page (P)`}
-          onClick={() => dispatchZen({ type: "pin-mode", on: !pinMode })}
-        >
-          <MapPinIcon />
-          {pins.length > 0 ? (
-            <span
-              aria-hidden
-              className="absolute top-0 end-0 min-w-4 rounded-full bg-warning-surface px-1 text-center text-xs leading-4 font-medium text-warning-foreground tabular-nums ring-1 ring-warning/40"
-            >
-              {pins.length}
-            </span>
-          ) : null}
-        </Button>
+        {pinKey !== null ? (
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            className="relative"
+            data-zen-mock-action="pin"
+            aria-pressed={pinMode}
+            data-pressed={pinMode ? "" : undefined}
+            aria-label={
+              pinMode
+                ? pins.length > 0
+                  ? gt`Stop pinning notes, ${{ count: pins.length }} pinned`
+                  : gt`Stop pinning notes`
+                : pins.length > 0
+                  ? gt`Pin notes on the page, ${{ count: pins.length }} pinned`
+                  : gt`Pin notes on the page`
+            }
+            title={
+              pinMode ? gt`Stop pinning notes (P)` : gt`Pin notes: click a spot on the page (P)`
+            }
+            onClick={() => dispatchZen({ type: "pin-mode", on: !pinMode })}
+          >
+            <MapPinIcon />
+            {pins.length > 0 ? (
+              <span
+                aria-hidden
+                className="absolute top-0 end-0 min-w-4 rounded-full bg-warning-surface px-1 text-center text-xs leading-4 font-medium text-warning-foreground tabular-nums ring-1 ring-warning/40"
+              >
+                {pins.length}
+              </span>
+            ) : null}
+          </Button>
+        ) : null}
         <Button
           size="icon-sm"
           variant="ghost-muted"
@@ -396,7 +402,7 @@ export function ZenMockPane({
               onMockStates={(next) =>
                 setStatesByPage((current) => ({ ...current, [page.attachmentId]: next }))
               }
-              onMockPin={onPin}
+              onMockPin={pinKey === null ? undefined : onPin}
               onEscape={() => onFullChange(false)}
             />
             {view.hand ? (
