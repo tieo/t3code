@@ -96,6 +96,32 @@ it.effect("changes armed during a turn apply although the turn changed the file"
   }),
 );
 
+it.effect("a stale device cannot overwrite a pending batch it never saw", () =>
+  Effect.gen(function* () {
+    const h = harness(memoryBackend());
+    h.running.value = true;
+    const { service } = yield* h.service;
+    const request = {
+      threadId,
+      mode: "after_turn" as const,
+      changes: ["old"],
+      baseRevision: "r1",
+      expectedArmId: null,
+    };
+    const first = yield* service.arm(request);
+    const stale = yield* Effect.result(service.arm({ ...request, changes: ["other device"] }));
+    assert.equal(stale._tag, "Failure");
+    assert.equal((yield* service.get(threadId))?.armId, first.armId);
+    yield* service.arm({ ...request, expectedArmId: first.armId, changes: ["replacement"] });
+    h.running.value = false;
+    yield* service.onTurnEnded(threadId);
+    assert.deepEqual(
+      h.applied.map((entry) => entry.changes),
+      [["replacement"]],
+    );
+  }),
+);
+
 it.effect("a second arm replaces the first", () =>
   Effect.gen(function* () {
     const h = harness(memoryBackend());
@@ -306,4 +332,30 @@ it.effect(
       assert.equal(h.applied.length, 1);
       assert.equal(h.applied[0]!.baseRevision, REVISION_AT_TURN_END);
     }),
+);
+
+it.effect("cancelling while stop is in flight cannot resurrect the apply", () =>
+  Effect.gen(function* () {
+    const stopping = yield* Deferred.make<void>();
+    const stopped = yield* Deferred.make<void>();
+    const running = { value: true };
+    const h = harness(memoryBackend(), {
+      running,
+      interruptTurn: () =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(stopping, undefined);
+          yield* Deferred.await(stopped);
+          running.value = false;
+        }),
+    });
+    const { service } = yield* h.service;
+    const arm = yield* service
+      .arm({ threadId, mode: "now", changes: ["old"], baseRevision: "r1" })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(stopping);
+    assert.isTrue(yield* service.disarm(threadId));
+    yield* Deferred.succeed(stopped, undefined);
+    yield* Fiber.join(arm);
+    assert.deepEqual(h.applied, []);
+  }),
 );

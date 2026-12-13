@@ -65,7 +65,9 @@ function readDb(file, cursor) {
             .filter((row) => row.heldAt !== null);
     const active = db
       .prepare(
-        `SELECT count(*) AS n FROM orchestration_v2_projection_runs WHERE status IN (${ACTIVE.map(() => "?").join(",")})`,
+        `SELECT count(*) AS n FROM orchestration_v2_projection_runs
+         WHERE status IN (${ACTIVE.map(() => "?").join(",")})
+           AND NOT (status = 'queued' AND json_type(payload_json, '$.queueHeld') IS 'true')`,
       )
       .get(...ACTIVE).n;
     return { holds, active, cursor: end };
@@ -184,7 +186,7 @@ function main(argv) {
   return 0;
 }
 
-module.exports = { stopsFromJournal, findings, withOwner, parseArgs };
+module.exports = { readDb, stopsFromJournal, findings, withOwner, parseArgs };
 
 if (require.main === module) {
   try {
