@@ -464,7 +464,9 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
       </View>
       {!props.reviewing && source && source !== task ? (
         <View className="gap-2">
-          <Text textRole="headline" className="font-t3-medium">{gt`Original request`}</Text>
+          <Text textRole="headline" className="font-t3-medium">
+            {top?.infoItem?.zenContext !== undefined ? gt`Details` : gt`Original request`}
+          </Text>
           <Text textRole="body" selectable>
             {source}
           </Text>
