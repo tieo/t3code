@@ -511,7 +511,6 @@ export function ZenOverviewRouteScreen() {
                 <View className="items-center gap-3 py-12">
                   <SymbolView name="checkmark.circle" size={38} tintColor={colors.mint} />
                   <Text textRole="title" style={{ color: colors.ink }}>{gt`All caught up`}</Text>
-                  <Button tone="secondary" label={gt`Back`} onPress={back} />
                 </View>
               ) : null}
             </>
