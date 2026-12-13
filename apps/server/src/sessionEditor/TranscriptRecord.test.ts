@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { planTranscriptRecord } from "./TranscriptRecord.ts";
+import { planTranscriptRecord, restorePlan } from "./TranscriptRecord.ts";
 
 const at = DateTime.makeUnsafe("2026-12-10T10:00:00Z");
 
@@ -147,4 +147,47 @@ describe("planTranscriptRecord", () => {
     });
     assert.deepStrictEqual(twin.deletedMessageIds as ReadonlyArray<string>, ["a", "b"]);
   });
+});
+
+it("targets the actual duplicate by ID, keeps inserts next to a changed anchor and clears sender metadata", () => {
+  const result = planTranscriptRecord({
+    messages: [
+      message("a", "user", "same"),
+      {
+        ...message("b", "user", "same"),
+        senderThreadId: "other" as OrchestrationV2ConversationMessage["threadId"],
+      },
+      message("c", "assistant", "answer"),
+    ],
+    items: [
+      item("ia", "a", "user_message", "same", 1),
+      item("ib", "b", "user_message", "same", 2),
+      item("ic", "c", "assistant_message", "answer", 3),
+    ],
+    operations: [
+      { _tag: "edit", uuid: "ib", text: "changed" },
+      { _tag: "insert", afterUuid: "ib", role: "assistant", text: "added" },
+    ],
+    originals: new Map([["ib", "same"]]),
+    now: "2026-12-10T11:00:00.000Z",
+    newMessageId: () => "n" as OrchestrationV2ConversationMessage["id"],
+  });
+  assert.equal(result.messages[0]?.id, "b");
+  assert.equal(result.messages[1]?.senderThreadId, undefined);
+  assert.equal(result.inserted, 1);
+  assert.equal(result.items.find((i) => "messageId" in i && i.messageId === "n")?.ordinal, 3);
+  assert.equal(result.items.find((i) => i.id === "ic")?.ordinal, 4);
+});
+
+it("restoring one edit only republishes changed records", () => {
+  const saved = { lineage: "same", messages, items };
+  const current = {
+    lineage: "same",
+    messages: messages.map((m, i) => ({ ...m, text: i === 1 ? "changed" : m.text })),
+    items: items.map((item, i) => ({ ...item, ordinal: i === 1 ? 12 : item.ordinal })),
+  };
+  const result = restorePlan(current, saved);
+  assert.deepEqual(result.messages, [messages[1]!]);
+  assert.deepEqual(result.items, [items[1]!]);
+  assert.equal(result.edited, 1);
 });

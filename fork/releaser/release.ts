@@ -27,7 +27,11 @@ const BUILD_CPUS = 8;
 const MAX_QUEUE_MINUTES = 90;
 const QUEUE_GAVE_UP = 75;
 
+const REQUEUE = "FORK_VALIDATION_REQUEUE";
+const { smallValidationKey } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
+
 interface BuildResult {
+  readonly validationKey?: string;
   readonly tag: string;
   readonly sha: string;
   readonly version: string;
@@ -355,6 +359,14 @@ function suitePlan(
       });
       NodeFS.renameSync(tmp, destination);
       log(`Recorded ${passed.length} passing workspace suites at ${sha}.`);
+      if (destination === partial) {
+        const key = smallValidationKey(
+          names.filter((name) => !passed.includes(name)),
+          fingerprint,
+        );
+        if (key)
+          NodeFS.writeFileSync(NodePath.join(stringFlag(values, "logs"), "validation-key"), key);
+      }
     };
     const record = () => {
       save(file, names);
@@ -369,7 +381,11 @@ function suitePlan(
         fingerprint,
       );
       log(`Validation needs ${remaining.length} of ${names.length} suites at ${sha}.`);
-      return { selected: suites.filter(({ name }) => remaining.includes(name)), record };
+      return {
+        selected: suites.filter(({ name }) => remaining.includes(name)),
+        validationKey: smallValidationKey(remaining, fingerprint),
+        record,
+      };
     }
     if (values.has("full") || !NodeFS.existsSync(file)) return { selected: suites, record };
     try {
@@ -449,6 +465,13 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   const suites = releaseSuites(cwd);
   if (values.has("validate-only")) {
     const plan = suitePlan(suites, values, publicConfig);
+    if (
+      values.has("validation-key") &&
+      (!("validationKey" in plan) || plan.validationKey !== stringFlag(values, "validation-key"))
+    ) {
+      NodeFS.writeFileSync(NodePath.join(logDir, "requeue"), "changed");
+      return;
+    }
     const failed = await runSuites(plan.selected, cwd, env, logDir);
     if (failed.length > 0) {
       throw new Error(`Post-publication validation failed:\n${failed.join("\n")}`);
@@ -649,6 +672,7 @@ function build(values: Map<string, string | true>): void {
 
   const runName = values.has("trial") ? tag + "-trial-" + NodeCrypto.randomUUID() : tag;
   const outDir = NodePath.join(root, "out", runName);
+  const logs = NodePath.join(root, "logs", runName);
   const imageId = read("podman", ["image", "inspect", "--format", "{{.Id}}", image]);
   if (!imageId) throw new Error("Missing release image ID");
   for (const dir of ["pnpm-store", "cargo-registry", "cargo-git"]) {
@@ -714,7 +738,10 @@ function build(values: Map<string, string | true>): void {
       "--out",
       outDir,
       "--logs",
-      NodePath.join(root, "logs", runName),
+      logs,
+      ...(values.has("validation-key")
+        ? ["--validation-key", stringFlag(values, "validation-key")]
+        : []),
       "--image-id",
       imageId,
       "--evidence",
@@ -730,10 +757,16 @@ function build(values: Map<string, string | true>): void {
   }
   run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
   if (values.has("validate-only")) {
+    if (NodeFS.existsSync(NodePath.join(logs, "requeue"))) {
+      console.log(REQUEUE);
+      return;
+    }
     log(`Full validation passed for ${sha} in ${elapsed(start)}`);
     return;
   }
+  const keyFile = NodePath.join(logs, "validation-key");
   const result: BuildResult = {
+    ...(NodeFS.existsSync(keyFile) ? { validationKey: NodeFS.readFileSync(keyFile, "utf8") } : {}),
     tag,
     sha,
     version,
@@ -846,7 +879,7 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
   }
 }
 
-async function release(values: Map<string, string | true>): Promise<void> {
+async function release(values: Map<string, string | true>, validationKey?: string): Promise<void> {
   const host = stringFlag(values, "host", process.env.FORK_RELEASE_HOST);
   const mem = stringFlag(values, "mem", "8");
   const dryRun = values.get("dry-run") === true;
@@ -878,7 +911,7 @@ async function release(values: Map<string, string | true>): Promise<void> {
           "--host",
           host,
           "--mem",
-          mem,
+          validationKey ? "3" : mem,
           "--cpu",
           String(BUILD_CPUS),
           "--label",
@@ -891,6 +924,7 @@ async function release(values: Map<string, string | true>): Promise<void> {
           "build",
           "--sha",
           sha,
+          ...(validationKey ? ["--validation-key", validationKey] : []),
           ...(dryRun ? ["--trial"] : []),
           ...(values.has("full") ? ["--full"] : []),
           ...(values.has("validate-only") ? ["--validate-only"] : []),
@@ -916,7 +950,15 @@ async function release(values: Map<string, string | true>): Promise<void> {
       );
     });
   })().finally(() => NodeFS.rmSync(stage, { recursive: true, force: true }));
-  if (values.has("validate-only")) return;
+  if (values.has("validate-only")) {
+    if (validationKey && output.split("\n").includes(REQUEUE)) {
+      log("Validation inputs changed. Requeuing at full capacity.");
+      await release(values);
+    } else if (!output.includes(`Full validation passed for ${sha} in `)) {
+      throw new Error(`Missing validation result for ${sha}`);
+    }
+    return;
+  }
   const line = output.split("\n").find((l) => l.startsWith(RESULT_PREFIX));
   if (!line) throw new Error(`Build on ${host} reported no result`);
   const result: BuildResult = JSON.parse(line.slice(RESULT_PREFIX.length));
@@ -964,6 +1006,7 @@ async function release(values: Map<string, string | true>): Promise<void> {
           ["full", true],
           ["validate-only", true],
         ]),
+        values.has("mem") ? undefined : result.validationKey,
       );
     }
   } finally {

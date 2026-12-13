@@ -83,3 +83,29 @@ it("refuses to write when the file changed since it was read", async () => {
     ).rejects.toMatchObject({ reason: "conflict" });
   });
 });
+
+it("keeps line IDs across chunk boundaries, invalid bytes and an unterminated last row", async () => {
+  await withRollout(async (path) => {
+    const writer = writerForDriver("codex")!;
+    const original = await readWithWriter(path, writer, undefined, Infinity);
+    const padding = JSON.stringify({ type: "event_msg", payload: "x".repeat(1024 * 1024) });
+    await NodeFSP.writeFile(
+      path,
+      Buffer.concat([
+        Buffer.from(padding + "\n"),
+        Buffer.from([255, 10]),
+        Buffer.from(codexRollout.trimEnd()),
+      ]),
+    );
+    const read = await readWithWriter(path, writer, undefined, Infinity);
+    expect(read.unparseableLines).toBe(original.unparseableLines + 1);
+    const shift = (id: string) => id.replace(/^l(\d+)/, (_, n) => "l" + (Number(n) + 2));
+    expect(read.rows).toEqual(
+      original.rows.map((row) => ({
+        ...row,
+        uuid: shift(row.uuid),
+        pairUuid: row.pairUuid === null ? null : shift(row.pairUuid),
+      })),
+    );
+  });
+});

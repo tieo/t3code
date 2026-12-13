@@ -1,6 +1,6 @@
 import type { SessionEditorRow } from "@t3tools/contracts";
 
-import { NO_CHANGES, type PendingChanges } from "./sessionEditorChanges";
+import { NO_CHANGES, type PendingChanges } from "./sessionEditorChanges.ts";
 
 export type KindFilter = "all" | "messages" | "tools" | "errors";
 
@@ -10,7 +10,7 @@ const isErrorRow = (row: SessionEditorRow) =>
   (row.kind === "tool_result" || row.kind === "assistant") && ERROR_TEXT.test(row.text);
 
 /** The server pages newest first; the view reads oldest first. */
-export const oldestFirst = (rows: ReadonlyArray<SessionEditorRow>) => rows.toReversed();
+export const oldestFirst = (rows: ReadonlyArray<SessionEditorRow>) => [...rows].reverse();
 
 export function matchesFilter(row: SessionEditorRow, filter: KindFilter, query: string) {
   if (filter === "messages" && row.kind !== "user" && row.kind !== "assistant") return false;
@@ -74,6 +74,7 @@ export type EditorAction =
   | { readonly type: "undoInsert"; readonly key: string }
   | { readonly type: "undo" }
   | { readonly type: "undoAll" }
+  | { readonly type: "restore"; readonly changes: PendingChanges }
   | { readonly type: "clear" };
 
 const PAST_LIMIT = 200;
@@ -95,21 +96,25 @@ export function editorReducer(state: EditorChanges, action: EditorAction): Edito
     }
     case "delete": {
       // Every picked row is going, or, when all of them already are, none is.
-      const allGoing = action.uuids.every((uuid) => current.deletes.has(uuid));
+      const anchors = new Set(current.inserts.map((insert) => insert.afterUuid));
+      const targets = action.uuids.filter((id) => !anchors.has(id));
+      if (!targets.length) return state;
+      const allGoing = targets.every((uuid) => current.deletes.has(uuid));
       const deletes = new Set(current.deletes);
-      for (const uuid of action.uuids) {
+      for (const uuid of targets) {
         if (allGoing) deletes.delete(uuid);
         else deletes.add(uuid);
       }
       return push({ ...current, deletes });
     }
     case "insert":
+      if (current.deletes.has(action.afterUuid)) return state;
       return push({
         ...current,
         inserts: [
           ...current.inserts,
           {
-            key: `insert-${state.past.length}-${current.inserts.length}`,
+            key: `insert-${state.version}`,
             afterUuid: action.afterUuid,
             role: action.role,
             text: action.text,
@@ -137,6 +142,8 @@ export function editorReducer(state: EditorChanges, action: EditorAction): Edito
     }
     case "undoAll":
       return state.current === NO_CHANGES ? state : push(NO_CHANGES);
+    case "restore":
+      return push(action.changes);
     case "clear":
       return { ...NO_EDITOR_CHANGES, version: state.version + 1 };
   }

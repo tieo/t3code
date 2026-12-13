@@ -2,6 +2,7 @@
 // Line-level reading and rewriting of a Claude session transcript (JSONL).
 // A transcript can pass 700 MB, so it is read as bytes in lines and never as one string. Lines
 // an edit does not change are written back byte for byte, unknown line kinds included.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeStream from "node:stream";
@@ -27,6 +28,7 @@ interface LineSummary {
   readonly kind: EntryKind | null;
   readonly text: string;
   readonly textTruncated: boolean;
+  readonly fingerprint?: string;
   readonly toolUseIds: ReadonlyArray<string>;
   readonly toolResultIds: ReadonlyArray<string>;
   readonly toolName: string | null;
@@ -225,6 +227,9 @@ function summarizeLine(line: Uint8Array, index: number): LineSummary | "unparsea
     kind: classified.kind,
     text: capped.text,
     textTruncated: capped.truncated,
+    ...(capped.truncated
+      ? { fingerprint: NodeCrypto.createHash("sha256").update(classified.fullText).digest("hex") }
+      : {}),
     toolUseIds: classified.toolUseIds,
     toolResultIds: classified.toolResultIds,
     toolName: classified.toolName,

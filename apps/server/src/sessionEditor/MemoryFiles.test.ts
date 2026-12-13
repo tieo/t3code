@@ -135,3 +135,18 @@ it.effect("save refuses a symlink that resolves outside the memory and rules fol
     expect(yield* fs.readFileString(target)).toBe("alpha");
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("undo leaves a newer memory save from another client intact", () =>
+  Effect.gen(function* () {
+    const { ctx, files } = yield* setup;
+    const id = "project/a.md";
+    const initial = yield* files.read(ctx, id);
+    const saved = yield* files.save(ctx, id, "beta", initial.revision);
+    yield* files.save(ctx, id, "gamma", saved.file.revision);
+    const attempted = yield* files
+      .restore(ctx, id, saved.copy!.id, saved.file.revision)
+      .pipe(Effect.result);
+    expect(attempted._tag).toBe("Failure");
+    expect((yield* files.read(ctx, id)).text).toBe("gamma");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

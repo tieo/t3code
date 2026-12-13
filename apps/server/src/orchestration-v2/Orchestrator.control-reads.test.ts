@@ -1,3 +1,4 @@
+import { queuedJobBatch } from "./QueuedRunOrder.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
@@ -3228,6 +3229,233 @@ it.effect("refuses a live question answer keyed by an unknown question id", () =
   }).pipe(Effect.provide(layerTest)),
 );
 
+const seedActiveThread = (threadId: ThreadId, runId: RunId) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const sessionId = ProviderSessionId.make(`session:${threadId}`);
+    const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
+    const nodeId = NodeId.make(`node:${threadId}`);
+    const attemptId = RunAttemptId.make(`attempt:${threadId}`);
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${threadId}`),
+      threadId,
+      projectId: ProjectId.make("project:pending-selection"),
+      title: "Pending selection",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projections.apply({
+      id: EventId.make(`${threadId}:session`),
+      type: "provider-session.attached",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: sessionId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        status: "ready",
+        cwd: "/repo",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make(`${threadId}:provider-thread`),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: providerThreadId,
+        driver: adapter.driver,
+        providerInstanceId: instanceId,
+        providerSessionId: sessionId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: {
+          driver: adapter.driver,
+          nativeId: `native:${threadId}`,
+          strength: "strong",
+        },
+        nativeConversationHeadRef: null,
+        status: "active",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    const run: OrchestrationV2Run = {
+      id: runId,
+      threadId,
+      ordinal: 1,
+      providerInstanceId: instanceId,
+      modelSelection,
+      providerThreadId,
+      userMessageId: MessageId.make(`message:${threadId}:1`),
+      rootNodeId: nodeId,
+      activeAttemptId: attemptId,
+      status: "running",
+      requestedAt: now,
+      startedAt: now,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+    yield* projections.apply({
+      id: EventId.make(`${threadId}:run`),
+      type: "run.created",
+      threadId,
+      occurredAt: now,
+      payload: run,
+    });
+    return { run, sessionId, providerThreadId };
+  });
+
+const jobReceiptCommand = (threadId: ThreadId, index: number) => {
+  const jobId = "t3job-" + String(index).padStart(12, "0");
+  const text = "T3 job " + jobId + " Full output: /logs/" + index;
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make("command:t3-job:" + jobId),
+    threadId,
+    messageId: MessageId.make("message:t3-job:" + jobId),
+    text,
+    attachments: [],
+    notification: {
+      source: { kind: "command" },
+      outcome: index === 2 ? "failed" : "completed",
+      summary: jobId,
+      detail: text,
+    },
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: "agent",
+    creationSource: "server",
+  } as const;
+};
+
+it.effect("recovers queued job receipts without crossing holds or changed settings", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:recover-jobs");
+    const { run } = yield* seedActiveThread(threadId, RunId.make("run:recover-jobs"));
+    const a = jobReceiptCommand(threadId, 5);
+    const b = jobReceiptCommand(threadId, 6);
+    yield* orchestrator.dispatch(a);
+    yield* orchestrator.dispatch(b);
+    const records = yield* projections.getThreadProjection(threadId);
+    const head = records.runs.find((r) => r.userMessageId === a.messageId);
+    const next = records.runs.find((r) => r.userMessageId === b.messageId);
+    const message = records.messages.find((m) => m.id === a.messageId);
+    assert.ok(head && next && message);
+    const group = (runs: readonly OrchestrationV2Run[]) =>
+      queuedJobBatch({ runs, messages: records.messages }, head, message);
+    assert.isUndefined(group([head]));
+    for (const change of [
+      { queueHeld: true },
+      { explicitQueue: true as const },
+      { freshContext: true },
+      { startedAt: run.requestedAt },
+      { providerInstanceId: ProviderInstanceId.make("second") },
+      { modelSelection: { ...modelSelection, model: "different" } },
+      { modelSelection: { ...modelSelection, options: [{ id: "effort", value: "high" }] } },
+    ])
+      assert.isUndefined(group([head, { ...next, ...change }]));
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("jobs:interrupted"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      providerInstanceId: instanceId,
+      occurredAt: now,
+      payload: { ...run, status: "cancelled", completedAt: now },
+    });
+    yield* orchestrator.resumeQueuedRuns;
+    yield* orchestrator.resumeQueuedRuns;
+    const recovered = yield* projections.getThreadProjection(threadId);
+    assert.equal(
+      recovered.messages.find((m) => m.id === a.messageId)?.text,
+      a.text + "\n\n" + b.text,
+    );
+    assert.equal(recovered.runs.filter((r) => r.status === "starting").length, 1);
+    assert.equal(recovered.runs.find((r) => r.id === next.id)?.status, "cancelled");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("dequeues consecutive job receipts once and stops at a user message", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:jobs");
+    const { run } = yield* seedActiveThread(threadId, RunId.make("run:jobs"));
+    const job = (index: number) => jobReceiptCommand(threadId, index);
+    yield* orchestrator.dispatch(job(1));
+    yield* orchestrator.dispatch(job(2));
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("user:jobs"),
+      threadId,
+      messageId: MessageId.make("message:user:jobs"),
+      text: "Wait",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      explicitQueue: true,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch(job(3));
+    const afterSequence = yield* eventSink.latestSequence({ threadId });
+    const now = yield* DateTime.now;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("jobs:completed"),
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload: { ...run, status: "completed", completedAt: now },
+        },
+      ],
+    });
+    yield* eventSink.stream({ threadId, afterSequence, eventType: "run.updated" }).pipe(
+      Stream.filter(
+        ({ event }) => event.type === "run.updated" && event.payload.status === "starting",
+      ),
+      Stream.take(1),
+      Stream.runDrain,
+    );
+    yield* orchestrator.dispatch(job(2));
+    yield* orchestrator.dispatch(job(4));
+    const records = yield* projections.getThreadProjection(threadId);
+    const first = records.messages.find((m) => m.id === job(1).messageId);
+    assert.equal(first?.text, [job(1).text, job(2).text].join("\n\n"));
+    assert.equal(first?.notification?.outcome, "failed");
+    assert.equal(first?.notification?.detail, first?.text);
+    assert.equal(records.messages.filter((m) => m.id === job(2).messageId).length, 1);
+    assert.deepEqual(
+      records.runs.filter((r) => r.status === "queued").map((r) => r.userMessageId),
+      ["message:user:jobs", job(3).messageId, job(4).messageId],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "pending model selection replaces, clears, applies after active turn, and yields to explicit message picks",
   () =>
@@ -3240,98 +3468,6 @@ it.effect(
       const grokInstance = ProviderInstanceId.make("grok");
       const claudeSelection = { instanceId: claudeInstance, model: "claude-opus-5-5" };
       const grokSelection = { instanceId: grokInstance, model: "grok-4.7" };
-
-      const seedActiveThread = (threadId: ThreadId, runId: RunId) =>
-        Effect.gen(function* () {
-          const sessionId = ProviderSessionId.make(`session:${threadId}`);
-          const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
-          const nodeId = NodeId.make(`node:${threadId}`);
-          const attemptId = RunAttemptId.make(`attempt:${threadId}`);
-          yield* orchestrator.dispatch({
-            type: "thread.create",
-            commandId: CommandId.make(`create:${threadId}`),
-            threadId,
-            projectId: ProjectId.make("project:pending-selection"),
-            title: "Pending selection",
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            createdBy: "user",
-            creationSource: "web",
-          });
-          yield* projections.apply({
-            id: EventId.make(`${threadId}:session`),
-            type: "provider-session.attached",
-            threadId,
-            occurredAt: now,
-            payload: {
-              id: sessionId,
-              driver: adapter.driver,
-              providerInstanceId: instanceId,
-              status: "ready",
-              cwd: "/repo",
-              model: modelSelection.model,
-              capabilities: CodexProviderCapabilitiesV2,
-              createdAt: now,
-              updatedAt: now,
-              lastError: null,
-            },
-          });
-          yield* projections.apply({
-            id: EventId.make(`${threadId}:provider-thread`),
-            type: "provider-thread.updated",
-            threadId,
-            occurredAt: now,
-            payload: {
-              id: providerThreadId,
-              driver: adapter.driver,
-              providerInstanceId: instanceId,
-              providerSessionId: sessionId,
-              appThreadId: threadId,
-              ownerNodeId: null,
-              nativeThreadRef: {
-                driver: adapter.driver,
-                nativeId: `native:${threadId}`,
-                strength: "strong",
-              },
-              nativeConversationHeadRef: null,
-              status: "active",
-              firstRunOrdinal: 1,
-              lastRunOrdinal: 1,
-              handoffIds: [],
-              forkedFrom: null,
-              createdAt: now,
-              updatedAt: now,
-            },
-          });
-          const run: OrchestrationV2Run = {
-            id: runId,
-            threadId,
-            ordinal: 1,
-            providerInstanceId: instanceId,
-            modelSelection,
-            providerThreadId,
-            userMessageId: MessageId.make(`message:${threadId}:1`),
-            rootNodeId: nodeId,
-            activeAttemptId: attemptId,
-            status: "running",
-            requestedAt: now,
-            startedAt: now,
-            completedAt: null,
-            checkpointId: null,
-            contextHandoffId: null,
-          };
-          yield* projections.apply({
-            id: EventId.make(`${threadId}:run`),
-            type: "run.created",
-            threadId,
-            occurredAt: now,
-            payload: run,
-          });
-          return { run, sessionId, providerThreadId };
-        });
 
       // 1) Busy switch queues pending, second switch replaces it, queued message without model
       //    starts on the new model when the active run completes.
