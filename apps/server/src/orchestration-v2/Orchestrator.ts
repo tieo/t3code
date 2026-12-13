@@ -234,7 +234,11 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { asStartRetryItem, settleStartRetryItem, startRetryItemId } from "./StartRetry.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  isAutomaticCompletionRun,
+  queuedJobBatch,
+  queuedRunsInDeliveryOrder,
+} from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -3186,7 +3190,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (storedQueuedRun === undefined) {
         return;
       }
-      const queuedMessage = projection.messages.find(
+      let queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
       const modelSelection = queuedRunModelSelection(projection, storedQueuedRun);
@@ -3863,6 +3867,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ))
           ? "explicit-queue"
           : "automatic-queue";
+      const batch =
+        options?.queuedRunId === undefined && !options?.userStarted && !legacyQueuedTurnItem
+          ? queuedJobBatch(projection, storedQueuedRun, queuedMessage)
+          : undefined;
+      if (batch) queuedMessage = { ...batch.combined, updatedAt: now };
       const startingRun: OrchestrationV2Run = {
         ...withoutQueueHoldMetadata(queuedRun, undefined),
         providerThreadId: queuedProviderThread.id,
@@ -4172,6 +4181,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               reason: detachReason,
             },
           })),
+          // Persist the prompt and retire its redundant queue entries in the same commit
+          // as the start effect. A restarted worker reads exactly the same prompt.
+          ...(batch
+            ? [
+                {
+                  type: "message.updated" as const,
+                  threadId,
+                  runId: queuedRun.id,
+                  nodeId: rootNodeId,
+                  providerInstanceId: queuedRun.providerInstanceId,
+                  occurredAt: now,
+                  payload: queuedMessage,
+                },
+                ...batch.absorbed.flatMap((run) =>
+                  queuedRunCancellationEvents(projection, run, now),
+                ),
+              ]
+            : []),
           ...executionIdentityEvents,
           {
             type: "provider-thread.updated",
