@@ -63,7 +63,11 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   );
   const view = useZenStore((state) => state.machine.view);
   const { topics, cards } = bindZenCards(live, view.items, view.refused);
-  const sessions = new Map(live.map((row) => [zenThreadKey(row.thread), row]));
+  const sessions = new Map(
+    overview.overview.sections.flatMap(({ rows }) =>
+      rows.map((row) => [zenThreadKey(row.thread), row] as const),
+    ),
+  );
   const byKey = new Map(live.map((row, index) => [row.key, index]));
   for (const item of receipts) {
     const key = `info:${item.environmentId}:${item.itemId}`;
