@@ -60,7 +60,7 @@ interface OverdueOfThread {
   readonly owed: Array<InfoItems.OwedOverdue>;
 }
 
-/** One line per wait that passed, each saying how the session answers it. */
+/** Keep one stored line per wait so a queued reminder can drop resolved items. */
 function overdueLines(due: OverdueOfThread): Array<string> {
   return [
     ...due.slots.map((slot) =>
@@ -69,8 +69,7 @@ function overdueLines(due: OverdueOfThread): Array<string> {
         : `- Your status \`${slot.key}\` ("${slot.text}") passed its eta ${slot.eta}. Call tell_user with that key: a new eta, or ended:true when it is over.`,
     ),
     ...due.owed.map(
-      (item) =>
-        `- The user's request ${item.itemId} ("${item.text.slice(0, 200)}") passed its waitUntil ${item.waitUntil}. Call open_item_progress with a new waitUntil, or open_item_close when it is done.`,
+      (item) => `- Request ${item.itemId} due ${item.waitUntil} "${item.text.slice(0, 200)}"`,
     ),
   ];
 }
@@ -297,7 +296,7 @@ const make = Effect.gen(function* () {
           commandId: CommandId.make(`server:info-overdue:${threadId}:${stamp}`),
           threadId,
           messageId,
-          text: `${InfoItems.reminderHeader}${lines.join("\n")}`,
+          text: InfoItems.reminderText(lines, due.owed.length > 0),
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
           createdBy: "agent",
