@@ -13,9 +13,15 @@ function makeEnv(statuses) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "t3-restart-"));
   const db = path.join(root, "statev2.sqlite");
   const con = new DatabaseSync(db);
-  con.exec("CREATE TABLE orchestration_v2_projection_runs (status TEXT)");
-  const ins = con.prepare("INSERT INTO orchestration_v2_projection_runs (status) VALUES (?)");
-  for (const s of statuses) ins.run(s);
+  con.exec("CREATE TABLE orchestration_v2_projection_runs (status TEXT, payload_json TEXT)");
+  const ins = con.prepare(
+    "INSERT INTO orchestration_v2_projection_runs (status, payload_json) VALUES (?, ?)",
+  );
+  for (const s of statuses) {
+    if (typeof s === "string") ins.run(s, "{}");
+    else ins.run(s.status, JSON.stringify({ queueHeld: s.held }));
+  }
+  con.exec("CREATE TABLE orchestration_events (sequence INTEGER)");
   con.close();
 
   const bin = path.join(root, "bin");
@@ -69,7 +75,7 @@ function makeEnv(statuses) {
     });
   const mark = path.join(root, "t3code.service-restart-pending");
   const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8") : "");
-  return { run, runRaw, mark, calls, sessionProcess, ageMark };
+  return { db, root, run, runRaw, mark, calls, sessionProcess, ageMark };
 }
 
 test("restarts immediately when idle", () => {
@@ -236,4 +242,22 @@ test("--help prints the usage and restarts nothing", () => {
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Usage: t3-restart-when-idle <declared t3 binary>/);
   assert.equal(calls(), "");
+});
+
+test("restart and monitor ignore four stopped prompts and still wait for runnable work", (t) => {
+  const { readDb } = require("./t3-restart-monitor.cjs");
+  const stopped = Array.from({ length: 4 }, () => ({ status: "queued", held: true }));
+  for (const extra of [
+    [],
+    ["queued"],
+    [{ status: "queued", held: false }],
+    [{ status: "running", held: true }],
+  ]) {
+    const { db, root, run, calls } = makeEnv([...stopped, ...extra]);
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(calls().includes("restart"), extra.length === 0);
+    assert.equal(readDb(db, null).active, extra.length);
+  }
 });
