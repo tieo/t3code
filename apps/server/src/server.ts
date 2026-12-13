@@ -1082,7 +1082,7 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     // Only agents and the CLI start jobs; its sweeper finishes jobs earlier servers started.
-    Layer.provide(Jobs.layer),
+    Layer.provide(Jobs.layer.pipe(Layer.provide(InfoItems.layerProvided))),
     Layer.provide(ProjectionStoreV2.layer),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.
