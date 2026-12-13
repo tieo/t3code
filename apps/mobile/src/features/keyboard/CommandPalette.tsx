@@ -103,7 +103,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   appearance: "paintbrush",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
-  zenOverview: "square.grid.2x2",
+  zenOverview: "water.waves",
   archive: "archivebox",
   files: "doc.text",
   agents: "person.2",

@@ -1,3 +1,4 @@
+import { zenReading } from "./zenReading";
 import { useAtomValue } from "@effect/atom-react";
 import {
   readInfoItems,
@@ -9,6 +10,7 @@ import {
 import { hostFilterAdmits, hostFilterOptions } from "@t3tools/client-runtime/state/host-filter";
 import {
   createZenOverviewDeriver,
+  zenActionCount,
   zenUnknownHosts,
   type ZenOverview,
 } from "@t3tools/client-runtime/state/zen-overview";
@@ -263,4 +265,11 @@ export function useZenOverview() {
 /** Sessions Zen walks through on start, for the entry button's badge. */
 export function useZenStartCount(): number {
   return useZenOverview().overview.start;
+}
+
+export function useZenActionCount() {
+  const { environments } = useZenMachines();
+  const overview = useAtomValue(zenOverviewAtom(machinesKey(environments)));
+  const { cursor } = useSyncExternalStore(zenReading.subscribe, zenReading.snapshot);
+  return zenActionCount(overview.sections, new Set(cursor.later));
 }

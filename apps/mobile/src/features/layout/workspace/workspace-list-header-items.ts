@@ -68,7 +68,7 @@ export function createWorkspaceListHeaderItems(input: {
             accessibilityLabel: resolve(
               msg`Zen overview, ${{ count: input.zenOverview.count }} waiting`,
             ),
-            icon: sfSymbolIcon("square.grid.2x2"),
+            icon: sfSymbolIcon("water.waves"),
             ...(input.zenOverview.count > 0
               ? { badge: { value: String(input.zenOverview.count) } }
               : {}),
