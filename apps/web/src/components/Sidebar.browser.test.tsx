@@ -296,6 +296,14 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
   });
 }
 
+function mountedSidebarRow(container: HTMLElement, key: string) {
+  return vi.waitFor(() => {
+    const row = container.querySelector<HTMLElement>(`[data-sidebar-row="${key}"]`);
+    if (!row) throw new Error(`Waiting for sidebar row ${key}`);
+    return row;
+  });
+}
+
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {
@@ -610,18 +618,18 @@ describe("sidebar render isolation", () => {
         router: false,
       },
     );
-    const row = (index: number) =>
-      page.elementLocator(screen.container.querySelector(`[data-sidebar-row="${keys[index]}"]`)!);
+    const row = async (index: number) =>
+      page.elementLocator(await mountedSidebarRow(screen.container, keys[index]!));
     const unaffectedRowRenders = () =>
       vi.mocked(useThreadRunningTerminalIds).mock.calls.filter(([ref]) => {
         return ref.threadId === threads[2]!.id || ref.threadId === threads[3]!.id;
       }).length;
-    await expect.element(row(0)).toHaveAttribute("aria-current", "page");
+    await expect.element(await row(0)).toHaveAttribute("aria-current", "page");
     const beforeSwitch = unaffectedRowRenders();
     expect(beforeSwitch).toBeGreaterThan(0);
 
     await userEvent.click(screen.getByText("Thread 1", { exact: true }));
-    await expect.element(row(1)).toHaveAttribute("aria-current", "page");
+    await expect.element(await row(1)).toHaveAttribute("aria-current", "page");
     expect(unaffectedRowRenders() - beforeSwitch, "unaffected row renders").toBe(0);
 
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
@@ -632,12 +640,14 @@ describe("sidebar render isolation", () => {
     expect(router.state.location.pathname).toBe("/local/thread-1");
 
     await act(() => selection.clearSelection());
-    await userEvent.click(row(1).getByRole("button", { name: "Settle thread", exact: true }));
+    await userEvent.click(
+      (await row(1)).getByRole("button", { name: "Settle thread", exact: true }),
+    );
     expect(settle).toHaveBeenCalledExactlyOnceWith({
       environmentId: settledThread.environmentId,
       input: { threadId: settledThread.id },
     });
-    await expect.element(row(2)).toHaveAttribute("aria-current", "page");
+    await expect.element(await row(2)).toHaveAttribute("aria-current", "page");
   });
 });
 
@@ -817,9 +827,7 @@ describe("sidebar settled pagination", () => {
         <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
       </SidebarProvider>,
     );
-    const shelf = screen.container.querySelector<HTMLElement>(
-      '[data-sidebar-row="shelf:settled"]',
-    )!;
+    const shelf = await mountedSidebarRow(screen.container, "shelf:settled");
     if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
     const settledRows = () =>
       screen.container.querySelectorAll(
