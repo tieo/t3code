@@ -1,6 +1,8 @@
+import type { useZenColors } from "./ZenStyle";
 import { zenReading } from "./zenReading";
 import {
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
@@ -28,10 +30,10 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
-  if (result._tag !== "Failure") return false;
-  if (isAtomCommandInterrupted(result)) return true;
+  if (result._tag !== "Failure") return "sent" as const;
+  if (isAtomCommandInterrupted(result)) return "unconfirmed" as const;
   Dialog.alert(title, String(squashAtomCommandFailure(result)));
-  return true;
+  return isAtomCommandOutcomeUnknown(result) ? ("unconfirmed" as const) : ("failed" as const);
 }
 
 // Refusals first, the approval last, where the primary button sits.
@@ -44,6 +46,17 @@ const DECISION_ORDER: Record<ProviderApprovalDecision, number> = {
 };
 
 export const ZenPauseContext = createContext<(() => void) | null>(null);
+
+export const ZenReviewContext = createContext<{
+  colors: ReturnType<typeof useZenColors>;
+  reviewing: boolean;
+  footer: boolean;
+  onReview: (key: string | null) => void;
+} | null>(null);
+
+export function useZenDelivery(topic: string) {
+  return useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().delivery?.[topic]);
+}
 
 // A send can outlive its reader or also be visible in the thread's pinned controls.
 const sending = new Set<string>();
@@ -75,12 +88,15 @@ function OptionButtons(props: {
   readonly options: ReadonlyArray<{ readonly key: string; readonly label: string }>;
   readonly disabled?: boolean;
   readonly topic: string;
-  readonly onChoose: (key: string) => Promise<boolean>;
+  readonly onChoose: (key: string) => Promise<ReturnType<typeof reportFailure>>;
 }) {
   const gt = useGT();
   const selected = useSyncExternalStore(zenReading.subscribe, zenReading.snapshot).choices[
     props.topic
   ];
+  const review = useContext(ZenReviewContext);
+  const retry = useZenDelivery(props.topic);
+  const colors = review?.colors;
   const pause = useContext(ZenPauseContext);
   const setSelected = (value: string | null) => {
     pause?.();
@@ -89,8 +105,50 @@ function OptionButtons(props: {
   const { pending, submit } = useSubmission(props.topic);
   const choose = (key: string) =>
     submit(async () => {
-      if (await props.onChoose(key)) zenReading.choose(props.topic, null);
+      const outcome = await props.onChoose(key);
+      zenReading.recordDelivery(props.topic, key, outcome);
     });
+  const choice = props.options.find((option) => option.key === selected);
+  if (review?.footer) {
+    const disabled = !choice || props.disabled === true || pending;
+    return (
+      <Pressable
+        accessibilityRole="button"
+        disabled={disabled}
+        accessibilityState={{ busy: pending, disabled }}
+        onPress={() => {
+          if (choice) {
+            if (review.reviewing) void choose(choice.key);
+            else review.onReview(choice.key);
+          }
+        }}
+        className="min-h-12 flex-1 items-center justify-center rounded-xl px-3 active:opacity-70"
+        style={{ backgroundColor: review.colors.mint, opacity: disabled ? 0.4 : 1 }}
+      >
+        <Text
+          textRole="body"
+          className="text-center font-t3-medium"
+          style={{ color: review.colors.primaryText }}
+        >
+          {pending
+            ? gt`Sending…`
+            : !review.reviewing
+              ? gt`Review answer`
+              : retry?.option === selected
+                ? gt`Retry`
+                : gt`Send answer`}
+        </Text>
+      </Pressable>
+    );
+  }
+  if (review?.reviewing && choice)
+    return (
+      <View className="gap-3 rounded-2xl p-4" style={{ backgroundColor: review.colors.panel }}>
+        <Text selectable textRole="headline" style={{ color: review.colors.ink }}>
+          {choice.label}
+        </Text>
+      </View>
+    );
   return (
     <View className="gap-2 pt-1.5">
       {props.options.map((option) => {
@@ -102,6 +160,14 @@ function OptionButtons(props: {
             accessibilityRole="radio"
             accessibilityState={{ checked, disabled }}
             disabled={disabled}
+            style={
+              colors
+                ? {
+                    backgroundColor: checked ? colors.selected : colors.panel,
+                    borderColor: checked ? colors.mint : "transparent",
+                  }
+                : undefined
+            }
             onPress={() => setSelected(checked ? null : option.key)}
             className={
               checked
@@ -110,17 +176,28 @@ function OptionButtons(props: {
             }
           >
             <SymbolView
-              name={checked ? "checkmark.circle.fill" : "circle"}
+              name={checked ? "circle.inset.filled" : "circle"}
               size={20}
-              tintColorClassName={checked ? "accent-primary-text" : "accent-icon-muted"}
+              tintColor={colors ? (checked ? colors.mint : colors.muted) : undefined}
+              tintColorClassName={
+                colors ? undefined : checked ? "accent-primary-text" : "accent-icon-muted"
+              }
             />
-            <Text textRole="body" className={disabled ? "flex-1 text-foreground-muted" : "flex-1"}>
+            <Text
+              textRole="body"
+              style={
+                colors
+                  ? { color: disabled ? colors.muted : checked ? colors.mint : colors.ink }
+                  : undefined
+              }
+              className={disabled ? "flex-1 text-foreground-muted" : "flex-1"}
+            >
               {option.label}
             </Text>
           </Pressable>
         );
       })}
-      {selected !== undefined && props.options.some((option) => option.key === selected) ? (
+      {!review && selected !== undefined && choice ? (
         <Button
           fullWidth
           label={gt`Send answer`}
@@ -150,7 +227,7 @@ function DecideControls(props: { readonly item: ZenRowItem }) {
           environmentId: info.environmentId,
           input: { itemId: info.itemId, option },
         });
-        return !reportFailure(gt`Could not send the answer`, result);
+        return reportFailure(gt`Could not send the answer`, result);
       }}
     />
   );
@@ -252,7 +329,7 @@ function LapsedSecretControls(props: { readonly item: ZenRowItem }) {
           key === "retry"
             ? await retry({ environmentId: info.environmentId, input: { itemId: info.itemId } })
             : await done({ environmentId: info.environmentId, input: { itemIds: [info.itemId] } });
-        return !reportFailure(
+        return reportFailure(
           key === "retry" ? gt`Could not ask for the sign-in again` : gt`Could not dismiss it`,
           result,
         );
@@ -295,7 +372,7 @@ function ApprovalControls(props: { readonly item: ZenRowItem; readonly thread: S
             decision: decision as ProviderApprovalDecision,
           },
         });
-        return !reportFailure(gt`Failed to submit approval decision.`, result);
+        return reportFailure(gt`Failed to submit approval decision.`, result);
       }}
     />
   );
@@ -328,7 +405,7 @@ function QuestionControls(props: { readonly item: ZenRowItem; readonly thread: S
             answers: { [answer.questionId]: value },
           },
         });
-        return !reportFailure(gt`Could not send the answer`, result);
+        return reportFailure(gt`Could not send the answer`, result);
       }}
     />
   );

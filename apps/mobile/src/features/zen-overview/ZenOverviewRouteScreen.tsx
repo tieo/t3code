@@ -1,24 +1,21 @@
 import { zenReading } from "./zenReading";
-import { ZenPauseContext } from "./ZenRowControls";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ZenPauseContext, ZenReviewContext, ZenRowControls } from "./ZenRowControls";
 import { ReadAloudButton } from "../read-aloud/ReadAloudButton";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import { readAloudController } from "../read-aloud/playback";
-import {
-  zenTranscript,
-  zenFocus,
-  zenMove,
-  zenTopicSections,
-  zenTopics,
-} from "@t3tools/client-runtime/state/zen-overview";
+import { zenTranscript, zenMove, zenTopics } from "@t3tools/client-runtime/state/zen-overview";
 import { LegendList } from "@legendapp/list/react-native";
 import { canSee, formatEta, type ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
-import type {
-  ZenOverviewRow as Row,
-  ZenSectionId,
-} from "@t3tools/client-runtime/state/zen-overview";
-import { StackActions, useIsFocused, useNavigation } from "@react-navigation/native";
+import type { ZenOverviewRow as Row } from "@t3tools/client-runtime/state/zen-overview";
+import {
+  StackActions,
+  useIsFocused,
+  useNavigation,
+  useNavigationState,
+} from "@react-navigation/native";
 import { useGT } from "gt-react-native";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -26,7 +23,10 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
-import { EmptyState } from "../../components/ui/EmptyState";
+import { useHardwareBack } from "../../lib/backHandler";
+import { useZenColors } from "./ZenStyle";
+import { ZenQueueRow } from "./ZenQueueRow";
+import { groupZenTopics, sectionOrder, zenViewKey, type Section } from "./zenSections";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import { useAppActive } from "../../lib/appState";
@@ -43,32 +43,33 @@ import { useZenOverview } from "./useZenOverview";
 
 type ListRow =
   | {
-      readonly kind: "section";
-      readonly key: string;
-      readonly section: ZenSectionId | "later" | "history";
-      readonly count: number;
+      kind: "section";
+      key: string;
+      section: Section;
+      count: number;
+      expanded: boolean;
+      fold: boolean;
     }
   | {
-      readonly kind: "row";
-      readonly key: string;
-
-      readonly row: Row;
+      kind: "row";
+      key: string;
+      section: Section;
+      row: Row;
+      first: boolean;
+      sameThread: boolean;
+      last: boolean;
     };
 
-const SECTION_ICONS: Record<ZenSectionId, AppSymbolName> = {
+const sectionIcons: Record<Section, AppSymbolName> = {
   need: "hand.raised",
-  res: "flag",
+  later: "clock",
+  res: "text.bubble.fill",
+  answers: "checkmark.circle",
+  viewed: "eye",
+  unknown: "questionmark.circle",
   owed: "quote.opening",
   run: "clock",
   quiet: "circle.dashed.inset.filled",
-};
-
-const SECTION_TINTS: Record<ZenSectionId, string> = {
-  need: "accent-warning-foreground",
-  res: "accent-adaptive-emerald-600-400",
-  owed: "accent-adaptive-violet-600-400",
-  run: "accent-icon-muted",
-  quiet: "accent-icon-muted",
 };
 
 // Each item goes to the server once per app run, however often the lists change.
@@ -99,6 +100,7 @@ export function ZenOverviewRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const locale = useFormattingLocale();
+  const fromChat = useNavigationState((state) => state.routes[state.index - 1]?.name === "Thread");
   const { overview, hosts, unknownMachines, now } = useZenOverview();
   const shownNames = hosts.options
     .filter((option) => hosts.shown.includes(option.environmentId))
@@ -107,7 +109,13 @@ export function ZenOverviewRouteScreen() {
   const projects = useProjects();
   const appActive = useAppActive();
   const focused = useIsFocused();
-  const [openedAt] = useState(() => new Date().toISOString());
+  const colors = useZenColors();
+  const insets = useSafeAreaInsets();
+  const [expanded, setExpanded] = useState<Section[]>([]);
+  const [detail, setDetail] = useState<string | null>(null);
+  const [review, setReview] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0);
+  const listOffset = useRef(0);
 
   const markSeen = useAtomCommand(serverEnvironment.markInfoItemsSeen, {
     label: "info items seen",
@@ -115,27 +123,60 @@ export function ZenOverviewRouteScreen() {
   const sendSeen: ItemReport = async (environmentId, itemIds) =>
     (await markSeen({ environmentId, input: { itemIds: [...itemIds] } }))._tag === "Success";
 
-  const onSeen = (seen: ReadonlyArray<ClientInfoItem>) => reportSeen(seen, sendSeen);
-
-  // Dwell marks a result seen while it is being read. Keep it in the deck until Zen closes.
-  const topics = zenTopics(overview.sections, { history: true }).map((row) =>
-    (row.top?.type === "result" || row.top?.type === "failure") &&
-    row.top.tick === "seen" &&
-    row.top.seenAt &&
-    Date.parse(row.top.seenAt) >= Date.parse(openedAt)
-      ? { ...row, section: "res" as const }
-      : row,
+  const topics = zenTopics(overview.sections, { history: true });
+  const { cursor, viewed, choices, delivery } = useSyncExternalStore(
+    zenReading.subscribe,
+    zenReading.snapshot,
   );
-  const { cursor } = useSyncExternalStore(zenReading.subscribe, zenReading.snapshot);
-  const [browse, setBrowse] = useState(false);
-  const current = zenFocus(topics, cursor);
-  const index = browse || !current;
+  const deferred = new Set(cursor.later);
+  const views = new Set(viewed);
+  const groups = groupZenTopics(topics, deferred, views);
+  const actions = groups.get("need") ?? [];
+  const current =
+    detail === null
+      ? null
+      : (topics.find((row) => row.key === detail || row.top?.key === detail) ?? null);
+  const index = !current;
+  const top = current?.top;
+  const hasOptions =
+    top?.open &&
+    ((top.infoItem && (top.type === "decide" || top.type === "secret")) ||
+      (top.requestId !== undefined && top.inlineAnswer !== undefined));
+  const reviewing = !!current && !!hasOptions && review !== null && choices[current.key] === review;
+  const reviewContext = { colors, reviewing, onReview: setReview };
+  const back = () => {
+    if (reviewing) setReview(null);
+    else if (current) {
+      setReview(null);
+      setDetail(null);
+    } else navigation.goBack();
+  };
+  useHardwareBack(!index, () => {
+    back();
+    return true;
+  });
+  const onSeen = (seen: ReadonlyArray<ClientInfoItem>) => {
+    if (current && !views.has(zenViewKey(current))) zenReading.viewed(zenViewKey(current));
+    reportSeen(
+      seen.filter((item) => item.state === "stored" || item.state === "delivered"),
+      sendSeen,
+    );
+  };
+  const open = (key: string) => {
+    if (index) setOffset(listOffset.current);
+    zenReading.move({ ...cursor, key });
+    setDetail(key);
+    setReview(delivery?.[key]?.option ?? null);
+  };
+  const position = actions.findIndex((row) => row.key === current?.key);
+  const page = (delta: number) =>
+    open(actions[(position + delta + actions.length) % actions.length]!.key);
   const audioId = current
     ? `${current.thread.environmentId}:${current.thread.threadId}:zen:${current.key}`
     : null;
   const transcript = current ? zenTranscript(current) : null;
   const markdown = transcript?.markdown;
-  const visibleAudio = focused && !index ? audioId : null;
+  const visibleAudio = focused && !index && !reviewing ? audioId : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release a replaced transcript, including a late synthesis request
   useEffect(
     () => () => {
@@ -148,29 +189,51 @@ export function ZenOverviewRouteScreen() {
     if (audioId && !visibleAudio) readAloudController.interrupt(audioId, "pause");
   }, [audioId, visibleAudio]);
   const move = (action: Parameters<typeof zenMove>[2]) => {
-    zenReading.move(zenMove(topics, cursor, action));
-    setBrowse(false);
+    const next = zenMove(topics, { ...cursor, key: current?.key ?? null }, action);
+    zenReading.move(next);
+    setReview(null);
+    setDetail(action === "undo" ? next.key : null);
+    setOffset(0);
   };
-  const sections = index ? zenTopicSections(topics, cursor, null) : [];
-
-  const rows: ListRow[] = sections.flatMap(({ id, rows: sectionRows }): ListRow[] =>
-    sectionRows.length === 0
-      ? []
-      : [
-          { kind: "section", key: `section:${id}`, section: id, count: sectionRows.length },
-          ...sectionRows.map((row): ListRow => ({
+  const rows: ListRow[] = [];
+  if (index)
+    for (const section of sectionOrder) {
+      const items = groups.get(section);
+      if (!items?.length) continue;
+      const fold = section !== "need" && section !== "res";
+      const show = !fold || expanded.includes(section);
+      rows.push({
+        kind: "section",
+        key: "section:" + section,
+        section,
+        count: items.length,
+        fold,
+        expanded: show,
+      });
+      if (show)
+        items.forEach((row, i) =>
+          rows.push({
             kind: "row",
             key: row.key,
-
             row,
-          })),
-        ],
-  );
+            section,
+            first: i === 0,
+            sameThread:
+              items[i - 1]?.thread.environmentId === row.thread.environmentId &&
+              items[i - 1]?.thread.threadId === row.thread.threadId,
+            last: i === items.length - 1,
+          }),
+        );
+    }
   const projectsByKey = new Map(
     projects.map((project) => [`${project.environmentId}:${project.id}`, project]),
   );
   const reading = canSee({ visible: appActive, focused });
-  const sectionTitle: Record<ZenSectionId, string> = {
+  const sectionTitle: Record<Section, string> = {
+    later: gt`Later`,
+    answers: gt`Answers received`,
+    viewed: gt`Viewed in Zen`,
+    unknown: gt`Read status unknown`,
     need: gt({ context: "Zen overview section, sessions waiting on the user" })`Needs you`,
     res: gt({ context: "Zen overview section, results not read yet" })`New results`,
     owed: gt({ context: "Zen overview section, answers agents owe the user" })`Owed you`,
@@ -198,7 +261,6 @@ export function ZenOverviewRouteScreen() {
     row.projectId === null
       ? null
       : (projectsByKey.get(`${row.thread.environmentId}:${row.projectId}`) ?? null);
-  const deferred = new Set(cursor.later);
   const canUndo = topics.some((topic) => deferred.has(topic.key));
   const header = (
     <View className="gap-2 px-4 pb-1 pt-2">
@@ -213,16 +275,9 @@ export function ZenOverviewRouteScreen() {
             onPress={() => hosts.show(null)}
           />
         )}
-        {!index ? (
-          <Button
-            size="compact"
-            tone="secondary"
-            label={gt`Queue`}
-            onPress={() => setBrowse(true)}
-          />
+        {index && canUndo ? (
+          <NavigationAction label={gt`Undo`} onPress={() => move("undo")} />
         ) : null}
-        {canUndo ? <NavigationAction label={gt`Undo`} onPress={() => move("undo")} /> : null}
-        <View className="flex-1" />
         {visibleAudio && transcript?.markdown ? (
           <ReadAloudButton
             responseAt={transcript.responseAt}
@@ -232,20 +287,28 @@ export function ZenOverviewRouteScreen() {
             iconSize={18}
           />
         ) : null}
-        {!index && current ? (
-          <>
-            {current.top?.tick !== "answered" ? (
-              <NavigationAction
-                label={deferred.has(current.key) ? gt`Resume` : gt`Later`}
-                onPress={() => move(deferred.has(current.key) ? "resume" : "later")}
-              />
-            ) : null}
-            <NavigationAction
-              label={gt`Next`}
-              disabled={zenMove(topics, cursor, "next").key === current.key}
-              onPress={() => move("next")}
-            />
-          </>
+        {!reviewing && position >= 0 && actions.length > 1 ? (
+          <View className="flex-row items-center">
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Previous`}
+              className="size-11 items-center justify-center"
+              onPress={() => page(-1)}
+            >
+              <SymbolView name="chevron.left" size={20} tintColor={colors.ink} />
+            </Pressable>
+            <Text textRole="footnote" style={{ color: colors.muted }}>
+              {position + 1} / {actions.length}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Next`}
+              className="size-11 items-center justify-center"
+              onPress={() => page(1)}
+            >
+              <SymbolView name="chevron.right" size={20} tintColor={colors.ink} />
+            </Pressable>
+          </View>
         ) : null}
       </View>
       {unknownMachines.length === 0 ? null : (
@@ -305,15 +368,47 @@ export function ZenOverviewRouteScreen() {
     </View>
   );
 
+  const title = gt({ context: "page title, the overview of every session" })`Zen`;
+  const clear =
+    index &&
+    hosts.options.length > 0 &&
+    !unknownMachines.length &&
+    !actions.length &&
+    !canUndo &&
+    !groups.has("res") &&
+    !overview.global.length &&
+    !overview.limits.length;
+  const firstHistory = groups.has("viewed") ? "viewed" : "unknown";
   return (
-    <View collapsable={false} className="flex-1 bg-screen">
+    <View collapsable={false} className="flex-1" style={{ backgroundColor: colors.bg }}>
       <AppBar
-        title={
-          index && topics.length
-            ? gt`Queue`
-            : gt({ context: "page title, the overview of every session" })`Zen`
+        title={title}
+        titleContent={
+          <View className="flex-row items-center gap-2">
+            <View
+              className="size-8 items-center justify-center rounded-xl"
+              style={{ backgroundColor: colors.wash }}
+            >
+              <SymbolView name="water.waves" size={22} weight="bold" tintColor={colors.zen} />
+            </View>
+            <Text textRole="headline" className="font-t3-medium">
+              {title}
+            </Text>
+          </View>
         }
-        onBack={() => (browse && current ? setBrowse(false) : navigation.goBack())}
+        actions={
+          index && fromChat
+            ? [
+                {
+                  accessibilityLabel: gt`Return to chat`,
+                  icon: "bubble.left.and.bubble.right",
+                  onPress: back,
+                },
+              ]
+            : []
+        }
+        onBack={back}
+        guardBack={!index}
         menus={
           hosts.options.length < 2 && hosts.shown.length === 0
             ? []
@@ -338,122 +433,156 @@ export function ZenOverviewRouteScreen() {
       />
       {visibleAudio && current ? <ReadAloudBar id={visibleAudio} {...current.thread} /> : null}
       {!index && current ? (
-        <NativeScrollView
-          key={current.key}
-          className="flex-1"
-          contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={{ paddingBottom: 48 }}
-        >
-          <View className="w-full max-w-3xl self-center">
-            {header}
-            <ZenPauseContext.Provider
-              value={() => {
-                if (visibleAudio) readAloudController.interrupt(visibleAudio, "pause");
-              }}
-            >
-              <ZenOverviewRow
-                audioId={visibleAudio}
-                row={current}
-                project={projectFor(current)}
-                now={now}
-                dwelling={reading}
-                onSeen={onSeen}
-                onOpen={() => openSession(current)}
-                onOpenEta={() => openEta(current)}
+        <>
+          <NativeScrollView
+            key={JSON.stringify([current.key, reviewing])}
+            className="flex-1"
+            contentInsetAdjustmentBehavior="automatic"
+            contentContainerStyle={{ paddingBottom: 48 }}
+          >
+            <View className="w-full max-w-3xl self-center">
+              {header}
+              <ZenPauseContext.Provider
+                value={() => {
+                  if (visibleAudio) readAloudController.interrupt(visibleAudio, "pause");
+                }}
+              >
+                <ZenReviewContext.Provider value={{ ...reviewContext, footer: false }}>
+                  <ZenOverviewRow
+                    audioId={visibleAudio}
+                    row={current}
+                    project={projectFor(current)}
+                    now={now}
+                    dwelling={
+                      reading &&
+                      (!views.has(zenViewKey(current)) ||
+                        top?.tick === "stored" ||
+                        top?.tick === "delivered")
+                    }
+                    reviewing={reviewing}
+                    viewed={views.has(zenViewKey(current))}
+                    onSeen={onSeen}
+                    onOpen={() => openSession(current)}
+                    onOpenEta={() => openEta(current)}
+                  />
+                </ZenReviewContext.Provider>
+              </ZenPauseContext.Provider>
+            </View>
+          </NativeScrollView>
+          <View
+            className="flex-row flex-wrap items-center gap-3 border-t border-border-subtle px-4 pt-3"
+            style={{ paddingBottom: Math.max(insets.bottom, 12) }}
+          >
+            {reviewing ? (
+              <Button tone="secondary" label={gt`Edit`} onPress={back} />
+            ) : current.top?.tick === "answered" ? (
+              <Button tone="secondary" icon="water.waves" label={title} onPress={back} />
+            ) : (
+              <Button
+                tone="secondary"
+                icon="clock"
+                label={deferred.has(current.key) ? gt`Resume` : gt`Later`}
+                onPress={() => move(deferred.has(current.key) ? "resume" : "later")}
               />
-            </ZenPauseContext.Provider>
+            )}
+            {hasOptions && top ? (
+              <ZenReviewContext.Provider value={{ ...reviewContext, footer: true }}>
+                <ZenRowControls key={top.key} item={top} thread={current.thread} />
+              </ZenReviewContext.Provider>
+            ) : current.top?.tick === "answered" && actions.length ? (
+              <Button label={gt`Next`} onPress={() => open(actions[0]!.key)} />
+            ) : (
+              <NavigationAction label={gt`Queue`} onPress={back} />
+            )}
           </View>
-        </NativeScrollView>
+        </>
       ) : (
         <LegendList
           renderScrollComponent={NativeScrollView}
           className="flex-1"
           contentInsetAdjustmentBehavior="automatic"
-          contentContainerStyle={{ paddingBottom: 32 }}
+          contentContainerStyle={{ paddingBottom: insets.bottom + 32 }}
           data={rows}
           extraData={projects}
           estimatedItemSize={64}
           getItemType={(row) => row.kind}
           keyExtractor={(row) => row.key}
-          ListHeaderComponent={header}
-          ListEmptyComponent={
-            <View className="w-full max-w-lg items-center self-center pt-10">
-              <SymbolView
-                name={unknownMachines.length ? "wifi.slash" : "circle.dashed.inset.filled"}
-                size={32}
-                tintColorClassName="accent-icon-muted"
-              />
-              <EmptyState
-                variant="plain"
-                title={unknownMachines.length === 0 ? gt`No sessions` : gt`Nothing known yet`}
-                detail={
-                  unknownMachines.length === 0
-                    ? gt`Sessions on your hosts show up here.`
-                    : gt`Your hosts have not answered yet.`
-                }
-              />
-            </View>
+          initialScrollOffset={offset}
+          onScroll={(event) => {
+            listOffset.current = Math.max(0, event.nativeEvent.contentOffset.y);
+          }}
+          ListHeaderComponent={
+            <>
+              {header}
+              {clear ? (
+                <View className="items-center gap-3 py-12">
+                  <SymbolView name="checkmark.circle" size={38} tintColor={colors.mint} />
+                  <Text textRole="title" style={{ color: colors.ink }}>{gt`All caught up`}</Text>
+                  <Button tone="secondary" label={gt`Back`} onPress={back} />
+                </View>
+              ) : null}
+            </>
           }
-          renderItem={({ item: listRow }) =>
-            listRow.kind === "section" ? (
-              <View className="flex-row items-center gap-2 px-4 pb-1 pt-4">
-                <SymbolView
-                  name={
-                    SECTION_ICONS[
-                      listRow.section === "history" || listRow.section === "later"
-                        ? "run"
-                        : listRow.section
-                    ]
-                  }
-                  size={14}
-                  tintColorClassName={
-                    SECTION_TINTS[
-                      listRow.section === "history" || listRow.section === "later"
-                        ? "run"
-                        : listRow.section
-                    ]
-                  }
+          renderItem={({ item }) => {
+            if (item.kind === "row")
+              return (
+                <ZenQueueRow
+                  {...item}
+                  project={projectFor(item.row)?.title}
+                  now={now}
+                  onPress={() => open(item.row.key)}
                 />
-                <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                  {listRow.section === "history"
-                    ? gt`History`
-                    : listRow.section === "later"
-                      ? gt`Later`
-                      : sectionTitle[listRow.section]}
-                </Text>
-                <Text textRole="caption" className="tabular-nums text-foreground-muted">
-                  {listRow.count}
-                </Text>
-              </View>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: current?.key === listRow.key }}
-                className={
-                  current?.key === listRow.key
-                    ? "gap-1 bg-subtle px-5 py-3"
-                    : "gap-1 px-5 py-3 active:bg-subtle"
-                }
-                onPress={() => {
-                  zenReading.move({ ...cursor, key: listRow.row.key });
-                  setBrowse(false);
-                }}
-              >
-                <Text textRole="body" numberOfLines={2}>
-                  {listRow.row.top?.text || listRow.row.title || gt`Unknown session`}
-                </Text>
-                <Text textRole="caption" className="text-foreground-muted">
-                  {[
-                    projectFor(listRow.row)?.title,
-                    listRow.row.top?.text ? listRow.row.title : null,
-                    listRow.row.top?.infoItem?.answer,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </Text>
-              </Pressable>
-            )
-          }
+              );
+            const id = item.section;
+            return (
+              <>
+                {id === firstHistory ? (
+                  <Text
+                    textRole="body"
+                    className="mx-[18px] mb-2 mt-5 font-t3-medium"
+                    style={{ fontSize: 17, color: colors.ink }}
+                  >
+                    {gt`History`}{" "}
+                    {(groups.get("viewed")?.length ?? 0) + (groups.get("unknown")?.length ?? 0)}
+                  </Text>
+                ) : null}
+                <Pressable
+                  disabled={!item.fold}
+                  accessibilityRole={item.fold ? "button" : "header"}
+                  accessibilityState={item.fold ? { expanded: item.expanded } : undefined}
+                  onPress={() =>
+                    setExpanded((old) =>
+                      old.includes(id) ? old.filter((key) => key !== id) : [...old, id],
+                    )
+                  }
+                  className="mx-[18px] min-h-[52px] flex-row items-center gap-2"
+                  style={{ borderTopWidth: item.fold ? 1 : 0, borderTopColor: colors.line }}
+                >
+                  {item.fold ? (
+                    <SymbolView name={sectionIcons[id]} size={20} tintColor={colors.muted} />
+                  ) : null}
+                  <Text
+                    textRole="body"
+                    className="shrink font-t3-medium"
+                    style={{ color: colors.ink, fontSize: item.fold ? 15 : 17 }}
+                  >
+                    {sectionTitle[id]}
+                  </Text>
+                  {item.fold ? <View className="flex-1" /> : null}
+                  <Text textRole="footnote" style={{ color: colors.muted }}>
+                    {item.count}
+                  </Text>
+                  {item.fold ? (
+                    <SymbolView
+                      name={item.expanded ? "chevron.up" : "chevron.down"}
+                      size={18}
+                      tintColor={colors.muted}
+                    />
+                  ) : null}
+                </Pressable>
+              </>
+            );
+          }}
           showsVerticalScrollIndicator={false}
         />
       )}

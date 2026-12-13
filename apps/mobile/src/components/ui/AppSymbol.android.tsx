@@ -1,3 +1,7 @@
+import IconRipple from "@tabler/icons-react-native/IconRipple";
+import IconArrowsSplit from "@tabler/icons-react-native/IconArrowsSplit";
+import IconHelpCircle from "@tabler/icons-react-native/IconHelpCircle";
+import IconMessage2 from "@tabler/icons-react-native/IconMessage2";
 import type { Icon } from "@tabler/icons-react-native/types";
 /* Package-root imports eagerly register the entire Tabler icon set in Metro. */
 import IconAdjustmentsHorizontal from "@tabler/icons-react-native/IconAdjustmentsHorizontal";
@@ -163,6 +167,10 @@ import { StyleSheet, View } from "react-native";
 import { withUniwind } from "uniwind";
 
 const ANDROID_ICON_BY_SF_SYMBOL = {
+  "water.waves": IconRipple,
+  "arrow.triangle.split": IconArrowsSplit,
+  "questionmark.circle": IconHelpCircle,
+  "text.bubble.fill": IconMessage2,
   plusminus: IconPlusMinus,
   "git.pull-request.closed": IconGitPullRequestClosed,
   "git.pull-request.draft": IconGitPullRequestDraft,
@@ -345,6 +353,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
     | "git.issue"
     | "file.diff"
     | "checkmark.double"
+    | "arrow.triangle.split"
     | "robot",
     Icon
   >
@@ -358,6 +367,7 @@ const SF_ICON_LOOKUP: Partial<
     | "git.issue"
     | "file.diff"
     | "checkmark.double"
+    | "arrow.triangle.split"
     | "robot",
     Icon
   >
@@ -426,7 +436,7 @@ function AppSymbolView(props: AppSymbolViewProps) {
       accessibilityLabel={props.accessibilityLabel}
       color={props.tintColor}
       size={props.size}
-      strokeWidth={2}
+      strokeWidth={sfSymbol === "water.waves" && props.weight === "bold" ? 2.4 : 2}
       style={transformed ? undefined : props.style}
       testID={props.testID}
     />

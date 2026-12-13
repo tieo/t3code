@@ -24,6 +24,7 @@ import {
   zenUnknownHosts,
   zenTopicSections,
   createZenReadingStore,
+  zenActionCount,
   zenNarration,
   zenTranscript,
   zenContext,
@@ -949,6 +950,8 @@ it("keeps the original request across sessions and reviews only server answers",
   });
   const topics = zenTopics(overview.sections, { history: true });
   const active = topics[0]!;
+  expect(zenActionCount(overview.sections, new Set())).toBe(1);
+  expect(zenActionCount(overview.sections, new Set([active.key]))).toBe(0);
   expect(zenNarration(active)).toEqual([request.text, decision.text, "Measure", "Later"]);
   expect(zenContext(active)).toEqual([
     { key: "info:environment-1:info:old", text: decision.text, answer: "Measure" },
