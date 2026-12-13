@@ -975,13 +975,15 @@ it("keeps 173 unrelated reports out of automatic reading while retaining them fo
   const request = owed("work");
   const reports = Array.from({ length: 173 }, () => info("work", { text: "Tests passed" }));
   const topics = (items: ClientInfoItem[]) =>
-    zenTopics(deriveZenOverview({
-      threads: [thread("work")],
-      infoItems: items,
-      openItems: [request],
-      turnEnds: [],
-      now: NOW,
-    }).sections);
+    zenTopics(
+      deriveZenOverview({
+        threads: [thread("work")],
+        infoItems: items,
+        openItems: [request],
+        turnEnds: [],
+        now: NOW,
+      }).sections,
+    );
   const background = topics(reports);
   const cursor = { key: null, later: [] };
   expect(zenFocus(background, cursor)).toBeNull();
@@ -991,5 +993,7 @@ it("keeps 173 unrelated reports out of automatic reading while retaining them fo
   const mixed = topics([...reports, answer]);
   expect(zenFocus(mixed, cursor)?.top?.sourceText).toBe(request.text);
   expect(zenFocus(topics([...reports, { ...answer, state: "seen" }]), cursor)).toBeNull();
-  expect(zenFocus(topics([...reports, info("work", { kind: "failure" })]), cursor)?.top?.type).toBe("failure");
+  expect(zenFocus(topics([...reports, info("work", { kind: "failure" })]), cursor)?.top?.type).toBe(
+    "failure",
+  );
 });
