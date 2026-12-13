@@ -9,6 +9,7 @@ import {
   installClientErrorReporting,
   RECONNECT_STUCK_BOUND_MS,
   reportRpcExit,
+  reportVoiceFinishFailure,
   reportSlowThreadSync,
 } from "./errorReporting.ts";
 
@@ -239,6 +240,18 @@ describe("reportRpcExit", () => {
       ["rpc", { rpc: "thread.send" }],
     ]);
   });
+});
+
+it("reports a voice failure through the recording owner even without a primary host", () => {
+  const { reporting, sent } = harness();
+  reporting.observe(
+    new Map([[DESK, presentation({ phase: "connected", dsn: "https://a@i.test/1" })]]),
+  );
+  installClientErrorReporting(reporting);
+  reportVoiceFinishFailure("stop", "incomplete-audio", DESK);
+  expect(sent.map(({ dsn, report }) => [dsn, report.kind, report.tags])).toEqual([
+    ["https://a@i.test/1", "voice-finish", { stage: "stop", reason: "incomplete-audio" }],
+  ]);
 });
 
 describe("reportSlowThreadSync", () => {

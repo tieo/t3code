@@ -67,6 +67,7 @@ export function useVoiceInputController(input: {
         },
         captured.selection,
       ),
+      environmentId: captured.environmentId,
       label: captured.label,
     });
   }, [session]);

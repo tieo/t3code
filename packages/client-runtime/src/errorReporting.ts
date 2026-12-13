@@ -245,6 +245,22 @@ export function reportClientError(report: ErrorReport, environmentId?: Environme
   installed?.report(report, environmentId);
 }
 
+export function reportVoiceFinishFailure(
+  stage: string,
+  reason: string,
+  environmentId?: EnvironmentId,
+) {
+  reportClientError(
+    {
+      kind: "voice-finish",
+      message: "Voice recording failed during " + stage + " (" + reason + ")",
+      tags: { stage, reason },
+      fingerprint: ["voice-finish", stage, reason],
+    },
+    environmentId,
+  );
+}
+
 /** A thread sync waiting this long without its answer is reported. */
 export const SLOW_THREAD_SYNC_REPORT_AFTER_MS = 15_000;
 const SLOW_THREAD_SYNC_REPEAT_MS = 24 * 60 * 60 * 1000;

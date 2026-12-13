@@ -69,6 +69,7 @@ export function useDictation(draft: {
       const begin = () =>
         globalVoiceSession.start({
           ownerKey: captured.ownerKey,
+          environmentId: captured.environmentId,
           label: captured.label,
           readDraft: () => ({
             ownerKey: captured.ownerKey,

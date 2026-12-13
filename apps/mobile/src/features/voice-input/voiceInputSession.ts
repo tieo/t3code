@@ -1,3 +1,5 @@
+import { reportVoiceFinishFailure } from "@t3tools/client-runtime/errorReporting";
+import type { EnvironmentId } from "@t3tools/contracts";
 import {
   VOICE_RECORDING_LIMIT_SECONDS,
   VoiceInputController,
@@ -16,6 +18,7 @@ const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: n
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(0);
 
 export type VoiceInputTarget = {
+  readonly environmentId?: EnvironmentId | null | undefined;
   readonly ownerKey: string;
   readonly label?: string;
   readonly readDraft: () => VoiceDraftSnapshot | null;
@@ -87,6 +90,8 @@ export class VoiceInputSession {
   constructor(dependencies: VoiceInputSessionDependencies) {
     this.dependencies = dependencies;
     this.controller = new VoiceInputController({
+      onFinishFailure: (stage, reason) =>
+        reportVoiceFinishFailure(stage, reason, this.target?.environmentId ?? undefined),
       resolve: m,
       ...dependencies,
       onStateChange: (state) => this.handleStateChange(state),

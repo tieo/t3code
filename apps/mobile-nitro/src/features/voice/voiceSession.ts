@@ -1,3 +1,5 @@
+import { reportVoiceFinishFailure } from "@t3tools/client-runtime/errorReporting";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   VOICE_RECORDING_LIMIT_SECONDS,
@@ -120,6 +122,7 @@ const appleTranscriber: VoiceTranscriber = {
 };
 
 export type VoiceInputTarget = {
+  readonly environmentId?: EnvironmentId | null | undefined;
   readonly ownerKey: string;
   readonly label: string;
   readonly readDraft: () => VoiceDraftSnapshot | null;
@@ -219,6 +222,8 @@ class GlobalVoiceSession {
       }
     });
     this.controller = new VoiceInputController({
+      onFinishFailure: (stage, reason) =>
+        reportVoiceFinishFailure(stage, reason, this.target?.environmentId ?? undefined),
       resolve: mNow,
       recorder: this.recorder,
       getTranscriber: () => {
