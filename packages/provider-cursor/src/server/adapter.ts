@@ -11,6 +11,7 @@ import type {
 } from "@cursor/sdk";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { withDefaultReasoningLevelModels } from "@t3tools/shared/reasoningDefault";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
@@ -29,6 +30,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
+  DEFAULT_REASONING_LEVEL,
   mcpServerVariableRecord,
   type ProviderInstanceId,
   type ServerProviderModel,
@@ -2907,7 +2909,10 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           const options = makeCursorAgentOptions({
             ...(apiKey === undefined ? {} : { apiKey }),
             modelSelection: openInput.modelSelection,
-            models: adapterOptions.getModels?.() ?? [],
+            models: withDefaultReasoningLevelModels(
+              adapterOptions.getModels?.() ?? [],
+              yield* input.defaultReasoningLevel ?? Effect.succeed(DEFAULT_REASONING_LEVEL),
+            ),
             sdkModels: adapterOptions.getSdkModels?.() ?? [],
             runtimePolicy: openInput.runtimePolicy,
             platform,

@@ -1,6 +1,7 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   DEFAULT_SERVER_SETTINGS,
+  DefaultReasoningLevel,
   type ModelSelection,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
@@ -295,6 +296,63 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
     </SettingsRow>
   );
 
+  const mixedReasoning = useScopedSettingsMixed(["defaultReasoningLevel"]);
+  const reasoningLevelLabels: Record<DefaultReasoningLevel, string> = {
+    low: gt`Low`,
+    medium: gt`Medium`,
+    high: gt`High`,
+    xhigh: gt`Extra High`,
+    max: gt`Max`,
+    ultra: gt`Ultra`,
+  };
+  const reasoningRow = (
+    <SettingsRow
+      serverScoped
+      settingKeys={["defaultReasoningLevel"]}
+      mixed={mixedReasoning}
+      {...searchableSetting("default-reasoning-level")}
+      description={gt`The reasoning level a model starts on when a thread has none picked. A model without it starts on the nearest level it offers.`}
+      resetAction={
+        mixedReasoning ||
+        settings.defaultReasoningLevel !== DEFAULT_SERVER_SETTINGS.defaultReasoningLevel ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset default reasoning level to default`}
+            onClick={() =>
+              updateSettings({
+                defaultReasoningLevel: DEFAULT_SERVER_SETTINGS.defaultReasoningLevel,
+              })
+            }
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={mixedReasoning ? null : settings.defaultReasoningLevel}
+          onValueChange={(value) => {
+            if (value) updateSettings({ defaultReasoningLevel: value });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Default reasoning level`}>
+            <SelectValue>
+              {(value: DefaultReasoningLevel | null) =>
+                value === null
+                  ? gt({ context: "values differ across targets" })`Mixed`
+                  : reasoningLevelLabels[value]
+              }
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {DefaultReasoningLevel.literals.map((level) => (
+              <SelectItem key={level} value={level}>
+                {reasoningLevelLabels[level]}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+
   return (
     <SettingsSection
       id={category === "source-control" ? "source-control-defaults" : "project-defaults"}
@@ -308,6 +366,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
       ) : category === "general" ? (
         <>
           {isProjectScope ? modelRow : chainRow}
+          {isProjectScope ? null : reasoningRow}
           <SettingsRow
             serverScoped
             settingKeys={["defaultRuntimeMode"]}

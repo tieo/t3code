@@ -36,6 +36,8 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
+  DEFAULT_REASONING_LEVEL,
+  type DefaultReasoningLevel,
   type MessageId,
   type ModelSelection,
   type PlanId,
@@ -80,6 +82,7 @@ import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orche
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
+import { nearestReasoningOption } from "@t3tools/shared/reasoningDefault";
 import {
   htmlRenderFromToolItem,
   SEND_TO_USER_TOOL_NAME,
@@ -809,10 +812,20 @@ const isProviderAdapterError = Schema.is(ProviderAdapter.ProviderAdapterV2Error)
 const modelRef = (
   selection: ProviderAdapter.ProviderAdapterV2TurnInput["modelSelection"],
   listedVariants: ReadonlySet<string> | undefined,
+  defaultLevel: DefaultReasoningLevel,
 ) => {
   const parsed = OpenCodeRuntime.parseOpenCodeModelSlug(selection.model);
   if (parsed === null) return undefined;
-  const selected = OpenCodeRuntime.openCodeVariant(selection);
+  // A selection that names no variant starts on the listed variant nearest the default level;
+  // choosing "Default" in the picker names one and keeps OpenCode's own.
+  const selected = selection.options?.some((option) => option.id === "variant")
+    ? OpenCodeRuntime.openCodeVariant(selection)
+    : listedVariants === undefined
+      ? undefined
+      : nearestReasoningOption(
+          [...listedVariants].map((id) => ({ id, label: id })),
+          defaultLevel,
+        )?.id;
   const variant =
     selected === undefined || listedVariants === undefined || listedVariants.has(selected)
       ? selected
@@ -935,8 +948,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
       contextWindows.get(directoryOf(cwd))?.get(model);
-    const listedModelRef = (selection: ModelSelection, cwd: string | null | undefined) =>
-      modelRef(selection, modelVariants.get(directoryOf(cwd))?.get(selection.model));
+    const listedModelRef = (
+      selection: ModelSelection,
+      cwd: string | null | undefined,
+      defaultLevel: DefaultReasoningLevel,
+    ) =>
+      modelRef(selection, modelVariants.get(directoryOf(cwd))?.get(selection.model), defaultLevel);
+    const currentDefaultLevel =
+      input.defaultReasoningLevel ?? Effect.succeed(DEFAULT_REASONING_LEVEL);
     const now = yield* DateTime.now;
     let session: OrchestrationV2ProviderSession = {
       id: input.providerSessionId,
@@ -5214,7 +5233,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             });
           }
           yield* readModelsOnce(threadInput.runtimePolicy.cwd);
-          const model = listedModelRef(threadInput.modelSelection, threadInput.runtimePolicy.cwd);
+          const model = listedModelRef(
+            threadInput.modelSelection,
+            threadInput.runtimePolicy.cwd,
+            yield* currentDefaultLevel,
+          );
           if (model === undefined) {
             return yield* new ProviderAdapter.ProviderAdapterProtocolError({
               driver: OPENCODE_PROVIDER,
@@ -5390,7 +5413,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }),
                 });
               }
-              const model = listedModelRef(turnInput.modelSelection, turnInput.runtimePolicy.cwd);
+              const model = listedModelRef(
+                turnInput.modelSelection,
+                turnInput.runtimePolicy.cwd,
+                yield* currentDefaultLevel,
+              );
               if (model === undefined) {
                 yield* begin;
                 return yield* finishTurn(state, {
