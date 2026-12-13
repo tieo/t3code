@@ -283,6 +283,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const context =
     topic && topic.top?.type !== "secret" && topic.sessionEnded === null ? (
       <ZenContext
+        embedded={!card}
         row={topic}
         thread={
           topic.top?.subagent
@@ -429,8 +430,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                 className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto"
               >
                 <div className="m-auto w-full max-w-3xl px-5 py-5 sm:py-8">
-                  {context}
-                  <TopicRow row={topic} project={project} hasCard={false} onOpen={openSession} />
+                  <TopicRow row={topic} project={project} context={context} onOpen={openSession} />
                 </div>
               </div>
             )}
