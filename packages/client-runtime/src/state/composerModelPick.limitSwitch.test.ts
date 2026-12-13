@@ -1,24 +1,25 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  RunId,
+  RuntimeRequestId,
+  type OrchestrationV2ThreadShell,
+} from "@t3tools/contracts";
 
 import { threadPickAppliesNow } from "./composerModelPick.ts";
+import { presentThreadShell } from "./models.ts";
+import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 
-const seatA = ProviderInstanceId.make("claude-a");
+const seatA = v2ThreadShell.modelSelection.instanceId;
 const seatB = ProviderInstanceId.make("claude-b");
 
-const thread = (input: {
-  readonly status: "failed" | "running" | "idle";
-  readonly lastErrorClass?: "usage_limit" | "auth" | null;
-  readonly usageLimitResetAt?: string | null;
-  readonly pendingRuntimeRequest?: object | null;
-}) =>
-  ({
-    modelSelection: { instanceId: seatA, model: "opus" },
-    status: input.status,
-    lastErrorClass: input.lastErrorClass ?? null,
-    usageLimitResetAt: input.usageLimitResetAt ?? null,
-    pendingRuntimeRequest: input.pendingRuntimeRequest ?? null,
-  }) as never;
+const thread = (input: Partial<OrchestrationV2ThreadShell>) =>
+  presentThreadShell(EnvironmentId.make("local"), {
+    ...v2ThreadShell,
+    latestRunId: RunId.make("latest"),
+    ...input,
+  });
 
 describe("threadPickAppliesNow", () => {
   it("saves a pick on the thread's own seat", () => {
@@ -50,7 +51,11 @@ describe("threadPickAppliesNow", () => {
           status: "failed",
           lastErrorClass: "usage_limit",
           usageLimitResetAt: "2026-12-13T00:00:00.000Z",
-          pendingRuntimeRequest: { id: "q" },
+          pendingRuntimeRequest: {
+            id: RuntimeRequestId.make("q"),
+            kind: "user_input",
+            createdAt: v2ThreadShell.updatedAt,
+          },
         }),
         { instanceId: seatB },
       ),
@@ -59,7 +64,7 @@ describe("threadPickAppliesNow", () => {
 
   it("keeps the pick waiting on a thread that failed for another reason", () => {
     expect(
-      threadPickAppliesNow(thread({ status: "failed", lastErrorClass: "auth" }), {
+      threadPickAppliesNow(thread({ status: "failed", lastErrorClass: "permission_error" }), {
         instanceId: seatB,
       }),
     ).toBe(false);
