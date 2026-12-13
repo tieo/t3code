@@ -971,7 +971,7 @@ describe("EnvironmentRegistry", () => {
                 atoms.dispose();
               }),
             );
-            yield* Effect.never;
+            return yield* Effect.never;
           }).pipe(Effect.scoped, Effect.forkScoped);
           const saved = (environmentId: EnvironmentId) =>
             SubscriptionRef.changes(registry.entries).pipe(

@@ -25,7 +25,7 @@ import * as EnvironmentSupervisor from "./supervisor.ts";
 type PairForward = (
   viaEnvironmentId: EnvironmentId,
   environmentId: EnvironmentId,
-) => Effect.Effect<PeerLinkForwardPairingResult, unknown>;
+) => Effect.Effect<PeerLinkForwardPairingResult, "client_access" | "failed">;
 
 /** Why a linked environment a connected one forwards could not be added on its own. */
 export interface ForwardAdoptionFailure {
@@ -136,7 +136,7 @@ const make = Effect.gen(function* () {
           return { pairing, origin: new URL(prepared.httpBaseUrl).origin };
         }),
       )
-      .pipe(Effect.catch(() => failed("failed")));
+      .pipe(Effect.catch((error) => failed(typeof error === "string" ? error : "failed")));
     if (asked === null) return;
     const { pairing, origin } = asked;
     if (pairing.type === "unsupported") return yield* failed(pairing.reason);
