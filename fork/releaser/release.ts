@@ -13,7 +13,7 @@ import * as NodeURL from "node:url";
 const REPO = "tieo/t3code";
 const REPO_URL = `https://github.com/${REPO}.git`;
 const RESULT_PREFIX = "FORK_RELEASE_RESULT ";
-const TOOL_FILES = ["release.ts", "Containerfile"];
+const TOOL_FILES = ["release.ts", "Containerfile", "selection.cjs"];
 const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
 } = NodeModule.createRequire(import.meta.url)("../connect-config.cjs");
@@ -315,6 +315,80 @@ async function runSuites(
   return failures;
 }
 
+function suitePlan(
+  suites: ReturnType<typeof releaseSuites>,
+  values: Map<string, string | true>,
+  config: Record<string, string>,
+) {
+  const full = { selected: suites, record: () => undefined };
+  try {
+    const file = stringFlag(values, "evidence");
+    const git = (...args: string[]) => read("git", args);
+    const sha = git("rev-parse", "HEAD");
+    const clean = () => git("status", "--porcelain", "--untracked-files=normal") === "";
+    if (!clean()) throw new Error("generated changes in release worktree");
+    const names = suites.map(({ name }) => name).sort();
+    const fingerprint = NodeCrypto.createHash("sha256")
+      .update(
+        JSON.stringify([
+          stringFlag(values, "image-id"),
+          process.version,
+          process.arch,
+          config,
+          stringFlag(values, "base"),
+          TOOL_FILES.map((name) => sha256(NodePath.join(HERE, name))),
+          sha256(".github/scripts/ci-changes.cjs"),
+          suites
+            .map(({ name, path, script }) => [name, NodePath.relative(process.cwd(), path), script])
+            .sort(),
+        ]),
+      )
+      .digest("hex");
+    const record = () => {
+      if (!clean() || git("rev-parse", "HEAD") !== sha) {
+        log("Skipping suite evidence for a changed worktree.");
+        return;
+      }
+      const tmp = file + "." + NodeCrypto.randomUUID();
+      NodeFS.writeFileSync(tmp, JSON.stringify({ sha, fingerprint, passed: names }), {
+        flag: "wx",
+      });
+      NodeFS.renameSync(tmp, file);
+      log(`Recorded ${names.length} passing workspace suites at ${sha}.`);
+    };
+    if (values.has("full") || !NodeFS.existsSync(file)) return { selected: suites, record };
+    try {
+      const receipt = JSON.parse(NodeFS.readFileSync(file, "utf8"));
+      const require = NodeModule.createRequire(import.meta.url);
+      const { selectSuites } = require("./selection.cjs");
+      const ci = require(NodePath.resolve(".github/scripts/ci-changes.cjs"));
+      const changed = (from: string) => {
+        git("merge-base", "--is-ancestor", from, sha);
+        const paths = NodeChildProcess.execFileSync(
+          "git",
+          ["diff", "--name-only", "--no-renames", "-z", from, sha, "--"],
+          { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+        );
+        return paths ? paths.split("\0").slice(0, -1) : [];
+      };
+      const runNames: string[] = selectSuites(names, receipt, fingerprint, changed, ci);
+      const selected = suites.filter((suite) => runNames.includes(suite.name));
+      if (selected.length < suites.length) {
+        log(
+          `Reusing ${suites.length - selected.length} of ${suites.length} suites from ${receipt.sha}. Running: ${runNames.join(", ") || "none"}.`,
+        );
+        return { selected, record: full.record };
+      }
+    } catch (error) {
+      log(`No usable suite evidence: ${String(error)}. Running all suites.`);
+    }
+    return { selected: suites, record };
+  } catch (error) {
+    log(`Cannot establish release inputs: ${String(error)}. Running all suites.`);
+    return full;
+  }
+}
+
 async function steps(values: Map<string, string | true>): Promise<void> {
   const base = stringFlag(values, "base");
   const version = stringFlag(values, "version");
@@ -351,12 +425,21 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   // The checks and every suite run to the end, so one run lists every failure before the build.
   const failures: Array<string> = [];
   const suites = releaseSuites(cwd);
+  if (values.has("validate-only")) {
+    const plan = suitePlan(suites, values, publicConfig);
+    const failed = await runSuites(suites, cwd, env, logDir);
+    if (failed.length > 0) {
+      throw new Error(`Post-publication validation failed:\n${failed.join("\n")}`);
+    }
+    plan.record();
+    return;
+  }
   const checkStart = Date.now();
   log("Check our changes against the base...");
   const checkArgs = ["run", "check:changed", base, "--skip-tests"];
   if (compilerCoveredByClientSuites(suites, env)) {
     checkArgs.push("--skip-react-compiler");
-    log("React Compiler coverage will run in the full web and mobile suites.");
+    log("React Compiler coverage is included in the web and mobile suite results.");
   }
   const check = await runLogged("vp", checkArgs, {
     cwd,
@@ -383,13 +466,16 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   }
   log(`Check our changes against the base done in ${elapsed(checkStart)}`);
 
+  const plan = suitePlan(suites, values, publicConfig);
   // The suites and the Rust build share nothing, so they run side by side;
   // the release build below rewrites package versions and must wait for the tests.
   const monitorDir = NodePath.join(NodeOS.tmpdir(), "cli-resource-monitor");
   const parallelStart = Date.now();
-  log("Full test suites and resource monitor build...");
+  log("Selected test suites and resource monitor build...");
   await Promise.all([
-    runSuites(suites, cwd, env, logDir).then((suiteFailures) => failures.push(...suiteFailures)),
+    runSuites(plan.selected, cwd, env, logDir).then((suiteFailures) =>
+      failures.push(...suiteFailures),
+    ),
     runAsync(
       "cargo",
       [
@@ -404,12 +490,13 @@ async function steps(values: Map<string, string | true>): Promise<void> {
       { cwd, env },
     ),
   ]);
-  log(`Full test suites and resource monitor build done in ${elapsed(parallelStart)}`);
+  log(`Selected test suites and resource monitor build done in ${elapsed(parallelStart)}`);
   if (failures.length > 0) {
     throw new Error(
       `Stopped before the build; failing:\n${failures.map((f) => `  ${f}`).join("\n")}`,
     );
   }
+  plan.record();
   NodeFS.mkdirSync(NodePath.join(monitorDir, "linux-x64"), { recursive: true });
   NodeFS.copyFileSync(
     NodePath.join(
@@ -538,7 +625,10 @@ function build(values: Map<string, string | true>): void {
     ]);
   }
 
-  const outDir = NodePath.join(root, "out", tag);
+  const runName = values.has("trial") ? tag + "-trial-" + NodeCrypto.randomUUID() : tag;
+  const outDir = NodePath.join(root, "out", runName);
+  const imageId = read("podman", ["image", "inspect", "--format", "{{.Id}}", image]);
+  if (!imageId) throw new Error("Missing release image ID");
   for (const dir of ["pnpm-store", "cargo-registry", "cargo-git"]) {
     NodeFS.mkdirSync(NodePath.join(cache, dir), { recursive: true });
   }
@@ -570,7 +660,7 @@ function build(values: Map<string, string | true>): void {
     `${NodePath.join(cache, "cargo-git")}:/opt/cargo/git`,
     "--workdir",
     worktree,
-    image,
+    imageId,
     // Inside the container: podman does not hand the host's CPU affinity to it.
     "taskset",
     "--cpu-list",
@@ -588,13 +678,23 @@ function build(values: Map<string, string | true>): void {
     "--out",
     outDir,
     "--logs",
-    NodePath.join(root, "logs", tag),
+    NodePath.join(root, "logs", runName),
+    "--image-id",
+    imageId,
+    "--evidence",
+    NodePath.join(cache, "full-suite-evidence.json"),
+    ...(values.has("full") ? ["--full"] : []),
+    ...(values.has("validate-only") ? ["--validate-only"] : []),
     // Under the mounted root, so pnpm hard-links from the store instead of copying across mounts.
     "--store",
     NodePath.join(cache, "pnpm-store"),
   ]);
 
   run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
+  if (values.has("validate-only")) {
+    log(`Full validation passed for ${sha} in ${elapsed(start)}`);
+    return;
+  }
   const result: BuildResult = {
     tag,
     sha,
@@ -637,10 +737,11 @@ const WATCH_INTERVAL_MS = 5000;
  */
 async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
   const sha = resolveSha(stringFlag(values, "rev", "main"));
-  const unit = `fork-release-${sha.slice(0, 7)}`;
+  const runId = `${sha.slice(0, 7)}${values.has("full") ? "-full" : ""}${values.has("dry-run") ? "-trial" : ""}`;
+  const unit = `fork-release-${runId}`;
   const stateDir = NodePath.join(NodeOS.homedir(), ".cache", "fork-release");
-  const logFile = NodePath.join(stateDir, `${sha.slice(0, 7)}.log`);
-  const exitFile = NodePath.join(stateDir, `${sha.slice(0, 7)}.exit`);
+  const logFile = NodePath.join(stateDir, `${runId}.log`);
+  const exitFile = NodePath.join(stateDir, `${runId}.exit`);
   const active = () =>
     NodeChildProcess.spawnSync("systemctl", ["--user", "is-active", "-q", unit]).status === 0;
   // Gone only when systemd says so; a call it does not answer (a busy user manager) is no reading.
@@ -711,6 +812,10 @@ async function release(values: Map<string, string | true>): Promise<void> {
   const host = stringFlag(values, "host", process.env.FORK_RELEASE_HOST);
   const mem = stringFlag(values, "mem", "8");
   const dryRun = values.get("dry-run") === true;
+  if (values.has("validate-only") && !values.has("full"))
+    throw new Error("Validation requires --full.");
+  if (values.has("full") && !dryRun)
+    throw new Error("Use --full with --dry-run for separate validation.");
   const start = Date.now();
   const sha = resolveSha(stringFlag(values, "rev", "main"));
   // heavy-queue asks the job's owner about a job holding the queue, so it takes the session id.
@@ -718,7 +823,14 @@ async function release(values: Map<string, string | true>): Promise<void> {
   if (!agent) throw new Error("Run this from an agent session: heavy-queue needs its id.");
   log(`Releasing ${sha} on ${host}${dryRun ? " (dry run)" : ""}`);
 
-  const toolDir = "scratch/fork-release/tool";
+  const launcher = NodeCrypto.createHash("sha256")
+    .update(
+      JSON.stringify(
+        [...TOOL_FILES, "../connect-config.cjs"].map((name) => sha256(NodePath.join(HERE, name))),
+      ),
+    )
+    .digest("hex");
+  const toolDir = `scratch/fork-release/launchers/${launcher}/tool`;
   run("ssh", [host, `mkdir -p ${toolDir}`]);
   run("scp", ["-q", ...TOOL_FILES.map((f) => NodePath.join(HERE, f)), `${host}:${toolDir}/`]);
   // release.ts requires "../connect-config.cjs" from the tool folder, so it ships one level up.
@@ -741,18 +853,20 @@ async function release(values: Map<string, string | true>): Promise<void> {
         // The suites hold browser timings: run on the host's kept cores, fenced from other work.
         "--quiet",
         // Jobs queued behind a release keep off the room it waits for.
-        "--priority",
-        "release",
+        ...(values.has("validate-only") ? [] : ["--priority", "release"]),
         "--max-queue-minutes",
         String(MAX_QUEUE_MINUTES),
         "--label",
-        `fork-release-${sha.slice(0, 7)}`,
+        `fork-${values.has("validate-only") ? "validation" : "release"}-${sha.slice(0, 7)}`,
         "--",
         node,
         `${toolDir}/release.ts`,
         "build",
         "--sha",
         sha,
+        ...(dryRun ? ["--trial"] : []),
+        ...(values.has("full") ? ["--full"] : []),
+        ...(values.has("validate-only") ? ["--validate-only"] : []),
       ],
       { stdio: ["ignore", "pipe", "inherit"] },
     );
@@ -774,6 +888,7 @@ async function release(values: Map<string, string | true>): Promise<void> {
           ),
     );
   });
+  if (values.has("validate-only")) return;
   const line = output.split("\n").find((l) => l.startsWith(RESULT_PREFIX));
   if (!line) throw new Error(`Build on ${host} reported no result`);
   const result: BuildResult = JSON.parse(line.slice(RESULT_PREFIX.length));
@@ -811,6 +926,18 @@ async function release(values: Map<string, string | true>): Promise<void> {
       "--latest",
     ]);
     log(`Published ${result.tag} in ${elapsed(start)}`);
+    if (output.includes("] Reusing ") && !values.has("full")) {
+      log("Starting separate full validation after publication.");
+      await release(
+        new Map<string, string | true>([
+          ...values,
+          ["rev", sha],
+          ["dry-run", true],
+          ["full", true],
+          ["validate-only", true],
+        ]),
+      );
+    }
   } finally {
     NodeFS.rmSync(local, { recursive: true, force: true });
   }
