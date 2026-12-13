@@ -360,6 +360,9 @@ export class InfoItems extends Context.Service<
       threadId: ThreadId,
       runId: string,
     ) => Effect.Effect<{ readonly model: string } | null, InfoItemsStorageError>;
+    readonly retireCompletedDelegateStatus: (
+      itemId: InfoItemId,
+    ) => Effect.Effect<void, InfoItemsStorageError>;
     readonly statusStillDue: (itemId: InfoItemId) => Effect.Effect<boolean, InfoItemsStorageError>;
     /**
      * Slots past their own eta and open items past their waitUntil that were not alerted yet.
@@ -1213,6 +1216,48 @@ const make = Effect.gen(function* () {
     if (rows.length > 0) yield* changed;
   });
 
+  const retireCompletedDelegateStatus = Effect.fn("InfoItems.retireCompletedDelegateStatus")(
+    function* (itemId: InfoItemId) {
+      // The jobs service owns this optional table. Without it there is no proof of idle work.
+      if (!(yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='t3_jobs'`).length)
+        return;
+      // Agent statuses can lack a run id. Require a completed task covering the time of the
+      // status, with delivery confirmed by the parent, before retiring just that status.
+      yield* endWhere(
+        sql.and([
+          sql`item_id = ${itemId} AND overdue_at IS NULL`,
+          sql`kind = 'status' AND about_item_id IS NULL AND key = 'status:' || thread_id
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs r
+            JOIN orchestration_v2_projection_subagents s
+              ON s.subagent_id = json_extract(r.payload_json, '$.delegatedTaskId')
+              AND s.child_thread_id = r.thread_id
+            WHERE r.thread_id = info_items.thread_id
+              AND r.requested_at <= info_items.created_at AND r.completed_at >= info_items.created_at
+              AND r.status = 'completed' AND s.origin = 'app_owned' AND s.status = 'completed'
+              AND s.completed_at IS NOT NULL AND s.completion_delivery_state IN ('delivered', 'acknowledged')
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs active
+            WHERE active.thread_id = info_items.thread_id AND active.completed_at IS NULL
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_subagents child
+            WHERE (child.thread_id = info_items.thread_id OR child.child_thread_id = info_items.thread_id)
+              AND child.completed_at IS NULL
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM t3_jobs j WHERE j.thread_id = info_items.thread_id
+              AND (j.ended_at IS NULL OR j.wake = 'pending')
+          )`,
+        ]),
+        false,
+        "t3:delegate-completed",
+      );
+    },
+    Effect.mapError(storageError("retire completed delegate status in")),
+  );
+
   const endPastPhoneSteps = Effect.fn("InfoItems.endPastPhoneSteps")(
     function* () {
       const at = yield* now;
@@ -1575,6 +1620,7 @@ const make = Effect.gen(function* () {
     recordFeltMiss,
     previousTurnUntold,
     overdue,
+    retireCompletedDelegateStatus,
     statusStillDue,
     claimOverdue,
     recordLapsedSecret,
