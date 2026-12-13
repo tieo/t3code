@@ -5,7 +5,7 @@ import type {
   ZenOverviewRow as Row,
   ZenSectionId,
 } from "@t3tools/client-runtime/state/zen-overview";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useSearch } from "@tanstack/react-router";
 import { T, Var, useGT, useLocale } from "gt-react";
 import {
   CircleDotDashedIcon,
@@ -118,6 +118,10 @@ export function ZenIndex({
 }) {
   const gt = useGT();
   const title = useSectionTitle();
+  const focusSearch = useSearch({
+    from: "/_chat/zen_/overview",
+    select: (search) => search.focus === "search",
+  });
   const query = useReading((state) => state.query);
   const group = useReading((state) => state.group);
   const cursor = useReading((state) => state.cursor);
@@ -143,6 +147,7 @@ export function ZenIndex({
       </div>
       <Input
         data-zen-search=""
+        autoFocus={focusSearch}
         aria-label={gt`Search topics`}
         placeholder={gt`Search topics`}
         value={query}
