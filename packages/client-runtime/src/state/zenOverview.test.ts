@@ -1023,6 +1023,8 @@ it("omits 173 routine reports and keeps a consequential result without a trackin
   const background = topics(reports);
   const cursor = { key: null, later: [] };
   expect(zenFocus(background, cursor)).toBeNull();
+  expect(background).toEqual([]);
+  expect(topics([info("work", { kind: "status", text: "Building" })])).toEqual([]);
   expect(background.filter((row) => row.section === "res")).toHaveLength(0);
   expect(background.flatMap((row) => row.items).some((item) => item.type === "result")).toBe(false);
   const routine = info("work", { about: request.itemId, text: "All 53 tests passed." });
