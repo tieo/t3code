@@ -1,3 +1,5 @@
+import { reportVoiceFinishFailure } from "@t3tools/client-runtime/errorReporting";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   VOICE_RECORDING_LIMIT_SECONDS,
@@ -21,7 +23,7 @@ import { m as mNow } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import { getNativeVoice, hostVoiceReadyAtom, voiceRouteAtom } from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -120,6 +122,7 @@ const appleTranscriber: VoiceTranscriber = {
 };
 
 export type VoiceInputTarget = {
+  readonly environmentId?: EnvironmentId | null | undefined;
   readonly ownerKey: string;
   readonly label: string;
   readonly readDraft: () => VoiceDraftSnapshot | null;
@@ -219,6 +222,8 @@ class GlobalVoiceSession {
       }
     });
     this.controller = new VoiceInputController({
+      onFinishFailure: (stage, reason) =>
+        reportVoiceFinishFailure(stage, reason, this.target?.environmentId ?? undefined),
       resolve: mNow,
       recorder: this.recorder,
       getTranscriber: () => {
@@ -415,7 +420,8 @@ export function useLocalSpeechAvailable(): boolean {
   );
 }
 
-export function useGlobalVoiceInput() {
+export function useGlobalVoiceInput(environmentId: EnvironmentId | null = null) {
+  const hostReady = useAtomValue(hostVoiceReadyAtom(environmentId));
   const route = useAtomValue(voiceRouteAtom);
   const snapshot = useSyncExternalStore(
     globalVoiceSession.subscribe,
@@ -427,8 +433,9 @@ export function useGlobalVoiceInput() {
     localSpeechState,
     localSpeechState,
   );
-  const isAvailable = route !== null ? route.transcriber !== null : localSpeech === "available";
-  const unavailableReason = resolveVoiceUnavailableReason({ route, localSpeech });
+  const isAvailable =
+    route !== null ? route.transcriber !== null : hostReady || localSpeech === "available";
+  const unavailableReason = resolveVoiceUnavailableReason({ route, localSpeech, hostReady });
   return {
     ...snapshot,
     isAvailable,

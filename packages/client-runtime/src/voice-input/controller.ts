@@ -92,6 +92,7 @@ export interface VoiceRecorder {
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
+  readonly onFinishFailure?: (stage: string, reason: string) => void;
   readonly getTranscriber: () => VoiceTranscriber | null;
   readonly requestPermission: () => Promise<{
     readonly granted: boolean;
@@ -581,8 +582,10 @@ export class VoiceInputController {
     const operationToken = this.operationToken;
     this.setState({ phase: "transcribing", error: null, errorAction: null });
 
+    let stage = "stop";
     try {
       if (!alreadyStopped) await this.dependencies.recorder.stop();
+      stage = "capture";
       await this.releaseAudioSession();
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
@@ -595,6 +598,16 @@ export class VoiceInputController {
         !this.transcriptionAbortController ||
         !this.capturedDraft
       ) {
+        this.dependencies.onFinishFailure?.(
+          stage,
+          !transcription
+            ? "missing-transcriber"
+            : !transcription.streaming && !recordingUri
+              ? "missing-uri"
+              : !this.transcriptionAbortController
+                ? "missing-signal"
+                : "missing-draft",
+        );
         this.setError(
           this.text(msg("Could not finish voice recording.")),
           "retry",
@@ -637,6 +650,7 @@ export class VoiceInputController {
       }
       if (!this.isCurrent(operationToken)) return;
 
+      stage = "post-processing";
       const postProcessingAbortController = new AbortController();
       const cleanup =
         transcript.trim().length > 0
@@ -671,6 +685,7 @@ export class VoiceInputController {
         if (!this.isCurrent(operationToken)) return;
       }
 
+      stage = "commit";
       const result = resolveTranscriptCommit(
         capturedDraft,
         this.dependencies.readDraft(),
@@ -694,8 +709,24 @@ export class VoiceInputController {
 
       this.dependencies.commitDraft(result.text, result.selection);
       this.setState(IDLE_STATE);
-    } catch {
+    } catch (error) {
       if (this.isCurrent(operationToken)) {
+        // Native errors may include a local recording path or text from the editor.
+        const code = errorCode(error);
+        const reason =
+          code &&
+          [
+            "audio-overflow",
+            "incomplete-audio",
+            "storage",
+            "busy",
+            "ERR_AUDIO_RECORDING",
+            "ERR_AUDIO_NODATA",
+            "ERR_UNEXPECTED",
+          ].includes(code)
+            ? code
+            : "unknown";
+        this.dependencies.onFinishFailure?.(stage, reason);
         this.setError(
           this.text(msg("Could not finish voice recording.")),
           "retry",

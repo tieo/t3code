@@ -240,7 +240,13 @@ it("dictates to the thread's host until a destination was chosen, and never over
   const voice = await import("./voiceDestination");
   const home = EnvironmentId.make("home");
   await vi.waitFor(() => {
-    voice.adoptHostVoiceDestination(home);
+    expect(registry.get(voice.hostVoiceReadyAtom(home))).toBe(true);
+  });
+  expect(registry.get(voice.voiceGrantAtom)).toBeNull();
+  expect(registry.get(voice.hostVoiceReadyAtom(EnvironmentId.make("offline")))).toBe(false);
+  expect(registry.get(voice.hostVoiceReadyAtom(null))).toBe(false);
+  voice.adoptHostVoiceDestination(home);
+  await vi.waitFor(() => {
     expect(registry.get(voice.voiceGrantAtom)?.destination).toEqual({
       kind: "environment",
       environmentId: home,
@@ -248,6 +254,7 @@ it("dictates to the thread's host until a destination was chosen, and never over
   });
   // On-device picked in Settings is a choice too: the host default leaves it alone.
   voice.chooseVoiceDestination(null);
+  expect(registry.get(voice.hostVoiceReadyAtom(home))).toBe(false);
   voice.adoptHostVoiceDestination(EnvironmentId.make("other"));
   expect(registry.get(voice.voiceGrantAtom)).toBeNull();
   // An unreadable marker counts as chosen, so nothing is adopted over it.

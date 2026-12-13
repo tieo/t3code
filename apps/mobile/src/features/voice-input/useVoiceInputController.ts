@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useEffect, useRef } from "react";
 import {
@@ -9,7 +10,7 @@ import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
-import { adoptHostVoiceDestination } from "./voiceDestination";
+import { adoptHostVoiceDestination, hostVoiceReadyAtom } from "./voiceDestination";
 import { createVoiceInputTarget } from "./voiceInputSession";
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
@@ -27,6 +28,7 @@ export function useVoiceInputController(input: {
   readonly onChangeSelection: (selection: ComposerEditorSelection) => void;
 }) {
   const global = useGlobalVoiceInput();
+  const hostReady = useAtomValue(hostVoiceReadyAtom(input.environmentId ?? null));
   const { session } = global;
   const latestInput = useRef(input);
   // oxlint-disable-next-line react/refs -- Transcription finishes asynchronously and must reach the composer's current selection setter, not the one captured at start.
@@ -65,6 +67,7 @@ export function useVoiceInputController(input: {
         },
         captured.selection,
       ),
+      environmentId: captured.environmentId,
       label: captured.label,
     });
   }, [session]);
@@ -72,8 +75,12 @@ export function useVoiceInputController(input: {
   const isBusy = voiceInputBlocksSubmission(state);
   const busyElsewhere = global.isBusy && global.ownerKey !== input.ownerKey;
   return {
-    isAvailable: global.isAvailable && !busyElsewhere,
-    unavailableReason: global.unavailableReason ?? (busyElsewhere ? ("busy" as const) : null),
+    isAvailable: (global.isAvailable || hostReady) && !busyElsewhere,
+    unavailableReason: busyElsewhere
+      ? ("busy" as const)
+      : hostReady
+        ? null
+        : global.unavailableReason,
     state,
     audioLevels: global.audioLevels,
     elapsedSeconds: global.elapsedSeconds,

@@ -1,6 +1,7 @@
 package expo.modules.t3voicetranscription
 
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
+import expo.modules.kotlin.exception.toCodedException
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -60,6 +61,24 @@ class LivePcmCaptureTest {
     override fun verifyConsumed() = requireCompleteAudio(!unread) { "Unread captured audio." }
 
     override fun close() = Unit
+  }
+
+  @Test fun hostCaptureWritesTheEntireFileWithoutALocalReader() = runTest {
+    val source = Source()
+    val file = File.createTempFile("host-capture-test-", ".pcm")
+    val audio = ByteArray(12 * 32000) { (it % 251).toByte() }
+    val capture = LivePcmCapture(source, file, null, testScheduler.timeSource)
+    try {
+      for (offset in audio.indices step 3200) {
+        source.chunks.trySend(audio.copyOfRange(offset, offset + 3200)).getOrThrow()
+      }
+      capture.start(this, 12.0) {}
+      capture.awaitFinished()
+      assertTrue(source.released)
+      assertArrayEquals(audio, file.readBytes())
+    } finally {
+      file.delete()
+    }
   }
 
   @Test fun transcribesDuringCaptureAndDrainsTheShortTailAfterStop() = runTest {
@@ -131,7 +150,7 @@ class LivePcmCaptureTest {
         }
         assertEquals(
           "incomplete-audio",
-          (result.exceptionOrNull() as VoiceTranscriptionException).code
+          result.exceptionOrNull().toCodedException().code
         )
         assertTrue(source.released)
       } finally {
