@@ -7,6 +7,7 @@ import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
+  DEFAULT_REASONING_LEVEL,
   ProviderDriverKind,
   type ChatAttachment,
   type ModelSelection,
@@ -93,7 +94,7 @@ import {
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
-import { PI_STANDARD_SERVICE_TIER } from "./modelCapabilities.ts";
+import { PI_STANDARD_SERVICE_TIER, piDefaultThinkingLevel } from "./modelCapabilities.ts";
 import { piModelErrorFailure } from "./account.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
@@ -3915,13 +3916,27 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
             providerSession: sessionEntity,
           });
         }
+        // A thread without a level starts on the server-wide default; an inherited model keeps Pi's own.
+        const effectiveThinking =
+          thinking ??
+          (modelSelection.model === PI_INHERIT_MODEL_SLUG
+            ? undefined
+            : piDefaultThinkingLevel(
+                Array.isArray(discoveredModels)
+                  ? discoveredModels.find(
+                      (candidate) =>
+                        findReportedPiModel(modelSelection.model, [candidate]) !== undefined,
+                    )
+                  : undefined,
+                yield* input.defaultReasoningLevel ?? Effect.succeed(DEFAULT_REASONING_LEVEL),
+              ));
         if (
-          thinking !== undefined &&
-          thinking !== appliedThinking &&
-          PI_THINKING_LEVELS.has(thinking)
+          effectiveThinking !== undefined &&
+          effectiveThinking !== appliedThinking &&
+          PI_THINKING_LEVELS.has(effectiveThinking)
         ) {
-          yield* request({ type: "set_thinking_level", level: thinking });
-          appliedThinking = thinking;
+          yield* request({ type: "set_thinking_level", level: effectiveThinking });
+          appliedThinking = effectiveThinking;
         }
         const requestedTier = getModelSelectionStringOptionValue(modelSelection, "serviceTier");
         const serviceTier =

@@ -1,6 +1,7 @@
 import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
+  type DefaultReasoningLevel,
   ChatAttachment,
   CheckpointId,
   MessageId,
@@ -589,6 +590,11 @@ export interface ProviderAdapterV2OpenSessionInput {
   readonly promptSuggestions?: Effect.Effect<boolean>;
   /** Labs flag, read live: compact a thread's context beside the turn, where the provider can. */
   readonly backgroundCompaction?: Effect.Effect<boolean>;
+  /**
+   * The server-wide level a thread without an explicit reasoning level starts on, read live.
+   * Absent reads as the built-in default.
+   */
+  readonly defaultReasoningLevel?: Effect.Effect<DefaultReasoningLevel>;
   /** The user's instruction files; the adapter calls it when it starts a native session. */
   readonly userInstructions?: LoadUserInstructions;
   readonly resumeFromSession?: OrchestrationV2ProviderSession;
@@ -833,6 +839,12 @@ export interface ProviderAdapterV2SessionRuntime {
     accept?: (event: ProviderAdapterV2Event) => boolean,
   ) => Effect.Effect<ProviderAdapterV2EventSubscription>;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  /**
+   * True once the program that started this session has been replaced on disk (an update). The
+   * manager reopens an idle session that reports it, so the next run starts the new program;
+   * a session with a run in flight finishes on the old one.
+   */
+  readonly executableReplaced?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,

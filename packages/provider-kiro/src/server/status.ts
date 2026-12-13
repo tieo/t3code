@@ -258,6 +258,9 @@ const KIRO_EFFORT_LABELS: Readonly<Record<string, string>> = {
   max: "Max",
 };
 
+export const kiroModelOffersEffort = (modelId: string): boolean =>
+  KIRO_MODEL_EFFORT[modelId] !== undefined;
+
 function kiroModelCapabilities(modelId: string): ModelCapabilities {
   const effort = KIRO_MODEL_EFFORT[modelId];
   if (effort === undefined) return EMPTY_CAPABILITIES;

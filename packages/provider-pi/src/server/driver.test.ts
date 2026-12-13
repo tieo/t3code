@@ -195,7 +195,7 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
   );
 
   it.effect.each([true])(
-    "limits discovered thinking defaults to the known active model, known=%s",
+    "starts every reasoning model on the server-wide default level, not Pi's own, known=%s",
     (known) =>
       Effect.gen(function* () {
         const { spawner } = yield* makePiSpawner({
@@ -225,9 +225,9 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
           ]),
           [
             ["default", []],
-            ["test/model", known ? ["high"] : []],
-            ["other/model", []],
-            ["test/other", []],
+            ["test/model", ["medium"]],
+            ["other/model", ["medium"]],
+            ["test/other", ["medium"]],
           ],
         );
       }),

@@ -14,6 +14,7 @@ import {
   type OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  DEFAULT_REASONING_LEVEL,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -585,6 +586,12 @@ export const layerWithOptions = (
         : serverSettings.value.getSettings.pipe(
             Effect.map((settings) => settings.backgroundCompactionEnabled),
             Effect.orElseSucceed(() => false),
+          );
+      const defaultReasoningLevel = Option.isNone(serverSettings)
+        ? Effect.succeed(DEFAULT_REASONING_LEVEL)
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => settings.defaultReasoningLevel),
+            Effect.orElseSucceed(() => DEFAULT_REASONING_LEVEL),
           );
       // Read per turn, so the feedback instruction follows the setting without a restart.
       const agentFeedbackMode = Option.isNone(serverSettings)
@@ -2745,6 +2752,74 @@ export const layerWithOptions = (
         },
       );
 
+      /** Closes an idle session unless that would lose background work, a live request or a listening agent server. */
+      const releaseWhenNothingWouldBeLost = Effect.fn(
+        "ProviderSessionManager.releaseWhenNothingWouldBeLost",
+      )(function* (entry: LiveSessionEntry, detail: string) {
+        const providerSessionId = entry.runtime.providerSessionId;
+        // Any activity during these reads bumps the generation and keeps the runtime.
+        const generation = entry.idleGeneration;
+        const hasPendingWork =
+          entry.runtime.hasPendingBackgroundWork === undefined
+            ? false
+            : yield* entry.runtime.hasPendingBackgroundWork.pipe(
+                Effect.catchCause(() => Effect.succeed(true)),
+              );
+        if (hasPendingWork || (yield* hasListeningAgentServerFor(entry.attachedThreadIds))) return;
+        // Checked under the request permit so a runless request mid-persist is not cancelled.
+        const hasUnfinishedRecords = Effect.forEach(entry.attachedThreadIds, (threadId) =>
+          projectionStore.getThreadRecords(threadId, ["runtimeRequests", "providerThreads"], {
+            runtimeRequestStatuses: ["pending"],
+          }),
+        ).pipe(
+          Effect.map((projections) =>
+            projections.some(
+              (projection) =>
+                projection.runtimeRequests.some(
+                  (request) =>
+                    request.responseCapability.type === "live" &&
+                    request.responseCapability.providerSessionId === providerSessionId,
+                ) ||
+                projection.providerThreads.some(
+                  (providerThread) =>
+                    providerThread.providerSessionId === providerSessionId &&
+                    (providerThread.pendingBackgroundTasks ?? []).length > 0,
+                ),
+            ),
+          ),
+          Effect.orElseSucceed(() => true),
+        );
+        yield* releaseEntry({
+          providerSessionId,
+          reason: "idle_timeout",
+          detail,
+          onlyIfIdleGeneration: generation,
+          keepIf: hasUnfinishedRecords,
+        }).pipe(logReleaseFailure(providerSessionId));
+      });
+
+      /** A session on a replaced executable reopens at the next run once idle, so an update takes effect without a restart. */
+      const releaseForReplacedExecutable = Effect.fn(
+        "ProviderSessionManager.releaseForReplacedExecutable",
+      )(function* (entry: LiveSessionEntry) {
+        if (
+          entry.runtime.executableReplaced === undefined ||
+          entry.runtime.canResumeAfterRestart === false ||
+          entry.busyTurns.size > 0
+        ) {
+          return;
+        }
+        // An unreadable executable keeps the session: a failed read is no evidence of an update.
+        const replaced = yield* entry.runtime.executableReplaced.pipe(
+          Effect.catchCause(() => Effect.succeed(false)),
+        );
+        if (!replaced) return;
+        yield* releaseWhenNothingWouldBeLost(
+          entry,
+          "The provider program was replaced; reopening the provider session.",
+        );
+      });
+
       const observeActivity = (
         providerSessionId: ProviderSessionId,
         activity: Effect.Effect<void, ProviderSessionActivityError>,
@@ -3591,6 +3666,8 @@ export const layerWithOptions = (
                 }
               }
               const key = sessionKey(input.providerSessionId);
+              const live = (yield* Ref.get(sessions)).get(key);
+              if (live !== undefined) yield* releaseForReplacedExecutable(live);
               const existing = (yield* Ref.get(sessions)).get(key);
               const target = {
                 providerSessionId: input.providerSessionId,
@@ -3651,6 +3728,7 @@ export const layerWithOptions = (
                     runtimePolicy: input.runtimePolicy,
                     promptSuggestions: promptSuggestionsEnabled,
                     backgroundCompaction: backgroundCompactionEnabled,
+                    defaultReasoningLevel,
                     userInstructions: userInstructionsFor(input.threadId),
                     ...(input.resumeFromSession === undefined
                       ? {}

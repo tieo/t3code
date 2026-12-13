@@ -604,7 +604,8 @@ describe("CodexAdapterV2 fork boundary", () => {
   );
 });
 
-const DEFAULT_CODEX_SETTINGS = Schema.decodeSync(CodexSettings)({});
+const decodeCodexSettings = Schema.decodeSync(CodexSettings);
+const DEFAULT_CODEX_SETTINGS = decodeCodexSettings({});
 const CHATGPT_SHARING_LIMIT_MESSAGE =
   "stream disconnected before completion: The ChatGPT user has reached their Subscription Sharing usage limit. Ask the user to try again after their usage limit resets or use an API key instead.";
 const CODEX_TEST_MODEL_SELECTION = {
@@ -1155,6 +1156,8 @@ describe("CodexAdapterV2 session initialize", () => {
     transcript: CodexReplay.CodexAppServerReplayTranscript,
     beforeEmitInbound?: CodexReplay.CodexAppServerReplayDriver["beforeEmitInbound"],
     compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"],
+    settings: CodexAdapterV2.CodexAdapterV2Options["settings"] = DEFAULT_CODEX_SETTINGS,
+    resolveRuntime?: CodexAdapterV2.CodexAdapterV2Options["resolveRuntime"],
   ) =>
     Effect.gen(function* () {
       const driver = yield* CodexReplay.makeReplayDriver(
@@ -1164,7 +1167,8 @@ describe("CodexAdapterV2 session initialize", () => {
       let initializeRequests = 0;
       const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
         instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
-        settings: DEFAULT_CODEX_SETTINGS,
+        ...(resolveRuntime === undefined ? {} : { resolveRuntime }),
+        settings,
         environment: {},
         ...(compatibility === undefined ? {} : { compatibility }),
         clientFactory: {
@@ -1221,6 +1225,61 @@ describe("CodexAdapterV2 session initialize", () => {
 
   const replayPreamble = (nativeThreadId: string) =>
     codexReplayPreamble({ nativeThreadId, nativeTurnId: "unused", prompt: "unused" });
+
+  // The Codex on PATH was updated while T3 kept the app-server it had started from the old one.
+  it.effect("reports its program replaced once the Codex it started from is swapped", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const root = yield* fileSystem.makeTempDirectoryScoped();
+      const binary = `${root}/codex`;
+      const fakeCodex = (version: string) => `#!/bin/sh\necho "codex-cli ${version}"\n`;
+      yield* fileSystem.writeFileString(binary, fakeCodex("0.173.0"));
+      yield* fileSystem.chmod(binary, 0o755);
+      const session = yield* openReplaySession(
+        makeCodexReplayTranscript({ scenario: "executable-replaced", entries: [] }),
+        undefined,
+        undefined,
+        decodeCodexSettings({ binaryPath: binary }),
+      );
+
+      assert.isFalse(yield* session.runtime.executableReplaced!);
+      yield* fileSystem.writeFileString(binary, `${fakeCodex("0.177.3")}# longer\n`);
+      assert.isTrue(yield* session.runtime.executableReplaced!);
+
+      // Managed upgrades activate a different path while the leased binary stays on disk.
+      let activePath: string | null = binary;
+      const managed = yield* openReplaySession(
+        makeCodexReplayTranscript({ scenario: "managed-executable-replaced", entries: [] }),
+        undefined,
+        undefined,
+        DEFAULT_CODEX_SETTINGS,
+        Effect.succeed({
+          config: decodeCodexSettings({ setupMode: "managed", binaryPath: binary }),
+          environment: {},
+          revision: "test",
+          currentExecutablePath: Effect.sync(() => activePath),
+        }),
+      );
+      assert.isFalse(yield* managed.runtime.executableReplaced!);
+      activePath = null;
+      assert.isFalse(yield* managed.runtime.executableReplaced!);
+      activePath = `${root}/next-codex`;
+      yield* fileSystem.writeFileString(activePath, fakeCodex("0.178.0"));
+      yield* fileSystem.chmod(activePath, 0o755);
+      assert.isTrue(yield* managed.runtime.executableReplaced!);
+      assert.isTrue(yield* fileSystem.exists(binary));
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
   it.effect("sends one initialize when two threads start on a fresh session at once", () =>
     Effect.gen(function* () {

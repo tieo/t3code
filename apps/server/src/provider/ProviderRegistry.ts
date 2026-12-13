@@ -1,4 +1,6 @@
 import {
+  DEFAULT_REASONING_LEVEL,
+  type DefaultReasoningLevel,
   defaultInstanceIdForDriver,
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
@@ -31,6 +33,10 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  withDefaultReasoningLevel,
+  withDefaultReasoningLevelModels,
+} from "@t3tools/shared/reasoningDefault";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { ProviderDriverError } from "./Errors.ts";
@@ -226,12 +232,23 @@ export function upsertProviderWorkspaceSnapshot(
   provider: ServerProvider,
   cwd: string,
   scopedSnapshot: ProviderWorkspaceSnapshot,
+  /** The server-wide default reasoning level the workspace's own model lists start on. */
+  reasoningLevel: DefaultReasoningLevel = DEFAULT_REASONING_LEVEL,
 ): ServerProvider {
   const previousSnapshot = provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
-  const optionDescriptors = scopedSnapshot.optionDescriptors ?? previousSnapshot?.optionDescriptors;
-  const models = scopedSnapshot.workspaceModelsPending
+  const scopedOptionDescriptors =
+    scopedSnapshot.optionDescriptors ?? previousSnapshot?.optionDescriptors;
+  const optionDescriptors =
+    scopedOptionDescriptors === undefined
+      ? undefined
+      : withDefaultReasoningLevel(scopedOptionDescriptors, reasoningLevel);
+  const scopedModels = scopedSnapshot.workspaceModelsPending
     ? previousSnapshot?.models
     : scopedSnapshot.workspaceModels;
+  const models =
+    scopedModels === undefined
+      ? undefined
+      : withDefaultReasoningLevelModels(scopedModels, reasoningLevel);
   const workspaceSnapshot = {
     cwd,
     checkedAt: scopedSnapshot.checkedAt,
@@ -533,6 +550,14 @@ export const layer = Layer.effect(
     );
     const serviceScope = yield* Effect.scope;
     const config = yield* ServerConfig.ServerConfig;
+    // Optional like ProviderSessionManager's read: a registry built without settings uses the built-in level.
+    const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+    const defaultReasoningLevel = Option.isNone(serverSettings)
+      ? Effect.succeed(DEFAULT_REASONING_LEVEL)
+      : serverSettings.value.getSettings.pipe(
+          Effect.map((settings) => settings.defaultReasoningLevel),
+          Effect.orElseSucceed(() => DEFAULT_REASONING_LEVEL),
+        );
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
@@ -1419,38 +1444,47 @@ export const layer = Layer.effect(
           instanceRegistry.getInstance(input.instanceId).pipe(
             Effect.flatMap((currentInstance) => {
               if (currentInstance !== instance) return Ref.get(providersRef);
-              return updateProviders((currentProviders) => {
-                // Read ownership inside the update so a newer claim cannot race publication.
-                if (Ref.getUnsafe(workspaceRefreshesRef).get(instance)?.get(input.cwd) !== token) {
-                  return currentProviders;
-                }
-                return currentProviders.map((candidate) => {
+              return Effect.flatMap(defaultReasoningLevel, (reasoningLevel) =>
+                updateProviders((currentProviders) => {
+                  // Read ownership inside the update so a newer claim cannot race publication.
                   if (
-                    candidate.instanceId !== input.instanceId ||
-                    !Equal.equals(workspaceSnapshotOf(candidate), scanBase)
+                    Ref.getUnsafe(workspaceRefreshesRef).get(instance)?.get(input.cwd) !== token
                   ) {
-                    return candidate;
+                    return currentProviders;
                   }
-                  const scanned = upsertProviderWorkspaceSnapshot(candidate, input.cwd, {
-                    ...scopedSnapshot,
-                    checkedAt: scannedAt,
-                    // Without driver command discovery, retain previous commands after failed health checks and retry.
-                    slashCommandsPending:
-                      scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
+                  return currentProviders.map((candidate) => {
+                    if (
+                      candidate.instanceId !== input.instanceId ||
+                      !Equal.equals(workspaceSnapshotOf(candidate), scanBase)
+                    ) {
+                      return candidate;
+                    }
+                    const scanned = upsertProviderWorkspaceSnapshot(
+                      candidate,
+                      input.cwd,
+                      {
+                        ...scopedSnapshot,
+                        checkedAt: scannedAt,
+                        // Without driver command discovery, retain previous commands after failed health checks and retry.
+                        slashCommandsPending:
+                          scopedSnapshot.slashCommandsPending ?? scopedSnapshot.status === "error",
+                      },
+                      reasoningLevel,
+                    );
+                    // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
+                    const rescanned = workspaceSnapshotOf(scanned);
+                    const held = heldBeforeWait ?? scanBase;
+                    return input.rescan &&
+                      !(
+                        Equal.equals(rescanned?.skills, held?.skills) &&
+                        Equal.equals(rescanned?.models, held?.models) &&
+                        Equal.equals(rescanned?.slashCommands, held?.slashCommands)
+                      )
+                      ? { ...scanned, workspaceRescannedAt: scannedAt }
+                      : scanned;
                   });
-                  // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
-                  const rescanned = workspaceSnapshotOf(scanned);
-                  const held = heldBeforeWait ?? scanBase;
-                  return input.rescan &&
-                    !(
-                      Equal.equals(rescanned?.skills, held?.skills) &&
-                      Equal.equals(rescanned?.models, held?.models) &&
-                      Equal.equals(rescanned?.slashCommands, held?.slashCommands)
-                    )
-                    ? { ...scanned, workspaceRescannedAt: scannedAt }
-                    : scanned;
-                });
-              });
+                }),
+              );
             }),
           ),
         ),
