@@ -11,7 +11,7 @@ import * as NodePath from "node:path";
 import { codexTranscript } from "./CodexTranscript.ts";
 import { piTranscript } from "./PiTranscript.ts";
 import type { EditorRow, ProviderTranscript, TranscriptChange } from "./ProviderTranscript.ts";
-import { joinLines, splitLines } from "./transcriptLines.ts";
+import { joinLines, type JsonRecord, parseJsonLine, splitLines } from "./transcriptLines.ts";
 import { replaceFile, withPathLock } from "./atomicReplace.ts";
 import { PAGE_SIZE, revisionOf, TranscriptEditRefusal } from "./transcriptEdit.ts";
 
@@ -50,6 +50,36 @@ const toSessionRow = (row: EditorRow): SessionEditorRow => {
 
 const readLines = async (path: string) => splitLines(await NodeFSP.readFile(path));
 
+async function readFileRows(path: string, writer: ProviderTranscript) {
+  const records: Array<JsonRecord | null> = [];
+  const parts: Buffer[] = [];
+  const consume = (tail: Buffer) => {
+    const line = parts.length === 0 ? tail : Buffer.concat([...parts, tail]);
+    parts.length = 0;
+    const record = parseJsonLine(line);
+    records.push(record && writer.projectRecord ? writer.projectRecord(record) : record);
+  };
+  const file = await NodeFSP.open(path, "r");
+  try {
+    const chunk = Buffer.allocUnsafe(1024 * 1024);
+    for (;;) {
+      const { bytesRead } = await file.read(chunk);
+      if (bytesRead === 0) break;
+      const bytes = chunk.subarray(0, bytesRead);
+      let start = 0;
+      for (let end = bytes.indexOf(10); end !== -1; end = bytes.indexOf(10, start)) {
+        consume(bytes.subarray(start, end));
+        start = end + 1;
+      }
+      if (start < bytesRead) parts.push(Buffer.from(bytes.subarray(start)));
+    }
+    if (parts.length > 0) consume(Buffer.alloc(0));
+    return writer.readRecords(records);
+  } finally {
+    await file.close();
+  }
+}
+
 /** The rows of one provider history file, newest first, in the shape the Claude read returns. */
 export async function readWithWriter(
   path: string,
@@ -58,7 +88,7 @@ export async function readWithWriter(
   limit = PAGE_SIZE,
 ): Promise<Omit<SessionEditorReadResult, "copies">> {
   const info = await NodeFSP.stat(path);
-  const { rows, unreadableLines } = writer.readRows(await readLines(path));
+  const { rows, unreadableLines } = await readFileRows(path, writer);
   const shown = rows.filter(
     (row) => editorKinds.has(row.kind) && rowIndex(row) < (before ?? Infinity),
   );
@@ -84,9 +114,7 @@ export async function readEntryWithWriter(
   writer: ProviderTranscript,
   uuid: string,
 ): Promise<string | null> {
-  const row = writer
-    .readRows(await readLines(path))
-    .rows.find((candidate) => candidate.id === uuid);
+  const row = (await readFileRows(path, writer)).rows.find((candidate) => candidate.id === uuid);
   return row === undefined ? null : (row.text ?? "");
 }
 

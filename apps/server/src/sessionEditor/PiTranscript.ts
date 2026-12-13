@@ -240,7 +240,10 @@ export const piTranscript: ProviderTranscript = {
   provider: "pi",
 
   readRows(lines): ReadRowsResult {
-    const records = lines.map(parseJsonLine);
+    return piTranscript.readRecords(lines.map(parseJsonLine));
+  },
+
+  readRecords(records) {
     const rows: Array<EditorRow> = [];
     for (const entry of activeBranch(entriesOf(records))) {
       const described = describe(entry);
