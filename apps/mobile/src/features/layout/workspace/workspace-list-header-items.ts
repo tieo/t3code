@@ -68,9 +68,6 @@ export function createWorkspaceListHeaderItems(input: {
               msg`Zen overview, ${{ count: input.zenOverview.count }} waiting`,
             ),
             icon: sfSymbolIcon("water.waves"),
-            ...(input.zenOverview.count > 0
-              ? { badge: { value: String(input.zenOverview.count) } }
-              : {}),
             onPress: input.zenOverview.onPress,
           }),
         ]
