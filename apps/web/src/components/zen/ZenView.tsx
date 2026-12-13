@@ -379,19 +379,24 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
           <div className="hidden sm:block sm:flex-1" />
           {!queueOpen && topic ? (
             <>
-              <Button
-                size="icon-sm"
-                variant="ghost-muted"
-                aria-label={gt`Previous item`}
-                onClick={() => step(-1)}
-              >
-                <ChevronLeftIcon />
-              </Button>
-              <Button size="sm" variant="ghost" aria-label={gt`Next`} onClick={() => step(1)}>
-                <span className="hidden min-[380px]:inline">{gt`Next`}</span>
-                <ChevronRightIcon />
-              </Button>
-              {topic.sessionEnded === null ? (
+              {active.length > 1 ? (
+                <>
+                  {" "}
+                  <Button
+                    size="icon-sm"
+                    variant="ghost-muted"
+                    aria-label={gt`Previous item`}
+                    onClick={() => step(-1)}
+                  >
+                    <ChevronLeftIcon />
+                  </Button>
+                  <Button size="sm" variant="ghost" aria-label={gt`Next`} onClick={() => step(1)}>
+                    <span className="hidden min-[380px]:inline">{gt`Next`}</span>
+                    <ChevronRightIcon />
+                  </Button>
+                </>
+              ) : null}
+              {!decision && topic.sessionEnded === null ? (
                 <Button
                   size="icon-sm"
                   variant="ghost-muted"
