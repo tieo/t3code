@@ -20,4 +20,17 @@ function selectSuites(names, receipt, fingerprint, changes, ci) {
   return names.filter((name) => affected.includes(name));
 }
 
-module.exports = { selectSuites };
+function validationSuites(names, receipt, sha, fingerprint) {
+  if (
+    !receipt ||
+    receipt.sha !== sha ||
+    receipt.fingerprint !== fingerprint ||
+    !Array.isArray(receipt.passed) ||
+    new Set(receipt.passed).size !== receipt.passed.length ||
+    !receipt.passed.every((name) => names.includes(name))
+  )
+    return names;
+  return names.filter((name) => !receipt.passed.includes(name));
+}
+
+module.exports = { selectSuites, validationSuites };
