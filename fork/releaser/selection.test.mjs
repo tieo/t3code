@@ -41,3 +41,23 @@ test("incomplete evidence, missing owners and unknown inputs select everything",
     NodeAssert.deepEqual(plan([input]), names);
   }
 });
+
+test("validation only credits suites passed at the exact revision and toolchain", () => {
+  const passed = ["@t3tools/web", "@t3tools/scripts"];
+  const proof = { ...evidence, passed };
+  const remaining = (receipt) =>
+    selection.validationSuites(names, receipt, evidence.sha, evidence.fingerprint);
+  NodeAssert.deepEqual(
+    remaining(proof),
+    names.filter((name) => !passed.includes(name)),
+  );
+  for (const receipt of [
+    null,
+    {},
+    { ...proof, sha: "c".repeat(40) },
+    { ...proof, fingerprint: "old" },
+    { ...proof, passed: ["unknown"] },
+    { ...proof, passed: [...passed, ...passed] },
+  ])
+    NodeAssert.deepEqual(remaining(receipt), names);
+});

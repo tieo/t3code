@@ -343,18 +343,34 @@ function suitePlan(
         ]),
       )
       .digest("hex");
-    const record = () => {
+    const partial = file + "." + sha;
+    const save = (destination: string, passed: string[]) => {
       if (!clean() || git("rev-parse", "HEAD") !== sha) {
         log("Skipping suite evidence for a changed worktree.");
         return;
       }
-      const tmp = file + "." + NodeCrypto.randomUUID();
-      NodeFS.writeFileSync(tmp, JSON.stringify({ sha, fingerprint, passed: names }), {
+      const tmp = destination + "." + NodeCrypto.randomUUID();
+      NodeFS.writeFileSync(tmp, JSON.stringify({ sha, fingerprint, passed }), {
         flag: "wx",
       });
-      NodeFS.renameSync(tmp, file);
-      log(`Recorded ${names.length} passing workspace suites at ${sha}.`);
+      NodeFS.renameSync(tmp, destination);
+      log(`Recorded ${passed.length} passing workspace suites at ${sha}.`);
     };
+    const record = () => {
+      save(file, names);
+      NodeFS.rmSync(partial, { force: true });
+    };
+    if (values.has("validate-only") && NodeFS.existsSync(partial)) {
+      const { validationSuites } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
+      const remaining: string[] = validationSuites(
+        names,
+        JSON.parse(NodeFS.readFileSync(partial, "utf8")),
+        sha,
+        fingerprint,
+      );
+      log(`Validation needs ${remaining.length} of ${names.length} suites at ${sha}.`);
+      return { selected: suites.filter(({ name }) => remaining.includes(name)), record };
+    }
     if (values.has("full") || !NodeFS.existsSync(file)) return { selected: suites, record };
     try {
       const receipt = JSON.parse(NodeFS.readFileSync(file, "utf8"));
@@ -376,7 +392,14 @@ function suitePlan(
         log(
           `Reusing ${suites.length - selected.length} of ${suites.length} suites from ${receipt.sha}. Running: ${runNames.join(", ") || "none"}.`,
         );
-        return { selected, record: full.record };
+        return {
+          selected,
+          record: () =>
+            save(
+              partial,
+              selected.map(({ name }) => name),
+            ),
+        };
       }
     } catch (error) {
       log(`No usable suite evidence: ${String(error)}. Running all suites.`);
@@ -426,7 +449,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   const suites = releaseSuites(cwd);
   if (values.has("validate-only")) {
     const plan = suitePlan(suites, values, publicConfig);
-    const failed = await runSuites(suites, cwd, env, logDir);
+    const failed = await runSuites(plan.selected, cwd, env, logDir);
     if (failed.length > 0) {
       throw new Error(`Post-publication validation failed:\n${failed.join("\n")}`);
     }
@@ -837,29 +860,36 @@ async function release(values: Map<string, string | true>): Promise<void> {
 
   const node = heavyHostNode(host);
   const output = await new Promise<string>((resolve, reject) => {
+    const batch = values.has("batch-validation") && values.has("validate-only");
     const child = NodeChildProcess.spawn(
-      "ssh",
+      batch ? "remote-run" : "ssh",
       [
-        host,
-        "heavy-queue",
-        "run",
-        "--agent",
-        agent,
-        "--mem",
-        mem,
-        "--cpu",
-        String(BUILD_CPUS),
-        // The suites hold browser timings: run on the host's kept cores, fenced from other work.
-        "--quiet",
-        // Jobs queued behind a release keep off the room it waits for.
-        ...(values.has("validate-only") ? [] : ["--priority", "release"]),
-        "--max-queue-minutes",
-        String(MAX_QUEUE_MINUTES),
-        "--label",
-        `fork-${values.has("validate-only") ? "validation" : "release"}-${sha.slice(0, 7)}`,
+        ...(batch
+          ? ["--host", host, "--mem", mem, "--queue-minutes", String(MAX_QUEUE_MINUTES)]
+          : [
+              host,
+              "heavy-queue",
+              "run",
+              "--agent",
+              agent,
+              "--mem",
+              mem,
+              "--cpu",
+              String(BUILD_CPUS),
+              // The suites hold browser timings: run on the host's kept cores, fenced from other work.
+              "--quiet",
+              // Jobs queued behind a release keep off the room it waits for.
+              ...(values.has("validate-only") ? [] : ["--priority", "release"]),
+              "--max-queue-minutes",
+              String(MAX_QUEUE_MINUTES),
+              "--label",
+              `fork-${values.has("validate-only") ? "validation" : "release"}-${sha.slice(0, 7)}`,
+            ]),
         "--",
         node,
-        `${toolDir}/release.ts`,
+        batch
+          ? NodePath.join(read("ssh", [host, "pwd"]), toolDir, "release.ts")
+          : `${toolDir}/release.ts`,
         "build",
         "--sha",
         sha,
@@ -934,6 +964,9 @@ async function release(values: Map<string, string | true>): Promise<void> {
           ["dry-run", true],
           ["full", true],
           ["validate-only", true],
+          ...(output.includes("]   @t3tools/web: passed in ")
+            ? [["batch-validation", true] as const]
+            : []),
         ]),
       );
     }
