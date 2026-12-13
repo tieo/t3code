@@ -96,6 +96,16 @@ describe("zenOverviewCloseTarget", () => {
     expect(zenOverviewCloseTarget(zenOverviewSearchFromUrl(raw), keys)).toEqual(expected);
   });
 
+  it("keeps the slash shortcut's focus request only for a queue opened from Zen", () => {
+    expect(zenOverviewSearchFromUrl({ from: "zen", card: "a", focus: "search" })).toEqual({
+      from: "zen",
+      card: "a",
+      focus: "search",
+    });
+    expect(zenOverviewSearchFromUrl({ focus: "search" })).toEqual({});
+    expect(zenOverviewSearchFromUrl({ from: "zen", focus: "unknown" })).toEqual({ from: "zen" });
+  });
+
   it("ignores a search it does not know", () => {
     expect(zenOverviewSearchFromUrl({ from: "elsewhere", card: 3 })).toEqual({});
   });

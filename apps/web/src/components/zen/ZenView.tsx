@@ -85,13 +85,6 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const cursor = useReading((state) => state.cursor);
   const topic = zenFocus(topics, cursor);
   const sectionTitle = useSectionTitle();
-  const searchRequested = useRef(false);
-  useLayoutEffect(() => {
-    if (queueOpen && searchRequested.current) {
-      searchRequested.current = false;
-      document.querySelector<HTMLInputElement>("[data-zen-search]")?.focus();
-    }
-  }, [queueOpen]);
   const phone = useMediaQuery("max-sm");
   const lastUndo = useZenStore((state) => state.machine.undo);
   const canUndo = useZenStore((state) => zenCanUndo(state.machine));
@@ -143,10 +136,14 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   };
   const leave = () => void navigate({ href: getMainAppHref() });
   const back = () => void navigate({ to: "/zen" });
-  const showQueue = () =>
+  const showQueue = (focusSearch = false) =>
     void navigate({
       to: "/zen/overview",
-      search: { from: "zen", ...(topic ? { card: topic.key } : {}) },
+      search: {
+        from: "zen",
+        ...(focusSearch ? { focus: "search" as const } : {}),
+        ...(topic ? { card: topic.key } : {}),
+      },
     });
   const mockState =
     mock.key === current?.key ? mock : { key: current?.key ?? null, full: false, index: 0 };
@@ -209,8 +206,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
     if (key === "/" || key === "q") {
       event.preventDefault();
       if (!queueOpen) {
-        searchRequested.current = key === "/";
-        showQueue();
+        showQueue(key === "/");
       } else if (key === "/")
         document.querySelector<HTMLInputElement>("[data-zen-search]")?.focus();
       return;
