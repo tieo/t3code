@@ -277,6 +277,17 @@ export const PeerLinkForwardPairingResult = Schema.Union([
 ]);
 export type PeerLinkForwardPairingResult = typeof PeerLinkForwardPairingResult.Type;
 
+/**
+ * A linked environment this environment forwards to the asking client now: it holds an unexpired
+ * session there and the client holds every scope of it, so `peerLinks.pairForward` without a code
+ * pairs the client at the forward.
+ */
+export const PeerLinkForward = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+});
+export type PeerLinkForward = typeof PeerLinkForward.Type;
+
 /** What a linking environment asks of the linked one, over the link, for one of its clients. */
 export const PeerLinkClientPairingRequest = Schema.Struct({
   /** The client's scopes on the linking environment. The credential never carries more. */

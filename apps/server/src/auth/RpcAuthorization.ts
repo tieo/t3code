@@ -117,6 +117,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.peerLinksSubscribeThread]: AuthOrchestrationReadScope,
   [WS_METHODS.peerLinksThreadHistoryPage]: AuthOrchestrationReadScope,
   [WS_METHODS.peerLinksThreadItem]: AuthOrchestrationReadScope,
+  // Lists only what the client could pair at with pairForward, which checks its own scope.
+  [WS_METHODS.peerLinksSubscribeForwards]: AuthOrchestrationReadScope,
   // Moving a thread drives the linked environment through this one's link.
   [WS_METHODS.threadHandoffOptions]: AuthOrchestrationReadScope,
   [WS_METHODS.threadHandoffPull]: AuthOrchestrationOperateScope,
