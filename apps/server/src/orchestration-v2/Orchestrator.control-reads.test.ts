@@ -1,3 +1,4 @@
+import { queuedJobBatch } from "./QueuedRunOrder.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
@@ -3323,6 +3324,78 @@ const seedActiveThread = (threadId: ThreadId, runId: RunId) =>
     return { run, sessionId, providerThreadId };
   });
 
+const jobReceiptCommand = (threadId: ThreadId, index: number) => {
+  const jobId = "t3job-" + String(index).padStart(12, "0");
+  const text = "T3 job " + jobId + " Full output: /logs/" + index;
+  return {
+    type: "message.dispatch",
+    commandId: CommandId.make("command:t3-job:" + jobId),
+    threadId,
+    messageId: MessageId.make("message:t3-job:" + jobId),
+    text,
+    attachments: [],
+    notification: {
+      source: { kind: "command" },
+      outcome: index === 2 ? "failed" : "completed",
+      summary: jobId,
+      detail: text,
+    },
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: "agent",
+    creationSource: "server",
+  } as const;
+};
+
+it.effect("recovers queued job receipts without crossing holds or changed settings", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:recover-jobs");
+    const { run } = yield* seedActiveThread(threadId, RunId.make("run:recover-jobs"));
+    const a = jobReceiptCommand(threadId, 5);
+    const b = jobReceiptCommand(threadId, 6);
+    yield* orchestrator.dispatch(a);
+    yield* orchestrator.dispatch(b);
+    const records = yield* projections.getThreadProjection(threadId);
+    const head = records.runs.find((r) => r.userMessageId === a.messageId);
+    const next = records.runs.find((r) => r.userMessageId === b.messageId);
+    const message = records.messages.find((m) => m.id === a.messageId);
+    assert.ok(head && next && message);
+    const group = (runs: readonly OrchestrationV2Run[]) =>
+      queuedJobBatch({ runs, messages: records.messages }, head, message);
+    assert.isUndefined(group([head]));
+    for (const change of [
+      { queueHeld: true },
+      { explicitQueue: true },
+      { freshContext: true },
+      { startedAt: run.requestedAt },
+      { providerInstanceId: ProviderInstanceId.make("second") },
+      { modelSelection: { ...modelSelection, model: "different" } },
+      { modelSelection: { ...modelSelection, options: [{ id: "effort", value: "high" }] } },
+    ])
+      assert.isUndefined(group([head, { ...next, ...change }]));
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("jobs:interrupted"),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      providerInstanceId: instanceId,
+      occurredAt: now,
+      payload: { ...run, status: "cancelled", completedAt: now },
+    });
+    yield* orchestrator.resumeQueuedRuns;
+    yield* orchestrator.resumeQueuedRuns;
+    const recovered = yield* projections.getThreadProjection(threadId);
+    assert.equal(
+      recovered.messages.find((m) => m.id === a.messageId)?.text,
+      a.text + "\n\n" + b.text,
+    );
+    assert.equal(recovered.runs.filter((r) => r.status === "starting").length, 1);
+    assert.equal(recovered.runs.find((r) => r.id === next.id)?.status, "cancelled");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("dequeues consecutive job receipts once and stops at a user message", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -3330,27 +3403,7 @@ it.effect("dequeues consecutive job receipts once and stops at a user message", 
     const eventSink = yield* EventSink.EventSinkV2;
     const threadId = ThreadId.make("thread:jobs");
     const { run } = yield* seedActiveThread(threadId, RunId.make("run:jobs"));
-    const job = (index: number) => {
-      const jobId = "t3job-" + String(index).padStart(12, "0");
-      const text = "T3 job " + jobId + " Full output: /logs/" + index;
-      return {
-        type: "message.dispatch",
-        commandId: CommandId.make("command:t3-job:" + jobId),
-        threadId,
-        messageId: MessageId.make("message:t3-job:" + jobId),
-        text,
-        attachments: [],
-        notification: {
-          source: { kind: "command" },
-          outcome: index === 2 ? "failed" : "completed",
-          summary: jobId,
-          detail: text,
-        },
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      } as const;
-    };
+    const job = (index: number) => jobReceiptCommand(threadId, index);
     yield* orchestrator.dispatch(job(1));
     yield* orchestrator.dispatch(job(2));
     yield* orchestrator.dispatch({
