@@ -6,7 +6,7 @@ import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import { readAloudController } from "../read-aloud/playback";
 import { zenTranscript, zenMove, zenTopics } from "@t3tools/client-runtime/state/zen-overview";
 import { LegendList } from "@legendapp/list/react-native";
-import { canSee, formatEta, type ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
+import { canSee, type ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
 import type { ZenOverviewRow as Row } from "@t3tools/client-runtime/state/zen-overview";
 import {
   StackActions,
@@ -27,7 +27,6 @@ import { useHardwareBack } from "../../lib/backHandler";
 import { useZenColors } from "./ZenStyle";
 import { ZenQueueRow } from "./ZenQueueRow";
 import { groupZenTopics, sectionOrder, zenViewKey, type Section } from "./zenSections";
-import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { m } from "../../i18n/messages";
 import { useAppActive } from "../../lib/appState";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -36,7 +35,6 @@ import { serverEnvironment } from "../../state/server";
 import { startOpeningEnvironmentThread } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildHomeListFilterMenuItems } from "../home/home-list-filter-menu";
-import { openSettings } from "../settings/settings-navigation";
 import { createItemReporter, SEEN_BATCH_MS, type ItemReport } from "./zenSeen";
 import { ZenOverviewRow } from "./ZenOverviewRow";
 import { useZenOverview } from "./useZenOverview";
@@ -99,8 +97,10 @@ function NavigationAction(props: { label: string; onPress: () => void; disabled?
 export function ZenOverviewRouteScreen() {
   const gt = useGT();
   const navigation = useNavigation();
-  const locale = useFormattingLocale();
-  const fromChat = useNavigationState((state) => state.routes[state.index - 1]?.name === "Thread");
+  const fromChat = useNavigationState((state) => {
+    const previous = state.routes[state.index - 1];
+    return previous?.name === "Thread" ? previous.params : undefined;
+  });
   const { overview, hosts, unknownMachines, now } = useZenOverview();
   const shownNames = hosts.options
     .filter((option) => hosts.shown.includes(option.environmentId))
@@ -133,7 +133,16 @@ export function ZenOverviewRouteScreen() {
   const groups = groupZenTopics(topics, deferred, views);
   const actions = groups.get("need") ?? [];
   // Undefined waits for the first actionable topic. Null is an explicit return to the queue.
-  const initial = actions[0] ?? groups.get("res")?.[0];
+  const initial =
+    (fromChat && "threadId" in fromChat && "environmentId" in fromChat
+      ? actions.find(
+          ({ thread }) =>
+            thread.threadId === fromChat.threadId &&
+            thread.environmentId === fromChat.environmentId,
+        )
+      : undefined) ??
+    actions[0] ??
+    groups.get("res")?.[0];
   if (detail === undefined && initial) {
     setDetail(initial.key);
     setReview(delivery?.[initial.key]?.option ?? null);
@@ -197,8 +206,8 @@ export function ZenOverviewRouteScreen() {
   const move = (action: Parameters<typeof zenMove>[2]) => {
     const next = zenMove(topics, { ...cursor, key: current?.key ?? null }, action);
     zenReading.move(next);
-    setReview(null);
-    setDetail(action === "undo" ? next.key : null);
+    setReview(next.key ? (delivery?.[next.key]?.option ?? null) : null);
+    setDetail(next.key);
     setOffset(0);
   };
   const rows: ListRow[] = [];
@@ -206,7 +215,7 @@ export function ZenOverviewRouteScreen() {
     for (const section of sectionOrder) {
       const items = groups.get(section);
       if (!items?.length) continue;
-      const fold = section !== "need" && section !== "res";
+      const fold = section !== "need";
       const show = !fold || expanded.includes(section);
       rows.push({
         kind: "section",
@@ -281,7 +290,7 @@ export function ZenOverviewRouteScreen() {
             onPress={() => hosts.show(null)}
           />
         )}
-        {index && canUndo ? (
+        {!reviewing && canUndo ? (
           <NavigationAction label={gt`Undo`} onPress={() => move("undo")} />
         ) : null}
         {visibleAudio && transcript?.markdown ? (
@@ -326,34 +335,6 @@ export function ZenOverviewRouteScreen() {
         </View>
       )}
       {index &&
-        overview.limits.map((limit) => (
-          <Pressable
-            key={`${limit.environmentId}:${limit.key}`}
-            accessibilityRole="button"
-            accessibilityHint={gt`Opens usage and limits`}
-            onPress={() => openSettings(navigation, "SettingsUsage")}
-            className="min-h-8 flex-row items-center gap-2 rounded-lg bg-warning px-2.5 py-1.5 active:opacity-70"
-          >
-            <SymbolView name="bolt" size={13} tintColorClassName="accent-warning-foreground" />
-            <Text textRole="label" className="font-t3-medium text-warning-foreground">
-              {limit.provider}
-            </Text>
-            <View className="flex-1" />
-            <Text textRole="label" className="text-warning-foreground">
-              {limit.eta === undefined
-                ? gt({ context: "a provider's usage limit is reached" })`Limited`
-                : gt`Limited · resets ${{
-                    time: formatEta({
-                      eta: limit.eta,
-                      etaKind: limit.etaKind ?? "estimate",
-                      now,
-                      locale,
-                    }),
-                  }}`}
-            </Text>
-          </Pressable>
-        ))}
-      {index &&
         overview.global.map((item) => (
           <View
             key={`${item.environmentId}:${item.itemId}`}
@@ -382,8 +363,7 @@ export function ZenOverviewRouteScreen() {
     !actions.length &&
     !canUndo &&
     !groups.has("res") &&
-    !overview.global.length &&
-    !overview.limits.length;
+    !overview.global.length;
   const firstHistory = groups.has("viewed") ? "viewed" : "unknown";
   return (
     <View collapsable={false} className="flex-1" style={{ backgroundColor: colors.bg }}>
