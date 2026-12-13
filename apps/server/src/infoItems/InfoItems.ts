@@ -1373,7 +1373,11 @@ const make = Effect.gen(function* () {
           // An inferred item the user called no result is gone.
           sql`NOT (source = 'inferred' AND done_at IS NOT NULL)`,
         ]),
-        sql`ORDER BY created_at DESC, rowid DESC LIMIT ${LIVE_INFO_LIMIT}`,
+        // Apply priority before the snapshot limit so routine traffic cannot evict a decision.
+        sql`ORDER BY CASE
+              WHEN done_at IS NULL AND kind IN ('decide', 'act', 'secret') THEN 0
+              WHEN zen_context IS NOT NULL AND seen_at IS NULL AND done_at IS NULL THEN 1
+              ELSE 2 END, created_at DESC, rowid DESC LIMIT ${LIVE_INFO_LIMIT}`,
       );
       const keys = [...new Set(rows.flatMap((row) => (row.key === null ? [] : [row.key])))];
       const earlier =
