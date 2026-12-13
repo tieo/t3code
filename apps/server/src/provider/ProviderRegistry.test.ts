@@ -829,6 +829,54 @@ it.layer(
       );
     });
 
+    it("starts a workspace's own models on the server-wide default reasoning level", () => {
+      const provider = {
+        instanceId: ProviderInstanceId.make("codex"),
+        driver: ProviderDriverKind.make("codex"),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-03-25T00:00:00.000Z",
+        version: "1.0.0",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      } satisfies ServerProvider;
+      const workspaceModel = {
+        slug: "project-model",
+        name: "Project Model",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "reasoningEffort",
+              label: "Reasoning",
+              type: "select",
+              options: [
+                { id: "low", label: "Low", isDefault: true },
+                { id: "medium", label: "Medium" },
+                { id: "high", label: "High" },
+              ],
+              currentValue: "low",
+            },
+          ],
+        },
+      } satisfies ServerProvider["models"][number];
+      const result = ProviderRegistry.upsertProviderWorkspaceSnapshot(
+        provider,
+        "/project",
+        {
+          ...provider,
+          workspaceModels: [workspaceModel],
+        } satisfies ProviderWorkspaceSnapshot,
+        "high",
+      );
+      const descriptor =
+        result.workspaceSnapshots?.[0]?.models?.[0]?.capabilities?.optionDescriptors?.[0];
+      assert.equal(descriptor?.type === "select" ? descriptor.currentValue : undefined, "high");
+    });
+
     it("stores workspace skills, commands and options without changing machine metadata", () => {
       const provider = {
         instanceId: ProviderInstanceId.make("codex"),

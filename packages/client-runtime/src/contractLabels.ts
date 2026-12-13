@@ -4,6 +4,7 @@
  */
 import {
   type BrowserImportFailureReason,
+  DefaultReasoningLevel,
   isRuntimeModeAbove,
   managedCapabilityDenial as contractsManagedCapabilityDenial,
   managedUpdatesDenial as contractsManagedUpdatesDenial,
@@ -20,6 +21,20 @@ import {
 import type { IdleCompactionMode } from "@t3tools/contracts/settings";
 import { mFallback, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
+
+const reasoningLabels: Record<DefaultReasoningLevel, string | Msg> = {
+  low: msg("Low"),
+  medium: msg("Medium"),
+  high: msg("High"),
+  xhigh: msg("Extra High"),
+  max: msg("Max"),
+  ultra: msg("Ultra"),
+};
+
+export const DEFAULT_REASONING_CHOICES = DefaultReasoningLevel.literals.map((value) => ({
+  value,
+  title: reasoningLabels[value],
+}));
 
 // Contracts decides each stage's English label; this table only makes that text translatable.
 const WORKTREE_SETUP_STAGE_LABELS: Readonly<Record<string, string>> = {

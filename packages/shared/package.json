@@ -96,6 +96,10 @@
       "types": "./src/model.ts",
       "import": "./src/model.ts"
     },
+    "./reasoningDefault": {
+      "types": "./src/reasoningDefault.ts",
+      "import": "./src/reasoningDefault.ts"
+    },
     "./advertisedEndpoint": {
       "types": "./src/advertisedEndpoint.ts",
       "import": "./src/advertisedEndpoint.ts"
