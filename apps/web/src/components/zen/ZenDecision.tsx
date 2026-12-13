@@ -1,0 +1,136 @@
+import type { ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
+import type { ZenOverviewRow } from "@t3tools/client-runtime/state/zen-overview";
+import { zenNarration } from "@t3tools/client-runtime/state/zen-overview";
+import { ZenListen } from "./ZenListen";
+import { useGT } from "gt-react";
+import { MessageCircleQuestionIcon, ReplyIcon } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import { useThreadShell } from "~/state/entities";
+import { serverEnvironment } from "~/state/server";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { Button } from "../ui/button";
+import { ZenFollowUp } from "./ZenContext";
+import { ZenDock } from "./ZenDock";
+import { ZenOption } from "./ZenOption";
+import { readOptionLabel } from "./zen.logic";
+import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
+
+export function ZenDecision({
+  row,
+  item,
+  later,
+}: {
+  row: ZenOverviewRow;
+  item: ClientInfoItem;
+  later: ReactNode;
+}) {
+  const gt = useGT();
+  const thread = useThreadShell(row.top?.subagent?.thread ?? row.thread);
+  const [asking, setAsking] = useState(false);
+  const key = JSON.stringify([item.environmentId, item.itemId]);
+  const draft = useReading((state) => state.drafts[key]);
+  const answer = useAtomCommand(serverEnvironment.answerInfoItem);
+  const reply = draft?.reply ?? "";
+  const locked = draft?.status === "sending" || draft?.status === "sent";
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const edit = (value: string) =>
+    editZenDraft(key, { reply: value, option: undefined, status: undefined });
+  const speech = useTextFieldSpeech({
+    environmentId: item.environmentId,
+    projectId: thread?.projectId,
+    ownerKey: key,
+    text: reply,
+    textareaRef,
+    onTextChange: edit,
+    disabled: locked || asking,
+    offerSetup: true,
+  });
+  const blocked = locked || speech.blocksSubmission;
+  const send = (option?: string) => {
+    if (blocked || (!option && !reply.trim())) return;
+    editZenDraft(key, { option });
+    void sendZenDraft(
+      key,
+      () =>
+        answer({
+          environmentId: item.environmentId,
+          input: { itemId: item.itemId, ...(option ? { option } : { reply }) },
+        }),
+      { ...item, state: "done", answer: option ?? reply },
+    );
+  };
+  const options = item.options ?? [];
+  const labels = options.map(readOptionLabel);
+  const explicit = labels.findIndex((label) => label.recommended);
+  return (
+    <div className="grid min-w-0 gap-2">
+      {options.map((value, index) => {
+        const label = labels[index]!;
+        const recommended = index === (explicit < 0 ? 0 : explicit);
+        return (
+          <ZenOption
+            key={value}
+            index={index}
+            label={label.label}
+            recommended={recommended}
+            certainty={label.certainty}
+            multiSelect={false}
+            state={draft?.option === value && locked ? "sending" : "idle"}
+            disabled={blocked || asking || !!reply.trim()}
+            onSelect={() => send(value)}
+          />
+        );
+      })}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center">
+          {later}
+          <ZenListen id={row.key} lines={zenNarration(row)} />
+        </div>
+        {thread ? (
+          <Button
+            size="sm"
+            variant="ghost-muted"
+            disabled={blocked}
+            onClick={() => setAsking(!asking)}
+          >
+            {asking ? (
+              <>
+                <ReplyIcon />
+                {gt`Your answer`}
+              </>
+            ) : (
+              <>
+                <MessageCircleQuestionIcon />
+                {gt`Ask for context`}
+              </>
+            )}
+          </Button>
+        ) : null}
+      </div>
+      {asking && thread ? (
+        <div className="flex rounded-2xl border bg-popover px-3 py-2">
+          <ZenFollowUp row={row} thread={thread} />
+        </div>
+      ) : (
+        <ZenDock
+          textareaRef={textareaRef}
+          value={reply}
+          onChange={edit}
+          onSubmit={() => send()}
+          placeholder={gt`Or write your own answer`}
+          label={gt`Your own answer`}
+          submitLabel={gt`Send answer`}
+          disabled={blocked}
+          pending={locked && !draft?.option}
+          voice={<TextFieldSpeechControls speech={speech} disabled={locked} />}
+        />
+      )}
+      {draft?.status === "failed" || draft?.status === "unknown" ? (
+        <span role="alert" className="text-sm text-destructive">
+          {draft.status === "unknown" ? gt`Delivery unknown` : gt`Failed`}
+        </span>
+      ) : null}
+    </div>
+  );
+}
