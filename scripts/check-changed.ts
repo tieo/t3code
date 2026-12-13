@@ -607,13 +607,22 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const present = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
   const code = present.filter((file) => CODE.test(file));
   const packages = readWorkspace();
-  const { affected, outputs } = decide(files, packages, false);
+  // Node runs the fork launcher outside every workspace tsconfig. Keep CI and
+  // release-suite selection conservative, including for any new sibling file.
+  const launcher = "fork/releaser/release.ts";
+  const selectionTest = "fork/releaser/selection.test.mjs";
+  const checkLauncher = present.includes(launcher) && (yield* fs.exists(inRoot(selectionTest)));
+  const workspaceFiles = files.filter(
+    (file) => file !== "fork/README.md" && !(checkLauncher && file === launcher),
+  );
+  const { affected, outputs } = decide(workspaceFiles, packages, false);
 
   // Changed test files, and the test files beside a changed source file
   // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
+  if (checkLauncher) tests.add(selectionTest);
   for (const test of yield* adjacentTests(root, code)) tests.add(test);
   for (const test of yield* dependentTests(root, code)) tests.add(test);
   for (const test of docReaderTests(files)) tests.add(test);

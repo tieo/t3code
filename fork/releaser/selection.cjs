@@ -33,4 +33,22 @@ function validationSuites(names, receipt, sha, fingerprint) {
   return names.filter((name) => !receipt.passed.includes(name));
 }
 
-module.exports = { selectSuites, validationSuites };
+// This set peaked at 2.26 GiB including installation. Suite count alone cannot
+// distinguish these checks from a browser or server suite.
+function smallValidationKey(remaining, fingerprint) {
+  const measured = [
+    "@t3tools/oxlint-plugin-t3code",
+    "@t3tools/task-cache",
+    "effect-acp",
+    "effect-codex-app-server",
+  ];
+  if (
+    remaining.length === measured.length &&
+    measured.every((name) => remaining.includes(name)) &&
+    /^[a-f0-9]{64}$/.test(fingerprint)
+  )
+    return fingerprint;
+  return undefined;
+}
+
+module.exports = { selectSuites, validationSuites, smallValidationKey };
