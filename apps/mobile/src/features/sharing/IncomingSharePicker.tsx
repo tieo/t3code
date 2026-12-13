@@ -93,8 +93,6 @@ function ChooseThread({
     placeholder: gt`Search threads`,
     accessibilityLabel: gt`Search threads`,
     clearAccessibilityLabel: gt`Clear thread search`,
-    mode: "inline" as const,
-    compactToolbar: true,
   };
   const inset = useSearchToolbarInset(search);
   const labels = useSavedEnvironmentLabels();
