@@ -240,7 +240,14 @@ interface Eta {
   readonly source: "agent" | "t3";
 }
 
-export const reminderHeader = "[T3 Code, not the user] Past their time:\n";
+const reminderHeader = "[T3 Code, not the user] Past their time:\n";
+export function reminderText(lines: readonly string[], hasRequests: boolean) {
+  if (!lines.length) return "";
+  const header = hasRequests
+    ? "[T3 Code, not the user] Overdue. For requests, open_item_progress with a new waitUntil or open_item_close when done.\n"
+    : reminderHeader;
+  return header + lines.join("\n");
+}
 
 export interface OwedOverdue {
   readonly itemId: OpenItemId;
@@ -1137,8 +1144,8 @@ const make = Effect.gen(function* () {
   );
   const currentReminder = Effect.fn("InfoItems.currentReminder")(
     function* (...[thread, id, text]: Parameters<InfoItems["Service"]["currentReminder"]>) {
-      const rows = yield* sql<{ line: string; live: number }>`
-        SELECT p.line, CASE WHEN p.wait_until IS NULL THEN EXISTS (
+      const rows = yield* sql<{ line: string; live: number; owed: number }>`
+        SELECT p.line, p.wait_until IS NOT NULL AS owed, CASE WHEN p.wait_until IS NULL THEN EXISTS (
           SELECT 1 FROM info_items WHERE item_id = p.item_id AND thread_id = p.thread_id
             AND replaced_by IS NULL AND ended_at IS NULL AND (kind != 'status' OR ${openStatus})
         ) ELSE EXISTS (
@@ -1147,10 +1154,16 @@ const make = Effect.gen(function* () {
             AND o.wait_until = p.wait_until
         ) END AS live FROM info_reminder_parts p
         WHERE p.message_id = ${id} AND p.thread_id = ${thread} ORDER BY p.position`;
-      const original = rows.map((row) => row.line).join("\n");
-      if (!rows.length || text !== reminderHeader + original) return text;
-      const lines = rows.filter((row) => row.live).map((row) => row.line);
-      return lines.length ? reminderHeader + lines.join("\n") : "";
+      if (!rows.length) return text;
+      // Reminders queued by earlier versions carry instructions in each stored line.
+      const legacy = text === reminderHeader + rows.map((row) => row.line).join("\n");
+      const render = (parts: typeof rows) =>
+        reminderText(
+          parts.map((part) => part.line),
+          !legacy && parts.some((part) => part.owed),
+        );
+      if (text !== render(rows)) return text;
+      return render(rows.filter((row) => row.live));
     },
     Effect.mapError(storageError("refresh queued reminder")),
   );
