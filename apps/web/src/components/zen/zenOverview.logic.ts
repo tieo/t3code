@@ -13,15 +13,20 @@ const HOUR = 60 * MINUTE;
 /** Where the overview was opened from: a Zen card, or anywhere else when absent. */
 export interface ZenOverviewSearch {
   readonly from?: "zen";
+  readonly focus?: "search";
   readonly card?: string;
 }
 
 export const zenOverviewSearchFromUrl = (raw: Record<string, unknown>): ZenOverviewSearch =>
   raw.from !== "zen"
     ? {}
-    : typeof raw.card === "string" && raw.card.length > 0 && raw.card.length <= 512
-      ? { from: "zen", card: raw.card }
-      : { from: "zen" };
+    : {
+        from: "zen",
+        ...(typeof raw.card === "string" && raw.card.length > 0 && raw.card.length <= 512
+          ? { card: raw.card }
+          : {}),
+        ...(raw.focus === "search" ? { focus: "search" } : {}),
+      };
 
 /**
  * Closing the overview returns to where it was opened from: the same Zen card, Zen itself when
