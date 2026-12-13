@@ -1,10 +1,4 @@
-import type {
-  EnvironmentId,
-  ModelSelection,
-  OrchestrationV2ThreadShell,
-  ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ModelSelection, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import {
   type ComposerModelPickBasis,
   type ComposerModelPickReconciliation,
@@ -24,21 +18,15 @@ import type { EnvironmentShellState, EnvironmentThreadShell } from "./shell.ts";
  * server continues it on.
  */
 export function threadPickAppliesNow(
-  thread: Pick<OrchestrationV2ThreadShell, "modelSelection"> &
-    Partial<
-      Pick<
-        OrchestrationV2ThreadShell,
-        "status" | "lastErrorClass" | "usageLimitResetAt" | "pendingRuntimeRequest"
-      >
-    >,
+  thread: Pick<EnvironmentThreadShell, "modelSelection" | "runtime" | "hasPendingRuntimeRequest">,
   pick: Pick<ModelSelection, "instanceId">,
 ): boolean {
   return (
     thread.modelSelection.instanceId === pick.instanceId ||
-    (thread.status === "failed" &&
-      thread.lastErrorClass === "usage_limit" &&
-      thread.usageLimitResetAt != null &&
-      (thread.pendingRuntimeRequest ?? null) === null)
+    (thread.runtime?.status === "failed" &&
+      thread.runtime.lastErrorClass === "usage_limit" &&
+      thread.runtime.usageLimitResetAt != null &&
+      thread.hasPendingRuntimeRequest === false)
   );
 }
 
