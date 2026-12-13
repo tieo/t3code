@@ -1,7 +1,10 @@
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const { readWorkspace, decide } = require("../../.github/scripts/ci-changes.cjs");
-const { selectSuites } = require("./selection.cjs");
+import assert from "node:assert/strict";
+import { test } from "vite-plus/test";
+import ci from "../../.github/scripts/ci-changes.cjs";
+import selection from "./selection.cjs";
+
+const { readWorkspace, decide } = ci;
+const { selectSuites } = selection;
 
 const packages = readWorkspace();
 const names = packages.filter((pkg) => pkg.hasTest).map((pkg) => pkg.name);
