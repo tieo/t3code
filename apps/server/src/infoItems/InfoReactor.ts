@@ -257,7 +257,11 @@ const make = Effect.gen(function* () {
       const due: OverdueOfThread = { slots: [], owed: snapshot.owed };
       for (const slot of snapshot.slots) {
         if (slot.kind === "status" && shell && !shell.archivedAt && !shell.deletedAt) {
-          if (shell.activeRunId !== null || !(yield* infos.statusStillDue(slot.itemId))) continue;
+          if (shell.activeRunId !== null) continue;
+          if (threadId.startsWith("thread:delegated-task:")) {
+            yield* infos.retireCompletedDelegateStatus(slot.itemId);
+          }
+          if (!(yield* infos.statusStillDue(slot.itemId))) continue;
         }
         due.slots.push(slot);
       }
