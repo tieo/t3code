@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
@@ -18,6 +19,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
+import * as InfoItems from "../infoItems/InfoItems.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -46,10 +48,12 @@ const jobsLayer = (input: {
   readonly dispatchFails?: boolean;
 }) =>
   Jobs.layer.pipe(
+    Layer.provideMerge(InfoItems.layerProvided),
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(ServerConfig.ServerConfig, { stateDir: input.stateDir } as never),
         NodeServices.layer,
+        NodeCrypto.layer,
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           findThread: (id) =>
             Effect.succeed({
@@ -201,6 +205,59 @@ it.live("wakes once for a job that outlives the server that started it", () =>
     const wake = dispatched[0]!;
     if (wake.type === "message.dispatch") assert.include(wake.text, "finished with exit code 0");
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "tracks labeled work across restart without replacing manual status or waking for status",
+  () =>
+    Effect.gen(function* () {
+      const stateDir = tempDir();
+      const dispatched: Array<Dispatched> = [];
+      const sql = yield* SqlClient.SqlClient;
+      const layer = jobsLayer({ stateDir, dispatched, launches: false });
+      const active = sql`SELECT text FROM info_items WHERE kind = 'status' AND ended_at IS NULL AND replaced_by IS NULL`;
+      const [first, second] = yield* Effect.gen(function* () {
+        const jobs = yield* Jobs.Jobs;
+        const start = (label: string, receiptOnlyOnSuccess = false) =>
+          jobs.start({
+            threadId,
+            command: "echo private",
+            cwd: stateDir,
+            label,
+            receiptOnlyOnSuccess,
+          });
+        yield* start("Quiet check", true);
+        assert.isEmpty(yield* active);
+        const one = yield* start("Build");
+        const two = yield* start("Test");
+        assert.deepEqual(yield* active, [{ text: "Build" }]);
+        return [one, two] as const;
+      }).pipe(Effect.provide(layer));
+      const finish = (outputPath: string, exitCode: number) =>
+        NodeFS.writeFileSync(
+          NodePath.join(NodePath.dirname(outputPath), JOB_FILES.status),
+          JSON.stringify({
+            endedAt: "1970-01-01T00:00:00.000Z",
+            exitCode,
+            stopped: false,
+            timedOut: false,
+          }),
+        );
+      finish(first.outputPath, 0);
+      yield* Effect.gen(function* () {
+        const jobs = yield* Jobs.Jobs;
+        yield* jobs.sweep;
+        assert.deepEqual(yield* active, [{ text: "Test" }]);
+        const infos = yield* InfoItems.InfoItems;
+        yield* infos.tell({ threadId, input: { kind: "status", text: "Deployment" } });
+        yield* jobs.start({ threadId, command: "true", cwd: stateDir, label: "More work" });
+        finish(second.outputPath, 1);
+        yield* jobs.sweep;
+        yield* jobs.sweep;
+        assert.deepEqual(yield* active, [{ text: "Deployment" }]);
+        assert.lengthOf(dispatched, 2);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("defers a completed job's wake until server activation", () =>
