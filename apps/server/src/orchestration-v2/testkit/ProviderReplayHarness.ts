@@ -360,7 +360,6 @@ export function layerWithRegistry<Error>(
       ),
     ),
     layerProjectionStore,
-    layerServerConfig,
     IdAllocator.layer,
     CommandOutputRecorder.layer.pipe(
       Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, ProjectionStore.layer)),
