@@ -462,27 +462,6 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
           </>
         )}
       </View>
-      {top ? <ZenRowControls key={top.key} item={top} thread={row.thread} /> : null}
-      {link ? (
-        <Button
-          tone="primary"
-          icon="arrow.up.right"
-          label={gt({ context: "verb, opens the page where the user acts" })`Open`}
-          onPress={() => void tryOpenExternalUrl(link)}
-        />
-      ) : null}
-      {top?.type === "result" || top?.type === "failure" ? (
-        <View className="flex-row items-center gap-2">
-          <SymbolView
-            name={props.viewed ? "eye" : "questionmark.circle"}
-            size={17}
-            tintColor={colors.muted}
-          />
-          <Text textRole="footnote" style={{ color: colors.muted }}>
-            {props.viewed ? gt`Viewed in Zen` : gt`Read status unknown`}
-          </Text>
-        </View>
-      ) : null}
       {!props.reviewing && source && source !== task ? (
         <View className="gap-2">
           <Text textRole="headline" className="font-t3-medium">{gt`Original request`}</Text>
@@ -525,6 +504,27 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
               ))}
             </>
           ) : null}
+        </View>
+      ) : null}
+      {top ? <ZenRowControls key={top.key} item={top} thread={row.thread} /> : null}
+      {link ? (
+        <Button
+          tone="primary"
+          icon="arrow.up.right"
+          label={gt({ context: "verb, opens the page where the user acts" })`Open`}
+          onPress={() => void tryOpenExternalUrl(link)}
+        />
+      ) : null}
+      {top?.type === "result" || top?.type === "failure" ? (
+        <View className="flex-row items-center gap-2">
+          <SymbolView
+            name={props.viewed ? "eye" : "questionmark.circle"}
+            size={17}
+            tintColor={colors.muted}
+          />
+          <Text textRole="footnote" style={{ color: colors.muted }}>
+            {props.viewed ? gt`Viewed in Zen` : gt`Read status unknown`}
+          </Text>
         </View>
       ) : null}
       {ended === null ? (
