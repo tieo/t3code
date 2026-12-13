@@ -23,7 +23,7 @@ import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import {
-  canPullLinkedThread,
+  linkedThreadPullState,
   createPeerLinkEnvironmentAtoms,
   linkThroughRoutes,
 } from "./peerLinks.ts";
@@ -197,12 +197,18 @@ describe("linkThroughRoutes", () => {
 
 it("requires a healthy full access link from the destination to the source alone", () => {
   const source = id("source");
-  expect(canPullLinkedThread([link("source", { expiresAt: now })], source, now)).toBe(false);
-  expect(canPullLinkedThread([link("source")], source, now)).toBe(true);
-  expect(canPullLinkedThread([link("other")], source, now)).toBe(false);
-  expect(canPullLinkedThread([link("source", { access: "approval-required" })], source, now)).toBe(
-    false,
+  expect(linkedThreadPullState("checking", source, now)).toBe("checking");
+  expect(linkedThreadPullState("forbidden", source, now)).toBe("forbidden");
+  expect(linkedThreadPullState([link("source", { expiresAt: now })], source, now)).toBe("expired");
+  expect(linkedThreadPullState([link("source")], source, now)).toBe("ready");
+  expect(linkedThreadPullState([link("other")], source, now)).toBe("missing");
+  expect(
+    linkedThreadPullState([link("source", { access: "approval-required" })], source, now),
+  ).toBe("limited");
+  expect(linkedThreadPullState([link("source", { status: "unreachable" })], source, now)).toBe(
+    "unreachable",
   );
-  expect(canPullLinkedThread([link("source", { status: "unreachable" })], source, now)).toBe(false);
-  expect(canPullLinkedThread([link("source", { lastError: "revoked" })], source, now)).toBe(false);
+  expect(linkedThreadPullState([link("source", { lastError: "revoked" })], source, now)).toBe(
+    "failing",
+  );
 });

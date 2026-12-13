@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as OpenItems from "../openItems/OpenItems.ts";
@@ -298,6 +299,60 @@ it.effect("a busy session defers status reminders without delaying its open requ
       yield* TestClock.adjust("6 minutes");
       yield* reactions.sweep();
       assert.lengthOf(yield* Ref.get(sent), 2);
+    }).pipe(Effect.provide(reactor));
+  }),
+);
+
+it.effect("only the completed delegate's stale status retires before a reminder", () =>
+  Effect.gen(function* () {
+    const { sent, reactor } = yield* setup(0);
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const infos = yield* InfoItems.InfoItems;
+      const reactions = yield* InfoReactor.InfoReactor;
+      yield* sql`CREATE TABLE IF NOT EXISTS t3_jobs (thread_id TEXT, ended_at TEXT, wake TEXT)`;
+      const eta = yield* inMinutes(5);
+      const start = yield* inMinutes(-1);
+      const finish = yield* inMinutes(1);
+      for (const name of ["acknowledged", "pending", "job", "request", "queued"]) {
+        const child = ThreadId.make("thread:delegated-task:" + name);
+        const request =
+          name === "request"
+            ? yield* (yield* OpenItems.OpenItems).create({
+                text: "Check delivery",
+                kind: "request",
+                askerThreadId: asker,
+                blockedOnThreadId: child,
+              })
+            : undefined;
+        yield* infos.tell({
+          threadId: child,
+          input: { kind: "status", text: name, eta, ...(request ? { about: request.itemId } : {}) },
+        });
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id,thread_id,ordinal,provider,status,requested_at,completed_at,payload_json)
+          VALUES (${name},${child},1,'test','completed',${start},${finish},${JSON.stringify({ delegatedTaskId: name })})`;
+        yield* sql`INSERT INTO orchestration_v2_projection_subagents
+          (subagent_id,thread_id,parent_node_id,provider,child_thread_id,origin,status,completed_at,updated_at,payload_json,completion_delivery_state)
+          VALUES (${name},${asker},'root','test',${child},'app_owned','completed',${finish},${finish},'{}',${name === "pending" ? "pending" : "acknowledged"})`;
+        if (name === "job") yield* sql`INSERT INTO t3_jobs VALUES (${child},NULL,'pending')`;
+        if (name === "queued")
+          yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id,thread_id,ordinal,provider,status,requested_at,payload_json)
+          VALUES ('next',${child},2,'test','queued',${finish},'{}')`;
+      }
+      yield* TestClock.adjust("6 minutes");
+      yield* reactions.sweep();
+      assert.sameMembers(
+        (yield* Ref.get(sent)).map((row) => row.threadId),
+        ["pending", "job", "request", "queued"].map((name) =>
+          ThreadId.make("thread:delegated-task:" + name),
+        ),
+      );
+      assert.lengthOf(
+        yield* sql`SELECT 1 FROM info_items WHERE ended_at IS NOT NULL AND text='acknowledged'`,
+        1,
+      );
     }).pipe(Effect.provide(reactor));
   }),
 );

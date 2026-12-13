@@ -545,6 +545,32 @@ it.layer(layer)("InfoItems", (it) => {
       }
     }),
   );
+  it.effect("a keyed result retires only its own current status", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const session = ThreadId.make("keyed-session");
+      const other = ThreadId.make("keyed-other");
+      const key = "probe-pasted-image";
+      const pending = { kind: "status", text: "Checking image", key } as const;
+      const result = { kind: "result", text: "Image verified", key } as const;
+      const statuses = () =>
+        infos
+          .listLive()
+          .pipe(
+            Effect.map((live) =>
+              live.items.filter((item) => item.kind === "status").map((item) => item.itemId),
+            ),
+          );
+      const unrelated = yield* infos.tell({ threadId: other, input: pending });
+      yield* infos.tell({ threadId: session, input: pending });
+      yield* infos.tell({ threadId: session, input: result });
+      assert.deepStrictEqual(yield* statuses(), [unrelated.itemId]);
+      const next = yield* infos.tell({ threadId: session, input: { ...pending, key: "next" } });
+      yield* infos.tell({ threadId: session, input: result });
+      assert.include(yield* statuses(), next.itemId);
+    }),
+  );
+
   it.effect("a status belongs to its session: the newer replaces the older, ended clears it", () =>
     Effect.gen(function* () {
       const infos = yield* InfoItems.InfoItems;
