@@ -21,7 +21,7 @@ import {
   type AddEnvironmentPrefill,
   useLinkedEnvironmentConnector,
 } from "~/state/linkedThreadView";
-import { peerLinkEnvironment } from "~/state/peerLinks";
+import { forwardAdoption, peerLinkEnvironment } from "~/state/peerLinks";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useClientSettings } from "../../hooks/useSettings";
 import { accessConfig } from "../auth/ConnectAgentSurface";
@@ -895,6 +895,10 @@ function AddThroughLink({
   const [phase, setPhase] = useState<
     "idle" | "connecting" | "unreachable" | "code" | "code_refused" | "blocked" | "failed"
   >("idle");
+  // This app adds it by itself once it can; what kept that from working shows until a click.
+  const autoFailure = useAtomValue(forwardAdoption.failuresAtom, (failures) =>
+    failures.get(environmentId),
+  );
   const [code, setCode] = useState("");
   const run = async (forwardPairingCode?: string) => {
     setPhase("connecting");
@@ -925,13 +929,22 @@ function AddThroughLink({
       />
     );
   }
+  const failure =
+    phase === "idle" && autoFailure?.viaEnvironmentId === viaEnvironmentId
+      ? autoFailure.reason
+      : phase;
   return (
     <>
-      {phase === "blocked" || phase === "failed" ? (
+      {failure === "blocked" ||
+      failure === "client_access" ||
+      failure === "failed" ||
+      failure === "refused" ? (
         <span className="text-warning">
-          {phase === "blocked" ? gt`Limited permissions` : gt`Connection failed`}
+          {failure === "blocked" || failure === "client_access"
+            ? gt`Limited permissions`
+            : gt`Connection failed`}
         </span>
-      ) : phase === "unreachable" ? (
+      ) : failure === "unreachable" ? (
         <span className="inline-flex items-center gap-1 text-warning">
           <TriangleAlertIcon className="size-3" />
           {gt`${{ via: viaLabel }} cannot reach it now`}

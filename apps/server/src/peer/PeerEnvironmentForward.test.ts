@@ -2,6 +2,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import {
   AuthAccessTokenType,
   AuthEnvironmentBootstrapTokenType,
+  type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   type AuthSessionId,
@@ -229,6 +230,10 @@ const linkAndForward = Effect.fn("test.linkAndForward")(function* (
   );
 });
 
+/** What the hub lists to a client holding `scopes` as forwarded to it now. */
+const listed = (h: Effect.Success<typeof makeHub>, scopes: ReadonlyArray<AuthEnvironmentScope>) =>
+  h.forward.forwards(scopes).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+
 const nowSeconds = Clock.currentTimeMillis.pipe(Effect.map((now) => Math.floor(now / 1_000)));
 
 /** A request as a client of the hub sends it; the test's own client is bound to the box's socket. */
@@ -280,6 +285,7 @@ it.live(
           );
 
         expect(yield* ask()).toMatchObject({ type: "unsupported", reason: "needs_code" });
+        expect(yield* listed(h, AuthStandardClientScopes)).toEqual([]);
         expect(yield* ask("not-a-code")).toMatchObject({
           type: "unsupported",
           reason: "code_refused",
@@ -291,8 +297,11 @@ it.live(
           path: "/peers/environment-box/",
           scopes: THREADS_ONLY,
         });
-        // Later clients need no code: the hub keeps the session it forwards with.
+        // Later clients need no code: the hub keeps the session it forwards with, and lists it.
         expect(yield* ask()).toMatchObject({ type: "credential", scopes: THREADS_ONLY });
+        expect(yield* listed(h, AuthStandardClientScopes)).toEqual([
+          { environmentId: box.environmentId, label: "Box" },
+        ]);
         const base = `${h.url}${pairing.path}`;
 
         // Read before the client holds a session, as every connection does.
@@ -433,6 +442,7 @@ it.live(
             { sessionId: reader.sessionId, scopes: [AuthOrchestrationReadScope] },
           ),
         ).toMatchObject({ type: "unsupported", reason: "client_access" });
+        expect(yield* listed(h, [AuthOrchestrationReadScope])).toEqual([]);
 
         // An environment the hub does not link to is not forwarded.
         const unlinked = yield* statusOf(`${h.url}/peers/environment-elsewhere/api/test/echo`, {
@@ -537,6 +547,7 @@ it.live("asks for a new code once the linked environment ends the forward's sess
           { sessionId: owner.sessionId, scopes: AuthStandardClientScopes },
         ),
       ).toMatchObject({ type: "unsupported", reason: "needs_code" });
+      expect(yield* listed(h, AuthStandardClientScopes)).toEqual([]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
