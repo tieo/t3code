@@ -84,7 +84,7 @@ export function usageLimitsBannerItem(
 export function modelFallbackBannerItem(
   {
     fallbackModelName,
-    defaultProviderName,
+    exhaustedName,
     defaultModelName,
     resetsAt,
     timestampFormat,
@@ -92,7 +92,7 @@ export function modelFallbackBannerItem(
     onDismiss,
   }: {
     readonly fallbackModelName: string;
-    readonly defaultProviderName: string;
+    readonly exhaustedName: string;
     readonly defaultModelName: string;
     readonly resetsAt: string | null;
     readonly timestampFormat: TimestampFormat;
@@ -108,7 +108,7 @@ export function modelFallbackBannerItem(
     title: resolve(msg`Using ${{ model: fallbackModelName }}`),
     description: resetsAt
       ? resolve(
-          msg`${{ provider: defaultProviderName }} is out of usage · resets ${{
+          msg`${{ provider: exhaustedName }} is out of usage · resets ${{
             time: formatUpcomingTimestamp(
               resetsAt,
               timestampFormat,
@@ -118,7 +118,7 @@ export function modelFallbackBannerItem(
             ),
           }}`,
         )
-      : resolve(msg`${{ provider: defaultProviderName }} is out of usage`),
+      : resolve(msg`${{ provider: exhaustedName }} is out of usage`),
     actions: (
       <Button size="xs" variant="ghost" onClick={onUseDefault}>
         {resolve(msg`Use ${{ model: defaultModelName }}`)}
