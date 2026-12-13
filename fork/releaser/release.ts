@@ -18,7 +18,7 @@ const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
 } = NodeModule.createRequire(import.meta.url)("../connect-config.cjs");
 const HERE = NodePath.dirname(NodeURL.fileURLToPath(import.meta.url));
-// The threads the build reserves through heavy-queue and is pinned to. Every tool in it sizes
+// The threads the build is pinned to. Every tool in it sizes
 // its parallelism from the CPUs it may run on; sized to the whole busy host from the low
 // priority batch slice, browser tests starved past their timeouts.
 const BUILD_CPUS = 8;
@@ -658,60 +658,76 @@ function build(values: Map<string, string | true>): void {
   // tests of read-only installs would see them writable. HOME is not in the image.
   // The root is mounted at its own path so the worktree's .git link resolves.
   // --cgroups=disabled keeps the build inside heavy-queue's unit and its memory cap.
-  const home = NodePath.join(root, "home");
-  NodeFS.mkdirSync(home, { recursive: true });
-  run("podman", [
-    "run",
-    "--rm",
-    "--cgroups=disabled",
-    "--userns=keep-id",
-    // An init reaps orphans as the runner's does, so a killed background process is gone.
-    "--init",
-    "--env",
-    `HOME=${home}`,
-    "--volume",
-    `${root}:${root}`,
-    "--volume",
-    `${HERE}:/tool:ro`,
-    // release.ts requires "../connect-config.cjs", which resolves to / inside the container.
-    "--volume",
-    `${NodePath.join(HERE, "../connect-config.cjs")}:/connect-config.cjs:ro`,
-    "--volume",
-    `${NodePath.join(cache, "cargo-registry")}:/opt/cargo/registry`,
-    "--volume",
-    `${NodePath.join(cache, "cargo-git")}:/opt/cargo/git`,
-    "--workdir",
-    worktree,
-    imageId,
-    // Inside the container: podman does not hand the host's CPU affinity to it.
-    "taskset",
-    "--cpu-list",
-    // heavy-queue names the cores it kept for a timing job; elsewhere the first ones.
-    process.env.HEAVY_QUEUE_TIMING_CPUS ?? `0-${BUILD_CPUS - 1}`,
-    "node",
-    "/tool/release.ts",
-    "steps",
-    "--base",
-    base,
-    "--version",
-    version,
-    "--brand",
-    brand,
-    "--out",
-    outDir,
-    "--logs",
-    NodePath.join(root, "logs", runName),
-    "--image-id",
-    imageId,
-    "--evidence",
-    NodePath.join(cache, "full-suite-evidence.json"),
-    ...(values.has("full") ? ["--full"] : []),
-    ...(values.has("validate-only") ? ["--validate-only"] : []),
-    // Under the mounted root, so pnpm hard-links from the store instead of copying across mounts.
-    "--store",
-    NodePath.join(cache, "pnpm-store"),
-  ]);
-
+  const allowed = NodeFS.readFileSync("/proc/self/status", "utf8").match(
+    /^Cpus_allowed_list:\s*(.+)$/m,
+  )?.[1];
+  if (!allowed) throw new Error("Missing CPU affinity for the release worker.");
+  const batchCpus = allowed
+    .split(",")
+    .flatMap((range) => {
+      const [first, last = first] = range.split("-").map(Number);
+      return Array.from({ length: last! - first! + 1 }, (_, offset) => first! + offset);
+    })
+    .slice(0, BUILD_CPUS)
+    .join(",");
+  log(
+    `Batch build on CPUs ${batchCpus} in ${NodeFS.readFileSync("/proc/self/cgroup", "utf8").trim()}`,
+  );
+  const home = NodeFS.mkdtempSync(NodePath.join(root, "home-"));
+  try {
+    run("podman", [
+      "run",
+      "--rm",
+      "--cgroups=disabled",
+      "--userns=keep-id",
+      // An init reaps orphans as the runner's does, so a killed background process is gone.
+      "--init",
+      "--env",
+      `HOME=${home}`,
+      "--volume",
+      `${root}:${root}`,
+      "--volume",
+      `${HERE}:/tool:ro`,
+      // release.ts requires "../connect-config.cjs", which resolves to / inside the container.
+      "--volume",
+      `${NodePath.join(HERE, "../connect-config.cjs")}:/connect-config.cjs:ro`,
+      "--volume",
+      `${NodePath.join(cache, "cargo-registry")}:/opt/cargo/registry`,
+      "--volume",
+      `${NodePath.join(cache, "cargo-git")}:/opt/cargo/git`,
+      "--workdir",
+      worktree,
+      imageId,
+      // Inside the container: podman does not hand the host's CPU affinity to it.
+      "taskset",
+      "--cpu-list",
+      batchCpus,
+      "node",
+      "/tool/release.ts",
+      "steps",
+      "--base",
+      base,
+      "--version",
+      version,
+      "--brand",
+      brand,
+      "--out",
+      outDir,
+      "--logs",
+      NodePath.join(root, "logs", runName),
+      "--image-id",
+      imageId,
+      "--evidence",
+      NodePath.join(cache, "full-suite-evidence.json"),
+      ...(values.has("full") ? ["--full"] : []),
+      ...(values.has("validate-only") ? ["--validate-only"] : []),
+      // Under the mounted root, so pnpm hard-links from the store instead of copying across mounts.
+      "--store",
+      NodePath.join(cache, "pnpm-store"),
+    ]);
+  } finally {
+    NodeFS.rmSync(home, { recursive: true, force: true });
+  }
   run("git", ["-C", repo, "worktree", "remove", "--force", worktree]);
   if (values.has("validate-only")) {
     log(`Full validation passed for ${sha} in ${elapsed(start)}`);
@@ -845,78 +861,61 @@ async function release(values: Map<string, string | true>): Promise<void> {
   if (!agent) throw new Error("Run this from an agent session: heavy-queue needs its id.");
   log(`Releasing ${sha} on ${host}${dryRun ? " (dry run)" : ""}`);
 
-  const launcher = NodeCrypto.createHash("sha256")
-    .update(
-      JSON.stringify(
-        [...TOOL_FILES, "../connect-config.cjs"].map((name) => sha256(NodePath.join(HERE, name))),
-      ),
-    )
-    .digest("hex");
-  const toolDir = `scratch/fork-release/launchers/${launcher}/tool`;
-  run("ssh", [host, `mkdir -p ${toolDir}`]);
-  run("scp", ["-q", ...TOOL_FILES.map((f) => NodePath.join(HERE, f)), `${host}:${toolDir}/`]);
-  // release.ts requires "../connect-config.cjs" from the tool folder, so it ships one level up.
-  run("scp", ["-q", NodePath.join(HERE, "../connect-config.cjs"), `${host}:${toolDir}/../`]);
-
   const node = heavyHostNode(host);
-  const output = await new Promise<string>((resolve, reject) => {
-    const batch = values.has("batch-validation") && values.has("validate-only");
-    const child = NodeChildProcess.spawn(
-      batch ? "remote-run" : "ssh",
-      [
-        ...(batch
-          ? ["--host", host, "--mem", mem, "--queue-minutes", String(MAX_QUEUE_MINUTES)]
-          : [
-              host,
-              "heavy-queue",
-              "run",
-              "--agent",
-              agent,
-              "--mem",
-              mem,
-              "--cpu",
-              String(BUILD_CPUS),
-              // The suites hold browser timings: run on the host's kept cores, fenced from other work.
-              "--quiet",
-              // Jobs queued behind a release keep off the room it waits for.
-              ...(values.has("validate-only") ? [] : ["--priority", "release"]),
-              "--max-queue-minutes",
-              String(MAX_QUEUE_MINUTES),
-              "--label",
-              `fork-${values.has("validate-only") ? "validation" : "release"}-${sha.slice(0, 7)}`,
-            ]),
-        "--",
-        node,
-        batch
-          ? NodePath.join(read("ssh", [host, "pwd"]), toolDir, "release.ts")
-          : `${toolDir}/release.ts`,
-        "build",
-        "--sha",
-        sha,
-        ...(dryRun ? ["--trial"] : []),
-        ...(values.has("full") ? ["--full"] : []),
-        ...(values.has("validate-only") ? ["--validate-only"] : []),
-      ],
-      { stdio: ["ignore", "pipe", "inherit"] },
-    );
-    let text = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      text += chunk.toString();
-      process.stdout.write(chunk);
-    });
-    child.on("error", reject);
-    child.on("exit", (code) =>
-      code === 0
-        ? resolve(text)
-        : reject(
-            new Error(
-              code === QUEUE_GAVE_UP
-                ? `${host}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
-                : `Build on ${host} exited with ${code}`,
+  const stage = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
+  const output = await (async () => {
+    NodeFS.mkdirSync(NodePath.join(stage, "tool"));
+    for (const name of [...TOOL_FILES, "../connect-config.cjs"]) {
+      NodeFS.copyFileSync(NodePath.join(HERE, name), NodePath.join(stage, "tool", name));
+    }
+    const env: NodeJS.ProcessEnv = { ...process.env, T3CODE_THREAD_ID: agent };
+    if (dryRun) delete env.REMOTE_RUN_PRIORITY;
+    else env.REMOTE_RUN_PRIORITY = "release";
+    return new Promise<string>((resolve, reject) => {
+      const child = NodeChildProcess.spawn(
+        "remote-run",
+        [
+          "--host",
+          host,
+          "--mem",
+          mem,
+          "--cpu",
+          String(BUILD_CPUS),
+          "--label",
+          `fork-${values.has("validate-only") ? "validation" : "release"}-${sha.slice(0, 7)}`,
+          "--queue-minutes",
+          String(MAX_QUEUE_MINUTES),
+          "--",
+          node,
+          "tool/release.ts",
+          "build",
+          "--sha",
+          sha,
+          ...(dryRun ? ["--trial"] : []),
+          ...(values.has("full") ? ["--full"] : []),
+          ...(values.has("validate-only") ? ["--validate-only"] : []),
+        ],
+        { cwd: stage, env, stdio: ["ignore", "pipe", "inherit"] },
+      );
+      let text = "";
+      child.stdout.on("data", (chunk: Buffer) => {
+        text += chunk.toString();
+        process.stdout.write(chunk);
+      });
+      child.on("error", reject);
+      child.on("exit", (code) =>
+        code === 0
+          ? resolve(text)
+          : reject(
+              new Error(
+                code === QUEUE_GAVE_UP
+                  ? `${host}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
+                  : `Build on ${host} exited with ${code}`,
+              ),
             ),
-          ),
-    );
-  });
+      );
+    });
+  })().finally(() => NodeFS.rmSync(stage, { recursive: true, force: true }));
   if (values.has("validate-only")) return;
   const line = output.split("\n").find((l) => l.startsWith(RESULT_PREFIX));
   if (!line) throw new Error(`Build on ${host} reported no result`);
@@ -964,9 +963,6 @@ async function release(values: Map<string, string | true>): Promise<void> {
           ["dry-run", true],
           ["full", true],
           ["validate-only", true],
-          ...(output.includes("]   @t3tools/web: passed in ")
-            ? [["batch-validation", true] as const]
-            : []),
         ]),
       );
     }
