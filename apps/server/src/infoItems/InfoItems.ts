@@ -102,6 +102,7 @@ const Row = Schema.Struct({
   source: InfoItemSource,
   threadId: Schema.NullOr(ThreadId),
   about: Schema.NullOr(OpenItemId),
+  zenContext: Schema.NullOr(Schema.String),
   key: Schema.NullOr(Schema.String),
   optionsJson: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
@@ -147,6 +148,7 @@ const toItem = (row: Row): InfoItem => {
     text: row.text,
     source: row.source,
     threadId: row.threadId,
+    ...(row.zenContext === null ? {} : { zenContext: row.zenContext }),
     ...(row.about === null ? {} : { about: row.about }),
     ...(row.key === null ? {} : { key: row.key }),
     ...(options?._tag === "Some" ? { options: options.value } : {}),
@@ -495,6 +497,9 @@ const make = Effect.gen(function* () {
   const itemColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_items)`;
   const turnColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_turns)`;
   yield* Effect.all([
+    itemColumns.some(({ name }) => name === "zen_context")
+      ? Effect.void
+      : sql`ALTER TABLE info_items ADD COLUMN zen_context TEXT`,
     // Who set an eta: only an agent's own is held against it when it passes.
     itemColumns.some(({ name }) => name === "eta_source")
       ? Effect.void
@@ -550,7 +555,7 @@ const make = Effect.gen(function* () {
 
   const columns = sql`
     item_id AS "itemId", kind, text, source, thread_id AS "threadId",
-    about_item_id AS "about", key, options_json AS "optionsJson", url, step, eta,
+    about_item_id AS "about", zen_context AS "zenContext", key, options_json AS "optionsJson", url, step, eta,
     eta_kind AS "etaKind", eta_history_json AS "etaHistoryJson", created_at AS "createdAt",
     delivered_at AS "deliveredAt", seen_at AS "seenAt", done_at AS "doneAt", answer,
     ended_at AS "endedAt", withdrawn_at AS "withdrawnAt", withdrawn_by AS "withdrawnBy",
@@ -727,6 +732,7 @@ const make = Effect.gen(function* () {
             source: source ?? "agent",
             thread_id: threadId,
             about_item_id: input.about ?? null,
+            zen_context: input.zenContext ?? null,
             key: key ?? null,
             options_json: input.options === undefined ? null : encodeJson(input.options),
             url: input.url ?? null,
@@ -1350,9 +1356,11 @@ const make = Effect.gen(function* () {
           // A withdrawn or ended card is gone from every client at once.
           sql`ended_at IS NULL`,
           sql`(source != 'inferred' OR model IN (SELECT model FROM info_models WHERE showing = 1))`,
-          // Closing the open item a card answers takes the card with it; reopening brings it back.
+          // An agent can close the request before the user opens its answer.
           sql`(about_item_id IS NULL OR about_item_id IN
-            (SELECT item_id FROM open_items WHERE closed_at IS NULL))`,
+            (SELECT item_id FROM open_items WHERE closed_at IS NULL)
+            OR (zen_context IS NOT NULL AND kind IN ('result', 'failure')
+              AND done_at IS NULL AND (seen_at IS NULL OR seen_at >= ${seenKept})))`,
           sql`(
             (key IS NOT NULL
               AND (about_item_id IS NOT NULL OR kind != 'decide' OR done_at IS NULL))
@@ -1365,7 +1373,12 @@ const make = Effect.gen(function* () {
           // An inferred item the user called no result is gone.
           sql`NOT (source = 'inferred' AND done_at IS NOT NULL)`,
         ]),
-        sql`ORDER BY created_at DESC, rowid DESC LIMIT ${LIVE_INFO_LIMIT}`,
+        // Apply priority before the snapshot limit so routine traffic cannot evict a decision.
+        sql`ORDER BY CASE
+              WHEN done_at IS NULL AND kind IN ('decide', 'act', 'secret') THEN 0
+              WHEN zen_context IS NOT NULL AND seen_at IS NULL AND done_at IS NULL THEN 1
+              WHEN zen_context IS NOT NULL AND done_at IS NULL AND seen_at >= ${seenKept} THEN 2
+              ELSE 3 END, created_at DESC, rowid DESC LIMIT ${LIVE_INFO_LIMIT}`,
       );
       const keys = [...new Set(rows.flatMap((row) => (row.key === null ? [] : [row.key])))];
       const earlier =
@@ -1448,7 +1461,9 @@ const make = Effect.gen(function* () {
       return rows.map((row) => {
         const item = toItem(row);
         const aboutClosed = row.about === null ? undefined : closedAt.get(row.about);
-        return item.withdrawn !== undefined || aboutClosed === undefined
+        return item.withdrawn !== undefined ||
+          aboutClosed === undefined ||
+          (item.zenContext !== undefined && (item.kind === "result" || item.kind === "failure"))
           ? item
           : { ...item, withdrawn: { by: "t3:open-item-closed", at: aboutClosed } };
       });

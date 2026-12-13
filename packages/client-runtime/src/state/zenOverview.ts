@@ -397,6 +397,13 @@ export function deriveZenOverview(input: {
     input.openItems.map((item) => [JSON.stringify([item.environmentId, item.itemId]), item.text]),
   );
   for (const item of input.infoItems) {
+    // A tracking link or an inferred turn summary alone says nothing about relevance.
+    if (
+      (item.kind === "result" || item.kind === "failure") &&
+      item.zenContext === undefined &&
+      item.threadId !== null
+    )
+      continue;
     if (item.threadId === null) {
       if (item.source === "t3" && item.key?.startsWith("limit:") === true) {
         limits.push({
@@ -414,9 +421,10 @@ export function deriveZenOverview(input: {
     }
     if (item.state === "done" && !(item.kind === "decide" && item.answer !== undefined)) continue;
     const sourceText =
-      item.about === undefined
+      item.zenContext ??
+      (item.about === undefined
         ? undefined
-        : sources.get(JSON.stringify([item.environmentId, item.about]));
+        : sources.get(JSON.stringify([item.environmentId, item.about])));
     const report = fromInfo(item, now);
     add(
       { environmentId: item.environmentId, threadId: item.threadId },
@@ -857,19 +865,15 @@ export function zenTopics(
 ): ZenOverviewRow[] {
   const topics: ZenOverviewRow[] = sections.flatMap(({ rows }) =>
     rows.flatMap((row) => {
-      if (!row.top)
-        return [
-          row.activity.kind === "waiting" && !row.snoozed
-            ? { ...row, section: "res" as const }
-            : row,
-        ];
-      return row.items.map((top) => ({
-        ...row,
-        key: top.key,
-        top,
-        marks: [],
-        section: top === row.top ? row.section : sectionOf(top, row.activity, row.snoozed),
-      }));
+      return row.items
+        .filter((top) => top.open || top.type === "result" || top.type === "failure")
+        .map((top) => ({
+          ...row,
+          key: top.key,
+          top,
+          marks: [],
+          section: top === row.top ? row.section : sectionOf(top, row.activity, row.snoozed),
+        }));
     }),
   );
   if (options?.history) {
@@ -899,9 +903,7 @@ export function zenFocus(topics: readonly ZenOverviewRow[], cursor: ZenCursor) {
   const deferred = new Set(cursor.later);
   return (
     topics.find(
-      (row) =>
-        !deferred.has(row.key) &&
-        (row.section === "need" || row.section === "res" || row.section === "owed"),
+      (row) => !deferred.has(row.key) && (row.section === "need" || row.section === "res"),
     ) ?? null
   );
 }
@@ -918,8 +920,7 @@ export function zenDeck(
       (!deferred.has(row.key) &&
         (row.top?.tick === "answered") === reviewing &&
         (row.section === current.section ||
-          (["need", "res", "owed"].includes(current.section) &&
-            ["need", "res", "owed"].includes(row.section)))),
+          (["need", "res"].includes(current.section) && ["need", "res"].includes(row.section)))),
   );
 }
 

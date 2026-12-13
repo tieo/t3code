@@ -447,25 +447,24 @@ export function bindZenCards(
   for (const item of items) {
     const key = zenThreadKey(item.thread);
     const session = byThread.get(key);
+    // An unseen turn by itself carries no evidence that the user asked for its outcome.
     const target =
-      item.kind === "openItem"
-        ? owed.get(item.key)
-        : item.kind === "reply"
-          ? session?.top === null
-            ? session
-            : undefined
+      item.kind === "reply"
+        ? undefined
+        : item.kind === "openItem"
+          ? owed.get(item.key)
           : requests.get(key);
     if (target) {
       cards.set(target.key, item);
       continue;
     }
-    if (!failures.has(item.key) && !(item.kind === "reply" && session)) continue;
+    if (!failures.has(item.key)) continue;
     const row: ZenOverviewRow = {
       key: item.key,
       thread: item.thread,
       title: session?.title ?? null,
       projectId: session?.projectId ?? null,
-      section: failures.has(item.key) ? "need" : "res",
+      section: "need",
       top: null,
       marks: [],
       items: [],
