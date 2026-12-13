@@ -13126,7 +13126,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 });
 
 it.layer(layerTest)("usage-limit recovery", (it) => {
-  it.effect.each(["interrupted", "usage_limit"] as const)(
+  it.effect.each(["interrupted", "usage_limit", "seat_unavailable"] as const)(
     "manually resumes an %s run ahead of its queued message only once",
     (reason) =>
       Effect.gen(function* () {
@@ -13207,7 +13207,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           ],
         });
         let scheduledResume: ReturnType<typeof limitRecoveryCommand> = null;
-        if (reason === "usage_limit") {
+        if (reason !== "interrupted") {
           const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 1 }));
           yield* events.write({
             events: [
@@ -13233,27 +13233,29 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
                   completedAt: now,
                   updatedAt: now,
                   failure: {
-                    class: "usage_limit",
+                    class: reason,
                     message: "Plan limit reached.",
                     code: "usageLimitExceeded",
                     retryable: null,
-                    resetAt,
+                    resetAt: reason === "usage_limit" ? resetAt : null,
                   },
                 },
               },
             ],
           });
-          const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
-            (thread) => thread.id === threadId,
-          )!;
-          yield* orchestrator.dispatch(
-            limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now))!,
-          );
-          const armed = (yield* orchestrator.getShellSnapshot()).threads.find(
-            (thread) => thread.id === threadId,
-          )!;
-          scheduledResume = limitRecoveryCommand(armed, true, Date.parse(resetAt));
-          assert.isNotNull(scheduledResume);
+          if (reason === "usage_limit") {
+            const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
+              (thread) => thread.id === threadId,
+            )!;
+            yield* orchestrator.dispatch(
+              limitRecoveryCommand(shell, true, DateTime.toEpochMillis(now))!,
+            );
+            const armed = (yield* orchestrator.getShellSnapshot()).threads.find(
+              (thread) => thread.id === threadId,
+            )!;
+            scheduledResume = limitRecoveryCommand(armed, true, Date.parse(resetAt));
+            assert.isNotNull(scheduledResume);
+          }
         }
         const resume = (suffix: string) => ({
           type: "message.dispatch" as const,
@@ -13264,9 +13266,23 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           text: "Continue where you left off.",
           attachments: [],
           dispatchMode: { type: "start_immediately" as const },
-          createdBy: "user" as const,
-          creationSource: "web" as const,
+          ...(reason === "seat_unavailable"
+            ? { createdBy: "agent" as const, creationSource: "server" as const }
+            : { createdBy: "user" as const, creationSource: "web" as const }),
         });
+        if (reason === "seat_unavailable") {
+          assert.equal(
+            (yield* orchestrator.dispatch(resume("unchanged")).pipe(Effect.exit))._tag,
+            "Failure",
+          );
+          yield* orchestrator.dispatch({
+            type: "provider.switch",
+            threadId,
+            commandId: CommandId.make("manual-resume:replace-seat"),
+            modelSelection: { ...modelSelection, instanceId: alternateInstanceId },
+            expectedModelSelection: modelSelection,
+          });
+        }
         yield* orchestrator.dispatch(resume("first"));
         const after = yield* orchestrator.getThreadProjection(threadId);
         assert.lengthOf(after.runs, 3);
