@@ -460,18 +460,17 @@ function RowSeenMeter({
 
 /**
  * One session: its name, the state its strongest item puts it in, that item's text and controls.
- * A click anywhere outside the controls goes to the session.
+ * The heading opens the session while the request and response remain selectable.
  */
 export function ZenOverviewRow({
   row,
   project,
-  hasCard,
+  context,
   onOpen,
 }: {
   row: Row;
   project: EnvironmentProject | null;
-  /** Zen holds a card for the session; otherwise a click opens the thread. */
-  hasCard: boolean;
+  context: ReactNode;
   onOpen: (row: Row) => void;
 }) {
   const gt = useGT();
@@ -496,13 +495,11 @@ export function ZenOverviewRow({
       {/* An archived or deleted session has nothing to open; only what it owes stays. */}
       {ended !== null ? null : (
         <SharedTooltipTrigger
-          label={hasCard ? gt`Open its Zen card` : gt`Open the thread`}
+          label={gt`Open the thread`}
           render={
             <button
               type="button"
-              aria-label={
-                hasCard ? gt`Open the Zen card of ${{ title }}` : gt`Open the thread ${{ title }}`
-              }
+              aria-label={gt`Open the thread ${{ title }}`}
               onClick={open}
               className="absolute inset-x-0 top-0 h-6 cursor-pointer rounded-[inherit] outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             />
@@ -517,6 +514,9 @@ export function ZenOverviewRow({
             seenResult || row.section === "quiet" ? "text-muted-foreground" : "text-foreground",
           )}
         >
+          {project && project.title !== title ? (
+            <span className="text-muted-foreground">{project.title} / </span>
+          ) : null}
           {title}
         </span>
         {ended !== null ? (
@@ -553,6 +553,7 @@ export function ZenOverviewRow({
         ) : null}
         <StateCell row={row} heading={heading} />
       </div>
+      {context}
       {top !== null && top.type === "owed" ? (
         <>
           <p className="pointer-events-none relative m-0 flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground">
