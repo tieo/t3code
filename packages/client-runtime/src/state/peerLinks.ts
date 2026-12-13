@@ -417,6 +417,8 @@ export function linkThroughRoutes(input: {
   return routes;
 }
 
+type PullLinks = readonly PeerLinkSummary[] | "checking" | "unsupported" | "forbidden" | "failed";
+
 /** Check only the destination's link to the source. The reverse link can be absent or revoked. */
 export function createHandoffPullLinks(input: {
   readonly configs: Atom.Atom<ReadonlyMap<EnvironmentId, ServerConfig>>;
@@ -425,30 +427,36 @@ export function createHandoffPullLinks(input: {
   readonly handoff: Pick<ReturnType<typeof createThreadHandoffEnvironmentAtoms>, "pull">;
 }) {
   return Atom.family((destination: EnvironmentId) =>
-    Atom.make((get) => {
+    Atom.make((get): PullLinks => {
       const config = get(input.configs).get(destination);
+      if (!config) return "checking";
+      if (!config.environment.capabilities.threadHandoffPull || !offersLinkedEnvironments(config))
+        return "unsupported";
+      const session = get(input.session(destination));
+      if (session._tag !== "Success") return session._tag === "Failure" ? "failed" : "checking";
       if (
-        !config?.environment.capabilities.threadHandoffPull ||
-        !offersLinkedEnvironments(config) ||
+        !sessionGrantsScope(session.value, AuthAccessReadScope) ||
         !get(input.handoff.pull.permissionAtom(destination))
       )
-        return null;
-      const session = get(input.session(destination));
-      if (session._tag !== "Success" || !sessionGrantsScope(session.value, AuthAccessReadScope))
-        return null;
+        return "forbidden";
       const result = get(input.peers.list({ environmentId: destination, input: {} }));
-      return result._tag === "Success" && !result.waiting ? result.value.links : null;
+      if (result.waiting || result._tag === "Initial") return "checking";
+      return result._tag === "Success" ? result.value.links : "failed";
     }),
   );
 }
 
-export function canPullLinkedThread(
-  links: readonly PeerLinkSummary[] | null,
+export function linkedThreadPullState(
+  links: PullLinks,
   source: EnvironmentId,
   now = DateTime.nowUnsafe(),
 ) {
-  const link = links?.find((candidate) => candidate.environmentId === source);
-  return link?.access === "full-access" && peerLinkHealth(link, now).kind === "reachable";
+  if (typeof links === "string") return links;
+  const link = links.find((candidate) => candidate.environmentId === source);
+  if (!link) return "missing";
+  const health = peerLinkHealth(link, now);
+  if (health.kind !== "reachable") return health.kind;
+  return link.access === "full-access" ? "ready" : "limited";
 }
 
 export async function pullLinkedThread(

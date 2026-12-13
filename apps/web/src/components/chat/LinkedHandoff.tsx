@@ -3,13 +3,17 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { HandoffRequestItem } from "@t3tools/client-runtime/handoff-request";
 import { linkedHandoffModel, type LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import {
-  canPullLinkedThread,
+  linkedThreadPullState,
   createHandoffPullLinks,
   pullLinkedThread,
 } from "@t3tools/client-runtime/state/peerLinks";
 import type { ModelSelection } from "@t3tools/contracts";
 import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, useNavigate, useRouter } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
+import { PlugIcon } from "lucide-react";
+import { Spinner } from "../ui/spinner";
+import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { T, useGT } from "gt-react";
 import { useRef, useState } from "react";
 
@@ -42,16 +46,61 @@ const pullLinks = createHandoffPullLinks({
   handoff: threadHandoffEnvironment,
 });
 
+const inactive = Atom.make(null);
+
+export function useLinkedMoveNotice(
+  target: LinkedThreadTarget,
+  pending: boolean,
+): ComposerBannerStackItem | null {
+  const links = useAtomValue(pending ? pullLinks(target.viaEnvironmentId) : inactive);
+  const gt = useGT();
+  if (links === null) return null;
+  const state = linkedThreadPullState(links, target.environmentId);
+  if (state === "ready") return null;
+  const title = () => {
+    switch (state) {
+      case "checking":
+        return gt`Checking…`;
+      case "unsupported":
+        return gt`Unsupported`;
+      case "forbidden":
+        return gt`Limited permissions`;
+      case "missing":
+        return gt`Not connected`;
+      case "limited":
+        return gt`Limited access`;
+      case "expired":
+        return gt({ context: "status of a link between two machines" })`Expired`;
+      case "unreachable":
+        return gt`Not answering`;
+      case "failing":
+      case "failed":
+        return gt`Connection failed`;
+    }
+  };
+  return {
+    id: "move",
+    variant: state === "checking" ? "info" : "warning",
+    icon: state === "checking" ? <Spinner size="sm" /> : <PlugIcon />,
+    title: gt`Move thread`,
+    description: title(),
+    actions:
+      state === "checking" ? null : (
+        <Button render={<Link to="/settings/connections" />} size="sm" variant="outline">
+          <T>Open Environments</T>
+        </Button>
+      ),
+  };
+}
+
 type LinkedHandoffProps = {
   target: LinkedThreadTarget;
   request: HandoffRequestItem;
   via: string;
 };
 export function LinkedHandoff(props: LinkedHandoffProps) {
-  const links = useAtomValue(pullLinks(props.target.viaEnvironmentId));
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  if (!canPullLinkedThread(links, props.target.environmentId)) return null;
   return (
     <>
       <Button
@@ -92,7 +141,10 @@ function LinkedHandoffDialog(props: LinkedHandoffProps & { close: () => void }) 
 
   const move = async () => {
     if (inFlight.current || !selection || !project.projectId) return;
-    if (!canPullLinkedThread(appAtomRegistry.get(pullLinks(destination)), target.environmentId)) {
+    if (
+      linkedThreadPullState(appAtomRegistry.get(pullLinks(destination)), target.environmentId) !==
+      "ready"
+    ) {
       setError(gt`The thread could not be moved.`);
       return;
     }
