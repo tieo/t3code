@@ -2818,6 +2818,14 @@ function renderFeedEntry(
                   tintColor={iconSubtleColor}
                 />
               ) : null}
+              {!entry.pendingMessage && !message.streaming ? (
+                <SessionMessageEditor
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  messageId={message.id}
+                  action={{ button: 28, icon: 13, tintColor: iconSubtleColor }}
+                />
+              ) : null}
             </View>
           ) : null}
           {!entry.pendingMessage && !message.streaming ? (
@@ -2880,6 +2888,12 @@ function renderFeedEntry(
               tintColor={iconSubtleColor}
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
+            />
+            <SessionMessageEditor
+              environmentId={props.environmentId}
+              threadId={props.threadId}
+              messageId={message.id}
+              action={{ ...props.replyActionSize, tintColor: iconSubtleColor }}
             />
             <AssistantShareButton
               text={renderedText}
