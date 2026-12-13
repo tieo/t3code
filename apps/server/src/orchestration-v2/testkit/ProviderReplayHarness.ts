@@ -569,7 +569,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(
       Layer.mergeAll(
         layerCheckpointServiceProvided,
-        InfoItems.layerProvided.pipe(Layer.provide(layerDatabase)),
+        InfoItems.layerProvided.pipe(Layer.orDie, Layer.provide(layerDatabase)),
         CommandPolicy.layer,
         layerContextHandoffServiceProvided,
         layerPersistence,
