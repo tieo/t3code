@@ -16,6 +16,7 @@ import { ZenItem } from "./ZenItem";
 import {
   zenNarration,
   zenTopics,
+  zenDeck,
   zenFocus,
   zenMove,
   type ZenOverviewRow,
@@ -121,15 +122,26 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
       save();
     };
   }, [key, queueOpen, cardKey, current?.key]);
-  const waiting = topics.filter((row) => row.section === "need" && !cursor.later.includes(row.key));
-  const position = waiting.findIndex((row) => row.key === topic?.key);
   const deferred = topic !== null && cursor.later.includes(topic.key);
+  const laterKeys = new Set(cursor.later);
+  const active = topic ? zenDeck(topics, topic, laterKeys) : [];
+  const waiting = deferred
+    ? topics.filter((row) => laterKeys.has(row.key))
+    : active.filter((row) => row.section === topic?.section);
+  const position = waiting.findIndex((row) => row.key === topic?.key);
+  const queuePosition = active.findIndex((row) => row.key === topic?.key);
   const move = (action: Parameters<typeof zenMove>[2]) =>
     useReading.setState({ cursor: zenMove(topics, cursor, action) });
   const select = (row: ZenOverviewRow) => {
     useReading.setState({ cursor: { ...cursor, key: row.key } });
     if (queueOpen) void navigate({ to: "/zen" });
   };
+  const later = topic ? (
+    <Button size="sm" variant="ghost-muted" onClick={() => move(deferred ? "resume" : "later")}>
+      <ClockIcon />
+      {deferred ? gt`Resume` : gt`Later`}
+    </Button>
+  ) : null;
   const step = (direction: 1 | -1) => {
     if (card && view.ended) dispatchZen({ type: "next" });
     move(direction === 1 ? "next" : "previous");
@@ -286,7 +298,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const touch = useRef<{ x: number; y: number } | null>(null);
   const context =
     topic && topic.top?.type !== "secret" && topic.sessionEnded === null ? (
-      <ZenContext embedded={!card} row={topic} />
+      <ZenContext key={topic.key} embedded={!card} row={topic} />
     ) : null;
   const recipient = topic?.top?.subagent
     ? queue.threads.get(zenThreadKey(topic.top.subagent.thread))
@@ -298,32 +310,33 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
     >
       <div className="relative flex min-w-0 flex-1 flex-col">
         <header
-          className="drag-region relative z-20 flex h-14 shrink-0 items-center gap-1 border-b pe-2 sm:gap-3 [&_button]:[-webkit-app-region:no-drag]"
+          className="drag-region relative z-20 flex h-13 shrink-0 items-center gap-1 pe-2 sm:gap-3 [&_button]:[-webkit-app-region:no-drag]"
           style={{ paddingInlineStart: "var(--workspace-controls-left)" }}
         >
           <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Leave Zen`} onClick={leave}>
             <XIcon />
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label={queueOpen ? gt`Back` : gt`Queue`}
-            onClick={() => (queueOpen ? back() : showQueue())}
-          >
-            {queueOpen ? <ArrowLeftIcon /> : <LayersIcon />}
-            {queueOpen ? (
-              gt`Back`
-            ) : position >= 0 ? (
-              <>
-                {sectionTitle("need")}{" "}
-                <span className="tabular-nums text-muted-foreground">
-                  {position + 1} / {waiting.length}
-                </span>
-              </>
-            ) : (
-              gt`Queue`
-            )}
-          </Button>
+          <div className="flex min-w-0 flex-1 justify-center sm:absolute sm:left-1/2 sm:-translate-x-1/2">
+            <Button
+              variant="ghost"
+              aria-label={queueOpen ? gt`Back` : gt`Queue`}
+              onClick={() => (queueOpen ? back() : showQueue())}
+            >
+              {queueOpen ? <ArrowLeftIcon /> : <LayersIcon />}
+              {queueOpen ? (
+                gt`Back`
+              ) : topic && position >= 0 ? (
+                <>
+                  {deferred ? gt`Later` : sectionTitle(topic.section)}{" "}
+                  <span className="tabular-nums text-muted-foreground">
+                    {position + 1} / {waiting.length}
+                  </span>
+                </>
+              ) : (
+                gt`Queue`
+              )}
+            </Button>
+          </div>
           {queue.connection !== "online" ? (
             <Button
               size="icon-sm"
@@ -334,7 +347,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
               <CloudOffIcon />
             </Button>
           ) : null}
-          <div className="flex-1" />
+          <div className="hidden sm:block sm:flex-1" />
           {!queueOpen && topic ? (
             <>
               <Button
@@ -362,6 +375,14 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
             </>
           ) : null}
         </header>
+        {!queueOpen && queuePosition >= 0 ? (
+          <progress
+            aria-label={gt`Queue`}
+            className="mx-4 h-0.5 w-auto shrink-0 appearance-none overflow-hidden border-0 bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-muted-foreground [&::-moz-progress-bar]:bg-muted-foreground"
+            value={queuePosition + 1}
+            max={active.length}
+          />
+        ) : null}
         {overview.unknown.length ? (
           <div
             role="status"
@@ -428,27 +449,25 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                 data-zen-scroll=""
                 className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto"
               >
-                <div className="m-auto w-full max-w-3xl px-5 py-5 sm:py-8">
-                  <TopicRow row={topic} project={project} context={context} onOpen={openSession} />
+                <div className="m-auto w-full max-w-150 px-5 py-5 sm:py-8">
+                  <TopicRow
+                    later={later}
+                    row={topic}
+                    project={project}
+                    context={context}
+                    onOpen={openSession}
+                  />
                 </div>
               </div>
             )}
+            {card ? <div className="mx-auto w-full max-w-3xl px-5">{later}</div> : null}
           </div>
         ) : (
           <ZenEmpty unknownMachines={queue.unknownMachines} onLeave={leave} />
         )}
-        {!queueOpen ? (
-          <footer className="mx-auto flex w-full max-w-3xl shrink-0 items-center justify-between gap-1 border-t px-2 py-2 sm:px-5">
-            {topic ? (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => move(deferred ? "resume" : "later")}
-              >
-                <ClockIcon />
-                {deferred ? gt`Resume` : gt`Later`}
-              </Button>
-            ) : null}
+        {!queueOpen &&
+        (topic || cursor.later.some((key) => topics.some((row) => row.key === key))) ? (
+          <footer className="relative mx-auto mb-4 mt-2 flex min-h-13 w-[calc(100%-2rem)] max-w-140 shrink-0 items-center justify-between gap-1 rounded-3xl border border-input bg-card p-1.5 focus-within:ring-2 focus-within:ring-ring/40 focus-within:ring-inset sm:mb-7">
             {cursor.later.some((key) => topics.some((row) => row.key === key)) ? (
               <Button size="sm" variant="ghost" onClick={() => move("undo")}>
                 <UndoIcon />

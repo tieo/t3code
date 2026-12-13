@@ -177,16 +177,38 @@ const ROUTE_KIND_RANK: Record<ConnectionRouteKind, number> = {
   relay: 5,
 };
 
+/**
+ * Whether the route reaches the environment at the path where another environment forwards it.
+ * Its credential is the forwarding environment's.
+ */
+export function isForwardedRoute(route: ConnectionRoute): boolean {
+  const url = routeHttpBaseUrl(route);
+  if (url === null) return false;
+  try {
+    return environmentBasePath(new URL(url).pathname) !== "/";
+  } catch {
+    return false;
+  }
+}
+
+// A forward passes through the forwarding environment, so the machine's own routes go first.
+const FORWARDED_ROUTE_RANK = ROUTE_KIND_RANK.ssh + 0.5;
+
+const routeOrder = (route: ConnectionRoute) => {
+  if (isForwardedRoute(route)) return { kind: "forwarded", rank: FORWARDED_ROUTE_RANK } as const;
+  const kind = connectionRouteKind(route);
+  return { kind, rank: ROUTE_KIND_RANK[kind] };
+};
+
 export function insertRoute(
   routes: ReadonlyArray<ConnectionRoute>,
   route: ConnectionRoute,
   { aheadOfSameKind = false }: { readonly aheadOfSameKind?: boolean } = {},
 ): ReadonlyArray<ConnectionRoute> {
-  const kind = connectionRouteKind(route);
-  const rank = ROUTE_KIND_RANK[kind];
+  const { kind, rank } = routeOrder(route);
   const index = routes.findIndex((existing) => {
-    const existingKind = connectionRouteKind(existing);
-    return ROUTE_KIND_RANK[existingKind] > rank || (aheadOfSameKind && existingKind === kind);
+    const order = routeOrder(existing);
+    return order.rank > rank || (aheadOfSameKind && order.kind === kind);
   });
   return index === -1
     ? [...routes, route]
@@ -339,8 +361,7 @@ export function mergeLearnedRoutes(input: {
   }
   // A forwarded route's credential is the forwarding environment's, which no address of this
   // environment's own may receive.
-  const activeUrl = routeHttpBaseUrl(input.activeRoute);
-  if (activeUrl !== null && environmentBasePath(new URL(activeUrl).pathname) !== "/") return null;
+  if (isForwardedRoute(input.activeRoute)) return null;
   const activeProfile = Option.getOrNull(input.activeRoute.profile);
   const authorization =
     active._tag === "RelayConnectionTarget" ||

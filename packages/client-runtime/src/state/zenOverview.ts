@@ -906,6 +906,23 @@ export function zenFocus(topics: readonly ZenOverviewRow[], cursor: ZenCursor) {
   );
 }
 
+export function zenDeck(
+  topics: readonly ZenOverviewRow[],
+  current: ZenOverviewRow,
+  deferred: ReadonlySet<string>,
+) {
+  const reviewing = current.top?.tick === "answered";
+  return topics.filter(
+    (row) =>
+      row.key === current.key ||
+      (!deferred.has(row.key) &&
+        (row.top?.tick === "answered") === reviewing &&
+        (row.section === current.section ||
+          (["need", "res", "owed"].includes(current.section) &&
+            ["need", "res", "owed"].includes(row.section)))),
+  );
+}
+
 export function zenMove(
   topics: readonly ZenOverviewRow[],
   cursor: ZenCursor,
@@ -920,16 +937,7 @@ export function zenMove(
   if (action === "resume")
     return { key: current.key, later: cursor.later.filter((id) => id !== current.key) };
   const deferred = new Set(cursor.later);
-  const reviewing = current.top?.tick === "answered";
-  const deck = topics.filter(
-    (row) =>
-      row.key === current.key ||
-      (!deferred.has(row.key) &&
-        (row.top?.tick === "answered") === reviewing &&
-        (row.section === current.section ||
-          (["need", "res", "owed"].includes(current.section) &&
-            ["need", "res", "owed"].includes(row.section)))),
-  );
+  const deck = zenDeck(topics, current, deferred);
   const next =
     deck[(deck.indexOf(current) + (action === "previous" ? -1 : 1) + deck.length) % deck.length]!;
   if (action === "later") deferred.add(current.key);

@@ -8,7 +8,7 @@ import { getConnectionAwareBrandHeaderOptions } from "./brand-header-options";
 import { createWorkspaceListHeaderItems } from "./workspace-list-header-items";
 import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 import { openZenOverview } from "../../zen-overview/zen-overview-navigation";
-import { useZenStartCount } from "../../zen-overview/useZenOverview";
+import { useZenActionCount } from "../../zen-overview/useZenOverview";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -25,7 +25,7 @@ function SidebarColumnHeader(
 ) {
   const gt = useGT();
   const m = useMessages();
-  const zenCount = useZenStartCount();
+  const zenCount = useZenActionCount();
   const { search, sidebar } = props;
   const searchBarRef = useRef<SearchBarCommands>(null);
   const searchHistory = useThreadSearchHistory(

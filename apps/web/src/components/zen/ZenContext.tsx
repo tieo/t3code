@@ -3,7 +3,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import { CommandId, MessageId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useRef, useState } from "react";
-import { randomUUID } from "~/lib/utils";
+import { cn, randomUUID } from "~/lib/utils";
 import { useAssistantMessageText, useThreadVisibleTurnItems } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
@@ -33,7 +33,10 @@ export function ZenContext({ embedded, row }: { embedded: boolean; row: ZenOverv
         <blockquote
           className={
             embedded
-              ? "mb-2 text-sm whitespace-pre-wrap text-muted-foreground wrap-anywhere"
+              ? cn(
+                  "mb-1 text-reading whitespace-pre-wrap text-muted-foreground wrap-anywhere",
+                  !open && "line-clamp-3",
+                )
               : "mb-2 max-h-24 overflow-y-auto wrap-anywhere text-sm whitespace-pre-wrap text-muted-foreground"
           }
         >
@@ -124,10 +127,10 @@ export function ZenFollowUp({
         );
       }}
     >
-      <div className="min-w-20 flex-1">
+      <div className="min-w-20 flex-1 [&_textarea]:resize-none">
         <Textarea
           rows={1}
-          size="sm"
+          unstyled
           ref={textareaRef}
           placeholder={gt`Ask`}
           readOnly={speech.freezesEditor}

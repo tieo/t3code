@@ -135,6 +135,9 @@ describe("connection routes", () => {
   });
 
   it("places a new route after faster kinds and ahead of T3 Connect", () => {
+    const forwarded = direct("forward", "http://localhost:3773/peers/desktop/");
+    expect(insertRoute([PUBLIC, RELAY], forwarded)).toEqual([PUBLIC, forwarded, RELAY]);
+    expect(insertRoute([forwarded, RELAY], PUBLIC)).toEqual([PUBLIC, forwarded, RELAY]);
     expect(insertRoute([RELAY], LAN)).toEqual([LAN, RELAY]);
     expect(insertRoute([LAN, RELAY], TAILNET)).toEqual([LAN, TAILNET, RELAY]);
     expect(insertRoute([TAILNET], LAN)).toEqual([LAN, TAILNET]);

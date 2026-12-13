@@ -3804,6 +3804,10 @@ export const layerWsRpc = (
           peerClientPairing.requestForLink(input, currentSession),
         [WS_METHODS.peerLinksPairForward]: (input) =>
           peerEnvironmentForward.pairClient(input, currentSession),
+        [WS_METHODS.peerLinksSubscribeForwards]: (_input) =>
+          peerEnvironmentForward
+            .forwards(currentSession.scopes)
+            .pipe(Stream.map((forwards) => ({ forwards }))),
         [WS_METHODS.peerLinksAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
