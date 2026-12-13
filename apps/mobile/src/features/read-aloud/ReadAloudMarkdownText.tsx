@@ -122,7 +122,7 @@ export function ReadAloudMarkdownText(
                         readAloud.markdown,
                         settings,
                         from,
-                        true,
+                        { fromWord: true },
                       )
                 ).then(() => alertReadAloudError(readAloud.id, gt`Could not read aloud`));
               }
