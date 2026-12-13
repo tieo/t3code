@@ -439,6 +439,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly compact: boolean;
   readonly format: boolean;
   readonly skipTests: boolean;
+  readonly skipReactCompiler: boolean;
   readonly resume: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -532,7 +533,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     };
     const keyHash = NodeCrypto.createHash("sha256");
     // CI changes test behavior (vite.config.ts rejects .only under CI).
-    keyHash.update(`${process.version}\0${base}\0${ci}\0${input.skipTests}\0`);
+    keyHash.update(
+      `${process.version}\0${base}\0${ci}\0${input.skipTests}\0${input.skipReactCompiler}\0`,
+    );
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
       keyHash.update(`${category}:${categories[category]}\0`);
     }
@@ -795,7 +798,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           ]),
         ]
       : []),
-    ...(compilerApps.length > 0
+    ...(compilerApps.length > 0 && !input.skipReactCompiler
       ? [
           {
             ...command(`react compiler (${compilerFiles} files)`, [
@@ -930,6 +933,10 @@ export const checkChangedCommand = Command.make(
     ),
     skipTests: Flag.Boolean("skip-tests").pipe(
       Flag.withDescription("Leave out the test steps, for a caller that runs every suite itself."),
+      Flag.withDefault(false),
+    ),
+    skipReactCompiler: Flag.Boolean("skip-react-compiler").pipe(
+      Flag.withDescription("Leave out the compiler subset when both full client suites cover it."),
       Flag.withDefault(false),
     ),
     resume: Flag.Boolean("resume").pipe(
