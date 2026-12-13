@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+import * as NodeAssert from "node:assert/strict";
 import { test } from "vite-plus/test";
 import ci from "../../.github/scripts/ci-changes.cjs";
 import selection from "./selection.cjs";
@@ -18,10 +18,12 @@ function plan(paths, receipt = evidence, workspace = packages) {
 }
 
 test("a web change keeps the complete web suite and its test consumers", () => {
-  assert.deepEqual(plan([web]).sort(), ["@t3tools/scripts", "@t3tools/web"]);
-  assert.deepEqual(plan([]), []);
-  assert.ok(plan(["apps/server/src/example.test.ts"]).includes("t3"));
-  assert.ok(plan(["packages/client-runtime/src/state/zenOverview.ts"]).includes("@t3tools/mobile"));
+  NodeAssert.deepEqual(plan([web]).sort(), ["@t3tools/scripts", "@t3tools/web"]);
+  NodeAssert.deepEqual(plan([]), []);
+  NodeAssert.ok(plan(["apps/server/src/example.test.ts"]).includes("t3"));
+  NodeAssert.ok(
+    plan(["packages/client-runtime/src/state/zenOverview.ts"]).includes("@t3tools/mobile"),
+  );
 });
 
 test("incomplete evidence, missing owners and unknown inputs select everything", () => {
@@ -32,10 +34,10 @@ test("incomplete evidence, missing owners and unknown inputs select everything",
     { ...evidence, fingerprint: "old" },
     { ...evidence, sha: "bad" },
   ]) {
-    assert.deepEqual(plan([web], receipt), names);
+    NodeAssert.deepEqual(plan([web], receipt), names);
   }
-  assert.deepEqual(plan([web], evidence, []), names);
+  NodeAssert.deepEqual(plan([web], evidence, []), names);
   for (const input of ["pnpm-lock.yaml", "vite.config.ts", "other/new", "apps/web/package.json"]) {
-    assert.deepEqual(plan([input]), names);
+    NodeAssert.deepEqual(plan([input]), names);
   }
 });
