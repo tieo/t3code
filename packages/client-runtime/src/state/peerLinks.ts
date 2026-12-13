@@ -19,8 +19,10 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
+import * as LinkedEnvironmentForwards from "../connection/forwards.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   followLinkedThread,
@@ -48,6 +50,19 @@ const threadViewKey = ({ environmentId, input }: LinkedThreadViewTarget) =>
     environmentId,
     input: { environmentId: input.environmentId, threadId: input.threadId },
   });
+
+export function createForwardPairCommand<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  return createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:peer-links:pair-forward",
+    tag: WS_METHODS.peerLinksPairForward,
+    concurrency: {
+      mode: "singleFlight",
+      key: ({ environmentId, input }) => JSON.stringify([environmentId, input.environmentId]),
+    },
+  });
+}
 
 export function createPeerLinkEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -185,14 +200,7 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
      * Asks for a one-time pairing with the environment itself, redeemed where it forwards a linked
      * one. Its answer is a credential: never cached.
      */
-    pairForward: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:peer-links:pair-forward",
-      tag: WS_METHODS.peerLinksPairForward,
-      concurrency: {
-        mode: "singleFlight",
-        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.environmentId]),
-      },
-    }),
+    pairForward: createForwardPairCommand(runtime),
     /** Asks for a pairing code from a linked environment, to link another one there. Never cached. */
     pairLink: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:peer-links:pair-link",
@@ -209,6 +217,27 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       },
       onSuccess: ({ environmentId }, registry) => refreshLinks(registry, environmentId),
     }),
+  };
+}
+
+/** Linked environments this client failed to add from a connected environment's forward. */
+export function createForwardAdoptionAtoms<R, E>(
+  runtime: Atom.AtomRuntime<LinkedEnvironmentForwards.LinkedEnvironmentForwards | R, E>,
+) {
+  const NONE: ReadonlyMap<EnvironmentId, LinkedEnvironmentForwards.ForwardAdoptionFailure> =
+    new Map();
+  const failures = runtime.atom(
+    Stream.unwrap(
+      LinkedEnvironmentForwards.LinkedEnvironmentForwards.pipe(
+        Effect.map((forwards) => SubscriptionRef.changes(forwards.failures)),
+      ),
+    ),
+    { initialValue: NONE },
+  );
+  return {
+    failuresAtom: Atom.make((get) => AsyncResult.getOrElse(get(failures), () => NONE)).pipe(
+      Atom.withLabel("environment-data:peer-links:forward-adoption-failures"),
+    ),
   };
 }
 
