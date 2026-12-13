@@ -84,9 +84,14 @@ It builds there through `heavy-queue`, as the host user (not root, like the
 runner) in an Ubuntu 24.04 container
 (`fork/releaser/Containerfile`, the runner's environment: the single executable is
 the host's Node binary and the archive copies libatomic out of its Ubuntu package),
-runs `check:changed` against the base and the test suite of every workspace package
-but the evals, all to the end, and stops before the build with the list of every
-failing test; each log stays under `~/scratch/fork-release/logs/<tag>`. After the
+runs `check:changed` against the base and uses the CI dependency graph to select
+complete affected suites since the last successful full run. Reuse requires a clean
+checkout, a verified ancestor and matching suite, runtime, configuration, launcher
+and image fingerprints. Missing evidence or unknown changes run all workspace
+suites except the evals. Failures stop the build. Logs stay under
+`~/scratch/fork-release/logs/<tag>`. A release that reused results queues a separate
+full test pass after publication. This pass refreshes the evidence without rebuilding
+the archive. Use `--full --dry-run` for a full rehearsal including archive smoke. After the
 build it adds `fork/tools` to the archive as `tools/` ([tools README](tools/README.md)) and, after the
 smoke test, checks the files in it and runs two of them. It then copies the archive back, verifies `SHA256SUMS` and creates the
 `fork-<base>-<sha>` release. The host keeps its clone, caches and outputs under
