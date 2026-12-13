@@ -786,7 +786,7 @@ export function buildThreadListV2Items(input: {
     // the web sidebar do, then threads listed for their messages in the
     // server's order. Each row keeps its shelf's look.
     const { titleMatches, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads),
+      filterSearchableThreads(partition.searchableThreads, input.searchQuery),
       input.searchQuery,
       input.matchedThreadKeys,
       Date.parse(now),
