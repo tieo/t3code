@@ -1423,6 +1423,12 @@ export const T3_JOB_DEFAULT_EXECUTION_MINUTES = 120;
 const T3_JOB_MAX_RUN_MINUTES = 24 * 60;
 
 export const OrchestratorMcpJobStartInput = Schema.Struct({
+  receiptOnlyOnSuccess: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "Only for deterministic checks requiring no follow-up on success. Keep the exit record and output without waking the thread on success. Failures still wake.",
+    }),
+  ),
   command: TrimmedNonEmptyString.check(Schema.isMaxLength(32_000)).annotate({
     description: "Shell command, run with sh -c (cmd /c on Windows).",
   }),

@@ -18,6 +18,11 @@ const runCommand = Command.make("run", {
   command: Argument.String("command").pipe(
     Argument.withDescription("Shell command, quoted as one argument, run with sh -c."),
   ),
+  receiptOnlyOnSuccess: Flag.Boolean("receipt-only-on-success").pipe(
+    Flag.withDescription(
+      "Keep the exit record and output without a wake on success. Failures still wake.",
+    ),
+  ),
   label: Flag.String("label").pipe(
     Flag.withDescription("Short name for the wake message."),
     Flag.optional,
@@ -47,7 +52,7 @@ const runCommand = Command.make("run", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Run a long command as a T3 job: it survives T3 restarts and wakes the thread once when it ends.",
+    "Run a long command as a T3 job: it survives T3 restarts and by default wakes the thread once when it ends.",
   ),
   Command.withHandler((flags) =>
     withThreadTools(
@@ -64,6 +69,7 @@ const runCommand = Command.make("run", {
           "t3_job_start",
           {
             command: flags.command,
+            ...(flags.receiptOnlyOnSuccess ? { receiptOnlyOnSuccess: true } : {}),
             cwd,
             ...(placement === undefined ? {} : { placement }),
             ...(memoryGiB === undefined ? {} : { memoryGiB }),
