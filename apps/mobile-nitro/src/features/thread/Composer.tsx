@@ -1074,6 +1074,7 @@ export function Composer(props: {
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
       modelSelection: picks.selection,
+      ...(picks.unstartedModelBasis ? { unstartedModelBasis: picks.unstartedModelBasis } : {}),
     });
     const failure =
       result === null
