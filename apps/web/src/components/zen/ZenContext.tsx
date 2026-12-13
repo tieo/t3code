@@ -24,9 +24,7 @@ export function ZenContext({ embedded, row }: { embedded: boolean; row: ZenOverv
   const [open, setOpen] = useState(false);
   const items = useThreadVisibleTurnItems(row.top?.subagent?.thread ?? row.thread);
   const turn = readLatestTurn(items);
-  const about = row.top?.infoItem?.about;
-  const source =
-    about === undefined ? null : row.items.find((item) => item.openItem?.itemId === about);
+  const source = row.top?.sourceText;
   return (
     <section className={embedded ? "w-full" : "mx-auto w-full max-w-3xl px-5 py-2"}>
       {source ? (
@@ -40,7 +38,7 @@ export function ZenContext({ embedded, row }: { embedded: boolean; row: ZenOverv
               : "mb-2 max-h-24 overflow-y-auto wrap-anywhere text-sm whitespace-pre-wrap text-muted-foreground"
           }
         >
-          {source.text}
+          {source}
         </blockquote>
       ) : null}
       <div className="flex items-center gap-2">
@@ -57,7 +55,7 @@ export function ZenContext({ embedded, row }: { embedded: boolean; row: ZenOverv
           {!embedded && row.top?.text ? (
             <blockquote className="whitespace-pre-wrap">{row.top.text}</blockquote>
           ) : null}
-          {turn.userMessage && turn.userMessage.text !== source?.text ? (
+          {turn.userMessage && turn.userMessage.text !== source ? (
             <p className="whitespace-pre-wrap text-muted-foreground">{turn.userMessage.text}</p>
           ) : null}
           {turn.messageItemIds.map((id) => (
