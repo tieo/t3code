@@ -360,6 +360,7 @@ export class InfoItems extends Context.Service<
       threadId: ThreadId,
       runId: string,
     ) => Effect.Effect<{ readonly model: string } | null, InfoItemsStorageError>;
+    readonly statusStillDue: (itemId: InfoItemId) => Effect.Effect<boolean, InfoItemsStorageError>;
     /**
      * Slots past their own eta and open items past their waitUntil that were not alerted yet.
      * Listing claims nothing; `claimOverdue` does once the alert went out. A wait that had already
@@ -1064,6 +1065,15 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("read turns in")),
   );
 
+  const openStatus = sql`(about_item_id IS NULL OR EXISTS
+    (SELECT 1 FROM open_items o WHERE o.item_id = info_items.about_item_id AND o.closed_at IS NULL))`;
+  const statusStillDue = (itemId: InfoItemId) =>
+    sql`SELECT 1 FROM info_items WHERE item_id = ${itemId} AND kind = 'status'
+        AND replaced_by IS NULL AND ended_at IS NULL AND overdue_at IS NULL AND ${openStatus}`.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(storageError("check overdue status")),
+    );
+
   const overdue = Effect.fn("InfoItems.overdue")(
     function* () {
       const at = yield* now;
@@ -1077,6 +1087,7 @@ const make = Effect.gen(function* () {
           sql`eta < ${at}`,
           sql`eta >= ${overdueBaseline}`,
           sql`eta_source = 'agent'`,
+          sql`(kind != 'status' OR ${openStatus})`,
         ]),
         sql`ORDER BY created_at, rowid`,
       );
@@ -1564,6 +1575,7 @@ const make = Effect.gen(function* () {
     recordFeltMiss,
     previousTurnUntold,
     overdue,
+    statusStillDue,
     claimOverdue,
     recordLapsedSecret,
     endLapsedSecrets,
