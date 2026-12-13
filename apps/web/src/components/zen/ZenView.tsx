@@ -32,7 +32,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { ZenOverviewRow as TopicRow } from "./ZenOverviewRow";
-import { ZenContext } from "./ZenContext";
+import { ZenContext, ZenFollowUp } from "./ZenContext";
 import { ZenListen } from "./ZenListen";
 import { ZenIndex, useSectionTitle } from "./ZenOverviewPage";
 import { useReading } from "./zenReading";
@@ -221,8 +221,12 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
       click("[data-zen-source]");
       return;
     }
-    if (key === "a") {
-      click("[data-zen-ask]");
+    if (key === "a" || key === "@") {
+      const field = document.querySelector<HTMLTextAreaElement>("[data-zen-question-input]");
+      if (field && !field.disabled) {
+        event.preventDefault();
+        field.focus();
+      }
       return;
     }
     if (key === " " && !(target instanceof HTMLElement && target.closest("button,a"))) {
@@ -282,16 +286,11 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const touch = useRef<{ x: number; y: number } | null>(null);
   const context =
     topic && topic.top?.type !== "secret" && topic.sessionEnded === null ? (
-      <ZenContext
-        embedded={!card}
-        row={topic}
-        thread={
-          topic.top?.subagent
-            ? (queue.threads.get(zenThreadKey(topic.top.subagent.thread)) ?? null)
-            : thread
-        }
-      />
+      <ZenContext embedded={!card} row={topic} />
     ) : null;
+  const recipient = topic?.top?.subagent
+    ? queue.threads.get(zenThreadKey(topic.top.subagent.thread))
+    : thread;
   return (
     <div
       data-zen=""
@@ -439,7 +438,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
           <ZenEmpty unknownMachines={queue.unknownMachines} onLeave={leave} />
         )}
         {!queueOpen ? (
-          <footer className="mx-auto flex w-full max-w-3xl shrink-0 items-center justify-between border-t px-5 py-2">
+          <footer className="mx-auto flex w-full max-w-3xl shrink-0 items-center justify-between gap-1 border-t px-2 py-2 sm:px-5">
             {topic ? (
               <Button
                 size="sm"
@@ -455,6 +454,9 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                 <UndoIcon />
                 {gt`Undo`}
               </Button>
+            ) : null}
+            {context && topic && recipient ? (
+              <ZenFollowUp key={topic.key} row={topic} thread={recipient} />
             ) : null}
             {topic && topic.top?.type !== "secret" ? (
               <ZenListen key={topic.key} id={topic.key} lines={lines} />
