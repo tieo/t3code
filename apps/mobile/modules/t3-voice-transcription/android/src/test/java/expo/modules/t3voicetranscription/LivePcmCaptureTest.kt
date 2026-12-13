@@ -1,6 +1,7 @@
 package expo.modules.t3voicetranscription
 
 import com.google.mlkit.genai.speechrecognition.SpeechRecognizerResponse
+import expo.modules.kotlin.exception.toCodedException
 import java.io.ByteArrayOutputStream
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -131,7 +132,7 @@ class LivePcmCaptureTest {
         }
         assertEquals(
           "incomplete-audio",
-          (result.exceptionOrNull() as VoiceTranscriptionException).code
+          result.exceptionOrNull().toCodedException().code
         )
         assertTrue(source.released)
       } finally {

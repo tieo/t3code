@@ -23,7 +23,7 @@ import { m as mNow } from "../../i18n/messages.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { readPreferences, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { getNativeVoice, voiceRouteAtom } from "../../state/voice.ts";
+import { getNativeVoice, hostVoiceReadyAtom, voiceRouteAtom } from "../../state/voice.ts";
 import {
   type MicrophoneEntry,
   microphoneOrder,
@@ -420,7 +420,8 @@ export function useLocalSpeechAvailable(): boolean {
   );
 }
 
-export function useGlobalVoiceInput() {
+export function useGlobalVoiceInput(environmentId: EnvironmentId | null = null) {
+  const hostReady = useAtomValue(hostVoiceReadyAtom(environmentId));
   const route = useAtomValue(voiceRouteAtom);
   const snapshot = useSyncExternalStore(
     globalVoiceSession.subscribe,
@@ -432,8 +433,9 @@ export function useGlobalVoiceInput() {
     localSpeechState,
     localSpeechState,
   );
-  const isAvailable = route !== null ? route.transcriber !== null : localSpeech === "available";
-  const unavailableReason = resolveVoiceUnavailableReason({ route, localSpeech });
+  const isAvailable =
+    route !== null ? route.transcriber !== null : hostReady || localSpeech === "available";
+  const unavailableReason = resolveVoiceUnavailableReason({ route, localSpeech, hostReady });
   return {
     ...snapshot,
     isAvailable,

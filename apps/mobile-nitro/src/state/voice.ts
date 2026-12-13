@@ -76,6 +76,7 @@ const chosenFlag = Atom.make(false).pipe(Atom.keepAlive, Atom.withLabel("nitro:v
 const destinationChosenAtom = Atom.make(
   (get) =>
     get(chosenFlag) ||
+    !AsyncResult.isSuccess(get(storedGrant)) ||
     get(voiceGrantAtom) !== null ||
     AsyncResult.getOrElse(get(storedChosen), () => true),
 ).pipe(Atom.withLabel("nitro:voice-destination-chosen"));
@@ -121,8 +122,7 @@ export async function chooseVoiceDestination(
  * the person's own environment. Settings → Voice keeps on-device and every other destination.
  */
 export async function adoptHostVoiceDestination(environmentId: EnvironmentId): Promise<void> {
-  if (appAtomRegistry.get(destinationChosenAtom)) return;
-  if (appAtomRegistry.get(voiceConnectionAtom(environmentId)) === null) return;
+  if (!appAtomRegistry.get(hostVoiceReadyAtom(environmentId))) return;
   await chooseVoiceDestination(environmentId);
 }
 
@@ -157,6 +157,11 @@ const makeVoiceConnections = (capability: "voiceTranscription" | "cloudVoiceTran
 
 /** The environment's prepared connection while it can run local speech models for this session. */
 export const voiceConnectionAtom = makeVoiceConnections("voiceTranscription");
+export const hostVoiceReadyAtom = Atom.family((id: EnvironmentId | null) =>
+  Atom.make(
+    (get) => id !== null && !get(destinationChosenAtom) && get(voiceConnectionAtom(id)) !== null,
+  ),
+);
 
 /** The environment's prepared connection while it can proxy cloud speech transcription. */
 export const cloudVoiceConnectionAtom = makeVoiceConnections("cloudVoiceTranscription");
