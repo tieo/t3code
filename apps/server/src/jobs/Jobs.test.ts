@@ -249,6 +249,12 @@ it.effect(
         yield* jobs.sweep;
         assert.deepEqual(yield* active, [{ text: "Test" }]);
         const infos = yield* InfoItems.InfoItems;
+        const repeated = yield* infos.tell({
+          threadId,
+          input: { kind: "status", text: "Test", eta: "2099-01-01T00:00:00.000Z" },
+        });
+        assert.equal(repeated.itemId, "info:job:" + second.jobId);
+        assert.isUndefined(repeated.eta);
         yield* infos.tell({ threadId, input: { kind: "status", text: "Deployment" } });
         yield* jobs.start({ threadId, command: "true", cwd: stateDir, label: "More work" });
         finish(second.outputPath, 1);
