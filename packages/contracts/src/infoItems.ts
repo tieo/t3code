@@ -42,6 +42,8 @@ const INFO_ITEM_OPTION_LIMIT = 80;
 const INFO_ITEM_MAX_OPTIONS = 6;
 const keyPattern = /^[A-Za-z0-9][A-Za-z0-9:._/@-]{0,79}$/;
 
+const ZenContext = NonBlankString.check(Schema.isMaxLength(300));
+
 export const TellUserInput = Schema.Struct({
   kind: TellUserKind.annotate({
     description:
@@ -50,6 +52,12 @@ export const TellUserInput = Schema.Struct({
   text: NonBlankString.check(Schema.isMaxLength(4_000)).annotate({
     description: `What the user needs to know, standing alone, at most ${INFO_ITEM_TEXT_LIMIT} characters.`,
   }),
+  zenContext: Schema.optional(
+    ZenContext.annotate({
+      description:
+        "Result or failure only. Include only if worth reading in Zen. Quote the relevant question or briefly name the affected user goal. Omit for routine reports, even with about.",
+    }),
+  ),
   about: Schema.optional(
     OpenItemId.annotate({ description: "The open item (`open-item:…`) this answers." }),
   ),
@@ -104,6 +112,9 @@ export const isWebUrl = (value: string): boolean =>
  * here rather than in the schema, so an agent gets one sentence it can act on.
  */
 export function tellUserRefusal(input: TellUserInput, now: string): string | null {
+  if (input.zenContext !== undefined && input.kind !== "result" && input.kind !== "failure") {
+    return "zenContext applies to a result or failure.";
+  }
   if (codePoints(input.text) > INFO_ITEM_TEXT_LIMIT) {
     return `text is ${codePoints(input.text)} characters; keep it to ${INFO_ITEM_TEXT_LIMIT}, the part the user needs, and link the rest with \`url\`.`;
   }
@@ -199,6 +210,7 @@ export const InfoItem = Schema.Struct({
   source: InfoItemSource,
   threadId: Schema.NullOr(ThreadId),
   about: Schema.optional(OpenItemId),
+  zenContext: Schema.optional(ZenContext),
   key: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(Schema.String)),
   url: Schema.optional(Schema.String),

@@ -8,7 +8,6 @@ export const sectionOrder = [
   "need",
   "later",
   "res",
-  "updates",
   "answers",
   "viewed",
   "unknown",
@@ -36,9 +35,7 @@ export function groupZenTopics(
             ? "viewed"
             : result && item.tick === "seen"
               ? "unknown"
-              : item?.type === "result" && row.section === "quiet"
-                ? "updates"
-                : row.section;
+              : row.section;
     const rows = groups.get(section);
     if (rows) rows.push(row);
     else groups.set(section, [row]);

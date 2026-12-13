@@ -397,6 +397,13 @@ export function deriveZenOverview(input: {
     input.openItems.map((item) => [JSON.stringify([item.environmentId, item.itemId]), item.text]),
   );
   for (const item of input.infoItems) {
+    // A tracking link or an inferred turn summary alone says nothing about relevance.
+    if (
+      (item.kind === "result" || item.kind === "failure") &&
+      item.zenContext === undefined &&
+      item.threadId !== null
+    )
+      continue;
     if (item.threadId === null) {
       if (item.source === "t3" && item.key?.startsWith("limit:") === true) {
         limits.push({
@@ -414,9 +421,10 @@ export function deriveZenOverview(input: {
     }
     if (item.state === "done" && !(item.kind === "decide" && item.answer !== undefined)) continue;
     const sourceText =
-      item.about === undefined
+      item.zenContext ??
+      (item.about === undefined
         ? undefined
-        : sources.get(JSON.stringify([item.environmentId, item.about]));
+        : sources.get(JSON.stringify([item.environmentId, item.about])));
     const report = fromInfo(item, now);
     add(
       { environmentId: item.environmentId, threadId: item.threadId },
@@ -850,16 +858,6 @@ export function zenActionCount(sections: ZenOverview["sections"], later: Readonl
   return count;
 }
 
-/** An inferred association can be a guess based on the only outstanding request. */
-export function zenReadingResult(item: ZenRowItem) {
-  return (
-    item.type === "failure" ||
-    (item.type === "result" &&
-      item.infoItem?.source === "agent" &&
-      item.infoItem.about !== undefined)
-  );
-}
-
 /** One focus target per report or request, even when several share a session. */
 export function zenTopics(
   sections: ZenOverview["sections"],
@@ -868,16 +866,13 @@ export function zenTopics(
   const topics: ZenOverviewRow[] = sections.flatMap(({ rows }) =>
     rows.flatMap((row) => {
       if (!row.top) return [row];
-      return row.items.map((top) => {
-        const section = top === row.top ? row.section : sectionOf(top, row.activity, row.snoozed);
-        return {
-          ...row,
-          key: top.key,
-          top,
-          marks: [],
-          section: section === "res" && !zenReadingResult(top) ? ("quiet" as const) : section,
-        };
-      });
+      return row.items.map((top) => ({
+        ...row,
+        key: top.key,
+        top,
+        marks: [],
+        section: top === row.top ? row.section : sectionOf(top, row.activity, row.snoozed),
+      }));
     }),
   );
   if (options?.history) {
