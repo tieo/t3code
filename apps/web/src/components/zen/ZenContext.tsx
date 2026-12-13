@@ -241,7 +241,7 @@ export function ZenDecisionContext({
   return (
     <aside
       data-zen-context=""
-      className="min-w-0 space-y-3 rounded-2xl bg-muted/40 p-4 sm:col-start-2 sm:row-start-1 sm:row-end-5 sm:p-5"
+      className="min-w-0 space-y-3 rounded-2xl bg-muted/40 p-4 sm:col-start-1 sm:row-start-1 sm:row-end-5 sm:p-5"
     >
       <div className="flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
