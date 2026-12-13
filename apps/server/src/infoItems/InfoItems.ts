@@ -698,11 +698,23 @@ const make = Effect.gen(function* () {
         input.eta === undefined ? undefined : (openItemWaitUntilInstant(input.eta) ?? undefined);
       // The slot's row is read and replaced in one transaction, so two steps of one key at once
       // still leave one live slot.
-      const { previous, eta } = yield* sql.withTransaction(
+      const { previous, eta, repeatedJob } = yield* sql.withTransaction(
         Effect.gen(function* () {
           const previous = key === undefined ? undefined : yield* liveKeyRow(key);
           if (previous !== undefined && !caller.mayChangeAny && ownerOf(previous) !== caller.by) {
             return yield* refusedForOwner();
+          }
+          if (
+            isStatus &&
+            !input.ended &&
+            input.about === undefined &&
+            input.key === undefined &&
+            input.url === undefined &&
+            previous?.source === "t3" &&
+            previous.itemId.startsWith("info:job:") &&
+            previous.text === input.text
+          ) {
+            return { previous, eta: undefined, repeatedJob: previous };
           }
           // An agent's eta is a guess unless it says a system reported it; T3's own data is
           // known. A step without one has none: an older eta may not fit the new step.
@@ -788,9 +800,12 @@ const make = Effect.gen(function* () {
                 AND replaced_by IS NULL AND ended_at IS NULL AND done_at IS NULL`;
             yield* keepEnded(sql.and([sql`thread_id = ${threadId}`, sql`step = 'phone'`]));
           }
-          return { previous, eta };
+          return { previous, eta, repeatedJob: undefined };
         }),
       );
+      if (repeatedJob !== undefined) {
+        return { itemId: repeatedJob.itemId, state: stateOf(repeatedJob) };
+      }
       yield* changed;
       return {
         itemId,
