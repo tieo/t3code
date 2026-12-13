@@ -136,16 +136,12 @@ function StateCell({ row, heading }: { row: Row; heading: ReactNode }) {
   }
   const Icon = TYPE_ICON[top.type];
   if (top.open) {
-    return (
-      <span className={cn(base, "text-warning-foreground")}>
-        <Icon aria-hidden />
-        {top.type === "secret" && top.infoItem !== undefined ? (
-          <T context="a sign-in request closed before the user answered it">Sign-in lapsed</T>
-        ) : (
-          label(top.type)
-        )}
-        {top.infoItem !== undefined ? <InfoTick state={top.infoItem.state} /> : null}
+    return top.type === "secret" && top.infoItem !== undefined ? (
+      <span className={cn(base, "text-muted-foreground")}>
+        <T context="a sign-in request closed before the user answered it">Sign-in lapsed</T>
       </span>
+    ) : (
+      <InfoTime at={top.at} className={cn(base, "text-muted-foreground")} />
     );
   }
   if (top.type === "result" || top.type === "failure") {
@@ -483,14 +479,6 @@ export function ZenOverviewRow({
   const top = row.top;
   const { attach, unseen, dwelling, dwellMs } = useSeen(top?.infoItem ?? null);
   const title = row.title ?? gt({ context: "a session whose title is not known" })`Unknown topic`;
-  const mark =
-    row.section === "need"
-      ? "before:bg-warning"
-      : row.section === "res" && top !== null && (top.tick === "stored" || top.tick === "delivered")
-        ? top.type === "failure"
-          ? "before:bg-destructive"
-          : "before:bg-success"
-        : null;
   const seenResult =
     top !== null &&
     (top.type === "result" || top.type === "failure") &&
@@ -504,15 +492,7 @@ export function ZenOverviewRow({
   const open = () => onOpen(row);
   const ended = row.sessionEnded;
   return (
-    <div
-      ref={attach}
-      className={cn(
-        "group/row relative flex flex-col gap-1 rounded-lg px-3 pt-2 pb-2.5 [contain-intrinsic-size:auto_4rem] [content-visibility:auto]",
-        mark !== null &&
-          "bg-foreground/[0.035] before:absolute before:inset-y-2.5 before:start-0.75 before:w-0.75 before:rounded-full",
-        mark,
-      )}
-    >
+    <div ref={attach} className="group/row relative flex flex-col gap-3">
       {/* An archived or deleted session has nothing to open; only what it owes stays. */}
       {ended !== null ? null : (
         <SharedTooltipTrigger
@@ -524,7 +504,7 @@ export function ZenOverviewRow({
                 hasCard ? gt`Open the Zen card of ${{ title }}` : gt`Open the thread ${{ title }}`
               }
               onClick={open}
-              className="absolute inset-0 cursor-pointer rounded-[inherit] outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              className="absolute inset-x-0 top-0 h-6 cursor-pointer rounded-[inherit] outline-none hover:bg-accent/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
             />
           }
         />
@@ -595,7 +575,7 @@ export function ZenOverviewRow({
       {top !== null && top.type === "owed" ? null : top !== null && top.text !== "" ? (
         <p
           className={cn(
-            "relative m-0 whitespace-pre-wrap py-4 text-xl font-medium leading-snug select-text wrap-anywhere",
+            "relative m-0 whitespace-pre-wrap text-xl font-medium leading-snug select-text wrap-anywhere",
             seenResult ? "text-muted-foreground" : "text-foreground/85",
           )}
         >
@@ -612,7 +592,7 @@ export function ZenOverviewRow({
         </blockquote>
       ) : null}
       {top !== null ? (
-        <div className="relative flex flex-col gap-1.5 pt-1 empty:hidden">
+        <div className="sticky bottom-0 flex flex-col gap-1.5 bg-background py-2 empty:hidden">
           <Controls row={row} item={top} onOpenSession={open} />
         </div>
       ) : null}
