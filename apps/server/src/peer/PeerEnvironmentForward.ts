@@ -1,5 +1,6 @@
 import {
   AuthAccessTokenType,
+  AuthAccessWriteScope,
   AuthEnvironmentBootstrapTokenType,
   AuthEnvironmentScope,
   type AuthSessionId,
@@ -7,6 +8,7 @@ import {
   EnvironmentHttpApi,
   EnvironmentId,
   PEER_FORWARD_ROUTE_PREFIX,
+  type PeerLinkForward,
   type PeerLinkForwardPairingInput,
   PeerLinkError,
   type PeerLinkForwardPairingResult,
@@ -27,6 +29,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
   FetchHttpClient,
   HttpClient,
@@ -121,6 +124,13 @@ export class PeerEnvironmentForward extends Context.Service<
     /** Forgets where the linked environment answered, so the next request resolves it again. */
     readonly forgetAddress: (environmentId: EnvironmentId) => Effect.Effect<void>;
     /**
+     * The linked environments a client holding `clientScopes` can pair at the forward of now,
+     * without a code, and again whenever a forwarding session is kept or dropped here.
+     */
+    readonly forwards: (
+      clientScopes: ReadonlyArray<AuthEnvironmentScope>,
+    ) => Stream.Stream<ReadonlyArray<PeerLinkForward>, PeerLinkError>;
+    /**
      * A one-time pairing of this environment for a client, redeemed at the forward's path. A
      * pairing code in `input` first replaces the session this environment forwards with.
      */
@@ -162,6 +172,9 @@ const make = Effect.gen(function* () {
   );
 
   const resolved = new Map<EnvironmentId, { readonly target: PeerForwardTarget; until: number }>();
+  // Bumped whenever a forwarding session is kept or dropped, so `forwards` lists again.
+  const sessionsRevision = yield* SubscriptionRef.make(0);
+  const sessionsChanged = SubscriptionRef.update(sessionsRevision, (revision) => revision + 1);
   const locks = new Map<EnvironmentId, Semaphore.Semaphore>();
   const lockFor = (environmentId: EnvironmentId) => {
     let lock = locks.get(environmentId);
@@ -198,7 +211,9 @@ const make = Effect.gen(function* () {
       Effect.mapError(unavailableFromLink),
       // A link that is gone leaves no session behind here.
       Effect.tapError((error) =>
-        error.reason === "unknown_link" ? secrets.remove(name).pipe(Effect.ignore) : Effect.void,
+        error.reason === "unknown_link"
+          ? secrets.remove(name).pipe(Effect.ignore, Effect.andThen(sessionsChanged))
+          : Effect.void,
       ),
     );
   });
@@ -247,6 +262,7 @@ const make = Effect.gen(function* () {
       .set(name, new TextEncoder().encode(encodeStoredSession(session)))
       .pipe(Effect.mapError(storage));
     resolved.delete(environmentId);
+    yield* sessionsChanged;
   });
 
   const refresh = Effect.fn("PeerEnvironmentForward.refresh")(function* (
@@ -313,6 +329,7 @@ const make = Effect.gen(function* () {
       const stored = yield* readStored(name);
       if (Option.isSome(stored) && stored.value.token === token) {
         yield* secrets.remove(name).pipe(Effect.mapError(storage));
+        yield* sessionsChanged;
       }
     },
     Effect.ignoreCause({ log: true }),
@@ -414,7 +431,46 @@ const make = Effect.gen(function* () {
     } satisfies PeerLinkForwardPairingResult;
   });
 
-  return PeerEnvironmentForward.of({ target, invalidate, forgetAddress, pairClient });
+  const forwardable = Effect.fn("PeerEnvironmentForward.forwardable")(function* (
+    clientScopes: ReadonlyArray<AuthEnvironmentScope>,
+  ) {
+    // Pairing at a forward needs it, as pairClient's RPC does.
+    if (!clientScopes.includes(AuthAccessWriteScope) || !(yield* links.enabled)) return [];
+    const now = yield* Clock.currentTimeMillis;
+    const named = yield* links.names;
+    const forwards: Array<PeerLinkForward> = [];
+    for (const { environmentId, label } of named) {
+      const stored = yield* readStored(yield* secretName(environmentId)).pipe(
+        Effect.mapError(
+          (error) => new PeerLinkError({ reason: "storage", message: error.message }),
+        ),
+      );
+      if (
+        Option.isSome(stored) &&
+        stored.value.expiresAtEpochMs - Duration.toMillis(SESSION_RENEWAL_MARGIN) > now &&
+        stored.value.scopes.every((scope) => clientScopes.includes(scope))
+      ) {
+        forwards.push({ environmentId, label });
+      }
+    }
+    return forwards;
+  });
+
+  const forwards: PeerEnvironmentForward["Service"]["forwards"] = (clientScopes) =>
+    SubscriptionRef.changes(sessionsRevision).pipe(
+      Stream.mapEffect(() => forwardable(clientScopes)),
+      Stream.changesWith(
+        (previous, next) =>
+          previous.length === next.length &&
+          previous.every(
+            (forward, index) =>
+              forward.environmentId === next[index]?.environmentId &&
+              forward.label === next[index]?.label,
+          ),
+      ),
+    );
+
+  return PeerEnvironmentForward.of({ target, invalidate, forgetAddress, pairClient, forwards });
 });
 
 export const layer = Layer.effect(PeerEnvironmentForward, make);

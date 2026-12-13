@@ -29,6 +29,7 @@ import {
   PeerLinkLinkPairingInput,
   PeerLinkClientPairingResult,
   PeerLinkForwardPairingInput,
+  PeerLinkForward,
   PeerLinkForwardPairingResult,
   PeerLinkCreateInput,
   PeerLinkError,
@@ -740,6 +741,7 @@ export const WS_METHODS = {
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
   peerLinksPairForward: "peerLinks.pairForward",
+  peerLinksSubscribeForwards: "peerLinks.subscribeForwards",
   serverGetSettings: "server.getSettings",
   serverGetPersonalSettings: "server.getPersonalSettings",
   serverRecordPersonalSettings: "server.recordPersonalSettings",
@@ -1286,6 +1288,14 @@ const WsPeerLinksPairForwardRpc = Rpc.make(WS_METHODS.peerLinksPairForward, {
   payload: PeerLinkForwardPairingInput,
   success: PeerLinkForwardPairingResult,
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+/** The linked environments this one forwards to the client now, again whenever that changes. */
+const WsPeerLinksSubscribeForwardsRpc = Rpc.make(WS_METHODS.peerLinksSubscribeForwards, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ forwards: Schema.Array(PeerLinkForward) }),
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, {
@@ -3110,6 +3120,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,
   WsPeerLinksPairForwardRpc,
+  WsPeerLinksSubscribeForwardsRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,

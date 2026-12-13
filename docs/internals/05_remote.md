@@ -129,6 +129,12 @@ addresses first and pair at the forward only when none answers.
   tickets are the forwarding environment's own, served again under the prefix, so a client treats
   the forward as any environment at a base URL. DPoP proofs are checked against the path the client
   sent, before a prefixed route takes its prefix off.
+- **Clients add forwards by themselves.** An environment streams to each client the linked ones
+  it can pair that client at now (`peerLinks.subscribeForwards`), again whenever a forwarding
+  session is kept or dropped. Only labels and environment IDs travel in this list.
+  [The client](../../packages/client-runtime/src/connection/forwards.ts) uses the guarded pairing command and
+  skips one it has saved over any route or removed on that device: removal is the only way to
+  say no, so it must stay respected. A forwarded route ranks after the machine's own routes.
 - **A base URL keeps only this path.** Clients reduce any other URL path to the origin's root, so a
   pasted pairing page URL still names its environment. A forwarded route never learns the linked
   machine's own addresses: those would receive the forwarding environment's credential.
