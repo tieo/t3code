@@ -3088,10 +3088,16 @@ export default function ChatView(props: ChatViewProps) {
     const fallbackWindow = fallback
       ? `${fallback.provider.instanceId}:${fallback.resetsAt ?? ""}`
       : null;
+    const defaultModelName =
+      fallback && defaultSelection
+        ? (fallback.provider.models.find((model) => model.slug === defaultSelection.model)?.name ??
+          defaultSelection.model)
+        : null;
     const fallbackItems: ComposerBannerStackItem[] =
       fallback &&
       fallbackSelection &&
       defaultSelection &&
+      defaultModelName !== null &&
       fallbackWindow !== dismissedFallbackWindow
         ? [
             modelFallbackBannerItem(
@@ -3101,10 +3107,11 @@ export default function ChatView(props: ChatViewProps) {
                     .find((provider) => provider.instanceId === fallbackSelection.instanceId)
                     ?.models.find((model) => model.slug === fallbackSelection.model)?.name ??
                   fallbackSelection.model,
-                defaultProviderName: fallback.provider.displayName ?? fallback.provider.driver,
-                defaultModelName:
-                  fallback.provider.models.find((model) => model.slug === defaultSelection.model)
-                    ?.name ?? defaultSelection.model,
+                exhaustedName:
+                  defaultSelection.instanceId === fallbackSelection.instanceId
+                    ? defaultModelName
+                    : (fallback.provider.displayName ?? fallback.provider.driver),
+                defaultModelName,
                 resetsAt: fallback.resetsAt,
                 timestampFormat,
                 onUseDefault: () =>
