@@ -51,6 +51,8 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
+import { ZenDecision } from "./ZenDecision";
+import { readOptionLabel } from "./zen.logic";
 import { ZenOption } from "./ZenOption";
 import { EtaHistoryTrigger } from "./ZenEtaHistory";
 import { useZenNow } from "./useZenQueue";
@@ -283,10 +285,8 @@ function RowQuestion({
           <ZenOption
             key={value}
             index={index}
-            label={option.label}
+            {...readOptionLabel(option.label)}
             description={option.description}
-            recommended={false}
-            certainty={null}
             multiSelect={false}
             state={selected === option ? "picked" : "idle"}
             disabled={locked}
@@ -419,7 +419,10 @@ function Controls({
       </div>
     );
   }
-  if ((item.type === "decide" || item.type === "act") && item.infoItem !== undefined) {
+  if (item.type === "decide" && item.infoItem) {
+    return <ZenDecision key={item.key} row={row} item={item.infoItem} later={later} />;
+  }
+  if (item.type === "act" && item.infoItem !== undefined) {
     return <InfoNeedActions later={later} key={item.infoItem.itemId} item={item.infoItem} />;
   }
   return null;
@@ -459,7 +462,15 @@ export function ZenOverviewRow({
   const open = () => onOpen(row);
   const ended = row.sessionEnded;
   return (
-    <div ref={attach} className="group/row relative flex flex-col gap-3.5">
+    <div
+      ref={attach}
+      className={cn(
+        "group/row relative flex flex-col gap-3.5",
+        top?.type === "decide" &&
+          top.open &&
+          "sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:auto-rows-min sm:items-start sm:gap-x-8 sm:[&>*:not([data-zen-context])]:col-start-2",
+      )}
+    >
       {/* An archived or deleted session has nothing to open; only what it owes stays. */}
       {ended !== null ? null : (
         <SharedTooltipTrigger
@@ -506,7 +517,7 @@ export function ZenOverviewRow({
         ) : null}
         <StateCell row={row} heading={heading} />
       </div>
-      {context}
+      {top?.type === "decide" ? null : context}
       {top !== null && top.type === "owed" ? (
         <>
           <p className="pointer-events-none relative m-0 flex min-w-0 items-start gap-1.5 text-xs text-muted-foreground">
@@ -539,17 +550,25 @@ export function ZenOverviewRow({
           {row.turnEnd.lastMessage}
         </p>
       ) : null}
+      {top?.type === "decide" ? context : null}
       {top?.infoItem?.answer !== undefined ? (
         <blockquote className="relative whitespace-pre-wrap rounded-xl bg-muted p-4 text-base wrap-anywhere">
           {top.infoItem.answer}
         </blockquote>
       ) : null}
       {top !== null ? (
-        <div className="sticky bottom-0 flex flex-col gap-2 bg-background py-2 empty:hidden">
+        <div
+          className={cn(
+            "flex flex-col gap-2 bg-background py-2 empty:hidden",
+            top.type !== "decide" && "sticky bottom-0",
+          )}
+        >
           <Controls later={later} row={row} item={top} onOpenSession={open} />
         </div>
       ) : null}
-      {top?.open && top.type === "act" && top.infoItem?.url ? null : <div>{later}</div>}
+      {top?.open && (top.type === "decide" || (top.type === "act" && top.infoItem?.url)) ? null : (
+        <div>{later}</div>
+      )}
     </div>
   );
 }
