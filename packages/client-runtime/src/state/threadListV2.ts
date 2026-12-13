@@ -1059,7 +1059,7 @@ export function buildThreadListV2Items(input: {
     // server's order. Each row keeps its shelf's look.
     const { projectTitleByKey, environmentLabelById } = input;
     const { titleMatches, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads),
+      filterSearchableThreads(partition.searchableThreads, input.searchQuery),
       input.searchQuery,
       input.matchedThreadKeys,
       Date.parse(now),
