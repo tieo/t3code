@@ -262,13 +262,15 @@ function ActControls(props: { readonly item: ZenRowItem }) {
           onPress={() => void tryOpenExternalUrl(url)}
         />
       ) : null}
-      {phone ? (
+      {phone || canOpen ? (
         <Menu
-          title={gt`Phone step`}
+          title={phone ? gt`Phone step` : gt`More actions`}
           actions={[
             {
               id: "dismiss",
-              title: gt({ context: "verb, removes a phone step from the list" })`Dismiss`,
+              title: phone
+                ? gt({ context: "verb, removes a phone step from the list" })`Dismiss`
+                : gt({ context: "verb, marks an action as done" })`Done`,
               attributes: { disabled: pending },
             },
           ]}
@@ -287,7 +289,7 @@ function ActControls(props: { readonly item: ZenRowItem }) {
         </Menu>
       ) : (
         <Button
-          tone={canOpen ? "text" : "primary"}
+          tone="primary"
           label={gt({ context: "verb, marks an action as done" })`Done`}
           loading={pending}
           onPress={() => void markDone()}
