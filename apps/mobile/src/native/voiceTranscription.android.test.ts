@@ -6,6 +6,10 @@ const mocks = vi.hoisted(() => ({
   transcribe: vi.fn<(id: number, uri: string, locale: string, mode: number) => Promise<string>>(),
   cancel: vi.fn<(id: number) => Promise<void>>(),
   LiveVoiceRecorder: class {
+    readonly localRecognition: boolean;
+    constructor(localRecognition: boolean) {
+      this.localRecognition = localRecognition;
+    }
     readonly uri = "file:///live.pcm";
   },
 }));
@@ -27,7 +31,7 @@ import {
   resetVoiceInputGlobalsForTests,
 } from "../../../../packages/client-runtime/src/voice-input/controller";
 
-import { getLocalVoiceTranscriber } from "./voiceTranscription.android";
+import { createLiveVoiceRecorder, getLocalVoiceTranscriber } from "./voiceTranscription.android";
 
 it.each([false, true])(
   "waits for device support before offering a transcriber (%s)",
@@ -92,4 +96,9 @@ it.each([
   expect(draft.text).toBe("Preserved draft.");
   expect(controller.currentState.error).toMatch(expected);
   expect(prepareToRecordAsync).toHaveBeenCalledTimes(phase === "preparation" ? 0 : 1);
+});
+
+it("opens a speech pipe only for device recognition", () => {
+  expect(createLiveVoiceRecorder("environment")).toMatchObject({ localRecognition: false });
+  expect(createLiveVoiceRecorder("local")).toMatchObject({ localRecognition: true });
 });

@@ -123,9 +123,9 @@ class T3VoiceTranscriptionModule : Module() {
 
   private fun ModuleDefinitionBuilder.defineLiveRecorder() {
     Class(LiveVoiceRecorder::class) {
-      Constructor {
+      Constructor { localRecognition: Boolean ->
         check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-        LiveVoiceRecorder(requireNotNull(appContext.reactContext), appContext, scope) {
+        LiveVoiceRecorder(requireNotNull(appContext.reactContext), appContext, scope, localRecognition) {
           recorders.remove(it)
         }.also { recorders[it.id] = it }
       }

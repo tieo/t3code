@@ -63,6 +63,22 @@ class LivePcmCaptureTest {
     override fun close() = Unit
   }
 
+  @Test fun hostCaptureWritesTheEntireFileWithoutALocalReader() = runTest {
+    val source = Source()
+    val file = File.createTempFile("host-capture-test-", ".pcm")
+    val block = ByteArray(3200) { it.toByte() }
+    val capture = LivePcmCapture(source, file, null, testScheduler.timeSource)
+    try {
+      repeat(120) { source.chunks.trySend(block).getOrThrow() }
+      capture.start(this, 12.0) {}
+      capture.awaitFinished()
+      assertTrue(source.released)
+      assertArrayEquals(ByteArray(120 * block.size) { it.toByte() }, file.readBytes())
+    } finally {
+      file.delete()
+    }
+  }
+
   @Test fun transcribesDuringCaptureAndDrainsTheShortTailAfterStop() = runTest {
     val source = Source()
     val output = Output()
