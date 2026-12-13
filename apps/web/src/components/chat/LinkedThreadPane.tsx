@@ -1,4 +1,4 @@
-import { LinkedHandoff } from "./LinkedHandoff";
+import { LinkedHandoff, useLinkedMoveNotice } from "./LinkedHandoff";
 import {
   linkedHandoffProposal,
   isLinkedThreadWorking,
@@ -233,6 +233,7 @@ export function LinkedThread(props: {
   ));
   const proposal =
     props.visible && failure === null ? linkedHandoffProposal(projection, surface) : undefined;
+  const moveNotice = useLinkedMoveNotice(surface, proposal !== undefined);
   const working = projection !== null && isLinkedThreadWorking(projection);
   const historyControls: MessagesTimelineHistoryControls | undefined =
     view === null || view.thread.historyCursor === null
@@ -279,7 +280,7 @@ export function LinkedThread(props: {
             label={label}
             via={via}
             working={false}
-            notice={connectNotice}
+            notice={connectNotice ?? moveNotice}
             action={connectAction}
           />
         </>
@@ -314,10 +315,10 @@ export function LinkedThread(props: {
                 label={label}
                 via={via}
                 working={working}
-                notice={connectNotice}
+                notice={connectNotice ?? moveNotice}
                 action={
                   <div className="flex max-w-[65%] flex-wrap justify-end gap-1">
-                    {proposal && (
+                    {proposal && moveNotice === null && (
                       <LinkedHandoff
                         key={proposal.id}
                         target={surface}

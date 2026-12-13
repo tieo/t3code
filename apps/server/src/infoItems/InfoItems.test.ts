@@ -45,15 +45,21 @@ it.layer(layer)("InfoItems", (it) => {
     Effect.gen(function* () {
       const openItems = yield* OpenItems.OpenItems;
       const infos = yield* InfoItems.InfoItems;
+      const requestText = "find what the server was doing";
       const request = yield* openItems.create({
-        text: "find what the server was doing",
+        text: requestText,
         kind: "request",
         askerThreadId: asker,
         blockedOnThreadId: worker,
       });
       const told = yield* infos.tell({
         threadId: worker,
-        input: { kind: "result", text: "Cause found.", about: request.itemId },
+        input: {
+          kind: "result",
+          text: "Cause found.",
+          zenContext: requestText,
+          about: request.itemId,
+        },
       });
       assert.strictEqual(told.state, "stored");
       assert.strictEqual(told.answers, request.itemId);
@@ -62,6 +68,7 @@ it.layer(layer)("InfoItems", (it) => {
       const delivered = (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId);
       assert.strictEqual(delivered?.state, "delivered");
       assert.strictEqual(delivered?.about, request.itemId);
+      assert.strictEqual(delivered?.zenContext, requestText);
 
       yield* infos.markSeen([told.itemId]);
       // Seen once is seen on every client: the state lives on the server.
@@ -545,6 +552,32 @@ it.layer(layer)("InfoItems", (it) => {
       }
     }),
   );
+  it.effect("a keyed result retires only its own current status", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const session = ThreadId.make("keyed-session");
+      const other = ThreadId.make("keyed-other");
+      const key = "probe-pasted-image";
+      const pending = { kind: "status", text: "Checking image", key } as const;
+      const result = { kind: "result", text: "Image verified", key } as const;
+      const statuses = () =>
+        infos
+          .listLive()
+          .pipe(
+            Effect.map((live) =>
+              live.items.filter((item) => item.kind === "status").map((item) => item.itemId),
+            ),
+          );
+      const unrelated = yield* infos.tell({ threadId: other, input: pending });
+      yield* infos.tell({ threadId: session, input: pending });
+      yield* infos.tell({ threadId: session, input: result });
+      assert.deepStrictEqual(yield* statuses(), [unrelated.itemId]);
+      const next = yield* infos.tell({ threadId: session, input: { ...pending, key: "next" } });
+      yield* infos.tell({ threadId: session, input: result });
+      assert.include(yield* statuses(), next.itemId);
+    }),
+  );
+
   it.effect("a status belongs to its session: the newer replaces the older, ended clears it", () =>
     Effect.gen(function* () {
       const infos = yield* InfoItems.InfoItems;
@@ -922,12 +955,13 @@ it.layer(layer)("InfoItems", (it) => {
     }),
   );
 
-  it.effect("closing the open item a card answers takes the card, keyed or not", () =>
+  it.effect("closing a request leaves its Zen answer readable and withdraws obsolete cards", () =>
     Effect.gen(function* () {
       const openItems = yield* OpenItems.OpenItems;
       const infos = yield* InfoItems.InfoItems;
+      const requestText = "build the editor";
       const request = yield* openItems.create({
-        text: "build the editor",
+        text: requestText,
         kind: "request",
         askerThreadId: asker,
         blockedOnThreadId: worker,
@@ -940,6 +974,15 @@ it.layer(layer)("InfoItems", (it) => {
         threadId: worker,
         input: { kind: "result", key: "result:editor", text: "Half done.", about: request.itemId },
       });
+      const answer = yield* infos.tell({
+        threadId: worker,
+        input: {
+          kind: "result",
+          text: "The editor is available in chat.",
+          zenContext: requestText,
+          about: request.itemId,
+        },
+      });
       const ids = () =>
         infos.listLive().pipe(Effect.map((live) => live.items.map((item) => item.itemId)));
       assert.includeMembers(yield* ids(), [plain.itemId, keyed.itemId]);
@@ -947,11 +990,15 @@ it.layer(layer)("InfoItems", (it) => {
       const after = yield* ids();
       assert.notInclude(after, plain.itemId);
       assert.notInclude(after, keyed.itemId);
+      assert.include(after, answer.itemId);
+      yield* infos.markSeen([answer.itemId]);
+      assert.include(yield* ids(), answer.itemId);
       const history = yield* infos.listHistory();
       assert.strictEqual(
         history.find((item) => item.itemId === keyed.itemId)?.withdrawn?.by,
         "t3:open-item-closed",
       );
+      assert.isUndefined(history.find((item) => item.itemId === answer.itemId)?.withdrawn);
       // Reopening the request brings its cards back.
       yield* openItems.reopen({ itemId: request.itemId });
       assert.includeMembers(yield* ids(), [plain.itemId, keyed.itemId]);
@@ -1154,5 +1201,35 @@ it.effect("a decision nobody answered for 7 days shows as old and is never remov
     yield* TestClock.adjust("2 days");
     yield* infos.sweepStale();
     assert.strictEqual((yield* find)?.old, true);
+  }).pipe(Effect.provide(layer)),
+);
+
+it.effect("newer routine reports cannot evict a decision or an answer while it is being read", () =>
+  Effect.gen(function* () {
+    const infos = yield* InfoItems.InfoItems;
+    const decision = yield* infos.tell({
+      threadId: worker,
+      input: { kind: "decide", text: "Which version?", options: ["A", "B"] },
+    });
+    const answer = yield* infos.tell({
+      threadId: worker,
+      input: { kind: "result", text: "All 53 passed.", zenContext: "Did the retry pass?" },
+    });
+    yield* TestClock.adjust("1 second");
+    for (let index = 0; index < 201; index++) {
+      yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", text: `Background report ${index}` },
+      });
+    }
+    const { items } = yield* infos.listLive();
+    assert.includeMembers(
+      items.map((item) => item.itemId),
+      [decision.itemId, answer.itemId],
+    );
+    yield* infos.markSeen([answer.itemId]);
+    const reading = (yield* infos.listLive()).items.find((item) => item.itemId === answer.itemId);
+    assert.strictEqual(reading?.state, "seen");
+    assert.strictEqual(reading?.zenContext, "Did the retry pass?");
   }).pipe(Effect.provide(layer)),
 );

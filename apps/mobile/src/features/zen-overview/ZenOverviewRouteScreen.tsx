@@ -40,6 +40,7 @@ import { ZenOverviewRow } from "./ZenOverviewRow";
 import { useZenOverview } from "./useZenOverview";
 
 type ListRow =
+  | { kind: "history"; key: string }
   | {
       kind: "section";
       key: string;
@@ -111,6 +112,7 @@ export function ZenOverviewRouteScreen() {
   const focused = useIsFocused();
   const colors = useZenColors();
   const insets = useSafeAreaInsets();
+  const [showHistory, setShowHistory] = useState(false);
   const [expanded, setExpanded] = useState<Section[]>([]);
   const [detail, setDetail] = useState<string | null>();
   const [review, setReview] = useState<string | null>(null);
@@ -211,8 +213,13 @@ export function ZenOverviewRouteScreen() {
     setOffset(0);
   };
   const rows: ListRow[] = [];
+  const isPrimary = (section: Section) =>
+    section === "need" || section === "res" || section === "later";
+  const firstSecondary = sectionOrder.find((section) => !isPrimary(section) && groups.has(section));
   if (index)
     for (const section of sectionOrder) {
+      if (section === firstSecondary) rows.push({ kind: "history", key: "history" });
+      if (!showHistory && !isPrimary(section)) continue;
       const items = groups.get(section);
       if (!items?.length) continue;
       const fold = section !== "need";
@@ -364,7 +371,7 @@ export function ZenOverviewRouteScreen() {
     !canUndo &&
     !groups.has("res") &&
     !overview.global.length;
-  const firstHistory = groups.has("viewed") ? "viewed" : "unknown";
+
   return (
     <View collapsable={false} className="flex-1" style={{ backgroundColor: colors.bg }}>
       <AppBar
@@ -504,12 +511,33 @@ export function ZenOverviewRouteScreen() {
                 <View className="items-center gap-3 py-12">
                   <SymbolView name="checkmark.circle" size={38} tintColor={colors.mint} />
                   <Text textRole="title" style={{ color: colors.ink }}>{gt`All caught up`}</Text>
-                  <Button tone="secondary" label={gt`Back`} onPress={back} />
                 </View>
               ) : null}
             </>
           }
           renderItem={({ item }) => {
+            if (item.kind === "history")
+              return (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: showHistory }}
+                  onPress={() => setShowHistory(!showHistory)}
+                  className="mx-[18px] min-h-[52px] flex-row items-center gap-2"
+                  style={{ borderTopWidth: 1, borderTopColor: colors.line }}
+                >
+                  <SymbolView name="clock" size={20} tintColor={colors.muted} />
+                  <Text
+                    textRole="body"
+                    className="flex-1"
+                    style={{ color: colors.ink }}
+                  >{gt`History`}</Text>
+                  <SymbolView
+                    name={showHistory ? "chevron.up" : "chevron.down"}
+                    size={18}
+                    tintColor={colors.muted}
+                  />
+                </Pressable>
+              );
             if (item.kind === "row")
               return (
                 <ZenQueueRow
@@ -521,52 +549,40 @@ export function ZenOverviewRouteScreen() {
               );
             const id = item.section;
             return (
-              <>
-                {id === firstHistory ? (
-                  <Text
-                    textRole="body"
-                    className="mx-[18px] mb-2 mt-5 font-t3-medium"
-                    style={{ fontSize: 17, color: colors.ink }}
-                  >
-                    {gt`History`}{" "}
-                    {(groups.get("viewed")?.length ?? 0) + (groups.get("unknown")?.length ?? 0)}
-                  </Text>
+              <Pressable
+                disabled={!item.fold}
+                accessibilityRole={item.fold ? "button" : "header"}
+                accessibilityState={item.fold ? { expanded: item.expanded } : undefined}
+                onPress={() =>
+                  setExpanded((old) =>
+                    old.includes(id) ? old.filter((key) => key !== id) : [...old, id],
+                  )
+                }
+                className="mx-[18px] min-h-[52px] flex-row items-center gap-2"
+                style={{ borderTopWidth: item.fold ? 1 : 0, borderTopColor: colors.line }}
+              >
+                {item.fold ? (
+                  <SymbolView name={sectionIcons[id]} size={20} tintColor={colors.muted} />
                 ) : null}
-                <Pressable
-                  disabled={!item.fold}
-                  accessibilityRole={item.fold ? "button" : "header"}
-                  accessibilityState={item.fold ? { expanded: item.expanded } : undefined}
-                  onPress={() =>
-                    setExpanded((old) =>
-                      old.includes(id) ? old.filter((key) => key !== id) : [...old, id],
-                    )
-                  }
-                  className="mx-[18px] min-h-[52px] flex-row items-center gap-2"
-                  style={{ borderTopWidth: item.fold ? 1 : 0, borderTopColor: colors.line }}
+                <Text
+                  textRole="body"
+                  className="shrink font-t3-medium"
+                  style={{ color: colors.ink, fontSize: item.fold ? 15 : 17 }}
                 >
-                  {item.fold ? (
-                    <SymbolView name={sectionIcons[id]} size={20} tintColor={colors.muted} />
-                  ) : null}
-                  <Text
-                    textRole="body"
-                    className="shrink font-t3-medium"
-                    style={{ color: colors.ink, fontSize: item.fold ? 15 : 17 }}
-                  >
-                    {sectionTitle[id]}
-                  </Text>
-                  {item.fold ? <View className="flex-1" /> : null}
-                  <Text textRole="footnote" style={{ color: colors.muted }}>
-                    {item.count}
-                  </Text>
-                  {item.fold ? (
-                    <SymbolView
-                      name={item.expanded ? "chevron.up" : "chevron.down"}
-                      size={18}
-                      tintColor={colors.muted}
-                    />
-                  ) : null}
-                </Pressable>
-              </>
+                  {sectionTitle[id]}
+                </Text>
+                {item.fold ? <View className="flex-1" /> : null}
+                <Text textRole="footnote" style={{ color: colors.muted }}>
+                  {item.count}
+                </Text>
+                {item.fold ? (
+                  <SymbolView
+                    name={item.expanded ? "chevron.up" : "chevron.down"}
+                    size={18}
+                    tintColor={colors.muted}
+                  />
+                ) : null}
+              </Pressable>
             );
           }}
           showsVerticalScrollIndicator={false}
