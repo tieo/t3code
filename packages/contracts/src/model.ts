@@ -150,6 +150,18 @@ export const DEFAULT_TEXT_GENERATION_MODEL = "gpt-6-luna";
 export const ANTIGRAVITY_DEFAULT_MODEL = "antigravity-default";
 export const DEFAULT_TEXT_GENERATION_REASONING_EFFORT = "low";
 
+/** Levels the server-wide default reasoning level can name, lowest first. */
+export const DefaultReasoningLevel = Schema.Literals([
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+  "ultra",
+]);
+export type DefaultReasoningLevel = typeof DefaultReasoningLevel.Type;
+export const DEFAULT_REASONING_LEVEL: DefaultReasoningLevel = "medium";
+
 /** Let Muse pick the account's default model. Never send this ID to Muse. */
 export const MUSE_DEFAULT_MODEL = "default";
 

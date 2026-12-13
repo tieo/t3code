@@ -1,3 +1,4 @@
+import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/shared/reasoningDefault";
 import {
   latestExecutedRun,
   latestRootProviderFailure,
@@ -327,15 +328,7 @@ export function deriveReportedModelSelection(projection: ThreadStructure): Model
   return providerThread?.nativeMetadata?.modelSelection ?? null;
 }
 
-export const REASONING_EFFORT_OPTION_IDS: ReadonlyArray<string> = [
-  "reasoningEffort",
-  "effort",
-  "reasoning",
-  "variant",
-  "reasoning_effort",
-  "thinking_level",
-  "thought_level",
-];
+export { REASONING_EFFORT_OPTION_IDS };
 
 export function formatModelSelectionEffort(
   selection: ModelSelection,
