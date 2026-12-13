@@ -170,8 +170,18 @@ function mockWorld() {
       options: ["Wait until 16 Dec", "Order at 269.00"],
       createdAt: at("02:53"),
     }),
-    info("cpu", { kind: "result", text: "Cause found.", createdAt: at("14:18") }),
-    info("model", { kind: "failure", text: "Both builders died.", createdAt: at("10:47") }),
+    info("cpu", {
+      zenContext: "What caused the spike?",
+      kind: "result",
+      text: "Cause found.",
+      createdAt: at("14:18"),
+    }),
+    info("model", {
+      zenContext: "Can I use the new build?",
+      kind: "failure",
+      text: "Both builders died.",
+      createdAt: at("10:47"),
+    }),
     info("deploy", {
       kind: "status",
       key: "status:deploy",
@@ -180,9 +190,24 @@ function mockWorld() {
       etaKind: "known",
       createdAt: at("14:12"),
     }),
-    info("hex", { state: "seen", seenAt: at("13:20"), createdAt: at("13:18") }),
-    info("rule", { state: "seen", seenAt: at("09:30"), createdAt: at("09:18") }),
-    info("fool", { state: "seen", seenAt: at("08:00"), createdAt: at("07:45") }),
+    info("hex", {
+      zenContext: "What happened?",
+      state: "seen",
+      seenAt: at("13:20"),
+      createdAt: at("13:18"),
+    }),
+    info("rule", {
+      zenContext: "What happened?",
+      state: "seen",
+      seenAt: at("09:30"),
+      createdAt: at("09:18"),
+    }),
+    info("fool", {
+      zenContext: "What happened?",
+      state: "seen",
+      seenAt: at("08:00"),
+      createdAt: at("07:45"),
+    }),
     info(null, {
       kind: "failure",
       key: "limit:codex",
@@ -362,6 +387,7 @@ describe("deriveZenOverview", () => {
   it("Z8: a seen result moves to quiet, keeping when it was seen", () => {
     const world = mockWorld();
     world.infoItems[2] = info("cpu", {
+      zenContext: "What caused the spike?",
       state: "seen",
       seenAt: at("14:19"),
       createdAt: at("14:18"),
@@ -743,7 +769,12 @@ describe("createZenOverviewDeriver", () => {
       thread(`s${index}`, { updatedAt: at("10:00") }),
     );
     const infoItems = threads.map((entry) =>
-      info(entry.id, { kind: "result", text: `Result of ${entry.id}`, state: "seen" }),
+      info(entry.id, {
+        kind: "result",
+        text: `Result of ${entry.id}`,
+        zenContext: "Requested outcome",
+        state: "seen",
+      }),
     );
     return {
       threads,
@@ -785,7 +816,12 @@ describe("the overview under a host filter", () => {
       ],
       infoItems: [
         ...world.infoItems,
-        info("away", { environmentId: other, kind: "result", text: "Away result." }),
+        info("away", {
+          environmentId: other,
+          zenContext: "What happened?",
+          kind: "result",
+          text: "Away result.",
+        }),
         info(null, {
           environmentId: other,
           kind: "failure",
@@ -969,4 +1005,41 @@ it("keeps the original request across sessions and reviews only server answers",
   expect(zenNarration(review)).toEqual([request.text, decision.text, "Measure"]);
   expect(zenFocus(topics, { key: review.key, later: [] })).toBe(review);
   expect(zenMove(topics, { key: review.key, later: [] }, "next").key).toBe(review.key);
+});
+
+it("omits 173 routine reports and keeps a consequential result without a tracking link", () => {
+  const request = owed("work");
+  const reports = Array.from({ length: 173 }, () => info("work", { text: "Tests passed" }));
+  const topics = (items: ClientInfoItem[]) =>
+    zenTopics(
+      deriveZenOverview({
+        threads: [thread("work")],
+        infoItems: items,
+        openItems: [request],
+        turnEnds: [],
+        now: NOW,
+      }).sections,
+    );
+  const background = topics(reports);
+  const cursor = { key: null, later: [] };
+  expect(zenFocus(background, cursor)).toBeNull();
+  expect(background).toEqual([]);
+  expect(topics([info("work", { kind: "status", text: "Building" })])).toEqual([]);
+  expect(background.filter((row) => row.section === "res")).toHaveLength(0);
+  expect(background.flatMap((row) => row.items).some((item) => item.type === "result")).toBe(false);
+  const routine = info("work", { about: request.itemId, text: "All 53 tests passed." });
+  const answer = info("work", {
+    zenContext: "What did the backup contain?",
+    text: "All 2511 originals are present.",
+    createdAt: at("11:00"),
+  });
+  const receipt = info("work", { zenContext: "Order the drive", text: "Order confirmed." });
+  const mixed = topics([...reports, routine, answer]);
+  expect(zenFocus(mixed, cursor)?.top?.sourceText).toBe(answer.zenContext);
+  expect(zenFocus(topics([routine, receipt]), cursor)?.top?.text).toBe(receipt.text);
+  expect(zenFocus(topics([...reports, { ...answer, state: "seen" }]), cursor)).toBeNull();
+  expect(zenFocus(topics([info("work", { kind: "failure" })]), cursor)).toBeNull();
+  expect(zenFocus(topics([answer, info("work", { kind: "decide" })]), cursor)?.top?.type).toBe(
+    "decide",
+  );
 });
