@@ -39,6 +39,9 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as SessionEditor from "../../sessionEditor/SessionEditor.ts";
+import * as TranscriptRecord from "../../sessionEditor/TranscriptRecord.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
@@ -2211,7 +2214,7 @@ describe("orchestration v2 provider switching", () => {
     ),
   );
 
-  it.live.each(["native", "legacy"] as const)(
+  it.live.each(["native", "legacy", "edited", "edited-codex", "edited-acp"] as const)(
     "starts a replacement native thread as new after the resume fallback with %s attempts",
     (attempts) =>
       Effect.gen(function* () {
@@ -2219,12 +2222,25 @@ describe("orchestration v2 provider switching", () => {
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const failResumeOnce = yield* Ref.make(false);
         const generation = yield* Ref.make(0);
+        const codex = attempts === "edited-codex";
+        const acp = attempts === "edited-acp";
+        const modelSelection = codex
+          ? CODEX_MODEL_SELECTION
+          : acp
+            ? GROK_MODEL_SELECTION
+            : CLAUDE_MODEL_SELECTION;
+        const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
           makeTestAdapter({
-            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
-            driver: CLAUDE_DRIVER,
-            capabilities: ClaudeProviderCapabilitiesV2,
-            modelSelection: CLAUDE_MODEL_SELECTION,
+            instanceId: modelSelection.instanceId,
+            driver: codex ? CODEX_DRIVER : acp ? GROK_DRIVER : CLAUDE_DRIVER,
+            capabilities: codex
+              ? CodexProviderCapabilitiesV2
+              : acp
+                ? AcpProviderCapabilitiesV2
+                : ClaudeProviderCapabilitiesV2,
+            ...(codex ? { injectedHistory } : {}),
+            modelSelection,
             responseByRunOrdinal: {},
             capturedTurns,
             failResumeOnce,
@@ -2244,7 +2260,7 @@ describe("orchestration v2 provider switching", () => {
               creationSource: "web",
               text: `Request ${ordinal}`,
               attachments: [],
-              modelSelection: CLAUDE_MODEL_SELECTION,
+              modelSelection,
               dispatchMode: { type: "start_immediately" },
             });
             yield* orchestrator.streamStoredEvents.pipe(
@@ -2270,7 +2286,7 @@ describe("orchestration v2 provider switching", () => {
             createdBy: "user",
             creationSource: "web",
             title: "Resume fallback",
-            modelSelection: CLAUDE_MODEL_SELECTION,
+            modelSelection,
             runtimeMode: "full-access",
             interactionMode: "default",
             branch: null,
@@ -2304,13 +2320,85 @@ describe("orchestration v2 provider switching", () => {
               ),
             });
           }
-          yield* Ref.set(failResumeOnce, true);
+          if (attempts.startsWith("edited")) {
+            yield* Effect.gen(function* () {
+              const editor = yield* SessionEditor.SessionEditor;
+              const page = yield* editor.read({ threadId });
+              const user = page.rows.find((row) => row.kind === "user")!;
+              assert.equal(user.text, "Request 1");
+              const response = page.rows.find((row) => row.kind === "assistant")!;
+              const oversized = yield* editor
+                .apply({
+                  threadId,
+                  revision: page.revision,
+                  operations: [{ _tag: "edit", uuid: user.uuid, text: "x".repeat(75_000) }],
+                })
+                .pipe(Effect.flip);
+              assert.equal(oversized.reason, "over-budget");
+              assert.isEmpty((yield* editor.read({ threadId })).copies);
+              const applied = yield* editor.apply({
+                threadId,
+                revision: page.revision,
+                operations: [
+                  { _tag: "edit", uuid: user.uuid, text: "Updated request" },
+                  { _tag: "delete", uuid: response.uuid },
+                  {
+                    _tag: "insert",
+                    afterUuid: user.uuid,
+                    role: "assistant",
+                    text: "Inserted reply",
+                  },
+                ],
+              });
+              const updated = yield* editor.read({ threadId });
+              assert.deepEqual(
+                updated.rows.filter((row) => row.messageId).map((row) => row.text),
+                ["Inserted reply", "Updated request"],
+              );
+              yield* editor.putBack({
+                threadId,
+                revision: updated.revision,
+                copyId: applied.copy.id,
+              });
+              const restored = yield* editor.read({ threadId });
+              assert.deepEqual(
+                restored.rows.map((row) => row.text),
+                page.rows.map((row) => row.text),
+              );
+              yield* editor.apply({
+                threadId,
+                revision: restored.revision,
+                operations: [
+                  { _tag: "edit", uuid: user.uuid, text: "Updated request" },
+                  { _tag: "delete", uuid: response.uuid },
+                  {
+                    _tag: "insert",
+                    afterUuid: user.uuid,
+                    role: "assistant",
+                    text: "Inserted reply",
+                  },
+                ],
+              });
+            }).pipe(
+              Effect.provide(SessionEditor.layer.pipe(Layer.provide(TranscriptRecord.layer))),
+              Effect.provideService(HostProcess.HomeDirectory, cwd),
+            );
+          } else yield* Ref.set(failResumeOnce, true);
           yield* runToCompletion(2);
+          const delivered = yield* Ref.get(injectedHistory);
           yield* runToCompletion(3);
+          assert.deepEqual(yield* Ref.get(injectedHistory), delivered);
 
           const turns = yield* Ref.get(capturedTurns);
           assert.equal(turns.length, 3);
           assert.equal(yield* Ref.get(generation), 2);
+          if (attempts.startsWith("edited")) {
+            const context = codex ? yield* encodeJson(delivered) : turns[1]!.text;
+            assert.include(context, "Updated request");
+            assert.include(context, "Inserted reply");
+            assert.notInclude(context, "Request 1");
+            assert.notInclude(turns[2]!.text, "Updated request");
+          }
           assert.notEqual(turns[1]?.nativeThreadId, turns[0]?.nativeThreadId);
           assert.isAbove(turns[1]?.providerTurnOrdinal ?? 0, 1);
           assert.isFalse(turns[1]?.nativeThreadHasTurns);

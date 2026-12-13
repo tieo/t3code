@@ -1,5 +1,8 @@
 import {
   CommandId,
+  messageFromHistoryTurnItem,
+  type OrchestrationV2ProviderThread,
+  SessionEditorError,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
@@ -12,7 +15,9 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Equal from "effect/Equal";
 
+import type { EditorProjection } from "./TimelineHistory.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 
@@ -23,7 +28,7 @@ type MessageItem = Extract<
 
 export interface TranscriptRecordPlan {
   readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
-  readonly items: ReadonlyArray<MessageItem>;
+  readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
   readonly deletedMessageIds: ReadonlyArray<OrchestrationV2ConversationMessage["id"]>;
   readonly deletedTurnItemIds: ReadonlyArray<OrchestrationV2TurnItem["id"]>;
   readonly edited: number;
@@ -35,11 +40,6 @@ export interface TranscriptRecordPlan {
 const isMessageItem = (item: OrchestrationV2TurnItem): item is MessageItem =>
   item.type === "user_message" || item.type === "assistant_message";
 
-/**
- * T3's messages carry no provider uuid, so each changed provider entry is found by the text it had
- * before the write. Two entries with identical text resolve in timeline order; an entry T3 holds no
- * message for (a tool call, a pre-import message) counts as unmatched.
- */
 export function planTranscriptRecord(input: {
   readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
@@ -50,11 +50,19 @@ export function planTranscriptRecord(input: {
   readonly newMessageId: (ordinal: number) => OrchestrationV2ConversationMessage["id"];
 }): TranscriptRecordPlan {
   const claimed = new Set<string>();
+  const byId = new Map(input.items.map((item) => [String(item.id), item]));
+  const insertedAfter = new Map<string, MessageItem[]>();
   const itemByMessage = new Map<string, MessageItem>();
   for (const item of input.items) {
     if (isMessageItem(item)) itemByMessage.set(item.messageId, item);
   }
-  const candidates = input.messages
+  const known = new Map(input.messages.map((message) => [message.id, message]));
+  for (const item of itemByMessage.values()) {
+    if (known.has(item.messageId)) continue;
+    const message = messageFromHistoryTurnItem(item);
+    if (message) known.set(message.id, message);
+  }
+  const candidates = [...known.values()]
     .filter((message) => message.role !== "system" && itemByMessage.has(message.id))
     .toSorted((a, b) => itemByMessage.get(a.id)!.ordinal - itemByMessage.get(b.id)!.ordinal);
   // The provider file holds what the agent was sent, which can lead the message T3 shows with a
@@ -62,7 +70,11 @@ export function planTranscriptRecord(input: {
   const find = (uuid: string, claim: boolean) => {
     const original = input.originals.get(uuid);
     if (original === undefined) return undefined;
-    const open = candidates.filter((candidate) => !claimed.has(candidate.id));
+    const target = byId.get(uuid);
+    const open =
+      target && isMessageItem(target)
+        ? candidates.filter((candidate) => candidate.id === target.messageId)
+        : candidates.filter((candidate) => !claimed.has(candidate.id));
     const message =
       open.find((candidate) => candidate.text === original) ??
       open.find((candidate) => candidate.text !== "" && original.endsWith(candidate.text));
@@ -73,7 +85,7 @@ export function planTranscriptRecord(input: {
   };
 
   const changedMessages = new Map<string, OrchestrationV2ConversationMessage>();
-  const changedItems = new Map<string, MessageItem>();
+  const changedItems = new Map<string, OrchestrationV2TurnItem>();
   const deletedMessageIds: Array<OrchestrationV2ConversationMessage["id"]> = [];
   const deletedTurnItemIds: Array<OrchestrationV2TurnItem["id"]> = [];
   let edited = 0;
@@ -85,6 +97,17 @@ export function planTranscriptRecord(input: {
   for (const operation of input.operations) {
     switch (operation._tag) {
       case "edit": {
+        const source = byId.get(operation.uuid);
+        if (source?.type === "compaction") {
+          changedItems.set(source.id, {
+            ...source,
+            summary: operation.text,
+            editedAt: input.now,
+            updatedAt: DateTime.makeUnsafe(input.now),
+          });
+          edited++;
+          break;
+        }
         const found = find(operation.uuid, true);
         if (found === undefined) {
           unmatched += 1;
@@ -112,6 +135,12 @@ export function planTranscriptRecord(input: {
         break;
       }
       case "delete": {
+        const source = byId.get(operation.uuid);
+        if (source && !isMessageItem(source)) {
+          deletedTurnItemIds.push(source.id);
+          deleted++;
+          break;
+        }
         const message = find(operation.uuid, true)?.message;
         if (message === undefined) {
           unmatched += 1;
@@ -133,7 +162,11 @@ export function planTranscriptRecord(input: {
         const id = input.newMessageId(ordinal);
         const at = DateTime.makeUnsafe(input.now);
         changedMessages.set(id, {
-          ...anchor,
+          threadId: anchor.threadId,
+          runId: anchor.runId,
+          nodeId: anchor.nodeId,
+          createdBy: operation.role === "user" ? "user" : "agent",
+          creationSource: "server",
           id,
           role: operation.role,
           text: operation.text,
@@ -152,36 +185,45 @@ export function planTranscriptRecord(input: {
           providerTurnId: anchorItem.providerTurnId,
           nativeItemRef: null,
           parentItemId: null,
-          ordinal: 0,
+          ordinal: anchorItem.ordinal + 1,
           status: "completed" as const,
           title: null,
-          startedAt: at,
-          completedAt: at,
+          startedAt: anchorItem.startedAt ?? at,
+          completedAt: anchorItem.completedAt ?? at,
           updatedAt: at,
           messageId: id,
           text: operation.text,
           editedAt: input.now,
-          createdBy: anchor.createdBy,
-          creationSource: anchor.creationSource,
         };
-        changedItems.set(
-          base.id,
+        const added: MessageItem =
           operation.role === "user"
-            ? ({
+            ? {
                 ...base,
                 type: "user_message",
+                createdBy: "user",
+                creationSource: "server",
                 attachments: [],
                 inputIntent: "turn_start",
-              } as unknown as MessageItem)
-            : ({
-                ...base,
-                type: "assistant_message",
-                streaming: false,
-              } as unknown as MessageItem),
-        );
+              }
+            : { ...base, type: "assistant_message", streaming: false };
+        insertedAfter.set(anchorItem.id, [...(insertedAfter.get(anchorItem.id) ?? []), added]);
         inserted += 1;
         break;
       }
+    }
+  }
+  if (insertedAfter.size) {
+    // Preserve the gaps reserved at run boundaries. Move only collisions within the run.
+    const next = new Map<string | null, number>();
+    for (const item of input.items.toSorted((a, b) => a.ordinal - b.ordinal)) {
+      if (deletedTurnItemIds.includes(item.id)) continue;
+      let position = Math.max(item.ordinal, next.get(item.runId) ?? 0);
+      if (position !== item.ordinal)
+        changedItems.set(item.id, { ...(changedItems.get(item.id) ?? item), ordinal: position });
+      for (const added of insertedAfter.get(item.id) ?? []) {
+        changedItems.set(added.id, { ...added, ordinal: ++position });
+      }
+      next.set(item.runId, position + 1);
     }
   }
   return {
@@ -196,16 +238,59 @@ export function planTranscriptRecord(input: {
   };
 }
 
+export interface TranscriptSnapshot {
+  readonly lineage: string;
+  readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+  readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+}
+
+export function restorePlan(
+  current: TranscriptSnapshot,
+  saved: TranscriptSnapshot,
+): TranscriptRecordPlan {
+  const previousItems = new Map(current.items.map((item) => [item.id, item]));
+  const previousMessages = new Map(current.messages.map((message) => [message.id, message]));
+  const items = saved.items.filter((item) => !Equal.equals(previousItems.get(item.id), item));
+  const messages = saved.messages.filter(
+    (message) => !Equal.equals(previousMessages.get(message.id), message),
+  );
+  const inserted = messages.filter((message) => !previousMessages.has(message.id)).length;
+  const savedIds = new Set(saved.items.map((item) => item.id));
+  const savedMessages = new Set(saved.messages.map((message) => message.id));
+  const deletedMessageIds = current.messages
+    .filter((m) => !savedMessages.has(m.id))
+    .map((m) => m.id);
+  const deletedTurnItemIds = current.items
+    .filter((item) => !savedIds.has(item.id))
+    .map((item) => item.id);
+  return {
+    messages,
+    items,
+    deletedMessageIds,
+    deletedTurnItemIds,
+    edited: messages.length - inserted,
+    deleted: deletedMessageIds.length,
+    inserted,
+    unmatched: 0,
+  };
+}
+
+interface RecordInput {
+  readonly threadId: ThreadId;
+  readonly plan: TranscriptRecordPlan;
+  readonly copies: ReadonlyArray<{ readonly id: string; readonly sizeBytes: number }>;
+  readonly rewrittenProviderId?: OrchestrationV2ProviderThread["id"];
+}
 export class SessionEditorRecord extends Context.Service<
   SessionEditorRecord,
   {
+    readonly prepare: (
+      state: EditorProjection,
+      operations: readonly SessionEditorOperation[],
+      originals: ReadonlyMap<string, string>,
+    ) => Effect.Effect<TranscriptRecordPlan, SessionEditorError>;
     /** Writes the changes of one applied edit into the thread's own record. */
-    readonly record: (input: {
-      readonly threadId: ThreadId;
-      readonly operations: ReadonlyArray<SessionEditorOperation>;
-      readonly originals: ReadonlyMap<string, string>;
-      readonly copies: ReadonlyArray<{ readonly id: string; readonly sizeBytes: number }>;
-    }) => Effect.Effect<OrchestrationV2TranscriptEdit | null>;
+    readonly record: (input: RecordInput) => Effect.Effect<OrchestrationV2TranscriptEdit | null>;
   }
 >()("t3/sessionEditor/TranscriptRecord/SessionEditorRecord") {}
 
@@ -214,32 +299,61 @@ const make = Effect.gen(function* () {
   const sink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
 
+  const prepare = Effect.fn("SessionEditorRecord.prepare")(function* (
+    state: EditorProjection,
+    operations: readonly SessionEditorOperation[],
+    originals: ReadonlyMap<string, string>,
+  ) {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    const seed = yield* ids.allocate
+      .message({ threadId: state.thread.id, ordinal: state.messages.length })
+      .pipe(
+        Effect.mapError(
+          () =>
+            new SessionEditorError({
+              reason: "failed",
+              detail: "Could not allocate a message ID.",
+            }),
+        ),
+      );
+    return planTranscriptRecord({
+      messages: state.messages,
+      items: state.turnItems,
+      operations,
+      originals,
+      now,
+      newMessageId: (ordinal) => `${seed}:edit-${ordinal}` as typeof seed,
+    });
+  });
+
   const record = Effect.fn("SessionEditorRecord.record")(
-    function* (input: {
-      readonly threadId: ThreadId;
-      readonly operations: ReadonlyArray<SessionEditorOperation>;
-      readonly originals: ReadonlyMap<string, string>;
-      readonly copies: ReadonlyArray<{ readonly id: string; readonly sizeBytes: number }>;
-    }) {
-      const state = yield* projection.getThreadProjection(input.threadId);
+    function* (input: RecordInput) {
+      const state = yield* projection.getThreadRecords(input.threadId, ["providerThreads"]);
       const nowDate = yield* DateTime.now;
       const now = DateTime.formatIso(nowDate);
-      const messageIdSeed = yield* ids.allocate.message({
-        threadId: input.threadId,
-        ordinal: state.messages.length,
-      });
-      const plan = planTranscriptRecord({
-        messages: state.messages,
-        items: state.turnItems,
-        operations: input.operations,
-        originals: input.originals,
-        now,
-        newMessageId: (ordinal) => `${messageIdSeed}:edit-${ordinal}` as typeof messageIdSeed,
-      });
+      const plan = input.plan;
       const commandId = CommandId.make(`server:session-editor-record:${input.threadId}:${now}`);
       const base = { threadId: input.threadId, occurredAt: nowDate } as const;
       const events: Array<OrchestrationV2DomainEvent> = [];
       const newEvent = () => ids.allocate.event({ threadId: input.threadId, commandId });
+      // A returning provider may already have the unedited turns. Sending just the
+      // switch delta would leave that provider's earlier copy in the conversation.
+      for (const thread of state.providerThreads) {
+        if (
+          thread.id === input.rewrittenProviderId ||
+          thread.ownerNodeId !== null ||
+          thread.appThreadId !== input.threadId
+        )
+          continue;
+        events.push({
+          ...base,
+          id: yield* newEvent(),
+          type: "provider-thread.updated",
+          driver: thread.driver,
+          providerInstanceId: thread.providerInstanceId,
+          payload: { ...thread, pendingTranscriptEdit: true, updatedAt: nowDate },
+        });
+      }
       for (const payload of plan.messages) {
         events.push({ ...base, id: yield* newEvent(), type: "message.updated", payload });
       }
@@ -265,7 +379,6 @@ const make = Effect.gen(function* () {
       yield* sink.write({ commandId, events });
       return payload;
     },
-    // The provider file is already written; a failed record must not fail the apply, but it is logged.
     (effect, input) =>
       effect.pipe(
         Effect.catch((cause) =>
@@ -276,7 +389,7 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  return SessionEditorRecord.of({ record });
+  return SessionEditorRecord.of({ prepare, record });
 });
 
 export const layer = Layer.effect(SessionEditorRecord, make);

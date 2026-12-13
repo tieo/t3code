@@ -130,8 +130,7 @@ interface Parsed {
   readonly unreadableLines: number;
 }
 
-function parseAll(lines: ReadonlyArray<TranscriptLine>): Parsed {
-  const records = lines.map(parseJsonLine);
+function parseAll(records: ReadonlyArray<JsonRecord | null>): Parsed {
   const eventLinesByItemId = new Map<string, Array<number>>();
   records.forEach((record, index) => {
     if (record?.type !== "event_msg" || !isRecord(record.payload)) return;
@@ -303,7 +302,23 @@ export const codexTranscript: ProviderTranscript = {
   provider: "codex",
 
   readRows(lines): ReadRowsResult {
-    const parsed = parseAll(lines);
+    return codexTranscript.readRecords(lines.map(parseJsonLine));
+  },
+
+  projectRecord(record) {
+    // Only completed items own companion lines. Keep every other event's position without its payload.
+    if (record.type === "response_item" || record.type === "compacted") return record;
+    if (
+      record.type === "event_msg" &&
+      isRecord(record.payload) &&
+      record.payload.type === "item_completed"
+    )
+      return record;
+    return {};
+  },
+
+  readRecords(records) {
+    const parsed = parseAll(records);
     return { rows: parsed.rows, unreadableLines: parsed.unreadableLines };
   },
 
@@ -312,7 +327,7 @@ export const codexTranscript: ProviderTranscript = {
   },
 
   applyChanges(original, changes: ReadonlyArray<TranscriptChange>, options): ApplyResult {
-    const parsed = parseAll(original);
+    const parsed = parseAll(original.map(parseJsonLine));
     const fail = (key: string, message: string): ApplyResult => ({
       ok: false,
       issues: [{ key, line: null, message }],

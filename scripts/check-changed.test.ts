@@ -158,6 +158,7 @@ function launcherFixture() {
   write(".gitignore", "node_modules/\nrecords/\n");
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
   write("package.json", JSON.stringify({ type: "module" }));
+  write("fork/releaser/selection.test.mjs", "export {};");
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
   write("packages/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
@@ -284,6 +285,28 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(calls.some(({ args }) => args[0] === "install")).toBe(false);
   expect(result.stdout).toContain("fixture stdout: lint");
   expect(result.stdout).toContain("fixture stderr: lint");
+});
+
+it("checks the standalone fork launcher and propagates a failing selection test", () => {
+  using project = launcherFixture();
+  project.write("fork/README.md", "Release changes");
+  project.write("fork/releaser/release.ts", "export const version = 2;");
+  const result = project.run("test");
+  const calls = project.calls().map(({ args }) => args);
+  expect(calls.some((args) => args.includes("typecheck"))).toBe(false);
+  expect(calls.some((args) => args.includes("i18n:check"))).toBe(false);
+  expect(calls.find((args) => args[0] === "lint")).toContain("fork/releaser/release.ts");
+  expect(calls.find((args) => args[0] === "test")).toContain("fork/releaser/selection.test.mjs");
+  expect(result.status, result.stdout + result.stderr).toBe(1);
+});
+
+it("retains full checks for an unknown file beside the fork launcher", () => {
+  using project = launcherFixture();
+  project.write("fork/releaser/release.ts", "export const version = 2;");
+  project.write("fork/releaser/new.ts", "export {};");
+  const result = project.run();
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  expect(project.calls().some(({ args }) => args.includes("typecheck"))).toBe(true);
 });
 
 it.each(["lint"])("reports a failing %s step with its output", (step) => {

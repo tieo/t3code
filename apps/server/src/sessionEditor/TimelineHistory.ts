@@ -1,0 +1,243 @@
+// @effect-diagnostics nodeBuiltinImport:off - Snapshot writes share the provider file transaction.
+import {
+  messageFromHistoryTurnItem,
+  OrchestrationV2ConversationMessageJson,
+  OrchestrationV2TurnItemJson,
+  type OrchestrationV2ThreadProjection,
+  type SessionEditorRow,
+  type SessionEditorCopy,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+import {
+  handoffCoverage,
+  historicalMessage,
+  historyCost,
+  limitCommandOutput,
+  selectHistory,
+} from "@t3tools/provider-core/server/handoffBudget";
+import { turnItemsSinceContextBoundary } from "../orchestration-v2/contextBoundary.ts";
+import type { TranscriptRecordPlan, TranscriptSnapshot } from "./TranscriptRecord.ts";
+
+// Individual tool results can be large. Encode one record at a time so a whole
+// conversation never has to fit in a single JavaScript string.
+const header = Schema.fromJsonString(
+  Schema.Struct({
+    lineage: Schema.String,
+    messages: Schema.Number,
+    items: Schema.Number,
+  }),
+);
+const messageJson = Schema.fromJsonString(OrchestrationV2ConversationMessageJson);
+const itemJson = Schema.fromJsonString(OrchestrationV2TurnItemJson);
+const decodeHeader = Schema.decodeUnknownSync(header);
+const decodeMessage = Schema.decodeUnknownSync(messageJson);
+const decodeItem = Schema.decodeUnknownSync(itemJson);
+const encodeMessage = Schema.encodeSync(messageJson);
+const encodeItem = Schema.encodeSync(itemJson);
+function* snapshotRecords(value: TranscriptSnapshot) {
+  yield (
+    JSON.stringify({
+      lineage: value.lineage,
+      messages: value.messages.length,
+      items: value.items.length,
+    }) + "\n"
+  );
+  for (const message of value.messages) yield encodeMessage(message) + "\n";
+  for (const item of value.items) yield encodeItem(item) + "\n";
+}
+
+export async function readSnapshot(file: string): Promise<TranscriptSnapshot> {
+  const handle = await NodeFSP.open(file, "r");
+  try {
+    let info: ReturnType<typeof decodeHeader> | undefined;
+    const messages: ReturnType<typeof decodeMessage>[] = [];
+    const items: ReturnType<typeof decodeItem>[] = [];
+    for await (const line of handle.readLines()) {
+      if (!info) info = decodeHeader(line);
+      else if (messages.length < info.messages) messages.push(decodeMessage(line));
+      else items.push(decodeItem(line));
+    }
+    if (!info || messages.length !== info.messages || items.length !== info.items)
+      throw new Error("The saved conversation is incomplete.");
+    return { lineage: info.lineage, messages, items };
+  } finally {
+    await handle.close();
+  }
+}
+export const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
+
+export type EditorProjection = Pick<
+  OrchestrationV2ThreadProjection,
+  "thread" | "runs" | "turnItems" | "messages" | "providerThreads"
+>;
+export function timelineOf(state: EditorProjection) {
+  const messages = new Map(state.messages.map((message) => [message.id, message]));
+  const rows: SessionEditorRow[] = [];
+  const texts = new Map<string, string>();
+  const runOrder = new Map(
+    state.runs
+      .filter((run) => run.status !== "rolled_back" && run.status !== "queued")
+      .map((run) => [run.id, run.ordinal]),
+  );
+  const items = state.turnItems
+    .filter((item) => item.runId == null || runOrder.has(item.runId))
+    .toSorted(
+      (a, b) =>
+        (a.runId ? (runOrder.get(a.runId) ?? 0) : 0) -
+          (b.runId ? (runOrder.get(b.runId) ?? 0) : 0) || a.ordinal - b.ordinal,
+    );
+  for (const item of items) {
+    const message =
+      item.type === "user_message" || item.type === "assistant_message"
+        ? (messages.get(item.messageId) ?? messageFromHistoryTurnItem(item))
+        : undefined;
+    if (item.status === "pending" || item.status === "running" || message?.streaming) continue;
+    const value =
+      message && message.role !== "system"
+        ? { kind: message.role, text: message.text, editable: true }
+        : item.type === "compaction"
+          ? { kind: "compaction" as const, text: item.summary ?? "", editable: true }
+          : item.type === "error"
+            ? { kind: "tool_result" as const, text: item.failure.message, editable: false }
+            : item.type === "command_execution"
+              ? { kind: "tool_call" as const, text: item.input, editable: false }
+              : item.type === "file_change"
+                ? { kind: "tool_call" as const, text: item.fileName, editable: false }
+                : item.type === "reasoning"
+                  ? { kind: "reasoning" as const, text: item.text, editable: false }
+                  : null;
+    if (!value) continue;
+    texts.set(item.id, value.text);
+    rows.push({
+      uuid: item.id,
+      itemId: item.id,
+      ...(message ? { messageId: message.id } : {}),
+      kind: value.kind,
+      ...(value.text.length > 1500 ? { fingerprint: digest(value.text) } : {}),
+      text: value.text.slice(0, 1500),
+      textTruncated: value.text.length > 1500,
+      toolName: item.type === "error" ? "Error" : null,
+      pairUuid: null,
+      editable: value.editable,
+      portable: true,
+    });
+  }
+  const hash = NodeCrypto.createHash("sha256");
+  for (const [id, text] of texts) hash.update(JSON.stringify([id, text]));
+  return { rows, texts, revision: hash.digest("hex") };
+}
+
+// A preview is never a message identity. Only align occurrences when both sides agree on
+// the number of copies, their role and the complete text. Other messages use the handoff.
+export function bindTimeline(
+  native: readonly SessionEditorRow[],
+  timeline: ReturnType<typeof timelineOf>,
+) {
+  const key = (row: SessionEditorRow) =>
+    JSON.stringify([row.kind, row.textTruncated ? row.fingerprint : row.text, row.textTruncated]);
+  const group = (rows: readonly SessionEditorRow[]) => {
+    const groups = new Map<string, SessionEditorRow[]>();
+    for (const row of rows) {
+      if (!row.messageId && row.portable && row.kind !== "compaction") continue;
+      const k = key(row);
+      const group = groups.get(k) ?? [];
+      group.push(row);
+      groups.set(k, group);
+    }
+    return groups;
+  };
+  const providers = group(native);
+  const local = group(timeline.rows);
+  const byNative = new Map<string, SessionEditorRow>();
+  const matched = new Set<string>();
+  for (const [k, group] of local) {
+    const corresponding = providers.get(k);
+    if (!corresponding || corresponding.length !== group.length) continue;
+    for (const [i, row] of group.entries()) {
+      const entry = corresponding[i]!;
+      if ((row.textTruncated && !row.fingerprint) || entry.editable === false) continue;
+      byNative.set(entry.uuid, row);
+      matched.add(row.uuid);
+    }
+  }
+  const rows: SessionEditorRow[] = [];
+  let cursor = 0;
+  const index = new Map(timeline.rows.map((row, i) => [row.uuid, i]));
+  for (const entry of native) {
+    const row = byNative.get(entry.uuid);
+    if (row) {
+      const end = index.get(row.uuid)!;
+      for (; cursor < end; cursor++) {
+        const skipped = timeline.rows[cursor]!;
+        if (!matched.has(skipped.uuid)) rows.push(skipped);
+      }
+      cursor = Math.max(cursor, end + 1);
+    }
+    rows.push(
+      row
+        ? { ...entry, itemId: row.uuid, ...(row.messageId ? { messageId: row.messageId } : {}) }
+        : entry,
+    );
+  }
+  for (const row of timeline.rows.slice(cursor)) if (!matched.has(row.uuid)) rows.push(row);
+  return rows;
+}
+
+export const snapshotOf = (state: EditorProjection): TranscriptSnapshot => ({
+  lineage: digest(
+    JSON.stringify(state.runs.map((run) => [run.id, run.status, run.activeAttemptId])),
+  ),
+  messages: state.messages,
+  items: state.turnItems,
+});
+
+export async function writeSnapshot(folder: string, id: string, value: TranscriptSnapshot) {
+  await NodeFSP.mkdir(folder, { recursive: true, mode: 0o700 });
+  const file = NodePath.join(folder, id);
+  const temporary = file + "." + NodeCrypto.randomUUID() + ".tmp";
+  try {
+    await NodeFSP.writeFile(temporary, snapshotRecords(value), {
+      flag: "wx",
+      mode: 0o600,
+      flush: true,
+    });
+    await NodeFSP.rename(temporary, file);
+  } finally {
+    await NodeFSP.rm(temporary, { force: true });
+  }
+  const info = await NodeFSP.stat(file);
+  return {
+    id,
+    sizeBytes: info.size,
+    createdAt: info.mtime.toISOString(),
+  } satisfies SessionEditorCopy;
+}
+
+export function measureHandoff(
+  state: EditorProjection,
+  plan: TranscriptRecordPlan,
+  budget: number,
+) {
+  const items = new Map(state.turnItems.map((item) => [item.id, item]));
+  for (const id of plan.deletedTurnItemIds) items.delete(id);
+  for (const item of plan.items) items.set(item.id, item);
+  const runs = state.runs.filter((run) => run.status !== "rolled_back" && run.status !== "queued");
+  const kept = new Set(runs.map((run) => run.id));
+  const { boundary, turnItems } = turnItemsSinceContextBoundary({
+    runs,
+    turnItems: [...items.values()]
+      .filter((item) => item.runId === null || kept.has(item.runId))
+      .sort((a, b) => a.ordinal - b.ordinal),
+  });
+  const coverage = handoffCoverage({
+    threadId: state.thread.id,
+    items: turnItems,
+    coveredRunOrdinals: { from: Math.max(1, boundary), to: Math.max(1, runs.at(-1)?.ordinal ?? 1) },
+  });
+  const messages = turnItems.flatMap((item) => historicalMessage(limitCommandOutput(item)) ?? []);
+  const selected = selectHistory({ messages, coverage, budget });
+  return { omitted: selected.omittedItems, bytes: historyCost(messages, selected.context), budget };
+}

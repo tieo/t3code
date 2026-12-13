@@ -4,6 +4,14 @@ import { userEvent } from "vite-plus/test/browser";
 
 const calls = vi.hoisted(() => ({
   applied: [] as unknown[],
+  pending: null as null | {
+    armId: string;
+    state: string;
+    reason: string;
+    operationCount: number;
+    operations: unknown[];
+  },
+  disarmed: [] as unknown[],
   fullTextReads: 0,
 }));
 
@@ -14,11 +22,13 @@ const sessionRow = (
   extra: Partial<SessionEditorRow> = {},
 ): SessionEditorRow => ({
   uuid,
+  messageId: uuid,
   kind,
   text,
   textTruncated: false,
   toolName: null,
   pairUuid: null,
+  fingerprint: "original-" + uuid,
   ...extra,
 });
 
@@ -35,6 +45,12 @@ vi.mock(
   import("../../state/sessionEditor"),
   () =>
     ({
+      memoryList: { name: "memory-list" },
+      memoryRead: { name: "memory-read" },
+      memorySave: { name: "memory-save" },
+      memoryDelete: { name: "memory-delete" },
+      memoryRestore: { name: "memory-restore" },
+      messagesList: { name: "messages-list" },
       sessionEditorRead: { name: "read" },
       sessionEditorReadEntry: { name: "read-entry" },
       sessionEditorApply: { name: "apply" },
@@ -59,16 +75,33 @@ vi.mock(import("../../state/use-atom-command"), () => ({
           value: { revision: "r2", copy: { id: "c", sizeBytes: 1, createdAt: "t" } },
         };
       }
+      if (command.name === "disarm") {
+        calls.disarmed.push(input);
+        calls.pending = null;
+        return { _tag: "Success", value: { disarmed: true } };
+      }
       if (command.name === "get-pending") {
-        return { _tag: "Success", value: { route: "in_place", turnRunning: false, pending: null } };
+        return {
+          _tag: "Success",
+          value: { route: "in_place", turnRunning: false, pending: calls.pending },
+        };
       }
       if (command.name === "put-back") return { _tag: "Success", value: { revision: "r3" } };
       return {
         _tag: "Success",
         value: {
           revision: "r1",
-          rows: SERVER_ROWS,
-          nextBefore: null,
+          rows:
+            (input as { threadId: string }).threadId === "paged"
+              ? (input as { before?: number }).before
+                ? SERVER_ROWS.slice(-1)
+                : SERVER_ROWS.slice(0, -1)
+              : SERVER_ROWS,
+          nextBefore:
+            (input as { threadId: string }).threadId === "paged" &&
+            !(input as { before?: number }).before
+              ? 1
+              : null,
           unparseableLines: 0,
           copies: [],
         },
@@ -77,19 +110,29 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 }));
 
 import { render } from "../../../test/render";
-import { SessionEditorView } from "./SessionEditorView";
+import { useSessionEditorMode, activateSessionEditorLink } from "../../state/sessionEditorMode";
+import { SessionEditorView, SessionMessage } from "./SessionEditorView";
 
-const view = () => (
+const view = (enabled = true, thread = "thread") => (
   <div style={{ height: 600, display: "flex" }}>
     <SessionEditorView
       environmentId={EnvironmentId.make("environment")}
-      threadId={ThreadId.make("thread")}
-    />
+      key={thread}
+      threadId={ThreadId.make(thread)}
+      enabled={enabled}
+    >
+      {SERVER_ROWS.toReversed().map((row) => (
+        <SessionMessage key={row.uuid} messageId={row.uuid}>
+          <span>{row.text}</span>
+        </SessionMessage>
+      ))}
+      <textarea aria-label="Composer" />
+    </SessionEditorView>
   </div>
 );
 
 const rowOf = (screen: Awaited<ReturnType<typeof render>>, text: string) =>
-  screen.getByRole("option", { name: new RegExp(text) });
+  screen.getByRole("group", { name: new RegExp(text) });
 
 it("edits, deletes, undoes and applies from the rows, and marks rows the agent no longer reads", async () => {
   calls.applied.length = 0;
@@ -145,4 +188,92 @@ it("opens the full text of a long message only when it is edited, and works from
   await expect.element(screen.getByText("Going")).toBeVisible();
   await userEvent.keyboard("{Control>}z{/Control}");
   await expect.element(screen.getByText("Going")).not.toBeInTheDocument();
+});
+
+it("keeps the normal timeline and composer mounted while editing and reopening a draft", async () => {
+  await using screen = await render(view(false));
+  const composer = screen.getByRole("textbox", { name: "Composer" });
+  await composer.fill("Next turn");
+  const original = composer.element();
+  await screen.rerender(view());
+  await expect.element(screen.getByText("Third message")).toBeVisible();
+  await rowOf(screen, "Third message").getByRole("button", { name: "Edit" }).click();
+  await screen.getByRole("textbox", { name: "Edit" }).fill("   preserve whitespace   ");
+  await screen.rerender(view(false));
+  await screen.rerender(view());
+  await expect
+    .element(screen.getByRole("textbox", { name: "Edit" }))
+    .toHaveValue("   preserve whitespace   ");
+  expect(composer.element()).toBe(original);
+  await expect.element(composer).toHaveValue("Next turn");
+});
+
+it("returns to the same draft after opening another thread", async () => {
+  await using screen = await render(view(true, "source"));
+  await rowOf(screen, "Third message").getByRole("button", { name: "Edit" }).click();
+  const field = screen.getByRole("textbox", { name: "Edit" });
+  await field.fill("unsaved text");
+  await screen.rerender(view(true, "other"));
+  await expect.element(field).not.toBeInTheDocument();
+  await screen.rerender(view(true, "source"));
+  await expect.element(field).toHaveValue("unsaved text");
+  await userEvent.keyboard("{Escape}");
+});
+
+it("returns a refused batch to the editor after reopening without cancelling another device's changes", async () => {
+  calls.pending = {
+    armId: "old",
+    state: "refused",
+    reason: "The turn was interrupted.",
+    operationCount: 1,
+    operations: [{ _tag: "edit", uuid: "u3", expected: "original-u3", text: "Recovered edit" }],
+  };
+  try {
+    await using screen = await render(view(true, "pending"));
+    await expect.element(screen.getByText("Third message")).toBeVisible();
+    await expect.element(screen.getByText("Not applied")).toBeVisible();
+    await screen.getByRole("button", { name: "Cancel" }).click();
+    expect(calls.disarmed.at(-1)).toEqual({ threadId: "pending", armId: "old" });
+    await expect.element(screen.getByText("Recovered edit")).toBeVisible();
+    await expect.element(screen.getByText("Not applied")).not.toBeInTheDocument();
+  } finally {
+    calls.pending = null;
+  }
+});
+
+it("opens only the linked thread once when the router stays on its route", () => {
+  const params = { environmentId: "env", threadId: "mcp:main" };
+  const activate = (edit: unknown) => activateSessionEditorLink({ params, search: { edit } });
+  const mode = useSessionEditorMode.getState;
+  mode().exit();
+  activate("mcp:another");
+  expect(mode().activeKey).toBeNull();
+  activate("mcp:main");
+  activate("mcp:main");
+  expect(mode().activeKey).toBe("env:mcp:main");
+  mode().exit();
+  activate(1);
+  expect(mode().activeKey).toBe("env:mcp:main");
+  mode().exit();
+});
+
+it("keeps earlier messages editable inline and recovers a cancelled edit beyond the first page", async () => {
+  calls.pending = {
+    armId: "older",
+    state: "refused",
+    reason: "Changed",
+    operationCount: 1,
+    operations: [{ _tag: "edit", uuid: "u1", expected: "original-u1", text: "First again" }],
+  };
+  try {
+    await using screen = await render(view(true, "paged"));
+    await expect.element(screen.getByRole("button", { name: "Load earlier" })).toBeVisible();
+    await screen.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(screen.getByText("First again")).toBeVisible();
+    await expect
+      .element(rowOf(screen, "First again").getByRole("button", { name: "Edit" }))
+      .toBeInTheDocument();
+  } finally {
+    calls.pending = null;
+  }
 });
