@@ -121,7 +121,7 @@ it.live("wakes its thread once with the exit code and the output's end", () =>
       const jobs = yield* Jobs.Jobs;
       const started = yield* jobs.start({
         threadId,
-        command: "echo first; echo tests failed; exit 3",
+        command: "echo check:changed summary; echo tests failed; exit 3",
         cwd: stateDir,
         label: "e2e",
       });
@@ -134,7 +134,7 @@ it.live("wakes its thread once with the exit code and the output's end", () =>
     if (wake.type !== "message.dispatch") return;
     assert.equal(wake.threadId, threadId);
     assert.include(wake.text, "failed with exit code 3");
-    assert.include(wake.text, "tests failed");
+    assert.include(wake.text, "check:changed summary\ntests failed");
     assert.equal(wake.notification?.outcome, "failed");
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -187,7 +187,12 @@ it.live("wakes once for a job that outlives the server that started it", () =>
           yield* Layer.build(jobsLayer({ stateDir, dispatched })),
           Jobs.Jobs,
         );
-        return yield* jobs.start({ threadId, command: "sleep 1; echo done", cwd: stateDir });
+        return yield* jobs.start({
+          threadId,
+          command:
+            "sleep 1; echo check:changed summary; echo '  pass  lint  1.2s'; echo '  pass  test (3 files)  2.4s'; echo 'WARNING: check /tmp/result.txt'",
+          cwd: stateDir,
+        });
       }),
     );
     for (let restart = 0; restart < 2; restart++) {
@@ -203,7 +208,12 @@ it.live("wakes once for a job that outlives the server that started it", () =>
     }
     assert.lengthOf(dispatched, 1);
     const wake = dispatched[0]!;
-    if (wake.type === "message.dispatch") assert.include(wake.text, "finished with exit code 0");
+    if (wake.type !== "message.dispatch") return;
+    assert.include(wake.text, "finished with exit code 0");
+    assert.include(wake.text, started.outputPath);
+    assert.include(wake.text, "Passed: lint, test (3 files)");
+    assert.include(wake.text, "WARNING: check /tmp/result.txt");
+    assert.notInclude(wake.text, "check:changed summary");
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

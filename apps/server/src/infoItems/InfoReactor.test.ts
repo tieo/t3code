@@ -138,6 +138,8 @@ it.effect("a sweep sends each session one alert for all its overdue waits, claim
         [live],
       );
       const alert = alerts[0]!;
+      assert.include(alert.text, "open_item_progress");
+      assert.include(alert.text, "show the eta");
       const refresh = () => infos.currentReminder(live, alert.messageId, alert.text);
       assert.strictEqual(yield* refresh(), alert.text);
       yield* openItems.progress({
@@ -149,6 +151,7 @@ it.effect("a sweep sends each session one alert for all its overdue waits, claim
       const remaining = yield* refresh();
       assert.include(remaining, "deploy:a");
       assert.notInclude(remaining, request.itemId);
+      assert.notInclude(remaining, "open_item_progress");
       for (const key of ["deploy:a", "deploy:b"]) yield* infos.endKey(key);
       assert.strictEqual(yield* refresh(), "");
       assert.strictEqual(yield* infos.currentReminder(live, alert.messageId, "Edited"), "Edited");
