@@ -18,6 +18,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE)
@@ -47,6 +48,7 @@ class ReviewDiffViewportTest {
   }
 
   @Test
+  @GraphicsMode(GraphicsMode.Mode.NATIVE)
   fun resetDiscardsOldRowsAndPendingDecodeBeforePublishingTheNewDestination() {
     val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
     val appContext = AppContext()
@@ -65,6 +67,9 @@ class ReviewDiffViewportTest {
       view.setRowsJson(rows("old-selected"))
       decoder.completeNext()
       canvas.draw(Canvas(bitmap))
+      val pixels = IntArray(bitmap.width * bitmap.height)
+      bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+      assertTrue("Diff must paint more than a solid background", pixels.any { it != pixels[0] })
       assertEquals(900, ranges(appContext).first()["firstRowIndex"])
       appContext.events.clear()
 
