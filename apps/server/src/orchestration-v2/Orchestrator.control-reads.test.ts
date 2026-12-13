@@ -3386,7 +3386,7 @@ it.effect("recovers queued job receipts without crossing holds or changed settin
     assert.isUndefined(group([head]));
     for (const change of [
       { queueHeld: true },
-      { explicitQueue: true },
+      { explicitQueue: true as const },
       { freshContext: true },
       { startedAt: run.requestedAt },
       { providerInstanceId: ProviderInstanceId.make("second") },
