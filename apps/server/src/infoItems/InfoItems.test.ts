@@ -928,7 +928,7 @@ it.layer(layer)("InfoItems", (it) => {
     }),
   );
 
-  it.effect("closing the open item a card answers takes the card, keyed or not", () =>
+  it.effect("closing a request leaves its Zen answer readable and withdraws obsolete cards", () =>
     Effect.gen(function* () {
       const openItems = yield* OpenItems.OpenItems;
       const infos = yield* InfoItems.InfoItems;
@@ -946,6 +946,15 @@ it.layer(layer)("InfoItems", (it) => {
         threadId: worker,
         input: { kind: "result", key: "result:editor", text: "Half done.", about: request.itemId },
       });
+      const answer = yield* infos.tell({
+        threadId: worker,
+        input: {
+          kind: "result",
+          text: "The editor is available in chat.",
+          zenContext: request.text,
+          about: request.itemId,
+        },
+      });
       const ids = () =>
         infos.listLive().pipe(Effect.map((live) => live.items.map((item) => item.itemId)));
       assert.includeMembers(yield* ids(), [plain.itemId, keyed.itemId]);
@@ -953,11 +962,15 @@ it.layer(layer)("InfoItems", (it) => {
       const after = yield* ids();
       assert.notInclude(after, plain.itemId);
       assert.notInclude(after, keyed.itemId);
+      assert.include(after, answer.itemId);
+      yield* infos.markSeen([answer.itemId]);
+      assert.include(yield* ids(), answer.itemId);
       const history = yield* infos.listHistory();
       assert.strictEqual(
         history.find((item) => item.itemId === keyed.itemId)?.withdrawn?.by,
         "t3:open-item-closed",
       );
+      assert.isUndefined(history.find((item) => item.itemId === answer.itemId)?.withdrawn);
       // Reopening the request brings its cards back.
       yield* openItems.reopen({ itemId: request.itemId });
       assert.includeMembers(yield* ids(), [plain.itemId, keyed.itemId]);

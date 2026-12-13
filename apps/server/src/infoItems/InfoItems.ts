@@ -1300,9 +1300,11 @@ const make = Effect.gen(function* () {
           // A withdrawn or ended card is gone from every client at once.
           sql`ended_at IS NULL`,
           sql`(source != 'inferred' OR model IN (SELECT model FROM info_models WHERE showing = 1))`,
-          // Closing the open item a card answers takes the card with it; reopening brings it back.
+          // An agent can close the request before the user opens its answer.
           sql`(about_item_id IS NULL OR about_item_id IN
-            (SELECT item_id FROM open_items WHERE closed_at IS NULL))`,
+            (SELECT item_id FROM open_items WHERE closed_at IS NULL)
+            OR (zen_context IS NOT NULL AND kind IN ('result', 'failure')
+              AND done_at IS NULL AND (seen_at IS NULL OR seen_at >= ${seenKept})))`,
           sql`(
             (key IS NOT NULL
               AND (about_item_id IS NOT NULL OR kind != 'decide' OR done_at IS NULL))
@@ -1398,7 +1400,9 @@ const make = Effect.gen(function* () {
       return rows.map((row) => {
         const item = toItem(row);
         const aboutClosed = row.about === null ? undefined : closedAt.get(row.about);
-        return item.withdrawn !== undefined || aboutClosed === undefined
+        return item.withdrawn !== undefined ||
+          aboutClosed === undefined ||
+          (item.zenContext !== undefined && (item.kind === "result" || item.kind === "failure"))
           ? item
           : { ...item, withdrawn: { by: "t3:open-item-closed", at: aboutClosed } };
       });
