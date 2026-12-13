@@ -1,5 +1,5 @@
 import { useGT } from "gt-react";
-import { CheckIcon, ClockIcon, LoaderCircleIcon } from "lucide-react";
+import { StarIcon, CheckIcon, ClockIcon, LoaderCircleIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -15,7 +15,7 @@ export type ZenOptionState = "idle" | "picked" | "sending" | "queued" | "chosen"
 
 const RING = 2 * Math.PI * 8;
 
-/** How sure the agent is about the option it recommends; a dashed ring when it did not say. */
+/** How sure the agent is about the option it recommends. */
 export function ZenCertainty({ certainty }: { certainty: number | null }) {
   const gt = useGT();
   const label =
@@ -35,19 +35,11 @@ export function ZenCertainty({ certainty }: { certainty: number | null }) {
         />
       }
     >
-      <svg viewBox="0 0 20 20" className="size-5 -rotate-90" aria-hidden>
-        {certainty === null ? (
-          <circle
-            cx="10"
-            cy="10"
-            r="8"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeDasharray="2 3.03"
-          />
-        ) : (
-          <>
+      {certainty === null ? (
+        <StarIcon aria-hidden className="size-4" />
+      ) : (
+        <>
+          <svg viewBox="0 0 20 20" className="size-5 -rotate-90" aria-hidden>
             <circle
               cx="10"
               cy="10"
@@ -67,10 +59,10 @@ export function ZenCertainty({ certainty }: { certainty: number | null }) {
               strokeLinecap="round"
               strokeDasharray={`${((RING * certainty) / 100).toFixed(2)} ${RING.toFixed(2)}`}
             />
-          </>
-        )}
-      </svg>
-      {certainty === null ? "?" : `${certainty}%`}
+          </svg>
+          {certainty}%
+        </>
+      )}
     </SharedTooltipTrigger>
   );
 }
@@ -106,11 +98,12 @@ export function ZenOption({
         <button
           type="button"
           data-zen-option={index}
+          data-zen-recommended={recommended ? "" : undefined}
           aria-pressed={marked || state === "queued"}
           disabled={disabled}
           onClick={onSelect}
           className={cn(
-            "grid min-h-14 w-full grid-cols-[1.5rem_minmax(0,1fr)_auto] items-start gap-3.5 rounded-xl border px-4 py-3.5 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset lg:min-h-15 lg:py-4 [@media(max-height:700px)]:min-h-11.5 [@media(max-height:700px)]:py-2.5",
+            "grid min-h-14 w-full grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border px-4 py-3.5 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset lg:min-h-15 lg:py-4 [@media(max-height:700px)]:min-h-11.5 [@media(max-height:700px)]:py-2.5",
             recommended ? "border-border bg-foreground/[0.035]" : "border-border/60",
             state === "idle" &&
               !disabled &&
@@ -126,7 +119,7 @@ export function ZenOption({
     >
       <span
         className={cn(
-          "mt-px grid size-6 place-items-center border font-mono text-xs font-medium text-muted-foreground",
+          "grid size-6 place-items-center border font-mono text-xs font-medium text-muted-foreground",
           multiSelect ? "rounded-md" : "rounded-full",
           marked ? "border-success bg-success text-background" : "border-border",
           state === "sending" && "border-success/50 text-success",
@@ -141,12 +134,12 @@ export function ZenOption({
         ) : marked ? (
           <CheckIcon className="size-3.5" />
         ) : index < 9 ? (
-          <span className="max-sm:hidden">{index + 1}</span>
+          <span className="tabular-nums">{index + 1}</span>
         ) : null}
       </span>
       <span className="min-w-0">
         <span
-          className="block text-base leading-snug text-foreground lg:text-base"
+          className="block wrap-anywhere text-base leading-snug text-foreground lg:text-base"
           dir={textDirection(label)}
         >
           {label}
@@ -161,7 +154,7 @@ export function ZenOption({
           </span>
         ) : null}
       </span>
-      <span className="mt-px flex items-center gap-2.5">
+      <span className="flex items-center gap-2.5">
         {recommended ? <ZenCertainty certainty={certainty} /> : null}
       </span>
     </SharedTooltipTrigger>

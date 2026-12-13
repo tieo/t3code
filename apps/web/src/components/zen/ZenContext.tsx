@@ -1,7 +1,11 @@
+import type { ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
+import { ArrowUpRightIcon, MessagesSquareIcon } from "lucide-react";
+import { useOpenItemUrl } from "../infoItems/InfoItemParts";
+import { ZenMockPane } from "./ZenMockPane";
 import type { ZenOverviewRow } from "@t3tools/client-runtime/state/zen-overview";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { CommandId, MessageId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useRef, useState } from "react";
 import { cn, randomUUID } from "~/lib/utils";
 import { useAssistantMessageText, useThreadVisibleTurnItems } from "~/state/entities";
@@ -170,5 +174,113 @@ export function ZenFollowUp({
         </Button>
       ) : null}
     </form>
+  );
+}
+
+export function ZenDecisionContext({
+  row,
+  item,
+  phone,
+  index,
+  full,
+  onIndexChange,
+  onFullChange,
+  onOpen,
+}: {
+  row: ZenOverviewRow;
+  item: ClientInfoItem;
+  phone: boolean;
+  index: number;
+  full: boolean;
+  onIndexChange: (index: number) => void;
+  onFullChange: (full: boolean) => void;
+  onOpen: () => void;
+}) {
+  const gt = useGT();
+  const ref = row.top?.subagent?.thread ?? row.thread;
+  const items = useThreadVisibleTurnItems(ref);
+  const openUrl = useOpenItemUrl(item.environmentId);
+  // Only a matching decision can establish which turn's words and pages belong here.
+  const matches = items.filter(({ item: call }) => {
+    if (call.type !== "dynamic_tool" || !call.toolName?.endsWith("tell_user")) return false;
+    const input = call.input;
+    return (
+      typeof input === "object" &&
+      input !== null &&
+      "kind" in input &&
+      input.kind === "decide" &&
+      "text" in input &&
+      input.text === item.text &&
+      "options" in input &&
+      JSON.stringify(input.options) === JSON.stringify(item.options)
+    );
+  });
+  const match = matches.length === 1 ? matches[0] : undefined;
+  const turn = readLatestTurn(
+    match
+      ? items
+          .slice(0, items.indexOf(match))
+          .filter((entry) => entry.item.runId === match.item.runId)
+      : [],
+  );
+  const source = row.top?.sourceText ?? turn.userMessage?.text;
+  return (
+    <aside
+      data-zen-context=""
+      className="min-w-0 space-y-3 rounded-2xl bg-muted/40 p-4 sm:col-start-2 sm:row-start-1 sm:row-end-5 sm:p-5"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+          <MessagesSquareIcon className="size-4" aria-hidden />
+          {gt`Source & context`}
+        </h2>
+        {row.sessionEnded === null ? (
+          <Button
+            size="icon-sm"
+            variant="ghost-muted"
+            data-zen-source=""
+            aria-label={gt`Open the thread`}
+            title={gt`Open the thread`}
+            onClick={onOpen}
+          >
+            <ArrowUpRightIcon />
+          </Button>
+        ) : null}
+      </div>
+      <div className="max-h-[28dvh] space-y-3 overflow-y-auto wrap-anywhere">
+        {source ? (
+          <blockquote className="border-s-2 border-foreground/20 ps-3">
+            <ZenWords text={source} threadRef={ref} />
+          </blockquote>
+        ) : null}
+        {turn.messageItemIds.map((id) => (
+          <SourceMessage key={id} id={id} row={row} />
+        ))}
+        {!source && !turn.messageItemIds.length && !turn.pages.length && !item.url ? (
+          <p className="text-sm text-muted-foreground">{gt`No additional context available`}</p>
+        ) : null}
+      </div>
+      {turn.pages.length ? (
+        <div className="flex h-[48dvh] flex-col">
+          <ZenMockPane
+            pinKey={null}
+            environmentId={ref.environmentId}
+            threadRef={ref}
+            pages={turn.pages}
+            index={index}
+            full={full}
+            phone={phone}
+            onIndexChange={onIndexChange}
+            onFullChange={onFullChange}
+          />
+        </div>
+      ) : null}
+      {item.url ? (
+        <Button size="sm" variant="outline" onClick={() => openUrl(item.url!)}>
+          <ArrowUpRightIcon />
+          <T>Open the link</T>
+        </Button>
+      ) : null}
+    </aside>
   );
 }
