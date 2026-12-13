@@ -761,17 +761,21 @@ describe("sidebar thread click", () => {
     );
     const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
 
-    const openRow = screen.getByText("Thread 0").first().element();
+    const openRow = screen.getByText("Thread 0").first();
+    await expect.element(openRow).toBeVisible();
     await act(() => {
-      openRow.dispatchEvent(
-        new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }),
-      );
+      openRow
+        .element()
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }));
     });
     expect(navigate).not.toHaveBeenCalled();
 
-    const row = screen.getByText("Thread 1").first().element();
+    const row = screen.getByText("Thread 1").first();
+    await expect.element(row).toBeVisible();
     await act(() => {
-      row.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }));
+      row
+        .element()
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }));
     });
 
     expect(navigate).toHaveBeenCalledWith(
@@ -1185,6 +1189,7 @@ describe("sidebar thread card layout", () => {
       </SidebarProvider>,
     );
     const working = screen.getByRole("button", { name: "Working 1" });
+    await expect.element(working).toBeVisible();
     if (working.element().getAttribute("aria-expanded") !== "true") await userEvent.click(working);
     for (const state of states) {
       await expect.element(screen.getByText(thread(state).title).first()).toBeVisible();
