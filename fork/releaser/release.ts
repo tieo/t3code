@@ -137,9 +137,15 @@ function run(
   }
 }
 
-function read(command: string, args: ReadonlyArray<string>, cwd?: string): string {
+function read(
+  command: string,
+  args: ReadonlyArray<string>,
+  cwd?: string,
+  env?: NodeJS.ProcessEnv,
+): string {
   return NodeChildProcess.execFileSync(command, args, {
     cwd,
+    env,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
     maxBuffer: 64 * 1024 * 1024,
@@ -230,27 +236,64 @@ const SUITE_COMMANDS: Record<
 };
 const ANSI = /\u001b\[[0-9;]*m/g;
 
+function releaseSuites(cwd: string) {
+  const packages = JSON.parse(read("pnpm", ["-r", "ls", "--depth", "-1", "--json"], cwd)) as Array<{
+    readonly name: string;
+    readonly path: string;
+  }>;
+  return packages.flatMap(({ name, path }) => {
+    if (SUITES_SKIPPED.has(name)) return [];
+    const manifest = JSON.parse(NodeFS.readFileSync(NodePath.join(path, "package.json"), "utf8"));
+    const script: unknown = manifest.scripts?.test;
+    return typeof script === "string" ? [{ name, path, script }] : [];
+  });
+}
+
+function compilerCoveredByClientSuites(
+  suites: ReturnType<typeof releaseSuites>,
+  env: NodeJS.ProcessEnv,
+): boolean {
+  const clients = [
+    {
+      name: "@t3tools/web",
+      args: ["--passWithNoTests", "--project", "unit", "--project", "browser"],
+    },
+    { name: "@t3tools/mobile", args: ["--project", "unit", "--project", "react"] },
+  ];
+  try {
+    for (const { name, args } of clients) {
+      const suite = suites.find((item) => item.name === name);
+      if (suite?.script !== ["vp", "test", "run", ...args].join(" ") || SUITE_COMMANDS[name]) {
+        return false;
+      }
+      const coverageFile = NodePath.join(suite.path, "src/reactCompilerCoverage.test.ts");
+      const files = JSON.parse(
+        read("vp", ["test", "list", "--filesOnly", "--json", ...args], suite.path, env),
+      ) as Array<{ readonly file: string; readonly projectName: string }>;
+      if (!files.some((test) => test.file === coverageFile && test.projectName === "unit")) {
+        return false;
+      }
+    }
+    return true;
+  } catch (error) {
+    log(
+      `Could not confirm full compiler coverage: ${String(error)}. Keeping the preflight subset.`,
+    );
+    return false;
+  }
+}
+
 /**
- * Runs the test script of every workspace package one after another, each with its own log,
- * and answers one line per failing test, or per failing package that names none.
+ * Runs each workspace test script, with its own log, and returns failures by package and test.
  */
 async function runSuites(
+  suites: ReturnType<typeof releaseSuites>,
   cwd: string,
   env: NodeJS.ProcessEnv,
   logDir: string,
 ): Promise<Array<string>> {
-  const packages = (
-    JSON.parse(read("pnpm", ["-r", "ls", "--depth", "-1", "--json"], cwd)) as Array<{
-      readonly name: string;
-      readonly path: string;
-    }>
-  ).filter(({ name, path }) => {
-    if (SUITES_SKIPPED.has(name)) return false;
-    const manifest = JSON.parse(NodeFS.readFileSync(NodePath.join(path, "package.json"), "utf8"));
-    return typeof manifest.scripts?.test === "string";
-  });
   const failures: Array<string> = [];
-  for (const { name, path } of packages) {
+  for (const { name, path } of suites) {
     const start = Date.now();
     const file = NodePath.join(logDir, `${name.replace(/[@/]/g, "_")}.log`);
     const [command, args, dir] = SUITE_COMMANDS[name]?.(cwd) ?? ["pnpm", ["run", "test"], path];
@@ -307,10 +350,15 @@ async function steps(values: Map<string, string | true>): Promise<void> {
 
   // The checks and every suite run to the end, so one run lists every failure before the build.
   const failures: Array<string> = [];
+  const suites = releaseSuites(cwd);
   const checkStart = Date.now();
   log("Check our changes against the base...");
-  // The suites below run every test, so check:changed leaves out its own test steps.
-  const check = await runLogged("vp", ["run", "check:changed", base, "--skip-tests"], {
+  const checkArgs = ["run", "check:changed", base, "--skip-tests"];
+  if (compilerCoveredByClientSuites(suites, env)) {
+    checkArgs.push("--skip-react-compiler");
+    log("React Compiler coverage will run in the full web and mobile suites.");
+  }
+  const check = await runLogged("vp", checkArgs, {
     cwd,
     env,
     log: NodePath.join(logDir, "check-changed.log"),
@@ -341,7 +389,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   const parallelStart = Date.now();
   log("Full test suites and resource monitor build...");
   await Promise.all([
-    runSuites(cwd, env, logDir).then((suiteFailures) => failures.push(...suiteFailures)),
+    runSuites(suites, cwd, env, logDir).then((suiteFailures) => failures.push(...suiteFailures)),
     runAsync(
       "cargo",
       [
