@@ -118,6 +118,7 @@ import { combinePullRequestWatchWakes, type PullRequestWatchWake } from "./pullR
 import { outputRequestProblem } from "./runOutput.ts";
 import { userFacingDispatchErrorMessage } from "./UserFacingErrors.ts";
 import * as SeatUsageReadings from "./SeatUsageReadings.ts";
+import * as InfoItems from "../infoItems/InfoItems.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
@@ -2204,6 +2205,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
+  const infos = yield* InfoItems.InfoItems;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -3173,10 +3175,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.find(
               (run) => run.id === options.queuedRunId && run.status === "queued",
             );
-      while (
-        storedQueuedRun !== undefined &&
-        isStalePullRequestWatchWake(projection, storedQueuedRun)
-      ) {
+      let reminder: OrchestrationV2ConversationMessage | undefined;
+      while (storedQueuedRun !== undefined) {
+        const message = storedQueuedRun.userMessageId?.startsWith("message:info-overdue:")
+          ? projection.messages.find((candidate) => candidate.id === storedQueuedRun?.userMessageId)
+          : undefined;
+        if (message?.creationSource === "server" && message.createdBy === "agent") {
+          const text = yield* infos
+            .currentReminder(threadId, message.id, message.text)
+            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+          if (text !== "") {
+            if (text !== message.text) reminder = { ...message, text };
+            break;
+          }
+        } else if (!isStalePullRequestWatchWake(projection, storedQueuedRun)) break;
         yield* writeSystemEvents(
           queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
         );
@@ -3187,7 +3199,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const currentWake =
         storedQueuedRun === undefined
           ? undefined
-          : currentPullRequestWatchWake(projection, storedQueuedRun);
+          : (reminder ?? currentPullRequestWatchWake(projection, storedQueuedRun));
       if (storedQueuedRun !== undefined && currentWake !== undefined) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents([
