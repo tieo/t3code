@@ -16,10 +16,16 @@ import {
 } from "./hooks/useSettings";
 import {
   getThemeSnapshot,
+  refreshTheme,
   setAppearanceMode,
   setTheme,
   subscribeRenderedAppearance,
 } from "./hooks/useTheme";
+import {
+  reconcileCustomThemes,
+  subscribeToCustomThemes,
+  isKnownThemePreference,
+} from "./themePalette";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
 import { serverEnvironment } from "./state/server";
@@ -29,6 +35,7 @@ const BASELINE_STORAGE_PREFIX = "t3code:personal-settings-baseline:v1:";
 const REFRESH_INTERVAL_MS = 60_000;
 const LOCAL_CHANGE_DEBOUNCE_MS = 750;
 
+const LIBRARY_KEY = "theme.customThemes";
 const THEME_KEY = "theme.theme";
 const APPEARANCE_MODE_KEY = "theme.themeAppearanceMode";
 
@@ -83,7 +90,8 @@ function writeBaseline(environmentId: EnvironmentId, baseline: Record<string, un
 
 /** Writes one synced value into this client; false when this client refuses it. */
 function applyLocalValue(key: string, value: unknown): boolean {
-  if (key === THEME_KEY) return typeof value === "string" && setTheme(value);
+  if (key === THEME_KEY)
+    return typeof value === "string" && isKnownThemePreference(value) && setTheme(value);
   if (key === APPEARANCE_MODE_KEY) {
     return (
       (value === "light" || value === "dark" || value === "system") && setAppearanceMode(value)
@@ -115,20 +123,34 @@ async function syncOnce(environmentId: EnvironmentId): Promise<void> {
     defaults: DEFAULTS,
   });
   const baseline: Record<string, unknown> = { ...plan.baseline };
-  // The theme goes first, so a mode that follows it is the explicit one.
+  const push = { ...plan.push };
+  try {
+    const library = reconcileCustomThemes(
+      Object.hasOwn(remote, LIBRARY_KEY) ? remote[LIBRARY_KEY] : [],
+      Object.hasOwn(remote, LIBRARY_KEY) ? (stored[LIBRARY_KEY] ?? []) : [],
+    );
+    if (library.changed) refreshTheme({ preservePreview: true });
+    if (library.push) push[LIBRARY_KEY] = library.themes;
+    baseline[LIBRARY_KEY] = library.themes;
+  } catch (error) {
+    console.warn("[personal-settings] could not reconcile theme library", error);
+    delete push[THEME_KEY];
+    if (Object.hasOwn(stored, THEME_KEY)) baseline[THEME_KEY] = stored[THEME_KEY];
+    else delete baseline[THEME_KEY];
+  }
   for (const [key, value] of Object.entries(plan.apply)) {
     if (applyLocalValue(key, value)) baseline[key] = value;
   }
-  if (Object.keys(plan.push).length > 0) {
+  if (Object.keys(push).length > 0) {
     const recorded = await runAtomCommand(
       appAtomRegistry,
       serverEnvironment.recordPersonalSettings,
-      { environmentId, input: { values: plan.push } },
+      { environmentId, input: { values: push } },
       { reportFailure: false },
     );
     if (recorded._tag !== "Success") {
       // Nothing landed: the edits stay edits and go out with the next run.
-      for (const key of Object.keys(plan.push)) {
+      for (const key of Object.keys(push)) {
         if (Object.hasOwn(stored, key)) baseline[key] = stored[key];
         else delete baseline[key];
       }
@@ -179,6 +201,7 @@ export function startPersonalSettingsSync(): () => void {
     appAtomRegistry.subscribe(localEnvironmentIdAtom, schedule),
     subscribeClientSettings(schedule),
     subscribeRenderedAppearance(schedule),
+    subscribeToCustomThemes(schedule),
   ];
   const interval = setInterval(() => void run(), REFRESH_INTERVAL_MS);
   window.addEventListener("focus", schedule);
