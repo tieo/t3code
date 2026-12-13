@@ -456,10 +456,10 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
               </Button>
             ) : null}
             {context && topic && recipient ? (
-              <ZenFollowUp key={topic.key} row={topic} thread={recipient} />
+              <ZenFollowUp key={`reply:${topic.key}`} row={topic} thread={recipient} />
             ) : null}
             {topic && topic.top?.type !== "secret" ? (
-              <ZenListen key={topic.key} id={topic.key} lines={lines} />
+              <ZenListen key={`listen:${topic.key}`} id={topic.key} lines={lines} />
             ) : null}
           </footer>
         ) : null}
