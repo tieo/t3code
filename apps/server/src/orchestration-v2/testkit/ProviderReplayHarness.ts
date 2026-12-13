@@ -317,7 +317,6 @@ export function layerWithRegistry<Error>(
   | ProviderSessionManager.ProviderSessionManagerV2
   | CommandOutputRecorder.CommandOutputRecorder
   | ProjectionStore.ProjectionStoreV2
-  | ServerConfig.ServerConfig
   | IdAllocator.IdAllocatorV2
   | ThreadCommandExecutor.ThreadCommandExecutor,
   Error | MigrationError | PlatformError.PlatformError | SqlError
@@ -632,7 +631,6 @@ export function layerWithRegistry<Error>(
   );
   const layerReplayRuntime = Layer.mergeAll(
     layerStores,
-    layerServerConfig,
     IdAllocator.layer,
     layerEffectOutboxProvided,
     layerOrchestratorProvided,

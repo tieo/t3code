@@ -40,6 +40,7 @@ import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ServerConfig from "../../config.ts";
 import * as SessionEditor from "../../sessionEditor/SessionEditor.ts";
 import * as TranscriptRecord from "../../sessionEditor/TranscriptRecord.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
@@ -2381,6 +2382,11 @@ describe("orchestration v2 provider switching", () => {
               });
             }).pipe(
               Effect.provide(SessionEditor.layer.pipe(Layer.provide(TranscriptRecord.layer))),
+              Effect.provide(
+                ServerConfig.layerTest(cwd, { prefix: "editor-replay-" }).pipe(
+                  Layer.provide(NodeServices.layer),
+                ),
+              ),
               Effect.provideService(HostProcess.HomeDirectory, cwd),
             );
           } else yield* Ref.set(failResumeOnce, true);
