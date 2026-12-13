@@ -10,6 +10,7 @@ import {
   type MemoryFileText,
   type ThreadMessageEntry,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -611,7 +612,9 @@ export function sessionEditorControls(
       if (!page?.copies.length) lines.push(m(msg("No saved copies")));
       for (const copy of page?.copies ?? [])
         confirm(
-          m(msg("Restore")) + " · " + new Date(copy.createdAt).toLocaleString(),
+          m(msg("Restore")) +
+            " · " +
+            DateTime.toDateUtc(DateTime.makeUnsafe(copy.createdAt)).toLocaleString(),
           copy.id,
           () => editor.restore(copy.id),
         );

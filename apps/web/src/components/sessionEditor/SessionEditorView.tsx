@@ -505,7 +505,7 @@ export function SessionEditorView(props: {
       );
       if (older.length) setLoaded({ ...loaded, rows: [...loaded.rows, ...older], nextBefore });
       if (restored) dispatch({ type: "restore", changes: restored });
-      else failure ??= { reason: "conflict", detail: gt`Changed meanwhile` };
+      else if (failure === null) failure = { reason: "conflict", detail: gt`Changed meanwhile` };
     }
     setWorking(false);
     ownArm.current = null;
