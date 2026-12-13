@@ -18,6 +18,7 @@ import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageL
 
 import { makeClaudeTextGeneration } from "../../textGeneration/ClaudeTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+import { readDefaultReasoningLevel } from "@t3tools/provider-core/server/defaultReasoningLevel";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -43,6 +44,7 @@ import { makeManagedServerProvider } from "@t3tools/provider-core/server/managed
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import {
   resolveClaudeModelCatalog,
+  withClaudeCatalogReasoningLevel,
   scopeClaudeUpgradeMessageToChannel,
 } from "../ClaudeModelCatalog.ts";
 import {
@@ -125,9 +127,14 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const latestVersions = yield* ProviderLatestVersions.ProviderLatestVersions;
     const resetCreditCoordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
     const catalogService = yield* ModelCatalog.ModelCatalog;
-    const modelCatalog = catalogService
-      .current(DRIVER_KIND)
-      .pipe(Effect.map(resolveClaudeModelCatalog));
+    const modelCatalog = catalogService.current(DRIVER_KIND).pipe(
+      Effect.map(resolveClaudeModelCatalog),
+      Effect.flatMap((catalog) =>
+        readDefaultReasoningLevel(host).pipe(
+          Effect.map((level) => withClaudeCatalogReasoningLevel(catalog, level)),
+        ),
+      ),
+    );
     const processEnv = yield* mergeClaudeProcessEnvironment(
       { ...config, enabled },
       environment,

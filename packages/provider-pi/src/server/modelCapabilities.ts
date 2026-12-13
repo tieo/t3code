@@ -1,9 +1,11 @@
 import {
+  type DefaultReasoningLevel,
   type ModelCapabilities,
   type ProviderOptionChoice,
   type ProviderOptionDescriptor,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
+import { nearestReasoningOption } from "@t3tools/shared/reasoningDefault";
 import * as Predicate from "effect/Predicate";
 import { PI_ANTHROPIC_FAST_MODE_MODELS } from "./mcpExtensionSource.ts";
 
@@ -117,6 +119,23 @@ function clampPiThinkingLevel(
     if (lower !== undefined) return lower;
   }
   return availableLevels[0];
+}
+
+/** The thinking level a thread without one starts on: the model's level nearest `level`. */
+export function piDefaultThinkingLevel(
+  model: unknown,
+  level: DefaultReasoningLevel,
+): PiThinkingLevel | undefined {
+  const chosen = nearestReasoningOption(
+    supportedPiThinkingLevelsFromModel(model).map((id) => ({
+      id,
+      label: PI_THINKING_LEVEL_LABELS[id],
+    })),
+    level,
+  )?.id;
+  return chosen === undefined
+    ? undefined
+    : PI_THINKING_LEVELS.find((candidate) => candidate === chosen);
 }
 
 function supportedPiThinkingLevelsFromModel(model: unknown): ReadonlyArray<PiThinkingLevel> {

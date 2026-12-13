@@ -6,7 +6,6 @@ import {
   type RuntimeMode,
 } from "@t3tools/contracts";
 import type { FxSettings } from "../settings.ts";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -324,23 +323,6 @@ export const applyFxModelSelection = Effect.fn("applyFxModelSelection")(function
       }).pipe(Effect.ignoreCause({ log: true }));
     }),
   );
-});
-
-/** The shared option loop writes a stored effort; a thread without one starts at medium. */
-export const applyFxEffortDefault = Effect.fn("applyFxEffortDefault")(function* (
-  runtime: AcpSessionRuntime.AcpSessionRuntime["Service"],
-  modelSelection: ModelSelection,
-): Effect.fn.Return<void, EffectAcpErrors.AcpError> {
-  if (getModelSelectionStringOptionValue(modelSelection, FX_EFFORT_CONFIG_ID)) return;
-  const option = (yield* runtime.getConfigOptions).find(
-    (entry) => entry.id === FX_EFFORT_CONFIG_ID && entry.type === "select",
-  );
-  if (
-    option !== undefined &&
-    collectSessionConfigOptionValues(option).includes(FX_DEFAULT_EFFORT)
-  ) {
-    yield* runtime.setConfigOption(FX_EFFORT_CONFIG_ID, FX_DEFAULT_EFFORT);
-  }
 });
 
 interface FxAcpRuntimeInput extends Omit<

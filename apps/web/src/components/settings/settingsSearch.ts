@@ -366,6 +366,16 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
   },
   {
+    id: "default-reasoning-level",
+    title: msg("Reasoning level"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [
+      msg("default new thread reasoning effort thinking low medium high extra high max ultra"),
+    ],
+    environmentOnly: true,
+  },
+  {
     id: "default-permissions",
     title: msg("Permissions"),
     to: "/settings/threads",

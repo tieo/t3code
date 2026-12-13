@@ -187,6 +187,77 @@ describe("makeManagedServerProvider", () => {
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 
+  it.effect(
+    "starts each model's reasoning on the server-wide default level and follows a change",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const settings = yield* PubSub.unbounded<typeof DEFAULT_SERVER_SETTINGS>();
+          const subscription = yield* PubSub.subscribe(settings);
+          const current = yield* Ref.make(DEFAULT_SERVER_SETTINGS);
+          const model = {
+            slug: "gpt-6.2-sol",
+            name: "GPT-6.2 Sol",
+            isCustom: false,
+            capabilities: createModelCapabilities({
+              optionDescriptors: [
+                {
+                  id: "reasoningEffort",
+                  label: "Reasoning",
+                  type: "select",
+                  options: [
+                    { id: "low", label: "Low", isDefault: true },
+                    { id: "medium", label: "Medium" },
+                    { id: "high", label: "High" },
+                  ],
+                  currentValue: "low",
+                },
+              ],
+            }),
+          };
+          const defaultOf = (snapshot: ServerProvider) => {
+            const descriptor = snapshot.models[0]?.capabilities?.optionDescriptors?.[0];
+            return descriptor?.type === "select" ? descriptor.currentValue : undefined;
+          };
+          const provider = yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: () => false,
+            initialSnapshot: () => Effect.succeed({ ...initialSnapshot, models: [model] }),
+            checkProvider: Effect.never,
+            refreshInterval: "1 hour",
+          }).pipe(
+            Effect.provide(
+              layerProviderHost({
+                runBackgroundWork: true,
+                settings: {
+                  get: Ref.get(current),
+                  withSnapshot: (use) => Effect.flatMap(Ref.get(current), use),
+                  changes: Stream.fromSubscription(subscription),
+                  subscribe: Effect.succeed(Stream.fromSubscription(subscription)),
+                },
+              }),
+            ),
+          );
+
+          // The driver says low; the setting says medium.
+          assert.strictEqual(defaultOf(yield* provider.getSnapshot), "medium");
+
+          const changes = yield* Stream.take(provider.streamChanges, 1).pipe(
+            Stream.runCollect,
+            Effect.forkChild,
+          );
+          yield* Effect.yieldNow;
+          const next = { ...DEFAULT_SERVER_SETTINGS, defaultReasoningLevel: "high" } as const;
+          yield* Ref.set(current, next);
+          yield* PubSub.publish(settings, next);
+          assert.strictEqual(defaultOf(Array.from(yield* Fiber.join(changes))[0]!), "high");
+          assert.strictEqual(defaultOf(yield* provider.getSnapshot), "high");
+        }),
+      ),
+  );
+
   it.effect("holds the first provider check until server startup finishes", () =>
     Effect.gen(function* () {
       const serverReady = yield* Deferred.make<void>();

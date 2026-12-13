@@ -671,6 +671,7 @@ describe("AcpRegistryAdapterV2", () => {
       readonly pickFrames: ReadonlyArray<Frame>;
       readonly agentId?: string;
       readonly customModels?: ReadonlyArray<string>;
+      readonly resume?: boolean;
       readonly storedModel?: string;
       readonly storedModePick?: string;
       readonly turnModels?: ReadonlyArray<string>;
@@ -708,11 +709,13 @@ describe("AcpRegistryAdapterV2", () => {
             outbound("initialize"),
             answer("initialize", {
               protocolVersion: 1,
-              agentCapabilities: { loadSession: false },
+              agentCapabilities: { loadSession: input.resume ?? false },
               authMethods: [{ id: "test", name: "Test" }],
             }),
-            outbound("session/new"),
-            answer("session/new", { sessionId: "agent-session", ...(input.setup as object) }),
+            outbound(input.resume ? "session/load" : "session/new"),
+            input.resume
+              ? answer("session/load", input.setup)
+              : answer("session/new", { sessionId: "agent-session", ...(input.setup as object) }),
             ...input.pickFrames,
           ] as never,
         },
@@ -774,6 +777,7 @@ describe("AcpRegistryAdapterV2", () => {
         const runtime = yield* adapter.openSession({
           threadId,
           providerSessionId: ProviderSessionId.make("provider-session-stored-picks"),
+          ...(input.resume ? { initialNativeThreadId: "agent-session" } : {}),
           modelSelection: stored,
           runtimePolicy,
         });
@@ -1050,6 +1054,39 @@ describe("AcpRegistryAdapterV2", () => {
         }).pipe(Effect.provide(layerTest)),
     );
 
+    it.effect(
+      "applies the live reasoning default on resume and after an open session changes controls",
+      () => {
+        const effort = (id: string, currentValue: string) => ({
+          id,
+          name: "Reasoning",
+          category: "thought_level",
+          type: "select",
+          currentValue,
+          options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
+        });
+        const setEffort = (id: string) => [
+          outbound("session/set_config_option", {
+            sessionId: "agent-session",
+            configId: id,
+            value: "medium",
+          }),
+          answer("session/set_config_option", { configOptions: [effort(id, "medium")] }),
+        ];
+        return openWithStoredPicks({
+          resume: true,
+          setup: { configOptions: [effort("depth", "high")] },
+          turnModels: ["default", "default"],
+          pickFrames: [
+            ...setEffort("depth"),
+            ...prompt(configOptionUpdate([effort("new-depth", "low")])),
+            ...setEffort("new-depth"),
+            ...prompt(),
+          ],
+        }).pipe(Effect.provide(layerTest));
+      },
+    );
+
     // Copilot's session/new reports its built-in default, not the model it will run
     // (github/copilot-cli#5363), so the selected model must be written even when it matches,
     // and an unset effort gets the value the composer shows.
@@ -1073,7 +1110,7 @@ describe("AcpRegistryAdapterV2", () => {
         });
         return openWithStoredPicks({
           agentId: "github-copilot-cli",
-          setup: { configOptions: [copilotModel("claude-sonnet-5.5"), effort("medium")] },
+          setup: { configOptions: [copilotModel("claude-sonnet-5.5"), effort("xhigh")] },
           storedModel: "claude-sonnet-5.5",
           liveConfiguration: {
             models: [],
@@ -1103,7 +1140,7 @@ describe("AcpRegistryAdapterV2", () => {
                   sessionId: "agent-session",
                   update: {
                     sessionUpdate: "config_option_update",
-                    configOptions: [copilotModel("claude-sonnet-5.5"), effort("medium")],
+                    configOptions: [copilotModel("claude-sonnet-5.5"), effort("xhigh")],
                   },
                 },
               },
@@ -1114,15 +1151,15 @@ describe("AcpRegistryAdapterV2", () => {
               value: "claude-sonnet-5.5",
             }),
             answer("session/set_config_option", {
-              configOptions: [copilotModel("claude-sonnet-5.5"), effort("medium")],
+              configOptions: [copilotModel("claude-sonnet-5.5"), effort("xhigh")],
             }),
             outbound("session/set_config_option", {
               sessionId: "agent-session",
               configId: "reasoning_effort",
-              value: "xhigh",
+              value: "medium",
             }),
             answer("session/set_config_option", {
-              configOptions: [copilotModel("claude-sonnet-5.5"), effort("xhigh")],
+              configOptions: [copilotModel("claude-sonnet-5.5"), effort("medium")],
             }),
           ],
         }).pipe(Effect.provide(layerTest));

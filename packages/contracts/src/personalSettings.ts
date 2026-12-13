@@ -25,6 +25,7 @@ export const PERSONAL_SERVER_SETTING_KEYS = [
   "sourceControlWriterModelSelection",
   "reviewGuideModelSelection",
   "speechPostProcessingModelSelection",
+  "defaultReasoningLevel",
   // Writing and pull requests
   "threadTitleInstructions",
   "branchNamingMode",

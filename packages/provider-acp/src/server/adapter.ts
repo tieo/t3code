@@ -1,5 +1,7 @@
 import {
   type ChatAttachment,
+  DEFAULT_REASONING_LEVEL,
+  type DefaultReasoningLevel,
   type MessageId,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
@@ -147,6 +149,7 @@ import {
   ACP_LITERAL_EMPTY_OPTION_VALUE,
   acpChoiceId,
   ACP_SESSION_MODE_OPTION_ID,
+  acpReasoningDefaultSelection,
   flattenSelectChoices,
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
@@ -582,8 +585,6 @@ export interface AcpAdapterV2Flavor {
   readonly customModels?: ReadonlyArray<string>;
   /** The agent may run another model than session/new reports, so the model is always written. */
   readonly alwaysSetModel?: boolean;
-  /** Values the client shows for options a new session's selection leaves unset. */
-  readonly unsetOptionDefaults?: Effect.Effect<NonNullable<ModelSelection["options"]>>;
   readonly resolveModelId?: (selection: ModelSelection) => string | undefined;
   /**
    * The agent advertises its model option only after `session/new` returns
@@ -607,6 +608,8 @@ export interface AcpAdapterV2Flavor {
     readonly runtime: AcpSessionRuntime.AcpSessionRuntime["Service"];
     readonly startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult;
     readonly modelSelection: ModelSelection;
+    /** What a selection without a reasoning level starts on. */
+    readonly defaultReasoningLevel: DefaultReasoningLevel;
   }) => Effect.Effect<string | undefined, EffectAcpErrors.AcpError>;
   /**
    * Model-selection option ids `applyModelSelection` sets itself under a
@@ -10476,8 +10479,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           return started;
         });
 
-        // Read before the session exists: its own config updates replace what the client showed.
-        const unsetOptionDefaults = yield* flavor.unsetOptionDefaults ?? Effect.succeed([]);
         const initialStart = yield* Effect.result(
           startAcpRuntime(input.threadId, input.initialNativeThreadId),
         );
@@ -10603,11 +10604,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
         });
 
+        const defaultLevel = input.defaultReasoningLevel ?? Effect.succeed(DEFAULT_REASONING_LEVEL);
+        const applyReasoningDefault = Effect.fnUntraced(function* (selection: ModelSelection) {
+          const picked = acpReasoningDefaultSelection(
+            yield* runtime.getConfigOptions,
+            yield* defaultLevel,
+            selection.options,
+            flavor.ownedModelOptionIds,
+          );
+          if (picked === undefined) return;
+          yield* runtime.setConfigOption(picked.id, picked.value).pipe(
+            Effect.catchTags({
+              AcpRequestError: (error) =>
+                error.code === -32602
+                  ? Effect.logWarning("ACP session rejected the default reasoning level", {
+                      optionId: picked.id,
+                      value: picked.value,
+                      detail: error.message,
+                    })
+                  : Effect.fail(error),
+            }),
+          );
+        });
+
         const configureSession = Effect.fnUntraced(function* (
           startResult: AcpSessionRuntime.AcpSessionRuntimeStartResult,
           modelSelection: ModelSelection,
           runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-          unsetOptionDefaults: NonNullable<ModelSelection["options"]> = [],
         ) {
           yield* Ref.set(activeSelection, null);
           const requestedModel = flavor.resolveModelId?.(modelSelection) ?? modelSelection.model;
@@ -10675,6 +10698,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 runtime,
                 startResult,
                 modelSelection,
+                defaultReasoningLevel: yield* defaultLevel,
               })
               .pipe(Effect.mapError(rejectedModel));
             if (applied !== undefined) yield* recordAppliedModel(applied);
@@ -10720,22 +10744,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return granted !== undefined && !isRuntimeModeAbove(granted, ceiling);
           };
           const explicitSelections = modelSelection.options ?? [];
-          const implicitSelections = unsetOptionDefaults.filter(
-            (implicit) => !explicitSelections.some((selection) => selection.id === implicit.id),
-          );
-          const optionSelections = [...explicitSelections, ...implicitSelections].flatMap(
-            (selection) => {
-              if (flavor.ownedModelOptionIds?.includes(selection.id) === true) return [];
-              if (!withinCeiling(selection)) return [];
-              return [
-                selection.value === ACP_EMPTY_OPTION_VALUE
-                  ? { ...selection, value: "" }
-                  : selection.value === ACP_LITERAL_EMPTY_OPTION_VALUE
-                    ? { ...selection, value: ACP_EMPTY_OPTION_VALUE }
-                    : selection,
-              ];
-            },
-          );
+          const optionSelections = explicitSelections.flatMap((selection) => {
+            if (flavor.ownedModelOptionIds?.includes(selection.id) === true) return [];
+            if (!withinCeiling(selection)) return [];
+            return [
+              selection.value === ACP_EMPTY_OPTION_VALUE
+                ? { ...selection, value: "" }
+                : selection.value === ACP_LITERAL_EMPTY_OPTION_VALUE
+                  ? { ...selection, value: ACP_EMPTY_OPTION_VALUE }
+                  : selection,
+            ];
+          });
           const availableConfigIds = new Set(configOptions.map((option) => option.id));
           const hasNativeConfigWithSyntheticModeId = availableConfigIds.has(
             ACP_SESSION_MODE_OPTION_ID,
@@ -10890,17 +10909,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
           yield* validateModelSelection(modelSelection);
+          yield* applyReasoningDefault(modelSelection);
           yield* Ref.set(configuredModes, yield* readModes);
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
           yield* publishSessionConfiguration(runtime);
         });
 
-        yield* configureSession(
-          started,
-          input.modelSelection,
-          input.runtimePolicy,
-          started.sessionId !== input.initialNativeThreadId ? unsetOptionDefaults : [],
-        );
+        yield* configureSession(started, input.modelSelection, input.runtimePolicy);
         yield* Ref.set(activeSelection, input.modelSelection);
         yield* Ref.set(activeInteractionMode, input.runtimePolicy.interactionMode);
         const createdAt = yield* DateTime.now;
@@ -12489,6 +12504,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 );
                 yield* Ref.set(activeSelection, turnInput.modelSelection);
                 yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
+              } else {
+                yield* applyReasoningDefault(turnInput.modelSelection);
               }
             }
             // Checked after activation: a loaded session advertises its own commands.
