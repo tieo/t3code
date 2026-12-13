@@ -2048,6 +2048,36 @@ describe("a thread whose seat cannot run it", () => {
     ]);
   });
 
+  it("does not turn unknown or conflicting group history into an ungrouped move", () => {
+    const chain = [{ driver: codex, model: "gpt-5" }];
+    for (const threadInstances of [[seatA], [seatA, seatB, seatWork]]) {
+      const plan = seatFailureCommands(
+        failed,
+        context({ threadInstances }),
+        [seat(seatCodex, codex)],
+        nowMs,
+        new Map([
+          [seatB, "personal"],
+          [seatWork, "work"],
+        ]),
+        { ...noChain, chain },
+      );
+      assert.deepStrictEqual(plan, { type: "unknown-group" });
+    }
+  });
+
+  it("keeps a listed ungrouped seat out of a previous work group", () => {
+    const plan = seatFailureCommands(
+      failed,
+      context({ threadInstances: [seatA, seatWork] }),
+      [seat(seatA), seat(seatWork)],
+      nowMs,
+      new Map([[seatWork, "work"]]),
+      noChain,
+    );
+    assert.deepStrictEqual(plan, { type: "exhausted" });
+  });
+
   it("walks down the chain across drivers, skipping a seat that failed earlier", () => {
     const chain: ReadonlyArray<ModelChainEntry> = [
       { driver: claudeAgent, model: "claude-opus", seatGroup: "personal" },
