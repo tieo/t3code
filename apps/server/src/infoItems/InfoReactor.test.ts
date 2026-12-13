@@ -28,6 +28,7 @@ const inMinutes = (minutes: number) =>
 /** `failures` dispatches fail before the next one goes out. */
 const setup = Effect.fnUntraced(function* (failures: number) {
   const sent = yield* Ref.make<ReadonlyArray<{ threadId: ThreadId; text: string }>>([]);
+  const busy = yield* Ref.make(false);
   const failing = yield* Ref.make(failures);
   const attempts = yield* Ref.make(0);
   const stores = InfoItems.layer.pipe(
@@ -56,11 +57,17 @@ const setup = Effect.fnUntraced(function* (failures: number) {
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadShell: (threadId) =>
-            Effect.succeed({
-              archivedAt: threadId === archived ? DateTime.makeUnsafe(0) : null,
-              deletedAt: null,
-              modelSelection: { model: "model-live" },
-            } as never),
+            Ref.get(busy).pipe(
+              Effect.map(
+                (active) =>
+                  ({
+                    activeRunId: active ? "run:busy" : null,
+                    archivedAt: threadId === archived ? DateTime.makeUnsafe(0) : null,
+                    deletedAt: null,
+                    modelSelection: { model: "model-live" },
+                  }) as never,
+              ),
+            ),
         }),
         Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
         Layer.mock(TextGeneration.TextGeneration)({}),
@@ -69,7 +76,7 @@ const setup = Effect.fnUntraced(function* (failures: number) {
       ),
     ),
   );
-  return { sent, attempts, reactor };
+  return { sent, attempts, reactor, busy };
 });
 
 it.effect("a sweep sends each session one alert for all its overdue waits, claimed once sent", () =>
@@ -233,4 +240,60 @@ it.effect(
         assert.deepStrictEqual(yield* shown, []);
       }).pipe(Effect.provide(reactor));
     }),
+);
+
+it.effect("a busy session defers status reminders without delaying its open requests", () =>
+  Effect.gen(function* () {
+    const { sent, reactor, busy } = yield* setup(0);
+    yield* Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const requests = yield* OpenItems.OpenItems;
+      const reactions = yield* InfoReactor.InfoReactor;
+      const request = yield* requests.create({
+        text: "Check delivery",
+        kind: "request",
+        askerThreadId: asker,
+        blockedOnThreadId: live,
+      });
+      const eta = yield* inMinutes(5);
+      yield* requests.progress({
+        itemId: request.itemId,
+        note: "Waiting",
+        byThreadId: live,
+        waitUntil: eta,
+      });
+      yield* infos.tell({ threadId: live, input: { kind: "status", text: "First build", eta } });
+      yield* Ref.set(busy, true);
+      yield* TestClock.adjust("6 minutes");
+      yield* reactions.sweep();
+      const alerts = yield* Ref.get(sent);
+      assert.lengthOf(alerts, 1);
+      assert.include(alerts[0]!.text, request.itemId);
+      assert.notInclude(alerts[0]!.text, "First build");
+      assert.lengthOf((yield* infos.overdue()).slots, 1);
+      yield* infos.tell({
+        threadId: live,
+        input: { kind: "status", text: "Next build", eta: yield* inMinutes(5) },
+      });
+      yield* Ref.set(busy, false);
+      yield* reactions.sweep();
+      assert.lengthOf(yield* Ref.get(sent), 1);
+      yield* TestClock.adjust("6 minutes");
+      yield* reactions.sweep();
+      assert.include((yield* Ref.get(sent))[1]!.text, "Next build");
+      yield* infos.tell({
+        threadId: live,
+        input: {
+          kind: "status",
+          text: "Delivery",
+          about: request.itemId,
+          eta: yield* inMinutes(5),
+        },
+      });
+      yield* requests.close({ itemId: request.itemId, resolution: "done" });
+      yield* TestClock.adjust("6 minutes");
+      yield* reactions.sweep();
+      assert.lengthOf(yield* Ref.get(sent), 2);
+    }).pipe(Effect.provide(reactor));
+  }),
 );
