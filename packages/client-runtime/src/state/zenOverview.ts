@@ -850,6 +850,16 @@ export function zenActionCount(sections: ZenOverview["sections"], later: Readonl
   return count;
 }
 
+/** An inferred association can be a guess based on the only outstanding request. */
+export function zenReadingResult(item: ZenRowItem) {
+  return (
+    item.type === "failure" ||
+    (item.type === "result" &&
+      item.infoItem?.source === "agent" &&
+      item.infoItem.about !== undefined)
+  );
+}
+
 /** One focus target per report or request, even when several share a session. */
 export function zenTopics(
   sections: ZenOverview["sections"],
@@ -857,19 +867,17 @@ export function zenTopics(
 ): ZenOverviewRow[] {
   const topics: ZenOverviewRow[] = sections.flatMap(({ rows }) =>
     rows.flatMap((row) => {
-      if (!row.top)
-        return [
-          row.activity.kind === "waiting" && !row.snoozed
-            ? { ...row, section: "res" as const }
-            : row,
-        ];
-      return row.items.map((top) => ({
-        ...row,
-        key: top.key,
-        top,
-        marks: [],
-        section: top === row.top ? row.section : sectionOf(top, row.activity, row.snoozed),
-      }));
+      if (!row.top) return [row];
+      return row.items.map((top) => {
+        const section = top === row.top ? row.section : sectionOf(top, row.activity, row.snoozed);
+        return {
+          ...row,
+          key: top.key,
+          top,
+          marks: [],
+          section: section === "res" && !zenReadingResult(top) ? ("quiet" as const) : section,
+        };
+      });
     }),
   );
   if (options?.history) {
@@ -899,9 +907,7 @@ export function zenFocus(topics: readonly ZenOverviewRow[], cursor: ZenCursor) {
   const deferred = new Set(cursor.later);
   return (
     topics.find(
-      (row) =>
-        !deferred.has(row.key) &&
-        (row.section === "need" || row.section === "res" || row.section === "owed"),
+      (row) => !deferred.has(row.key) && (row.section === "need" || row.section === "res"),
     ) ?? null
   );
 }
@@ -918,8 +924,7 @@ export function zenDeck(
       (!deferred.has(row.key) &&
         (row.top?.tick === "answered") === reviewing &&
         (row.section === current.section ||
-          (["need", "res", "owed"].includes(current.section) &&
-            ["need", "res", "owed"].includes(row.section)))),
+          (["need", "res"].includes(current.section) && ["need", "res"].includes(row.section)))),
   );
 }
 
