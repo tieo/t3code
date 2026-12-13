@@ -191,6 +191,43 @@ const formatDuration = (ms: number) => {
   return minutes === 0 ? `${seconds}s` : `${minutes}m ${seconds}s`;
 };
 
+// Keep unfamiliar output and diagnostics in order, even when a test command exits successfully.
+const successTail = (tail: string) => {
+  const plain = tail.replaceAll(/\u001b\[[0-9;]*m/g, "");
+  if (
+    !plain.split("\n").some((line) => line.trim() === "check:changed summary") &&
+    !/^ *Test Files +\d+ /m.test(plain)
+  )
+    return plain;
+  const output: string[] = [];
+  const passed: string[] = [];
+  const flush = () => {
+    if (passed.length) output.push(`Passed: ${passed.splice(0).join(", ")}`);
+  };
+  for (const line of plain.split("\n")) {
+    const text = line.trim();
+    const check =
+      /^pass +([a-z0-9]+(?: [a-z0-9]+)*(?: \(\d+ (?:files?|packages?)\))?) +(?:[\d.]+s|cached)$/.exec(
+        text,
+      );
+    if (check) {
+      passed.push(check[1]!);
+      continue;
+    }
+    flush();
+    if (
+      !text ||
+      text === "check:changed summary" ||
+      /^Start at +\d\d:\d\d:\d\d$/.test(text) ||
+      /^gate elapsed seconds [\d.]+ exit 0$/.test(text)
+    )
+      continue;
+    output.push(line);
+  }
+  flush();
+  return output.join("\n");
+};
+
 /** The thread's one message when its job ends. */
 const jobWakeText = (input: {
   readonly jobId: string;
@@ -201,6 +238,8 @@ const jobWakeText = (input: {
   readonly outputPath: string;
   readonly tail: string;
 }) => {
+  const tail =
+    input.state === "exited" && input.exitCode === 0 ? successTail(input.tail) : input.tail;
   const name = input.label === null ? input.jobId : `${input.label} (${input.jobId})`;
   const how =
     input.state === "exited"
@@ -216,7 +255,7 @@ const jobWakeText = (input: {
             : "ended without reporting its result (its runner died, for example in an out-of-memory kill or a reboot)";
   return [
     `T3 job ${name} ${how} after ${formatDuration(input.durationMs)}. Full output: ${input.outputPath}`,
-    ...(input.tail.length === 0 ? [] : ["Last lines:", "```", input.tail, "```"]),
+    ...(tail.length === 0 ? [] : ["Last lines:", "```", tail, "```"]),
   ].join("\n");
 };
 
