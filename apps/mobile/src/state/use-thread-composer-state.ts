@@ -938,14 +938,15 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      // Without a composer pick the message carries no model, so it runs on whatever the thread
-      // is on when it is delivered and started, also after a seat move.
-      ...(draft.modelSelection
+      // A missing unstarted seed uses the displayed fallback. Ordinary sends follow the thread.
+      ...(draft.modelSelection || modelSelection !== thread.modelSelection
         ? {
-            modelSelection: draft.modelSelection,
+            modelSelection,
             modelPickBasis: queuedMessagePickBasis(
               selectedThreadQueuedMessages,
-              sentModelPickBasis(draft.modelSelection, draft.modelPickBasis),
+              draft.modelSelection
+                ? sentModelPickBasis(draft.modelSelection, draft.modelPickBasis)
+                : thread.modelSelection,
               serverConfig?.providers,
             ),
           }

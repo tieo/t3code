@@ -140,13 +140,14 @@ export function useThreadPicks(ref: ThreadRef | null) {
       ? environmentProjects.projectAtom({ environmentId: ref.environmentId, projectId })
       : NO_PROJECT,
   );
+  const resolvedThreadSelection = shell
+    ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
+        defaultNewThreadModel(config, project),
+      )
+    : null;
   const selection: ModelSelection | null =
     settings.modelSelection ??
-    (shell
-      ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
-          defaultNewThreadModel(config, project),
-        )
-      : null) ??
+    resolvedThreadSelection ??
     (draftProjectId ? defaultNewThreadModel(config, project) : null);
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
@@ -155,6 +156,10 @@ export function useThreadPicks(ref: ThreadRef | null) {
     projectId,
     options,
     selection,
+    unstartedModelBasis:
+      shell && !settings.modelSelection && resolvedThreadSelection !== shell.modelSelection
+        ? shell.modelSelection
+        : null,
     current,
     runtimeMode:
       settings.runtimeMode ??
