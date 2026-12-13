@@ -16,7 +16,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { useOpenInSystemBrowser } from "~/browser/useOpenInSystemBrowser";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -230,7 +230,7 @@ export function InfoNotAResultButton({ item }: { item: ClientInfoItem }) {
   );
 }
 
-export function InfoNeedActions({ item, className }: { item: ClientInfoItem; className?: string }) {
+export function InfoNeedActions({ item, later }: { item: ClientInfoItem; later: ReactNode }) {
   const gt = useGT();
   const openUrl = useOpenItemUrl(item.environmentId);
   const [picked, setPicked] = useState<string | null>(null);
@@ -250,7 +250,7 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
     if (result._tag === "Failure") setPicked(null);
   };
   return item.kind === "decide" ? (
-    <div className={cn("flex flex-col gap-2", className)}>
+    <div className="flex flex-col gap-2">
       {item.options?.map((value, index) => (
         <ZenOption
           key={value}
@@ -320,9 +320,9 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
   ) : item.url ? (
     // The session ends a phone step once the user has acted, so it has no Done; a step the
     // session never ends can still be dismissed from its menu.
-    <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
+    <div className="grid gap-2">
       <Button
-        size="sm"
+        size="lg"
         title={item.step === "phone" ? gt`Open the page to finish this on your phone` : undefined}
         onClick={() => openUrl(item.url!)}
       >
@@ -338,38 +338,41 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
           </>
         )}
       </Button>
-      <Menu>
-        <MenuTrigger
-          render={
-            <Button
-              aria-label={gt`More actions`}
-              size="icon-sm"
-              variant="ghost"
-              disabled={picked !== null}
-            />
-          }
-        >
-          {picked === "" ? <Spinner /> : <EllipsisIcon aria-hidden className="size-4" />}
-        </MenuTrigger>
-        <MenuPopup align="start">
-          <MenuItem onClick={() => void done()}>
-            {item.step === "phone" ? (
-              <>
-                <XIcon aria-hidden className="size-4" />
-                <T context="verb, removes a phone step from the list">Dismiss</T>
-              </>
-            ) : (
-              <>
-                <CheckIcon />
-                <T context="verb, marks a task done">Done</T>
-              </>
-            )}
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
+      <div className="flex items-center justify-between">
+        {later}
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                aria-label={gt`More actions`}
+                size="icon-sm"
+                variant="ghost"
+                disabled={picked !== null}
+              />
+            }
+          >
+            {picked === "" ? <Spinner /> : <EllipsisIcon aria-hidden className="size-4" />}
+          </MenuTrigger>
+          <MenuPopup align="start">
+            <MenuItem onClick={() => void done()}>
+              {item.step === "phone" ? (
+                <>
+                  <XIcon aria-hidden className="size-4" />
+                  <T context="verb, removes a phone step from the list">Dismiss</T>
+                </>
+              ) : (
+                <>
+                  <CheckIcon />
+                  <T context="verb, marks a task done">Done</T>
+                </>
+              )}
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      </div>
     </div>
   ) : (
-    <div className={cn("flex flex-wrap gap-1.5", className)}>
+    <div className="grid gap-2">
       <Button
         size="sm"
         disabled={picked !== null}
