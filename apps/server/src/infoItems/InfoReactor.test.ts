@@ -28,7 +28,9 @@ const inMinutes = (minutes: number) =>
 
 /** `failures` dispatches fail before the next one goes out. */
 const setup = Effect.fnUntraced(function* (failures: number) {
-  const sent = yield* Ref.make<ReadonlyArray<{ threadId: ThreadId; text: string }>>([]);
+  const sent = yield* Ref.make<
+    ReadonlyArray<{ threadId: ThreadId; text: string; messageId: string }>
+  >([]);
   const busy = yield* Ref.make(false);
   const failing = yield* Ref.make(failures);
   const attempts = yield* Ref.make(0);
@@ -50,7 +52,7 @@ const setup = Effect.fnUntraced(function* (failures: number) {
               if (command.type === "message.dispatch") {
                 yield* Ref.update(sent, (list) => [
                   ...list,
-                  { threadId: command.threadId, text: command.text },
+                  { threadId: command.threadId, text: command.text, messageId: command.messageId },
                 ]);
               }
               return {} as never;
@@ -135,6 +137,21 @@ it.effect("a sweep sends each session one alert for all its overdue waits, claim
         alerts.map((alert) => alert.threadId),
         [live],
       );
+      const alert = alerts[0]!;
+      const refresh = () => infos.currentReminder(live, alert.messageId, alert.text);
+      assert.strictEqual(yield* refresh(), alert.text);
+      yield* openItems.progress({
+        itemId: request.itemId,
+        note: "Rechecked",
+        byThreadId: live,
+        waitUntil: yield* inMinutes(30),
+      });
+      const remaining = yield* refresh();
+      assert.include(remaining, "deploy:a");
+      assert.notInclude(remaining, request.itemId);
+      for (const key of ["deploy:a", "deploy:b"]) yield* infos.endKey(key);
+      assert.strictEqual(yield* refresh(), "");
+      assert.strictEqual(yield* infos.currentReminder(live, alert.messageId, "Edited"), "Edited");
       assert.strictEqual(alerts[0]!.text.split("\n").length, 4);
       yield* reactions.sweep();
       assert.strictEqual((yield* Ref.get(sent)).length, 1);

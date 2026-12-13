@@ -240,6 +240,8 @@ interface Eta {
   readonly source: "agent" | "t3";
 }
 
+export const reminderHeader = "[T3 Code, not the user] Past their time:\n";
+
 export interface OwedOverdue {
   readonly itemId: OpenItemId;
   readonly text: string;
@@ -365,6 +367,16 @@ export class InfoItems extends Context.Service<
     readonly retireCompletedDelegateStatus: (
       itemId: InfoItemId,
     ) => Effect.Effect<void, InfoItemsStorageError>;
+    readonly rememberReminder: (
+      thread: ThreadId,
+      id: string,
+      parts: ReadonlyArray<{ itemId: string; wait: string | null; line: string }>,
+    ) => Effect.Effect<void, InfoItemsStorageError>;
+    readonly currentReminder: (
+      thread: ThreadId,
+      id: string,
+      text: string,
+    ) => Effect.Effect<string, InfoItemsStorageError>;
     readonly statusStillDue: (itemId: InfoItemId) => Effect.Effect<boolean, InfoItemsStorageError>;
     /**
      * Slots past their own eta and open items past their waitUntil that were not alerted yet.
@@ -482,6 +494,11 @@ const make = Effect.gen(function* () {
     )`,
     sql`CREATE TABLE IF NOT EXISTS info_owed_alerts (
       item_id TEXT PRIMARY KEY, wait_until TEXT NOT NULL
+    )`,
+    sql`CREATE TABLE IF NOT EXISTS info_reminder_parts (
+      message_id TEXT NOT NULL, position INTEGER NOT NULL, thread_id TEXT NOT NULL,
+      item_id TEXT NOT NULL, wait_until TEXT, line TEXT NOT NULL, created_at TEXT NOT NULL,
+      PRIMARY KEY (message_id, position)
     )`,
     sql`CREATE TABLE IF NOT EXISTS info_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
   ]).pipe(Effect.mapError(storageError("create the tables for")));
@@ -1091,6 +1108,33 @@ const make = Effect.gen(function* () {
 
   const openStatus = sql`(about_item_id IS NULL OR EXISTS
     (SELECT 1 FROM open_items o WHERE o.item_id = info_items.about_item_id AND o.closed_at IS NULL))`;
+  // Keep the membership across restarts. A reminder can queue longer than the wait it quotes.
+  const rememberReminder: InfoItems["Service"]["rememberReminder"] = (thread, id, parts) =>
+    Effect.gen(function* () {
+      const at = yield* now;
+      yield* sql`INSERT OR IGNORE INTO info_reminder_parts
+        SELECT ${id}, j.key, ${thread}, json_extract(j.value,'$.itemId'),
+          json_extract(j.value,'$.wait'), json_extract(j.value,'$.line'), ${at}
+        FROM json_each(${encodeJson(parts)}) j`;
+    }).pipe(Effect.mapError(storageError("record queued reminder")));
+  const currentReminder: InfoItems["Service"]["currentReminder"] = (thread, id, text) =>
+    Effect.gen(function* () {
+      const rows = yield* sql<{ line: string; live: number }>`
+        SELECT p.line, CASE WHEN p.wait_until IS NULL THEN EXISTS (
+          SELECT 1 FROM info_items WHERE item_id = p.item_id AND thread_id = p.thread_id
+            AND replaced_by IS NULL AND ended_at IS NULL AND (kind != 'status' OR ${openStatus})
+        ) ELSE EXISTS (
+          SELECT 1 FROM open_items o WHERE o.item_id = p.item_id AND o.closed_at IS NULL
+            AND COALESCE(o.blocked_on_thread_id,o.asker_thread_id) = p.thread_id
+            AND o.wait_until = p.wait_until
+        ) END AS live FROM info_reminder_parts p
+        WHERE p.message_id = ${id} AND p.thread_id = ${thread} ORDER BY p.position`;
+      const original = rows.map((row) => row.line).join("\n");
+      if (!rows.length || text !== reminderHeader + original) return text;
+      const lines = rows.filter((row) => row.live).map((row) => row.line);
+      return lines.length ? reminderHeader + lines.join("\n") : "";
+    }).pipe(Effect.mapError(storageError("refresh queued reminder")));
+
   const statusStillDue = (itemId: InfoItemId) =>
     sql`SELECT 1 FROM info_items WHERE item_id = ${itemId} AND kind = 'status'
         AND replaced_by IS NULL AND ended_at IS NULL AND overdue_at IS NULL AND ${openStatus}`.pipe(
@@ -1601,6 +1645,7 @@ const make = Effect.gen(function* () {
       const feltCutoff = DateTime.formatIso(
         DateTime.subtract(DateTime.makeUnsafe(at), { days: 2 }),
       );
+      yield* sql`DELETE FROM info_reminder_parts WHERE created_at < ${cutoff}`;
       // Finished items go; each key keeps its newest rows for its history and run lengths.
       const items = yield* sql`
         DELETE FROM info_items
@@ -1651,6 +1696,8 @@ const make = Effect.gen(function* () {
     previousTurnUntold,
     overdue,
     retireCompletedDelegateStatus,
+    rememberReminder,
+    currentReminder,
     statusStillDue,
     claimOverdue,
     recordLapsedSecret,

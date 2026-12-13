@@ -18,6 +18,7 @@ import type { MigrationError } from "effect/sql/Migrator";
 import type { SqlError } from "effect/sql/SqlError";
 
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as InfoItems from "../../infoItems/InfoItems.ts";
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
@@ -567,6 +568,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(
       Layer.mergeAll(
         layerCheckpointServiceProvided,
+        InfoItems.layerProvided.pipe(Layer.provide(layerDatabase)),
         CommandPolicy.layer,
         layerContextHandoffServiceProvided,
         layerPersistence,

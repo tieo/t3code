@@ -282,13 +282,22 @@ const make = Effect.gen(function* () {
           ...due.owed.map((item) => `${item.itemId}@${item.waitUntil}`),
         ].join(","),
       );
+      const messageId = MessageId.make(`${OVERDUE_MESSAGE_PREFIX}${threadId}:${stamp}`);
+      yield* infos.rememberReminder(
+        threadId,
+        messageId,
+        [
+          ...due.slots.map(({ itemId }) => ({ itemId, wait: null })),
+          ...due.owed.map(({ itemId, waitUntil }) => ({ itemId, wait: waitUntil })),
+        ].map((part, i) => ({ ...part, line: lines[i]! })),
+      );
       const failure = yield* engine
         .dispatch({
           type: "message.dispatch",
           commandId: CommandId.make(`server:info-overdue:${threadId}:${stamp}`),
           threadId,
-          messageId: MessageId.make(`${OVERDUE_MESSAGE_PREFIX}${threadId}:${stamp}`),
-          text: `[T3 Code, not the user] Past their time:\n${lines.join("\n")}`,
+          messageId,
+          text: `${InfoItems.reminderHeader}${lines.join("\n")}`,
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
           createdBy: "agent",
