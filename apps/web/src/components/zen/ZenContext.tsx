@@ -19,9 +19,11 @@ function SourceMessage({ row, id }: { row: ZenOverviewRow; id: string }) {
 }
 
 export function ZenContext({
+  embedded,
   row,
   thread,
 }: {
+  embedded: boolean;
   row: ZenOverviewRow;
   thread: EnvironmentThreadShell | null;
 }) {
@@ -38,9 +40,15 @@ export function ZenContext({
   const locked = draft?.status === "sending";
   const text = draft?.reply?.trim() ?? "";
   return (
-    <section className="mx-auto w-full max-w-3xl px-5 py-2">
+    <section className={embedded ? "w-full" : "mx-auto w-full max-w-3xl px-5 py-2"}>
       {source ? (
-        <blockquote className="mb-2 max-h-24 overflow-y-auto wrap-anywhere border-s-2 ps-3 text-sm whitespace-pre-wrap text-muted-foreground">
+        <blockquote
+          className={
+            embedded
+              ? "mb-2 text-sm whitespace-pre-wrap text-muted-foreground wrap-anywhere"
+              : "mb-2 max-h-24 overflow-y-auto wrap-anywhere text-sm whitespace-pre-wrap text-muted-foreground"
+          }
+        >
           {source.text}
         </blockquote>
       ) : null}
@@ -78,11 +86,10 @@ export function ZenContext({
       </div>
       {open ? (
         <div className="max-h-[45dvh] space-y-3 overflow-y-auto py-3 text-sm wrap-anywhere">
-          {source ? <blockquote className="whitespace-pre-wrap">{source.text}</blockquote> : null}
-          {row.top?.text ? (
+          {!embedded && row.top?.text ? (
             <blockquote className="whitespace-pre-wrap">{row.top.text}</blockquote>
           ) : null}
-          {turn.userMessage ? (
+          {turn.userMessage && turn.userMessage.text !== source?.text ? (
             <p className="whitespace-pre-wrap text-muted-foreground">{turn.userMessage.text}</p>
           ) : null}
           {turn.messageItemIds.map((id) => (
