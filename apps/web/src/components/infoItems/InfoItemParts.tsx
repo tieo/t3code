@@ -317,17 +317,26 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
         </Button>
       </form>
     </div>
-  ) : item.step === "phone" && item.url ? (
+  ) : item.url ? (
     // The session ends a phone step once the user has acted, so it has no Done; a step the
     // session never ends can still be dismissed from its menu.
     <div className={cn("flex flex-wrap items-center gap-1.5", className)}>
       <Button
         size="sm"
-        title={gt`Open the page to finish this on your phone`}
+        title={item.step === "phone" ? gt`Open the page to finish this on your phone` : undefined}
         onClick={() => openUrl(item.url!)}
       >
-        <SmartphoneIcon />
-        <T context="verb, opens the page where the user acts">Open</T>
+        {item.step === "phone" ? (
+          <>
+            <SmartphoneIcon />
+            <T context="verb, opens the page where the user acts">Open</T>
+          </>
+        ) : (
+          <>
+            <ArrowUpRightIcon />
+            <T>Open the link</T>
+          </>
+        )}
       </Button>
       <Menu>
         <MenuTrigger
@@ -344,20 +353,23 @@ export function InfoNeedActions({ item, className }: { item: ClientInfoItem; cla
         </MenuTrigger>
         <MenuPopup align="start">
           <MenuItem onClick={() => void done()}>
-            <XIcon aria-hidden className="size-4" />
-            <T context="verb, removes a phone step from the list">Dismiss</T>
+            {item.step === "phone" ? (
+              <>
+                <XIcon aria-hidden className="size-4" />
+                <T context="verb, removes a phone step from the list">Dismiss</T>
+              </>
+            ) : (
+              <>
+                <CheckIcon />
+                <T context="verb, marks a task done">Done</T>
+              </>
+            )}
           </MenuItem>
         </MenuPopup>
       </Menu>
     </div>
   ) : (
     <div className={cn("flex flex-wrap gap-1.5", className)}>
-      {item.url ? (
-        <Button size="sm" variant="outline" onClick={() => openUrl(item.url!)}>
-          <ArrowUpRightIcon />
-          <T context="verb, opens the page where the user acts">Open</T>
-        </Button>
-      ) : null}
       <Button
         size="sm"
         disabled={picked !== null}
