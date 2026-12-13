@@ -534,6 +534,9 @@ const make = Effect.gen(function* () {
     itemColumns.some(({ name }) => name === "created_by")
       ? Effect.void
       : sql`ALTER TABLE info_items ADD COLUMN created_by TEXT`,
+    itemColumns.some(({ name }) => name === "status_correlation")
+      ? Effect.void
+      : sql`ALTER TABLE info_items ADD COLUMN status_correlation TEXT`,
     // The row an `ended` call inserts to close a key: not a card, kept for run lengths.
     itemColumns.some(({ name }) => name === "is_end")
       ? Effect.void
@@ -745,6 +748,7 @@ const make = Effect.gen(function* () {
             thread_id: threadId,
             about_item_id: input.about ?? null,
             key: key ?? null,
+            status_correlation: isStatus ? (input.key ?? null) : null,
             options_json: input.options === undefined ? null : encodeJson(input.options),
             url: input.url ?? null,
             step: input.step ?? null,
@@ -758,6 +762,17 @@ const make = Effect.gen(function* () {
             ended_at: input.ended === true ? at : null,
             is_end: input.ended === true ? 1 : 0,
           })}`;
+          if (
+            threadId !== null &&
+            input.kind === "result" &&
+            input.key !== undefined &&
+            !input.ended
+          ) {
+            yield* sql`UPDATE info_items SET ended_at = ${at}, withdrawn_at = ${at}, withdrawn_by = ${caller.by}
+              WHERE key = ${statusKey(threadId)} AND thread_id = ${threadId} AND kind = 'status'
+                AND status_correlation = ${input.key} AND created_by = ${caller.by}
+                AND created_at <= ${at} AND replaced_by IS NULL AND ended_at IS NULL`;
+          }
           // A phone step has no Done: the session telling anything but a decision has moved on.
           if (threadId !== null && input.kind !== "decide") {
             yield* sql`UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}),
