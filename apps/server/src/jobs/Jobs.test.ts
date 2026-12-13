@@ -135,6 +135,43 @@ it.live("wakes its thread once with the exit code and the output's end", () =>
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
+it.live("keeps a receipt across restart and skips only opted in successful wakes", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    const sql = yield* SqlClient.SqlClient;
+    const start = (command: string, receiptOnlyOnSuccess?: boolean) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const jobs = Context.get(
+            yield* Layer.build(jobsLayer({ stateDir, dispatched })),
+            Jobs.Jobs,
+          );
+          return yield* jobs.start({ threadId, command, cwd: stateDir, receiptOnlyOnSuccess });
+        }),
+      );
+    const quiet = yield* start("echo verified", true);
+    const failed = yield* start("exit 7", true);
+    const normal = yield* start("echo normal");
+    yield* Effect.gen(function* () {
+      const jobs = yield* Jobs.Jobs;
+      for (const job of [quiet, failed, normal]) {
+        yield* sweepWhenEnded(jobs, NodePath.dirname(job.outputPath));
+      }
+      yield* jobs.sweep;
+    }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched })));
+    assert.lengthOf(dispatched, 2);
+    assert.sameMembers(
+      dispatched.map((event) => (event.type === "message.dispatch" ? event.messageId : null)),
+      [`message:t3-job:${failed.jobId}`, `message:t3-job:${normal.jobId}`],
+    );
+    assert.include(NodeFS.readFileSync(quiet.outputPath, "utf8"), "verified");
+    const rows = yield* sql`SELECT state, exit_code, wake FROM t3_jobs WHERE job_id = ${quiet.jobId}
+      AND ended_at IS NOT NULL`;
+    assert.deepEqual(rows, [{ state: "exited", exit_code: 0, wake: "none" }]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
 it.live("wakes once for a job that outlives the server that started it", () =>
   Effect.gen(function* () {
     const stateDir = tempDir();

@@ -209,7 +209,7 @@ const BackgroundWaitTool = Tool.make("t3_background_wait", {
 
 const JobStartTool = Tool.make("t3_job_start", {
   description:
-    "Run a long command (a test suite, build, render: minutes or more) as a T3 job instead of your own background shell. It survives T3 restarts and wakes this thread once when it ends, with its exit code, output file and last lines. Quick commands: run them yourself. Do not poll or wait for it.",
+    "Run a long command (a test suite, build, render: minutes or more) as a T3 job instead of your own background shell. It survives T3 restarts and by default wakes this thread once when it ends, with its exit code, output file and last lines. Quick commands: run them yourself. Do not poll or wait for it.",
   parameters: OrchestratorMcpJobStartInput,
   success: OrchestratorMcpJobStartResult,
   failure: OrchestratorMcpFailure,
