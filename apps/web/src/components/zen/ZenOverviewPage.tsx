@@ -35,7 +35,7 @@ const SECTION_ICON: Record<ZenSectionId, LucideIcon> = {
   quiet: CircleDotDashedIcon,
 };
 
-function useSectionTitle() {
+export function useSectionTitle() {
   const gt = useGT();
   return (id: ZenSectionId) => {
     switch (id) {
@@ -110,13 +110,11 @@ export function ZenIndex({
   current,
   overview,
   select,
-  compact = false,
 }: {
   topics: readonly Row[];
   current: string | null;
   overview: ReturnType<typeof useZenOverview>;
   select: (row: Row) => void;
-  compact?: boolean;
 }) {
   const gt = useGT();
   const title = useSectionTitle();
@@ -140,7 +138,7 @@ export function ZenIndex({
   return (
     <nav className="mx-auto flex h-full w-full max-w-3xl flex-col gap-3 px-4 py-4">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">{compact ? gt`Zen` : gt`Queue`}</h2>
+        <h2 className="text-lg font-semibold">{gt`Queue`}</h2>
         <ZenOverviewHostFilter hosts={overview.hosts} />
       </div>
       <Input
@@ -154,7 +152,7 @@ export function ZenIndex({
         className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto"
         ref={(element) => {
           if (!element) return;
-          const name = compact ? "rail" : "index";
+          const name = "index";
           element.scrollTop = useReading.getState().positions[name] ?? 0;
           return () => {
             const y = element.scrollTop;
@@ -177,7 +175,7 @@ export function ZenIndex({
                 ? id === "history"
                 : row.section === id,
           );
-          const expanded = needle !== "" || (group ? group === id : !compact || id === "need");
+          const expanded = needle !== "" || !group || group === id;
           return (
             <section key={id}>
               <button

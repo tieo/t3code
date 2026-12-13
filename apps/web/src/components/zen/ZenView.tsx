@@ -34,7 +34,7 @@ import {
 import { ZenOverviewRow as TopicRow } from "./ZenOverviewRow";
 import { ZenContext } from "./ZenContext";
 import { ZenListen } from "./ZenListen";
-import { ZenIndex } from "./ZenOverviewPage";
+import { ZenIndex, useSectionTitle } from "./ZenOverviewPage";
 import { useReading } from "./zenReading";
 import { Button } from "../ui/button";
 
@@ -84,7 +84,14 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   }
   const cursor = useReading((state) => state.cursor);
   const topic = zenFocus(topics, cursor);
-  const wide = useMediaQuery("lg");
+  const sectionTitle = useSectionTitle();
+  const searchRequested = useRef(false);
+  useLayoutEffect(() => {
+    if (queueOpen && searchRequested.current) {
+      searchRequested.current = false;
+      document.querySelector<HTMLInputElement>("[data-zen-search]")?.focus();
+    }
+  }, [queueOpen]);
   const phone = useMediaQuery("max-sm");
   const lastUndo = useZenStore((state) => state.machine.undo);
   const canUndo = useZenStore((state) => zenCanUndo(state.machine));
@@ -121,6 +128,8 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
       save();
     };
   }, [key, queueOpen, cardKey, current?.key]);
+  const waiting = topics.filter((row) => row.section === "need" && !cursor.later.includes(row.key));
+  const position = waiting.findIndex((row) => row.key === topic?.key);
   const deferred = topic !== null && cursor.later.includes(topic.key);
   const move = (action: Parameters<typeof zenMove>[2]) =>
     useReading.setState({ cursor: zenMove(topics, cursor, action) });
@@ -199,8 +208,11 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
     }
     if (key === "/" || key === "q") {
       event.preventDefault();
-      if (key === "/") document.querySelector<HTMLInputElement>("[data-zen-search]")?.focus();
-      if (!queueOpen && (key === "q" || !wide)) showQueue();
+      if (!queueOpen) {
+        searchRequested.current = key === "/";
+        showQueue();
+      } else if (key === "/")
+        document.querySelector<HTMLInputElement>("[data-zen-search]")?.focus();
       return;
     }
     if (queueOpen || !topic) return;
@@ -272,22 +284,22 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const undoShortcut = shortcutLabelForCommand(keybindings, "thread.undo");
   const lines = topic ? zenNarration(topic) : [];
   const touch = useRef<{ x: number; y: number } | null>(null);
+  const context =
+    topic && topic.top?.type !== "secret" && topic.sessionEnded === null ? (
+      <ZenContext
+        row={topic}
+        thread={
+          topic.top?.subagent
+            ? (queue.threads.get(zenThreadKey(topic.top.subagent.thread)) ?? null)
+            : thread
+        }
+      />
+    ) : null;
   return (
     <div
       data-zen=""
       className="flex h-dvh min-h-0 w-full overflow-hidden bg-background text-foreground"
     >
-      {!queueOpen && wide ? (
-        <aside className="w-72 shrink-0 border-e bg-muted/20">
-          <ZenIndex
-            compact
-            topics={topics}
-            current={topic?.key ?? null}
-            overview={overview}
-            select={select}
-          />
-        </aside>
-      ) : null}
       <div className="relative flex min-w-0 flex-1 flex-col">
         <header
           className="drag-region relative z-20 flex h-14 shrink-0 items-center gap-1 border-b pe-2 sm:gap-3 [&_button]:[-webkit-app-region:no-drag]"
@@ -296,9 +308,25 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
           <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Leave Zen`} onClick={leave}>
             <XIcon />
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => (queueOpen ? back() : showQueue())}>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={queueOpen ? gt`Back` : gt`Queue`}
+            onClick={() => (queueOpen ? back() : showQueue())}
+          >
             {queueOpen ? <ArrowLeftIcon /> : <LayersIcon />}
-            {queueOpen ? gt`Back` : gt`Queue`}
+            {queueOpen ? (
+              gt`Back`
+            ) : position >= 0 ? (
+              <>
+                {sectionTitle("need")}{" "}
+                <span className="tabular-nums text-muted-foreground">
+                  {position + 1} / {waiting.length}
+                </span>
+              </>
+            ) : (
+              gt`Queue`
+            )}
           </Button>
           {queue.connection !== "online" ? (
             <Button
@@ -325,9 +353,6 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                 <span className="hidden min-[380px]:inline">{gt`Next`}</span>
                 <ChevronRightIcon />
               </Button>
-              {topic.top?.type !== "secret" ? (
-                <ZenListen key={topic.key} id={topic.key} lines={lines} />
-              ) : null}
               {topic.sessionEnded === null ? (
                 <Button
                   size="icon-sm"
@@ -381,16 +406,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                 step(dx < 0 ? 1 : -1);
             }}
           >
-            {topic.top?.type !== "secret" && topic.sessionEnded === null ? (
-              <ZenContext
-                row={topic}
-                thread={
-                  topic.top?.subagent
-                    ? (queue.threads.get(zenThreadKey(topic.top.subagent.thread)) ?? null)
-                    : thread
-                }
-              />
-            ) : null}
+            {card ? context : null}
             {card ? (
               current?.key === card.key ? (
                 <ZenItem
@@ -414,9 +430,10 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
             ) : (
               <div
                 data-zen-scroll=""
-                className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto"
+                className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto"
               >
-                <div className="mx-auto max-w-3xl px-3 py-5 sm:py-10">
+                <div className="m-auto w-full max-w-3xl px-5 py-5 sm:py-8">
+                  {context}
                   <TopicRow row={topic} project={project} hasCard={false} onOpen={openSession} />
                 </div>
               </div>
@@ -442,6 +459,9 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                 <UndoIcon />
                 {gt`Undo`}
               </Button>
+            ) : null}
+            {topic && topic.top?.type !== "secret" ? (
+              <ZenListen key={topic.key} id={topic.key} lines={lines} />
             ) : null}
           </footer>
         ) : null}
