@@ -201,9 +201,14 @@ export const layer = Api.make(
     });
 
     const managedEndpointTunnelBinding = yield* ManagedTunnelBinding.ManagedTunnel();
-    const analyticsAccountId = yield* observability.analyticsToken.accountId;
-    const analyticsTokenValue = yield* observability.analyticsToken.value;
-    const hyperdriveId = yield* relayHyperdrive.hyperdriveId;
+    const hyperdriveAnalytics =
+      observability === undefined
+        ? undefined
+        : Effect.all({
+            accountId: yield* observability.analyticsToken.accountId,
+            apiToken: yield* observability.analyticsToken.value,
+            configId: yield* relayHyperdrive.hyperdriveId,
+          });
     const { database: planetscaleDatabase, branch: planetscaleBranch } =
       yield* RelayDb.PlanetscaleDatabase;
     const planetscaleOrganization = yield* planetscaleDatabase.organization;
@@ -685,11 +690,7 @@ export const layer = Api.make(
                 : undefined;
             yield* DatabaseHealth.sample({
               planetscale,
-              hyperdrive: Effect.all({
-                accountId: analyticsAccountId,
-                apiToken: analyticsTokenValue,
-                configId: hyperdriveId,
-              }),
+              hyperdrive: hyperdriveAnalytics,
             });
           }).pipe(Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext)),
           AgentActivityPublisher.AgentActivityPublisher.pipe(
