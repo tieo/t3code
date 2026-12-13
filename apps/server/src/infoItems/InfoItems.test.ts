@@ -1175,3 +1175,29 @@ it.effect("a decision nobody answered for 7 days shows as old and is never remov
     assert.strictEqual((yield* find)?.old, true);
   }).pipe(Effect.provide(layer)),
 );
+
+it.effect("newer routine reports cannot evict a decision or an unread answer", () =>
+  Effect.gen(function* () {
+    const infos = yield* InfoItems.InfoItems;
+    const decision = yield* infos.tell({
+      threadId: worker,
+      input: { kind: "decide", text: "Which version?", options: ["A", "B"] },
+    });
+    const answer = yield* infos.tell({
+      threadId: worker,
+      input: { kind: "result", text: "All 53 passed.", zenContext: "Did the retry pass?" },
+    });
+    yield* TestClock.adjust("1 second");
+    for (let index = 0; index < 201; index++) {
+      yield* infos.tell({
+        threadId: worker,
+        input: { kind: "result", text: `Background report ${index}` },
+      });
+    }
+    const { items } = yield* infos.listLive();
+    assert.includeMembers(
+      items.map((item) => item.itemId),
+      [decision.itemId, answer.itemId],
+    );
+  }).pipe(Effect.provide(layer)),
+);
