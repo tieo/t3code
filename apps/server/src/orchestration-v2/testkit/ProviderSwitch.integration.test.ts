@@ -739,10 +739,16 @@ describe("orchestration v2 provider switching after session editing", () => {
                 ],
               });
             }).pipe(
-              Effect.provide(SessionEditor.layer.pipe(Layer.provide(TranscriptRecord.layer))),
               Effect.provide(
-                ServerConfig.layerTest(cwd, { prefix: "editor-replay-" }).pipe(
-                  Layer.provide(NodeServices.layer),
+                SessionEditor.layer.pipe(
+                  Layer.provide(
+                    Layer.mergeAll(
+                      TranscriptRecord.layer,
+                      ServerConfig.layerTest(cwd, { prefix: "editor-replay-" }).pipe(
+                        Layer.provide(NodeServices.layer),
+                      ),
+                    ),
+                  ),
                 ),
               ),
               Effect.provideService(HostProcess.HomeDirectory, cwd),
