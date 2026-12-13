@@ -513,7 +513,7 @@ export function ZenOverviewRow({
             <span className="whitespace-pre-wrap wrap-anywhere">{top.text}</span>
           </p>
           {top.progress !== undefined ? (
-            <p className="relative m-0 whitespace-pre-wrap py-4 text-[21px] font-semibold leading-[1.3] tracking-tight text-pretty select-text text-foreground/85 wrap-anywhere">
+            <p className="relative m-0 whitespace-pre-wrap py-4 text-question font-semibold tracking-tight text-pretty select-text text-foreground/85 wrap-anywhere">
               {top.progress}
             </p>
           ) : null}
@@ -528,7 +528,7 @@ export function ZenOverviewRow({
       {top !== null && top.type === "owed" ? null : top !== null && top.text !== "" ? (
         <p
           className={cn(
-            "relative m-0 whitespace-pre-wrap text-[21px] font-semibold leading-[1.3] tracking-tight text-pretty select-text wrap-anywhere",
+            "relative m-0 whitespace-pre-wrap text-question font-semibold tracking-tight text-pretty select-text wrap-anywhere",
             seenResult ? "text-muted-foreground" : "text-foreground",
           )}
         >
