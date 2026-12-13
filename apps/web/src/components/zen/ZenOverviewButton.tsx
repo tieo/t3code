@@ -1,13 +1,13 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
-import { LayoutGridIcon } from "lucide-react";
+import { WavesIcon } from "lucide-react";
 
 import { useHiddenNavigationEntries } from "~/hooks/useHiddenNavigationEntries";
 import { SidebarHeaderIconButton } from "../sidebar/SidebarThreadHeader";
 import { useSidebarMobile } from "../ui/sidebar";
 import { useZenOverview } from "./useZenOverview";
 
-/** The thread list's way into the Zen overview; its badge counts needs and new results. */
+/** The thread list's way into focused Zen; its badge counts needs and new results. */
 export function ZenOverviewButton() {
   const gt = useGT();
   const navigate = useNavigate();
@@ -18,18 +18,14 @@ export function ZenOverviewButton() {
   const count = overview.start;
   return (
     <SidebarHeaderIconButton
-      label={gt`Zen overview`}
-      tooltip={
-        count > 0
-          ? gt`Open the Zen overview: ${{ count }} need you or are new`
-          : gt`Open the Zen overview`
-      }
+      label={gt`Zen`}
+      tooltip={gt`Open Zen`}
       onClick={() => {
         if (isMobile) setOpenMobile(false);
-        void navigate({ to: "/zen/overview" });
+        void navigate({ to: "/zen" });
       }}
     >
-      <LayoutGridIcon />
+      <WavesIcon />
       {count > 0 ? (
         <span
           aria-hidden
