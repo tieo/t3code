@@ -33,7 +33,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { ZenOverviewRow as TopicRow } from "./ZenOverviewRow";
-import { ZenContext, ZenFollowUp } from "./ZenContext";
+import { ZenContext, ZenFollowUp, ZenDecisionContext } from "./ZenContext";
 import { ZenListen } from "./ZenListen";
 import { ZenIndex, useSectionTitle } from "./ZenOverviewPage";
 import { useReading } from "./zenReading";
@@ -98,6 +98,8 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const [mock, setMock] = useState({ key: null as string | null, full: false, index: 0 });
   const current = view.current;
   const card = topic ? cards.get(topic.key) : undefined;
+  const decision =
+    !card && topic?.top?.type === "decide" && topic.top.open ? topic.top.infoItem : undefined;
   const cardKey = card?.key;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bind the existing outbox and request detail subscription before revealing the selected card
   useLayoutEffect(() => {
@@ -161,8 +163,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
         ...(topic ? { card: topic.key } : {}),
       },
     });
-  const mockState =
-    mock.key === current?.key ? mock : { key: current?.key ?? null, full: false, index: 0 };
+  const mockState = mock.key === key ? mock : { key: key ?? null, full: false, index: 0 };
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- an undo is offered for a few seconds, then the bar leaves
   useEffect(() => {
@@ -261,7 +262,8 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
     } else if (key === "Enter") {
       // A focused control answers its own Enter.
       if (target instanceof HTMLElement && target.closest("button, a[href], [role=button]")) return;
-      click("[data-zen-primary]");
+      if (decision) click("[data-zen-recommended]");
+      else click("[data-zen-primary]");
     } else if (key === "s") {
       click("[data-zen-snooze]");
     } else if (key === "o") {
@@ -301,7 +303,19 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const lines = topic ? zenNarration(topic) : [];
   const touch = useRef<{ x: number; y: number } | null>(null);
   const context =
-    topic && topic.top?.type !== "secret" && topic.sessionEnded === null ? (
+    decision && topic ? (
+      <ZenDecisionContext
+        key={topic.key}
+        row={topic}
+        item={decision}
+        phone={phone}
+        full={mockState.full}
+        index={mockState.index}
+        onFullChange={(full) => setMock({ ...mockState, full })}
+        onIndexChange={(index) => setMock({ ...mockState, index })}
+        onOpen={openSession}
+      />
+    ) : topic && topic.top?.type !== "secret" && topic.sessionEnded === null ? (
       <ZenContext key={topic.key} embedded={!card} row={topic} />
     ) : null;
   const recipient = topic?.top?.subagent
@@ -453,7 +467,13 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                 data-zen-scroll=""
                 className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto"
               >
-                <div className="m-auto w-full max-w-150 px-5 py-5 sm:py-8">
+                <div
+                  className={
+                    decision
+                      ? "m-auto w-full max-w-6xl px-5 py-5 sm:px-8"
+                      : "m-auto w-full max-w-150 px-5 py-5 sm:py-8"
+                  }
+                >
                   <TopicRow
                     later={later}
                     row={topic}
@@ -471,14 +491,20 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
         )}
         {!queueOpen &&
         (topic || cursor.later.some((key) => topics.some((row) => row.key === key))) ? (
-          <footer className="relative mx-auto mb-4 mt-2 flex min-h-13 w-[calc(100%-2rem)] max-w-140 shrink-0 items-center justify-between gap-1 rounded-3xl border border-input bg-card p-1.5 focus-within:ring-2 focus-within:ring-ring/40 focus-within:ring-inset sm:mb-7">
+          <footer
+            className={
+              decision || card
+                ? "relative mx-auto mb-2 flex w-full max-w-140 items-center justify-end gap-2 px-4 empty:hidden"
+                : "relative mx-auto mb-4 mt-2 flex min-h-13 w-[calc(100%-2rem)] max-w-140 shrink-0 items-center justify-between gap-1 rounded-3xl border border-input bg-card p-1.5 focus-within:ring-2 focus-within:ring-ring/40 focus-within:ring-inset sm:mb-7"
+            }
+          >
             {cursor.later.some((key) => topics.some((row) => row.key === key)) ? (
               <Button size="sm" variant="ghost" onClick={() => move("undo")}>
                 <UndoIcon />
                 {gt`Undo`}
               </Button>
             ) : null}
-            {context && topic && recipient ? (
+            {!decision && !card && context && topic && recipient ? (
               <ZenFollowUp key={`reply:${topic.key}`} row={topic} thread={recipient} />
             ) : null}
             {topic && topic.top?.type !== "secret" ? (
