@@ -112,6 +112,10 @@ export function limitRecoveryCommand(
 
 /** Info item key prefix of a delegate that holds on its usage limit until the user resumes it. */
 const DELEGATE_HOLD_INFO_KEY = "delegate-limit:";
+/** Info item key prefix of a thread that no live seat of its group and the chain can take. */
+const SEAT_FAILURE_INFO_KEY = "seat-failure:";
+const seatFailureInfoKey = (threadId: string) =>
+  `${SEAT_FAILURE_INFO_KEY}${threadId.replace(/[^A-Za-z0-9:._/@-]/gu, "-").slice(-60)}`;
 /** An info item key takes few characters and at most 80; a thread id ends in its unique part. */
 const holdInfoKey = (threadId: string) =>
   `${DELEGATE_HOLD_INFO_KEY}${threadId.replace(/[^A-Za-z0-9:._/@-]/gu, "-").slice(-60)}`;
@@ -217,6 +221,12 @@ function entryCandidates(
  * never. Seats of another group (personal, work), or with a group where the failed seat has none,
  * never take it.
  */
+/** A seat that can never serve the thread (removed, signed out, unpaid) and the group a move stays in. */
+interface DeadSeats {
+  readonly instanceIds: ReadonlySet<string>;
+  readonly group: string | undefined;
+}
+
 function limitedThreadTarget(
   context: ProjectionStore.ProjectionSeatMoveContext,
   providers: ReadonlyArray<ServerProvider>,
@@ -224,15 +234,28 @@ function limitedThreadTarget(
   seatGroups: ReadonlyMap<string, string>,
   rule: LimitedThreadRule,
   chain: ReadonlyArray<ModelChainEntry>,
+  dead?: DeadSeats,
 ): { readonly selection: ModelSelection; readonly sameModel: boolean } | null {
   const current = context.currentModelSelection;
   const seat = providers.find((provider) => provider.instanceId === current.instanceId);
-  if (seat === undefined) return null;
+  // A removed seat is no longer listed; its driver then comes from the chain entry naming its model.
+  if (seat === undefined && dead === undefined) return null;
   const currentModel =
-    seat.models.find(
+    seat?.models.find(
       (model) => model.slug === current.model || model.aliases?.includes(current.model),
     )?.slug ?? current.model;
-  const group = seatGroups.get(context.failedInstanceId);
+  const driver =
+    seat?.driver ??
+    chain.find((entry) => entry.model === current.model)?.driver ??
+    // A removed seat lists no models: another seat the thread ran on names its model's driver.
+    providers.find(
+      (provider) =>
+        context.threadInstances?.includes(provider.instanceId) === true &&
+        provider.models.some(
+          (model) => model.slug === current.model || model.aliases?.includes(current.model),
+        ),
+    )?.driver;
+  const group = dead === undefined ? seatGroups.get(context.failedInstanceId) : dead.group;
   const inGroup = (instanceId: string) => seatGroups.get(instanceId) === group;
   const limitedOn = (instanceId: string) =>
     instanceId === context.failedInstanceId ||
@@ -240,14 +263,15 @@ function limitedThreadTarget(
       (entry) => entry.instanceId === instanceId && Date.parse(entry.resetAt) > nowMs,
     );
   const isCurrent = (entry: ModelChainEntry) =>
-    (chainEntryNamesModel(entry, seat.driver, currentModel) ||
-      chainEntryNamesModel(entry, seat.driver, current.model)) &&
-    chainEntryServedBy(entry, seat, seatGroups.get(seat.instanceId));
+    driver !== undefined &&
+    (chainEntryNamesModel(entry, driver, currentModel) ||
+      chainEntryNamesModel(entry, driver, current.model)) &&
+    (seat === undefined || chainEntryServedBy(entry, seat, seatGroups.get(seat.instanceId)));
   const own =
-    rule.move && group !== undefined
+    driver !== undefined && (dead !== undefined || (rule.move && group !== undefined))
       ? [
           {
-            driver: seat.driver,
+            driver,
             model: current.model,
             ...(current.options === undefined ? {} : { options: current.options }),
             sameModel: true,
@@ -267,8 +291,9 @@ function limitedThreadTarget(
       inGroup,
       rule.enabledInProject,
     ).filter(
-      // The model it hit its limit on, on that seat, is no move.
+      // The model it hit its limit on, on that seat, is no move; a dead seat serves no model.
       (candidate) =>
+        !dead?.instanceIds.has(candidate.instanceId) &&
         !(
           limitedOn(candidate.instanceId) &&
           (entry.sameModel || candidate.selection.model === currentModel)
@@ -363,6 +388,102 @@ export function seatMoveCommands(
     },
     continueCommand(thread.id, thread.latestRunId),
   ];
+}
+
+/** What a thread on a dead seat does next: commands that move and continue it, or nowhere to go. */
+export type SeatFailurePlan =
+  | { readonly type: "continue"; readonly commands: ReadonlyArray<OrchestrationV2Command> }
+  | { readonly type: "exhausted" }
+  | { readonly type: "unknown-group" };
+
+/**
+ * The group a seat failure's move stays in: the failed seat's own, else (a removed seat keeps no
+ * entry) the one group the thread's other seats agree on. Never a group the thread was not in.
+ */
+function removedSeatGroup(
+  context: ProjectionStore.ProjectionSeatMoveContext,
+  seatGroups: ReadonlyMap<string, string>,
+): string | undefined {
+  const own = seatGroups.get(context.failedInstanceId);
+  if (own !== undefined) return own;
+  const groups = new Set(
+    (context.threadInstances ?? []).flatMap((instanceId) => {
+      const group = seatGroups.get(instanceId);
+      return group === undefined ? [] : [group];
+    }),
+  );
+  return groups.size === 1 ? [...groups][0] : undefined;
+}
+
+/**
+ * Commands for a thread whose latest run failed because its seat is unusable, null while it waits.
+ * A dead seat never serves the thread again, so no seat-move setting gates the move: its own model
+ * on another seat of its group, then down the chain. With nowhere left the plan is `exhausted`.
+ */
+export function seatFailureCommands(
+  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+  context: ProjectionStore.ProjectionSeatMoveContext,
+  providers: ReadonlyArray<ServerProvider>,
+  nowMs: number,
+  seatGroups: ReadonlyMap<string, string>,
+  rule: LimitedThreadRule,
+): SeatFailurePlan | null {
+  if (
+    thread.status !== "failed" ||
+    thread.lastErrorClass !== "seat_unavailable" ||
+    !thread.latestRunId ||
+    thread.archivedAt !== null ||
+    thread.settledOverride === "settled" ||
+    thread.pendingRuntimeRequest !== null ||
+    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
+  )
+    return null;
+  const dead = new Set<string>([context.failedInstanceId, ...(context.deadInstances ?? [])]);
+  const current = context.currentModelSelection;
+  const currentSeat = providers.find((provider) => provider.instanceId === current.instanceId);
+  const continues = [continueCommand(thread.id, thread.latestRunId, "seat-failure-resume")];
+  if (current.instanceId !== context.failedInstanceId) {
+    // The thread already left the failed seat (the user, or an earlier sweep whose continue
+    // did not land): continue there once it can take the thread, never move it again.
+    if (
+      currentSeat === undefined ||
+      dead.has(currentSeat.instanceId) ||
+      !seatReady(currentSeat) ||
+      seatModelRoom(currentSeat, current.model, nowMs)._tag === "full"
+    )
+      return null;
+    return { type: "continue", commands: continues };
+  }
+  const group =
+    currentSeat === undefined
+      ? removedSeatGroup(context, seatGroups)
+      : seatGroups.get(context.failedInstanceId);
+  if (currentSeat === undefined && group === undefined) return { type: "unknown-group" };
+  const target = limitedThreadTarget(
+    context,
+    providers,
+    nowMs,
+    seatGroups,
+    rule,
+    rule.chain ?? [],
+    { instanceIds: dead, group },
+  );
+  if (target === null) return { type: "exhausted" };
+  return {
+    type: "continue",
+    commands: [
+      {
+        type: "provider.switch",
+        commandId: CommandId.make(
+          `${ProjectionStore.SEAT_FAILURE_COMMAND_PREFIX}${thread.id}:${thread.latestRunId}:${target.selection.instanceId}:${target.selection.model}`,
+        ),
+        threadId: thread.id,
+        modelSelection: target.selection,
+        expectedModelSelection: current,
+      },
+      ...continues,
+    ],
+  };
 }
 
 /** Epoch ms of the next reset of a spent window on a seat of a chain model's driver. */
@@ -492,6 +613,90 @@ const makeSweep = Effect.gen(function* () {
             threadId: thread.id,
             cause,
           }).pipe(Effect.as(null)),
+        ),
+      ),
+  );
+
+  /**
+   * Moves a thread whose seat is unusable to the next live seat and continues it. Returns true when
+   * it acted; a thread with nowhere to go is told to the user once per failed run.
+   */
+  const exhaustedRuns = new Set<string>();
+  const recoverDeadSeat = Effect.fn("UsageLimitRecoveryWorker.recoverDeadSeat")(
+    function* (
+      thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
+      now: DateTime.Utc,
+      providers: ReadonlyArray<ServerProvider>,
+      seatGroups: ReadonlyMap<string, string>,
+      rule: LimitedThreadRule,
+      exhaustedKeys: Set<string>,
+    ) {
+      if (thread.latestRunId === null) return false;
+      const context = yield* projections.getSeatMoveContext({
+        threadId: thread.id,
+        runId: thread.latestRunId,
+        now,
+      });
+      if (context === null) return false;
+      const plan = seatFailureCommands(
+        thread,
+        context,
+        providers,
+        DateTime.toEpochMillis(now),
+        seatGroups,
+        rule,
+      );
+      if (plan === null) return false;
+      if (plan.type !== "continue") {
+        const key = seatFailureInfoKey(thread.id);
+        exhaustedKeys.add(key);
+        const runKey = `${thread.id}:${thread.latestRunId}`;
+        if (exhaustedRuns.has(runKey) || Option.isNone(environment)) return false;
+        exhaustedRuns.add(runKey);
+        const live = (yield* infos.listLive()).items;
+        if (live.some((item) => item.key === key)) return false;
+        const seat = providers.find((provider) => provider.instanceId === context.failedInstanceId);
+        const record = yield* projections.getThreadRecords(thread.id, []);
+        yield* infos.tell({
+          threadId: thread.id,
+          source: "t3",
+          input: {
+            kind: "failure",
+            key,
+            text:
+              plan.type === "unknown-group"
+                ? `Thread "${record.thread.title}" stopped because the removed seat’s group is unknown.`
+                : `Thread "${record.thread.title}" stopped: ${seat?.displayName ?? context.failedInstanceId} cannot run it and no other live seat of its group in the model chain can. Fix or add a seat, then send it a message.`,
+            url: hostedThreadLink({
+              environmentId: yield* environment.value.getEnvironmentId,
+              threadId: thread.id,
+            }),
+          },
+        });
+        return false;
+      }
+      const refused = refusedPlans.get(thread.id);
+      if (plan.commands.some((command) => refused?.has(command.commandId))) return false;
+      for (const command of plan.commands) {
+        const accepted = yield* threads.dispatch(command).pipe(
+          Effect.as(true),
+          Effect.catchTags({
+            OrchestratorDispatchError: (error) => planRefused(thread, command, error.message),
+            OrchestratorCommandPreviouslyRejectedError: (error) =>
+              planRefused(thread, command, error.detail),
+          }),
+        );
+        if (!accepted) return false;
+      }
+      return true;
+    },
+    (effect, thread) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("orchestration-v2.seat-failure-recovery.failed", {
+            threadId: thread.id,
+            cause,
+          }).pipe(Effect.as(false)),
         ),
       ),
   );
@@ -639,6 +844,22 @@ const makeSweep = Effect.gen(function* () {
       Effect.logWarning("orchestration-v2.limit-recovery.hold-items-failed", { cause }),
     ),
   );
+  /** Takes an exhausted thread's item away once the thread is no longer stuck. */
+  let seatFailureItemsShown = true;
+  const syncSeatFailureItems = Effect.fn("UsageLimitRecoveryWorker.syncSeatFailureItems")(
+    function* (stuck: ReadonlySet<string>) {
+      if (stuck.size === 0 && !seatFailureItemsShown) return;
+      const live = (yield* infos.listLive()).items.filter(
+        (item) => item.source === "t3" && item.key?.startsWith(SEAT_FAILURE_INFO_KEY) === true,
+      );
+      for (const item of live)
+        if (item.key !== undefined && !stuck.has(item.key)) yield* infos.endKey(item.key);
+      seatFailureItemsShown = stuck.size > 0;
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("orchestration-v2.seat-failure-recovery.items-failed", { cause }),
+    ),
+  );
   // A delegate whose wait ended without a resume gets its task ended once per run, per process.
   const endedDelegateRuns = new Set<string>();
   return Effect.fn("UsageLimitRecoveryWorker.sweep", { attributes: routineSpan })(function* () {
@@ -651,14 +872,20 @@ const makeSweep = Effect.gen(function* () {
     const chain = preferences.continueLimitedThreadsDownModelChain ? preferences.modelChain : [];
     // A chain of one model has nowhere else to go.
     const walksChain = chain.length > 1;
-    const candidates = yield* projections.getLimitRecoveryCandidates({
+    const found = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
       move: preferences.moveLimitedThreads || walksChain,
     });
+    const candidates = found.filter((thread) => thread.lastErrorClass !== "seat_unavailable");
+    const seatFailures = found.filter((thread) => thread.lastErrorClass === "seat_unavailable");
     for (const threadId of refusedPlans.keys())
-      if (!candidates.some((thread) => thread.id === threadId)) refusedPlans.delete(threadId);
+      if (
+        !candidates.some((thread) => thread.id === threadId) &&
+        !seatFailures.some((thread) => thread.id === threadId)
+      )
+        refusedPlans.delete(threadId);
     let acted = false;
     const rule = {
       move: preferences.moveLimitedThreads,
@@ -681,11 +908,14 @@ const makeSweep = Effect.gen(function* () {
     // With seat moves off and no chain to walk only a seat the user picked can take a thread.
     const readsSeats = (thread: ProjectionStore.ProjectionLimitRecoveryCandidate) =>
       rule.move || walksChain || thread.seatChanged === true;
-    const providers = candidates.some(readsSeats)
-      ? yield* Effect.flatMap(providerRegistry.getProviders, (read) => hubPools.apply(read, nowMs))
-      : [];
+    const providers =
+      candidates.some(readsSeats) || seatFailures.length > 0
+        ? yield* Effect.flatMap(providerRegistry.getProviders, (read) =>
+            hubPools.apply(read, nowMs),
+          )
+        : [];
     const seatGroups = new Map(
-      rule.move || walksChain
+      rule.move || walksChain || seatFailures.length > 0
         ? Object.entries(preferences.providerInstances).flatMap(([instanceId, instance]) =>
             instance.seatGroup === undefined ? [] : [[instanceId, instance.seatGroup] as const],
           )
@@ -806,6 +1036,13 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
     }
+    // Threads on a seat that cannot run them move to the next live seat, chain-first as limits do.
+    const exhaustedKeys = new Set<string>();
+    for (const thread of seatFailures) {
+      if (yield* recoverDeadSeat(thread, now, providers, seatGroups, rule, exhaustedKeys))
+        acted = true;
+    }
+    yield* syncSeatFailureItems(exhaustedKeys);
     yield* syncHoldItems(heldForUser);
     // A sweep that acted, or failed to, re-checks on the next tick.
     if (acted) return;

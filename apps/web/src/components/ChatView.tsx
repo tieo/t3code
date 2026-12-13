@@ -280,7 +280,11 @@ import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceSt
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
-import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadActions";
+import {
+  draftModelSelectionApplies,
+  rememberedModelSelection,
+  threadHasStarted,
+} from "../lib/chatThreadActions";
 import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
@@ -972,6 +976,9 @@ export default function ChatView(props: ChatViewProps) {
     }
   }
   const nowMinute = useNowMinute();
+  const rememberedSelection = useComposerDraftStore((store) =>
+    draftThread ? rememberedModelSelection(store) : null,
+  );
   const draftDefaultModelSelection = draftThread
     ? resolveProjectSettings(
         settings,
@@ -983,6 +990,7 @@ export default function ChatView(props: ChatViewProps) {
     ? resolveNewThreadModelSelection({
         defaultSelection:
           draftDefaultModelSelection ??
+          rememberedSelection ??
           resolveProjectDefaultProviderModelSelection(
             providersByEnvironment.get(draftThread.environmentId) ?? [],
             settings,
@@ -3058,6 +3066,7 @@ export default function ChatView(props: ChatViewProps) {
     const fallbackSelection = draftFallback?.selection;
     const defaultSelection =
       draftDefaultModelSelection ??
+      rememberedSelection ??
       resolveProjectDefaultProviderModelSelection(
         providerStatuses,
         settings,
@@ -3076,10 +3085,16 @@ export default function ChatView(props: ChatViewProps) {
     const fallbackWindow = fallback
       ? `${fallback.provider.instanceId}:${fallback.resetsAt ?? ""}`
       : null;
+    const defaultModelName =
+      fallback && defaultSelection
+        ? (fallback.provider.models.find((model) => model.slug === defaultSelection.model)?.name ??
+          defaultSelection.model)
+        : null;
     const fallbackItems: ComposerBannerStackItem[] =
       fallback &&
       fallbackSelection &&
       defaultSelection &&
+      defaultModelName !== null &&
       fallbackWindow !== dismissedFallbackWindow
         ? [
             modelFallbackBannerItem(
@@ -3089,10 +3104,11 @@ export default function ChatView(props: ChatViewProps) {
                     .find((provider) => provider.instanceId === fallbackSelection.instanceId)
                     ?.models.find((model) => model.slug === fallbackSelection.model)?.name ??
                   fallbackSelection.model,
-                defaultProviderName: fallback.provider.displayName ?? fallback.provider.driver,
-                defaultModelName:
-                  fallback.provider.models.find((model) => model.slug === defaultSelection.model)
-                    ?.name ?? defaultSelection.model,
+                exhaustedName:
+                  defaultSelection.instanceId === fallbackSelection.instanceId
+                    ? defaultModelName
+                    : (fallback.provider.displayName ?? fallback.provider.driver),
+                defaultModelName,
                 resetsAt: fallback.resetsAt,
                 timestampFormat,
                 onUseDefault: () =>

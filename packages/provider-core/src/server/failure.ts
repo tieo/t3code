@@ -13,6 +13,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { isNetworkFailure } from "@t3tools/shared/providerNetworkFailure";
+import { isSeatFailure } from "@t3tools/shared/providerSeatFailure";
 import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
@@ -356,6 +357,8 @@ export function makeProviderFailure(input: {
   readonly message?: string | undefined;
   readonly code?: string | null | undefined;
   readonly class?: OrchestrationV2ProviderFailureClass;
+  /** The adapter's driver, so only its own seat rules apply; without it every driver's do. */
+  readonly driver?: string;
   readonly retryable?: boolean | null;
   readonly resetAt?: string | null;
   readonly verificationUrl?: unknown;
@@ -381,7 +384,13 @@ export function makeProviderFailure(input: {
       input.class === "transport_error") &&
     isNetworkFailure({ message: rawMessage, code })
       ? "network"
-      : (input.class ?? "unknown");
+      : // A seat reading never overrides a limit, connectivity or validation reading.
+        input.class !== "usage_limit" &&
+          input.class !== "network" &&
+          input.class !== "validation_error" &&
+          isSeatFailure({ message: rawMessage, driver: input.driver })
+        ? "seat_unavailable"
+        : (input.class ?? "unknown");
 
   return {
     class: failureClass,
@@ -428,7 +437,12 @@ export function makeProviderFailureTurnItem(input: {
     parentItemId: null,
     ordinal: input.itemOrdinal,
     status: "failed",
-    title: input.failure.class === "usage_limit" ? "Usage limit reached" : "Provider error",
+    title:
+      input.failure.class === "usage_limit"
+        ? "Usage limit reached"
+        : input.failure.class === "seat_unavailable"
+          ? "Seat unavailable"
+          : "Provider error",
     startedAt: input.retryStartedAt ?? input.occurredAt,
     completedAt: input.occurredAt,
     updatedAt: input.occurredAt,
