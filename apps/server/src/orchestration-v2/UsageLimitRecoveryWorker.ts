@@ -393,13 +393,14 @@ export function seatMoveCommands(
 /** What a thread on a dead seat does next: commands that move and continue it, or nowhere to go. */
 export type SeatFailurePlan =
   | { readonly type: "continue"; readonly commands: ReadonlyArray<OrchestrationV2Command> }
-  | { readonly type: "exhausted" };
+  | { readonly type: "exhausted" }
+  | { readonly type: "unknown-group" };
 
 /**
  * The group a seat failure's move stays in: the failed seat's own, else (a removed seat keeps no
  * entry) the one group the thread's other seats agree on. Never a group the thread was not in.
  */
-function deadSeatGroup(
+function removedSeatGroup(
   context: ProjectionStore.ProjectionSeatMoveContext,
   seatGroups: ReadonlyMap<string, string>,
 ): string | undefined {
@@ -453,6 +454,11 @@ export function seatFailureCommands(
       return null;
     return { type: "continue", commands: continues };
   }
+  const group =
+    currentSeat === undefined
+      ? removedSeatGroup(context, seatGroups)
+      : seatGroups.get(context.failedInstanceId);
+  if (currentSeat === undefined && group === undefined) return { type: "unknown-group" };
   const target = limitedThreadTarget(
     context,
     providers,
@@ -460,7 +466,7 @@ export function seatFailureCommands(
     seatGroups,
     rule,
     rule.chain ?? [],
-    { instanceIds: dead, group: deadSeatGroup(context, seatGroups) },
+    { instanceIds: dead, group },
   );
   if (target === null) return { type: "exhausted" };
   return {
@@ -641,7 +647,7 @@ const makeSweep = Effect.gen(function* () {
         rule,
       );
       if (plan === null) return false;
-      if (plan.type === "exhausted") {
+      if (plan.type !== "continue") {
         const key = seatFailureInfoKey(thread.id);
         exhaustedKeys.add(key);
         const runKey = `${thread.id}:${thread.latestRunId}`;
@@ -657,7 +663,10 @@ const makeSweep = Effect.gen(function* () {
           input: {
             kind: "failure",
             key,
-            text: `Thread "${record.thread.title}" stopped: ${seat?.displayName ?? context.failedInstanceId} cannot run it and no other live seat of its group in the model chain can. Fix or add a seat, then send it a message.`,
+            text:
+              plan.type === "unknown-group"
+                ? `Thread "${record.thread.title}" stopped because the removed seat’s group is unknown.`
+                : `Thread "${record.thread.title}" stopped: ${seat?.displayName ?? context.failedInstanceId} cannot run it and no other live seat of its group in the model chain can. Fix or add a seat, then send it a message.`,
             url: hostedThreadLink({
               environmentId: yield* environment.value.getEnvironmentId,
               threadId: thread.id,
