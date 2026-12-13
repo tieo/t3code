@@ -865,14 +865,15 @@ export function zenTopics(
 ): ZenOverviewRow[] {
   const topics: ZenOverviewRow[] = sections.flatMap(({ rows }) =>
     rows.flatMap((row) => {
-      if (!row.top) return [row];
-      return row.items.map((top) => ({
-        ...row,
-        key: top.key,
-        top,
-        marks: [],
-        section: top === row.top ? row.section : sectionOf(top, row.activity, row.snoozed),
-      }));
+      return row.items
+        .filter((top) => top.open || top.type === "result" || top.type === "failure")
+        .map((top) => ({
+          ...row,
+          key: top.key,
+          top,
+          marks: [],
+          section: top === row.top ? row.section : sectionOf(top, row.activity, row.snoozed),
+        }));
     }),
   );
   if (options?.history) {
