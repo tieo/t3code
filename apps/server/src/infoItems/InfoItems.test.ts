@@ -53,7 +53,12 @@ it.layer(layer)("InfoItems", (it) => {
       });
       const told = yield* infos.tell({
         threadId: worker,
-        input: { kind: "result", text: "Cause found.", about: request.itemId },
+        input: {
+          kind: "result",
+          text: "Cause found.",
+          zenContext: request.text,
+          about: request.itemId,
+        },
       });
       assert.strictEqual(told.state, "stored");
       assert.strictEqual(told.answers, request.itemId);
@@ -62,6 +67,7 @@ it.layer(layer)("InfoItems", (it) => {
       const delivered = (yield* infos.listLive()).items.find((item) => item.itemId === told.itemId);
       assert.strictEqual(delivered?.state, "delivered");
       assert.strictEqual(delivered?.about, request.itemId);
+      assert.strictEqual(delivered?.zenContext, request.text);
 
       yield* infos.markSeen([told.itemId]);
       // Seen once is seen on every client: the state lives on the server.

@@ -102,6 +102,7 @@ const Row = Schema.Struct({
   source: InfoItemSource,
   threadId: Schema.NullOr(ThreadId),
   about: Schema.NullOr(OpenItemId),
+  zenContext: Schema.NullOr(Schema.String),
   key: Schema.NullOr(Schema.String),
   optionsJson: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
@@ -147,6 +148,7 @@ const toItem = (row: Row): InfoItem => {
     text: row.text,
     source: row.source,
     threadId: row.threadId,
+    ...(row.zenContext === null ? {} : { zenContext: row.zenContext }),
     ...(row.about === null ? {} : { about: row.about }),
     ...(row.key === null ? {} : { key: row.key }),
     ...(options?._tag === "Some" ? { options: options.value } : {}),
@@ -491,6 +493,9 @@ const make = Effect.gen(function* () {
   const itemColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_items)`;
   const turnColumns = yield* sql<{ readonly name: string }>`PRAGMA table_info(info_turns)`;
   yield* Effect.all([
+    itemColumns.some(({ name }) => name === "zen_context")
+      ? Effect.void
+      : sql`ALTER TABLE info_items ADD COLUMN zen_context TEXT`,
     // Who set an eta: only an agent's own is held against it when it passes.
     itemColumns.some(({ name }) => name === "eta_source")
       ? Effect.void
@@ -546,7 +551,7 @@ const make = Effect.gen(function* () {
 
   const columns = sql`
     item_id AS "itemId", kind, text, source, thread_id AS "threadId",
-    about_item_id AS "about", key, options_json AS "optionsJson", url, step, eta,
+    about_item_id AS "about", zen_context AS "zenContext", key, options_json AS "optionsJson", url, step, eta,
     eta_kind AS "etaKind", eta_history_json AS "etaHistoryJson", created_at AS "createdAt",
     delivered_at AS "deliveredAt", seen_at AS "seenAt", done_at AS "doneAt", answer,
     ended_at AS "endedAt", withdrawn_at AS "withdrawnAt", withdrawn_by AS "withdrawnBy",
@@ -723,6 +728,7 @@ const make = Effect.gen(function* () {
             source: source ?? "agent",
             thread_id: threadId,
             about_item_id: input.about ?? null,
+            zen_context: input.zenContext ?? null,
             key: key ?? null,
             options_json: input.options === undefined ? null : encodeJson(input.options),
             url: input.url ?? null,
