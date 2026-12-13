@@ -468,7 +468,7 @@ export function ZenOverviewRow({
         "group/row relative flex flex-col gap-3.5",
         top?.type === "decide" &&
           top.open &&
-          "sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:items-start sm:gap-x-8 sm:[&>*:not([data-zen-context])]:col-start-1",
+          "sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:auto-rows-min sm:items-start sm:gap-x-8 sm:[&>*:not([data-zen-context])]:col-start-1",
       )}
     >
       {/* An archived or deleted session has nothing to open; only what it owes stays. */}

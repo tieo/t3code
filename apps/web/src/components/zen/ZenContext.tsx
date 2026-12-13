@@ -141,6 +141,12 @@ export function ZenFollowUp({
           disabled={locked}
           value={reply}
           onChange={(event) => onTextChange(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.currentTarget.form?.requestSubmit();
+            }
+          }}
         />
       </div>
       <span className="contents" data-zen-dictate="">
@@ -201,29 +207,37 @@ export function ZenDecisionContext({
   const items = useThreadVisibleTurnItems(ref);
   const openUrl = useOpenItemUrl(item.environmentId);
   // Only a matching decision can establish which turn's words and pages belong here.
-  const matches = items.filter(({ item: call }) => {
-    if (call.type !== "dynamic_tool" || !call.toolName?.endsWith("tell_user")) return false;
-    const input = call.input;
-    return (
-      typeof input === "object" &&
-      input !== null &&
-      "kind" in input &&
-      input.kind === "decide" &&
-      "text" in input &&
-      input.text === item.text &&
-      "options" in input &&
-      JSON.stringify(input.options) === JSON.stringify(item.options)
-    );
+  const at = items.findLastIndex(({ item: call }) => {
+    if (call.type !== "dynamic_tool" || !call.toolName?.endsWith("tell_user") || !call.runId)
+      return false;
+    const output = call.output;
+    if (!output || typeof output !== "object" || !("content" in output)) return false;
+    const content = output.content;
+    return typeof content === "string" && content.includes(JSON.stringify(item.itemId));
   });
-  const match = matches.length === 1 ? matches[0] : undefined;
-  const turn = readLatestTurn(
-    match
-      ? items
-          .slice(0, items.indexOf(match))
-          .filter((entry) => entry.item.runId === match.item.runId)
-      : [],
+  const match = items[at];
+  const before = match
+    ? items.slice(0, at).filter((entry) => entry.item.runId === match.item.runId)
+    : [];
+  const previous = before.findLastIndex(
+    ({ item: call }) =>
+      call.type === "dynamic_tool" &&
+      call.toolName?.endsWith("tell_user") &&
+      typeof call.input === "object" &&
+      call.input !== null &&
+      "kind" in call.input &&
+      call.input.kind === "decide",
   );
+  const turn = readLatestTurn(before.slice(previous + 1));
   const source = row.top?.sourceText ?? turn.userMessage?.text;
+  const request = item.about
+    ? row.items.find((entry) => entry.openItem?.itemId === item.about)?.text
+    : undefined;
+  const examples = item.zenContext
+    ?.split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const comparison = examples && examples.length === item.options?.length && examples.length > 1;
   return (
     <aside
       data-zen-context=""
@@ -248,7 +262,26 @@ export function ZenDecisionContext({
         ) : null}
       </div>
       <div className="max-h-[28dvh] space-y-3 overflow-y-auto wrap-anywhere">
-        {source ? (
+        {request && request !== source ? (
+          <blockquote className="mb-3 border-s-2 border-foreground/20 ps-3">
+            <ZenWords text={request} threadRef={ref} />
+          </blockquote>
+        ) : null}
+        {comparison ? (
+          <ol className="grid gap-3">
+            {examples.map((line, i) => (
+              <li
+                className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-3"
+                key={item.options?.[i]}
+              >
+                <span className="grid size-6 place-items-center rounded-full border border-border font-mono text-xs">
+                  {i + 1}
+                </span>
+                <ZenWords text={line} threadRef={ref} />
+              </li>
+            ))}
+          </ol>
+        ) : source ? (
           <blockquote className="border-s-2 border-foreground/20 ps-3">
             <ZenWords text={source} threadRef={ref} />
           </blockquote>
