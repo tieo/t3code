@@ -360,6 +360,10 @@ export class InfoItems extends Context.Service<
       threadId: ThreadId,
       runId: string,
     ) => Effect.Effect<{ readonly model: string } | null, InfoItemsStorageError>;
+    readonly retireCompletedDelegateStatus: (
+      itemId: InfoItemId,
+    ) => Effect.Effect<void, InfoItemsStorageError>;
+    readonly statusStillDue: (itemId: InfoItemId) => Effect.Effect<boolean, InfoItemsStorageError>;
     /**
      * Slots past their own eta and open items past their waitUntil that were not alerted yet.
      * Listing claims nothing; `claimOverdue` does once the alert went out. A wait that had already
@@ -513,6 +517,9 @@ const make = Effect.gen(function* () {
     itemColumns.some(({ name }) => name === "created_by")
       ? Effect.void
       : sql`ALTER TABLE info_items ADD COLUMN created_by TEXT`,
+    itemColumns.some(({ name }) => name === "status_correlation")
+      ? Effect.void
+      : sql`ALTER TABLE info_items ADD COLUMN status_correlation TEXT`,
     // The row an `ended` call inserts to close a key: not a card, kept for run lengths.
     itemColumns.some(({ name }) => name === "is_end")
       ? Effect.void
@@ -724,6 +731,7 @@ const make = Effect.gen(function* () {
             thread_id: threadId,
             about_item_id: input.about ?? null,
             key: key ?? null,
+            status_correlation: isStatus ? (input.key ?? null) : null,
             options_json: input.options === undefined ? null : encodeJson(input.options),
             url: input.url ?? null,
             step: input.step ?? null,
@@ -737,6 +745,17 @@ const make = Effect.gen(function* () {
             ended_at: input.ended === true ? at : null,
             is_end: input.ended === true ? 1 : 0,
           })}`;
+          if (
+            threadId !== null &&
+            input.kind === "result" &&
+            input.key !== undefined &&
+            !input.ended
+          ) {
+            yield* sql`UPDATE info_items SET ended_at = ${at}, withdrawn_at = ${at}, withdrawn_by = ${caller.by}
+              WHERE key = ${statusKey(threadId)} AND thread_id = ${threadId} AND kind = 'status'
+                AND status_correlation = ${input.key} AND created_by = ${caller.by}
+                AND created_at <= ${at} AND replaced_by IS NULL AND ended_at IS NULL`;
+          }
           // A phone step has no Done: the session telling anything but a decision has moved on.
           if (threadId !== null && input.kind !== "decide") {
             yield* sql`UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}),
@@ -1064,6 +1083,15 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("read turns in")),
   );
 
+  const openStatus = sql`(about_item_id IS NULL OR EXISTS
+    (SELECT 1 FROM open_items o WHERE o.item_id = info_items.about_item_id AND o.closed_at IS NULL))`;
+  const statusStillDue = (itemId: InfoItemId) =>
+    sql`SELECT 1 FROM info_items WHERE item_id = ${itemId} AND kind = 'status'
+        AND replaced_by IS NULL AND ended_at IS NULL AND overdue_at IS NULL AND ${openStatus}`.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.mapError(storageError("check overdue status")),
+    );
+
   const overdue = Effect.fn("InfoItems.overdue")(
     function* () {
       const at = yield* now;
@@ -1077,6 +1105,7 @@ const make = Effect.gen(function* () {
           sql`eta < ${at}`,
           sql`eta >= ${overdueBaseline}`,
           sql`eta_source = 'agent'`,
+          sql`(kind != 'status' OR ${openStatus})`,
         ]),
         sql`ORDER BY created_at, rowid`,
       );
@@ -1201,6 +1230,48 @@ const make = Effect.gen(function* () {
     `;
     if (rows.length > 0) yield* changed;
   });
+
+  const retireCompletedDelegateStatus = Effect.fn("InfoItems.retireCompletedDelegateStatus")(
+    function* (itemId: InfoItemId) {
+      // The jobs service owns this optional table. Without it there is no proof of idle work.
+      if (!(yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='t3_jobs'`).length)
+        return;
+      // Agent statuses can lack a run id. Require a completed task covering the time of the
+      // status, with delivery confirmed by the parent, before retiring just that status.
+      yield* endWhere(
+        sql.and([
+          sql`item_id = ${itemId} AND overdue_at IS NULL`,
+          sql`kind = 'status' AND about_item_id IS NULL AND key = 'status:' || thread_id
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs r
+            JOIN orchestration_v2_projection_subagents s
+              ON s.subagent_id = json_extract(r.payload_json, '$.delegatedTaskId')
+              AND s.child_thread_id = r.thread_id
+            WHERE r.thread_id = info_items.thread_id
+              AND r.requested_at <= info_items.created_at AND r.completed_at >= info_items.created_at
+              AND r.status = 'completed' AND s.origin = 'app_owned' AND s.status = 'completed'
+              AND s.completed_at IS NOT NULL AND s.completion_delivery_state IN ('delivered', 'acknowledged')
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs active
+            WHERE active.thread_id = info_items.thread_id AND active.completed_at IS NULL
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_subagents child
+            WHERE (child.thread_id = info_items.thread_id OR child.child_thread_id = info_items.thread_id)
+              AND child.completed_at IS NULL
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM t3_jobs j WHERE j.thread_id = info_items.thread_id
+              AND (j.ended_at IS NULL OR j.wake = 'pending')
+          )`,
+        ]),
+        false,
+        "t3:delegate-completed",
+      );
+    },
+    Effect.mapError(storageError("retire completed delegate status in")),
+  );
 
   const endPastPhoneSteps = Effect.fn("InfoItems.endPastPhoneSteps")(
     function* () {
@@ -1564,6 +1635,8 @@ const make = Effect.gen(function* () {
     recordFeltMiss,
     previousTurnUntold,
     overdue,
+    retireCompletedDelegateStatus,
+    statusStillDue,
     claimOverdue,
     recordLapsedSecret,
     endLapsedSecrets,

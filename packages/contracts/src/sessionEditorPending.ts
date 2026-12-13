@@ -19,6 +19,8 @@ export type SessionEditorApplyMode = typeof SessionEditorApplyMode.Type;
 export const SessionEditorArmApplyInput = Schema.Struct({
   threadId: ThreadId,
   mode: SessionEditorApplyMode,
+  /** Null requires an empty slot. An id replaces only the observed batch. */
+  expectedArmId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   /** The revision the editor read the changes at. */
   revision: Schema.String,
   operations: Schema.Array(SessionEditorOperation),
@@ -35,13 +37,19 @@ export const SessionEditorArmApplyResult = Schema.Struct({
 });
 export type SessionEditorArmApplyResult = typeof SessionEditorArmApplyResult.Type;
 
-export const SessionEditorDisarmApplyInput = Schema.Struct({ threadId: ThreadId });
+export const SessionEditorDisarmApplyInput = Schema.Struct({
+  threadId: ThreadId,
+  armId: Schema.optional(Schema.String),
+});
 export type SessionEditorDisarmApplyInput = typeof SessionEditorDisarmApplyInput.Type;
 
 export const SessionEditorDisarmApplyResult = Schema.Struct({ disarmed: Schema.Boolean });
 export type SessionEditorDisarmApplyResult = typeof SessionEditorDisarmApplyResult.Type;
 
-export const SessionEditorGetPendingApplyInput = Schema.Struct({ threadId: ThreadId });
+export const SessionEditorGetPendingApplyInput = Schema.Struct({
+  threadId: ThreadId,
+  includeChanges: Schema.optional(Schema.Boolean),
+});
 export type SessionEditorGetPendingApplyInput = typeof SessionEditorGetPendingApplyInput.Type;
 
 export const SessionEditorPendingApply = Schema.Struct({
@@ -50,12 +58,15 @@ export const SessionEditorPendingApply = Schema.Struct({
   state: Schema.Literals(["armed", "firing", "refused"]),
   reason: Schema.NullOr(Schema.String),
   operationCount: NonNegativeInt,
+  operations: Schema.optional(Schema.Array(SessionEditorOperation)),
+  revision: Schema.optional(Schema.String),
   armedAt: NonNegativeInt,
 });
 export type SessionEditorPendingApply = typeof SessionEditorPendingApply.Type;
 
 export const SessionEditorGetPendingApplyResult = Schema.Struct({
   pending: Schema.NullOr(SessionEditorPendingApply),
+  lastAppliedArmId: Schema.optional(Schema.String),
   route: SessionEditorRoute,
   turnRunning: Schema.Boolean,
 });

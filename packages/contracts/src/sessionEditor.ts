@@ -7,11 +7,17 @@ export const SessionEditorEntryKind = Schema.Literals([
   "tool_call",
   "tool_result",
   "compaction",
+  "reasoning",
 ]);
 export type SessionEditorEntryKind = typeof SessionEditorEntryKind.Type;
 
 export const SessionEditorRow = Schema.Struct({
   uuid: Schema.String,
+  fingerprint: Schema.optional(Schema.String),
+  messageId: Schema.optional(Schema.String),
+  itemId: Schema.optional(Schema.String),
+  portable: Schema.optional(Schema.Boolean),
+  editable: Schema.optional(Schema.Boolean),
   kind: SessionEditorEntryKind,
   /** At most 1,500 characters; the whole text comes from `sessionEditor.readEntry`. */
   text: Schema.String,
@@ -30,10 +36,15 @@ export const SessionEditorCopy = Schema.Struct({
 export type SessionEditorCopy = typeof SessionEditorCopy.Type;
 
 export const SessionEditorOperation = Schema.Union([
-  Schema.TaggedStruct("edit", { uuid: Schema.String, text: Schema.String }),
-  Schema.TaggedStruct("delete", { uuid: Schema.String }),
+  Schema.TaggedStruct("edit", {
+    expected: Schema.optional(Schema.String),
+    uuid: Schema.String,
+    text: Schema.String,
+  }),
+  Schema.TaggedStruct("delete", { expected: Schema.optional(Schema.String), uuid: Schema.String }),
   Schema.TaggedStruct("insert", {
     afterUuid: Schema.String,
+    expected: Schema.optional(Schema.String),
     role: Schema.Literals(["user", "assistant"]),
     text: Schema.String,
   }),
@@ -50,6 +61,7 @@ export type SessionEditorReadInput = typeof SessionEditorReadInput.Type;
 export const SessionEditorReadResult = Schema.Struct({
   /** Changes with every write to the file; `apply` refuses a different one. */
   revision: Schema.String,
+  route: Schema.optional(Schema.Literals(["in_place", "fallback"])),
   /** Newest first. */
   rows: Schema.Array(SessionEditorRow),
   nextBefore: Schema.NullOr(NonNegativeInt),
@@ -83,6 +95,7 @@ export type SessionEditorApplyResult = typeof SessionEditorApplyResult.Type;
 export const SessionEditorPutBackInput = Schema.Struct({
   threadId: ThreadId,
   copyId: TrimmedNonEmptyString,
+  revision: Schema.optional(Schema.String),
 });
 export type SessionEditorPutBackInput = typeof SessionEditorPutBackInput.Type;
 
@@ -95,6 +108,7 @@ export const SessionEditorErrorReason = Schema.Literals([
   "running",
   "conflict",
   "disk-space",
+  "over-budget",
   "unknown-entry",
   "broken-chain",
   "not-editable",
