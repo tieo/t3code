@@ -394,154 +394,160 @@ const make = Effect.gen(function* () {
     await writeSnapshot(copiesDir(threadId), digest(copy.id), snapshot);
     return copy;
   };
-  const apply = Effect.fn("SessionEditor.apply")(function* (input: SessionEditorApplyInput) {
-    const { threadId } = input;
-    const location = yield* locate(threadId);
-    const { path, nativeId, writer } = location;
-    const current = yield* conversation(location);
-    if (current.revision !== input.revision)
-      return yield* failure("conflict", "The conversation changed since it was read.");
-    const originals = new Map<string, string>();
-    const byId = new Map(current.rows.map((row) => [row.uuid, row]));
-    const operations: SessionEditorOperation[] = [];
-    const deleted = new Set(
-      input.operations.flatMap((op) => (op._tag === "delete" ? [op.uuid] : [])),
-    );
-    if (input.operations.some((op) => op._tag === "insert" && deleted.has(op.afterUuid)))
-      return yield* failure("not-editable", "An inserted message needs its original anchor.");
-    let portable = path === null;
-    let nativeOnly = false;
-    for (const operation of input.operations) {
-      const id = operation._tag === "insert" ? operation.afterUuid : operation.uuid;
-      const row = byId.get(id);
-      if (!row) return yield* failure("unknown-entry", "The selected entry no longer exists.");
-      if (operation.expected !== undefined && operation.expected !== row.fingerprint)
-        return yield* failure("conflict", "The selected entry changed since it was read.");
-      if (operation._tag === "edit" && row.editable === false)
-        return yield* failure("not-editable", "This entry can only be deleted.");
-      if (row.portable) portable = true;
-      if (!row.itemId) nativeOnly = true;
-      const target = row.itemId ?? id;
-      if (row.itemId) originals.set(target, current.texts.get(target) ?? "");
-      operations.push(
-        operation._tag === "insert"
-          ? { ...operation, afterUuid: target }
-          : { ...operation, uuid: target },
+  const apply = Effect.fn("SessionEditor.apply")(
+    function* (input: SessionEditorApplyInput) {
+      const { threadId } = input;
+      const location = yield* locate(threadId);
+      const { path, nativeId, writer } = location;
+      const current = yield* conversation(location);
+      if (current.revision !== input.revision)
+        return yield* failure("conflict", "The conversation changed since it was read.");
+      const originals = new Map<string, string>();
+      const byId = new Map(current.rows.map((row) => [row.uuid, row]));
+      const operations: SessionEditorOperation[] = [];
+      const deleted = new Set(
+        input.operations.flatMap((op) => (op._tag === "delete" ? [op.uuid] : [])),
       );
-    }
-    if (!operations.length || (portable && nativeOnly))
-      return yield* failure("not-editable", "Apply provider-only entries separately.");
-    const plan = yield* transcriptRecord.prepare(location.state, operations, originals);
-    if (portable) {
-      if (plan.unmatched)
-        return yield* failure(
-          "unknown-entry",
-          "A selected entry no longer belongs to this conversation.",
+      if (input.operations.some((op) => op._tag === "insert" && deleted.has(op.afterUuid)))
+        return yield* failure("not-editable", "An inserted message needs its original anchor.");
+      let portable = path === null;
+      let nativeOnly = false;
+      for (const operation of input.operations) {
+        const id = operation._tag === "insert" ? operation.afterUuid : operation.uuid;
+        const row = byId.get(id);
+        if (!row) return yield* failure("unknown-entry", "The selected entry no longer exists.");
+        if (operation.expected !== undefined && operation.expected !== row.fingerprint)
+          return yield* failure("conflict", "The selected entry changed since it was read.");
+        if (operation._tag === "edit" && row.editable === false)
+          return yield* failure("not-editable", "This entry can only be deleted.");
+        if (row.portable) portable = true;
+        if (!row.itemId) nativeOnly = true;
+        const target = row.itemId ?? id;
+        if (row.itemId) originals.set(target, current.texts.get(target) ?? "");
+        operations.push(
+          operation._tag === "insert"
+            ? { ...operation, afterUuid: target }
+            : { ...operation, uuid: target },
         );
-      const size = measureHandoff(location.state, plan, budget);
-      if (size.omitted > 0)
+      }
+      if (!operations.length || (portable && nativeOnly))
+        return yield* failure("not-editable", "Apply provider-only entries separately.");
+      const plan = yield* transcriptRecord.prepare(location.state, operations, originals);
+      if (portable) {
+        if (plan.unmatched)
+          return yield* failure(
+            "unknown-entry",
+            "A selected entry no longer belongs to this conversation.",
+          );
+        const size = measureHandoff(location.state, plan, budget);
+        if (size.omitted > 0)
+          return yield* failure(
+            "over-budget",
+            `The edited conversation needs ${size.bytes} bytes. The handoff limit is ${size.budget} bytes.`,
+          );
+      }
+      yield* prepareWrite(location, threadId);
+      const nowMs = yield* Clock.currentTimeMillis;
+      const makeCopy = () => copyCurrent(location, threadId, portable);
+      const copy =
+        portable || path === null
+          ? yield* attempt("Saving the original conversation", makeCopy)
+          : (yield* attempt("Writing the transcript", (signal) => {
+              const values = {
+                path,
+                expectedRevision: input.revision,
+                operations: input.operations,
+                makeCopy,
+                signal,
+              };
+              return writer
+                ? applyWithWriter({
+                    ...values,
+                    writer,
+                    nowMs,
+                    newId: () => SecureRandom.uuidV4Unsafe(),
+                  })
+                : applyToFile(values);
+            })).copy;
+      if (nativeId && !portable) markTranscriptEdited(nativeId);
+      const recorded = yield* transcriptRecord.record({
+        threadId,
+        plan,
+        copies: [copy],
+        ...(!portable ? { rewrittenProviderId: location.providerThread.id } : {}),
+      });
+      if (!recorded)
         return yield* failure(
-          "over-budget",
-          `The edited conversation needs ${size.bytes} bytes. The handoff limit is ${size.budget} bytes.`,
+          "failed",
+          "The timeline could not be updated. The original is in History.",
         );
-    }
-    yield* prepareWrite(location, threadId);
-    const nowMs = yield* Clock.currentTimeMillis;
-    const makeCopy = () => copyCurrent(location, threadId, portable);
-    const copy =
-      portable || path === null
-        ? yield* attempt("Saving the original conversation", makeCopy)
-        : (yield* attempt("Writing the transcript", (signal) => {
-            const values = {
-              path,
-              expectedRevision: input.revision,
-              operations: input.operations,
-              makeCopy,
-              signal,
-            };
-            return writer
-              ? applyWithWriter({
-                  ...values,
-                  writer,
-                  nowMs,
-                  newId: () => SecureRandom.uuidV4Unsafe(),
-                })
-              : applyToFile(values);
-          })).copy;
-    if (nativeId && !portable) markTranscriptEdited(nativeId);
-    const recorded = yield* transcriptRecord.record({
-      threadId,
-      plan,
-      copies: [copy],
-      ...(!portable ? { rewrittenProviderId: location.providerThread.id } : {}),
-    });
-    if (!recorded)
-      return yield* failure(
-        "failed",
-        "The timeline could not be updated. The original is in History.",
-      );
-    const revision =
-      portable || path === null
-        ? (yield* status(threadId)).revision!
-        : revisionOf(yield* attempt("Reading the revision", () => NodeFSP.stat(path)));
-    return { revision, copy };
-  });
+      const revision =
+        portable || path === null
+          ? (yield* status(threadId)).revision!
+          : revisionOf(yield* attempt("Reading the revision", () => NodeFSP.stat(path)));
+      return { revision, copy };
+    },
+    (effect, input) => executor.withLock(input.threadId, effect),
+  );
 
-  const putBack = Effect.fn("SessionEditor.putBack")(function* (input: SessionEditorPutBackInput) {
-    const { threadId, copyId } = input;
-    const location = yield* locate(threadId);
-    const { path, nativeId, state } = location;
-    const revision = (yield* status(threadId)).revision!;
-    if (input.revision !== undefined && input.revision !== revision)
-      return yield* failure("conflict", "The conversation changed since it was read.");
-    const portable = copyId.startsWith("timeline.");
-    if (!(yield* listCopies(threadId, portable ? null : path)).some((copy) => copy.id === copyId))
-      return yield* failure("unknown-entry", "That copy does not belong to this conversation.");
-    const snapshot = yield* attempt("Reading the saved conversation", async () => {
-      const file = NodePath.join(copiesDir(threadId), portable ? copyId : digest(copyId));
-      // Timestamped copies predate timeline snapshots. Only those can restore
-      // the provider file alone. A missing companion for a new copy is an error.
-      if (!portable && /\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.editor-copy$/.test(copyId))
-        return null;
-      return readSnapshot(file);
-    });
-    if (snapshot && snapshot.lineage !== snapshotOf(state).lineage)
-      return yield* failure(
-        "conflict",
-        "New turns have changed this conversation since the copy was made.",
+  const putBack = Effect.fn("SessionEditor.putBack")(
+    function* (input: SessionEditorPutBackInput) {
+      const { threadId, copyId } = input;
+      const location = yield* locate(threadId);
+      const { path, nativeId, state } = location;
+      const revision = (yield* status(threadId)).revision!;
+      if (input.revision !== undefined && input.revision !== revision)
+        return yield* failure("conflict", "The conversation changed since it was read.");
+      const portable = copyId.startsWith("timeline.");
+      if (!(yield* listCopies(threadId, portable ? null : path)).some((copy) => copy.id === copyId))
+        return yield* failure("unknown-entry", "That copy does not belong to this conversation.");
+      const snapshot = yield* attempt("Reading the saved conversation", async () => {
+        const file = NodePath.join(copiesDir(threadId), portable ? copyId : digest(copyId));
+        // Timestamped copies predate timeline snapshots. Only those can restore
+        // the provider file alone. A missing companion for a new copy is an error.
+        if (!portable && /\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.editor-copy$/.test(copyId))
+          return null;
+        return readSnapshot(file);
+      });
+      if (snapshot && snapshot.lineage !== snapshotOf(state).lineage)
+        return yield* failure(
+          "conflict",
+          "New turns have changed this conversation since the copy was made.",
+        );
+      yield* prepareWrite(location, threadId);
+      const copy = yield* attempt("Saving the current conversation", () =>
+        copyCurrent(location, threadId, portable),
       );
-    yield* prepareWrite(location, threadId);
-    const copy = yield* attempt("Saving the current conversation", () =>
-      copyCurrent(location, threadId, portable),
-    );
-    if (!portable && path !== null) {
-      yield* attempt("Restoring the copy", (signal) =>
-        withPathLock(path, () =>
-          replaceFile({
-            path,
-            expectedRevision: revision,
-            signal,
-            write: (temporary) =>
-              NodeFSP.copyFile(
-                NodePath.join(NodePath.dirname(path), copyId),
-                temporary,
-                NodeFS.constants.COPYFILE_EXCL,
-              ),
-          }),
-        ),
-      );
-      if (nativeId) markTranscriptEdited(nativeId);
-    }
-    if (!snapshot) return { revision: (yield* status(threadId)).revision! };
-    const recorded = yield* transcriptRecord.record({
-      threadId,
-      copies: [copy],
-      plan: restorePlan(snapshotOf(state), snapshot),
-      ...(!portable ? { rewrittenProviderId: location.providerThread.id } : {}),
-    });
-    if (!recorded) return yield* failure("failed", "The timeline could not be restored.");
-    return { revision: (yield* status(threadId)).revision! };
-  });
+      if (!portable && path !== null) {
+        yield* attempt("Restoring the copy", (signal) =>
+          withPathLock(path, () =>
+            replaceFile({
+              path,
+              expectedRevision: revision,
+              signal,
+              write: (temporary) =>
+                NodeFSP.copyFile(
+                  NodePath.join(NodePath.dirname(path), copyId),
+                  temporary,
+                  NodeFS.constants.COPYFILE_EXCL,
+                ),
+            }),
+          ),
+        );
+        if (nativeId) markTranscriptEdited(nativeId);
+      }
+      if (!snapshot) return { revision: (yield* status(threadId)).revision! };
+      const recorded = yield* transcriptRecord.record({
+        threadId,
+        copies: [copy],
+        plan: restorePlan(snapshotOf(state), snapshot),
+        ...(!portable ? { rewrittenProviderId: location.providerThread.id } : {}),
+      });
+      if (!recorded) return yield* failure("failed", "The timeline could not be restored.");
+      return { revision: (yield* status(threadId)).revision! };
+    },
+    (effect, input) => executor.withLock(input.threadId, effect),
+  );
   const status = Effect.fn("SessionEditor.status")(function* (
     threadId: ThreadId,
     includeRevision = true,
@@ -558,8 +564,8 @@ const make = Effect.gen(function* () {
     read,
     readEntry,
     status,
-    apply: (input) => executor.withLock(input.threadId, apply(input)),
-    putBack: (input) => executor.withLock(input.threadId, putBack(input)),
+    apply,
+    putBack,
   });
 });
 
