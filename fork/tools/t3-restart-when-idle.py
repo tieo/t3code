@@ -5,7 +5,7 @@ A deploy does not restart the T3 Code server (restartIfChanged = false), since
 that interrupts active turns and holds every busy thread's queue for a person
 to release. Each minute this compares the program the running server was
 started from (and the --env values it was given) with what the unit names now,
-and restarts the unit when they differ and no run is queued or under way.
+and restarts the unit when they differ and no run is ready or under way.
 While runs are active it keeps the pending mark, whose age
 t3-restart-monitor reports, logs once an hour that it still waits, and restarts
 anyway only once the build has waited --restart-after minutes, an option for
@@ -82,7 +82,12 @@ def active_runs(db: str) -> int:
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
     try:
         marks = ",".join("?" * len(ACTIVE))
-        return con.execute(f"SELECT count(*) FROM orchestration_v2_projection_runs WHERE status IN ({marks})", ACTIVE).fetchone()[0]
+        return con.execute(
+            f"""SELECT count(*) FROM orchestration_v2_projection_runs
+                WHERE status IN ({marks})
+                  AND NOT (status = 'queued' AND json_type(payload_json, '$.queueHeld') IS 'true')""",
+            ACTIVE,
+        ).fetchone()[0]
     finally:
         con.close()
 
