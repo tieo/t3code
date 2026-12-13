@@ -467,7 +467,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
         )}
         {!queueOpen &&
         (topic || cursor.later.some((key) => topics.some((row) => row.key === key))) ? (
-          <footer className="relative mx-auto mb-4 mt-2 flex min-h-13 w-[calc(100%-2rem)] max-w-140 shrink-0 items-center justify-between gap-1 rounded-3xl border border-input bg-card p-1.5 focus-within:ring-2 focus-within:ring-ring/40 sm:mb-7">
+          <footer className="relative mx-auto mb-4 mt-2 flex min-h-13 w-[calc(100%-2rem)] max-w-140 shrink-0 items-center justify-between gap-1 rounded-3xl border border-input bg-card p-1.5 focus-within:ring-2 focus-within:ring-ring/40 focus-within:ring-inset sm:mb-7">
             {cursor.later.some((key) => topics.some((row) => row.key === key)) ? (
               <Button size="sm" variant="ghost" onClick={() => move("undo")}>
                 <UndoIcon />
