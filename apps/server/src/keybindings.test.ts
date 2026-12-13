@@ -260,6 +260,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     return Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
       yield* writeKeybindingsConfig(keybindingsConfigPath, [
+        { key: "mod+b", command: "sidebar.toggle" },
         { key: "mod+j", command: "script.custom-action.run" },
       ]);
 
@@ -275,6 +276,12 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           message.includes("skipping default keybinding due to shortcut conflict"),
         ),
       );
+      assert.isFalse(
+        messages.some((message) =>
+          message.includes("default keybinding rule already defined in user config"),
+        ),
+      );
+      assert.strictEqual(persisted.filter((entry) => entry.command === "sidebar.toggle").length, 1);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(layerKeybindings(), Logger.layer([logger], { mergeWithExisting: false })),
