@@ -3,6 +3,7 @@ import type {
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
@@ -72,4 +73,89 @@ export function queuedRunsInDeliveryOrder(
     ordered.push(next.run);
     next.lane.index += 1;
   }
+}
+
+function jobReceipt(
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage | undefined,
+) {
+  if (
+    !message ||
+    message.runId !== run.id ||
+    message.threadId !== run.threadId ||
+    !/^message:t3-job:t3job-[a-f0-9]{12}$/.test(message.id) ||
+    message.creationSource !== "server" ||
+    message.createdBy !== "agent" ||
+    message.notification?.source.kind !== "command" ||
+    message.notification.detail !== message.text ||
+    (message.notification.outcome !== "completed" && message.notification.outcome !== "failed") ||
+    message.context ||
+    message.attachments.length ||
+    message.editedAt ||
+    message.senderThreadId ||
+    run.status !== "queued" ||
+    run.queueHeld ||
+    run.explicitQueue ||
+    run.queueHoldReason ||
+    run.startedAt !== null ||
+    run.restartContinuationOfRunId ||
+    run.manualContinuationOfRunId ||
+    run.usageLimitContinuationOfRunId ||
+    run.freshContext ||
+    run.outputSchema ||
+    run.modelPickBasis ||
+    run.fullModelPick ||
+    run.ignoredModelPick ||
+    run.steerWhenReadyRunId
+  )
+    return undefined;
+  return message.notification;
+}
+
+export function queuedJobBatch(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  head: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage,
+) {
+  const first = jobReceipt(head, message);
+  if (!first) return undefined;
+  const queue = queuedRunsInDeliveryOrder(projection);
+  const start = queue.findIndex((run) => run.id === head.id);
+  if (start < 0 || start + 1 === queue.length) return undefined;
+  const messages = new Map(projection.messages.map((m) => [m.id, m]));
+  const absorbed: OrchestrationV2Run[] = [];
+  const texts = [message.text];
+  let failed = first.outcome === "failed";
+  let bytes = Buffer.byteLength(message.text);
+  for (const run of queue.slice(start + 1)) {
+    const next = messages.get(run.userMessageId);
+    const receipt = jobReceipt(run, next);
+    if (
+      !next ||
+      !receipt ||
+      next.followsThreadSelection !== message.followsThreadSelection ||
+      run.providerInstanceId !== head.providerInstanceId ||
+      !modelSelectionsEqual(head.modelSelection, run.modelSelection)
+    )
+      break;
+    // Split bursts at a receipt boundary so an oversized log is never truncated.
+    bytes += 2 + Buffer.byteLength(next.text);
+    if (bytes > 64 * 1024) break;
+    texts.push(next.text);
+    failed ||= receipt.outcome === "failed";
+    absorbed.push(run);
+  }
+  if (!absorbed.length) return undefined;
+  const text = texts.join("\n\n");
+  const combined: OrchestrationV2ConversationMessage = {
+    ...message,
+    text,
+    notification: {
+      ...first,
+      outcome: failed ? "failed" : "completed",
+      summary: `${texts.length} T3 jobs ended`,
+      detail: text,
+    },
+  };
+  return { combined, absorbed };
 }
