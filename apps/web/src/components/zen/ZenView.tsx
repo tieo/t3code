@@ -449,7 +449,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                 data-zen-scroll=""
                 className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto"
               >
-                <div className="m-auto w-full max-w-[600px] px-5 py-5 sm:py-8">
+                <div className="m-auto w-full max-w-150 px-5 py-5 sm:py-8">
                   <TopicRow
                     later={later}
                     row={topic}
@@ -467,7 +467,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
         )}
         {!queueOpen &&
         (topic || cursor.later.some((key) => topics.some((row) => row.key === key))) ? (
-          <footer className="relative mx-auto mb-4 mt-2 flex min-h-[52px] w-[calc(100%-2rem)] max-w-[560px] shrink-0 items-center justify-between gap-1 rounded-3xl border border-input bg-card p-1.5 focus-within:ring-2 focus-within:ring-ring/40 sm:mb-7">
+          <footer className="relative mx-auto mb-4 mt-2 flex min-h-13 w-[calc(100%-2rem)] max-w-140 shrink-0 items-center justify-between gap-1 rounded-3xl border border-input bg-card p-1.5 focus-within:ring-2 focus-within:ring-ring/40 sm:mb-7">
             {cursor.later.some((key) => topics.some((row) => row.key === key)) ? (
               <Button size="sm" variant="ghost" onClick={() => move("undo")}>
                 <UndoIcon />
