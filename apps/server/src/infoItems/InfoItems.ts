@@ -299,6 +299,7 @@ export class InfoItems extends Context.Service<
      * Withdraws statuses whose eta passed long ago, and tells subscribers when a decision turned
      * old, since nothing else changes then.
      */
+    readonly syncJobStatuses: () => Effect.Effect<void, InfoItemsStorageError>;
     readonly sweepStale: () => Effect.Effect<void, InfoItemsStorageError>;
     readonly markDelivered: (
       itemIds: ReadonlyArray<InfoItemId>,
@@ -1538,6 +1539,37 @@ const make = Effect.gen(function* () {
   );
 
   let lastOldCount = 0;
+  const syncJobStatuses = Effect.fn("InfoItems.syncJobStatuses")(
+    function* () {
+      const at = yield* now;
+      const updated = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const ended = yield* sql`
+          UPDATE info_items SET ended_at = COALESCE(ended_at, ${at}),
+            withdrawn_at = COALESCE(withdrawn_at, ${at}), withdrawn_by = 't3:job-ended'
+          WHERE item_id GLOB 'info:job:*' AND kind = 'status' AND source = 't3'
+            AND replaced_by IS NULL AND (ended_at IS NULL OR withdrawn_by IN ('user','operator'))
+            AND NOT EXISTS (SELECT 1 FROM t3_jobs j
+              WHERE j.job_id = substr(info_items.item_id, 10) AND j.state = 'running')
+          RETURNING item_id`;
+          // The live key keeps manual updates ahead of jobs. The stable id prevents
+          // a dismissed or replaced job from reappearing on the next restart.
+          const added = yield* sql`
+          INSERT INTO info_items (item_id, kind, text, source, thread_id, key, created_at, created_by)
+          SELECT 'info:job:' || job_id, 'status', label, 't3', thread_id,
+            'status:' || thread_id, created_at, 'thread:' || thread_id
+          FROM t3_jobs WHERE state = 'running' AND receipt_only_on_success = 0
+            AND stop_reason IS NULL AND trim(label) != ''
+          ORDER BY created_at, rowid
+          ON CONFLICT DO NOTHING RETURNING item_id`;
+          return ended.length > 0 || added.length > 0;
+        }),
+      );
+      if (updated) yield* changed;
+    },
+    Effect.mapError(storageError("sync job statuses in")),
+  );
+
   const sweepStale = Effect.fn("InfoItems.sweepStale")(
     function* () {
       const at = yield* now;
@@ -1683,6 +1715,7 @@ const make = Effect.gen(function* () {
     withdraw,
     restore,
     listHistory,
+    syncJobStatuses,
     sweepStale,
     markDelivered,
     markSeen,

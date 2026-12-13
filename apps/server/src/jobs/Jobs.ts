@@ -31,6 +31,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as InfoItems from "../infoItems/InfoItems.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -256,6 +257,20 @@ const make = Effect.gen(function* () {
 
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 
+  const infos = yield* InfoItems.InfoItems;
+  // Reconcile on activation and transitions only. A failed projection must
+  // never turn a successful launch into a retry of the command.
+  let statusesPending = true;
+  const refreshStatuses = Effect.gen(function* () {
+    statusesPending = false;
+    yield* infos.syncJobStatuses().pipe(
+      Effect.catch((error) => {
+        statusesPending = true;
+        return Effect.logWarning("Could not sync T3 job statuses", { error: error.message });
+      }),
+    );
+  });
+
   const start: JobsShape["start"] = Effect.fn("Jobs.start")(function* (input) {
     if (
       !NodePath.isAbsolute(input.cwd) ||
@@ -376,6 +391,7 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.ignore),
       ),
     );
+    yield* refreshStatuses;
     return {
       jobId,
       outputPath: NodePath.join(dir, JOB_FILES.output),
@@ -427,6 +443,11 @@ const make = Effect.gen(function* () {
           THEN 'none' ELSE wake END
       WHERE job_id = ${row.job_id} AND state = 'running'`.pipe(
       Effect.mapError(storageError("update")),
+      Effect.tap(() =>
+        Effect.sync(() => {
+          statusesPending = true;
+        }),
+      ),
     );
 
   const settleRunning = Effect.fn("Jobs.settleRunning")(function* (row: JobRow) {
@@ -579,6 +600,7 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    if (statusesPending) yield* refreshStatuses;
     const owed = yield* sql<JobRow>`
       SELECT * FROM t3_jobs WHERE state != 'running' AND wake = 'pending'
         AND (wake_next_at IS NULL OR wake_next_at <= ${yield* now})`.pipe(
