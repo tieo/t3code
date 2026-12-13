@@ -3799,3 +3799,4 @@ it.effect.each(["thread.model-selection.set", "provider.switch"] as const)(
       assert.isUndefined(picked.thread.importedModelSelection);
       assert.deepEqual(picked.thread.modelSelection, modelSelection);
     }).pipe(Effect.provide(layerTest)),
+);
