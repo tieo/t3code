@@ -26,12 +26,11 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { formatDayAwareTimestamp } from "~/timestampFormat";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
-import { editZenDraft, sendZenDraft, useReading } from "../zen/zenReading";
-import { ZenOption } from "../zen/ZenOption";
+
 import { useZenNow } from "../zen/useZenQueue";
 import type { SeenTracker } from "./useSeen";
 
@@ -98,7 +97,7 @@ export function InfoTime({ at, className }: { at: string; className?: string }) 
 }
 
 /** Opens an item's link in the system browser. */
-function useOpenItemUrl(environmentId: EnvironmentId) {
+export function useOpenItemUrl(environmentId: EnvironmentId) {
   const open = useOpenInSystemBrowser(environmentId);
   // Only web pages: an agent's link never starts a call, an intent or an app.
   return (url: string) =>
@@ -234,13 +233,8 @@ export function InfoNeedActions({ item, later }: { item: ClientInfoItem; later: 
   const gt = useGT();
   const openUrl = useOpenItemUrl(item.environmentId);
   const [picked, setPicked] = useState<string | null>(null);
-  const answer = useAtomCommand(serverEnvironment.answerInfoItem);
+
   const markDone = useAtomCommand(serverEnvironment.markInfoItemsDone);
-  const key = JSON.stringify([item.environmentId, item.itemId]);
-  const draft = useReading((state) => state.drafts[key]);
-  const reply = draft?.reply ?? "";
-  const option = item.options?.find((value) => value === draft?.option);
-  const locked = draft?.status === "sending" || draft?.status === "sent";
   const done = async () => {
     setPicked("");
     const result = await markDone({
@@ -249,75 +243,7 @@ export function InfoNeedActions({ item, later }: { item: ClientInfoItem; later: 
     });
     if (result._tag === "Failure") setPicked(null);
   };
-  return item.kind === "decide" ? (
-    <div className="flex flex-col gap-2">
-      {item.options?.map((value, index) => (
-        <ZenOption
-          key={value}
-          index={index}
-          label={value}
-          recommended={index === 0}
-          certainty={null}
-          multiSelect={false}
-          state={option === value ? (draft?.status === "sending" ? "sending" : "picked") : "idle"}
-          disabled={locked}
-          onSelect={() =>
-            editZenDraft(key, {
-              option: option === value ? undefined : value,
-              reply: "",
-              status: undefined,
-            })
-          }
-        />
-      ))}
-      <form
-        className="flex flex-wrap gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (locked || (!option && !reply.trim())) return;
-          void sendZenDraft(
-            key,
-            () =>
-              answer({
-                environmentId: item.environmentId,
-                input: { itemId: item.itemId, ...(option ? { option } : { reply }) },
-              }),
-            { ...item, state: "done", answer: option ?? reply },
-          );
-        }}
-      >
-        <Input
-          size="sm"
-          value={reply}
-          disabled={locked}
-          placeholder={gt`Or write your own answer`}
-          aria-label={gt`Your own answer`}
-          onChange={(event) =>
-            editZenDraft(key, { reply: event.target.value, option: undefined, status: undefined })
-          }
-        />
-        {draft?.status ? (
-          <span role="status" className="text-sm">
-            {
-              {
-                sent: gt`Sent`,
-                sending: gt`Sending`,
-                failed: gt`Failed`,
-                unknown: gt`Delivery unknown`,
-              }[draft.status]
-            }
-          </span>
-        ) : null}
-        <Button type="submit" data-zen-primary="" disabled={locked || (!option && !reply.trim())}>
-          {draft?.status === "unknown"
-            ? gt`Retry (may duplicate)`
-            : draft?.status === "failed"
-              ? gt`Retry`
-              : gt`Send answer`}
-        </Button>
-      </form>
-    </div>
-  ) : item.url ? (
+  return item.url ? (
     // The session ends a phone step once the user has acted, so it has no Done; a step the
     // session never ends can still be dismissed from its menu.
     <div className="grid gap-2">

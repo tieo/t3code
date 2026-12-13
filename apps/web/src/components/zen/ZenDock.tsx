@@ -55,6 +55,7 @@ export function ZenDock({
     >
       {/* An editor surface of the dock, not a standalone field, so it is a raw textarea. */}
       <textarea
+        data-zen-question-input=""
         ref={textareaRef}
         rows={1}
         value={value}
