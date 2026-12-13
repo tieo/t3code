@@ -262,11 +262,6 @@ export function useZenOverview() {
   };
 }
 
-/** Sessions Zen walks through on start, for the entry button's badge. */
-export function useZenStartCount(): number {
-  return useZenOverview().overview.start;
-}
-
 export function useZenActionCount() {
   const { environments } = useZenMachines();
   const overview = useAtomValue(zenOverviewAtom(machinesKey(environments)));
