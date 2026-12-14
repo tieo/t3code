@@ -336,6 +336,27 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect(
+    "keeps a denied account unavailable across catalog probes and ignores old denials after sign in",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        const deny = yield* harness.provider.captureAccessDenial;
+        yield* deny;
+        yield* harness.provider.onSessionStarted(started, "/workspace");
+        yield* harness.provider.snapshot.refresh;
+        expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+          status: "error",
+          availability: "unavailable",
+          accessRecovery: { url: "https://antigravity.google.com/appeal" },
+        });
+        yield* harness.provider.onSignedIn;
+        yield* deny;
+        expect((yield* harness.provider.snapshot.getSnapshot).accessRecovery).toBeUndefined();
+      }),
+  );
   it.effect("offers Auto only while the signed-in session advertises agy's own Auto", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
