@@ -914,6 +914,10 @@ it.layer(layer)("InfoItems", (it) => {
         const first = yield* ask("Build the editor?");
         const second = yield* ask("Build the editor now?");
         assert.strictEqual(second.replaced?.itemId, first.itemId);
+        assert.strictEqual(
+          (yield* infos.answer(first.itemId, { option: "Build" }).pipe(Effect.flip))._tag,
+          "InfoItemRefusedError",
+        );
         const live = (yield* infos.listLive()).items.filter((item) => item.kind === "decide");
         assert.deepStrictEqual(
           live.map((item) => item.itemId),
@@ -924,6 +928,10 @@ it.layer(layer)("InfoItems", (it) => {
           input: { kind: "result", text: "Built.", key: "decide:editor", ended: true },
         });
         assert.strictEqual(ended.withdrawn?.itemId, second.itemId);
+        assert.strictEqual(
+          (yield* infos.answer(second.itemId, { reply: "Build" }).pipe(Effect.flip))._tag,
+          "InfoItemRefusedError",
+        );
         assert.deepStrictEqual(
           (yield* infos.listLive()).items.filter((item) => item.kind === "decide"),
           [],
@@ -1036,6 +1044,10 @@ it.layer(layer)("InfoItems", (it) => {
       yield* openItems.close({ itemId: request.itemId, resolution: "done" });
       const after = yield* ids();
       assert.notInclude(after, plain.itemId);
+      assert.strictEqual(
+        (yield* infos.answer(plain.itemId, { option: "A" }).pipe(Effect.flip))._tag,
+        "InfoItemRefusedError",
+      );
       assert.notInclude(after, keyed.itemId);
       assert.include(after, answer.itemId);
       yield* infos.markSeen([answer.itemId]);
@@ -1049,6 +1061,7 @@ it.layer(layer)("InfoItems", (it) => {
       // Reopening the request brings its cards back.
       yield* openItems.reopen({ itemId: request.itemId });
       assert.includeMembers(yield* ids(), [plain.itemId, keyed.itemId]);
+      yield* infos.answer(plain.itemId, { option: "A" });
     }),
   );
 
@@ -1111,6 +1124,10 @@ it.layer(layer)("InfoItems", (it) => {
         yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${at} WHERE thread_id = ${root}`;
         const archived = yield* live();
         assert.notInclude(archived, delegated.itemId);
+        assert.strictEqual(
+          (yield* infos.answer(delegated.itemId, { reply: "Yes" }).pipe(Effect.flip))._tag,
+          "InfoItemRefusedError",
+        );
         assert.include(archived, independent.itemId);
         yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = NULL WHERE thread_id = ${root}`;
         assert.include(yield* live(), delegated.itemId);
