@@ -14,6 +14,7 @@ import {
   ArchiveRestoreIcon,
   BookOpenIcon,
   MessagesSquareIcon,
+  PencilIcon,
   SearchIcon,
   Trash2Icon,
   Undo2Icon,
@@ -58,12 +59,13 @@ import { MemoryTab } from "./MemoryTab";
 import { MessagesTab } from "./MessagesTab";
 import { PendingApplyBar } from "./PendingApplyBar";
 import type { ApplyMode, PendingApplyRefusal } from "./pendingApplyBar.logic";
-import { EditorRow } from "./SessionEditorRow";
+import { EditorRow, TextField } from "./SessionEditorRow";
 import {
   changeCount,
   goingUuids,
   guardedOperations,
   recoverBatch,
+  type PendingInsert,
 } from "@t3tools/client-runtime/state/sessionEditorChanges";
 import {
   editorReducer,
@@ -87,7 +89,11 @@ interface Loaded {
   readonly unparseableLines: number;
 }
 
+type Panel = "search" | "memory" | "messages" | "changes" | "history" | null;
+
 type Field = {
+  readonly detached: boolean;
+  readonly insertKey?: string;
   readonly kind: "edit" | "insert";
   readonly uuid: string;
   readonly text: string;
@@ -104,7 +110,7 @@ const drafts = new Map<
     field: Field | null;
     loaded: Loaded;
     route: "in_place" | "fallback" | null;
-    panel: "memory" | "messages" | "changes" | "history" | null;
+    panel: Panel;
     waiting: Waiting | null;
     ownArm: string | null;
   }
@@ -157,11 +163,9 @@ export function SessionEditorView(props: {
   const fieldRequest = useRef(0);
   const editorRoot = useRef<HTMLDivElement>(null);
   const [waiting, setWaiting] = useState<Waiting | null>(saved?.waiting ?? null);
-  const [panel, setPanel] = useState<"memory" | "messages" | "changes" | "history" | null>(
-    saved?.panel ?? null,
-  );
-  const [memoryOpened, setMemoryOpened] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [panel, setPanel] = useState<Panel>(saved?.panel ?? null);
+  const [memoryOpened, setMemoryOpened] = useState(saved?.panel === "memory");
+
   const [turnRunning, setTurnRunning] = useState(false);
   const armed = waiting?.state === "armed" ? waiting.mode : null;
   const [armRefusal, setArmRefusal] = useState<PendingApplyRefusal | null>(null);
@@ -184,7 +188,7 @@ export function SessionEditorView(props: {
         state,
         field: field?.loading ? null : field,
         route,
-        panel: panel === "history" ? panel : null,
+        panel,
         waiting,
         ownArm: ownArm.current,
       });
@@ -272,7 +276,8 @@ export function SessionEditorView(props: {
   }, [enabled, props.running]);
 
   const all = oldestFirst(loaded?.rows ?? []);
-  const rows = all.filter((row) => matchesFilter(row, filter, query));
+  const searching = panel === "search" || panel === "messages";
+  const rows = panel === "search" ? all.filter((row) => matchesFilter(row, filter, query)) : all;
   const going = goingUuids(all, changes);
   const unread = unreadUuids(all);
   const count = changeCount(changes);
@@ -282,7 +287,7 @@ export function SessionEditorView(props: {
     all.flatMap((row) => (row.messageId ? [[row.messageId, row] as const] : [])),
   );
   const locked = working || waiting?.state === "armed" || waiting?.state === "firing";
-  const details = rows.filter((row) => !row.messageId);
+
   const focusRow = (uuid: string) => {
     const row = rowByUuid.get(uuid);
     const element = editorRoot.current?.querySelector<HTMLElement>(
@@ -298,15 +303,15 @@ export function SessionEditorView(props: {
         start: { entryId: row.messageId, occurrence: 0 },
       });
     } else {
-      setPanel("history");
-      const index = details.findIndex((item) => item.uuid === uuid);
+      setPanel("search");
+      const index = rows.findIndex((item) => item.uuid === uuid);
       if (index >= 0) void listRef.current?.scrollToIndex({ index, animated: false });
     }
     focusedRef.current = uuid;
     setFocusedUuid(uuid);
   };
 
-  const startEdit = async (row: SessionEditorRow) => {
+  const startEdit = async (row: SessionEditorRow, detached = !row.messageId) => {
     if (
       locked ||
       field ||
@@ -320,6 +325,7 @@ export function SessionEditorView(props: {
     const draft = changes.edits.get(row.uuid);
     const value = {
       kind: "edit" as const,
+      detached,
       uuid: row.uuid,
       role: row.kind === "user" ? ("user" as const) : ("assistant" as const),
     };
@@ -339,10 +345,23 @@ export function SessionEditorView(props: {
       setError(describeFailure(full));
     }
   };
+  const reviseInsert = (insert: PendingInsert) => {
+    if (locked || field) return;
+    setField({
+      kind: "insert",
+      uuid: insert.afterUuid,
+      insertKey: insert.key,
+      detached: true,
+      role: insert.role,
+      text: insert.text,
+      loading: false,
+      original: insert.text,
+    });
+  };
   const cancelField = () => {
     fieldRequest.current++;
     setField(null);
-    if (field) focusRow(field.uuid);
+    if (field && !field.detached) focusRow(field.uuid);
   };
   const commitField = (role: "user" | "assistant", text: string) => {
     if (!field || field.loading || locked) return;
@@ -353,8 +372,13 @@ export function SessionEditorView(props: {
         text,
         original: field.original,
       });
-    } else if (text.trim().length > 0) {
-      dispatch({ type: "insert", afterUuid: field.uuid, role, text });
+    } else {
+      if (!text.trim()) return;
+      dispatch(
+        field.insertKey
+          ? { type: "reviseInsert", key: field.insertKey, role, text }
+          : { type: "insert", afterUuid: field.uuid, role, text },
+      );
     }
     cancelField();
   };
@@ -383,6 +407,7 @@ export function SessionEditorView(props: {
     setArmRefusal(null);
     dispatch({ type: "clear" });
     setPicked(new Set());
+    setPanel(null);
     setLoaded(null);
     await load(undefined, true);
   };
@@ -552,7 +577,7 @@ export function SessionEditorView(props: {
     await afterApply();
   };
   const restoreCopy = async (copy: SessionEditorCopy) => {
-    if (locked || field || count || !loaded) return;
+    if (locked || field || count || waiting || !loaded || (props.running ?? turnRunning)) return;
     setWorking(true);
     const result = await putBack({
       environmentId,
@@ -614,14 +639,14 @@ export function SessionEditorView(props: {
   const renderEntry = (row: SessionEditorRow, children?: ReactNode) => (
     <EditorRow
       row={row}
-      locked={locked || (field !== null && field.uuid !== row.uuid)}
+      locked={locked || (field !== null && (field.detached || field.uuid !== row.uuid))}
       focused={focusedUuid === row.uuid || (focusedUuid === null && row === all.at(-1))}
       picked={picked.has(row.uuid)}
       going={going.has(row.uuid)}
       notRead={unread.has(row.uuid)}
       editedText={changes.edits.get(row.uuid)}
       inserts={changes.inserts.filter((insert) => insert.afterUuid === row.uuid)}
-      field={field?.uuid === row.uuid ? field : null}
+      field={field?.uuid === row.uuid && !field.detached ? field : null}
       onDraft={(text, role) => setField((current) => current && { ...current, text, role })}
       onFocusRow={() => {
         focusedRef.current = row.uuid;
@@ -633,6 +658,7 @@ export function SessionEditorView(props: {
       onInsert={() =>
         setField({
           kind: "insert",
+          detached: !row.messageId,
           uuid: row.uuid,
           text: "",
           loading: false,
@@ -642,6 +668,7 @@ export function SessionEditorView(props: {
       }
       onGoBackHere={() => deleteRows(uuidsAfter(all, row.uuid))}
       onUndo={() => dispatch({ type: "undoRow", uuid: row.uuid, pairUuid: row.pairUuid })}
+      onEditInsert={reviseInsert}
       onUndoInsert={(key) => dispatch({ type: "undoInsert", key })}
       onFieldCommit={commitField}
       onFieldCancel={cancelField}
@@ -663,21 +690,40 @@ export function SessionEditorView(props: {
       </>
     );
   };
-  const errorRows = all.filter(
-    (row) => matchesFilter(row, "errors", "") || row.toolName === "Error",
+
+  const pendingCount = count || waiting?.operationCount || 0;
+  const reviewing = panel === "changes" && pendingCount > 0;
+  const hasCopies = !!loaded?.copies.length;
+  const expanded =
+    !!field?.detached ||
+    searching ||
+    panel === "memory" ||
+    reviewing ||
+    (panel === "history" && hasCopies);
+  const canEdit = (row: SessionEditorRow) =>
+    !locked &&
+    !field &&
+    !going.has(row.uuid) &&
+    row.editable !== false &&
+    (row.kind === "user" || row.kind === "assistant" || row.kind === "compaction");
+  const compactResults = panel === "search" && rows.length < 4;
+  const selectedIndex =
+    panel === "search" && focusedUuid ? rows.findIndex((row) => row.uuid === focusedUuid) : -1;
+  const renderResult = (item: SessionEditorRow) => (
+    <SearchResult
+      key={item.uuid}
+      item={item}
+      canEdit={canEdit(item)}
+      editedText={changes.edits.get(item.uuid)}
+      onEdit={() => void startEdit(item, true)}
+      onFocus={() => {
+        setPanel(null);
+        focusRow(item.uuid);
+      }}
+    >
+      {!item.messageId ? renderEntry(item) : null}
+    </SearchResult>
   );
-  const tabs = [
-    { id: "changes", label: gt`Changes`, icon: Undo2Icon },
-    { id: "memory", label: gt`Memory`, icon: BookOpenIcon },
-    { id: "messages", label: gt`Messages`, icon: MessagesSquareIcon },
-    { id: "history", label: gt`History`, icon: ArchiveRestoreIcon },
-  ] as const;
-  const togglePanel = (id: typeof panel) => {
-    if (id === "memory") setMemoryOpened(true);
-    setPanel(panel === id ? null : id);
-  };
-  const searched = filter !== "all" || query.trim() !== "";
-  const history = searched ? rows : details;
   return (
     <div
       ref={editorRoot}
@@ -687,47 +733,87 @@ export function SessionEditorView(props: {
     >
       {enabled ? (
         <>
-          <div className="flex shrink-0 flex-wrap items-center gap-1 border-b bg-background px-2 py-1.5">
-            {tabs.map(({ id, label, icon: Icon }) => (
+          <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1.5">
+            <div className="min-w-0 flex-1">
+              <InputGroup>
+                <InputGroupAddon>
+                  <SearchIcon />
+                </InputGroupAddon>
+                <InputGroupInput
+                  size="sm"
+                  type="search"
+                  aria-label={gt`Search`}
+                  placeholder={gt`Search`}
+                  disabled={field?.detached}
+                  value={panel === "search" ? query : ""}
+                  onFocus={() => setPanel("search")}
+                  onClick={() => setPanel("search")}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setPanel(null);
+                      event.currentTarget.blur();
+                    }
+                  }}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setPanel("search");
+                  }}
+                />
+              </InputGroup>
+            </div>
+            {!loaded && !error ? <Spinner /> : null}
+            {field && !field.detached ? (
+              <Button
+                size="xs"
+                variant="secondary"
+                onClick={() => setField({ ...field, detached: true })}
+                disabled={field.loading}
+              >
+                <PencilIcon />
+                {gt`Draft`}
+              </Button>
+            ) : null}
+            <Button
+              size="compact"
+              variant={panel === "memory" ? "secondary" : "ghost"}
+              aria-label={gt`Memory`}
+              aria-expanded={panel === "memory"}
+              disabled={field?.detached}
+              onClick={() => {
+                setMemoryOpened(true);
+                setPanel(panel === "memory" ? null : "memory");
+              }}
+            >
+              <BookOpenIcon />
+              <span className="hidden @xs/editor:inline">{gt`Memory`}</span>
+            </Button>
+            {hasCopies ? (
               <SharedTooltipTrigger
-                key={id}
-                label={label}
+                label={gt`History`}
                 render={
                   <Button
-                    size="compact"
-                    variant={panel === id ? "secondary" : "ghost"}
-                    aria-label={label}
-                    aria-pressed={panel === id}
-                    onClick={() => togglePanel(id)}
+                    size="icon-xs"
+                    variant={panel === "history" ? "secondary" : "ghost"}
+                    disabled={field?.detached}
+                    aria-label={gt`History`}
+                    aria-expanded={panel === "history"}
+                    onClick={() => setPanel(panel === "history" ? null : "history")}
                   />
                 }
               >
-                <Icon aria-hidden />
-                <span className="hidden @lg/editor:inline">{label}</span>
-                {id === "changes" && (count || waiting?.operationCount || 0) > 0 ? (
-                  <span className="tabular-nums">{count || waiting?.operationCount}</span>
-                ) : null}
+                <ArchiveRestoreIcon />
               </SharedTooltipTrigger>
-            ))}
-            {!loaded && !error ? <Spinner /> : null}
-            <div className="flex-1" />
-            <Button
-              size="icon-xs"
-              variant={searchOpen ? "secondary" : "ghost"}
-              aria-pressed={searchOpen}
-              aria-label={gt`Search`}
-              onClick={() => {
-                setSearchOpen(!searchOpen);
-                setPanel(searchOpen ? null : "history");
-              }}
-            >
-              <SearchIcon />
-            </Button>
+            ) : null}
             <Button
               size="icon-xs"
               variant="ghost"
-              aria-label={gt`Close`}
-              onClick={() => useSessionEditorMode.getState().exit()}
+              aria-label={expanded && !field?.detached ? gt`Close panel` : gt`Close`}
+              onClick={() => {
+                if (expanded && !field?.detached) setPanel(null);
+                else useSessionEditorMode.getState().exit();
+              }}
             >
               <XIcon />
             </Button>
@@ -771,7 +857,11 @@ export function SessionEditorView(props: {
           {(count > 0 || waiting || working) && route ? (
             <div className="border-b" data-testid="changes-bar">
               <PendingApplyBar
-                pendingCount={count || waiting?.operationCount || 0}
+                pendingCount={pendingCount}
+                reviewing={reviewing}
+                {...(pendingCount && !field?.detached
+                  ? { onReview: () => setPanel(reviewing ? null : "changes") }
+                  : {})}
                 canCancelRefusal={waiting?.state === "refused"}
                 turnRunning={props.running ?? turnRunning}
                 armed={armed}
@@ -787,253 +877,314 @@ export function SessionEditorView(props: {
           ) : null}
         </>
       ) : null}
-      <div className="relative flex min-h-0 min-w-0 flex-1">
-        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-          <SessionRows value={enabled ? renderMessage : null}>{props.children}</SessionRows>
-        </div>
-        {panel || memoryOpened ? (
-          <aside
-            hidden={!enabled || !panel}
-            data-testid="editor-side-panel"
-            style={{ marginBottom: props.composerInset }}
-            className={
-              enabled && panel
-                ? "absolute inset-0 z-10 flex min-h-0 min-w-0 flex-col overflow-hidden border-l bg-background @3xl/editor:static @3xl/editor:w-[min(40%,25rem)]"
-                : "hidden"
-            }
-          >
-            <div className="flex items-center justify-between border-b px-3 py-1.5 text-sm font-medium">
-              {tabs.find((tab) => tab.id === panel)?.label}
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`Close panel`}
-                onClick={() => setPanel(null)}
-              >
-                <XIcon />
-              </Button>
+      {expanded || memoryOpened ? (
+        <div
+          hidden={!enabled || !expanded}
+          data-testid="editor-tools"
+          style={{ maxHeight: `min(42%, max(8rem, 100% - ${props.composerInset ?? 0}px - 9rem))` }}
+          className="scrollbar-gutter-both flex min-h-0 shrink-0 flex-col overflow-y-auto border-b bg-background [&[hidden]]:hidden"
+        >
+          {memoryOpened ? (
+            <div hidden={panel !== "memory" || !!field?.detached} className="h-72 min-h-0">
+              <MemoryTab environmentId={environmentId} threadId={threadId} />
             </div>
-            {memoryOpened ? (
-              <div hidden={panel !== "memory"} className="min-h-0 flex-1">
-                <MemoryTab environmentId={environmentId} threadId={threadId} />
-              </div>
-            ) : null}
-            {panel === "messages" ? (
-              <MessagesTab
-                environmentId={environmentId}
-                threadId={threadId}
-                onShowInLog={showInLog}
-                onOpenThread={(message) => openThread(message, message.direction === "sent")}
+          ) : null}
+          {field?.detached ? (
+            <div className="mx-auto w-full max-w-(--chat-content-max-width) p-2">
+              <TextField
+                key={field.loading ? "loading" : "ready"}
+                initialText={field.text}
+                role={field.role}
+                withRole={field.kind === "insert"}
+                onDraft={(text, role) =>
+                  setField((current) => current && { ...current, text, role })
+                }
+                loading={field.loading || locked}
+                onCommit={commitField}
+                onCancel={cancelField}
               />
-            ) : null}
-            {panel === "changes" ? (
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                <div className="flex items-center justify-between gap-1 px-3 py-2 text-xs text-muted-foreground">
-                  <span>
-                    {gt`Pending`} · {count || waiting?.operationCount || 0}
-                  </span>
+            </div>
+          ) : reviewing ? (
+            <div data-testid="editor-review" className="min-h-0 overflow-y-auto">
+              <div className="flex items-center justify-between gap-1 px-3 py-1 text-xs text-muted-foreground">
+                <span>{gt`Pending changes`}</span>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  disabled={!count || locked || !!field}
+                  onClick={() => dispatch({ type: "undoAll" })}
+                >
+                  <Undo2Icon />
+                  {gt`Undo all`}
+                </Button>
+              </div>
+              {(count ? operations : (waiting?.operations ?? [])).map((operation, i) => {
+                const id = operation._tag === "insert" ? operation.afterUuid : operation.uuid;
+                const row = rowByUuid.get(id);
+                const insert =
+                  operation._tag === "insert"
+                    ? changes.inserts[i - (count - changes.inserts.length)]
+                    : undefined;
+
+                return (
+                  <div
+                    key={insert?.key ?? operation._tag + ":" + id + ":" + i}
+                    className="flex items-start gap-2 border-t px-3 py-2 text-xs"
+                  >
+                    <button
+                      type="button"
+                      className="min-w-0 flex-1 text-left"
+                      disabled={!row}
+                      onClick={() => {
+                        if (row?.messageId) setPanel(null);
+                        else {
+                          setQuery("");
+                          setFilter("all");
+                        }
+                        focusRow(id);
+                      }}
+                    >
+                      <span className="font-medium">
+                        {operation._tag === "insert"
+                          ? gt`Insert`
+                          : operation._tag === "edit"
+                            ? gt`Edit`
+                            : gt`Delete`}
+                      </span>
+                      {unread.has(id) ? (
+                        <span className="ml-2 text-muted-foreground">{gt`Not read`}</span>
+                      ) : null}
+                      {operation._tag !== "insert" ? (
+                        <span className="mt-1 line-clamp-3 break-words whitespace-pre-wrap text-muted-foreground line-through">
+                          {row?.text}
+                          {row?.textTruncated ? "…" : ""}
+                        </span>
+                      ) : null}
+                      {operation._tag !== "delete" ? (
+                        <span className="mt-1 line-clamp-3 break-words whitespace-pre-wrap">
+                          {operation.text}
+                        </span>
+                      ) : null}
+                    </button>
+                    {operation._tag === "edit" && row && canEdit(row) ? (
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={gt`Edit`}
+                        onClick={() => void startEdit(row, true)}
+                      >
+                        <PencilIcon />
+                      </Button>
+                    ) : insert && !field && !locked ? (
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={gt`Edit`}
+                        onClick={() => reviseInsert(insert)}
+                      >
+                        <PencilIcon />
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={gt`Undo`}
+                      disabled={!count || locked || !!field}
+                      onClick={() =>
+                        dispatch(
+                          insert
+                            ? { type: "undoInsert", key: insert.key }
+                            : { type: "undoRow", uuid: id, pairUuid: row?.pairUuid ?? null },
+                        )
+                      }
+                    >
+                      <Undo2Icon />
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : panel === "history" ? (
+            <div className="min-h-0 overflow-y-auto">
+              <div className="border-t px-3 py-2 text-xs text-muted-foreground">
+                {gt`History`} ·{" "}
+                {Math.ceil(
+                  (loaded?.copies ?? []).reduce((sum, copy) => sum + copy.sizeBytes, 0) / 1024,
+                )}{" "}
+                KB
+              </div>
+              {loaded?.copies.map((copy) => (
+                <div
+                  key={copy.id}
+                  className="flex items-center justify-between gap-2 border-t px-3 py-2 text-xs"
+                >
+                  <div>
+                    {new Date(copy.createdAt).toLocaleString()}
+                    <div className="text-muted-foreground">
+                      {Math.ceil(copy.sizeBytes / 1024)} KB
+                    </div>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={
+                      locked || !!field || !!count || !!waiting || (props.running ?? turnRunning)
+                    }
+                    onClick={() => void restoreCopy(copy)}
+                  >
+                    <ArchiveRestoreIcon />
+                    {gt`Put back`}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          ) : searching ? (
+            <div
+              className={compactResults ? "flex min-h-0 flex-col" : "flex h-72 min-h-0 flex-col"}
+            >
+              <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1">
+                {FILTERS.map((kind) => (
+                  <Button
+                    key={kind}
+                    size="xs"
+                    variant={panel === "search" && filter === kind ? "secondary" : "ghost"}
+                    aria-pressed={panel === "search" && filter === kind}
+                    onClick={() => {
+                      setPanel("search");
+                      setFilter(kind);
+                    }}
+                  >
+                    {kind === "all"
+                      ? gt`All`
+                      : kind === "messages"
+                        ? gt`Messages`
+                        : kind === "tools"
+                          ? gt`Tools`
+                          : gt`Errors`}
+                  </Button>
+                ))}
+                <Button
+                  size="xs"
+                  variant={panel === "messages" ? "secondary" : "ghost"}
+                  aria-pressed={panel === "messages"}
+                  onClick={() => setPanel("messages")}
+                >
+                  <MessagesSquareIcon />
+                  {gt`Threads`}
+                </Button>
+                {loaded?.unparseableLines ? (
+                  <span
+                    role="alert"
+                    className="text-xs"
+                  >{gt`${{ count: loaded.unparseableLines }} unreadable lines`}</span>
+                ) : null}
+                {loaded?.nextBefore != null ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    disabled={loadingMore || working}
+                    onClick={loadEarlier}
+                  >
+                    {loadingMore ? <Spinner /> : null}
+                    {gt`Load earlier`}
+                  </Button>
+                ) : null}
+                {panel === "search" && filter === "errors" && rows.length ? (
                   <Button
                     variant="ghost"
                     size="xs"
-                    disabled={!count || locked || !!field}
-                    onClick={() => dispatch({ type: "undoAll" })}
+                    disabled={locked || !!field}
+                    onClick={() => deleteRows(rows.map((row) => row.uuid))}
                   >
-                    <Undo2Icon />
-                    {gt`Undo all`}
+                    <Trash2Icon />
+                    {gt`Errors`} · {rows.length}
                   </Button>
-                </div>
-                {(count ? operations : (waiting?.operations ?? [])).map((operation, i) => {
-                  const id = operation._tag === "insert" ? operation.afterUuid : operation.uuid;
-                  const row = rowByUuid.get(id);
-                  const insert =
-                    operation._tag === "insert"
-                      ? changes.inserts[i - (count - changes.inserts.length)]
-                      : undefined;
-                  return (
-                    <div
-                      key={insert?.key ?? operation._tag + ":" + id + ":" + i}
-                      className="flex items-start gap-2 border-t px-3 py-2 text-xs"
-                    >
-                      <button
-                        type="button"
-                        className="min-w-0 flex-1 text-left"
-                        onClick={() => {
-                          if (row?.messageId) setPanel(null);
-                          focusRow(id);
-                        }}
-                      >
-                        <span className="font-medium">
-                          {operation._tag === "insert"
-                            ? gt`Insert`
-                            : operation._tag === "edit"
-                              ? gt`Edit`
-                              : gt`Delete`}
-                        </span>
-                        {unread.has(id) ? (
-                          <span className="ml-2 text-muted-foreground">{gt`Not read`}</span>
-                        ) : null}
-                        {operation._tag !== "insert" ? (
-                          <span className="mt-1 line-clamp-3 break-words whitespace-pre-wrap text-muted-foreground line-through">
-                            {row?.text}
-                          </span>
-                        ) : null}
-                        {operation._tag !== "delete" ? (
-                          <span className="mt-1 line-clamp-3 break-words whitespace-pre-wrap">
-                            {operation.text}
-                          </span>
-                        ) : null}
-                      </button>
-                      <Button
-                        size="icon-xs"
-                        variant="ghost"
-                        aria-label={gt`Undo`}
-                        disabled={!count || locked || !!field}
-                        onClick={() =>
-                          dispatch(
-                            insert
-                              ? { type: "undoInsert", key: insert.key }
-                              : { type: "undoRow", uuid: id, pairUuid: row?.pairUuid ?? null },
-                          )
-                        }
-                      >
-                        <Undo2Icon />
-                      </Button>
-                    </div>
-                  );
-                })}
-                {errorRows.length ? (
-                  <div className="border-t p-2">
-                    <Button
-                      variant="ghost"
-                      size="xs"
-                      disabled={locked || !!field}
-                      onClick={() => deleteRows(errorRows.map((row) => row.uuid))}
-                    >
-                      <Trash2Icon />
-                      {gt`Errors`} · {errorRows.length}
-                    </Button>
-                  </div>
                 ) : null}
-                <div className="border-t px-3 py-2 text-xs text-muted-foreground">
-                  {gt`History`} ·{" "}
-                  {Math.ceil(
-                    (loaded?.copies ?? []).reduce((sum, copy) => sum + copy.sizeBytes, 0) / 1024,
-                  )}{" "}
-                  KB
-                </div>
-                {loaded?.copies.map((copy) => (
-                  <div
-                    key={copy.id}
-                    className="flex items-center justify-between gap-2 border-t px-3 py-2 text-xs"
-                  >
-                    <div>
-                      {new Date(copy.createdAt).toLocaleString()}
-                      <div className="text-muted-foreground">
-                        {Math.ceil(copy.sizeBytes / 1024)} KB
-                      </div>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      disabled={locked || !!field || !!count}
-                      onClick={() => void restoreCopy(copy)}
-                    >
-                      <ArchiveRestoreIcon />
-                      {gt`Put back`}
-                    </Button>
-                  </div>
-                ))}
               </div>
-            ) : null}
-            {panel === "history" ? (
-              <>
-                <div className="flex flex-col gap-1 border-b p-2">
-                  <InputGroup>
-                    <InputGroupAddon>
-                      <SearchIcon />
-                    </InputGroupAddon>
-                    <InputGroupInput
-                      autoFocus={searchOpen}
-                      size="sm"
-                      type="search"
-                      aria-label={gt`Search`}
-                      placeholder={gt`Search`}
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                    />
-                  </InputGroup>
-                  <div className="flex flex-wrap gap-1">
-                    {FILTERS.map((kind) => (
-                      <Button
-                        key={kind}
-                        size="xs"
-                        variant={filter === kind ? "secondary" : "ghost"}
-                        aria-pressed={filter === kind}
-                        onClick={() => setFilter(kind)}
-                      >
-                        {kind === "all"
-                          ? gt`All`
-                          : kind === "messages"
-                            ? gt`Messages`
-                            : kind === "tools"
-                              ? gt`Tools`
-                              : gt`Errors`}
-                      </Button>
-                    ))}
-                  </div>
-                  {loaded?.unparseableLines ? (
-                    <span
-                      role="alert"
-                      className="text-xs"
-                    >{gt`${{ count: loaded.unparseableLines }} unreadable lines`}</span>
-                  ) : null}
-                  {loaded?.nextBefore != null ? (
-                    <Button
-                      size="xs"
-                      variant="ghost"
-                      disabled={loadingMore || working}
-                      onClick={loadEarlier}
-                    >{gt`Load earlier`}</Button>
-                  ) : null}
-                </div>
-                <div className="relative min-h-0 flex-1">
-                  {history.length ? (
-                    <LegendList<SessionEditorRow>
-                      ref={listRef}
-                      className="h-full overflow-x-hidden"
-                      data={history}
-                      keyExtractor={(row) => row.uuid}
-                      estimatedItemSize={72}
-                      initialScrollAtEnd
-                      maintainVisibleContentPosition
-                      recycleItems={false}
-                      onStartReached={loadEarlier}
-                      renderItem={({ item }) =>
-                        item.messageId ? (
-                          <button
-                            type="button"
-                            className="line-clamp-3 w-full border-b px-3 py-2 text-left text-xs break-words hover:bg-accent"
-                            onClick={() => {
-                              setPanel(null);
-                              focusRow(item.uuid);
-                            }}
-                          >
-                            {item.text}
-                          </button>
-                        ) : (
-                          <div className="border-b p-2">{renderEntry(item)}</div>
-                        )
-                      }
-                    />
-                  ) : (
+              {panel === "messages" ? (
+                <MessagesTab
+                  environmentId={environmentId}
+                  threadId={threadId}
+                  onShowInLog={showInLog}
+                  editFor={(message) => {
+                    const row = byMessage.get(message.messageId);
+                    return message.direction === "received" &&
+                      message.hostThreadId === threadId &&
+                      row &&
+                      canEdit(row)
+                      ? () => void startEdit(row, true)
+                      : undefined;
+                  }}
+                  onOpenThread={(message) => openThread(message, message.direction === "sent")}
+                />
+              ) : (
+                <div
+                  className={compactResults ? "min-h-0 overflow-y-auto" : "relative min-h-0 flex-1"}
+                >
+                  {rows.length ? (
+                    compactResults ? (
+                      rows.map(renderResult)
+                    ) : (
+                      <LegendList<SessionEditorRow>
+                        ref={listRef}
+                        className="h-full overflow-x-hidden"
+                        data={rows}
+                        keyExtractor={(row) => row.uuid}
+                        estimatedItemSize={72}
+                        initialScrollAtEnd={selectedIndex < 0}
+                        initialScrollIndex={Math.max(selectedIndex, 0)}
+                        maintainVisibleContentPosition
+                        recycleItems={false}
+                        renderItem={({ item }) => renderResult(item)}
+                      />
+                    )
+                  ) : loaded ? (
                     <div className="p-3 text-xs text-muted-foreground">{gt`No results`}</div>
-                  )}
+                  ) : null}
                 </div>
-              </>
-            ) : null}
-          </aside>
-        ) : null}
+              )}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <SessionRows value={enabled ? renderMessage : null}>{props.children}</SessionRows>
       </div>
+    </div>
+  );
+}
+
+function SearchResult({
+  item,
+  canEdit,
+  editedText,
+  onEdit,
+  onFocus,
+  children,
+}: {
+  item: SessionEditorRow;
+  canEdit: boolean;
+  editedText: string | undefined;
+  onEdit: () => void;
+  onFocus: () => void;
+  children: ReactNode;
+}) {
+  const gt = useGT();
+  if (!item.messageId) return <div className="border-b p-2">{children}</div>;
+  return (
+    <div className="flex items-center gap-2 border-b px-3 py-2">
+      <button
+        type="button"
+        className="line-clamp-3 min-w-0 flex-1 text-left text-xs wrap-anywhere hover:underline"
+        onClick={onFocus}
+      >
+        {editedText ?? item.text}
+      </button>
+      {canEdit ? (
+        <Button variant="ghost" size="icon-xs" aria-label={gt`Edit`} onClick={onEdit}>
+          <PencilIcon />
+        </Button>
+      ) : null}
     </div>
   );
 }

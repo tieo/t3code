@@ -4,7 +4,8 @@ import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import { it, expect, vi } from "vite-plus/test";
 import { EnvironmentRegistry } from "../connection/registry.ts";
-import { createNativeSessionEditor } from "./sessionEditor.ts";
+import { mFallback } from "gt-i18n";
+import { createNativeSessionEditor, sessionEditorControls } from "./sessionEditor.ts";
 
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock(
@@ -73,6 +74,92 @@ it("an armed native edit stays reachable after virtualization removes the origin
     expect(result?.pending).toBeNull();
     expect(result?.changes.current.edits.get("first")).toBe("saved");
     expect(result?.row?.messageId).toBe("last");
+  } finally {
+    stop();
+    registry.dispose();
+  }
+});
+
+it("can cancel a native lookup, retry a missing row and edit the full message from the pencil", async () => {
+  const registry = AtomRegistry.make();
+  const host = createNativeSessionEditor(
+    Atom.runtime(Layer.effect(EnvironmentRegistry, Effect.die("Unexpected host connection"))),
+    registry,
+  );
+  const editor = host.forThread({
+    threadId: ThreadId.make("thread"),
+    environmentId: EnvironmentId.make("host"),
+  });
+  const ready = Promise.withResolvers<void>();
+  const missing = Promise.withResolvers<void>();
+  const stop = registry.subscribe(editor.atom, (state) => {
+    if (state?.error) missing.resolve();
+    if (state?.field && !state.busy) ready.resolve();
+  });
+  const view = () =>
+    sessionEditorControls(editor, registry.get(editor.atom)!, mFallback, true, vi.fn());
+  let found = false;
+  rpc.mockImplementation((method: string) => {
+    if (method === WS_METHODS.sessionEditorRead)
+      return {
+        revision: "r",
+        copies: [],
+        nextBefore: null,
+        rows: found
+          ? [
+              {
+                messageId: "id",
+                uuid: "row",
+                text: "preview",
+                kind: "assistant",
+                textTruncated: true,
+                fingerprint: "original",
+              },
+            ]
+          : [],
+      };
+    if (method === WS_METHODS.sessionEditorGetPendingApply)
+      return { turnRunning: true, pending: null };
+    if (method === WS_METHODS.sessionEditorReadEntry) return { text: "full".repeat(900) };
+    throw new Error(method);
+  });
+  try {
+    editor.open("id", mFallback);
+    expect(view().actions.map((a) => a.label)).toEqual(["Cancel"]);
+    view().actions[0]!.onPress();
+    expect(registry.get(editor.atom)).toBeNull();
+    editor.open("id", mFallback);
+    await missing.promise;
+    found = true;
+    view()
+      .actions.find((a) => a.label === "Retry")!
+      .onPress();
+    await ready.promise;
+    expect(view().input?.value).toBe("full".repeat(900));
+    expect(view().menu.map((action) => action.id)).toContain("insert-agent");
+    view().input!.onChange("revised");
+    expect(view().menu).toHaveLength(0);
+    editor.save();
+    expect(registry.get(editor.atom)?.changes.current.edits.get("row")).toBe("revised");
+    expect(view().actions.map((a) => a.label)).toContain("After this turn");
+    view()
+      .menu.find((action) => action.id === "insert-agent")!
+      .onPress();
+    view().input!.onChange("first draft");
+    editor.save();
+    view()
+      .actions.find((action) => action.label === "Changes (2)")!
+      .onPress();
+    view()
+      .actions.find((action) => action.label.includes("first draft"))!
+      .onPress();
+    view().input!.onChange("final draft");
+    editor.save();
+    expect(registry.get(editor.atom)?.changes.current.inserts).toMatchObject([
+      { afterUuid: "row", role: "assistant", text: "final draft" },
+    ]);
+    editor.change({ type: "undo" });
+    expect(registry.get(editor.atom)?.changes.current.inserts[0]?.text).toBe("first draft");
   } finally {
     stop();
     registry.dispose();
