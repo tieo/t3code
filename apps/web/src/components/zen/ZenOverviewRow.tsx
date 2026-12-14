@@ -53,7 +53,7 @@ import { Spinner } from "../ui/spinner";
 import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
 import ChatMarkdown from "../ChatMarkdown";
 import { ZenDecision } from "./ZenDecision";
-import { readDecisionDetails, readOptionLabel } from "./zen.logic";
+import { readDecisionDetails, readDecisionQuestion, readOptionLabel } from "./zen.logic";
 import { ZenOption } from "./ZenOption";
 import { EtaHistoryTrigger } from "./ZenEtaHistory";
 import { useZenNow } from "./useZenQueue";
@@ -454,10 +454,9 @@ export function ZenOverviewRow({
   const decision = top?.type === "decide" && top.open ? top.infoItem : undefined;
   const details = decision && top ? readDecisionDetails(top.text, decision.options ?? []) : null;
   const title = row.title ?? gt({ context: "a session whose title is not known" })`Unknown topic`;
-  const question =
-    top?.type === "decide" && !details ? /^([^\n[\x60?]+\?)\s+([\s\S]+)$/u.exec(top.text) : null;
-  const headingText = details?.heading ?? question?.[1];
-  const summary = details?.summary ?? question?.[2];
+  const question = details ?? (top?.type === "decide" ? readDecisionQuestion(top.text) : null);
+  const headingText = question?.heading;
+  const summary = question?.summary;
   const seenResult =
     top !== null &&
     (top.type === "result" || top.type === "failure") &&
