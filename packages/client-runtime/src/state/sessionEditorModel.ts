@@ -15,7 +15,7 @@ export const oldestFirst = (rows: ReadonlyArray<SessionEditorRow>) => [...rows].
 export function matchesFilter(row: SessionEditorRow, filter: KindFilter, query: string) {
   if (filter === "messages" && row.kind !== "user" && row.kind !== "assistant") return false;
   if (filter === "tools" && row.kind !== "tool_call" && row.kind !== "tool_result") return false;
-  if (filter === "errors" && !isErrorRow(row)) return false;
+  if (filter === "errors" && row.toolName !== "Error" && !isErrorRow(row)) return false;
   const needle = query.trim().toLowerCase();
   if (needle === "") return true;
   return (
@@ -70,6 +70,12 @@ export type EditorAction =
       readonly role: "user" | "assistant";
       readonly text: string;
     }
+  | {
+      readonly type: "reviseInsert";
+      readonly key: string;
+      readonly role: "user" | "assistant";
+      readonly text: string;
+    }
   | { readonly type: "undoRow"; readonly uuid: string; readonly pairUuid: string | null }
   | { readonly type: "undoInsert"; readonly key: string }
   | { readonly type: "undo" }
@@ -120,6 +126,13 @@ export function editorReducer(state: EditorChanges, action: EditorAction): Edito
             text: action.text,
           },
         ],
+      });
+    case "reviseInsert":
+      return push({
+        ...current,
+        inserts: current.inserts.map((insert) =>
+          insert.key === action.key ? { ...insert, role: action.role, text: action.text } : insert,
+        ),
       });
     case "undoRow": {
       const edits = new Map(current.edits);
