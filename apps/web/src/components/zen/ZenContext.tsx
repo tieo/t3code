@@ -321,7 +321,7 @@ export function ZenFollowUp({
           placeholder={gt`Ask`}
           readOnly={speech.freezesEditor}
           data-zen-question-input=""
-          aria-label={gt`Ask for context`}
+          aria-label={gt`Ask a question`}
           disabled={locked}
           onPaste={(event) => {
             if (event.clipboardData.files.length) {
@@ -416,7 +416,12 @@ export function ZenDecisionContext({
   return (
     <aside
       data-zen-context=""
-      className="min-w-0 space-y-3 rounded-2xl bg-muted/40 p-4 sm:col-start-1 sm:row-start-1 sm:row-end-5 sm:p-5"
+      className={cn(
+        "min-w-0 rounded-2xl sm:col-start-1 sm:row-start-1 sm:row-end-5 sm:p-5",
+        source || request || turn.messageItemIds.length || turn.pages.length || item.url
+          ? "space-y-3 bg-muted/40 p-4"
+          : "sm:space-y-2 sm:bg-muted/40",
+      )}
     >
       <div className="flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
