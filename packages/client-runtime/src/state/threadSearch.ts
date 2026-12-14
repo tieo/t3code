@@ -100,18 +100,21 @@ export function threadTitleMatchesQuery(title: string, query: string): boolean {
  * threads, subagents, remote delegates (`delegatedFrom`), side chats, workflow
  * steps, and departed handoff copies. Lists that already removed copies with a
  * visible continuation may keep the remaining title as a way to open the linked thread.
+ * A pasted exact ID can still address a moved session through its recorded handoff.
  */
 export function filterSearchableThreads<
   T extends Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
+    readonly id?: string;
     readonly title?: string;
     readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
     readonly handoff?: EnvironmentThreadShell["handoff"] | undefined;
   },
->(threads: ReadonlyArray<T>, visibleListQuery?: string): T[] {
+>(threads: ReadonlyArray<T>, visibleListQuery?: string, exactThreadId?: string): T[] {
   return threads.filter(
     (thread) =>
       thread.archivedAt === null &&
       (thread.handoff?.state !== "departed" ||
+        (exactThreadId !== undefined && thread.id === exactThreadId) ||
         (visibleListQuery !== undefined &&
           thread.title !== undefined &&
           threadTitleMatchesQuery(thread.title, visibleListQuery))) &&
