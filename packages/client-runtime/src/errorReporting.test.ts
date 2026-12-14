@@ -124,6 +124,39 @@ describe("createClientErrorReporting", () => {
     expect(sent.map((entry) => entry.dsn)).toEqual(["https://a@i.test/1"]);
   });
 
+  it("excludes background time from reconnects and resumes without another presentation", () => {
+    const { sent, reporting, advance } = harness();
+    const failing = new Map([
+      [DESK, presentation({ phase: "reconnecting", dsn: "https://a@i.test/1" })],
+    ]);
+    const connected = new Map([
+      [DESK, presentation({ phase: "connected", dsn: "https://a@i.test/1" })],
+    ]);
+    reporting.observe(failing);
+    reporting.setActive(false);
+    reporting.observe(failing);
+    advance(12 * 60_000);
+    reporting.setActive(true);
+    advance(1_600);
+    reporting.observe(connected);
+    expect(sent).toEqual([]);
+
+    reporting.setActive(false);
+    reporting.observe(failing);
+    advance(12 * 60_000);
+    reporting.setActive(true);
+    advance(RECONNECT_STUCK_BOUND_MS);
+    expect(sent).toHaveLength(1);
+    reporting.setActive(false);
+    advance(12 * 60_000);
+    reporting.setActive(true);
+    reporting.observe(connected);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]?.report.fingerprint).toEqual(["web", DESK]);
+    expect(sent[1]?.report.fingerprint).toEqual(sent[0]?.report.fingerprint);
+    expect(sent[1]?.report.kind).toEqual(sent[0]?.report.kind);
+  });
+
   it("reports a reconnect stuck past the bound once, and its recovery once", () => {
     const { sent, reporting, advance } = harness();
     reporting.observe(
@@ -155,8 +188,8 @@ describe("createClientErrorReporting", () => {
     expect(
       sent.map((entry) => [entry.report.kind, entry.report.level, entry.report.message]),
     ).toEqual([
-      ["reconnect-stuck", "warning", "desk reconnecting for 5 min: socket closed"],
-      ["reconnect-recovered", "info", "desk connected again after 20 min"],
+      ["reconnect", "warning", "desk reconnecting for 5 min: socket closed"],
+      ["reconnect", "info", "desk connected again after 20 min"],
     ]);
     expect(sent[0]?.report.tags).toEqual({ environment: "desk" });
   });
