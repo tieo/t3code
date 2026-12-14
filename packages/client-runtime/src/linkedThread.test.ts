@@ -453,6 +453,7 @@ describe("reportLinkedConnectOutcome", () => {
     const reports: Array<[ErrorReport, EnvironmentId | undefined]> = [];
     installClientErrorReporting({
       enabled: () => true,
+      setActive: () => {},
       report: (report, environmentId) => reports.push([report, environmentId]),
       observe: () => {},
     });
@@ -544,6 +545,7 @@ describe("connectLinkedThread", () => {
     const reports: ErrorReport[] = [];
     installClientErrorReporting({
       enabled: () => true,
+      setActive: () => {},
       report: (report) => reports.push(report),
       observe: () => {},
     });
