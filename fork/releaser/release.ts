@@ -801,6 +801,140 @@ function resolveSha(rev: string): string {
 const EXIT_FILE_ENV = "FORK_RELEASE_EXIT_FILE";
 const WATCH_INTERVAL_MS = 5000;
 
+const connectorFile = "t3-relay-connector.mjs";
+
+function bundleConnector(): void {
+  const cwd = "fork/relay";
+  const pnpm = "pnpm@10.12.1";
+  run("corepack", [pnpm, "install", "--frozen-lockfile", "--ignore-workspace"], { cwd });
+  run(process.execPath, ["--test", "flow.test.mjs"], { cwd });
+  run(
+    "corepack",
+    [
+      pnpm,
+      "dlx",
+      "esbuild@0.25.0",
+      "connector.mjs",
+      "--bundle",
+      "--platform=node",
+      "--format=esm",
+      "--target=node22",
+      `--outfile=../../${connectorFile}`,
+      "--banner:js=import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);",
+    ],
+    { cwd },
+  );
+  run(process.execPath, [
+    "--input-type=module",
+    "-e",
+    `import { crypto, startEdge } from './${connectorFile}'; if (!crypto || typeof startEdge !== 'function') process.exit(1)`,
+  ]);
+  NodeFS.writeFileSync("SHA256SUMS", `${sha256(connectorFile)}  ${connectorFile}\n`);
+}
+
+function releaseConnector(host: string, sha: string, mem: string, dryRun: boolean): void {
+  const tag = `connector-${sha.slice(0, 7)}`;
+  const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-connector-"));
+  try {
+    const source = NodePath.join(cwd, "source.tar");
+    run("git", ["archive", "--output", source, sha, "fork/relay"], {
+      cwd: NodePath.resolve(HERE, "../.."),
+    });
+    run("tar", ["-xf", source], { cwd });
+    NodeFS.unlinkSync(source);
+    NodeFS.mkdirSync(NodePath.join(cwd, "tool"));
+    for (const name of ["release.ts", "selection.cjs", "../connect-config.cjs"]) {
+      NodeFS.copyFileSync(NodePath.join(HERE, name), NodePath.join(cwd, "tool", name));
+    }
+    run(
+      "remote-run",
+      [
+        "--host",
+        host,
+        "--mem",
+        mem,
+        "--cpu",
+        "2",
+        "--label",
+        tag,
+        "--queue-minutes",
+        String(MAX_QUEUE_MINUTES),
+        "--back",
+        connectorFile,
+        "--back",
+        "SHA256SUMS",
+        "--",
+        heavyHostNode(host),
+        "tool/release.ts",
+        "bundle-connector",
+      ],
+      { cwd },
+    );
+    const sums = `${sha256(NodePath.join(cwd, connectorFile))}  ${connectorFile}`;
+    if (NodeFS.readFileSync(NodePath.join(cwd, "SHA256SUMS"), "utf8").trim() !== sums) {
+      throw new Error("Connector does not match SHA256SUMS");
+    }
+    log(`Verified ${tag} ${sums}`);
+    if (dryRun) return;
+    const latest = read("gh", [
+      "release",
+      "list",
+      "--repo",
+      REPO,
+      "--exclude-drafts",
+      "--limit",
+      "100",
+      "--json",
+      "tagName",
+      "--jq",
+      '[.[] | select(.tagName | startswith("connector-"))][0].tagName // ""',
+    ]);
+    if (latest) {
+      const previous = read("gh", [
+        "release",
+        "download",
+        latest,
+        "--repo",
+        REPO,
+        "--pattern",
+        "SHA256SUMS",
+        "--output",
+        "-",
+      ]);
+      if (!/^[a-f0-9]{64}  t3-relay-connector\.mjs$/.test(previous)) {
+        throw new Error(`Invalid connector checksum for ${latest}`);
+      }
+      if (previous === sums) {
+        log(`Bundle unchanged from ${latest}`);
+        return;
+      }
+    }
+    run(
+      "gh",
+      [
+        "release",
+        "create",
+        tag,
+        connectorFile,
+        "SHA256SUMS",
+        "--repo",
+        REPO,
+        "--target",
+        sha,
+        "--title",
+        tag,
+        "--notes",
+        "",
+        "--latest=false",
+      ],
+      { cwd },
+    );
+    log(`Published ${tag}`);
+  } finally {
+    NodeFS.rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
 /**
  * Runs the release in a systemd user unit, so it outlives the session that started it, and
  * follows its log until it ends. A unit already running for the commit is followed, not
@@ -808,7 +942,7 @@ const WATCH_INTERVAL_MS = 5000;
  */
 async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
   const sha = resolveSha(stringFlag(values, "rev", "main"));
-  const runId = `${sha.slice(0, 7)}${values.has("full") ? "-full" : ""}${values.has("dry-run") ? "-trial" : ""}`;
+  const runId = `${values.has("connector") ? "connector-" : ""}${sha.slice(0, 7)}${values.has("full") ? "-full" : ""}${values.has("dry-run") ? "-trial" : ""}`;
   const unit = `fork-release-${runId}`;
   const stateDir = NodePath.join(NodeOS.homedir(), ".cache", "fork-release");
   const logFile = NodePath.join(stateDir, `${runId}.log`);
@@ -881,7 +1015,7 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
 
 async function release(values: Map<string, string | true>, validationKey?: string): Promise<void> {
   const host = stringFlag(values, "host", process.env.FORK_RELEASE_HOST);
-  const mem = stringFlag(values, "mem", "8");
+  const mem = stringFlag(values, "mem", values.has("connector") ? "2" : "8");
   const dryRun = values.get("dry-run") === true;
   if (values.has("validate-only") && !values.has("full"))
     throw new Error("Validation requires --full.");
@@ -889,6 +1023,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     throw new Error("Use --full with --dry-run for separate validation.");
   const start = Date.now();
   const sha = resolveSha(stringFlag(values, "rev", "main"));
+  if (values.has("connector")) return releaseConnector(host, sha, mem, dryRun);
   // heavy-queue asks the job's owner about a job holding the queue, so it takes the session id.
   const agent = process.env.T3CODE_THREAD_ID || process.env.PASEO_AGENT_ID;
   if (!agent) throw new Error("Run this from an agent session: heavy-queue needs its id.");
@@ -1018,10 +1153,20 @@ const [mode, ...rest] = process.argv.slice(2);
 const exitFile = process.env[EXIT_FILE_ENV];
 let exitCode = 0;
 try {
-  if (mode === "steps") await steps(flags(rest));
+  if (mode === "bundle-connector") bundleConnector();
+  else if (mode === "steps") await steps(flags(rest));
   else if (mode === "build") build(flags(rest));
   else {
     const values = flags(mode === undefined ? [] : [mode, ...rest]);
+    if (
+      values.has("connector") &&
+      (values.get("connector") !== true ||
+        values.has("full") ||
+        values.has("validate-only") ||
+        (values.has("dry-run") && values.get("dry-run") !== true))
+    ) {
+      throw new Error("Invalid connector flags. Use --connector with optional --dry-run.");
+    }
     if (exitFile || values.get("foreground") === true) await release(values);
     else exitCode = await releaseInUnit(values);
   }
