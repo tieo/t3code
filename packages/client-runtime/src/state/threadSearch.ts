@@ -97,11 +97,8 @@ export function threadTitleMatchesQuery(title: string, query: string): boolean {
 }
 
 /**
- * Filters a thread list to top-level searchable conversations: excludes archived
- * threads, subagents, remote delegates (`delegatedFrom`), side chats, workflow
- * steps, and departed handoff copies. Lists that already removed copies with a
- * visible continuation may keep the remaining title as a way to open the linked thread.
- * A pasted exact ID can still address a moved session through its recorded handoff.
+ * A moved copy remains reachable by exact ID. Lists that already removed copies
+ * with a visible continuation can also match the remaining copies by title.
  */
 export function filterSearchableThreads<
   T extends Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
