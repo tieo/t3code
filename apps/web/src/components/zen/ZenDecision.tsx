@@ -13,20 +13,23 @@ import { Button } from "../ui/button";
 import { ZenFollowUp } from "./ZenContext";
 import { ZenDock } from "./ZenDock";
 import { ZenOption } from "./ZenOption";
-import { readOptionLabel } from "./zen.logic";
+import { type readDecisionDetails, readOptionLabel } from "./zen.logic";
 import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
 
 export function ZenDecision({
   row,
   item,
   later,
+  details,
 }: {
+  details: ReturnType<typeof readDecisionDetails>;
   row: ZenOverviewRow;
   item: ClientInfoItem;
   later: ReactNode;
 }) {
   const gt = useGT();
   const thread = useThreadShell(row.top?.subagent?.thread ?? row.thread);
+  const [expanded, setExpanded] = useState(false);
   const [asking, setAsking] = useState(false);
   const key = JSON.stringify([item.environmentId, item.itemId]);
   const draft = useReading((state) => state.drafts[key]);
@@ -65,6 +68,19 @@ export function ZenDecision({
   const explicit = labels.findIndex((label) => label.recommended);
   return (
     <div className="grid min-w-0 gap-2">
+      {details ? (
+        <div>
+          <Button
+            data-zen-details=""
+            variant="ghost-muted"
+            size="sm"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? gt`Hide details` : gt`Show details`}
+          </Button>
+        </div>
+      ) : null}
       <div className="grid min-w-0 auto-rows-fr gap-2 empty:hidden">
         {options.map((value, index) => {
           const label = labels[index]!;
@@ -75,7 +91,10 @@ export function ZenDecision({
               index={index}
               label={label.label}
               recommended={recommended}
-              certainty={label.certainty}
+              description={
+                expanded ? details?.descriptions[index]?.replace(/`([^`]+)`/g, "$1") : undefined
+              }
+              certainty={label.certainty ?? details?.certainty[index] ?? null}
               multiSelect={false}
               state={draft?.option === value && locked ? "sending" : "idle"}
               disabled={blocked || asking || !!reply.trim()}
