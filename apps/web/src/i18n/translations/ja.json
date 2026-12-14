@@ -9199,6 +9199,7 @@
   "64f2986f50b22a79": "音声モデルを準備しています…",
   "bcf43ae7b6c16ae5": "整形しています…",
   "d29629934e55f0af": "the chosen environment",
+  "aedd2859e78be41c": "このブラウザーでは音声を録音できません。",
   "929cd60375bb2c91": "Voice input needs a secure address (https or localhost).",
   "118fd67513ca7ab7": "Apple Speech is not available on this device.",
   "71ff85d2a9c47745": [["destination"], " is not connected in this window."],
