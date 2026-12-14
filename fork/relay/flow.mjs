@@ -58,13 +58,27 @@ export function attach({
   let timer;
   let writeTimer;
   const aborter = new AbortController();
-  const stats = { bytes: 0, peakOutstanding: 0, reason: null };
+  const stats = {
+    streamId: NodeCrypto.randomUUID(),
+    bytes: 0,
+    peakOutstanding: 0,
+    reason: null,
+    timeout: null,
+  };
   const ready = Promise.withResolvers();
   ready.promise.catch(() => {});
   const closed = Promise.withResolvers();
   function arm() {
     clearTimeout(timer);
-    timer = setTimeout(() => close("progress timeout"), deadlineMs);
+    const armedAt = performance.now();
+    timer = setTimeout(() => {
+      stats.timeout = {
+        phase: phase === "ready" ? "await-ack" : phase,
+        elapsedMs: Math.round(performance.now() - armedAt),
+        outstandingBytes: sending,
+      };
+      close("progress timeout");
+    }, deadlineMs);
   }
   function close(reason) {
     if (phase === "closed") return;
