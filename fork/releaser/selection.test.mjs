@@ -62,19 +62,33 @@ test("validation only credits suites passed at the exact revision and toolchain"
     NodeAssert.deepEqual(remaining(receipt), names);
 });
 
-test("only the measured validation workload can use the smaller reservation", () => {
-  const measured = [
+test("a validation set gets a smaller reservation only inside a measured set", () => {
+  const four = [
     "effect-codex-app-server",
     "@t3tools/task-cache",
     "effect-acp",
     "@t3tools/oxlint-plugin-t3code",
   ];
-  const key = selection.smallValidationKey(measured, evidence.fingerprint);
-  NodeAssert.equal(key, evidence.fingerprint);
-  NodeAssert.equal(selection.smallValidationKey(measured.toReversed(), evidence.fingerprint), key);
-  for (const other of [[], [...measured, "t3"], ["t3", ...measured.slice(1)], measured.slice(1)]) {
-    NodeAssert.equal(selection.smallValidationKey(other, evidence.fingerprint), undefined);
+  const six = [...four, "@t3tools/contracts", "@t3tools/secret-provider-core"];
+  const memOf = (remaining, fingerprint = evidence.fingerprint) => {
+    const key = selection.smallValidationKey(remaining, fingerprint);
+    return key === undefined ? undefined : selection.validationKeyMem(key);
+  };
+  // Measured: the four at 2.26 GiB, the six (169fe41) at 2.94 GiB, each with headroom.
+  NodeAssert.equal(memOf(four), "3");
+  NodeAssert.equal(memOf(four.toReversed()), "3");
+  NodeAssert.equal(memOf(six), "4");
+  NodeAssert.equal(memOf(["@t3tools/contracts"]), "4");
+  NodeAssert.equal(memOf(four.slice(1)), "3");
+  // Anything not inside one measured set, an empty set or an unknown toolchain runs at full size.
+  for (const other of [[], [...six, "t3"], ["t3"], ["@t3tools/web", "effect-acp"]]) {
+    NodeAssert.equal(memOf(other), undefined);
   }
-  NodeAssert.equal(selection.smallValidationKey(measured, "unknown"), undefined);
-  NodeAssert.notEqual(selection.smallValidationKey(measured, "c".repeat(64)), key);
+  NodeAssert.equal(memOf(four, "unknown"), undefined);
+  NodeAssert.notEqual(
+    selection.smallValidationKey(four, "c".repeat(64)),
+    selection.smallValidationKey(four, evidence.fingerprint),
+  );
+  // A key from before sizing was carried, a bare fingerprint, gets no smaller reservation.
+  NodeAssert.equal(selection.validationKeyMem(evidence.fingerprint), undefined);
 });

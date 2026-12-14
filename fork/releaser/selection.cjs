@@ -33,22 +33,40 @@ function validationSuites(names, receipt, sha, fingerprint) {
   return names.filter((name) => !receipt.passed.includes(name));
 }
 
-// This set peaked at 2.26 GiB including installation. Suite count alone cannot
-// distinguish these checks from a browser or server suite.
+// Remaining validation sets whose peak was measured on the release host, installation included.
+// Suite count alone cannot tell these checks from a browser or server suite, so a set
+// gets a smaller reservation only when all its suites sit inside one measured set.
+const SMALL_SUITES = [
+  "@t3tools/oxlint-plugin-t3code",
+  "@t3tools/task-cache",
+  "effect-acp",
+  "effect-codex-app-server",
+];
+const MEASURED_VALIDATION = [
+  { peakGiB: 2.26, suites: SMALL_SUITES },
+  // fork-validation-169fe41, heavy-queue job mxn2c8yj076b1a.
+  {
+    peakGiB: 2.94,
+    suites: [...SMALL_SUITES, "@t3tools/contracts", "@t3tools/secret-provider-core"],
+  },
+];
+const HEADROOM = 1.2;
+
+// The key carries the reservation, so a validation queued under one sizing never runs
+// after the sizing changed; the fingerprint ties it to the measured toolchain's lockfile.
 function smallValidationKey(remaining, fingerprint) {
-  const measured = [
-    "@t3tools/oxlint-plugin-t3code",
-    "@t3tools/task-cache",
-    "effect-acp",
-    "effect-codex-app-server",
-  ];
-  if (
-    remaining.length === measured.length &&
-    measured.every((name) => remaining.includes(name)) &&
-    /^[a-f0-9]{64}$/.test(fingerprint)
-  )
-    return fingerprint;
-  return undefined;
+  if (remaining.length === 0 || !/^[a-f0-9]{64}$/.test(fingerprint)) return undefined;
+  const covering = MEASURED_VALIDATION.filter((set) =>
+    remaining.every((name) => set.suites.includes(name)),
+  ).toSorted((a, b) => a.peakGiB - b.peakGiB)[0];
+  if (!covering) return undefined;
+  return `${fingerprint}:${Math.ceil(covering.peakGiB * HEADROOM)}`;
 }
 
-module.exports = { selectSuites, validationSuites, smallValidationKey };
+// The reservation in GiB a key from smallValidationKey stands for.
+function validationKeyMem(key) {
+  const match = /^[a-f0-9]{64}:([1-9][0-9]?)$/.exec(key);
+  return match ? match[1] : undefined;
+}
+
+module.exports = { selectSuites, validationSuites, smallValidationKey, validationKeyMem };
