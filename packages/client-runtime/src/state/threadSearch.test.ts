@@ -173,6 +173,22 @@ describe("searchThreadList", () => {
     });
   });
 
+  it("finds an imported thread by exact ID among identical titles", () => {
+    const local = searchThread(
+      "thread:import:0123456789abcdef0123456789abcdef",
+      "Presentation",
+      "2026-10-20T00:00:00.000Z",
+    );
+    const remote = {
+      ...local,
+      environmentId: envB,
+      id: ThreadId.make("thread:import:0123456789abcdef0123456789abcdee"),
+    };
+    expect(searchThreadList([remote, local], local.id, new Set(), now).titleMatches).toEqual([
+      local,
+    ]);
+  });
+
   it("matches project titles and environment labels when provided", () => {
     const multiEnvThreads = [
       searchThread("thread-local", "Fix auth", "2026-10-20T00:00:00.000Z"),
