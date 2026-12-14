@@ -1825,13 +1825,13 @@ it("applies the same pool, alias and freshness rules to picker badges and seat m
       },
     ],
     usageLimits: {
-      checkedAt: new Date(now).toISOString(),
+      checkedAt: "2026-09-03T12:00:00.000Z",
       windows: [
         {
           ...window,
           id: "gemini-5h",
           usedPercent: 100,
-          resetsAt: new Date(now + 1000).toISOString(),
+          resetsAt: "2026-09-03T12:00:01.000Z",
         },
         { ...window, id: "3p-weekly", usedPercent: 100 },
       ],

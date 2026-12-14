@@ -1238,10 +1238,27 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   return limits.windows.length === 0 ? "No limits reported." : null;
 }
 
+/** When an unchanged provider snapshot can next change model availability. */
+export function nextUsageChange(catalog: ReadonlyArray<ServerProvider>, quotaTime: number): number {
+  let nextChange = Infinity;
+  for (const { usageLimits } of catalog) {
+    if (!usageLimits) continue;
+    const staleAt = Date.parse(usageLimits.checkedAt) + SEAT_READINGS_FRESH_MS + 1;
+    if (!(staleAt > quotaTime)) continue;
+    nextChange = Math.min(nextChange, staleAt);
+    for (const window of usageLimits.windows) {
+      if (!window.resetsAt) continue;
+      const reset = Date.parse(window.resetsAt);
+      if (reset > quotaTime) nextChange = Math.min(nextChange, reset);
+    }
+  }
+  return nextChange;
+}
+
 export function usageReadingsShowFull(
   provider: ServerProvider | undefined,
   model: string,
-  now = Date.now(),
+  now: number,
 ): boolean {
   return provider !== undefined && seatModelRoom(provider, model, now)._tag === "full";
 }
