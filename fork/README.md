@@ -23,14 +23,20 @@ tag's date, so a tag that appears with an old date still waits.
 The daily sync is `node fork/sync.ts` (`--dry-run` reports without changing anything),
 run by a timer the host configuration declares. It reads `FORK_REPO_DIR` (a clone with
 remote `upstream`), `FORK_STATE_DIR` (first-seen times, reported overlaps),
-`FORK_OWNER_THREAD` (the T3 thread its reports go to with `t3 thread send`) and
-`FORK_WAIT_DAYS` (default 3). Each run:
+`FORK_OWNER_THREAD` (the T3 thread its reports go to with `t3 thread send`),
+`FORK_ESCALATE_PROJECT` (optional: the T3 project a rebase failure nobody acted on goes to) and
+`FORK_WAIT_DAYS` (default 3). Each run starts from the newest `fork/sync.ts` on `main`: the
+timer runs the clone's copy, so a run whose copy is older checks out `main` and runs that one.
+Each run:
 
 1. Fetches upstream and records each new release tag with the time it was first seen.
 2. Runs the overlap watch below.
 3. When a newer tag has waited 3 days, rebases `main` onto it. Commits that become
    empty because upstream already made the same change are dropped and listed. A
-   conflict aborts the rebase and is reported; `main` stays where it was.
+   conflict aborts the rebase and is reported; `main` stays where it was. A failure still open on
+   the same base the next night means its report reached nobody who acts: it then starts a thread
+   in `FORK_ESCALATE_PROJECT`, on whatever seat has room, to do the rebase, and later nights
+   message that thread (without the project, the owner hears it again, marked unanswered).
 4. Pushes `main`. The push runs `.github/workflows/fork-release.yml`.
 
 The push needs a credential allowed to update workflow files, which GitHub's
