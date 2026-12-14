@@ -1136,6 +1136,50 @@ it.layer(layer)("InfoItems", (it) => {
       }),
   );
 
+  it.effect("matches request images by context and attachment in the asking thread", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const infos = yield* InfoItems.InfoItems;
+      const requests = yield* OpenItems.OpenItems;
+      const at = yield* nowIso;
+      for (const id of [asker, worker]) {
+        const payload = JSON.stringify({
+          context: {
+            records: [
+              { kind: "image", contextId: "image_shot", attachmentId: id },
+              { kind: "image", contextId: "image_missing", attachmentId: "unattached" },
+            ],
+          },
+          attachments: [{ type: "image", id, name: "image.png" }],
+        });
+        yield* sql`INSERT INTO orchestration_v2_projection_messages
+          (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+          VALUES (${id},${id},'user',0,${at},${at},${payload})`;
+      }
+      const request = yield* requests.create({
+        text: "Use [Image: image.png; ref=image_shot] or [Image: image.png; ref=image_missing]?",
+        kind: "request",
+        askerThreadId: asker,
+        blockedOnThreadId: worker,
+      });
+      const decision = yield* infos.tell({
+        threadId: worker,
+        input: {
+          kind: "decide",
+          text: "Which image?",
+          options: ["First", "Second"],
+          about: request.itemId,
+        },
+      });
+      const item = (yield* infos.listLive()).items.find(
+        (entry) => entry.itemId === decision.itemId,
+      );
+      assert.deepStrictEqual(item?.sourceImages, [
+        { contextId: "image_shot", attachmentId: asker },
+      ]);
+    }),
+  );
+
   it.effect("a keyed decision leaves the list once answered", () =>
     Effect.gen(function* () {
       const infos = yield* InfoItems.InfoItems;

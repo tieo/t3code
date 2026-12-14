@@ -454,6 +454,10 @@ export function ZenOverviewRow({
   const decision = top?.type === "decide" && top.open ? top.infoItem : undefined;
   const details = decision && top ? readDecisionDetails(top.text, decision.options ?? []) : null;
   const title = row.title ?? gt({ context: "a session whose title is not known" })`Unknown topic`;
+  const linkedQuestion =
+    top?.type === "decide" && top.text.includes("file:///")
+      ? /^([^\n\[\x60?]+\?)\s+([\s\S]+)$/u.exec(top.text)
+      : null;
   const seenResult =
     top !== null &&
     (top.type === "result" || top.type === "failure") &&
@@ -541,7 +545,21 @@ export function ZenOverviewRow({
           <span className="truncate">{top.subagent.title ?? gt`Subagent`}</span>
         </p>
       ) : null}
-      {details ? (
+      {linkedQuestion ? (
+        <div className="relative min-w-0 space-y-2 select-text wrap-anywhere">
+          <h2 className="text-question font-semibold tracking-tight text-pretty">
+            {linkedQuestion[1]}
+          </h2>
+          <ChatMarkdown
+            text={linkedQuestion[2]!.replace(/(^|\s)\((file:\/\/\/[^\s()<>]+)\)/gu, "$1<$2>")}
+            cwd={undefined}
+            threadRef={top?.subagent?.thread ?? row.thread}
+            lineBreaks
+            parseRawHtml={false}
+            className="text-base text-muted-foreground [&_p]:m-0"
+          />
+        </div>
+      ) : details ? (
         <div className="relative min-w-0 space-y-2 select-text wrap-anywhere">
           <h2 className="text-question font-semibold tracking-tight text-pretty">
             {details.heading}
