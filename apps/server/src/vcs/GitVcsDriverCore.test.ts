@@ -518,16 +518,25 @@ it.effect.each(["root", "nested", "worktree"] as const)(
       const statusCwd = location === "nested" ? path.join(cwd, "nested") : cwd;
       yield* fs.makeDirectory(statusCwd, { recursive: true });
 
-      for (let poll = 0; poll < 3; poll++) {
-        const result = yield* driver.statusDetailsLocal(statusCwd).pipe(Effect.result);
-        assert.isTrue(Result.isFailure(result));
-        if (Result.isFailure(result)) assert.include(result.failure.detail, "index is locked");
-      }
+      const result = yield* TestClock.withLive(driver.statusDetailsLocal(statusCwd).pipe(Effect.result));
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result)) assert.include(result.failure.detail, "index is locked");
       assert.isFalse(yield* fs.exists(runsPath));
       assert.isTrue(yield* fs.exists(lockPath));
 
-      yield* fs.remove(lockPath);
-      const status = yield* driver.statusDetailsLocal(statusCwd);
+      // Release the writer's lock after the first positive probe, before the next status read.
+      const reader = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          exists: (file) =>
+            fs.exists(file).pipe(
+              Effect.tap((exists) =>
+                exists && file.endsWith("index.lock") ? fs.remove(lockPath) : Effect.void,
+              ),
+            ),
+        }),
+      );
+      const status = yield* TestClock.withLive(reader.statusDetailsLocal(statusCwd));
       assert.isFalse(status.hasWorkingTreeChanges);
       assert.include(yield* fs.readFileString(runsPath), "clean");
     }).pipe(Effect.provide(layerTest)),
