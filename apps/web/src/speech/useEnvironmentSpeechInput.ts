@@ -39,6 +39,8 @@ export const APPLE_SPEECH_LABEL = "Apple Speech";
 
 /** Why the composer's microphone cannot record; each one is shown on the button instead of hiding it. */
 export type VoiceUnavailableReason =
+  | "off"
+  | "connecting"
   | "browser"
   | "apple-speech-unavailable"
   | "environment-missing"
@@ -164,31 +166,20 @@ export function useVoiceTranscriptionDestination() {
     phase === "offline" || phase === "error" ? 0 : UNREACHABLE_SETTLE_MS,
   );
   const capabilitiesKnown = environment?.serverConfig != null;
-  // Voice turned off on purpose hides the microphone; Voice settings still says so.
-  const blocked: VoiceUnavailableReason | null =
-    !hydrated || choice === "off"
-      ? null
-      : device
-        ? appleSpeechAvailable
-          ? null
-          : "apple-speech-unavailable"
-        : environmentId === null
-          ? null
-          : environment === null
-            ? "environment-missing"
-            : connection === null
-              ? unreachable
-                ? "environment-offline"
-                : null
-              : !capabilitiesKnown
-                ? null
-                : !supported
-                  ? "environment-unsupported"
-                  : !canDictate
-                    ? "no-permission"
-                    : null;
+  function blockedReason(): VoiceUnavailableReason | null {
+    if (!hydrated) return "connecting";
+    if (choice === "off") return "off";
+    if (device) return appleSpeechAvailable ? null : "apple-speech-unavailable";
+    if (environmentId === null) return null;
+    if (environment === null) return "environment-missing";
+    if (phase === "unsupported") return "environment-unsupported";
+    if (connection === null) return unreachable ? "environment-offline" : "connecting";
+    if (!capabilitiesKnown) return "connecting";
+    if (!supported) return "environment-unsupported";
+    return canDictate ? null : "no-permission";
+  }
   return {
-    blocked,
+    blocked: blockedReason(),
     ...(hydrated && choice === null ? { offerFirstRunSetup: true } : {}),
     environmentId,
     ...(device ? { device: true, onDevice: appleSpeechAvailable } : {}),
@@ -439,14 +430,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
             ? "browser"
             : busyElsewhere
               ? "busy"
-              : null));
+              : "connecting"));
   const unavailable: VoiceUnavailable | null =
     unavailableReason === null
       ? null
       : { reason: unavailableReason, destinationLabel: destination.label };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports to the server log why voice input is unavailable, once per change
   useEffect(() => {
-    reportVoiceUnavailable(unavailableReason, destination.environmentId);
+    if (unavailableReason === "connecting") return;
+    reportVoiceUnavailable(
+      unavailableReason === "off" ? null : unavailableReason,
+      destination.environmentId,
+    );
   }, [unavailableReason, destination.environmentId]);
   return {
     available,
