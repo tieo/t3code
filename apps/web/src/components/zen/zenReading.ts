@@ -67,6 +67,18 @@ export async function sendZenDraft(
   if (status === "sending" || status === "sent") return;
   editZenDraft(key, { status: "sending" });
   const result = await send();
+  if (result._tag === "Success" && key.startsWith("ask:")) {
+    const topic = key.slice("ask:".length);
+    // A follow-up leaves the original request open. Undo returns to it without resending.
+    useReading.setState((state) => ({
+      drafts: Object.fromEntries(Object.entries(state.drafts).filter(([id]) => id !== key)),
+      cursor:
+        state.cursor.key === topic
+          ? { key: null, later: [...state.cursor.later.filter((id) => id !== topic), topic] }
+          : state.cursor,
+    }));
+    return;
+  }
   if (result._tag === "Success" && receipt) {
     useReading.setState((state) => ({
       receipts: [
