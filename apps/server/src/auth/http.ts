@@ -359,21 +359,21 @@ const makeSessionEndpointHandlers = Effect.gen(function* () {
       const proof =
         args.headers.dpop !== undefined
           ? yield* checkRequestDpopProof({ request }).pipe(
-            Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
-              appendDpopChallengeHeader.pipe(
-                Effect.andThen(
-                  failEnvironmentAuthInvalid(
-                    "invalid_credential",
-                    EnvironmentAuth.serverAuthDpopFailureReason(error),
+              Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
+                appendDpopChallengeHeader.pipe(
+                  Effect.andThen(
+                    failEnvironmentAuthInvalid(
+                      "invalid_credential",
+                      EnvironmentAuth.serverAuthDpopFailureReason(error),
+                    ),
                   ),
                 ),
               ),
-            ),
-            Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
-              failEnvironmentInternal("access_token_issuance_failed", error),
-            ),
-          )
-        : undefined;
+              Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
+                failEnvironmentInternal("access_token_issuance_failed", error),
+              ),
+            )
+          : undefined;
       yield* appendCredentialResponseHeaders;
       if (args.payload.subject_token_type === AuthAccessTokenType) {
         if (requestedScopes !== undefined) {

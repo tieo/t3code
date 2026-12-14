@@ -1119,7 +1119,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         <Text className="text-foreground-muted">{` ${speechPreview.tentative}`}</Text>
                       </Text>
                     ) : (
-                      <VoiceWaveform audioLevels={voiceInput.audioLevels} height={firstLineHeight} />
+                      <VoiceWaveform
+                        audioLevels={voiceInput.audioLevels}
+                        height={firstLineHeight}
+                      />
                     )}
                   </View>
                 ) : null}
