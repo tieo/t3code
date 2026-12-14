@@ -1238,22 +1238,12 @@ function limitsNotice(limits: ServerProviderUsageLimits): string | null {
   return limits.windows.length === 0 ? "No limits reported." : null;
 }
 
-/**
- * Whether the instance's own readings show no room for `model`: a spend cap of zero, or any
- * window that applies to the model at 100 %. The server moves no thread onto such a seat.
- */
 export function usageReadingsShowFull(
-  provider: Pick<ServerProvider, "usageLimits"> | undefined,
+  provider: ServerProvider | undefined,
   model: string,
+  now = Date.now(),
 ): boolean {
-  const limits = provider?.usageLimits;
-  if (limits === undefined) return false;
-  if (limits.zeroSpendCap === true) return true;
-  return limits.windows.some(
-    (window) =>
-      (window.modelIds === undefined || window.modelIds.includes(model)) &&
-      window.usedPercent >= 100,
-  );
+  return provider !== undefined && seatModelRoom(provider, model, now)._tag === "full";
 }
 
 /**

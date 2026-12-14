@@ -23,6 +23,7 @@ import {
   limitedSendSelection,
   modelUsageState,
   seatModelRoom,
+  usageReadingsShowFull,
   paceOf,
   paceRemainingPercent,
   resolveNewThreadModelSelection,
@@ -1809,4 +1810,35 @@ describe("one model's usage state", () => {
     expect(modelUsageState(stale, "gemini-neon", now)).toEqual({ state: "unknown" });
     expect(modelUsageState(provider({}), "gpt-sol", now)).toEqual({ state: "unknown" });
   });
+});
+
+it("applies the same pool, alias and freshness rules to picker badges and seat moves", () => {
+  const seat = provider({
+    driver: ProviderDriverKind.make("antigravity"),
+    models: [
+      {
+        slug: "gemini-4-neon",
+        name: "Gemini",
+        aliases: ["default"],
+        isCustom: false,
+        capabilities: null,
+      },
+    ],
+    usageLimits: {
+      checkedAt: new Date(now).toISOString(),
+      windows: [
+        {
+          ...window,
+          id: "gemini-5h",
+          usedPercent: 100,
+          resetsAt: new Date(now + 1000).toISOString(),
+        },
+        { ...window, id: "3p-weekly", usedPercent: 100 },
+      ],
+    },
+  });
+  expect(usageReadingsShowFull(seat, "default", now)).toBe(true);
+  expect(usageReadingsShowFull(seat, "default", now + 1000)).toBe(false);
+  expect(usageReadingsShowFull(seat, "claude-opus-5-5", now + 1000)).toBe(true);
+  expect(usageReadingsShowFull(seat, "claude-opus-5-5", now + 3600000)).toBe(false);
 });
