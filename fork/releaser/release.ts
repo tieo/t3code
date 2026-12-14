@@ -832,7 +832,12 @@ function bundleConnector(): void {
   NodeFS.writeFileSync("SHA256SUMS", `${sha256(connectorFile)}  ${connectorFile}\n`);
 }
 
-function releaseConnector(host: string, sha: string, mem: string, dryRun: boolean): void {
+function releaseConnector(
+  host: string | undefined,
+  sha: string,
+  mem: string,
+  dryRun: boolean,
+): void {
   const tag = `connector-${sha.slice(0, 7)}`;
   const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-connector-"));
   try {
@@ -849,8 +854,7 @@ function releaseConnector(host: string, sha: string, mem: string, dryRun: boolea
     run(
       "remote-run",
       [
-        "--host",
-        host,
+        ...(host ? ["--host", host] : []),
         "--mem",
         mem,
         "--cpu",
@@ -864,7 +868,7 @@ function releaseConnector(host: string, sha: string, mem: string, dryRun: boolea
         "--back",
         "SHA256SUMS",
         "--",
-        heavyHostNode(host),
+        host ? heavyHostNode(host) : "/etc/t3-build/bin/node",
         "tool/release.ts",
         "bundle-connector",
       ],
@@ -1014,7 +1018,7 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
 }
 
 async function release(values: Map<string, string | true>, validationKey?: string): Promise<void> {
-  const host = stringFlag(values, "host", process.env.FORK_RELEASE_HOST);
+  const host = values.has("host") ? stringFlag(values, "host") : process.env.FORK_RELEASE_HOST;
   const mem = stringFlag(values, "mem", values.has("connector") ? "2" : "8");
   const dryRun = values.get("dry-run") === true;
   if (values.has("validate-only") && !values.has("full"))
@@ -1024,6 +1028,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   const start = Date.now();
   const sha = resolveSha(stringFlag(values, "rev", "main"));
   if (values.has("connector")) return releaseConnector(host, sha, mem, dryRun);
+  if (!host) throw new Error("--host or FORK_RELEASE_HOST is required");
   // heavy-queue asks the job's owner about a job holding the queue, so it takes the session id.
   const agent = process.env.T3CODE_THREAD_ID || process.env.PASEO_AGENT_ID;
   if (!agent) throw new Error("Run this from an agent session: heavy-queue needs its id.");
