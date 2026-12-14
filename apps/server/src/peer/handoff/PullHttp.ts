@@ -1,3 +1,4 @@
+import { managedCapabilityDenial } from "@t3tools/contracts";
 import * as Layer from "effect/Layer";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
@@ -36,11 +37,9 @@ export const layer = Layer.unwrap(
           !caller.value.peerEnvironmentId
         )
           return denied;
-        const enabled = settings.getSettings.pipe(
-          Effect.map((s) => s.linkedEnvironmentsEnabled),
-          Effect.orElseSucceed(() => false),
-        );
-        if (!(yield* enabled)) return denied;
+        if (managedCapabilityDenial(settings.managedPolicy, "linkedEnvironments") !== undefined) {
+          return denied;
+        }
         const input = yield* HttpServerRequest.schemaBodyJson(PullProtocol.Request).pipe(
           Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(8192)),
           Effect.option,
@@ -57,8 +56,7 @@ export const layer = Layer.unwrap(
           if (
             current._tag === "None" ||
             current.value.sessionId !== caller.value.sessionId ||
-            current.value.access !== "full-access" ||
-            !(yield* enabled)
+            current.value.access !== "full-access"
           )
             return denied;
         }

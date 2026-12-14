@@ -235,10 +235,18 @@ export function createSidebarListMotion(
       const previousByKey = byKey(positions);
       const nextByKey = byKey(next);
       const crossed = new Set<HTMLElement>();
+      const crossedKeys = new Set<string>();
       for (const [node, position] of positions ?? []) {
         const key = virtual ? keyOf(node) : null;
         const target = next.get(node) ?? (key === null ? undefined : nextByKey.get(key));
-        if (target && crossesWorking(position, target)) crossed.add(node);
+        if (target && crossesWorking(position, target)) {
+          crossed.add(node);
+          if (key !== null) crossedKeys.add(key);
+        }
+      }
+      for (const node of next.keys()) {
+        const key = virtual ? keyOf(node) : null;
+        if (key !== null && crossedKeys.has(key)) crossed.add(node);
       }
       const prevTop = (node: HTMLElement) => {
         if (crossed.has(node)) return undefined;
@@ -257,10 +265,12 @@ export function createSidebarListMotion(
       let fadeCount = 0;
       if (positions !== null) {
         for (const [node, position] of positions) {
-          if (!inNext(node) && position.height > 0 && (left(node) || crossed.has(node))) fadeCount++;
+          if (!inNext(node) && position.height > 0 && (left(node) || crossed.has(node)))
+            fadeCount++;
         }
         for (const [node, position] of next) {
-          if (!inPrev(node) && position.height > 0 && (joined(node) || crossed.has(node))) fadeCount++;
+          if (!inPrev(node) && position.height > 0 && (joined(node) || crossed.has(node)))
+            fadeCount++;
         }
       }
       const shouldAnimate =

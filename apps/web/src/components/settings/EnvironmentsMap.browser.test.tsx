@@ -64,7 +64,7 @@ function saved(
     refusedRouteIds: [],
     serverConfig: {
       environment: { capabilities: { peerLinks: true }, platform: {} },
-      settings: { linkedEnvironmentsEnabled: true },
+      settings: {},
     } as never,
   };
 }

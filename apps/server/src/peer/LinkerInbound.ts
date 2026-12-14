@@ -734,7 +734,7 @@ const make = Effect.gen(function* () {
   const supervise = Effect.gen(function* () {
     const running = yield* FiberMap.make<string>();
     yield* Effect.gen(function* () {
-      const enabled = yield* links.enabled;
+      const enabled = links.disabled === undefined;
       const names = enabled ? yield* links.names : [];
       const wanted = new Set(names.map((link) => link.environmentId as string));
       for (const environmentId of Array.from(running, ([key]) => key)) {
