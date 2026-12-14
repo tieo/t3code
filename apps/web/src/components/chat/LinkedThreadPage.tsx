@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Navigate } from "@tanstack/react-router";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { lazy, Suspense, useState } from "react";
 
 import { isElectron } from "~/env";
@@ -13,6 +13,7 @@ import {
 } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { SidebarInset } from "../ui/sidebar";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
@@ -24,9 +25,11 @@ const AddEnvironmentDialog = lazy(async () => ({
 }));
 
 function DirectConnection({
+  retry,
   environmentId,
   threadId,
 }: {
+  retry: () => void;
   environmentId: EnvironmentId;
   threadId: ThreadId;
 }) {
@@ -49,6 +52,9 @@ function DirectConnection({
   return (
     <div className="chat-composer-lane flex flex-1 flex-col items-center justify-center gap-3 px-4">
       <h1 className="max-w-full text-center font-medium wrap-anywhere">{gt`Connect to ${{ environment: label }}`}</h1>
+      <Button size="sm" onClick={retry}>
+        <T>Try again</T>
+      </Button>
       <Suspense fallback={<Spinner size="md" />}>
         <AddEnvironmentDialog
           open={open}
@@ -110,8 +116,10 @@ export function LinkedThreadPage(props: {
         panelRef={null}
         surface={surface}
         visible
-        autoConnect={props.autoConnect === true && own === null}
-        missingLink={<DirectConnection environmentId={environmentId} threadId={threadId} />}
+        autoConnect={props.autoConnect === true}
+        renderMissingLink={(retry) => (
+          <DirectConnection retry={retry} environmentId={environmentId} threadId={threadId} />
+        )}
         renderHeader={(title) => (
           <WorkspacePageHeader electron={isElectron} className="relative bg-background">
             <WorkspaceBreadcrumb ariaLabel={gt`Thread breadcrumb`}>
