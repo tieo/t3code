@@ -129,8 +129,9 @@ export function ZenFollowUp({
         );
       }}
     >
-      <div className="min-w-20 flex-1 [&_textarea]:resize-none">
+      <div className="min-w-20 flex-1 [&_textarea]:block [&_textarea]:resize-none [&_textarea]:leading-6">
         <Textarea
+          className="block"
           rows={1}
           unstyled
           ref={textareaRef}
@@ -142,9 +143,14 @@ export function ZenFollowUp({
           value={reply}
           onChange={(event) => onTextChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.altKey &&
+              !event.nativeEvent.isComposing
+            ) {
               event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
+              if (!event.repeat) event.currentTarget.form?.requestSubmit();
             }
           }}
         />
