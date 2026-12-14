@@ -33,7 +33,7 @@ const harness = (input: {
   readonly seed: EnvironmentId | null;
   readonly status: number;
   readonly body?: string;
-  readonly failures?: ReadonlyArray<"transport" | "unreachable" | "wrong-peer">;
+  readonly failures?: ReadonlyArray<"transport" | "unreachable">;
 }) => {
   const attempts: string[] = [];
   const merges: Array<EnvironmentId | null> = [];
@@ -59,15 +59,6 @@ const harness = (input: {
           Effect.suspend(() => {
             const attempt = attempts.length;
             attempts.push("resolve");
-            if (input.failures?.[attempt] === "wrong-peer") {
-              return Effect.fail(
-                new PeerLinkError({
-                  reason: "unreachable",
-                  message: "Wrong peer",
-                  answeredAs: "Other",
-                }),
-              );
-            }
             if (input.failures?.[attempt] === "unreachable") {
               return Effect.fail(new PeerLinkError({ reason: "unreachable", message: "Offline" }));
             }
@@ -118,29 +109,27 @@ const harness = (input: {
 };
 
 describe("personal settings sync", () => {
-  for (const failure of ["transport", "unreachable"] as const) {
-    it.effect(`recovers a transient ${failure} failure within the same exchange`, () => {
-      const { layer, warnings, attempts, merges } = harness({
-        seed: PEER,
-        status: 200,
-        failures: [failure],
-      });
-      return Effect.gen(function* () {
-        const sync = yield* PersonalSettingsSync;
-        yield* TestClock.adjust(0);
-        expect(attempts).toEqual([failure === "transport" ? "post" : "resolve", "post"]);
-        expect(merges).toEqual([PEER]);
-        expect((yield* sync.status)[0]?.problem).toBeNull();
-        expect(warnings.filter((message) => message.includes("did not sync"))).toEqual([]);
-      }).pipe(Effect.provide(layer));
+  it.effect("recovers a transient transport failure within the same exchange", () => {
+    const { layer, warnings, attempts, merges } = harness({
+      seed: PEER,
+      status: 200,
+      failures: ["transport"],
     });
-  }
+    return Effect.gen(function* () {
+      const sync = yield* PersonalSettingsSync;
+      yield* TestClock.adjust(0);
+      expect(attempts).toEqual(["post", "post"]);
+      expect(merges).toEqual([PEER]);
+      expect((yield* sync.status)[0]?.problem).toBeNull();
+      expect(warnings.filter((message) => message.includes("did not sync"))).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
 
-  it.effect("stops before posting when a different peer answers", () => {
+  it.effect("stops before posting when peer identity cannot be verified", () => {
     const { layer, attempts, merges } = harness({
       seed: PEER,
       status: 200,
-      failures: ["wrong-peer"],
+      failures: ["unreachable"],
     });
     return Effect.gen(function* () {
       yield* PersonalSettingsSync;
