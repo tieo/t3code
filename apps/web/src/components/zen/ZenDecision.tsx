@@ -69,6 +69,8 @@ export function ZenDecision({
   const options = item.options ?? [];
   const labels = options.map(readOptionLabel);
   const explicit = labels.findIndex((label) => label.recommended);
+  const scored = details?.certainty.flatMap((value, index) => (value === undefined ? [] : [index]));
+  const recommendation = explicit >= 0 ? explicit : scored?.length === 1 ? scored[0] : 0;
   return (
     <>
       {renderContext(
@@ -120,7 +122,7 @@ export function ZenDecision({
         <div className="grid min-w-0 auto-rows-fr gap-2 empty:hidden">
           {options.map((value, index) => {
             const label = labels[index]!;
-            const recommended = index === (explicit < 0 ? 0 : explicit);
+            const recommended = index === recommendation;
             return (
               <ZenOption
                 key={value}
