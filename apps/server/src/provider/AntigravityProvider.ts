@@ -329,7 +329,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   );
   const initialEmail = options.deniedAccount ? yield* readAccountEmail : undefined;
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
-    draft: initialEmail ? { ...initialDraft, auth: { ...initialDraft.auth, email: initialEmail } } : initialDraft,
+    draft: initialEmail
+      ? { ...initialDraft, auth: { ...initialDraft.auth, email: initialEmail } }
+      : initialDraft,
     authRevision: 0,
     accountGeneration: 0,
     accessDenied: initialEmail !== undefined && initialEmail === options.deniedAccount,
