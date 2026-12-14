@@ -870,6 +870,25 @@ const make = Effect.gen(function* () {
   const markSeen = mark("markSeen", "seen_at");
   const markDone = mark("markDone", "done_at");
 
+  const availableCard = sql.and([
+    sql`replaced_by IS NULL`,
+    // A withdrawn or ended card is gone from every client at once.
+    sql`ended_at IS NULL`,
+    sql`(source != 'inferred' OR model IN (SELECT model FROM info_models WHERE showing = 1))`,
+    // Zen groups delegated cards under the root. A fork has its own lifecycle.
+    sql`NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_threads child
+            JOIN orchestration_v2_projection_threads owner
+              ON owner.thread_id = json_extract(child.payload_json, '$.lineage.rootThreadId')
+            WHERE child.thread_id = info_items.thread_id
+              AND info_items.kind IN ('decide', 'act', 'secret')
+              AND json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
+              AND (owner.archived_at IS NOT NULL OR owner.deleted_at IS NOT NULL)
+          )`,
+  ]);
+  const openRequest = sql`(about_item_id IS NULL OR about_item_id IN
+    (SELECT item_id FROM open_items WHERE closed_at IS NULL))`;
+
   const answer = Effect.fn("InfoItems.answer")(
     function* (
       itemId: InfoItemId,
@@ -896,11 +915,11 @@ const make = Effect.gen(function* () {
       const won = yield* sql`
         UPDATE info_items SET answer = ${option}, done_at = ${at},
           delivered_at = COALESCE(delivered_at, ${at}), seen_at = COALESCE(seen_at, ${at})
-        WHERE item_id = ${itemId} AND done_at IS NULL
+        WHERE item_id = ${itemId} AND done_at IS NULL AND ${availableCard} AND ${openRequest}
         RETURNING item_id
       `;
       if (won.length === 0) {
-        return yield* new InfoItemRefusedError({ reason: "This decision was already answered." });
+        return yield* new InfoItemRefusedError({ reason: "This decision is no longer available." });
       }
       yield* changed;
       return { threadId: row.threadId, question: row.text, about: row.about, words: option };
@@ -1446,23 +1465,8 @@ const make = Effect.gen(function* () {
       );
       const rows = yield* selectRows(
         sql.and([
-          sql`replaced_by IS NULL`,
-          // A withdrawn or ended card is gone from every client at once.
-          sql`ended_at IS NULL`,
-          sql`(source != 'inferred' OR model IN (SELECT model FROM info_models WHERE showing = 1))`,
-          // Zen groups delegated cards under the root. A fork has its own lifecycle.
-          sql`NOT EXISTS (
-            SELECT 1 FROM orchestration_v2_projection_threads child
-            JOIN orchestration_v2_projection_threads owner
-              ON owner.thread_id = json_extract(child.payload_json, '$.lineage.rootThreadId')
-            WHERE child.thread_id = info_items.thread_id
-              AND info_items.kind IN ('decide', 'act', 'secret')
-              AND json_extract(child.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-              AND (owner.archived_at IS NOT NULL OR owner.deleted_at IS NOT NULL)
-          )`,
-          // An agent can close the request before the user opens its answer.
-          sql`(about_item_id IS NULL OR about_item_id IN
-            (SELECT item_id FROM open_items WHERE closed_at IS NULL)
+          availableCard,
+          sql`(${openRequest}
             OR (zen_context IS NOT NULL AND kind IN ('result', 'failure')
               AND done_at IS NULL AND (seen_at IS NULL OR seen_at >= ${seenKept})))`,
           sql`(
