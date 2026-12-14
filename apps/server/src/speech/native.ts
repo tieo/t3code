@@ -77,15 +77,18 @@ const begin = async (message, live) => {
   audio = newAudio(useVad && message.filterSilence);
   await openAsr();
 };
+const runOffline = async (pcm) => {
+  // model.transcribe would open its session with the library's default thread count.
+  const offline = model.createSession(threads);
+  try {
+    return await offline.run(pcm, options);
+  } finally {
+    offline.dispose();
+  }
+};
 const transcribe = async (pcm) => {
   try {
-    // model.transcribe would open its session with the library's default thread count.
-    const offline = model.createSession(threads);
-    try {
-      texts.push((await offline.run(pcm, options)).text);
-    } finally {
-      offline.dispose();
-    }
+    texts.push((await runOffline(pcm)).text);
   } catch (error) {
     if ((error?.constructor?.name !== "OutputTruncated" &&
          error?.constructor?.name !== "InputTooLong") || pcm.length <= 4000) throw error;
@@ -119,7 +122,7 @@ const decode = async (final) => {
         Date.now() - previewEnded >= previewCost * 2) {
       const started = Date.now();
       try {
-        const result = await model.transcribe(tail, options);
+        const result = await runOffline(tail);
         preview = { committed: texts.join(" ").trim(), tentative: result.text.trim() };
       } catch {}
       previewEnded = Date.now();

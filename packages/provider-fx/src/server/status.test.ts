@@ -376,6 +376,7 @@ describe("checkFxProviderStatus", () => {
         " status --json": status("fx login", { model: "anthropic/claude-opus-5.5" }),
         "gateway status --json": status("fx login", { team: "acme-team" }),
         "gateway models --json": GATEWAY_MODELS,
+        "google status --json": status("missing"),
         "codex status --json": status("missing"),
         "grok status --json": status("missing"),
       });
