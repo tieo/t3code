@@ -1042,6 +1042,46 @@ it.layer(layer)("InfoItems", (it) => {
     }),
   );
 
+  it.effect(
+    "hides delegated decisions with their archived parent but keeps independent forks",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const infos = yield* InfoItems.InfoItems;
+        const at = yield* nowIso;
+        const root = ThreadId.make("archived-root");
+        const child = ThreadId.make("delegated-child");
+        const fork = ThreadId.make("independent-fork");
+        for (const id of [root, child, fork]) {
+          const lineage = {
+            rootThreadId: root,
+            relationshipToParent: id === child ? "subagent" : "fork",
+          };
+          yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+          VALUES (${id}, 'project', ${id}, 'codex', 'default', 'default', ${at}, ${at}, ${JSON.stringify({ lineage })})`;
+        }
+        const ask = (threadId: ThreadId) =>
+          infos.tell({
+            threadId,
+            input: { kind: "decide", text: "Ship?", options: ["Yes", "No"] },
+          });
+        const delegated = yield* ask(child);
+        const independent = yield* ask(fork);
+        const live = () =>
+          infos.listLive().pipe(Effect.map((result) => result.items.map((item) => item.itemId)));
+        assert.include(yield* live(), delegated.itemId);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${at} WHERE thread_id = ${root}`;
+        const archived = yield* live();
+        assert.notInclude(archived, delegated.itemId);
+        assert.include(archived, independent.itemId);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = NULL WHERE thread_id = ${root}`;
+        assert.include(yield* live(), delegated.itemId);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at = ${at} WHERE thread_id = ${root}`;
+        assert.notInclude(yield* live(), delegated.itemId);
+      }),
+  );
+
   it.effect("a keyed decision leaves the list once answered", () =>
     Effect.gen(function* () {
       const infos = yield* InfoItems.InfoItems;
