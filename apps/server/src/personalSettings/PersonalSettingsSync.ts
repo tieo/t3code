@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  managedCapabilityDenial,
   PERSONAL_SETTINGS_MAX_BYTES,
   PERSONAL_SETTINGS_SYNC_ROUTE,
   PersonalSettingsSyncRequest,
@@ -158,7 +159,7 @@ const make = Effect.gen(function* () {
   });
 
   const syncNow = Effect.gen(function* () {
-    if (!(yield* links.enabled)) return;
+    if (links.disabled !== undefined) return;
     const names = yield* links.names.pipe(Effect.orElseSucceed(() => []));
     yield* Effect.forEach(names, (link) => exchangeWith(link.environmentId, link.label), {
       concurrency: 4,
@@ -201,11 +202,9 @@ const syncRoute = HttpRouter.add(
     if (!client.value.peerLink) return refusal(403, "not_a_link_session");
     if (client.value.access !== "full-access") return refusal(403, "needs_full_access");
     const settings = yield* ServerSettings.ServerSettingsService;
-    const enabled = yield* settings.getSettings.pipe(
-      Effect.map((current) => current.linkedEnvironmentsEnabled),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!enabled) return refusal(403, "linked_environments_off");
+    if (managedCapabilityDenial(settings.managedPolicy, "linkedEnvironments") !== undefined) {
+      return refusal(403, "linked_environments_off");
+    }
     const body = yield* request.json.pipe(
       Effect.provideService(
         HttpIncomingMessage.MaxBodySize,
