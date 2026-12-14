@@ -58,7 +58,7 @@ it.layer(layer)("InfoItems", (it) => {
           options: ["Local", "Remote"],
         },
       });
-      yield* infos.tell({
+      const separate = yield* infos.tell({
         threadId: asker,
         input: {
           kind: "decide",
@@ -72,7 +72,7 @@ it.layer(layer)("InfoItems", (it) => {
       assert.include(prompt, "Remote");
       assert.notInclude(prompt, "Separate decision");
       yield* infos.decisionPrompt(itemId);
-      yield* infos.markDone([itemId]);
+      yield* infos.markDone([itemId, separate.itemId]);
       const closed = yield* Effect.result(infos.decisionPrompt(itemId));
       assert.strictEqual(closed._tag === "Failure" && closed.failure._tag, "InfoItemRefusedError");
     }),
