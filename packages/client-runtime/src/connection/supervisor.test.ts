@@ -468,6 +468,38 @@ describe("EnvironmentSupervisor", () => {
     }),
   );
 
+  it.effect.each(["localhost", "127.0.0.1", "[::1]", "LAN"])(
+    "connects only to loopback addresses while offline (%s)",
+    (host) =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ networkStatus: "offline" });
+        const entry =
+          host === "LAN"
+            ? LAN_THEN_RELAY_ENTRY
+            : {
+                target: LAN_TARGET,
+                enabled: true,
+                profile: Option.some(
+                  new BearerConnectionProfile({
+                    connectionId: LAN_TARGET.connectionId,
+                    environmentId: LAN_TARGET.environmentId,
+                    label: LAN_TARGET.label,
+                    httpBaseUrl: `http://${host}:3773/`,
+                    wsBaseUrl: `ws://${host}:3773/`,
+                  }),
+                ),
+              };
+        const supervisor = yield* EnvironmentSupervisor.make(entry, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+        const settled = yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" || state.phase === "offline",
+        );
+        expect(settled.phase).toBe(host === "LAN" ? "offline" : "connected");
+      }),
+  );
+
   it.effect("connects to the primary environment while the device reports offline", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ networkStatus: "offline" });
