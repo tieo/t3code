@@ -253,6 +253,7 @@ interface AntigravityProviderOptions {
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
   readonly canInstall?: boolean;
   readonly auth?: { readonly type: string; readonly label: string };
+  readonly deniedAccount?: string;
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
@@ -316,11 +317,22 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     supportsTextGeneration: false,
     workspaceSnapshots: [],
   } satisfies ServerProviderDraft;
+  // API-key and Agent Platform sign-ins have no quota: the probe reports them unsupported
+  // without reading a sign-in, so they never ask for access.
+  const usageAccess = usesCredentials
+    ? Effect.succeed(true)
+    : (options.usageAccess ?? Effect.succeed(false));
+  const readAccountEmail = usageAccess.pipe(
+    Effect.flatMap((allowed) =>
+      allowed && options.readAccountEmail ? options.readAccountEmail : Effect.undefined,
+    ),
+  );
+  const initialEmail = options.deniedAccount ? yield* readAccountEmail : undefined;
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
-    draft: initialDraft,
+    draft: initialEmail ? { ...initialDraft, auth: { ...initialDraft.auth, email: initialEmail } } : initialDraft,
     authRevision: 0,
     accountGeneration: 0,
-    accessDenied: false,
+    accessDenied: initialEmail !== undefined && initialEmail === options.deniedAccount,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
@@ -355,6 +367,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }
   });
   // Catalog and quota reads can succeed while generation is forbidden.
+  const reconcileAccount = (state: AntigravityProviderState, email: string | undefined) =>
+    email && state.draft.auth.email && email !== state.draft.auth.email
+      ? { ...state, accessDenied: false, accountGeneration: state.accountGeneration + 1 }
+      : state;
   const snapshotOf = (state: AntigravityProviderState) =>
     options.stampIdentity(state.draft).pipe(
       Effect.map((snapshot): ServerProvider => {
@@ -379,16 +395,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
-  // API-key and Agent Platform sign-ins have no quota: the probe reports them unsupported
-  // without reading a sign-in, so they never ask for access.
-  const usageAccess = usesCredentials
-    ? Effect.succeed(true)
-    : (options.usageAccess ?? Effect.succeed(false));
-  const readAccountEmail = usageAccess.pipe(
-    Effect.flatMap((allowed) =>
-      allowed && options.readAccountEmail ? options.readAccountEmail : Effect.undefined,
-    ),
-  );
   let lastUsageReadAt: number | undefined;
   // Session starts whose account change has not yet published its cleared limits. A read that
   // fails before then would keep the previous account's windows, so reads wait for it.
@@ -518,7 +524,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ? signInMessage
             : authUncheckedMessage);
       return {
-        ...state,
+        ...reconcileAccount(state, email),
         draft: {
           ...draft,
           auth: {
@@ -563,8 +569,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (initialized !== undefined) yield* refreshUsage(!accountChanged);
-    return yield* snapshotOf(next);
+    if (initialized === undefined) return yield* snapshotOf(next);
+    yield* refreshUsage(!accountChanged);
+    return yield* getSnapshot;
   });
 
   const resolveMaintenance =
@@ -648,7 +655,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
       const next = {
-        ...state,
+        ...reconcileAccount(state, email),
         authRevision: state.authRevision + 1,
         draft: {
           ...draft,
