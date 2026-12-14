@@ -14,7 +14,7 @@ import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { useTextFieldSpeech, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
-import { readLatestTurn } from "./zen.logic";
+import { readDecisionTurn, readLatestTurn } from "./zen.logic";
 import { ZenWords } from "./ZenItemParts";
 import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
 
@@ -206,29 +206,7 @@ export function ZenDecisionContext({
   const ref = row.top?.subagent?.thread ?? row.thread;
   const items = useThreadVisibleTurnItems(ref);
   const openUrl = useOpenItemUrl(item.environmentId);
-  // Only a matching decision can establish which turn's words and pages belong here.
-  const at = items.findLastIndex(({ item: call }) => {
-    if (call.type !== "dynamic_tool" || !call.toolName?.endsWith("tell_user") || !call.runId)
-      return false;
-    const output = call.output;
-    if (!output || typeof output !== "object" || !("content" in output)) return false;
-    const content = output.content;
-    return typeof content === "string" && content.includes(JSON.stringify(item.itemId));
-  });
-  const match = items[at];
-  const before = match
-    ? items.slice(0, at).filter((entry) => entry.item.runId === match.item.runId)
-    : [];
-  const previous = before.findLastIndex(
-    ({ item: call }) =>
-      call.type === "dynamic_tool" &&
-      call.toolName?.endsWith("tell_user") &&
-      typeof call.input === "object" &&
-      call.input !== null &&
-      "kind" in call.input &&
-      call.input.kind === "decide",
-  );
-  const turn = readLatestTurn(before.slice(previous + 1));
+  const turn = readDecisionTurn(items, item.itemId);
   const source = row.top?.sourceText ?? turn.userMessage?.text;
   const request = item.about
     ? row.items.find((entry) => entry.openItem?.itemId === item.about)?.text

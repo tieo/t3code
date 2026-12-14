@@ -1,5 +1,6 @@
 import {
   MessageId,
+  RunId,
   EnvironmentId,
   ThreadId,
   TurnItemId,
@@ -18,6 +19,7 @@ import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 import {
   addZenPin,
   bindZenCards,
+  readDecisionTurn,
   readLatestTurn,
   readOptionLabel,
   resolveZenSections,
@@ -105,6 +107,27 @@ describe("readLatestTurn", () => {
     messageId: MessageId.make(id),
     text: `Answer ${id}`,
     streaming: false,
+  });
+
+  it("pairs each decision with only its own mock across compact and wrapped receipts", () => {
+    const tool = (ordinal: number, toolName: string, output: unknown) => ({
+      ...base(String(ordinal), ordinal),
+      runId: RunId.make("run:one"),
+      type: "dynamic_tool" as const,
+      toolName,
+      input: { kind: "decide" },
+      output,
+    });
+    const page = (attachmentId: string) => ({ attachmentId, height: 300, title: attachmentId });
+    const items = [
+      tool(1, "t3-code.html_render", { htmlRender: page("chart") }),
+      tool(2, "t3-code.tell_user", { itemId: "info:one" }),
+      tool(3, "t3-code.html_render", { htmlRender: page("legend") }),
+      tool(4, "t3-code.tell_user", { content: '{"itemId":"info:two","other":"info:one"}' }),
+    ].map(project);
+    expect(readDecisionTurn(items, "info:one").pages).toEqual([page("chart")]);
+    expect(readDecisionTurn(items, "info:two").pages).toEqual([page("legend")]);
+    expect(readDecisionTurn(items, "info:missing").pages).toEqual([]);
   });
 
   it("quotes the user's own message and keeps the words after it", () => {
