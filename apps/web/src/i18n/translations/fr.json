@@ -10228,7 +10228,6 @@
   "6be60e9733a1cef6": "Retirer des favoris",
   "3cd02de4e4cc8443": "Ajouter aux favoris",
   "5c07d8f2e865bc06": "Indisponible",
-  "a7a1d0e0bde0a73b": "Limité",
   "d0caab10e0d663f5": ["Modèle ", ["label"]],
   "fb5da2e7b41533ea": ["Configurer ", ["provider"]],
   "b89a621d9a9fe022": "Ouvrir la configuration du fournisseur",
@@ -24092,5 +24091,10 @@
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "98eb1e744b9fd094": "Not known yet",
+  "baacf0bee285a985": "Limité",
+  "1ae83ea029b105cc": ["Limited until ", ["time"]],
+  "3a2ee1674afa0a05": [["provider"], " is disabled for this account"],
+  "c78dc35616307f9a": [["label"], ": ", ["usage"], "."]
 }

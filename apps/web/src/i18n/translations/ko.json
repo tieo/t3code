@@ -9549,7 +9549,6 @@
   "6be60e9733a1cef6": "즐겨찾기에서 제거",
   "3cd02de4e4cc8443": "즐겨찾기에 추가",
   "5c07d8f2e865bc06": "사용할 수 없음",
-  "a7a1d0e0bde0a73b": "한도 도달",
   "d0caab10e0d663f5": ["모델 ", ["label"]],
   "fb5da2e7b41533ea": [["provider"], " 설정"],
   "b89a621d9a9fe022": "제공자 설정 열기",
@@ -22771,5 +22770,10 @@
   "f706aecb14cff5d5": ["입력: ", ["tokens"], ", ", ["cached"], " 캐시됨"],
   "4dfea773d58f15a8": ["입력: ", ["tokens"]],
   "a9de1f058a7e1f55": ["출력: ", ["tokens"]],
-  "eaf3beb8101eccd9": "선택한 항목 없음"
+  "eaf3beb8101eccd9": "선택한 항목 없음",
+  "98eb1e744b9fd094": "Not known yet",
+  "baacf0bee285a985": "한도 도달",
+  "1ae83ea029b105cc": ["Limited until ", ["time"]],
+  "3a2ee1674afa0a05": [["provider"], " is disabled for this account"],
+  "c78dc35616307f9a": [["label"], ": ", ["usage"], "."]
 }

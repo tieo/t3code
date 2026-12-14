@@ -24,7 +24,11 @@ import {
   buildExplicitProviderOptionSelectionsFromDescriptors,
   getProviderOptionDescriptors,
 } from "@t3tools/shared/model";
-import { nextUsageChange, usageReadingsShowFull } from "@t3tools/shared/usageLimits";
+import {
+  type ModelUsageState,
+  modelUsageState,
+  nextUsageChange,
+} from "@t3tools/shared/usageLimits";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -57,7 +61,8 @@ export type ModelOption = {
   readonly isLegacy: boolean;
   readonly isUnavailable?: boolean;
   /** The instance's usage readings show no room for this model; picking it stays possible. */
-  readonly isLimited?: boolean;
+  /** What the instance's usage readings say about this model; picking it stays possible. */
+  readonly usage?: ModelUsageState;
   readonly isHidden?: boolean;
   readonly canHide?: boolean;
   readonly capabilities: ModelCapabilities | null;
@@ -537,7 +542,7 @@ function computeModelOptions(
         canHide: !model.isCustom,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
-        ...(usageReadingsShowFull(provider, model.slug, now) ? { isLimited: true } : {}),
+        usage: modelUsageState(provider, model.slug, now),
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
@@ -606,7 +611,7 @@ function computeModelOptions(
         provider?.updateRequiredModels?.some((gated) => gated.slug === slug)
           ? { isUnavailable: true }
           : {}),
-        ...(usageReadingsShowFull(provider, slug, now) ? { isLimited: true } : {}),
+        ...(provider ? { usage: modelUsageState(provider, slug, now) } : {}),
         capabilities: model?.capabilities ?? null,
         selection: fallbackModelSelection,
       });

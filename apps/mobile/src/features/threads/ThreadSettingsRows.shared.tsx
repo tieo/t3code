@@ -1,4 +1,6 @@
-import { useGT } from "gt-react-native";
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { modelUsageBadge } from "@t3tools/shared/usageLimitsCopy";
+import { useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
@@ -43,6 +45,10 @@ export function ModelRowContent(
     },
 ) {
   const gt = useGT();
+  const m = useMessages();
+  const usageBadge = props.option.usage
+    ? modelUsageBadge(props.option.usage, (resetsAt) => formatMessageTimestamp(resetsAt), m)
+    : null;
   const badge = props.option.providerBadge;
   const providerNameLabel = props.showProvider && badge?.showBadge ? badge.displayName : null;
   const subtitle = [providerNameLabel, props.option.subtitle].filter(Boolean).join(" · ");
@@ -126,16 +132,28 @@ export function ModelRowContent(
               <Text className="text-xs text-foreground">
                 {gt({ context: "model cannot be used" })`Unavailable`}
               </Text>
-            ) : props.option.isLimited ? (
+            ) : usageBadge ? (
               <View className="flex-row items-center gap-1">
                 <SymbolView
-                  name="exclamationmark.circle"
+                  name={
+                    usageBadge.tone === "limited" ? "exclamationmark.circle" : "questionmark.circle"
+                  }
                   size={12}
-                  tintColorClassName="accent-warning-foreground"
+                  tintColorClassName={
+                    usageBadge.tone === "limited"
+                      ? "accent-warning-foreground"
+                      : "accent-foreground-muted"
+                  }
                   type="monochrome"
                 />
-                <Text className="text-xs text-warning-foreground">
-                  {gt({ context: "model whose account has no usage left" })`Limited`}
+                <Text
+                  className={
+                    usageBadge.tone === "limited"
+                      ? "text-xs text-warning-foreground"
+                      : "text-xs text-foreground-muted"
+                  }
+                >
+                  {usageBadge.label}
                 </Text>
               </View>
             ) : null}
