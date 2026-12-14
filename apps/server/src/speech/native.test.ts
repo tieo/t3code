@@ -228,9 +228,9 @@ it("decodes complete stable chunks before Stop, previews the open tail, and retu
   );
   try {
     await model.begin({ timestamps: "none" }, false, "vad.gguf");
-    await model.feed(new Float32Array(16000).fill(0.1));
-    await model.feed(new Float32Array(16000).fill(0.2));
-    const update = await model.feed(new Float32Array(16000).fill(0.3));
+    // Cross the chunk boundary on the first preview so throttling cannot skip the assertion.
+    const pcm = new Float32Array(48000).fill(0.1).fill(0.2, 16000).fill(0.3, 32000);
+    const update = await model.feed(pcm);
     // The scored open tail shows as tentative words while the recording goes on.
     expect(update.text).toEqual({ committed: "32000:0.10:0.20", tentative: "15616:0.30:0.30" });
     await model.feed(new Float32Array([0.4, 0.5]));
