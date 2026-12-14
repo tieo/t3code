@@ -9753,6 +9753,7 @@
   "64f2986f50b22a79": "Préparation du modèle vocal…",
   "bcf43ae7b6c16ae5": "Nettoyage…",
   "d29629934e55f0af": "the chosen environment",
+  "aedd2859e78be41c": "Ce navigateur ne peut pas enregistrer la voix.",
   "929cd60375bb2c91": "Voice input needs a secure address (https or localhost).",
   "118fd67513ca7ab7": "Apple Speech is not available on this device.",
   "71ff85d2a9c47745": [["destination"], " is not connected in this window."],
@@ -23794,5 +23795,39 @@
   "40e87b26054f143d": "Fermer le panneau",
   "f70a61c9fd84bf3b": "Après ce tour",
   "8d8b4c643b53124b": "Modifications en attente",
-  "5b7a10450b9b39b8": "Aucun résultat"
+  "5b7a10450b9b39b8": "Aucun résultat",
+  "e43fbe11130a54de": "Environnement",
+  "d5ea00b7c5e94315": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [" ", "· identifiant déclaré par cet environnement, sans lien depuis ici"]
+    }
+  ],
+  "c04310668e07eede": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "· ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "5e6b352829dca448": "Synchronisation des réglages personnels",
+  "ad386c6ab6e5fc9a": "Synchronisation indisponible",
+  "20fbfc4bcd6c8d30": "Aucun lien sortant",
+  "ef115591e2c5baa3": "En attente de la première synchronisation"
 }

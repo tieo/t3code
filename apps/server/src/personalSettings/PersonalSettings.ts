@@ -2,6 +2,8 @@ import {
   DEFAULT_SERVER_SETTINGS,
   type EnvironmentId,
   isPersonalSettingKey,
+  KeybindingsConfig,
+  PERSONAL_KEYBINDINGS_KEY,
   isSeedOnlyPersonalKey,
   isValidPersonalValue,
   latestPersonalSettingsClock,
@@ -21,7 +23,8 @@ import {
   tickPersonalSettingsClock,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { fromJsonStringPretty } from "@t3tools/shared/schemaJson";
+import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -37,6 +40,7 @@ import * as Stream from "effect/Stream";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as Keybindings from "../keybindings.ts";
 import * as ServerSettingsModule from "../serverSettings.ts";
 import { PersonalSettingsAdapter } from "./PersonalSettingsAdapter.ts";
 
@@ -112,6 +116,8 @@ const EMPTY_FILE: PersonalSettingsFile = { entries: {}, applied: {} };
 const decodeFile = Schema.decodeUnknownEffect(Schema.fromJsonString(PersonalSettingsFile));
 const encodeFile = Schema.encodeEffect(fromJsonStringPretty(PersonalSettingsFile));
 const decodePatch = Schema.decodeUnknownEffect(ServerSettingsPatch);
+const decodeSyncedRules = Schema.decodeUnknownOption(KeybindingsConfig);
+const decodeRules = Schema.decodeUnknownEffect(fromLenientJson(KeybindingsConfig));
 
 const refusedAny = (refused: PersonalSettingsRefusals) =>
   refused.tooFarAhead + refused.invalid + refused.seedOnly > 0;
@@ -124,7 +130,9 @@ const withoutUnlistedKeys = (file: PersonalSettingsFile): PersonalSettingsFile =
     Object.entries(file.entries).filter(([key]) => isPersonalSettingKey(key)),
   ),
   applied: Object.fromEntries(
-    Object.entries(file.applied).filter(([key]) => SERVER_KEY_SET.has(key)),
+    Object.entries(file.applied).filter(
+      ([key]) => SERVER_KEY_SET.has(key) || key === PERSONAL_KEYBINDINGS_KEY,
+    ),
   ),
 });
 
@@ -138,7 +146,19 @@ const make = Effect.gen(function* () {
   const filePath = path.join(path.dirname(config.settingsPath), "personal-settings.json");
   const lock = yield* Semaphore.make(1);
   const published = yield* PubSub.unbounded<PersonalSettingsDocument>();
+  // Optional: a server built without keybindings syncs everything else.
+  const keybindings = yield* Effect.serviceOption(Keybindings.Keybindings);
 
+  /** The keybinding rules the file holds; None while it cannot be read as rules. */
+  const readRules = fs.readFileString(config.keybindingsConfigPath).pipe(
+    Effect.flatMap(decodeRules),
+    Effect.asSome,
+    Effect.catchTags({
+      PlatformError: (error) =>
+        Effect.succeed(error.reason._tag === "NotFound" ? Option.some([]) : Option.none()),
+    }),
+    Effect.orElseSucceed(() => Option.none<ReadonlyArray<unknown>>()),
+  );
   const loaded = yield* fs.readFileString(filePath).pipe(
     Effect.flatMap(decodeFile),
     Effect.catchTags({
@@ -236,6 +256,42 @@ const make = Effect.gen(function* () {
     if (documentChanged || appliedChanged) yield* save({ entries, applied }, documentChanged);
   });
 
+  /** Reads a local edit off the keybindings file, as `observeLocal` does for server settings. */
+  const observeKeybindings = Effect.fn("PersonalSettings.observeKeybindings")(function* () {
+    const rules = yield* readRules;
+    if (Option.isNone(rules)) return;
+    const file = yield* Ref.get(state);
+    const known = Object.hasOwn(file.applied, PERSONAL_KEYBINDINGS_KEY);
+    if (known && personalValuesEqual(rules.value, file.applied[PERSONAL_KEYBINDINGS_KEY])) return;
+    const applied = { ...file.applied, [PERSONAL_KEYBINDINGS_KEY]: rules.value };
+    const entries: Record<string, PersonalSettingsEntry> = { ...file.entries };
+    const entry = entries[PERSONAL_KEYBINDINGS_KEY];
+    const isSeed = (yield* seed) === environmentId;
+    if (entry !== undefined && personalValuesEqual(rules.value, entry.value)) {
+      return yield* save({ entries, applied }, false);
+    }
+    if (!known) {
+      if (
+        entry !== undefined ||
+        rules.value.length === 0 ||
+        personalValuesEqual(rules.value, DEFAULT_KEYBINDINGS)
+      )
+        return yield* save({ entries, applied }, false);
+      entries[PERSONAL_KEYBINDINGS_KEY] = {
+        value: rules.value,
+        setAt: isSeed ? PERSONAL_SETTINGS_PRIMARY_SEED_CLOCK : PERSONAL_SETTINGS_SEED_CLOCK,
+        by: environmentId,
+      };
+    } else {
+      entries[PERSONAL_KEYBINDINGS_KEY] = {
+        value: rules.value,
+        setAt: yield* tick,
+        by: environmentId,
+      };
+    }
+    yield* save({ entries, applied }, true);
+  });
+
   /**
    * Applies each changed server key this machine can use, one at a time, so a value this server
    * does not accept keeps its own without holding back the others. Settings are written before
@@ -247,6 +303,33 @@ const make = Effect.gen(function* () {
     applied: Record<string, unknown>,
   ) {
     for (const documentKey of keys) {
+      if (documentKey === PERSONAL_KEYBINDINGS_KEY && Option.isSome(keybindings)) {
+        const rules = yield* readRules;
+        const value = entries[documentKey]?.value;
+        if (Option.isNone(rules) || value === undefined) continue;
+        if (personalValuesEqual(rules.value, value)) {
+          applied[documentKey] = value;
+          continue;
+        }
+        const decoded = decodeSyncedRules(value);
+        if (Option.isNone(decoded)) continue;
+        const written = yield* keybindings.value
+          .replaceSyncedRules(decoded.value, (current) =>
+            personalValuesEqual(current, applied[documentKey]),
+          )
+          .pipe(Effect.result);
+        if (written._tag === "Success") {
+          if (written.success) applied[documentKey] = value;
+        } else {
+          yield* Effect.logWarning(
+            "Synced keybindings could not be written; kept this machine's.",
+            {
+              cause: written.failure,
+            },
+          );
+        }
+        continue;
+      }
       const key = serverSettingOfPersonalKey(documentKey);
       if (key === null) continue;
       const current = yield* settings.getSettings;
@@ -322,7 +405,12 @@ const make = Effect.gen(function* () {
         const isSeed = (yield* seed) === environmentId;
         let changed = false;
         for (const [key, value] of Object.entries(values)) {
-          if (!isPersonalSettingKey(key) || serverSettingOfPersonalKey(key) !== null) continue;
+          if (
+            key === PERSONAL_KEYBINDINGS_KEY ||
+            !isPersonalSettingKey(key) ||
+            serverSettingOfPersonalKey(key) !== null
+          )
+            continue;
           if (isSeedOnlyPersonalKey(key) && !isSeed) continue;
           if (!isValidPersonalValue(key, value)) continue;
           if (personalValuesEqual(entries[key]?.value, value)) continue;
@@ -347,6 +435,25 @@ const make = Effect.gen(function* () {
         ),
       );
   yield* observe();
+  const observeRules = () =>
+    lock
+      .withPermits(1)(observeKeybindings())
+      .pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Personal settings missed a keybindings edit.", { error }),
+        ),
+      );
+  if (Option.isSome(keybindings)) {
+    const rulesChanges = yield* keybindings.value.subscribeChanges;
+    yield* keybindings.value.start.pipe(
+      Effect.catch((error) => Effect.logWarning("Keybindings unavailable for sync.", { error })),
+    );
+    yield* observeRules();
+    yield* rulesChanges.pipe(
+      Stream.runForEach(() => observeRules()),
+      Effect.forkScoped,
+    );
+  }
   // Finishes a merge a restart cut short: a synced value saved but not yet applied here.
   yield* lock
     .withPermits(1)(

@@ -204,8 +204,14 @@ function voiceUnavailableReasonText(
 ): string {
   const destination = unavailable.destinationLabel ?? resolve(msg("the chosen environment"));
   switch (unavailable.reason) {
+    case "off":
+      return resolve(msg("Off"));
+    case "connecting":
+      return resolve(msg("Connecting…"));
     case "browser":
-      return resolve(msg("Voice input needs a secure address (https or localhost)."));
+      return window.isSecureContext
+        ? resolve(msg("This browser cannot record voice input."))
+        : resolve(msg("Voice input needs a secure address (https or localhost)."));
     case "apple-speech-unavailable":
       return resolve(msg("Apple Speech is not available on this device."));
     case "environment-missing":

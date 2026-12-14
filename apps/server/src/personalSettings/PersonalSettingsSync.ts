@@ -23,6 +23,7 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as ByteSize from "effect/ByteSize";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { PersonalSettings } from "./PersonalSettings.ts";
@@ -168,8 +169,24 @@ const make = Effect.gen(function* () {
   });
 
   const syncNow = Effect.gen(function* () {
-    if (!(yield* links.enabled)) return;
-    const names = yield* links.names.pipe(Effect.orElseSucceed(() => []));
+    const names = (yield* links.enabled)
+      ? yield* links.names.pipe(Effect.orElseSucceed(() => []))
+      : [];
+    yield* Ref.update(
+      statuses,
+      (current) =>
+        new Map(
+          names.map(({ environmentId, label }) => [
+            environmentId,
+            current.get(environmentId) ?? {
+              environmentId,
+              label,
+              lastSyncedAt: null,
+              problem: null,
+            },
+          ]),
+        ),
+    );
     yield* Effect.forEach(names, (link) => exchangeWith(link.environmentId, link.label), {
       concurrency: 4,
       discard: true,
@@ -199,42 +216,58 @@ const refusal = (status: number, error: string) =>
  * and full access, since merging writes this environment's settings. Sync has no narrower scope:
  * a link that may not do everything here may not change its settings either.
  */
-const syncRoute = HttpRouter.add(
-  "POST",
-  PERSONAL_SETTINGS_SYNC_ROUTE,
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    if (request.headers.origin !== undefined) return refusal(403, "origin_not_allowed");
-    const auth = yield* EnvironmentAuth.EnvironmentAuth;
-    const client = yield* auth.authenticateMcpClient(request).pipe(Effect.option);
-    if (client._tag === "None") return refusal(401, "unauthorized");
-    if (!client.value.peerLink) return refusal(403, "not_a_link_session");
-    if (client.value.access !== "full-access") return refusal(403, "needs_full_access");
-    const settings = yield* ServerSettings.ServerSettingsService;
-    const enabled = yield* settings.getSettings.pipe(
-      Effect.map((current) => current.linkedEnvironmentsEnabled),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!enabled) return refusal(403, "linked_environments_off");
-    const body = yield* request.json.pipe(
-      Effect.provideService(
-        HttpIncomingMessage.MaxBodySize,
-        ByteSize.bytes(PERSONAL_SETTINGS_MAX_BYTES),
-      ),
-      Effect.flatMap(decodeRequest),
-      Effect.option,
-    );
-    if (body._tag === "None") return refusal(400, "invalid_request");
-    const personal = yield* PersonalSettings;
-    // Who sent it comes from the link's session, bound when its owner approved the link.
-    const from = client.value.peerEnvironmentId ?? null;
-    const merged = yield* personal.merge(body.value.document, from).pipe(Effect.option);
-    if (merged._tag === "None") return refusal(500, "merge_failed");
-    const encoded = yield* encodeResponse({ document: merged.value }).pipe(Effect.option);
-    if (encoded._tag === "None") return refusal(500, "merge_failed");
-    return HttpServerResponse.jsonUnsafe(encoded.value, { headers: NO_STORE });
-  }),
-);
+const syncRoute = (links: PeerLinks.PeerLinks["Service"], self: EnvironmentId) =>
+  HttpRouter.add(
+    "POST",
+    PERSONAL_SETTINGS_SYNC_ROUTE,
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      if (request.headers.origin !== undefined) return refusal(403, "origin_not_allowed");
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const client = yield* auth.authenticateMcpClient(request).pipe(Effect.option);
+      if (client._tag === "None") return refusal(401, "unauthorized");
+      if (!client.value.peerLink) return refusal(403, "not_a_link_session");
+      if (client.value.access !== "full-access") return refusal(403, "needs_full_access");
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const enabled = yield* settings.getSettings.pipe(
+        Effect.map((current) => current.linkedEnvironmentsEnabled),
+        Effect.orElseSucceed(() => false),
+      );
+      if (!enabled) return refusal(403, "linked_environments_off");
+      const body = yield* request.json.pipe(
+        Effect.provideService(
+          HttpIncomingMessage.MaxBodySize,
+          ByteSize.bytes(PERSONAL_SETTINGS_MAX_BYTES),
+        ),
+        Effect.flatMap(decodeRequest),
+        Effect.option,
+      );
+      if (body._tag === "None") return refusal(400, "invalid_request");
+      const personal = yield* PersonalSettings;
+      // Registration supplies a claim. Only a live reverse link has checked the peer descriptor.
+      const claimed = client.value.verifiedPeer ? client.value.peerEnvironmentId : undefined;
+      const from =
+        claimed === undefined || claimed === self
+          ? null
+          : yield* links.names.pipe(
+              Effect.map((names) =>
+                names.some((link) => link.environmentId === claimed) ? claimed : null,
+              ),
+              Effect.orElseSucceed(() => null),
+            );
+      const merged = yield* personal.merge(body.value.document, from).pipe(Effect.option);
+      if (merged._tag === "None") return refusal(500, "merge_failed");
+      const encoded = yield* encodeResponse({ document: merged.value }).pipe(Effect.option);
+      if (encoded._tag === "None") return refusal(500, "merge_failed");
+      return HttpServerResponse.jsonUnsafe(encoded.value, { headers: NO_STORE });
+    }),
+  );
 
 /** Where linked environments exchange personal settings with this one. */
-export const routeLayer = syncRoute;
+export const routeLayer = Layer.unwrap(
+  Effect.gen(function* () {
+    const links = yield* PeerLinks.PeerLinks;
+    const self = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
+    return syncRoute(links, self);
+  }),
+);

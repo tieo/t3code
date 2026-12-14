@@ -1,3 +1,4 @@
+import { personalSyncStatusAtom } from "../../personalSettingsSync";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
@@ -896,6 +897,33 @@ function IntegerSettingInput({
   );
 }
 
+function PersonalSettingsStatus() {
+  const links = useAtomValue(personalSyncStatusAtom);
+  const gt = useGT();
+  return (
+    <SettingsRow
+      title={gt`Personal settings sync`}
+      description={
+        links === null
+          ? gt`Status unknown`
+          : links === "unavailable"
+            ? gt`Sync unavailable`
+            : links.length === 0
+              ? gt`No outgoing links`
+              : links.map(({ environmentId, label, problem, lastSyncedAt }) => (
+                  <span className="block wrap-anywhere" key={environmentId}>
+                    {label} ·{" "}
+                    {problem ??
+                      (lastSyncedAt
+                        ? new Date(lastSyncedAt).toLocaleString()
+                        : gt`Waiting for first sync`)}
+                  </span>
+                ))
+      }
+    />
+  );
+}
+
 export function GeneralSettingsPanel() {
   const gt = useGT();
   const m = useMessages();
@@ -1191,6 +1219,7 @@ export function GeneralSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="display" title={gt`Display`}>
+        <PersonalSettingsStatus />
         <SettingsRow
           {...setting("language")}
           description={<T>System default follows your browser or OS language.</T>}

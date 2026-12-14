@@ -9528,6 +9528,7 @@
   "64f2986f50b22a79": "Preparing the speech model…",
   "bcf43ae7b6c16ae5": "Cleaning up…",
   "d29629934e55f0af": "the chosen environment",
+  "aedd2859e78be41c": "This browser cannot record voice input.",
   "929cd60375bb2c91": "Voice input needs a secure address (https or localhost).",
   "118fd67513ca7ab7": "Apple Speech is not available on this device.",
   "71ff85d2a9c47745": [["destination"], " is not connected in this window."],
@@ -23388,5 +23389,39 @@
   "40e87b26054f143d": "Close panel",
   "f70a61c9fd84bf3b": "After this turn",
   "8d8b4c643b53124b": "Pending changes",
-  "5b7a10450b9b39b8": "No results"
+  "5b7a10450b9b39b8": "No results",
+  "e43fbe11130a54de": "Environment",
+  "d5ea00b7c5e94315": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [" ", "· named by the environment, not linked from here"]
+    }
+  ],
+  "c04310668e07eede": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "· ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "5e6b352829dca448": "Personal settings sync",
+  "ad386c6ab6e5fc9a": "Sync unavailable",
+  "20fbfc4bcd6c8d30": "No outgoing links",
+  "ef115591e2c5baa3": "Waiting for first sync"
 }

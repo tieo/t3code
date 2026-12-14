@@ -1,3 +1,4 @@
+import { installPersonalSettingsSync } from "./state/personalSettingsSync";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
@@ -243,6 +244,7 @@ const appServiceDisposers = [
     pendingThreadIdsAtom: threadEnvironment.pendingThreadIdsAtom,
   }),
   installAppearanceRuntime(),
+  installPersonalSettingsSync(),
   installSubscriptionUsageRefresh(),
   installErrorReporting(),
   installPermissionUpdateNotice(),

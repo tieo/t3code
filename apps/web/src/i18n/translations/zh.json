@@ -8870,6 +8870,7 @@
   "64f2986f50b22a79": "正在准备语音模型…",
   "bcf43ae7b6c16ae5": "正在整理…",
   "d29629934e55f0af": "the chosen environment",
+  "aedd2859e78be41c": "此浏览器无法录制语音。",
   "929cd60375bb2c91": "Voice input needs a secure address (https or localhost).",
   "118fd67513ca7ab7": "Apple Speech is not available on this device.",
   "71ff85d2a9c47745": [["destination"], " is not connected in this window."],
@@ -22117,5 +22118,39 @@
   "40e87b26054f143d": "关闭面板",
   "f70a61c9fd84bf3b": "本轮结束后",
   "8d8b4c643b53124b": "待应用的更改",
-  "5b7a10450b9b39b8": "无结果"
+  "5b7a10450b9b39b8": "无结果",
+  "e43fbe11130a54de": "环境",
+  "d5ea00b7c5e94315": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [" ", "· 由该环境提供的标识，尚未从此处关联"]
+    }
+  ],
+  "c04310668e07eede": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "· ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "5e6b352829dca448": "个人设置同步",
+  "ad386c6ab6e5fc9a": "同步不可用",
+  "20fbfc4bcd6c8d30": "没有出站关联",
+  "ef115591e2c5baa3": "正在等待首次同步"
 }

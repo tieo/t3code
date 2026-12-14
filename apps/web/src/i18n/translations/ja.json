@@ -9196,6 +9196,7 @@
   "64f2986f50b22a79": "音声モデルを準備しています…",
   "bcf43ae7b6c16ae5": "整形しています…",
   "d29629934e55f0af": "the chosen environment",
+  "aedd2859e78be41c": "このブラウザーでは音声を録音できません。",
   "929cd60375bb2c91": "Voice input needs a secure address (https or localhost).",
   "118fd67513ca7ab7": "Apple Speech is not available on this device.",
   "71ff85d2a9c47745": [["destination"], " is not connected in this window."],
@@ -22660,5 +22661,39 @@
   "40e87b26054f143d": "パネルを閉じる",
   "f70a61c9fd84bf3b": "このターンの終了後",
   "8d8b4c643b53124b": "保留中の変更",
-  "5b7a10450b9b39b8": "結果なし"
+  "5b7a10450b9b39b8": "結果なし",
+  "e43fbe11130a54de": "環境",
+  "d5ea00b7c5e94315": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [" ", "· 環境が申告した ID、こちらからのリンクなし"]
+    }
+  ],
+  "c04310668e07eede": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "· ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "5e6b352829dca448": "個人設定の同期",
+  "ad386c6ab6e5fc9a": "同期できません",
+  "20fbfc4bcd6c8d30": "接続先のリンクなし",
+  "ef115591e2c5baa3": "初回の同期待ち"
 }

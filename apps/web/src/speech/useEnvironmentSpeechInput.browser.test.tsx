@@ -441,24 +441,36 @@ it.each([
   },
 );
 
-it("hides the microphone when voice was turned off on purpose", async () => {
+it("keeps a setup button when voice is off without starting a recording", async () => {
   setup({ destination: "env-a" });
   setDestination(null);
   await using _screen = await render(<Probe showMicrophone />);
   expect(mocks.voice.available).toBe(false);
-  expect(mocks.voice.unavailable).toBeNull();
+  const button = page.getByRole("button", { name: /transcribe/i });
+  await expect.element(button).toHaveAttribute("data-voice-unavailable", "off");
+  await button.click();
+  await page.getByRole("button", { name: "env-b" }).click();
+  expect(mocks.voice.available).toBe(true);
+  expect(mocks.microphoneRequests).toEqual([]);
   expect(mocks.reported.filter(([reason]) => reason !== null)).toEqual([]);
 });
 
-it("says a secure address is needed once, where the browser cannot record", async () => {
-  setup({ destination: "env-a" });
-  using _worklet = stubGlobal("AudioWorkletNode", undefined);
-  await using _screen = await render(<Probe showMicrophone />);
-  expect(mocks.voice.unavailable?.reason).toBe("browser");
-  await expect
-    .element(page.getByRole("button", { name: /secure address/i }))
-    .toHaveAttribute("data-voice-unavailable", "browser");
-});
+it.each([
+  [true, /browser.*record/i],
+  [false, /secure address/i],
+] as const)(
+  "explains missing browser audio support with secure context %s",
+  async (secure, name) => {
+    using _context = stubGlobal("isSecureContext", secure);
+    setup({ destination: "env-a" });
+    using _worklet = stubGlobal("AudioWorkletNode", undefined);
+    await using _screen = await render(<Probe showMicrophone />);
+    expect(mocks.voice.unavailable?.reason).toBe("browser");
+    await expect
+      .element(page.getByRole("button", { name }))
+      .toHaveAttribute("data-voice-unavailable", "browser");
+  },
+);
 
 it("waits for a reconnecting destination to settle before calling it offline", async () => {
   using _timers = fakeTimers();
@@ -466,7 +478,9 @@ it("waits for a reconnecting destination to settle before calling it offline", a
   mocks.connected.delete("env-a");
   mocks.phases.set("env-a", "reconnecting");
   await using _screen = await render(<Probe showMicrophone />);
-  expect(mocks.voice.unavailable).toBeNull();
+  await expect
+    .element(page.getByRole("button", { name: /transcribe/i }))
+    .toHaveAttribute("data-voice-unavailable", "connecting");
   expect(mocks.reported.filter(([reason]) => reason !== null)).toEqual([]);
   await act(() => vi.advanceTimersByTimeAsync(5_000));
   expect(mocks.voice.unavailable?.reason).toBe("environment-offline");

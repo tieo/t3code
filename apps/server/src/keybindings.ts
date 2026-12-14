@@ -244,6 +244,11 @@ export class Keybindings extends Context.Service<
       Scope.Scope
     >;
 
+    readonly replaceSyncedRules: (
+      rules: ReadonlyArray<KeybindingRule>,
+      matches: (current: ReadonlyArray<KeybindingRule>) => boolean,
+    ) => Effect.Effect<boolean, KeybindingsConfigError>;
+
     /**
      * Writes config atomically and enforces the max rule count by truncating
      * oldest entries when needed.
@@ -736,6 +741,22 @@ const make = Effect.gen(function* () {
     get subscribeChanges() {
       return PubSub.subscribe(changesPubSub).pipe(Effect.map(Stream.fromSubscription));
     },
+    replaceSyncedRules: (rules, matches) =>
+      upsertSemaphore.withPermits(1)(
+        Effect.gen(function* () {
+          const current = yield* loadWritableCustomKeybindingsConfig();
+          const valid = current.flatMap(({ rule }) => (rule ? [rule] : []));
+          if (
+            valid.length !== current.length ||
+            !matches(valid) ||
+            rules.some((rule) => decodeResolvedKeybindingFromConfigExit(rule)._tag === "Failure")
+          )
+            return false;
+          yield* writeConfigAtomically(rules);
+          yield* reloadAndEmit;
+          return true;
+        }),
+      ),
     upsertKeybindingRule: (input) =>
       upsertSemaphore.withPermits(1)(
         Effect.gen(function* () {

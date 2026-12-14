@@ -9090,6 +9090,7 @@
   "64f2986f50b22a79": "음성 모델 준비 중…",
   "bcf43ae7b6c16ae5": "정리하는 중…",
   "d29629934e55f0af": "the chosen environment",
+  "aedd2859e78be41c": "이 브라우저에서는 음성을 녹음할 수 없습니다.",
   "929cd60375bb2c91": "Voice input needs a secure address (https or localhost).",
   "118fd67513ca7ab7": "Apple Speech is not available on this device.",
   "71ff85d2a9c47745": [["destination"], " is not connected in this window."],
@@ -22493,5 +22494,39 @@
   "40e87b26054f143d": "패널 닫기",
   "f70a61c9fd84bf3b": "이번 턴 이후",
   "8d8b4c643b53124b": "보류 중인 변경 사항",
-  "5b7a10450b9b39b8": "결과 없음"
+  "5b7a10450b9b39b8": "결과 없음",
+  "e43fbe11130a54de": "환경",
+  "d5ea00b7c5e94315": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [" ", "· 환경이 제공한 ID, 여기에서 연결되지 않음"]
+    }
+  ],
+  "c04310668e07eede": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " ",
+        "· ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
+  ],
+  "5e6b352829dca448": "개인 설정 동기화",
+  "ad386c6ab6e5fc9a": "동기화할 수 없음",
+  "20fbfc4bcd6c8d30": "나가는 연결 없음",
+  "ef115591e2c5baa3": "첫 동기화 대기 중"
 }
