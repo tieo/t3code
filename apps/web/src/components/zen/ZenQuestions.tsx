@@ -133,12 +133,12 @@ export function ZenQuestions({
               threadRef={threadRef}
             />
             {question.options.length > 0 ? (
-              <div className="grid gap-2">
+              <div className="grid auto-rows-[1fr_auto]">
                 {question.options.map((option, optionIndex) => {
                   const value = option.value ?? option.label;
                   const read = readOptionLabel(option.label);
                   return (
-                    <div key={value}>
+                    <div key={value} className="contents not-last:[&>div]:mb-2">
                       <ZenOption
                         index={optionIndex}
                         label={read.label}
@@ -157,15 +157,17 @@ export function ZenQuestions({
                         disabled={locked}
                         onSelect={() => onToggle(question.id, value)}
                       />
-                      {option.preview ? (
-                        <ChatMarkdown
-                          text={option.preview}
-                          cwd={undefined}
-                          threadRef={threadRef}
-                          lineBreaks
-                          className="px-4 pt-1.5 pb-1 text-xs text-muted-foreground"
-                        />
-                      ) : null}
+                      <div>
+                        {option.preview ? (
+                          <ChatMarkdown
+                            text={option.preview}
+                            cwd={undefined}
+                            threadRef={threadRef}
+                            lineBreaks
+                            className="px-4 pt-1.5 pb-1 text-xs text-muted-foreground"
+                          />
+                        ) : null}
+                      </div>
                     </div>
                   );
                 })}
