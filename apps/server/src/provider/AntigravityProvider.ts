@@ -221,11 +221,14 @@ function isMissingInstallation(
   );
 }
 
+const DISABLED_ACCESS_MESSAGE = "Antigravity access is disabled for this account.";
+
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
   readonly accountGeneration: number;
-  readonly accessDenied: boolean;
+  /** The service's own words for a generation it refused because the account is disabled. */
+  readonly accessDenied: string | undefined;
 }
 
 export class AntigravityProbeIncompatibility extends Schema.TaggedError<AntigravityProbeIncompatibility>()(
@@ -253,7 +256,7 @@ interface AntigravityProviderOptions {
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
   readonly canInstall?: boolean;
   readonly auth?: { readonly type: string; readonly label: string };
-  readonly deniedAccount?: string;
+  readonly deniedAccount?: { readonly email: string; readonly message?: string };
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
@@ -334,7 +337,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       : initialDraft,
     authRevision: 0,
     accountGeneration: 0,
-    accessDenied: initialEmail !== undefined && initialEmail === options.deniedAccount,
+    accessDenied:
+      initialEmail !== undefined && initialEmail === options.deniedAccount?.email
+        ? (options.deniedAccount.message ?? DISABLED_ACCESS_MESSAGE)
+        : undefined,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
@@ -371,13 +377,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   // Catalog and quota reads can succeed while generation is forbidden.
   const reconcileAccount = (state: AntigravityProviderState, email: string | undefined) =>
     email && state.draft.auth.email && email !== state.draft.auth.email
-      ? { ...state, accessDenied: false, accountGeneration: state.accountGeneration + 1 }
+      ? { ...state, accessDenied: undefined, accountGeneration: state.accountGeneration + 1 }
       : state;
   const snapshotOf = (state: AntigravityProviderState) =>
     options.stampIdentity(state.draft).pipe(
       Effect.map((snapshot): ServerProvider => {
-        if (!state.accessDenied) return snapshot;
-        const message = "Antigravity access is disabled for this account.";
+        if (state.accessDenied === undefined) return snapshot;
+        const message = state.accessDenied;
         return {
           ...snapshot,
           status: "error",
@@ -796,7 +802,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       state.draft.supportedRuntimeModes,
       {
         accountGeneration: state.accountGeneration + 1,
-        accessDenied: false,
+        accessDenied: undefined,
         authRevision: state.authRevision + 1,
         draft: {
           ...state.draft,
@@ -878,12 +884,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         ),
     } satisfies ManagedServerProvider,
     captureAccessDenial: SubscriptionRef.get(metadata).pipe(
-      Effect.map(({ accountGeneration }) =>
-        SubscriptionRef.update(metadata, (state) =>
-          state.accountGeneration === accountGeneration && !state.accessDenied
-            ? { ...state, accessDenied: true }
-            : state,
-        ),
+      Effect.map(
+        ({ accountGeneration }) =>
+          (message: string) =>
+            SubscriptionRef.update(metadata, (state) =>
+              state.accountGeneration === accountGeneration && state.accessDenied === undefined
+                ? { ...state, accessDenied: message }
+                : state,
+            ),
       ),
     ),
     onSessionStarted,
@@ -898,7 +906,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           return {
             ...state,
             accountGeneration: state.accountGeneration + 1,
-            accessDenied: false,
+            accessDenied: undefined,
             draft,
           };
         }),
