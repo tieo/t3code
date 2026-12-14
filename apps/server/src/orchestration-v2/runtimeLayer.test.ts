@@ -6733,6 +6733,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "manual-snooze",
     "auto-settle",
     "auto-settle-disabled",
+    "work-started-before-arm",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -6880,6 +6881,35 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         threadId,
         limitRecovery: arm.limitRecovery,
       };
+      if (scenario === "work-started-before-arm") {
+        // A seat move starts the next run after the sweep read the limited one.
+        const before = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make(`recovery:next-run:${scenario}`),
+              type: "run.updated",
+              threadId,
+              runId: RunId.make(`${run.id}:next`),
+              occurredAt: now,
+              payload: {
+                ...run,
+                id: RunId.make(`${run.id}:next`),
+                ordinal: run.ordinal + 1,
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+          ],
+        });
+        yield* orchestrator.autoArmLimitRecovery(automaticArm);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery,
+          before,
+        );
+        return;
+      }
       yield* orchestrator.autoArmLimitRecovery(automaticArm);
       let armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,

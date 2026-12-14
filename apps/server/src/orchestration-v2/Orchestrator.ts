@@ -21459,6 +21459,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.limitRecovery.resetAt === input.limitRecovery.resetAt
           )
             return;
+          // A seat move or a new message can start the next run after the sweep read the limited
+          // one: nothing is left to wait out, so the arm settles instead of failing.
+          const records = yield* projectionStore
+            .getThreadRecords(input.threadId, ["runs", "turnItems"], { turnItemTypes: ["error"] })
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+              ),
+            );
+          if (
+            usageLimitBlockedRun(records.runs, records.turnItems, null)?.id !==
+            input.limitRecovery.runId
+          )
+            return;
           let command = { type: "thread.metadata.update", ...input } as const;
           const receipt = yield* commandReceipts
             .getByCommandId(input.commandId)
