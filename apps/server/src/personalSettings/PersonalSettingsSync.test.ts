@@ -51,7 +51,6 @@ const harness = (input: {
     ),
     Layer.provide(
       Layer.succeed(PeerLinks.PeerLinks, {
-        enabled: Effect.succeed(true),
         names: Effect.succeed([{ environmentId: PEER, label: "Peer" }]),
         resolve: () => Effect.succeed({ url: "http://peer.invalid", token: "token" } as never),
       } as unknown as PeerLinks.PeerLinks["Service"]),
@@ -172,11 +171,7 @@ describe("personal settings exchange route", () => {
                 }),
             } as unknown as EnvironmentAuth.EnvironmentAuth["Service"]),
           ),
-          Layer.provideMerge(
-            Layer.succeed(ServerSettings.ServerSettingsService, {
-              getSettings: Effect.succeed({ linkedEnvironmentsEnabled: true }),
-            } as unknown as ServerSettings.ServerSettingsService["Service"]),
-          ),
+          Layer.provideMerge(ServerSettings.layerTest()),
         ),
         { disableLogger: true },
       );

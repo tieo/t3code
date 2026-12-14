@@ -4036,7 +4036,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         thread={thread}
                         variant={rowVariant}
                         showsModelName={outline?.differences.model}
-                        lastInGroup={outline?.collapsed === true || outline?.members.at(-1) === thread}
+                        lastInGroup={
+                          outline?.collapsed === true || outline?.members.at(-1) === thread
+                        }
                         section={section}
                         followsGroupDrag={outline !== undefined && outline === draggedOutline}
                         dragInGroup={
@@ -4223,7 +4225,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             for (const member of outline.members)
                               attemptUnsnooze(scopeThreadRef(member.environmentId, member.id));
                           }}
-                          onToggle={() => toggleGroup(outline.group.id)}
+                          onToggle={() => toggleGroup(outline.section, outline.group.id)}
                           onSettle={() => {
                             if (!checkThreadOperations(outline.members, true)) return;
                             if (outline.section === "settled") {

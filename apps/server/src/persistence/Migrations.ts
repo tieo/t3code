@@ -158,6 +158,8 @@ import Migration0139 from "./Migrations/139_SeatFailureIndex.ts";
 import Migration0140 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
 import Migration0141 from "./Migrations/135_ScheduledTaskGateScript.ts";
 import Migration0143 from "./Migrations/136_DropUnusedNodeAndTurnItemIndexes.ts";
+import Migration0140 from "./Migrations/140_RefreshLinkLabelSearchText.ts";
+import Migration0141 from "./Migrations/141_ScheduledTaskGateScript.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
