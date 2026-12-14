@@ -11,6 +11,7 @@ import {
   useEnvironments,
   useRetainedRelayEnvironments,
 } from "../../state/environments";
+import { useVisibleThreadShells } from "../../state/entities";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
@@ -36,6 +37,12 @@ function DirectConnection({
   const gt = useGT();
   const { environments, isReady } = useEnvironments();
   const machines = useRetainedRelayEnvironments();
+  const handoff = useVisibleThreadShells().find(
+    ({ handoff }) =>
+      handoff?.state === "departed" &&
+      handoff.environmentId === environmentId &&
+      handoff.threadId === threadId,
+  )?.handoff;
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!isReady) return <Spinner size="md" />;
@@ -48,7 +55,7 @@ function DirectConnection({
       />
     );
   }
-  const label = machines.get(environmentId)?.environment.label ?? environmentId;
+  const label = machines.get(environmentId)?.environment.label || handoff?.label || environmentId;
   return (
     <div className="chat-composer-lane flex flex-1 flex-col items-center justify-center gap-3 px-4">
       <h1 className="max-w-full text-center font-medium wrap-anywhere">{gt`Connect to ${{ environment: label }}`}</h1>
