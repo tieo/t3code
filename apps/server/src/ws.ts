@@ -2242,7 +2242,7 @@ export const layerWsRpc = (
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const personalSettings = yield* PersonalSettings.PersonalSettings;
-      const sync = yield* Effect.serviceOption(PersonalSettingsSync);
+      const sync = yield* PersonalSettingsSync;
       const hostEnvironment = yield* HostProcess.Environment;
       const hostHome = yield* HostProcess.HomeDirectory;
       const sessionEditorTabs = yield* makeSessionEditorTabs({
@@ -3899,8 +3899,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.serverGetPersonalSettings]: Effect.fn("Ws.getPersonalSettings")(function* () {
           const document = clientPersonalSettingsOf(yield* personalSettings.document);
-          if (Option.isNone(sync)) return document;
-          const links = (yield* sync.value.status).map(
+          const links = (yield* sync.status).map(
             ({ environmentId, label, lastSyncedAt, problem }) => ({
               environmentId,
               label,
@@ -5012,6 +5011,7 @@ export const layer = Layer.unwrap(
     const threadIssues = yield* ThreadIssueService.ThreadIssueService;
     const issueTrackers = yield* IssueTrackerConnections.IssueTrackerConnections;
     const reviewGuides = yield* PullRequestReviewGuideService.PullRequestReviewGuideService;
+    const sync = yield* PersonalSettingsSync;
     const peerLinks = yield* PeerLinks.PeerLinks;
     const linkerInbound = yield* LinkerInbound.LinkerInbound;
     const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -5131,6 +5131,7 @@ export const layer = Layer.unwrap(
               Layer.provide(
                 Layer.mergeAll(
                   Layer.succeed(PeerLinks.PeerLinks, peerLinks),
+                  Layer.succeed(PersonalSettingsSync, sync),
                   Layer.succeed(LinkerInbound.LinkerInbound, linkerInbound),
                 ),
               ),
