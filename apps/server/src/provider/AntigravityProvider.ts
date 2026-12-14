@@ -224,6 +224,8 @@ function isMissingInstallation(
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
+  readonly accountGeneration: number;
+  readonly accessDenied: boolean;
 }
 
 export class AntigravityProbeIncompatibility extends Schema.TaggedError<AntigravityProbeIncompatibility>()(
@@ -317,6 +319,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
     draft: initialDraft,
     authRevision: 0,
+    accountGeneration: 0,
+    accessDenied: false,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
@@ -350,9 +354,24 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       yield* options.rememberRuntimeModes(next);
     }
   });
-  const getSnapshot = SubscriptionRef.get(metadata).pipe(
-    Effect.flatMap((state) => options.stampIdentity(state.draft)),
-  );
+  // Catalog and quota reads can succeed while generation is forbidden.
+  const snapshotOf = (state: AntigravityProviderState) =>
+    options.stampIdentity(state.draft).pipe(
+      Effect.map((snapshot): ServerProvider => {
+        if (!state.accessDenied) return snapshot;
+        const message = "Antigravity access is disabled for this account.";
+        return {
+          ...snapshot,
+          status: "error",
+          availability: "unavailable",
+          unavailableReason: message,
+          message,
+          supportsTextGeneration: false,
+          accessRecovery: { label: "Submit Appeal", url: "https://antigravity.google.com/appeal" },
+        };
+      }),
+    );
+  const getSnapshot = SubscriptionRef.get(metadata).pipe(Effect.flatMap(snapshotOf));
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
@@ -545,7 +564,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
     if (initialized !== undefined) yield* refreshUsage(!accountChanged);
-    return yield* options.stampIdentity(next.draft);
+    return yield* snapshotOf(next);
   });
 
   const resolveMaintenance =
@@ -569,11 +588,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         Stream.mapEffect(options.snapshotInputChanges ?? Stream.empty, () =>
           SubscriptionRef.get(metadata),
         ),
-      ).pipe(
-        Stream.runForEach((state) =>
-          options.stampIdentity(state.draft).pipe(Effect.flatMap(publishSnapshot)),
-        ),
-      ),
+      ).pipe(Stream.runForEach((state) => snapshotOf(state).pipe(Effect.flatMap(publishSnapshot)))),
   });
   yield* Deferred.succeed(republish, managed.refresh);
   yield* Deferred.succeed(applyUsageLimits, managed.applyUsageLimits);
@@ -633,6 +648,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
       const next = {
+        ...state,
         authRevision: state.authRevision + 1,
         draft: {
           ...draft,
@@ -770,6 +786,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const previousModes = yield* SubscriptionRef.modify(metadata, (state) => [
       state.draft.supportedRuntimeModes,
       {
+        accountGeneration: state.accountGeneration + 1,
+        accessDenied: false,
         authRevision: state.authRevision + 1,
         draft: {
           ...state.draft,
@@ -850,6 +868,15 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           }),
         ),
     } satisfies ManagedServerProvider,
+    captureAccessDenial: SubscriptionRef.get(metadata).pipe(
+      Effect.map(({ accountGeneration }) =>
+        SubscriptionRef.update(metadata, (state) =>
+          state.accountGeneration === accountGeneration && !state.accessDenied
+            ? { ...state, accessDenied: true }
+            : state,
+        ),
+      ),
+    ),
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,
@@ -859,7 +886,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
-          return { ...state, draft };
+          return {
+            ...state,
+            accountGeneration: state.accountGeneration + 1,
+            accessDenied: false,
+            draft,
+          };
         }),
       ),
       Effect.andThen(

@@ -1800,6 +1800,9 @@ describe("one model's usage state", () => {
         ],
       },
     };
+    expect(
+      modelUsageState({ ...live, availability: "unavailable" }, "claude-opus-5-5", now),
+    ).toEqual({ state: "unknown" });
     expect(seatModelRoom(live, "claude-opus-5-5", now)).toEqual({
       _tag: "room",
       percentLeft: 21.5,

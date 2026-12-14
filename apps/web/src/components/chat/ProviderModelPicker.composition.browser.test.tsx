@@ -306,3 +306,48 @@ it("limits only third party Antigravity models and clears the badge at reset", a
   await page.getByRole("option", { name: "Gemini 4 Carbon", exact: false }).click();
   expect(picked).toEqual(["gemini-4-carbon"]);
 });
+
+it("offers an appeal instead of a quota badge for disabled access", async () => {
+  const agy = ProviderInstanceId.make("antigravity");
+  const models = [
+    { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: {} },
+  ];
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId: agy,
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "error",
+      availability: "unavailable",
+      message: "Antigravity access is disabled for this account.",
+      accessRecovery: { label: "Submit Appeal", url: "https://antigravity.google.com/appeal" },
+      auth: { status: "authenticated" },
+      checkedAt: quotaCheckedAt,
+      models,
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  await using _screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={agy}
+      model="gemini-4-neon"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={new Map([[agy, models]])}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={() => {
+        throw Error("Disabled model selected");
+      }}
+    />,
+  );
+  await page.getByRole("button", { name: "Choose model" }).click();
+  await expect
+    .element(page.getByRole("link", { name: "Submit Appeal" }))
+    .toHaveAttribute("href", "https://antigravity.google.com/appeal");
+  await expect.element(page.getByText("Limited")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("option", { name: /Gemini 4 Neon/ })).not.toBeInTheDocument();
+});

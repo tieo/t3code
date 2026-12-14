@@ -141,7 +141,7 @@ function shouldOfferModelPickerSetup(
   return (
     entry.enabled &&
     entry.status !== "disabled" &&
-    hasProviderSetup(entry.snapshot) &&
+    (entry.snapshot.accessRecovery !== undefined || hasProviderSetup(entry.snapshot)) &&
     (!isProviderInstancePickerReady(entry) ||
       !entry.installed ||
       entry.snapshot.auth.status === "unauthenticated" ||
@@ -237,17 +237,28 @@ function ModelPickerProviderNotices({
               <p className="line-clamp-3 text-muted-foreground">
                 {getProviderStatusMessage(entry.snapshot, messages)}
               </p>
-              <InlineButton
-                className="mt-1"
-                onClick={() => {
-                  onRequestClose?.();
-                  onOpenProviderSetup?.(entry.instanceId);
-                }}
-              >
-                {setupEntries.length > 1
-                  ? gt`Set up ${{ provider: entry.displayName }}`
-                  : gt`Open provider setup`}
-              </InlineButton>
+              {entry.snapshot.accessRecovery ? (
+                <a
+                  href={entry.snapshot.accessRecovery.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-1 inline-block underline"
+                >
+                  {entry.snapshot.accessRecovery.label}
+                </a>
+              ) : (
+                <InlineButton
+                  className="mt-1"
+                  onClick={() => {
+                    onRequestClose?.();
+                    onOpenProviderSetup?.(entry.instanceId);
+                  }}
+                >
+                  {setupEntries.length > 1
+                    ? gt`Set up ${{ provider: entry.displayName }}`
+                    : gt`Open provider setup`}
+                </InlineButton>
+              )}
             </div>
           ))}
         </div>
@@ -466,8 +477,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     ) &&
     !isProviderInstancePickerReady(activeEntry);
   const activeInstanceNeedsSetup =
-    onOpenProviderSetup !== undefined &&
     activeEntry !== undefined &&
+    (onOpenProviderSetup !== undefined || activeEntry.snapshot.accessRecovery !== undefined) &&
     shouldOfferModelPickerSetup(
       activeEntry,
       modelOptionsByInstance.get(props.activeInstanceId) ?? [],
@@ -665,13 +676,12 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     if (activeInstanceHasSelectableUnavailableModel) {
       instanceIds.add(props.activeInstanceId);
     }
-    if (canOpenProviderSetup) {
-      for (const entry of instanceEntries) {
-        if (
-          shouldOfferModelPickerSetup(entry, modelOptionsByInstance.get(entry.instanceId) ?? [])
-        ) {
-          instanceIds.add(entry.instanceId);
-        }
+    for (const entry of instanceEntries) {
+      if (
+        (canOpenProviderSetup || entry.snapshot.accessRecovery !== undefined) &&
+        shouldOfferModelPickerSetup(entry, modelOptionsByInstance.get(entry.instanceId) ?? [])
+      ) {
+        instanceIds.add(entry.instanceId);
       }
     }
     return instanceIds.size > 0 ? instanceIds : undefined;
@@ -845,20 +855,17 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const selectedEntry =
     selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
-  const providerSetupEntries =
-    !isSearching && canOpenProviderSetup
-      ? instanceEntries.filter(
-          (entry) =>
-            matchesLockedProvider(entry) &&
-            shouldOfferModelPickerSetup(
-              entry,
-              modelOptionsByInstance.get(entry.instanceId) ?? [],
-            ) &&
-            (selectedEntry
-              ? entry.instanceId === selectedEntry.instanceId
-              : filteredModels.length === 0),
-        )
-      : [];
+  const providerSetupEntries = !isSearching
+    ? instanceEntries.filter(
+        (entry) =>
+          (canOpenProviderSetup || entry.snapshot.accessRecovery !== undefined) &&
+          matchesLockedProvider(entry) &&
+          shouldOfferModelPickerSetup(entry, modelOptionsByInstance.get(entry.instanceId) ?? []) &&
+          (selectedEntry
+            ? entry.instanceId === selectedEntry.instanceId
+            : filteredModels.length === 0),
+      )
+    : [];
 
   const updateRequiredNotices = instanceEntries.flatMap((entry) => {
     const shown = isSearching
