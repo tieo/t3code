@@ -309,7 +309,7 @@ const OpenItemCloseTool = Tool.make("open_item_close", {
 
 const OpenItemListTool = Tool.make("open_item_list", {
   description:
-    "Open requests oldest first, closed newest first. Exact itemId or itemIds. summary:true skips earlierNotes and waitHistory. told tracks answer delivery.",
+    "Open requests by default, oldest first. Closed newest first. Exact IDs. summary:true skips earlierNotes and waitHistory. told tracks answer delivery.",
   parameters: OrchestratorMcpOpenItemListInput,
   success: OrchestratorMcpOpenItemListResult,
   failure: OrchestratorMcpFailure,
