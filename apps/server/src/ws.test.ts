@@ -231,6 +231,7 @@ import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSettings from "./serverSettings.ts";
 import * as PersonalSettings from "./personalSettings/PersonalSettings.ts";
+import { PersonalSettingsSync } from "./personalSettings/PersonalSettingsSync.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
 import * as EventStore from "./orchestration-v2/EventStore.ts";
@@ -1725,6 +1726,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
   Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
   Layer.mock(PersonalSettings.PersonalSettings)({}),
+  Layer.mock(PersonalSettingsSync)({ status: Effect.succeed([]) }),
   FeatureFlags.layerTest(),
 );
 
@@ -3493,6 +3495,7 @@ it.effect("a git action that fails partway still refreshes the repository status
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
       Layer.mock(PersonalSettings.PersonalSettings)({}),
+      Layer.mock(PersonalSettingsSync)({ status: Effect.succeed([]) }),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     );
     const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
@@ -4940,6 +4943,7 @@ const layerWorkflowRpcTest = Layer.mergeAll(
   Layer.mock(PreviewAutomationBroker.PreviewAutomationBroker)({}),
   Layer.mock(ServerBrowser.ServerBrowser)({}),
   Layer.mock(PersonalSettings.PersonalSettings)({}),
+  Layer.mock(PersonalSettingsSync)({ status: Effect.succeed([]) }),
 );
 
 /** A client for the ACP Registry RPCs; `calls` records what reached the agent or the catalog. */
