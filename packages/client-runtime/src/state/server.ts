@@ -2651,6 +2651,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:info-items:done",
       tag: WS_METHODS.infoItemsMarkDone,
     }),
+    explainInfoItem: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:info-items:explain",
+      tag: WS_METHODS.infoItemsExplain,
+    }),
     answerInfoItem: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:info-items:answer",
       tag: WS_METHODS.infoItemsAnswer,
