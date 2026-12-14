@@ -73,6 +73,7 @@ it.layer(layer)("InfoItems", (it) => {
       assert.notInclude(prompt, "Separate decision");
       yield* infos.decisionPrompt(itemId);
       yield* infos.markDone([itemId, separate.itemId]);
+      yield* (yield* OpenItems.OpenItems).close({ itemId: request.itemId, resolution: "done" });
       const closed = yield* Effect.result(infos.decisionPrompt(itemId));
       assert.strictEqual(closed._tag === "Failure" && closed.failure._tag, "InfoItemRefusedError");
     }),
@@ -1174,6 +1175,7 @@ it.layer(layer)("InfoItems", (it) => {
       const item = (yield* infos.listLive()).items.find(
         (entry) => entry.itemId === decision.itemId,
       );
+      yield* requests.close({ itemId: request.itemId, resolution: "done" });
       assert.deepStrictEqual(item?.sourceImages, [
         { contextId: "image_shot", attachmentId: asker },
       ]);
