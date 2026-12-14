@@ -7,7 +7,7 @@ import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 
@@ -92,7 +92,11 @@ it("keeps composition keys out of model selection and dismissal", async () => {
   await expect.element(search).not.toBeInTheDocument();
 });
 
+const quotaCheckedAt = "2026-09-03T12:00:00.000Z";
+
 it("marks a seat whose usage readings are full and still lets it be picked", async () => {
+  using _timers = fakeTimers();
+  vi.setSystemTime(quotaCheckedAt);
   const fullSeat = ProviderInstanceId.make("claudeAgent");
   const picked: Array<string> = [];
   const provider = (instance: ProviderInstanceId, usedPercent: number) => ({
@@ -108,7 +112,7 @@ it("marks a seat whose usage readings are full and still lets it be picked", asy
     slashCommands: [],
     skills: [],
     usageLimits: {
-      checkedAt: new Date().toISOString(),
+      checkedAt: quotaCheckedAt,
       windows: [
         { id: "seven_day", kind: "weekly" as const, label: "Weekly", usedPercent: 99 },
         {
@@ -153,6 +157,8 @@ it("marks a seat whose usage readings are full and still lets it be picked", asy
 });
 
 it("marks a seat full for the model a move would run there when it lacks the composer's", async () => {
+  using _timers = fakeTimers();
+  vi.setSystemTime(quotaCheckedAt);
   const current = ProviderInstanceId.make("claudeAgent");
   const other = ProviderInstanceId.make("seat-second");
   const seat = (instanceId: ProviderInstanceId, displayName: string, usedPercent: number) => ({
@@ -180,7 +186,7 @@ it("marks a seat full for the model a move would run there when it lacks the com
     slashCommands: [],
     skills: [],
     usageLimits: {
-      checkedAt: new Date().toISOString(),
+      checkedAt: quotaCheckedAt,
       windows: [
         {
           id: "seven_day_sonnet",
@@ -216,7 +222,10 @@ it("marks a seat full for the model a move would run there when it lacks the com
   await expect.element(page.getByRole("button", { name: "Second seat: Limited." })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Auto seat", exact: true })).toBeVisible();
 });
+
 it("limits only third party Antigravity models and clears the badge at reset", async () => {
+  using _timers = fakeTimers();
+  vi.setSystemTime(quotaCheckedAt);
   const agy = ProviderInstanceId.make("antigravity");
   const picked: string[] = [];
   const models = (
@@ -231,7 +240,7 @@ it("limits only third party Antigravity models and clears the badge at reset", a
       ["claude-sonnet-5-5", "Claude Sonnet 5.5"],
     ] as const
   ).map(([slug, name]) => ({ slug, name, isCustom: false, capabilities: {} }));
-  const checkedAt = new Date().toISOString();
+
   const entries = deriveProviderInstanceEntries([
     {
       instanceId: agy,
@@ -241,12 +250,12 @@ it("limits only third party Antigravity models and clears the badge at reset", a
       version: null,
       status: "ready",
       auth: { status: "authenticated" },
-      checkedAt,
+      checkedAt: quotaCheckedAt,
       models,
       slashCommands: [],
       skills: [],
       usageLimits: {
-        checkedAt,
+        checkedAt: quotaCheckedAt,
         windows: [
           { id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 0 },
           {
@@ -261,44 +270,39 @@ it("limits only third party Antigravity models and clears the badge at reset", a
             kind: "weekly",
             label: "Third party",
             usedPercent: 100,
-            resetsAt: new Date(Date.now() + 60_000).toISOString(),
+            resetsAt: "2026-09-03T12:01:00.000Z",
           },
         ],
       },
     },
   ]);
-  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
-  try {
-    await using _screen = await render(
-      <ProviderModelPicker
-        environmentId={null}
-        activeInstanceId={agy}
-        model="gemini-4-neon"
-        lockedProvider={null}
-        instanceEntries={entries}
-        modelOptionsByInstance={new Map([[agy, models]])}
-        triggerAriaLabel="Choose model"
-        onInstanceModelChange={(_, model) => picked.push(model)}
-      />,
-    );
-    await page.getByRole("button", { name: "Choose model" }).click();
-    for (const model of models) {
-      const row = page.getByRole("option", { name: model.name, exact: false });
-      await expect.element(row).toBeVisible();
-      const badge = row.getByText("Limited");
-      if (model.slug.startsWith("gemini-")) {
-        await expect.element(badge).not.toBeInTheDocument();
-      } else {
-        await expect.element(badge).toBeVisible();
-      }
+  await using _screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={agy}
+      model="gemini-4-neon"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={new Map([[agy, models]])}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={(_, model) => picked.push(model)}
+    />,
+  );
+  await page.getByRole("button", { name: "Choose model" }).click();
+  for (const model of models) {
+    const row = page.getByRole("option", { name: model.name, exact: false });
+    await expect.element(row).toBeVisible();
+    const badge = row.getByText("Limited");
+    if (model.slug.startsWith("gemini-")) {
+      await expect.element(badge).not.toBeInTheDocument();
+    } else {
+      await expect.element(badge).toBeVisible();
     }
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(60_000);
-    });
-    await expect.element(page.getByText("Limited").first()).not.toBeInTheDocument();
-    await page.getByRole("option", { name: "Gemini 4 Carbon", exact: false }).click();
-    expect(picked).toEqual(["gemini-4-carbon"]);
-  } finally {
-    vi.useRealTimers();
   }
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  await expect.element(page.getByText("Limited").first()).not.toBeInTheDocument();
+  await page.getByRole("option", { name: "Gemini 4 Carbon", exact: false }).click();
+  expect(picked).toEqual(["gemini-4-carbon"]);
 });

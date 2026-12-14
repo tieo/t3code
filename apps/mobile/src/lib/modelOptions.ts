@@ -25,7 +25,7 @@ import {
   getProviderOptionDescriptors,
   isStickyModelOption,
 } from "@t3tools/shared/model";
-import { usageReadingsShowFull } from "@t3tools/shared/usageLimits";
+import { nextUsageChange, usageReadingsShowFull } from "@t3tools/shared/usageLimits";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -375,7 +375,10 @@ export function withStoredThreadModelOptions(
 
 // A config is replaced, never changed, when the server pushes one. Thread screens, drafts and
 // settings each rebuild options for every model it offers, hundreds with some providers.
-const modelOptionsCache = new WeakMap<T3ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+const modelOptionsCache = new WeakMap<
+  T3ServerConfig,
+  { expiresAt: number; byArguments: Map<string, ReadonlyArray<ModelOption>> }
+>();
 
 export function buildModelOptions(
   config: T3ServerConfig | null | undefined,
@@ -386,6 +389,7 @@ export function buildModelOptions(
 ): ReadonlyArray<ModelOption> {
   if (!config) {
     return computeModelOptions(
+      Date.now(),
       config,
       fallbackModelSelection,
       providerInstanceId,
@@ -393,11 +397,13 @@ export function buildModelOptions(
       includeHidden,
     );
   }
-  let byArguments = modelOptionsCache.get(config);
-  if (!byArguments) {
-    byArguments = new Map();
-    modelOptionsCache.set(config, byArguments);
+  const now = Date.now();
+  let cache = modelOptionsCache.get(config);
+  if (!cache || now >= cache.expiresAt) {
+    cache = { expiresAt: nextUsageChange(config.providers, now), byArguments: new Map() };
+    modelOptionsCache.set(config, cache);
   }
+  const { byArguments } = cache;
   const key = JSON.stringify([
     fallbackModelSelection,
     providerInstanceId ?? null,
@@ -407,6 +413,7 @@ export function buildModelOptions(
   let options = byArguments.get(key);
   if (!options) {
     options = computeModelOptions(
+      now,
       config,
       fallbackModelSelection,
       providerInstanceId,
@@ -419,6 +426,7 @@ export function buildModelOptions(
 }
 
 function computeModelOptions(
+  now: number,
   config: T3ServerConfig | null | undefined,
   fallbackModelSelection: ModelSelection | null,
   providerInstanceId: ModelSelection["instanceId"] | undefined,
@@ -531,7 +539,7 @@ function computeModelOptions(
         canHide: !model.isCustom,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
-        ...(usageReadingsShowFull(provider, model.slug) ? { isLimited: true } : {}),
+        ...(usageReadingsShowFull(provider, model.slug, now) ? { isLimited: true } : {}),
         ...(updateRequired ? { providerUpdateRequired: updateRequired } : {}),
         ...(provider.subProviders?.length ? { providerSubProviders: provider.subProviders } : {}),
         capabilities: model.capabilities,
@@ -600,7 +608,7 @@ function computeModelOptions(
         provider?.updateRequiredModels?.some((gated) => gated.slug === slug)
           ? { isUnavailable: true }
           : {}),
-        ...(usageReadingsShowFull(provider, slug) ? { isLimited: true } : {}),
+        ...(usageReadingsShowFull(provider, slug, now) ? { isLimited: true } : {}),
         capabilities: model?.capabilities ?? null,
         selection: fallbackModelSelection,
       });
@@ -611,7 +619,7 @@ function computeModelOptions(
     config?.settings,
     config?.providers ?? [],
     fallbackModelSelection,
-    Date.now(),
+    now,
     projectId,
   );
   // Manage hidden models edits preferences for one concrete instance at a time.
