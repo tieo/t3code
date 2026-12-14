@@ -98,6 +98,15 @@ it.layer(layer)("OpenItems", (it) => {
       yield* TestClock.adjust("1 minute");
       yield* openItems.close({ itemId: unrelated.itemId, resolution: "superseded" });
       assert.deepStrictEqual(
+        yield* openItems.list({ state: "closed", itemId: created.itemId, limit: 1 }),
+        [closed],
+      );
+      assert.deepStrictEqual(
+        yield* openItems.list({ state: "closed", itemIds: [unrelated.itemId], threadId: worker }),
+        [],
+      );
+      assert.deepStrictEqual(yield* openItems.list({ state: "closed", itemIds: [] }), []);
+      assert.deepStrictEqual(
         (yield* openItems.list({ state: "closed", limit: 1 })).map((item) => item.itemId),
         [unrelated.itemId],
       );
@@ -384,6 +393,13 @@ it.layer(layer)("OpenItems", (it) => {
       // Clients' live list reads items without their earlier notes, still with their waits.
       const [live] = yield* openItems.list({ state: "open", threadId: owner, earlierNotes: false });
       assert.deepStrictEqual(live?.waitHistory, kept);
+      const [full] = yield* openItems.list({ state: "open", itemId });
+      assert.ok(full?.earlierNotes?.length && full.waitHistory?.length);
+      const { earlierNotes: _notes, waitHistory: _waits, ...current } = full;
+      assert.deepStrictEqual(
+        yield* openItems.list({ state: "open", itemIds: [itemId, itemId], summary: true }),
+        [current],
+      );
     }),
   );
   it.effect("takes only real future wait times, stored in UTC, and clears the wait on close", () =>
