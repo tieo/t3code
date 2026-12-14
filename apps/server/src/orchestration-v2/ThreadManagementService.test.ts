@@ -18,6 +18,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  threadMoveMessageId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -182,6 +183,36 @@ const seatBOpus = { instanceId: ProviderInstanceId.make("seat-b"), model: "claud
 
 it.effect.each([
   {
+    label: "a moved thread uses the destination default group for a source only seat",
+    move: true,
+    thread: {
+      modelSelection: { ...agyGemini, instanceId: ProviderInstanceId.make("source-only") },
+    },
+    runs: null,
+    expected: { modelSelection: seatBOpus, fullModelPickReason: "model_list" },
+  },
+  {
+    label: "a moved thread starts on an enabled seat when its source seat is disabled here",
+    move: true,
+    disabled: true,
+    agyUsed: 10,
+    thread: { modelSelection: agyGemini },
+    runs: null,
+    expected: {
+      modelSelection: seatBOpus,
+      fullModelPick: agyGemini,
+      fullModelPickReason: "model_list",
+    },
+  },
+  {
+    label: "a moved thread keeps its enabled source seat even when another comes first",
+    move: true,
+    agyUsed: 10,
+    thread: { modelSelection: agyGemini },
+    runs: null,
+    expected: { modelSelection: agyGemini, fullModelPick: undefined },
+  },
+  {
     label: "an imported session's first message starts on the list's first entry with room",
     thread: { importedModelSelection: true, modelSelection: agyGemini },
     runs: null,
@@ -304,7 +335,7 @@ it.effect.each([
               ...scenario.thread,
             },
             providerThreads: [
-              providerThread("claudeAgent", claudeAgent, true),
+              ...("move" in scenario ? [] : [providerThread("claudeAgent", claudeAgent, true)]),
               ...(runs === null ? [] : [providerThread("antigravity", antigravity, false)]),
             ],
             runs: "latestRun" in scenario ? [scenario.latestRun] : [],
@@ -318,6 +349,13 @@ it.effect.each([
     ),
     Layer.provide(
       ServerSettings.layerTest({
+        defaultModelSelection: agyGemini,
+        projectSettingsOverrides:
+          "disabled" in scenario
+            ? {
+                [projectId]: { providerInstances: { [agyGemini.instanceId]: { enabled: false } } },
+              }
+            : {},
         continueLimitedThreadsDownModelChain: true,
         modelChain: [
           { driver: claudeAgent, model: "claude-opus", seatGroup: "personal" },
@@ -352,7 +390,20 @@ it.effect.each([
       type: "message.dispatch",
       commandId: CommandId.make("command:thread-management:import-first"),
       threadId,
-      messageId: MessageId.make("message:thread-management:import-first"),
+      messageId:
+        "move" in scenario
+          ? threadMoveMessageId(threadId)
+          : MessageId.make("message:thread-management:import-first"),
+      ...("move" in scenario
+        ? {
+            modelSelection: scenario.thread.modelSelection,
+            linkedSender: {
+              environmentId: EnvironmentId.make("source"),
+              threadId: ThreadId.make("original"),
+              title: "Original",
+            },
+          }
+        : {}),
       text: "Go on.",
       attachments: [],
       dispatchMode: { type: "start_immediately" },
