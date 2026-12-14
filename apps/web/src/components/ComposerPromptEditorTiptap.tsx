@@ -1562,6 +1562,18 @@ function ComposerPromptEditorTiptapInner(
   const editor = useEditor(
     {
       extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
+      // Create the initial node views before EditorContent mounts. Adding them in a layout
+      // effect would make Tiptap call flushSync during React's commit.
+      onBeforeCreate: ({ editor: initial }) => {
+        if (!value) return;
+        initial.setOptions({
+          content: buildDocJson(value, (name) => composerSkillMeta(skills, name), {
+            styling: richText,
+            literalText,
+            isKnownModel: (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
+          }),
+        });
+      },
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,
