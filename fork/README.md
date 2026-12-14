@@ -74,7 +74,10 @@ publishes the same release from a machine with `gh` signed in:
 node fork/releaser/release.ts --host <ssh-host> [--rev main] [--dry-run] [--foreground]
 ```
 
-Add `--connector` to build the relay connector separately from the CLI. The local
+For the relay connector, `node fork/releaser/release.ts --connector` lets
+`remote-run` select a worker with room for two cores and 2 GiB. Automatic placement
+uses the worker's managed Node at `/etc/t3-build/bin/node`. An explicit `--host`
+or `FORK_RELEASE_HOST` pins the job to the named machine. The local
 checkout must contain the requested commit. The worker installs the frozen relay
 dependencies, runs the flow tests and imports the bundled module. The launcher
 verifies the returned checksum. With `--dry-run` it stops there. Otherwise it
