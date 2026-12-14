@@ -229,6 +229,20 @@ function turnFailure(
   const apiError = API_ERROR.exec(text) ?? statusError(text);
   const reusable = (failure: OrchestrationV2ProviderFailure) =>
     ({ failure, threadDisposition: "reusable" }) as const;
+  if (
+    apiError?.[1] === "403" &&
+    apiError[3] === "PERMISSION_DENIED" &&
+    /^This service has been disabled in this account\b/i.test(apiError[2]?.trim() ?? "")
+  ) {
+    return reusable(
+      makeProviderFailure({
+        class: "seat_unavailable",
+        message: apiError[2]!.trim(),
+        code: "PERMISSION_DENIED",
+        retryable: false,
+      }),
+    );
+  }
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
     return reusable(
       makeProviderFailure({
@@ -315,6 +329,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   profileDirectory: string,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
+  onAccessDenied?: Effect.Effect<void>,
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
@@ -392,6 +407,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const retired = options?.retired === true;
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
+    if (!retired && failure?.failure.class === "seat_unavailable" && onAccessDenied)
+      yield* onAccessDenied;
     // The reply finished but session/prompt never answered.
     const finished =
       retired &&

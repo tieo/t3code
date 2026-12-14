@@ -160,6 +160,10 @@ describe("watchAntigravityPromptOutcome", () => {
       const input = Buffer.from("Run the fixture.");
       const reply = Buffer.from("FIXTURE_OK");
 
+      const denied = Buffer.from(
+        "PERMISSION_DENIED (code 403): This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.",
+      );
+      const other = Buffer.from("PERMISSION_DENIED (code 403): This project is restricted.");
       // The first prompt creates the session log.
       assert.isUndefined(
         yield* turn([
@@ -167,6 +171,36 @@ describe("watchAntigravityPromptOutcome", () => {
           [PLANNER_RESPONSE, reply],
         ]),
       );
+      let blocked = 0;
+      const checkAccess = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        sessionId,
+        undefined,
+        Effect.sync(() => {
+          blocked++;
+        }),
+      );
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, denied],
+      ]);
+      const disabled = failureOf(yield* checkAccess({ stopReason: "end_turn" }));
+      assert.equal(disabled?.failure.class, "seat_unavailable");
+      assert.equal(blocked, 1);
+      const checkOther = yield* watchAntigravityPromptOutcome(
+        profileDirectory,
+        sessionId,
+        undefined,
+        Effect.sync(() => {
+          blocked++;
+        }),
+      );
+      appendSteps([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, other],
+      ]);
+      yield* checkOther({ stopReason: "end_turn" });
+      assert.equal(blocked, 1);
       assert.deepEqual(
         yield* turn([
           [USER_INPUT, input],

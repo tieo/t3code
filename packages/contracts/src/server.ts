@@ -317,6 +317,12 @@ export const ServerProvider = Schema.Struct({
   checkedAt: IsoDateTime,
   message: Schema.optional(TrimmedNonEmptyString),
   availability: Schema.optional(ServerProviderAvailability),
+  accessRecovery: Schema.optionalKey(
+    Schema.Struct({
+      label: TrimmedNonEmptyString,
+      url: Schema.Literal("https://antigravity.google.com/appeal"),
+    }),
+  ),
   unavailableReason: Schema.optional(TrimmedNonEmptyString),
   models: Schema.Array(ServerProviderModel),
   // Pickers group `models` under these, in order, by `subProvider`.

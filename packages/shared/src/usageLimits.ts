@@ -183,6 +183,7 @@ const UNKNOWN_ROOM: SeatModelRoom = { _tag: "unknown" };
  * older than {@link SEAT_READINGS_FRESH_MS}, or taken before a window's reset that has passed.
  */
 export function seatModelRoom(seat: ServerProvider, model: string, nowMs: number): SeatModelRoom {
+  if (!isProviderAvailable(seat)) return UNKNOWN_ROOM;
   const limits = seat.usageLimits;
   if (limits === undefined || limits.unavailable !== undefined || limits.needsUsageAccess === true)
     return UNKNOWN_ROOM;
