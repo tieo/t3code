@@ -261,6 +261,7 @@ const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 interface ChatMarkdownProps {
   renderInsights?: boolean;
   previewMarkdownFences?: boolean;
+  preferHtmlLinkLabels?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
   text: string;
@@ -614,6 +615,7 @@ function useChatMarkdownState(
     onTaskListChange,
     isStreaming = false,
     previewMarkdownFences = false,
+    preferHtmlLinkLabels = false,
     skills = EMPTY_MARKDOWN_SKILLS,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1082,11 +1084,12 @@ function useChatMarkdownState(
   const fileLinkChip = (
     fileLinkMeta: MarkdownFileLinkMeta,
     copyMarkdown: string,
-    // Read aloud says a path in code and a link labelled with its file, not an image.
+    // Read aloud skips chips used as image fallbacks.
     spoken: boolean,
     mediaSource?: string,
     // A link's own descriptive label, which then renders as the link instead of a chip.
     linkLabel?: ReactNode,
+    chipLabel?: string,
   ) => {
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
@@ -1124,15 +1127,18 @@ function useChatMarkdownState(
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         line={fileLinkMeta.line}
-        label={fileLinkLabel(
-          {
-            path: fileLinkMeta.filePath,
-            ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
-            ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
-            ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
-          },
-          fileLinkParentSuffixByPath,
-        )}
+        label={
+          chipLabel ??
+          fileLinkLabel(
+            {
+              path: fileLinkMeta.filePath,
+              ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
+              ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
+              ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
+            },
+            fileLinkParentSuffixByPath,
+          )
+        }
         spoken={spoken}
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}
@@ -1211,6 +1217,7 @@ function useChatMarkdownState(
     mathEnabled,
     isStreaming,
     previewMarkdownFences,
+    preferHtmlLinkLabels,
     linkTargetPreference,
     markdownFileLinkMetaByHref,
     onTaskListChange,
@@ -1452,6 +1459,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       issuesEnabled,
       updateThreadPullRequestLink,
       fileLinkChip,
+      preferHtmlLinkLabels,
       renderContextReference,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
@@ -1807,15 +1815,21 @@ const CHAT_MARKDOWN_COMPONENTS = {
         ? source
         : // Drive paths keep backslash escapes literally, so character references stand in.
           `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${markdownDestination(normalizedHref)})`;
-    // Path, blank, and image-only labels render as a chip; any other label is the link itself.
+    // Path, blank, and image-only labels use the generated file label.
     const labelledWithFile = isMarkdownFileLinkLabel(label, normalizedHref);
+    const chipLabel =
+      preferHtmlLinkLabels && !labelledWithFile && /\.html?$/i.test(fileLinkMeta.basename)
+        ? label.trim() || undefined
+        : undefined;
+    const showChip = labelledWithFile || chipLabel !== undefined;
     // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
     return fileLinkChip(
       fileLinkMeta,
       copyMarkdown,
-      labelledWithFile,
+      showChip,
       parseMarkdownSandboxFileLink(normalizedHref) ? undefined : normalizedHref,
-      labelledWithFile ? undefined : children,
+      showChip ? undefined : children,
+      chipLabel,
     );
   },
   code: MarkdownCode,
