@@ -1,6 +1,7 @@
 import {
   type EnvironmentId,
   managedCapabilityDenial,
+  PeerLinkError,
   PERSONAL_SETTINGS_MAX_BYTES,
   PERSONAL_SETTINGS_SYNC_ROUTE,
   PersonalSettingsSyncRequest,
@@ -17,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
@@ -134,7 +136,19 @@ const make = Effect.gen(function* () {
       const text = yield* readCapped(response.stream);
       const answer = yield* decodeResponse(text);
       yield* personal.merge(answer.document, environmentId);
-    }).pipe(Effect.timeout(EXCHANGE_TIMEOUT), Effect.result);
+    }).pipe(
+      // A repeated POST is safe because peers merge only newer settings entries.
+      Effect.retry({
+        times: 1,
+        while: (error) =>
+          (HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError") ||
+          (error instanceof PeerLinkError &&
+            error.reason === "unreachable" &&
+            error.answeredAs === undefined),
+      }),
+      Effect.timeout(EXCHANGE_TIMEOUT),
+      Effect.result,
+    );
     const now = yield* DateTime.now;
     const problem = outcome._tag === "Success" ? null : problemOf(outcome.failure);
     const previous = (yield* Ref.get(statuses)).get(environmentId);
