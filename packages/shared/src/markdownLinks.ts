@@ -427,6 +427,10 @@ export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
     }
     return destinationPath === labelPath || destinationPath.endsWith(`/${labelPath}`);
   };
+  if (/^file:/i.test(trimmed)) {
+    const file = parseMarkdownFileLink(trimmed);
+    return file !== null && matchesLabelPosition(file);
+  }
   const hashIndex = trimmed.lastIndexOf("#");
   if (hashIndex >= 0) {
     const path = trimmed.slice(0, hashIndex);
