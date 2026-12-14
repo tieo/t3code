@@ -1,17 +1,52 @@
 import {
   defaultInstanceIdForDriver,
+  isManagedDriverAllowed,
+  isProviderDriverKind,
   PROVIDER_DISPLAY_NAMES,
+  resolveProjectProviderInstanceEnabled,
   type ModelPreferences,
   type ModelSelection,
   type ProjectId,
   type ProviderInstanceId,
+  type ServerConfig,
   type ServerProvider,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { modelFavoriteChanges, resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { pickBySeatRoom, seatModelRoom } from "@t3tools/shared/usageLimits";
+import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
 
 type Favorite = ModelPreferences["favorites"][number];
+
+export function modelPickerAccessNotices(
+  config: ServerConfig | null | undefined,
+  projectId: ProjectId | null,
+  lockedInstanceId?: ProviderInstanceId,
+) {
+  return (config?.providers ?? []).flatMap((provider) => {
+    const { instanceId, driver, accessRecovery, availability } = provider;
+    if (
+      !accessRecovery ||
+      availability !== "unavailable" ||
+      (lockedInstanceId !== undefined && instanceId !== lockedInstanceId) ||
+      (isProviderDriverKind(driver) && !isManagedDriverAllowed(config?.managedPolicy, driver)) ||
+      !(config?.settings
+        ? resolveProjectProviderInstanceEnabled(config.settings, projectId, instanceId)
+        : provider.enabled)
+    ) {
+      return [];
+    }
+    return [
+      {
+        instanceId,
+        driver,
+        name: resolveProviderInstanceDisplayName(provider),
+        message: provider.unavailableReason ?? provider.message,
+        recovery: accessRecovery,
+      },
+    ];
+  });
+}
 
 export function modelPickerSeats(
   settings: ServerSettings | undefined,
