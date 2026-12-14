@@ -1519,8 +1519,38 @@ const make = Effect.gen(function* () {
         });
         earlierByKey.set(row.key, list);
       }
+      const aboutIds = [...new Set(rows.flatMap((row) => (row.about === null ? [] : [row.about])))];
+      const images = new Map<string, Array<{ contextId: string; attachmentId: string }>>();
+      if (aboutIds.length) {
+        // Older requests kept the context marker but omitted the source message ID.
+        const matches = yield* sql<{ about: string; contextId: string; attachmentId: string }>`
+          SELECT DISTINCT o.item_id AS about, r.value ->> '$.contextId' AS "contextId",
+            r.value ->> '$.attachmentId' AS "attachmentId"
+          FROM open_items o
+          JOIN orchestration_v2_projection_messages m ON m.message_id IN (
+            SELECT candidate.message_id FROM orchestration_v2_projection_messages candidate
+            WHERE candidate.thread_id = o.asker_thread_id AND candidate.role = 'user'
+              AND candidate.created_at <= o.created_at
+              AND (o.source_message_id IS NULL OR candidate.message_id = o.source_message_id)
+            ORDER BY candidate.created_at DESC, candidate.message_id DESC LIMIT 16
+          )
+          JOIN json_each(m.payload_json, '$.context.records') r
+          WHERE o.item_id IN ${sql.in(aboutIds)} AND instr(o.text, '; ref=image_') > 0
+            AND r.value ->> '$.kind' = 'image'
+            AND instr(o.text, '; ref=' || (r.value ->> '$.contextId') || ']') > 0
+            AND EXISTS (SELECT 1 FROM json_each(m.payload_json, '$.attachments') a
+              WHERE a.value ->> '$.type' = 'image'
+                AND a.value ->> '$.id' = r.value ->> '$.attachmentId')
+        `;
+        for (const { about, contextId, attachmentId } of matches) {
+          const list = images.get(about) ?? [];
+          list.push({ contextId, attachmentId });
+          images.set(about, list);
+        }
+      }
       const items = rows.map((row) => {
-        const base = toItem(row);
+        const sourceImages = row.about === null ? undefined : images.get(row.about);
+        const base = sourceImages ? { ...toItem(row), sourceImages } : toItem(row);
         const item =
           row.kind === "decide" && row.doneAt === null && row.createdAt < oldBefore
             ? { ...base, old: true }
