@@ -1,7 +1,14 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent, useState, useLayoutEffect, useRef } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useEffectEvent,
+  useState,
+  useLayoutEffect,
+  useRef,
+} from "react";
 
 import { undoLatestThreadAction, useThreadUndoNotice } from "~/hooks/showThreadUndoNotice";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -314,12 +321,13 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const undoShortcut = shortcutLabelForCommand(keybindings, "thread.undo");
   const lines = topic ? zenNarration(topic) : [];
   const touch = useRef<{ x: number; y: number } | null>(null);
-  const context =
+  const renderDecisionContext = (action: ReactNode) =>
     decision && topic ? (
       <ZenDecisionContext
         key={topic.key}
         row={topic}
         item={decision}
+        action={action}
         phone={phone}
         full={mockState.full}
         index={mockState.index}
@@ -327,7 +335,9 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
         onIndexChange={(index) => setMock({ ...mockState, index })}
         onOpen={openSession}
       />
-    ) : topic && topic.top?.type !== "secret" && topic.sessionEnded === null ? (
+    ) : null;
+  const context =
+    !decision && topic && topic.top?.type !== "secret" && topic.sessionEnded === null ? (
       <ZenContext key={topic.key} embedded={!card} row={topic} />
     ) : null;
   const recipient = topic?.top?.subagent
@@ -495,6 +505,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                     later={later}
                     row={topic}
                     project={project}
+                    renderDecisionContext={renderDecisionContext}
                     context={context}
                     onOpen={openSession}
                   />
