@@ -349,10 +349,10 @@ const make = Effect.gen(function* () {
   const pairClient: PeerEnvironmentForward["Service"]["pairClient"] = Effect.fn(
     "PeerEnvironmentForward.pairClient",
   )(function* (input, client) {
-    if (!(yield* links.enabled)) {
+    if (links.disabled !== undefined) {
       return yield* new PeerLinkError({
         reason: "disabled",
-        message: PeerLinks.LINKED_ENVIRONMENTS_OFF,
+        message: links.disabled,
       });
     }
     const stored = yield* links.get(input.environmentId);
@@ -435,7 +435,7 @@ const make = Effect.gen(function* () {
     clientScopes: ReadonlyArray<AuthEnvironmentScope>,
   ) {
     // Pairing at a forward needs it, as pairClient's RPC does.
-    if (!clientScopes.includes(AuthAccessWriteScope) || !(yield* links.enabled)) return [];
+    if (!clientScopes.includes(AuthAccessWriteScope) || links.disabled !== undefined) return [];
     const now = yield* Clock.currentTimeMillis;
     const named = yield* links.names;
     const forwards: Array<PeerLinkForward> = [];
