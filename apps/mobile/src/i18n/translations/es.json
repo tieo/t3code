@@ -14352,5 +14352,6 @@
   "88ce790ab2ad728f": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "b751a2090c6d9411": "Se ejecuta antes de cada ejecución programada. El agente solo empieza si termina con 0.",
   "98eb1e744b9fd094": "Not known yet",
-  "1ae83ea029b105cc": ["Limited until ", ["time"]]
+  "1ae83ea029b105cc": ["Limited until ", ["time"]],
+  "cbc8c349c33c0b8b": "Más"
 }

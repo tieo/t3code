@@ -15426,5 +15426,6 @@
   "88ce790ab2ad728f": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
   "98eb1e744b9fd094": "Not known yet",
-  "1ae83ea029b105cc": ["Limited until ", ["time"]]
+  "1ae83ea029b105cc": ["Limited until ", ["time"]],
+  "cbc8c349c33c0b8b": "Więcej"
 }

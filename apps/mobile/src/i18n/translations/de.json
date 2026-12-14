@@ -14379,5 +14379,6 @@
   "88ce790ab2ad728f": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "b751a2090c6d9411": "Läuft vor jedem geplanten Lauf. Der Agent startet nur, wenn es mit 0 endet.",
   "98eb1e744b9fd094": "Noch unbekannt",
-  "1ae83ea029b105cc": ["Limitiert bis ", ["time"]]
+  "1ae83ea029b105cc": ["Limitiert bis ", ["time"]],
+  "cbc8c349c33c0b8b": "Mehr"
 }
