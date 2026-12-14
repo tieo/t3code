@@ -73,7 +73,8 @@ it.layer(layer)("InfoItems", (it) => {
       assert.notInclude(prompt, "Separate decision");
       yield* infos.decisionPrompt(itemId);
       yield* infos.markDone([itemId]);
-      assert.isTrue(yield* Effect.isFailure(infos.decisionPrompt(itemId)));
+      const closed = yield* Effect.result(infos.decisionPrompt(itemId));
+      assert.strictEqual(closed._tag === "Failure" && closed.failure._tag, "InfoItemRefusedError");
     }),
   );
 
