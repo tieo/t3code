@@ -1377,7 +1377,7 @@ export const OrchestratorMcpOpenItemListInput = Schema.Struct({
   itemId: Schema.optional(OpenItemId),
   itemIds: Schema.optional(Schema.Array(OpenItemId).check(Schema.isMaxLength(500))),
   summary: Schema.optional(Schema.Boolean),
-  state: Schema.optional(OpenItemState.annotate({ description: "Default: open." })),
+  state: Schema.optional(OpenItemState),
   threadId: Schema.optional(
     ThreadId.annotate({ description: "Only items this thread asked or blocks." }),
   ),
