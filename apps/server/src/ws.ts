@@ -2138,9 +2138,7 @@ export const layerWsRpc = (
         if (threadId !== null) {
           // The open item's title is a courtesy to the reader: an unreadable list names no item.
           const findOpenItem = (state: "open" | "closed", itemId: NonNullable<typeof about>) =>
-            openItems
-              .list({ state, itemId, summary: true })
-              .pipe(Effect.map(([item]) => item));
+            openItems.list({ state, itemId, summary: true }).pipe(Effect.map(([item]) => item));
           const openItem =
             about === null
               ? undefined
