@@ -1,8 +1,9 @@
 import type { ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
 import { ArrowUpRightIcon, MessagesSquareIcon, PaperclipIcon, XIcon } from "lucide-react";
+import { useAssetUrlState } from "~/assets/assetUrls";
 import { useOpenItemUrl } from "../infoItems/InfoItemParts";
 import { ZenMockPane } from "./ZenMockPane";
-import type { ZenOverviewRow } from "@t3tools/client-runtime/state/zen-overview";
+import { zenSourceContent, type ZenOverviewRow } from "@t3tools/client-runtime/state/zen-overview";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   CommandId,
@@ -37,6 +38,57 @@ import { readDecisionTurn, readLatestTurn } from "./zen.logic";
 import { ZenWords } from "./ZenItemParts";
 import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
 
+function SourceImage({
+  row,
+  name,
+  attachmentId,
+}: {
+  row: ZenOverviewRow;
+  name: string;
+  attachmentId: string | null;
+}) {
+  const gt = useGT();
+  const asset = useAssetUrlState(
+    row.thread.environmentId,
+    attachmentId ? { _tag: "attachment", attachmentId } : null,
+  );
+  const [failed, setFailed] = useState<string | null>(null);
+  if (
+    !attachmentId ||
+    asset._tag === "Failure" ||
+    (asset._tag === "Success" && failed === asset.url)
+  )
+    return <span>{gt`Image unavailable`}</span>;
+  if (asset._tag === "Loading") return <progress aria-label={gt`Loading`} />;
+  return (
+    <a className="relative block" href={asset.url} target="_blank" rel="noreferrer">
+      <img
+        src={asset.url}
+        alt={name}
+        onError={() => setFailed(asset.url)}
+        className="max-h-[32dvh] max-w-full rounded-lg object-contain"
+      />
+    </a>
+  );
+}
+
+function SourceContent({ row, text }: { row: ZenOverviewRow; text: string }) {
+  const { words, images } = zenSourceContent(text, row.top?.infoItem);
+  return (
+    <>
+      <ZenWords text={words} threadRef={row.top?.subagent?.thread ?? row.thread} />
+      {images.map(({ name, attachmentId }, index) => (
+        <SourceImage
+          key={JSON.stringify([attachmentId, index])}
+          row={row}
+          name={name}
+          attachmentId={attachmentId}
+        />
+      ))}
+    </>
+  );
+}
+
 function SourceMessage({ row, id }: { row: ZenOverviewRow; id: string }) {
   const text = useAssistantMessageText(row.top?.subagent?.thread ?? row.thread, id);
   return text ? <ZenWords text={text} threadRef={row.top?.subagent?.thread ?? row.thread} /> : null;
@@ -61,7 +113,7 @@ export function ZenContext({ embedded, row }: { embedded: boolean; row: ZenOverv
               : "mb-2 max-h-24 overflow-y-auto wrap-anywhere text-sm whitespace-pre-wrap text-muted-foreground"
           }
         >
-          {source}
+          <SourceContent row={row} text={source} />
         </blockquote>
       ) : null}
       <div className="flex items-center gap-2">
@@ -387,7 +439,7 @@ export function ZenDecisionContext({
       <div className="space-y-3 wrap-anywhere">
         {request && request !== source ? (
           <blockquote className="mb-3 border-s-2 border-foreground/20 ps-3">
-            <ZenWords text={request} threadRef={ref} />
+            <SourceContent row={row} text={request} />
           </blockquote>
         ) : null}
         {comparison ? (
@@ -406,7 +458,7 @@ export function ZenDecisionContext({
           </ol>
         ) : source ? (
           <blockquote className="border-s-2 border-foreground/20 ps-3">
-            <ZenWords text={source} threadRef={ref} />
+            <SourceContent row={row} text={source} />
           </blockquote>
         ) : null}
         {turn.messageItemIds.length ? (
@@ -415,14 +467,6 @@ export function ZenDecisionContext({
               <SourceMessage key={id} id={id} row={row} />
             ))}
           </div>
-        ) : null}
-        {!source &&
-        !request &&
-        !comparison &&
-        !turn.messageItemIds.length &&
-        !turn.pages.length &&
-        !item.url ? (
-          <p className="text-sm text-muted-foreground">{gt`No additional context available`}</p>
         ) : null}
       </div>
       {action}

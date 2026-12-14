@@ -1,10 +1,17 @@
+import { Image } from "expo-image";
+import { assetImageSource } from "../../lib/assetImageSource";
+import { useAssetUrlState } from "../../state/assets";
 import { readAloudController } from "../read-aloud/playback";
 import { alertReadAloudError } from "../read-aloud/ReadAloudButton";
 import { useState, useSyncExternalStore } from "react";
 import { Button } from "../../components/ui/Button";
 import { isWebUrl } from "@t3tools/contracts";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-import { zenContext, zenTranscript } from "@t3tools/client-runtime/state/zen-overview";
+import {
+  zenSourceContent,
+  zenContext,
+  zenTranscript,
+} from "@t3tools/client-runtime/state/zen-overview";
 import { formatEta, type ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
 import type {
   ZenItemType,
@@ -308,6 +315,36 @@ function Transcript({ id, row }: { id: string; row: Row }) {
   );
 }
 
+function SourceImage({
+  row,
+  attachmentId,
+  name,
+}: {
+  row: Row;
+  attachmentId: string | null;
+  name: string;
+}) {
+  const gt = useGT();
+  const resource = attachmentId ? ({ _tag: "attachment", attachmentId } as const) : null;
+  const environmentId = row.thread.environmentId;
+  const asset = useAssetUrlState(environmentId, resource);
+  if (!resource || asset._tag === "Failure") return <Text>{gt`Image unavailable`}</Text>;
+  if (asset._tag !== "Success") return null;
+  return (
+    <Pressable
+      accessibilityRole="link"
+      accessibilityLabel={name}
+      onPress={() => void tryOpenExternalUrl(asset.url)}
+    >
+      <Image
+        source={assetImageSource(environmentId, resource, asset.url)}
+        style={{ width: "100%", height: 156 }}
+        contentFit="contain"
+      />
+    </Pressable>
+  );
+}
+
 export interface ZenOverviewRowProps {
   readonly audioId: string | null;
   readonly row: Row;
@@ -355,6 +392,7 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
   const project = props.project;
   const task = top ? top.text : row.turnEnd?.lastMessage;
   const source = top?.sourceText;
+  const content = zenSourceContent(source ?? "", top?.infoItem);
   const link =
     top && (top.type === "result" || top.type === "failure") && top.url && isWebUrl(top.url)
       ? top.url
@@ -487,8 +525,11 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
         <View className="gap-2">
           <Text textRole="headline" className="font-t3-medium">{gt`Original request`}</Text>
           <Text textRole="body" selectable>
-            {source}
+            {content.words}
           </Text>
+          {content.images.map((image, index) => (
+            <SourceImage key={JSON.stringify([image.attachmentId, index])} row={row} {...image} />
+          ))}
         </View>
       ) : null}
       {!props.reviewing && context.length ? (
