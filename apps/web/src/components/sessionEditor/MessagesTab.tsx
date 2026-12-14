@@ -4,7 +4,7 @@ import type {
   ThreadId,
   ThreadMessageEntry,
 } from "@t3tools/contracts";
-import { ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, PencilIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { useGT } from "gt-react";
 
@@ -30,6 +30,7 @@ const formatTime = (iso: string) =>
 export function MessagesTab(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly editFor: (message: ThreadMessageEntry) => (() => void) | undefined;
   readonly onShowInLog: (message: ThreadMessageEntry) => void;
   readonly onOpenThread: (message: ThreadMessageEntry) => void;
 }) {
@@ -115,6 +116,7 @@ export function MessagesTab(props: {
       >
         {rows.map((message) => {
           const gone = message.otherThreadTitle === null;
+          const edit = props.editFor(message);
           return (
             <div
               key={`${message.direction}:${message.messageId}`}
@@ -129,12 +131,18 @@ export function MessagesTab(props: {
                 <button
                   type="button"
                   className="min-w-0 flex-1 truncate text-left font-medium hover:underline"
+                  disabled={!message.otherThreadId}
                   onClick={() => onOpenThread(message)}
                 >
                   {message.otherThreadTitle ?? message.otherThreadId}
                 </button>
                 {gone || message.linkedEnvironmentId !== undefined ? (
                   <span className="shrink-0 rounded bg-muted px-1.5 text-2xs text-muted-foreground">{gt`unknown`}</span>
+                ) : null}
+                {edit ? (
+                  <Button variant="ghost" size="icon-xs" aria-label={gt`Edit`} onClick={edit}>
+                    <PencilIcon />
+                  </Button>
                 ) : null}
                 <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                   {formatTime(message.at)}

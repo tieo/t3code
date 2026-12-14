@@ -1,5 +1,6 @@
 import {
   ArrowRightLeftIcon,
+  ChevronDownIcon,
   FilePenLineIcon,
   HourglassIcon,
   TriangleAlertIcon,
@@ -25,6 +26,8 @@ import {
 export function PendingApplyBar(
   props: PendingApplyBarInput & {
     readonly route: ApplyRoute;
+    readonly reviewing?: boolean;
+    readonly onReview?: () => void;
     readonly disabled?: boolean;
     readonly canCancelRefusal?: boolean;
     readonly onApply: () => void;
@@ -62,9 +65,23 @@ export function PendingApplyBar(
       data-view={view.kind}
       className="flex flex-wrap items-center gap-2 bg-muted/40 px-3 py-1.5 text-sm"
     >
-      <Badge variant="secondary" data-testid="apply-pending-count">
-        {props.pendingCount}
-      </Badge>
+      {props.onReview ? (
+        <Button
+          size="xs"
+          variant={props.reviewing ? "secondary" : "ghost"}
+          onClick={props.onReview}
+          aria-expanded={props.reviewing}
+          aria-label={gt`Changes`}
+        >
+          <ChevronDownIcon />
+          {gt`Changes`}
+          <span data-testid="apply-pending-count">{props.pendingCount}</span>
+        </Button>
+      ) : (
+        <Badge variant="secondary" data-testid="apply-pending-count">
+          {props.pendingCount}
+        </Badge>
+      )}
       {routeBadge}
       <span className="flex-1" />
       {view.kind === "apply" ? (
