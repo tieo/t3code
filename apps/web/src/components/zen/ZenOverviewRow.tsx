@@ -279,26 +279,28 @@ function RowQuestion({
     !canRespond || !answer.live || draft?.status === "sending" || draft?.status === "sent";
   return (
     <div className="grid gap-2">
-      {answer.options.map((option, index) => {
-        const value = option.value ?? option.label;
-        return (
-          <ZenOption
-            key={value}
-            index={index}
-            {...readOptionLabel(option.label)}
-            description={option.description}
-            multiSelect={false}
-            state={selected === option ? "picked" : "idle"}
-            disabled={locked}
-            onSelect={() =>
-              editZenDraft(key, {
-                option: selected === option ? undefined : value,
-                status: undefined,
-              })
-            }
-          />
-        );
-      })}
+      <div className="grid min-w-0 auto-rows-fr gap-2 empty:hidden">
+        {answer.options.map((option, index) => {
+          const value = option.value ?? option.label;
+          return (
+            <ZenOption
+              key={value}
+              index={index}
+              {...readOptionLabel(option.label)}
+              description={option.description}
+              multiSelect={false}
+              state={selected === option ? "picked" : "idle"}
+              disabled={locked}
+              onSelect={() =>
+                editZenDraft(key, {
+                  option: selected === option ? undefined : value,
+                  status: undefined,
+                })
+              }
+            />
+          );
+        })}
+      </div>
       {draft?.status ? (
         <span role="status">
           {

@@ -65,23 +65,25 @@ export function ZenDecision({
   const explicit = labels.findIndex((label) => label.recommended);
   return (
     <div className="grid min-w-0 gap-2">
-      {options.map((value, index) => {
-        const label = labels[index]!;
-        const recommended = index === (explicit < 0 ? 0 : explicit);
-        return (
-          <ZenOption
-            key={value}
-            index={index}
-            label={label.label}
-            recommended={recommended}
-            certainty={label.certainty}
-            multiSelect={false}
-            state={draft?.option === value && locked ? "sending" : "idle"}
-            disabled={blocked || asking || !!reply.trim()}
-            onSelect={() => send(value)}
-          />
-        );
-      })}
+      <div className="grid min-w-0 auto-rows-fr gap-2 empty:hidden">
+        {options.map((value, index) => {
+          const label = labels[index]!;
+          const recommended = index === (explicit < 0 ? 0 : explicit);
+          return (
+            <ZenOption
+              key={value}
+              index={index}
+              label={label.label}
+              recommended={recommended}
+              certainty={label.certainty}
+              multiSelect={false}
+              state={draft?.option === value && locked ? "sending" : "idle"}
+              disabled={blocked || asking || !!reply.trim()}
+              onSelect={() => send(value)}
+            />
+          );
+        })}
+      </div>
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center">
           {later}
