@@ -4,7 +4,7 @@ import {
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { useState } from "react";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
@@ -108,7 +108,7 @@ it("marks a seat whose usage readings are full and still lets it be picked", asy
     slashCommands: [],
     skills: [],
     usageLimits: {
-      checkedAt: "2026-01-01T00:00:00.000Z",
+      checkedAt: new Date().toISOString(),
       windows: [
         { id: "seven_day", kind: "weekly" as const, label: "Weekly", usedPercent: 99 },
         {
@@ -180,7 +180,7 @@ it("marks a seat full for the model a move would run there when it lacks the com
     slashCommands: [],
     skills: [],
     usageLimits: {
-      checkedAt: "2026-01-01T00:00:00.000Z",
+      checkedAt: new Date().toISOString(),
       windows: [
         {
           id: "seven_day_sonnet",
@@ -215,4 +215,84 @@ it("marks a seat full for the model a move would run there when it lacks the com
   await page.getByRole("button", { name: "Choose model" }).click();
   await expect.element(page.getByRole("button", { name: "Second seat: Limited." })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Auto seat", exact: true })).toBeVisible();
+});
+it("limits only third party Antigravity models and clears the badge at reset", async () => {
+  const agy = ProviderInstanceId.make("antigravity");
+  const picked: string[] = [];
+  const models = (
+    [
+      ["gemini-4-neon", "Gemini 4 Neon"],
+      ["gemini-4-carbon", "Gemini 4 Carbon"],
+      ["gemini-4-hydrogen", "Gemini 4 Hydrogen"],
+      ["gemini-pro-orchestrator-neon", "Orchestrator (Neon)"],
+      ["gemini-pro-orchestrator", "Orchestrator (Carbon)"],
+      ["gemini-pro-orchestrator-argon", "Orchestrator (Argon)"],
+      ["claude-opus-5-5", "Claude Opus 5.5"],
+      ["claude-sonnet-5-5", "Claude Sonnet 5.5"],
+    ] as const
+  ).map(([slug, name]) => ({ slug, name, isCustom: false, capabilities: {} }));
+  const checkedAt = new Date().toISOString();
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId: agy,
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt,
+      models,
+      slashCommands: [],
+      skills: [],
+      usageLimits: {
+        checkedAt,
+        windows: [
+          { id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 0 },
+          { id: "gemini-weekly", kind: "weekly", label: "Gemini", usedPercent: 0.050616 },
+          {
+            id: "3p-weekly",
+            kind: "weekly",
+            label: "Third party",
+            usedPercent: 100,
+            resetsAt: new Date(Date.now() + 60_000).toISOString(),
+          },
+        ],
+      },
+    },
+  ]);
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    await using _screen = await render(
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={agy}
+        model="gemini-4-neon"
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={new Map([[agy, models]])}
+        triggerAriaLabel="Choose model"
+        onInstanceModelChange={(_, model) => picked.push(model)}
+      />,
+    );
+    await page.getByRole("button", { name: "Choose model" }).click();
+    for (const model of models) {
+      const row = page.getByRole("option", { name: model.name });
+      await expect.element(row).toBeVisible();
+      const badge = row.getByText("Limited");
+      if (model.slug.startsWith("gemini-")) {
+        await expect.element(badge).not.toBeInTheDocument();
+      } else {
+        await expect.element(badge).toBeVisible();
+      }
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    await expect.element(page.getByText("Limited").first()).not.toBeInTheDocument();
+    await page.getByRole("option", { name: "Gemini 4 Carbon" }).click();
+    expect(picked).toEqual(["gemini-4-carbon"]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
