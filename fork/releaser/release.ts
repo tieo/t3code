@@ -28,7 +28,9 @@ const MAX_QUEUE_MINUTES = 90;
 const QUEUE_GAVE_UP = 75;
 
 const REQUEUE = "FORK_VALIDATION_REQUEUE";
-const { smallValidationKey } = NodeModule.createRequire(import.meta.url)("./selection.cjs");
+const { smallValidationKey, validationKeyMem } = NodeModule.createRequire(import.meta.url)(
+  "./selection.cjs",
+);
 
 interface BuildResult {
   readonly validationKey?: string;
@@ -1051,7 +1053,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           "--host",
           host,
           "--mem",
-          validationKey ? "3" : mem,
+          (validationKey && validationKeyMem(validationKey)) || mem,
           "--cpu",
           String(BUILD_CPUS),
           "--label",
