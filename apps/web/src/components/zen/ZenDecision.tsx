@@ -9,6 +9,7 @@ import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFie
 import { useThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
+import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { ZenFollowUp } from "./ZenContext";
 import { ZenDock } from "./ZenDock";
@@ -21,7 +22,9 @@ export function ZenDecision({
   item,
   later,
   details,
+  renderContext,
 }: {
+  renderContext: (action: ReactNode) => ReactNode;
   details: ReturnType<typeof readDecisionDetails>;
   row: ZenOverviewRow;
   item: ClientInfoItem;
@@ -67,48 +70,9 @@ export function ZenDecision({
   const labels = options.map(readOptionLabel);
   const explicit = labels.findIndex((label) => label.recommended);
   return (
-    <div className="grid min-w-0 gap-2">
-      {details ? (
-        <div>
-          <Button
-            data-zen-details=""
-            variant="ghost-muted"
-            size="sm"
-            aria-expanded={expanded}
-            onClick={() => setExpanded(!expanded)}
-          >
-            {expanded ? gt`Hide details` : gt`Show details`}
-          </Button>
-        </div>
-      ) : null}
-      <div className="grid min-w-0 auto-rows-fr gap-2 empty:hidden">
-        {options.map((value, index) => {
-          const label = labels[index]!;
-          const recommended = index === (explicit < 0 ? 0 : explicit);
-          return (
-            <ZenOption
-              key={value}
-              index={index}
-              label={label.label}
-              recommended={recommended}
-              description={
-                expanded ? details?.descriptions[index]?.replace(/`([^`]+)`/g, "$1") : undefined
-              }
-              certainty={label.certainty ?? details?.certainty[index] ?? null}
-              multiSelect={false}
-              state={draft?.option === value && locked ? "sending" : "idle"}
-              disabled={blocked || asking || !!reply.trim()}
-              onSelect={() => send(value)}
-            />
-          );
-        })}
-      </div>
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center">
-          {later}
-          <ZenListen id={row.key} lines={zenNarration(row)} />
-        </div>
-        {thread ? (
+    <>
+      {renderContext(
+        thread ? (
           <Button
             size="sm"
             variant="ghost-muted"
@@ -127,31 +91,84 @@ export function ZenDecision({
               </>
             )}
           </Button>
+        ) : null,
+      )}
+      <div className="grid min-w-0 gap-2 bg-background py-2">
+        {details ? (
+          <div>
+            <Button
+              data-zen-details=""
+              variant="ghost-muted"
+              size="sm"
+              aria-expanded={expanded}
+              onClick={() => setExpanded(!expanded)}
+            >
+              {expanded ? gt`Hide details` : gt`Show details`}
+            </Button>
+          </div>
+        ) : null}
+        {expanded && details?.body ? (
+          <ChatMarkdown
+            text={details.body}
+            cwd={undefined}
+            threadRef={row.top?.subagent?.thread ?? row.thread}
+            lineBreaks
+            parseRawHtml={false}
+            className="text-sm text-muted-foreground wrap-anywhere [&_p]:m-0"
+          />
+        ) : null}
+        <div className="grid min-w-0 auto-rows-fr gap-2 empty:hidden">
+          {options.map((value, index) => {
+            const label = labels[index]!;
+            const recommended = index === (explicit < 0 ? 0 : explicit);
+            return (
+              <ZenOption
+                key={value}
+                index={index}
+                label={label.label}
+                recommended={recommended}
+                description={
+                  expanded ? details?.descriptions[index]?.replace(/`([^`]+)`/g, "$1") : undefined
+                }
+                certainty={label.certainty ?? details?.certainty[index] ?? null}
+                multiSelect={false}
+                state={draft?.option === value && locked ? "sending" : "idle"}
+                disabled={blocked || asking || !!reply.trim()}
+                onSelect={() => send(value)}
+              />
+            );
+          })}
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center">
+            {later}
+            <ZenListen id={row.key} lines={zenNarration(row)} />
+          </div>
+        </div>
+        {asking && thread ? (
+          <div className="flex rounded-2xl border bg-popover px-3 py-2">
+            <ZenFollowUp row={row} thread={thread} />
+          </div>
+        ) : (
+          <ZenDock
+            textareaRef={textareaRef}
+            value={reply}
+            onChange={edit}
+            onSubmit={() => send()}
+            placeholder={gt`Or write your own answer`}
+            label={gt`Your own answer`}
+            submitLabel={gt`Send answer`}
+            disabled={blocked}
+            pending={locked && !draft?.option}
+            voice={<TextFieldSpeechControls speech={speech} disabled={locked} />}
+          />
+        )}
+        {draft?.status === "failed" || draft?.status === "unknown" ? (
+          <span role="alert" className="text-sm text-destructive">
+            {draft.status === "unknown" ? gt`Delivery unknown` : gt`Failed`}
+          </span>
         ) : null}
       </div>
-      {asking && thread ? (
-        <div className="flex rounded-2xl border bg-popover px-3 py-2">
-          <ZenFollowUp row={row} thread={thread} />
-        </div>
-      ) : (
-        <ZenDock
-          textareaRef={textareaRef}
-          value={reply}
-          onChange={edit}
-          onSubmit={() => send()}
-          placeholder={gt`Or write your own answer`}
-          label={gt`Your own answer`}
-          submitLabel={gt`Send answer`}
-          disabled={blocked}
-          pending={locked && !draft?.option}
-          voice={<TextFieldSpeechControls speech={speech} disabled={locked} />}
-        />
-      )}
-      {draft?.status === "failed" || draft?.status === "unknown" ? (
-        <span role="alert" className="text-sm text-destructive">
-          {draft.status === "unknown" ? gt`Delivery unknown` : gt`Failed`}
-        </span>
-      ) : null}
-    </div>
+    </>
   );
 }

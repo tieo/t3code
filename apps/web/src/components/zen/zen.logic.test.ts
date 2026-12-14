@@ -53,7 +53,8 @@ describe("readDecisionDetails", () => {
       ]),
     ).toEqual({
       heading: "Queue",
-      body: "Four jobs wait.",
+      summary: "Four jobs wait.",
+      body: "",
       descriptions: ["More access.", "Copy files.", undefined],
       certainty: [undefined, 75, undefined],
     });
