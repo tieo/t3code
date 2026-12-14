@@ -22,6 +22,7 @@ import {
   readDecisionTurn,
   readLatestTurn,
   readOptionLabel,
+  readDecisionDetails,
   resolveZenSections,
   resolveZenShown,
   shownZenSections,
@@ -41,6 +42,33 @@ import {
   ZEN_STEP_BOUND_MS,
 } from "./zenOutbox";
 import { openZenOutboxStore } from "./zenOutboxStore";
+
+describe("readDecisionDetails", () => {
+  it("binds explanations to the option letter even when the choices are reordered", () => {
+    expect(
+      readDecisionDetails("Queue: Four jobs wait.\nA (75 %): Copy files.\nB: More access.", [
+        "B: Allow",
+        "A: Copy",
+        "C: Both",
+      ]),
+    ).toEqual({
+      heading: "Queue",
+      body: "Four jobs wait.",
+      descriptions: ["More access.", "Copy files.", undefined],
+      certainty: [undefined, 75, undefined],
+    });
+  });
+  it("leaves ambiguous lists and linked examples in the question", () => {
+    for (const text of [
+      "Pick\nA: one\nB: two\nC: three",
+      "Pick\nA: one\nA: two",
+      "Pick\nA: file:///a.html\nB: two",
+      "Pick\nA: one\nB: two\nKeep the title",
+    ]) {
+      expect(readDecisionDetails(text, ["A: First", "B: Second"])).toBeNull();
+    }
+  });
+});
 
 describe("readOptionLabel", () => {
   it.each([

@@ -226,6 +226,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
         return;
       }
       event.preventDefault();
+      if (!queueOpen && click('[data-zen-details][aria-expanded="true"]')) return;
       if (!queueOpen && click('[data-zen-source][aria-expanded="true"]')) return;
       if (queueOpen) back();
       else showQueue();
