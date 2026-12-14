@@ -173,6 +173,7 @@ import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityRe
 import * as ThreadWorkspaceService from "../src/project/ThreadWorkspaceService.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
 import * as PersonalSettings from "../src/personalSettings/PersonalSettings.ts";
+import { TextGeneration } from "../src/textGeneration/TextGeneration.ts";
 import { PersonalSettingsSync } from "../src/personalSettings/PersonalSettingsSync.ts";
 import * as AcpRegistrySessions from "../src/provider/AcpRegistrySessions.ts";
 import * as AntigravityInstallation from "../src/provider/AntigravityInstallation.ts";
@@ -1436,6 +1437,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
         Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
         Layer.mock(PersonalSettings.PersonalSettings)({}),
+        Layer.mock(TextGeneration)({}),
         Layer.mock(PersonalSettingsSync)({ status: Effect.succeed([]) }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(VcsProcess.VcsProcess)({
