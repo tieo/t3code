@@ -49,6 +49,7 @@ export interface EditorRowProps {
   readonly onInsert: () => void;
   readonly onGoBackHere: () => void;
   readonly onUndo: () => void;
+  readonly onEditInsert: (insert: PendingInsert) => void;
   readonly onUndoInsert: (key: string) => void;
   readonly onFieldCommit: (role: "user" | "assistant", text: string) => void;
   readonly onFieldCancel: () => void;
@@ -159,7 +160,7 @@ export function EditorRow(props: EditorRowProps) {
         {props.field || props.locked ? null : (
           <div
             className={cn(
-              "flex flex-wrap gap-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100",
+              "flex flex-wrap gap-0.5 text-muted-foreground opacity-65 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100",
               own ? "self-end" : "self-start",
             )}
           >
@@ -209,13 +210,18 @@ export function EditorRow(props: EditorRowProps) {
             insert.role === "user" ? "justify-end" : "justify-start",
           )}
         >
-          <div className="flex max-w-[85%] items-start gap-2 rounded-2xl bg-secondary px-3.5 py-2 text-sm ring-1 ring-info/60">
+          <div className="flex min-w-0 max-w-[95%] items-start gap-2 rounded-2xl bg-secondary px-3.5 py-2 text-sm ring-1 ring-info/60">
             <Badge variant="info" size="sm">{gt`New`}</Badge>
-            <p className="break-words whitespace-pre-wrap">{insert.text}</p>
-            {!props.locked ? (
-              <Action label={gt`Undo`} onClick={() => props.onUndoInsert(insert.key)}>
-                <Undo2Icon aria-hidden />
-              </Action>
+            <p className="min-w-0 wrap-anywhere whitespace-pre-wrap">{insert.text}</p>
+            {!props.locked && !props.field ? (
+              <>
+                <Action label={gt`Edit`} onClick={() => props.onEditInsert(insert)}>
+                  <PencilIcon aria-hidden />
+                </Action>
+                <Action label={gt`Undo`} onClick={() => props.onUndoInsert(insert.key)}>
+                  <Undo2Icon aria-hidden />
+                </Action>
+              </>
             ) : null}
           </div>
         </div>
@@ -269,7 +275,7 @@ function Action({
   );
 }
 
-function TextField({
+export function TextField({
   initialText,
   role,
   onDraft,
@@ -305,11 +311,14 @@ function TextField({
           if (event.key === "Escape") {
             event.stopPropagation();
             onCancel();
-          } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey))
-            onCommit(role, text);
+          } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!withRole || text.trim()) onCommit(role, text);
+          }
         }}
       />
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         {withRole ? (
           <div className="mr-auto flex gap-1">
             <Button
@@ -336,7 +345,11 @@ function TextField({
           <XIcon aria-hidden />
           {gt`Cancel`}
         </Button>
-        <Button size="compact" disabled={loading} onClick={() => onCommit(role, text)}>
+        <Button
+          size="compact"
+          disabled={loading || (withRole && !text.trim())}
+          onClick={() => onCommit(role, text)}
+        >
           <CheckIcon aria-hidden />
           {withRole ? gt`Insert` : gt`Save`}
         </Button>

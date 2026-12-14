@@ -1,4 +1,5 @@
 import { EnvironmentId, ThreadId, type SessionEditorRow } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -13,6 +14,7 @@ const calls = vi.hoisted(() => ({
   },
   disarmed: [] as unknown[],
   fullTextReads: 0,
+  memory: [] as unknown[],
 }));
 
 const sessionRow = (
@@ -47,7 +49,7 @@ vi.mock(
     ({
       memoryList: { name: "memory-list" },
       memoryRead: { name: "memory-read" },
-      memorySave: { name: "memory-save" },
+      memorySave: { name: "memory-save", permissionAtom: () => Atom.make(true) },
       memoryDelete: { name: "memory-delete" },
       memoryRestore: { name: "memory-restore" },
       messagesList: { name: "messages-list" },
@@ -64,6 +66,37 @@ vi.mock(
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: ((command: { name: string }) =>
     async ({ input }: { input: unknown }) => {
+      if (command.name === "memory-list")
+        return {
+          _tag: "Success",
+          value: {
+            _tag: "known",
+            groups: [
+              {
+                scope: "rules",
+                folder: null,
+                files: [
+                  { id: "rules/project/AGENTS.md", name: "AGENTS.md", bytes: 6, modifiedAt: null },
+                ],
+              },
+            ],
+          },
+        };
+      if (command.name === "memory-read" || command.name === "memory-save") {
+        const file = {
+          id: "rules/project/AGENTS.md",
+          path: "/test/AGENTS.md",
+          readOnly: false,
+          text: "before",
+          revision: "original",
+        };
+        if (command.name === "memory-read") return { _tag: "Success", value: file };
+        calls.memory.push(input);
+        return {
+          _tag: "Success",
+          value: { file: { ...file, text: "after", revision: "saved" }, copy: { id: "undo" } },
+        };
+      }
       if (command.name === "read-entry") {
         calls.fullTextReads += 1;
         return { _tag: "Success", value: { text: "y".repeat(47_414) } };
@@ -276,4 +309,56 @@ it("keeps earlier messages editable inline and recovers a cancelled edit beyond 
   } finally {
     calls.pending = null;
   }
+});
+
+it("revises one staged insertion without duplicating it or losing its anchor", async () => {
+  calls.applied.length = 0;
+  await using screen = await render(view(true, "revise"));
+  await rowOf(screen, "Third message").getByRole("button", { name: "Insert" }).click();
+  await screen.getByRole("textbox", { name: "Insert" }).fill("first draft");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await expect.element(screen.getByText("first draft")).toBeVisible();
+  const bar = screen.getByTestId("changes-bar");
+  await bar.getByRole("button", { name: "Changes" }).click();
+  await screen.getByTestId("editor-review").getByRole("button", { name: "Edit" }).click();
+  await screen.getByRole("textbox", { name: "Insert" }).fill("revised");
+  await screen.getByRole("button", { name: "Agent" }).click();
+  await screen.getByRole("textbox", { name: "Insert" }).click();
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+  await screen.getByRole("button", { name: "Apply", exact: true }).click();
+  expect(calls.applied).toMatchObject([
+    {
+      operations: [
+        {
+          _tag: "insert",
+          afterUuid: "u3",
+          expected: "original-u3",
+          role: "assistant",
+          text: "revised",
+        },
+      ],
+    },
+  ]);
+});
+
+it("preserves an unsaved memory draft across thread navigation and saves against the original revision", async () => {
+  calls.memory.length = 0;
+  await using screen = await render(view(true, "memory"));
+  const memory = screen.getByRole("button", { name: "Memory", exact: true });
+  await memory.click();
+  await screen.getByText("AGENTS.md", { exact: true }).click();
+  const field = screen.getByRole("textbox", { name: "Edit" });
+  await expect.element(field).toHaveValue("before");
+  await field.fill("after");
+  await screen.rerender(view(true, "other"));
+  await screen.rerender(view(true, "memory"));
+  await memory.click();
+  await expect.element(field).toHaveValue("after");
+  await screen.getByRole("button", { name: "Save", exact: true }).click();
+  expect(calls.memory).toEqual([
+    { threadId: "memory", fileId: "rules/project/AGENTS.md", revision: "original", text: "after" },
+  ]);
+  await expect
+    .element(screen.getByTestId("editor-tools").getByRole("button", { name: "Undo" }))
+    .toBeVisible();
 });
