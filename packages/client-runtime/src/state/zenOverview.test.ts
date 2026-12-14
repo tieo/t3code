@@ -529,6 +529,17 @@ describe("deriveZenOverview", () => {
       subagent: { thread: { environmentId: env, threadId: "subsub" }, title: "subsub" },
     });
     expect(rule.items.find((item) => item.type === "owed")?.subagent?.title).toBe("sub");
+
+    world.threads.splice(
+      world.threads.findIndex((entry) => entry.id === "rule"),
+      1,
+    );
+    const partial = derive(world).sections.flatMap((section) => section.rows);
+    expect(partial.find((row) => row.key === rule.key)).toMatchObject({
+      title: "subsub",
+      thread: rule.thread,
+      top: { subagent: { title: "subsub" } },
+    });
   });
 
   it("Z2: forty sessions each get exactly one row", () => {
