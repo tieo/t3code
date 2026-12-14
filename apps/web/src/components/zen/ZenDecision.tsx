@@ -32,6 +32,7 @@ function DecisionExplanation({ item }: { item: ClientInfoItem }) {
     | { phase: "running"; start: number }
     | { phase: "ready"; text: string; model: string; seconds: string }
   >({ phase: "idle" });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Leaving this decision cancels its server request.
   useEffect(() => () => current.current?.abort(), []);
   const run = async () => {
     if (current.current) return;
