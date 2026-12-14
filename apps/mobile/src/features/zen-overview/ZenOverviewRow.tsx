@@ -374,7 +374,7 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
           <Text textRole="footnote" style={{ color: colors.muted }}>
             {[project?.title, row.title ?? gt`Unknown session`].filter(Boolean).join(" / ")}
           </Text>
-          <SubagentLine item={top} />
+          {top?.subagent?.title !== row.title ? <SubagentLine item={top} /> : null}
         </View>
         {ended === null ? (
           <SymbolView name="arrow.up.right" size={16} tintColorClassName="accent-icon-muted" />
