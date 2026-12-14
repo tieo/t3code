@@ -1,4 +1,4 @@
-import { queuedJobBatch } from "./QueuedRunOrder.ts";
+import { queuedJobBatch, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it } from "@effect/vitest";
@@ -3413,6 +3413,54 @@ it.effect("recovers queued job receipts without crossing holds or changed settin
     );
     assert.equal(recovered.runs.filter((r) => r.status === "starting").length, 1);
     assert.equal(recovered.runs.find((r) => r.id === next.id)?.status, "cancelled");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("card answers precede adjacent successes and keep failures, holds and answer order", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:jobs-and-answers");
+    yield* seedActiveThread(threadId, RunId.make("run:jobs-and-answers"));
+    const job = (index: number) => jobReceiptCommand(threadId, index);
+    const answer = (index: number) =>
+      ({
+        type: "message.dispatch",
+        commandId: CommandId.make("server:info-answer:" + index),
+        threadId,
+        messageId: MessageId.make("message:info-answer:info:" + index),
+        text: "Continue",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "server",
+      }) as const;
+    for (const input of [job(2), job(3), answer(1), job(4), answer(2)])
+      yield* orchestrator.dispatch(input);
+    const records = yield* projections.getThreadProjection(threadId);
+    const order = (runs: readonly OrchestrationV2Run[]) =>
+      queuedRunsInDeliveryOrder({ runs, messages: records.messages }).map((r) => r.userMessageId);
+    assert.deepEqual(order(records.runs), [
+      job(2).messageId,
+      answer(1).messageId,
+      answer(2).messageId,
+      job(3).messageId,
+      job(4).messageId,
+    ]);
+    for (const change of [{ queueHeld: true }, { explicitQueue: true as const }]) {
+      assert.deepEqual(
+        order(
+          records.runs.map((r) => (r.userMessageId === job(3).messageId ? { ...r, ...change } : r)),
+        ),
+        [
+          job(2).messageId,
+          job(3).messageId,
+          answer(1).messageId,
+          answer(2).messageId,
+          job(4).messageId,
+        ],
+      );
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
