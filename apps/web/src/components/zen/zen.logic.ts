@@ -51,6 +51,18 @@ export function readOptionLabel(label: string): ZenOptionLabel {
   };
 }
 
+const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
+
+export function readDecisionQuestion(text: string) {
+  const end = text.indexOf("?");
+  if (end < 0 || text.lastIndexOf("?") !== end || /[\n`[]/.test(text.slice(0, end))) return null;
+  const question = sentences.segment(text).containing(end);
+  if (!question || !question.segment.trimEnd().endsWith("?")) return null;
+  const before = text.slice(0, question.index).trim();
+  const after = text.slice(end + 1).trim();
+  return { heading: question.segment.trim(), summary: [before, after].filter(Boolean).join(" ") };
+}
+
 export function readDecisionDetails(text: string, options: readonly string[]) {
   if (!text.includes("\n") || text.includes("://") || options.length < 2) return null;
   const keys = options.map((option) => /^([A-Z]):\s+/.exec(option)?.[1]);
