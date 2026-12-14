@@ -1187,6 +1187,7 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const orchestrationAdapter = yield* makeAntigravityAdapterV2({
+      captureAccessDenial: provider.captureAccessDenial,
       instanceId,
       selfInvocation,
       makeRuntime,
