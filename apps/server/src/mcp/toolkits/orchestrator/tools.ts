@@ -309,7 +309,7 @@ const OpenItemCloseTool = Tool.make("open_item_close", {
 
 const OpenItemListTool = Tool.make("open_item_list", {
   description:
-    "List open requests and questions, oldest first. Exact `itemId` or `itemIds` intersect with other filters. `summary:true` omits only earlierNotes and waitHistory. `threadId`: only items that thread asked or blocks. `state:'closed'` lists closed ones, newest closed first, up to `limit`. `told`: your `tell_user` answers and whether the user saw them.",
+    "Open requests oldest first, closed newest first. Exact itemId or itemIds. summary:true skips earlierNotes and waitHistory. told tracks answer delivery.",
   parameters: OrchestratorMcpOpenItemListInput,
   success: OrchestratorMcpOpenItemListResult,
   failure: OrchestratorMcpFailure,
