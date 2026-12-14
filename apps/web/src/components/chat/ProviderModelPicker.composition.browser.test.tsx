@@ -150,8 +150,8 @@ it("marks a seat whose usage readings are full and still lets it be picked", asy
   await page.getByRole("button", { name: "Choose model" }).click();
   const opus = page.getByRole("option", { name: /Claude Opus 5\.5/ });
   const sonnet = page.getByRole("option", { name: /Claude Sonnet 5\.5/ });
-  await expect.element(opus.getByText("Limited")).toBeVisible();
-  await expect.element(sonnet.getByText("Limited")).not.toBeInTheDocument();
+  await expect.element(opus.getByText(/^Limited/)).toBeVisible();
+  await expect.element(sonnet.getByText(/^Limited/)).not.toBeInTheDocument();
   await opus.click();
   expect(picked).toEqual(["claudeAgent/claude-opus-5-5"]);
 });
@@ -220,7 +220,9 @@ it("marks a seat full for the model a move would run there when it lacks the com
   );
   await page.getByRole("button", { name: "Choose model" }).click();
   await expect.element(page.getByRole("button", { name: "Second seat: Limited." })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Auto seat", exact: true })).toBeVisible();
+  await expect
+    .element(page.getByRole("button", { name: "Auto seat: Not known yet." }))
+    .toBeVisible();
 });
 
 it("limits only third party Antigravity models and clears the badge at reset", async () => {
@@ -292,7 +294,7 @@ it("limits only third party Antigravity models and clears the badge at reset", a
   for (const model of models) {
     const row = page.getByRole("option", { name: model.name, exact: false });
     await expect.element(row).toBeVisible();
-    const badge = row.getByText("Limited");
+    const badge = row.getByText(/^Limited/);
     if (model.slug.startsWith("gemini-")) {
       await expect.element(badge).not.toBeInTheDocument();
     } else {
@@ -302,7 +304,10 @@ it("limits only third party Antigravity models and clears the badge at reset", a
   await act(async () => {
     await vi.advanceTimersByTimeAsync(60_000);
   });
-  await expect.element(page.getByText("Limited").first()).not.toBeInTheDocument();
+  await expect.element(page.getByText(/^Limited/).first()).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("option", { name: /Claude Opus 5\.5/ }).getByText("Not known yet"))
+    .toBeVisible();
   await page.getByRole("option", { name: "Gemini 4 Carbon", exact: false }).click();
   expect(picked).toEqual(["gemini-4-carbon"]);
 });
@@ -348,6 +353,63 @@ it("offers an appeal instead of a quota badge for disabled access", async () => 
   await expect
     .element(page.getByRole("link", { name: "Submit Appeal" }))
     .toHaveAttribute("href", "https://antigravity.google.com/appeal");
-  await expect.element(page.getByText("Limited")).not.toBeInTheDocument();
+  await expect.element(page.getByText(/^Limited/)).not.toBeInTheDocument();
   await expect.element(page.getByRole("option", { name: /Gemini 4 Neon/ })).not.toBeInTheDocument();
+});
+
+it("shows a seat whose usage was never read as not known yet and a full one with its reset", async () => {
+  using _timers = fakeTimers();
+  vi.setSystemTime(quotaCheckedAt);
+  const unread = ProviderInstanceId.make("antigravity");
+  const read = ProviderInstanceId.make("codex");
+  const seat = (instanceId: ProviderInstanceId, slug: string, name: string) => ({
+    instanceId,
+    driver: ProviderDriverKind.make(instanceId),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready" as const,
+    auth: { status: "authenticated" as const },
+    checkedAt: quotaCheckedAt,
+    models: [{ slug, name, isCustom: false, capabilities: {} }],
+    slashCommands: [],
+    skills: [],
+  });
+  const resetsAt = new Date(Date.parse(quotaCheckedAt) + 2 * 60 * 60_000).toISOString();
+  const entries = deriveProviderInstanceEntries([
+    seat(unread, "gemini-4-neon", "Gemini 4 Neon"),
+    {
+      ...seat(read, "gpt-5.5", "GPT-5.5"),
+      usageLimits: {
+        checkedAt: quotaCheckedAt,
+        windows: [{ id: "primary", kind: "session", label: "5h", usedPercent: 100, resetsAt }],
+      },
+    },
+  ]);
+  await using _screen = await render(
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={unread}
+      model="gemini-4-neon"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={
+        new Map([
+          [unread, entries[0]!.snapshot.models],
+          [read, entries[1]!.snapshot.models],
+        ])
+      }
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={() => {}}
+    />,
+  );
+  await page.getByRole("button", { name: "Choose model" }).click();
+  await page.getByRole("button", { name: /^Antigravity/ }).click();
+  await expect
+    .element(page.getByRole("option", { name: /Gemini 4 Neon/ }).getByText("Not known yet"))
+    .toBeVisible();
+  await page.getByRole("button", { name: /^Codex/ }).click();
+  await expect
+    .element(page.getByRole("option", { name: /GPT-5\.5/ }).getByText(/^Limited until \S/))
+    .toBeVisible();
 });

@@ -13,7 +13,11 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
-import { nextUsageChange, usageReadingsShowFull } from "@t3tools/shared/usageLimits";
+import {
+  type ModelUsageState,
+  modelUsageState,
+  nextUsageChange,
+} from "@t3tools/shared/usageLimits";
 
 export type ModelOption = {
   readonly key: string;
@@ -24,8 +28,8 @@ export type ModelOption = {
   readonly driver: string;
   readonly isDefault: boolean;
   readonly isLegacy: boolean;
-  /** The instance's usage readings show no room for this model; picking it stays possible. */
-  readonly isLimited: boolean;
+  /** What the instance's usage readings say about this model; picking it stays possible. */
+  readonly usage: ModelUsageState;
   readonly capabilities: ModelCapabilities | null;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
   readonly selection: ModelSelection;
@@ -157,7 +161,7 @@ function computeModelOptions(
         driver: provider.driver,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
-        isLimited: usageReadingsShowFull(provider, model.slug, now),
+        usage: modelUsageState(provider, model.slug, now),
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,
         selection: { instanceId: provider.instanceId, model: model.slug },

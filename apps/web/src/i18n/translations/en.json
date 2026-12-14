@@ -10006,7 +10006,6 @@
   "6be60e9733a1cef6": "Remove from favorites",
   "3cd02de4e4cc8443": "Add to favorites",
   "5c07d8f2e865bc06": "Unavailable",
-  "a7a1d0e0bde0a73b": "Limited",
   "d0caab10e0d663f5": ["Model ", ["label"]],
   "fb5da2e7b41533ea": ["Set up ", ["provider"]],
   "b89a621d9a9fe022": "Open provider setup",
@@ -23677,5 +23676,10 @@
   "66825eec862c9c1c": "Turn on only what you want to try. You can turn any of them off here later.",
   "454bb336dd9f898e": "Go back",
   "0cba1f5dd57f69fe": "I understand",
-  "7fb7ec3e37bcad13": "Couldn't save. Try again."
+  "7fb7ec3e37bcad13": "Couldn't save. Try again.",
+  "98eb1e744b9fd094": "Not known yet",
+  "baacf0bee285a985": "Limited",
+  "1ae83ea029b105cc": ["Limited until ", ["time"]],
+  "3a2ee1674afa0a05": [["provider"], " is disabled for this account"],
+  "c78dc35616307f9a": [["label"], ": ", ["usage"], "."]
 }

@@ -10199,7 +10199,6 @@
   "6be60e9733a1cef6": "Remover dos favoritos",
   "3cd02de4e4cc8443": "Adicionar aos favoritos",
   "5c07d8f2e865bc06": "Indisponível",
-  "a7a1d0e0bde0a73b": "Limitado",
   "d0caab10e0d663f5": ["Modelo ", ["label"]],
   "fb5da2e7b41533ea": ["Configurar ", ["provider"]],
   "b89a621d9a9fe022": "Abrir a configuração do provedor",
@@ -23986,5 +23985,10 @@
   "66825eec862c9c1c": "Ative apenas o que você quiser testar. Você pode desativar qualquer um deles aqui depois.",
   "454bb336dd9f898e": "Voltar",
   "0cba1f5dd57f69fe": "Entendi",
-  "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente."
+  "7fb7ec3e37bcad13": "Não foi possível salvar. Tente novamente.",
+  "98eb1e744b9fd094": "Not known yet",
+  "baacf0bee285a985": "Limitado",
+  "1ae83ea029b105cc": ["Limited until ", ["time"]],
+  "3a2ee1674afa0a05": [["provider"], " is disabled for this account"],
+  "c78dc35616307f9a": [["label"], ": ", ["usage"], "."]
 }

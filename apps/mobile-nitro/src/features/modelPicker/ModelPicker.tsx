@@ -15,6 +15,8 @@ import {
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
+import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { modelUsageBadge } from "@t3tools/shared/usageLimitsCopy";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
@@ -322,6 +324,11 @@ function ModelRowView(props: MainRowMap["model"]) {
   const theme = useTheme();
   const m = useMessages();
   const actions = useContext(ActionsContext);
+  const usageBadge = modelUsageBadge(
+    props.option.usage,
+    (resetsAt) => formatMessageTimestamp(resetsAt),
+    m,
+  );
   return (
     <View layout={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 2 }}>
       <Pressable
@@ -384,11 +391,21 @@ function ModelRowView(props: MainRowMap["model"]) {
             </Text>
           </View>
         ) : null}
-        {props.option.isLimited ? (
+        {usageBadge ? (
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-            <Icon name="exclamationmark.circle" size={12} color={theme.warningForeground} />
-            <Text fontSize={11} fontWeight="medium" color={theme.warningForeground}>
-              {m(msg({ context: "badge on a model whose account has no usage left" })`Limited`)}
+            <Icon
+              name={
+                usageBadge.tone === "limited" ? "exclamationmark.circle" : "questionmark.circle"
+              }
+              size={12}
+              color={usageBadge.tone === "limited" ? theme.warningForeground : theme.secondary}
+            />
+            <Text
+              fontSize={11}
+              fontWeight="medium"
+              color={usageBadge.tone === "limited" ? theme.warningForeground : theme.secondary}
+            >
+              {usageBadge.label}
             </Text>
           </View>
         ) : null}

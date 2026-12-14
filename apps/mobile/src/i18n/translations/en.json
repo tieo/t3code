@@ -12616,7 +12616,6 @@
   "d775066d1e25943a": "Could not restore draft",
   "d034ec1ac1e1d7ae": "Hidden",
   "d4c37d2d4ca7393d": "Unavailable",
-  "48da96ee26f0214d": "Limited",
   "ec8d146a2c411dc1": ["Show model: ", ["provider"], ", ", ["model"]],
   "b574088365d63a31": ["Hide model: ", ["provider"], ", ", ["model"]],
   "228a4d50a9bcd113": ["Remove from favorites: ", ["provider"], ", ", ["model"]],
@@ -14165,5 +14164,7 @@
   "86542df2932ed704": "A full swipe runs the first button. Snooze opens a time picker.",
   "a244ed9424fae977": "Reset swipe actions",
   "2e7e31ce49484ffa": ["Opens the thread. Swipe left for ", ["actions"], "."],
-  "21b356f469c39669": "Unread"
+  "21b356f469c39669": "Unread",
+  "98eb1e744b9fd094": "Not known yet",
+  "1ae83ea029b105cc": ["Limited until ", ["time"]]
 }

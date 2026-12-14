@@ -4,6 +4,7 @@ import { useLegendListRef } from "~/hooks/useLegendListRef";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   type ProviderInstanceId,
+  type ServerProvider,
   type EnvironmentId,
   type ProviderDriverKind,
   type ResolvedKeybindingsConfig,
@@ -11,7 +12,10 @@ import {
 } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
-import { nextUsageChange, seatModelSlug, usageReadingsShowFull } from "@t3tools/shared/usageLimits";
+import { modelUsageState, nextUsageChange, seatModelSlug } from "@t3tools/shared/usageLimits";
+import { modelUsageBadge } from "@t3tools/shared/usageLimitsCopy";
+import { useClientSettings } from "~/hooks/useSettings";
+import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
@@ -30,7 +34,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { ChevronRightIcon } from "lucide-react";
+import { BanIcon, ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
@@ -234,6 +238,12 @@ function ModelPickerProviderNotices({
         <div className="max-h-44 shrink-0 overflow-y-auto border-t border-border/70 p-2">
           {setupEntries.map((entry) => (
             <div key={entry.instanceId} className="px-1 py-1.5 text-xs leading-snug">
+              {entry.snapshot.accessRecovery ? (
+                <p className="flex items-center gap-1.5 font-medium text-destructive-foreground">
+                  <BanIcon className="size-3.5 shrink-0" aria-hidden />
+                  {gt`${{ provider: entry.displayName }} is disabled for this account`}
+                </p>
+              ) : null}
               <p className="line-clamp-3 text-muted-foreground">
                 {getProviderStatusMessage(entry.snapshot, messages)}
               </p>
@@ -417,6 +427,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       : { ...entry.snapshot, enabled: entry.enabled },
   );
   const seatSettings = props.groupSeats ? (settings ?? undefined) : undefined;
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const [quotaTime, setQuotaTime] = useState(Date.now);
   const nextChange = nextUsageChange(catalog, quotaTime);
   if (useDeadlinePassed(Number.isFinite(nextChange) ? nextChange : null)) {
@@ -488,17 +499,21 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const canOpenProviderSetup = onOpenProviderSetup !== undefined;
 
   const entryByInstanceId = new Map(instanceEntries.map((entry) => [entry.instanceId, entry]));
-  // A seat move carries the composer's model, so the rail marks seats full for that model.
-  const limitedInstanceIds = new Set(
-    instanceEntries
-      .filter((entry) =>
-        usageReadingsShowFull(
-          entry.snapshot,
-          seatModelSlug(entry.snapshot, activeModelSlug) ?? activeModelSlug,
-          quotaTime,
-        ),
-      )
-      .map((entry) => entry.instanceId),
+  const formatReset = (resetsAt: string) =>
+    formatUpcomingTimestamp(resetsAt, timestampFormat, quotaTime, undefined, messages);
+  const usageBadgeOf = (snapshot: ServerProvider | undefined, model: string) =>
+    snapshot === undefined
+      ? null
+      : modelUsageBadge(modelUsageState(snapshot, model, quotaTime), formatReset, messages);
+  // A seat move carries the composer's model, so the rail marks seats for that model.
+  const usageBadgeByInstanceId = new Map(
+    instanceEntries.map((entry) => [
+      entry.instanceId,
+      usageBadgeOf(
+        entry.snapshot,
+        seatModelSlug(entry.snapshot, activeModelSlug) ?? activeModelSlug,
+      ),
+    ]),
   );
   const matchesLockedProvider = (
     entry: Pick<ProviderInstanceEntry, "driverKind" | "continuationGroupKey">,
@@ -1029,7 +1044,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             onSelectInstance={handleSelectInstance}
             onFocusSearch={focusSearchInput}
             instanceEntries={sidebarInstanceEntries}
-            limitedInstanceIds={limitedInstanceIds}
+            usageBadgeByInstanceId={usageBadgeByInstanceId}
             showFavorites
             {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
             {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
@@ -1284,10 +1299,9 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     showInstanceBadge={badgedInstanceIds.has(model.instanceId)}
                     showNewBadge={model.badge === "new"}
                     unavailable={model.isUnavailable === true}
-                    limited={usageReadingsShowFull(
+                    usageBadge={usageBadgeOf(
                       entryByInstanceId.get(model.instanceId)?.snapshot,
                       model.slug,
-                      quotaTime,
                     )}
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}

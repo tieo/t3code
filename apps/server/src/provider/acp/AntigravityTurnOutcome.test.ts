@@ -187,13 +187,16 @@ describe("watchAntigravityPromptOutcome", () => {
         ]),
       );
       let blocked = 0;
+      let deniedWith: string | undefined;
       const checkAccess = yield* watchAntigravityPromptOutcome(
         profileDirectory,
         sessionId,
         undefined,
-        Effect.sync(() => {
-          blocked++;
-        }),
+        (message) =>
+          Effect.sync(() => {
+            blocked++;
+            deniedWith = message;
+          }),
       );
       appendSteps([
         [USER_INPUT, input],
@@ -202,13 +205,19 @@ describe("watchAntigravityPromptOutcome", () => {
       const disabled = failureOf(yield* checkAccess({ stopReason: "end_turn" }));
       assert.equal(disabled?.failure.class, "seat_unavailable");
       assert.equal(blocked, 1);
+      assert.equal(
+        deniedWith,
+        "This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.",
+      );
       const checkOther = yield* watchAntigravityPromptOutcome(
         profileDirectory,
         sessionId,
         undefined,
-        Effect.sync(() => {
-          blocked++;
-        }),
+        (message) =>
+          Effect.sync(() => {
+            blocked++;
+            deniedWith = message;
+          }),
       );
       appendSteps([
         [USER_INPUT, input],
