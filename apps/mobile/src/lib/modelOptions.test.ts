@@ -1,6 +1,6 @@
 import { pickerFavorites } from "@t3tools/client-runtime/modelPickerSeats";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -114,6 +114,22 @@ describe("mobile model options", () => {
     const options = buildModelOptions(config, selection, undefined, null);
     expect(buildModelOptions(config, { ...selection }, undefined, null)).toBe(options);
     expect(buildModelOptions(config, null, undefined, null)).not.toBe(options);
+
+    using _clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-03T12:00:00Z"));
+    const metered = {
+      providers: [
+        {
+          ...provider,
+          usageLimits: {
+            checkedAt: "2026-09-03T12:00:00Z",
+            windows: [{ id: "primary", usedPercent: 100, resetsAt: "2026-09-03T12:01:00Z" }],
+          },
+        },
+      ],
+    } as unknown as ServerConfig;
+    expect(buildModelOptions(metered, selection, undefined, null)[0]?.isLimited).toBe(true);
+    _clock.mockReturnValue(Date.parse("2026-09-03T12:01:00Z"));
+    expect(buildModelOptions(metered, selection, undefined, null)[0]?.isLimited).toBeUndefined();
 
     const pushed = {
       providers: [

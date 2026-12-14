@@ -11,11 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
-import {
-  SEAT_READINGS_FRESH_MS,
-  seatModelSlug,
-  usageReadingsShowFull,
-} from "@t3tools/shared/usageLimits";
+import { nextUsageChange, seatModelSlug, usageReadingsShowFull } from "@t3tools/shared/usageLimits";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
@@ -408,18 +404,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   );
   const seatSettings = props.groupSeats ? (settings ?? undefined) : undefined;
   const [quotaTime, setQuotaTime] = useState(Date.now);
-  let nextChange = Infinity;
-  for (const { usageLimits } of catalog) {
-    if (!usageLimits) continue;
-    const staleAt = Date.parse(usageLimits.checkedAt) + SEAT_READINGS_FRESH_MS + 1;
-    if (!(staleAt > quotaTime)) continue;
-    nextChange = Math.min(nextChange, staleAt);
-    for (const window of usageLimits.windows) {
-      if (!window.resetsAt) continue;
-      const reset = Date.parse(window.resetsAt);
-      if (reset > quotaTime) nextChange = Math.min(nextChange, reset);
-    }
-  }
+  const nextChange = nextUsageChange(catalog, quotaTime);
   if (useDeadlinePassed(Number.isFinite(nextChange) ? nextChange : null)) {
     setQuotaTime(() => Date.now());
   }
