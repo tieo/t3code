@@ -182,6 +182,9 @@ export class OpenItems extends Context.Service<
       readonly state: OpenItemState;
       readonly threadId?: ThreadId | undefined;
       readonly limit?: number | undefined;
+      readonly itemId?: OpenItemId | undefined;
+      readonly itemIds?: ReadonlyArray<OpenItemId> | undefined;
+      readonly summary?: boolean | undefined;
       /** Default true; clients get the last note only. */
       readonly earlierNotes?: boolean | undefined;
     }) => Effect.Effect<ReadonlyArray<OrchestratorMcpOpenItem>, OpenItemsStorageError>;
@@ -349,7 +352,7 @@ const make = Effect.gen(function* () {
   });
 
   const byCreation = sql`ORDER BY created_at, rowid`;
-  const selectLast = (where: ReturnType<typeof sql.and>, order: typeof byCreation = byCreation) =>
+  const selectCurrent = (where: ReturnType<typeof sql.and>, order: typeof byCreation = byCreation) =>
     sql`
       SELECT item_id AS "itemId", text, kind, asker_thread_id AS "askerThreadId",
         blocked_on_thread_id AS "blockedOnThreadId", created_at AS "createdAt",
@@ -360,8 +363,9 @@ const make = Effect.gen(function* () {
     `.pipe(
       Effect.flatMap(decodeRows),
       Effect.map((rows) => rows.map(toItem)),
-      Effect.flatMap(withWaitHistory),
     );
+  const selectLast = (where: ReturnType<typeof sql.and>, order?: typeof byCreation) =>
+    selectCurrent(where, order).pipe(Effect.flatMap(withWaitHistory));
   const select = (where: ReturnType<typeof sql.and>, order?: typeof byCreation) =>
     selectLast(where, order).pipe(Effect.flatMap(withEarlierNotes));
 
@@ -530,9 +534,16 @@ const make = Effect.gen(function* () {
       threadId,
       limit,
       earlierNotes,
+      itemId,
+      itemIds,
+      summary,
     }: Parameters<OpenItems["Service"]["list"]>[0]) {
-      return yield* (earlierNotes === false ? selectLast : select)(
+      if (itemIds?.length === 0) return [];
+      const read = summary ? selectCurrent : earlierNotes === false ? selectLast : select;
+      return yield* read(
         sql.and([
+          ...(itemId === undefined ? [] : [sql`item_id = ${itemId}`]),
+          ...(itemIds === undefined ? [] : [sql`item_id IN ${sql.in(itemIds)}`]),
           state === "open" ? sql`closed_at IS NULL` : sql`closed_at IS NOT NULL`,
           ...(threadId === undefined
             ? []

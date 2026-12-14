@@ -2159,17 +2159,17 @@ export const layerWsRpc = (
         const { threadId, question, about, words } = yield* infoItems.answer(input.itemId, choice);
         if (threadId !== null) {
           // The open item's title is a courtesy to the reader: an unreadable list names no item.
-          const findOpenItem = (state: "open" | "closed") =>
+          const findOpenItem = (state: "open" | "closed", itemId: NonNullable<typeof about>) =>
             openItems
-              .list({ state, limit: 200, earlierNotes: false })
-              .pipe(Effect.map((list) => list.find((item) => item.itemId === about)));
+              .list({ state, itemId, summary: true })
+              .pipe(Effect.map(([item]) => item));
           const openItem =
             about === null
               ? undefined
-              : yield* findOpenItem("open").pipe(
+              : yield* findOpenItem("open", about).pipe(
                   Effect.filterOrElse(
                     (found) => found !== undefined,
-                    () => findOpenItem("closed"),
+                    () => findOpenItem("closed", about),
                   ),
                   Effect.orElseSucceed(() => undefined),
                 );

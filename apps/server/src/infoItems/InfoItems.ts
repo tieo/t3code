@@ -690,10 +690,9 @@ const make = Effect.gen(function* () {
       }
       const key = isStatus && threadId !== null ? statusKey(threadId) : input.key;
       if (input.about !== undefined && input.ended !== true) {
-        const [item] = yield* openItems.list({ state: "open", earlierNotes: false }).pipe(
-          Effect.map((items) => items.filter((candidate) => candidate.itemId === input.about)),
-          Effect.mapError(storageError("read the open item for")),
-        );
+        const [item] = yield* openItems
+          .list({ state: "open", itemId: input.about, summary: true })
+          .pipe(Effect.mapError(storageError("read the open item for")));
         if (item === undefined) {
           return yield* new InfoItemRefusedError({
             reason: `about ${input.about} is no open item. Check \`open_item_list\`, or leave about out.`,
