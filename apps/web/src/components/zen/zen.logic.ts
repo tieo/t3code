@@ -51,6 +51,42 @@ export function readOptionLabel(label: string): ZenOptionLabel {
   };
 }
 
+export function readDecisionDetails(text: string, options: readonly string[]) {
+  if (!text.includes("\n") || text.includes("://") || options.length < 2) return null;
+  const keys = options.map((option) => /^([A-Z]):\s+/.exec(option)?.[1]);
+  if (keys.includes(undefined) || new Set(keys).size !== keys.length) return null;
+  const lines = text.trim().split(/\r?\n/);
+  const marker = /^([A-Z])(?:\s*\((\d{1,3})\s*%\))?:\s+(.+)$/;
+  const first = lines.findIndex((line) => marker.test(line.trim()));
+  if (first < 1) return null;
+  const descriptions: (string | undefined)[] = Array.from({ length: options.length });
+  const certainty: (number | undefined)[] = Array.from({ length: options.length });
+  let matches = 0;
+  for (const line of lines.slice(first)) {
+    if (!line.trim()) continue;
+    const match = marker.exec(line.trim());
+    if (!match) return null;
+    const index = keys.indexOf(match[1]);
+    if (index < 0 || descriptions[index] !== undefined) return null;
+    descriptions[index] = match[3];
+    if (match[2]) {
+      const percent = Number(match[2]);
+      if (percent > 100) return null;
+      certainty[index] = percent;
+    }
+    matches++;
+  }
+  if (matches < 2) return null;
+  const intro = lines.slice(0, first).join("\n").trim();
+  const split = intro.search(/:\s/);
+  return {
+    heading: split > 0 ? intro.slice(0, split) : intro,
+    body: split > 0 ? intro.slice(split + 1).trim() : "",
+    descriptions,
+    certainty,
+  };
+}
+
 export interface ZenTurnContent {
   /** The agent's words in the turn that asked or answered, in order. */
   readonly messageItemIds: ReadonlyArray<string>;

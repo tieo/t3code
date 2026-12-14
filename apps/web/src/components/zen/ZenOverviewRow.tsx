@@ -53,7 +53,7 @@ import { Spinner } from "../ui/spinner";
 import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
 import ChatMarkdown from "../ChatMarkdown";
 import { ZenDecision } from "./ZenDecision";
-import { readOptionLabel } from "./zen.logic";
+import { readDecisionDetails, readOptionLabel } from "./zen.logic";
 import { ZenOption } from "./ZenOption";
 import { EtaHistoryTrigger } from "./ZenEtaHistory";
 import { useZenNow } from "./useZenQueue";
@@ -422,9 +422,7 @@ function Controls({
       </div>
     );
   }
-  if (item.type === "decide" && item.infoItem) {
-    return <ZenDecision key={item.key} row={row} item={item.infoItem} later={later} />;
-  }
+
   if (item.type === "act" && item.infoItem !== undefined) {
     return <InfoNeedActions later={later} key={item.infoItem.itemId} item={item.infoItem} />;
   }
@@ -451,6 +449,8 @@ export function ZenOverviewRow({
   const gt = useGT();
   const top = row.top;
   const { attach } = useSeen(top?.infoItem ?? null);
+  const decision = top?.type === "decide" && top.open ? top.infoItem : undefined;
+  const details = decision && top ? readDecisionDetails(top.text, decision.options ?? []) : null;
   const title = row.title ?? gt({ context: "a session whose title is not known" })`Unknown topic`;
   const seenResult =
     top !== null &&
@@ -539,7 +539,23 @@ export function ZenOverviewRow({
           <span className="truncate">{top.subagent.title ?? gt`Subagent`}</span>
         </p>
       ) : null}
-      {top?.type === "decide" && top.text.includes("file:///") ? (
+      {details ? (
+        <div className="relative min-w-0 space-y-2 select-text wrap-anywhere">
+          <h2 className="text-question font-semibold tracking-tight text-pretty">
+            {details.heading}
+          </h2>
+          {details.body ? (
+            <ChatMarkdown
+              text={details.body}
+              cwd={undefined}
+              threadRef={top?.subagent?.thread ?? row.thread}
+              lineBreaks
+              parseRawHtml={false}
+              className="text-base text-muted-foreground [&_p]:m-0"
+            />
+          ) : null}
+        </div>
+      ) : top?.type === "decide" && top.text.includes("file:///") ? (
         <ChatMarkdown
           text={top.text.replace(/(^|\s)\((file:\/\/\/[^\s()<>]+)\)/gu, "$1<$2>")}
           cwd={undefined}
@@ -575,7 +591,11 @@ export function ZenOverviewRow({
             top.type !== "decide" && "sticky bottom-0",
           )}
         >
-          <Controls later={later} row={row} item={top} onOpenSession={open} />
+          {decision ? (
+            <ZenDecision key={top.key} row={row} item={decision} later={later} details={details} />
+          ) : (
+            <Controls later={later} row={row} item={top} onOpenSession={open} />
+          )}
         </div>
       ) : null}
       {top?.open && (top.type === "decide" || (top.type === "act" && top.infoItem?.url)) ? null : (
