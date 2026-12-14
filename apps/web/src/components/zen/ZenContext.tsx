@@ -1,16 +1,35 @@
 import type { ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
-import { ArrowUpRightIcon, MessagesSquareIcon } from "lucide-react";
+import { ArrowUpRightIcon, MessagesSquareIcon, PaperclipIcon, XIcon } from "lucide-react";
 import { useOpenItemUrl } from "../infoItems/InfoItemParts";
 import { ZenMockPane } from "./ZenMockPane";
 import type { ZenOverviewRow } from "@t3tools/client-runtime/state/zen-overview";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { CommandId, MessageId } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  getProviderAttachmentLimitError,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES,
+  isProviderSendTurnSupportedImageMimeType,
+} from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { useRef, useState } from "react";
 import { cn, randomUUID } from "~/lib/utils";
 import { useAssistantMessageText, useThreadVisibleTurnItems } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
+import { useComposerDraftStore, useComposerThreadDraft } from "~/composerDraftStore";
+import { questionAttachmentDraftId } from "~/questionAttachments";
+import {
+  awaitAttachmentUploads,
+  getUploadedAttachments,
+  releaseAttachmentUpload,
+  retryAttachmentUpload,
+  startAttachmentUpload,
+  readAttachmentUpload,
+  refreshExpiredAttachmentUploads,
+} from "~/lib/attachmentUploadQueue";
+import { toastManager } from "../ui/toast";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { useTextFieldSpeech, TextFieldSpeechControls } from "~/speech/useTextFieldSpeech";
@@ -90,6 +109,41 @@ export function ZenFollowUp({
   const reply = draft?.status === "sent" ? "" : (draft?.reply ?? "");
   const text = reply.trim();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const target = questionAttachmentDraftId(thread.environmentId, thread.id, "zen", key);
+  const { images } = useComposerThreadDraft(target);
+  const ready = text.length > 0 || images.length > 0;
+  const attach = (files: FileList) => {
+    if (locked || !files.length) return;
+    const incoming = Array.from(files, (file) => ({
+      type: "image" as const,
+      id: randomUUID(),
+      file,
+      name: file.name || "image",
+      mimeType: file.type,
+      sizeBytes: file.size,
+    }));
+    const rejected = incoming.find(
+      (image) =>
+        !isProviderSendTurnSupportedImageMimeType(image.mimeType) ||
+        image.sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES ||
+        !image.sizeBytes,
+    );
+    const problem = getProviderAttachmentLimitError([...images, ...incoming]);
+    if (rejected || problem) {
+      toastManager.add({
+        type: "error",
+        title: gt`Failed`,
+        description: problem ?? rejected?.name,
+      });
+      return;
+    }
+    useComposerDraftStore.getState().addImages(
+      target,
+      incoming.map((image) => ({ ...image, previewUrl: URL.createObjectURL(image.file) })),
+    );
+    textareaRef.current?.focus();
+  };
   const onTextChange = (value: string) => editZenDraft(key, { reply: value, status: undefined });
   const speech = useTextFieldSpeech({
     environmentId: thread.environmentId,
@@ -104,11 +158,33 @@ export function ZenFollowUp({
   return (
     <form
       className="flex min-w-0 flex-1 flex-wrap items-center gap-1"
+      onDragOver={(event) => {
+        if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+      }}
+      onDrop={(event) => {
+        if (event.dataTransfer.files.length) {
+          event.preventDefault();
+          attach(event.dataTransfer.files);
+        }
+      }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!text || speech.blocksSubmission || locked || draft?.status === "sent") return;
-        void sendZenDraft(key, () =>
-          start({
+        if (!ready || speech.blocksSubmission || locked || draft?.status === "sent") return;
+        void sendZenDraft(key, async () => {
+          const environmentId = thread.environmentId;
+          for (const image of images) {
+            const upload = readAttachmentUpload(image.id);
+            const submit =
+              upload?.status === "failed" ? retryAttachmentUpload : startAttachmentUpload;
+            submit({ environmentId, image, draftTarget: target });
+          }
+          if (images.length) {
+            await awaitAttachmentUploads(images.map((image) => image.id));
+            await refreshExpiredAttachmentUploads({ environmentId, images, draftTarget: target });
+          }
+          const attachments = getUploadedAttachments({ environmentId, images });
+          if (!attachments) return null;
+          const result = await start({
             environmentId: thread.environmentId,
             input: {
               commandId: CommandId.make(randomUUID()),
@@ -117,7 +193,7 @@ export function ZenFollowUp({
                 messageId: MessageId.make(randomUUID()),
                 role: "user",
                 text: [row.top?.text, text].filter(Boolean).join("\n\n"),
-                attachments: [],
+                attachments,
               },
               runtimeMode: thread.runtimeMode,
               interactionMode: thread.interactionMode,
@@ -125,10 +201,65 @@ export function ZenFollowUp({
               createdAt: new Date().toISOString(),
               resendAfterSocketLoss: false,
             },
-          }),
-        );
+          });
+          if (result._tag === "Success") {
+            for (const image of images) {
+              useComposerDraftStore.getState().removeImage(target, image.id);
+              releaseAttachmentUpload(image.id);
+            }
+          }
+          return result;
+        });
       }}
     >
+      {images.length ? (
+        <div className="flex w-full gap-2 overflow-x-auto">
+          {images.map((image) => (
+            <div key={image.id} className="relative size-14 shrink-0">
+              <img
+                alt={image.name}
+                src={image.previewUrl}
+                className="size-full rounded-lg object-cover"
+              />
+              <Button
+                type="button"
+                disabled={locked}
+                size="icon-xs"
+                variant="media-close"
+                className="absolute end-0 top-0"
+                aria-label={gt`Remove ${{ name: image.name }}`}
+                onClick={() => {
+                  releaseAttachmentUpload(image.id);
+                  useComposerDraftStore.getState().removeImage(target, image.id);
+                }}
+              >
+                <XIcon />
+              </Button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <input
+        ref={picker}
+        type="file"
+        className="hidden"
+        multiple
+        accept={PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES.join(",")}
+        onChange={(event) => {
+          if (event.currentTarget.files) attach(event.currentTarget.files);
+          event.currentTarget.value = "";
+        }}
+      />
+      <Button
+        type="button"
+        disabled={locked}
+        size="icon-sm"
+        variant="ghost-muted"
+        aria-label={gt`Attach files`}
+        onClick={() => picker.current?.click()}
+      >
+        <PaperclipIcon />
+      </Button>
       <div className="min-w-20 flex-1 [&_textarea]:block [&_textarea]:resize-none [&_textarea]:leading-6">
         <Textarea
           className="block"
@@ -140,6 +271,12 @@ export function ZenFollowUp({
           data-zen-question-input=""
           aria-label={gt`Ask for context`}
           disabled={locked}
+          onPaste={(event) => {
+            if (event.clipboardData.files.length) {
+              event.preventDefault();
+              attach(event.clipboardData.files);
+            }
+          }}
           value={reply}
           onChange={(event) => onTextChange(event.target.value)}
           onKeyDown={(event) => {
@@ -171,7 +308,7 @@ export function ZenFollowUp({
         </span>
       ) : null}
 
-      {text && draft?.status !== "sent" ? (
+      {ready && draft?.status !== "sent" ? (
         <Button
           size="sm"
           variant="outline"
