@@ -10,7 +10,12 @@ import {
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
 import { resolveSelectableModel } from "@t3tools/shared/model";
-import { seatModelSlug, usageReadingsShowFull } from "@t3tools/shared/usageLimits";
+import { useDeadlinePassed } from "~/hooks/useDeadline";
+import {
+  SEAT_READINGS_FRESH_MS,
+  seatModelSlug,
+  usageReadingsShowFull,
+} from "@t3tools/shared/usageLimits";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
@@ -405,7 +410,22 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       : { ...entry.snapshot, enabled: entry.enabled },
   );
   const seatSettings = props.groupSeats ? (settings ?? undefined) : undefined;
-  const [openedAt] = useState(Date.now);
+  const [quotaTime, setQuotaTime] = useState(Date.now);
+  let nextChange = Infinity;
+  for (const { usageLimits } of catalog) {
+    if (!usageLimits) continue;
+    const staleAt = Date.parse(usageLimits.checkedAt) + SEAT_READINGS_FRESH_MS + 1;
+    if (!(staleAt > quotaTime)) continue;
+    nextChange = Math.min(nextChange, staleAt);
+    for (const window of usageLimits.windows) {
+      if (!window.resetsAt) continue;
+      const reset = Date.parse(window.resetsAt);
+      if (reset > quotaTime) nextChange = Math.min(nextChange, reset);
+    }
+  }
+  if (useDeadlinePassed(Number.isFinite(nextChange) ? nextChange : null)) {
+    setQuotaTime(() => Date.now());
+  }
   const seats = modelPickerSeats(
     seatSettings,
     catalog,
@@ -413,7 +433,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       instanceId: props.activeInstanceId,
       model: props.model,
     },
-    openedAt,
+    quotaTime,
   );
   const instanceEntries = props.instanceEntries
     .filter((entry) => seats.visible(entry.instanceId))
@@ -479,6 +499,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         usageReadingsShowFull(
           entry.snapshot,
           seatModelSlug(entry.snapshot, activeModelSlug) ?? activeModelSlug,
+          quotaTime,
         ),
       )
       .map((entry) => entry.instanceId),
@@ -1274,6 +1295,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
                     limited={usageReadingsShowFull(
                       entryByInstanceId.get(model.instanceId)?.snapshot,
                       model.slug,
+                      quotaTime,
                     )}
                     jumpLabel={modelJumpLabelByKey.get(modelKey) ?? null}
                     disabledReason={disabledReason}
