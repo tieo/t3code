@@ -272,11 +272,11 @@ const handlers = {
       }),
     { linkedCallers: "allowed" },
   ),
-  open_item_list: McpToolAccess.reads(({ state, threadId, limit }) =>
+  open_item_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const openItems = yield* OpenItems.OpenItems;
       const items = yield* openItems
-        .list({ state: state ?? "open", threadId, limit })
+        .list({ ...input, state: input.state ?? "open" })
         .pipe(Effect.mapError(openItemFailure));
       // Whether the user saw an answer reads here, so a read never has to wake the agent.
       const infos = yield* InfoItems.InfoItems;
