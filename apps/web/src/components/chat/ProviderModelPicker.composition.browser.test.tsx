@@ -283,7 +283,7 @@ it("limits only third party Antigravity models and clears the badge at reset", a
     );
     await page.getByRole("button", { name: "Choose model" }).click();
     for (const model of models) {
-      const row = page.getByRole("option", { name: model.name });
+      const row = page.getByRole("option", { name: model.name, exact: false });
       await expect.element(row).toBeVisible();
       const badge = row.getByText("Limited");
       if (model.slug.startsWith("gemini-")) {
@@ -296,7 +296,7 @@ it("limits only third party Antigravity models and clears the badge at reset", a
       await vi.advanceTimersByTimeAsync(60_000);
     });
     await expect.element(page.getByText("Limited").first()).not.toBeInTheDocument();
-    await page.getByRole("option", { name: "Gemini 4 Carbon" }).click();
+    await page.getByRole("option", { name: "Gemini 4 Carbon", exact: false }).click();
     expect(picked).toEqual(["gemini-4-carbon"]);
   } finally {
     vi.useRealTimers();
