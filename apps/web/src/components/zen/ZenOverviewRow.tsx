@@ -533,7 +533,7 @@ export function ZenOverviewRow({
           ) : null}
         </>
       ) : null}
-      {top?.subagent !== undefined ? (
+      {top?.subagent !== undefined && top.subagent.title !== title ? (
         <p className="pointer-events-none relative m-0 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
           <BotIcon aria-hidden className="size-3 shrink-0" />
           <span className="truncate">{top.subagent.title ?? gt`Subagent`}</span>
