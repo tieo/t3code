@@ -96,6 +96,7 @@ export function LinkedThread(props: {
   readonly renderHeader?: (title: string) => ReactNode;
   /** Connect once without being asked; what it cannot do alone is left to the button. */
   readonly autoConnect?: boolean;
+  readonly missingLink?: ReactNode;
 }) {
   const { surface, panelRef } = props;
   const gt = useGT();
@@ -108,13 +109,16 @@ export function LinkedThread(props: {
   const connection = useConnectLinkedEnvironment(panelRef, surface);
   const connectState = connection.state;
   const connecting = connectState.phase === "connecting";
+  const canAutoConnect = props.autoConnect === true && projection !== null && error === null;
   const autoConnect = useEffectEvent(() => {
-    if (props.autoConnect !== true || autoConnectTried.has(surface.environmentId)) return;
+    if (autoConnectTried.has(surface.environmentId)) return;
     autoConnectTried.add(surface.environmentId);
     void connection.connect({ unasked: true });
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pairing starts a network exchange with another machine, once when a moved thread opens
-  useEffect(() => autoConnect(), []);
+  useEffect(() => {
+    if (canAutoConnect) autoConnect();
+  }, [canAutoConnect]);
   const [code, setCode] = useState("");
   const asksForCode =
     connectState.phase === "code" ||
@@ -244,6 +248,7 @@ export function LinkedThread(props: {
           error: view.history.failed ? gt`Could not load earlier turns. Try again.` : null,
           onLoadEarlier: view.loadEarlier,
         };
+  if (failure?.missingLink && props.missingLink && projection === null) return props.missingLink;
   return (
     // `data-chat-canvas` gives the timeline the side gutters it has in a thread's own chat.
     <div

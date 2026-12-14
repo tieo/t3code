@@ -408,6 +408,7 @@ const isLinkedThreadUnreachable = (error: unknown): boolean =>
   error.reason === "unreachable";
 
 export interface LinkedThreadFailure {
+  readonly missingLink?: true;
   readonly title: string;
   readonly detail: string;
   /** Whether reading again can succeed without the user changing something first. */
@@ -449,6 +450,7 @@ export function linkedThreadFailure(
       };
     case "unknown_link":
       return {
+        missingLink: true,
         title: resolve(msg`${{ via }} is no longer linked to ${{ label }}`),
         detail: resolve(
           msg`Link it again in ${{ via }}'s Settings → Connections to read its threads from here.`,
