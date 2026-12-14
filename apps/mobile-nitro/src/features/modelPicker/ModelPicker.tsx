@@ -1,4 +1,7 @@
-import { pickerFavorites } from "@t3tools/client-runtime/modelPickerSeats";
+import {
+  modelPickerAccessNotices,
+  pickerFavorites,
+} from "@t3tools/client-runtime/modelPickerSeats";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -45,6 +48,7 @@ import {
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useViewControllerSize } from "../../navigation/createSheetStackNavigator.tsx";
+import { t3Platform } from "../../platform/native.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
   defaultNewThreadModel,
@@ -66,6 +70,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
+import { alert } from "../../ui/uikit.ts";
 import { SwitchGlyph } from "../settings/controls.tsx";
 import {
   buildModelOptions,
@@ -221,6 +226,7 @@ type MainRowMap = {
   empty: {
     readonly message: string;
   };
+  accessNotice: ReturnType<typeof modelPickerAccessNotices>[number];
   options: {
     readonly signature: string;
   };
@@ -645,11 +651,47 @@ function OptionsCardView(props: { readonly state: OptionsState; readonly bottomI
   );
 }
 
+function AccessNoticeView({ name, message, recovery }: MainRowMap["accessNotice"]) {
+  const theme = useTheme();
+  const m = useMessages();
+  const showLinkError = () => alert(m(msg("Could not open link")), recovery.url);
+  return (
+    <View
+      layout={{ margin: 8, padding: 12, gap: 4 }}
+      style={{ background: theme.groupedCard, cornerRadius: 12 }}
+    >
+      <Text fontSize={15} fontWeight="semibold" color={theme.foreground}>
+        {name}
+      </Text>
+      {message ? (
+        <Text fontSize={13} color={theme.secondary}>
+          {message}
+        </Text>
+      ) : null}
+      <Pressable
+        layout={{ minHeight: 44, justifyContent: "center", alignSelf: "flex-start" }}
+        onPress={() => {
+          void t3Platform()
+            .openURL(recovery.url)
+            .then((opened) => {
+              if (!opened) showLinkError();
+            }, showLinkError);
+        }}
+      >
+        <Text fontSize={14} color={theme.primary}>
+          {recovery.label}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const mainRenderers: ListRenderers<MainRowMap> = {
   header: ({ item }) => <SectionHeaderView {...item.data} />,
   model: ({ item }) => <ModelRowView {...item.data} />,
   legacyToggle: ({ item }) => <LegacyToggleView {...item.data} />,
   empty: ({ item }) => <EmptyView message={item.data.message} />,
+  accessNotice: ({ item }) => <AccessNoticeView {...item.data} />,
   options: () => <ListOptionsView />,
 };
 
@@ -714,7 +756,21 @@ function ModelPickerContent() {
       )
       .map((option) => option.key),
   );
-  const groups = groupByProvider(options);
+  const notices = modelPickerAccessNotices(
+    config,
+    draftTarget ? draftTarget.projectId : threadPicks.projectId,
+  );
+  const modelGroups = groupByProvider(options);
+  const groups = [
+    ...modelGroups,
+    ...notices
+      .filter((notice) => !modelGroups.some((group) => group.providerKey === notice.instanceId))
+      .map((notice) => ({
+        providerKey: notice.instanceId,
+        providerLabel: notice.name,
+        driver: notice.driver,
+      })),
+  ];
   const validRailChoice =
     railChoice !== null &&
     (railChoice === "favorites" || groups.some((group) => group.providerKey === railChoice))
@@ -872,6 +928,10 @@ function ModelPickerContent() {
           left.data.option.label === right.data.option.label &&
           left.data.option.isDefault === right.data.option.isDefault &&
           left.data.option.isLegacy === right.data.option.isLegacy &&
+          left.data.option.usage.state === right.data.option.usage.state &&
+          (left.data.option.usage.state !== "full" ||
+            (right.data.option.usage.state === "full" &&
+              left.data.option.usage.resetsAt === right.data.option.usage.resetsAt)) &&
           left.data.selected === right.data.selected &&
           left.data.favorite === right.data.favorite &&
           left.data.showProvider === right.data.showProvider,
@@ -879,6 +939,11 @@ function ModelPickerContent() {
           left.data.providerKey === right.data.providerKey &&
           left.data.expanded === right.data.expanded,
         empty: (left, right) => left.data.message === right.data.message,
+        accessNotice: (left, right) =>
+          left.data.name === right.data.name &&
+          left.data.message === right.data.message &&
+          left.data.recovery.label === right.data.recovery.label &&
+          left.data.recovery.url === right.data.recovery.url,
         options: (left, right) => left.data.signature === right.data.signature,
       },
     }),
@@ -940,6 +1005,11 @@ function ModelPickerContent() {
         readonly data: MainRowMap["legacyToggle"];
       }
     | { readonly type: "empty"; readonly key: string; readonly data: MainRowMap["empty"] }
+    | {
+        readonly type: "accessNotice";
+        readonly key: string;
+        readonly data: MainRowMap["accessNotice"];
+      }
     | { readonly type: "options"; readonly key: string; readonly data: MainRowMap["options"] }
   > = [];
 
@@ -967,7 +1037,16 @@ function ModelPickerContent() {
     }
   }
 
-  if (visible.length === 0 && !hasFoldedModels) {
+  const shownNotices = notices.filter((notice) =>
+    searching
+      ? notice.name.toLowerCase().includes(query.trim().toLowerCase())
+      : notice.instanceId === rail,
+  );
+  for (const notice of shownNotices) {
+    mainItems.push({ type: "accessNotice", key: `access:${notice.instanceId}`, data: notice });
+  }
+
+  if (visible.length === 0 && !hasFoldedModels && shownNotices.length === 0) {
     mainItems.push({
       type: "empty",
       key: "empty",
