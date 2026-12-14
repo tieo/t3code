@@ -919,7 +919,12 @@ const make = Effect.gen(function* () {
         RETURNING item_id
       `;
       if (won.length === 0) {
-        return yield* new InfoItemRefusedError({ reason: "This decision is no longer available." });
+        const [latest] = yield* selectRows(sql.and([sql`item_id = ${itemId}`]));
+        return yield* new InfoItemRefusedError({
+          reason: latest?.doneAt
+            ? "This decision was already answered."
+            : "This decision is no longer available.",
+        });
       }
       yield* changed;
       return { threadId: row.threadId, question: row.text, about: row.about, words: option };
