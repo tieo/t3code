@@ -457,7 +457,7 @@ export function deriveZenOverview(input: {
     sections.get(section)!.push({
       key,
       thread: entry.thread,
-      title: thread?.title ?? null,
+      title: thread?.title ?? top?.subagent?.title ?? null,
       projectId: thread?.projectId ?? null,
       section,
       top,
