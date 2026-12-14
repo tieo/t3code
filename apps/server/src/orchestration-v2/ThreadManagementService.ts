@@ -43,8 +43,10 @@ import {
   RunId,
   type ScheduledTaskId,
   ThreadId,
+  threadMoveMessageId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -903,7 +905,11 @@ const make = Effect.gen(function* () {
           const picksOther =
             sent.modelSelection !== undefined &&
             !modelSelectionsEqual(sent.modelSelection, current);
-          if (thread.importedModelSelection === true && !picksOther) {
+          const disabledMove =
+            sent.linkedSender !== undefined &&
+            sent.messageId === threadMoveMessageId(thread.id) &&
+            !resolveProjectProviderInstanceEnabled(settings, thread.projectId, current.instanceId);
+          if ((thread.importedModelSelection === true || disabledMove) && !picksOther) {
             const { providerThreads } = yield* orchestrator.getThreadRecords(command.threadId, [
               "providerThreads",
             ]);
@@ -918,10 +924,20 @@ const make = Effect.gen(function* () {
                       instanceId: recorded.providerInstanceId,
                       model: DEFAULT_MODEL_BY_PROVIDER[recorded.driver] ?? current.model,
                     };
+              // A source-only account has no seat group here. Use the destination project's default group.
+              const defaults = disabledMove
+                ? resolveProjectSettings(settings, thread.projectId).settings
+                : settings;
+              const basis =
+                disabledMove && !Object.hasOwn(settings.providerInstances, current.instanceId)
+                  ? (defaults.defaultModelSelection ?? current)
+                  : own;
               const target = importedSessionStartSelection({
                 own,
-                modelChain: settings.modelChain,
+                groupSource: basis.instanceId,
+                modelChain: defaults.modelChain,
                 providers: yield* providerRegistry.value.getProviders,
+                runtimeMode: thread.runtimeMode,
                 now: nowMs,
                 settings,
                 projectId: thread.projectId,
