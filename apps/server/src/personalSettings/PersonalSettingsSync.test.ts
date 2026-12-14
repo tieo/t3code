@@ -105,7 +105,7 @@ const harness = (input: {
     ],
     { mergeWithExisting: false },
   );
-  return { layer: Layer.merge(layer, logger), merges, warnings, attempts };
+  return { layer: layer.pipe(Layer.provideMerge(logger)), merges, warnings, attempts };
 };
 
 describe("personal settings sync", () => {
