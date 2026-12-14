@@ -49,12 +49,13 @@ export function queuedRunsInDeliveryOrder(
     const completion = completions[completionIndex];
     const message = messages[messageIndex];
     if (completion === undefined || message === undefined) {
-      return [
+      const queue = [
         ...providerWakes,
         ...ordered,
         ...completions.slice(completionIndex),
         ...messages.slice(messageIndex),
       ];
+      return prioritizeCardAnswers(queue, projection.messages);
     }
     if (
       DateTime.toEpochMillis(completion.requestedAt) <= DateTime.toEpochMillis(message.requestedAt)
@@ -66,6 +67,49 @@ export function queuedRunsInDeliveryOrder(
       messageIndex += 1;
     }
   }
+}
+
+function prioritizeCardAnswers(
+  queue: readonly OrchestrationV2Run[],
+  messages: readonly OrchestrationV2ConversationMessage[],
+) {
+  if (!queue.some((run) => run.userMessageId.startsWith("message:info-answer:"))) return queue;
+  const byId = new Map(messages.map((entry) => [entry.id, entry]));
+  const result: OrchestrationV2Run[] = [];
+  const receipts: OrchestrationV2Run[] = [];
+  // A failure or explicit queue move separates batches. Never cross an earlier user message.
+  for (const run of queue) {
+    const entry = byId.get(run.userMessageId);
+    if (jobReceipt(run, entry)?.outcome === "completed") {
+      receipts.push(run);
+      continue;
+    }
+    if (
+      receipts.length &&
+      entry?.createdBy === "user" &&
+      entry.creationSource === "server" &&
+      entry.id.startsWith("message:info-answer:") &&
+      entry.runId === run.id &&
+      entry.threadId === run.threadId &&
+      !run.queueHeld &&
+      !run.explicitQueue &&
+      !run.queueHoldReason &&
+      !run.steerWhenReadyRunId &&
+      run.startedAt === null &&
+      receipts.every(
+        (receipt) =>
+          receipt.ordinal < run.ordinal &&
+          receipt.providerInstanceId === run.providerInstanceId &&
+          modelSelectionsEqual(receipt.modelSelection, run.modelSelection),
+      )
+    ) {
+      result.push(run);
+      continue;
+    }
+    result.push(...receipts, run);
+    receipts.length = 0;
+  }
+  return result.concat(receipts);
 }
 
 function jobReceipt(
