@@ -1,7 +1,6 @@
 import {
   type EnvironmentId,
   managedCapabilityDenial,
-  PeerLinkError,
   PERSONAL_SETTINGS_MAX_BYTES,
   PERSONAL_SETTINGS_SYNC_ROUTE,
   PersonalSettingsSyncRequest,
@@ -141,10 +140,7 @@ const make = Effect.gen(function* () {
       Effect.retry({
         times: 1,
         while: (error) =>
-          (HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError") ||
-          (error instanceof PeerLinkError &&
-            error.reason === "unreachable" &&
-            error.answeredAs === undefined),
+          HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError",
       }),
       Effect.timeout(EXCHANGE_TIMEOUT),
       Effect.result,
