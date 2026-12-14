@@ -1,4 +1,7 @@
-import { pickerFavorites } from "@t3tools/client-runtime/modelPickerSeats";
+import {
+  modelPickerAccessNotices,
+  pickerFavorites,
+} from "@t3tools/client-runtime/modelPickerSeats";
 import {
   getPromptControlledTraits,
   getTraitSelectChange,
@@ -64,6 +67,7 @@ import { AppBar } from "../../components/ui/AppBar";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
+import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { useReduceMotionEnabled } from "../../lib/appState";
 import {
   buildModelOptions,
@@ -320,6 +324,7 @@ type ThreadSettingsSessionValue = {
   readonly environmentId: EnvironmentId | null;
   readonly providerInstanceId?: ProviderInstanceId;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
+  readonly accessNotices: ReturnType<typeof modelPickerAccessNotices>;
   readonly favoriteKeys: ReadonlySet<string>;
   readonly favoritesLoaded: boolean;
   readonly toggleFavorite: (option: ModelOption) => void;
@@ -688,6 +693,11 @@ function ThreadSettingsSessionProvider(
     environmentId,
     providerInstanceId: props.providerInstanceId,
     providerGroups,
+    accessNotices: modelPickerAccessNotices(
+      config,
+      props.projectId,
+      props.lockedProviderInstanceId,
+    ),
     manageHidden,
     setManageHidden,
     toggleHidden,
@@ -800,6 +810,11 @@ type ThreadSettingsCatalogItem =
       readonly kind: "notice";
       readonly key: string;
       readonly text: string;
+    }
+  | {
+      readonly kind: "accessNotice";
+      readonly key: string;
+      readonly notice: ThreadSettingsSessionValue["accessNotices"][number];
     }
   | {
       readonly kind: "empty";
@@ -1003,6 +1018,20 @@ function buildThreadSettingsCatalogItems(
         ];
 
   return [
+    ...session.accessNotices
+      .filter(
+        (notice) =>
+          !session.favoritesOnly &&
+          (session.providerFilter === null || session.providerFilter === notice.instanceId) &&
+          notice.name
+            .toLocaleLowerCase(locale)
+            .includes(session.searchQuery.trim().toLocaleLowerCase(locale)),
+      )
+      .map((notice) => ({
+        kind: "accessNotice" as const,
+        key: `access:${notice.instanceId}`,
+        notice,
+      })),
     ...favoritesItems,
     ...session.providerGroups.flatMap((group) => {
       if (session.providerFilter !== null && group.providerKey !== session.providerFilter) {
@@ -1261,6 +1290,26 @@ function ThreadSettingsMainContent(props: {
     }
     if (item.kind === "notice") {
       return <Text className="mx-8 mt-2 text-xs text-foreground-muted">{item.text}</Text>;
+    }
+    if (item.kind === "accessNotice") {
+      const { name, message, recovery } = item.notice;
+      return (
+        <View className="mx-4 my-2 gap-1 rounded-xl bg-grouped-card px-4 pt-3">
+          <Text className="font-t3-medium text-foreground">{name}</Text>
+          {message ? <Text className="text-sm text-foreground-muted">{message}</Text> : null}
+          <Pressable
+            accessibilityRole="link"
+            className="min-h-12 self-start justify-center"
+            onPress={() => {
+              void tryOpenWebLink(recovery.url).then((opened) => {
+                if (!opened) Dialog.alert(gt`Could not open link`, recovery.url);
+              });
+            }}
+          >
+            <Text className="font-t3-medium text-primary">{recovery.label}</Text>
+          </Pressable>
+        </View>
+      );
     }
     if (item.kind === "empty") {
       return (
