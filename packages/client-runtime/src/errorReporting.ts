@@ -40,6 +40,7 @@ export interface ClientErrorReportingOptions {
 
 export interface ClientErrorReporting {
   readonly enabled: () => boolean;
+  readonly setActive: (active: boolean) => void;
   /**
    * Reports through `environmentId`'s own intake, or without one through the intake of the
    * environment that serves this app. Never through another environment's: that can be someone
@@ -56,6 +57,8 @@ interface Watched {
   error: string | null;
   /** Reported blocked since it last connected. */
   blockedReported: boolean;
+  reconnecting: boolean;
+  reported: boolean;
   cancelTimer: (() => void) | null;
 }
 
@@ -113,13 +116,17 @@ export function createClientErrorReporting(
       label,
       error: null,
       blockedReported: false,
+      reconnecting: false,
+      reported: false,
       cancelTimer: null,
       episodes: trackStuckEpisodes({
         boundMs: RECONNECT_STUCK_BOUND_MS,
-        onStuck: (ms) =>
+        onStuck: (ms) => {
+          created.reported = true;
           report(
             {
-              kind: "reconnect-stuck",
+              kind: "reconnect",
+              fingerprint: [options.surface, environmentId],
               level: "warning",
               state: true,
               // oxlint-disable-next-line t3code/no-untranslated-copy -- goes to the error intake, never shown
@@ -127,11 +134,13 @@ export function createClientErrorReporting(
               tags: { environment: created.label },
             },
             environmentId,
-          ),
+          );
+        },
         onRecovered: (ms) =>
           report(
             {
-              kind: "reconnect-recovered",
+              kind: "reconnect",
+              fingerprint: [options.surface, environmentId],
               level: "info",
               state: true,
               // oxlint-disable-next-line t3code/no-untranslated-copy -- goes to the error intake, never shown
@@ -149,6 +158,30 @@ export function createClientErrorReporting(
   const stopTimer = (entry: Watched) => {
     entry.cancelTimer?.();
     entry.cancelTimer = null;
+  };
+
+  let active = true;
+  const checkReconnect = (entry: Watched, at: number) => {
+    if (!active || entry.reported || entry.cancelTimer !== null) return;
+    entry.episodes.failing(at);
+    entry.cancelTimer = setTimer(() => {
+      entry.cancelTimer = null;
+      entry.episodes.failing(now());
+    }, RECONNECT_STUCK_BOUND_MS);
+  };
+
+  const setActive = (next: boolean) => {
+    if (active === next) return;
+    active = next;
+    for (const entry of watched.values()) {
+      if (!entry.reconnecting) continue;
+      if (active) checkReconnect(entry, now());
+      else {
+        stopTimer(entry);
+        // A reported outage still needs its recovery event when the app returns.
+        if (!entry.reported) entry.episodes.reset();
+      }
+    }
   };
 
   const observe: ClientErrorReporting["observe"] = (presentations) => {
@@ -206,15 +239,11 @@ export function createClientErrorReporting(
         (connection.phase === "connecting" || connection.phase === "reconnecting") &&
         connection.awaitingApproval !== true &&
         presentation.serverConfig?.environment.alwaysOn !== false;
+      entry.reconnecting = failing;
       if (failing) {
-        entry.episodes.failing(at);
-        if (entry.cancelTimer === null) {
-          entry.cancelTimer = setTimer(() => {
-            entry.cancelTimer = null;
-            entry.episodes.failing(now());
-          }, RECONNECT_STUCK_BOUND_MS);
-        }
+        checkReconnect(entry, at);
       } else {
+        entry.reported = false;
         stopTimer(entry);
         if (connection.phase === "connected") entry.episodes.recovered(at);
         else entry.episodes.reset();
@@ -229,6 +258,7 @@ export function createClientErrorReporting(
   return {
     enabled: () => reporters.size > 0,
     report,
+    setActive,
     observe,
   };
 }
