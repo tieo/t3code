@@ -146,6 +146,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.infoItemsMarkDelivered]: "infoItems",
   [WS_METHODS.infoItemsMarkSeen]: "infoItems",
   [WS_METHODS.infoItemsMarkDone]: "infoItems",
+  [WS_METHODS.infoItemsExplain]: "infoItems",
   [WS_METHODS.infoItemsAnswer]: "infoItems",
   [WS_METHODS.infoItemsNotAResult]: "infoItems",
   [WS_METHODS.infoItemsRetrySecret]: "infoItems",

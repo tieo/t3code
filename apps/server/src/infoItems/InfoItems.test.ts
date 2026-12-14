@@ -41,6 +41,42 @@ const inMinutes = (minutes: number) =>
   DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
 
 it.layer(layer)("InfoItems", (it) => {
+  it.effect("reads only the requested live decision without answering it", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const request = yield* (yield* OpenItems.OpenItems).create({
+        text: "Move the waiting jobs",
+        kind: "request",
+        askerThreadId: asker,
+      });
+      const { itemId } = yield* infos.tell({
+        threadId: asker,
+        input: {
+          kind: "decide",
+          about: request.itemId,
+          text: "Which queue?",
+          options: ["Local", "Remote"],
+        },
+      });
+      yield* infos.tell({
+        threadId: asker,
+        input: {
+          kind: "decide",
+          text: "Separate decision",
+          options: ["Yes", "No"],
+        },
+      });
+      const prompt = yield* infos.decisionPrompt(itemId);
+      assert.include(prompt, "Move the waiting jobs");
+      assert.include(prompt, "Which queue?");
+      assert.include(prompt, "Remote");
+      assert.notInclude(prompt, "Separate decision");
+      yield* infos.decisionPrompt(itemId);
+      yield* infos.markDone([itemId]);
+      assert.isTrue(yield* Effect.isFailure(infos.decisionPrompt(itemId)));
+    }),
+  );
+
   it.effect("a result lands on its request and goes stored, delivered, seen", () =>
     Effect.gen(function* () {
       const openItems = yield* OpenItems.OpenItems;

@@ -799,6 +799,7 @@ export const WS_METHODS = {
   infoItemsMarkDelivered: "infoItems.markDelivered",
   infoItemsMarkSeen: "infoItems.markSeen",
   infoItemsMarkDone: "infoItems.markDone",
+  infoItemsExplain: "infoItems.explain",
   infoItemsAnswer: "infoItems.answer",
   infoItemsNotAResult: "infoItems.notAResult",
   infoItemsRetrySecret: "infoItems.retrySecret",
@@ -2944,6 +2945,12 @@ const WsInfoItemsMarkDoneRpc = Rpc.make(WS_METHODS.infoItemsMarkDone, {
   error: infoItemsError,
 });
 
+const WsInfoItemsExplainRpc = Rpc.make(WS_METHODS.infoItemsExplain, {
+  payload: InfoItemsItemInput,
+  success: Schema.Struct({ text: Schema.String, model: Schema.String }),
+  error: infoItemsError,
+});
+
 const WsInfoItemsAnswerRpc = Rpc.make(WS_METHODS.infoItemsAnswer, {
   payload: InfoItemsAnswerInput,
   success: InfoItemsAck,
@@ -3192,6 +3199,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsInfoItemsMarkDeliveredRpc,
   WsInfoItemsMarkSeenRpc,
   WsInfoItemsMarkDoneRpc,
+  WsInfoItemsExplainRpc,
   WsInfoItemsAnswerRpc,
   WsInfoItemsNotAResultRpc,
   WsInfoItemsRetrySecretRpc,

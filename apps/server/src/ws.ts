@@ -175,6 +175,8 @@ import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts"
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import { explainDecision } from "./infoItems/InfoReactor.ts";
+import type * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as InfoItems from "./infoItems/InfoItems.ts";
 import * as OpenItems from "./openItems/OpenItems.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -2111,6 +2113,12 @@ export const layerWsRpc = (
       const toOpenItemsError = (error: { readonly message: string }) =>
         new OpenItemsError({ message: error.message });
       const infoItems = yield* InfoItems.InfoItems;
+      const decisionContext = yield* Effect.context<
+        | InfoItems.InfoItems
+        | TextGeneration.TextGeneration
+        | ServerSettings.ServerSettingsService
+        | FileSystem.FileSystem
+      >();
       const toInfoItemsError = (error: { readonly message: string }) =>
         new InfoItemsError({ message: error.message });
 
@@ -3415,6 +3423,11 @@ export const layerWsRpc = (
         [WS_METHODS.infoItemsMarkDone]: (input) =>
           infoItems.markDone(input.itemIds).pipe(
             Effect.map((updated) => ({ updated })),
+            Effect.mapError(toInfoItemsError),
+          ),
+        [WS_METHODS.infoItemsExplain]: ({ itemId }) =>
+          explainDecision(itemId).pipe(
+            Effect.provide(decisionContext),
             Effect.mapError(toInfoItemsError),
           ),
         [WS_METHODS.infoItemsAnswer]: (input) =>
