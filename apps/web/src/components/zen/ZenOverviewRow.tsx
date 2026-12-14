@@ -434,6 +434,7 @@ function Controls({
  * The heading opens the session while the request and response remain selectable.
  */
 export function ZenOverviewRow({
+  renderDecisionContext,
   later,
   row,
   project,
@@ -443,6 +444,7 @@ export function ZenOverviewRow({
   later: ReactNode;
   row: Row;
   project: EnvironmentProject | null;
+  renderDecisionContext: (action: ReactNode) => ReactNode;
   context: ReactNode;
   onOpen: (row: Row) => void;
 }) {
@@ -544,9 +546,9 @@ export function ZenOverviewRow({
           <h2 className="text-question font-semibold tracking-tight text-pretty">
             {details.heading}
           </h2>
-          {details.body ? (
+          {details.summary ? (
             <ChatMarkdown
-              text={details.body}
+              text={details.summary}
               cwd={undefined}
               threadRef={top?.subagent?.thread ?? row.thread}
               lineBreaks
@@ -578,24 +580,29 @@ export function ZenOverviewRow({
           {row.turnEnd.lastMessage}
         </p>
       ) : null}
-      {top?.type === "decide" ? context : null}
+      {top?.type === "decide" && !decision ? context : null}
       {top?.infoItem?.answer !== undefined ? (
         <blockquote className="relative whitespace-pre-wrap rounded-xl bg-muted p-4 text-base wrap-anywhere">
           {top.infoItem.answer}
         </blockquote>
       ) : null}
-      {top !== null ? (
+      {decision && top ? (
+        <ZenDecision
+          key={top.key}
+          row={row}
+          item={decision}
+          later={later}
+          details={details}
+          renderContext={renderDecisionContext}
+        />
+      ) : top !== null ? (
         <div
           className={cn(
             "flex flex-col gap-2 bg-background py-2 empty:hidden",
             top.type !== "decide" && "sticky bottom-0",
           )}
         >
-          {decision ? (
-            <ZenDecision key={top.key} row={row} item={decision} later={later} details={details} />
-          ) : (
-            <Controls later={later} row={row} item={top} onOpenSession={open} />
-          )}
+          <Controls later={later} row={row} item={top} onOpenSession={open} />
         </div>
       ) : null}
       {top?.open && (top.type === "decide" || (top.type === "act" && top.infoItem?.url)) ? null : (
