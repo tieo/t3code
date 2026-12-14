@@ -7,7 +7,7 @@ import type {
 import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 import type { OrchestrationV2ProjectedTurnItem, ScopedThreadRef } from "@t3tools/contracts";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
-import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
+import { compactDynamicToolOutput, htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 
 /** A note the user pinned on a spot of a page, sent with the next thing sent for its request. */
@@ -99,6 +99,32 @@ export function readLatestTurn(
   return messageItemIds.length === 0 && pages.length === 0 && userMessage === null
     ? NO_TURN_CONTENT
     : { messageItemIds, pages, userMessage };
+}
+
+export function readDecisionTurn(
+  items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  itemId: string,
+): ZenTurnContent {
+  // Only a matching decision can establish which turn's words and pages belong here.
+  const at = items.findLastIndex(({ item: call }) => {
+    if (call.type !== "dynamic_tool" || !call.toolName?.endsWith("tell_user") || !call.runId)
+      return false;
+    return compactDynamicToolOutput(call.output, call.toolName)?.itemId === itemId;
+  });
+  const match = items[at];
+  const before = match
+    ? items.slice(0, at).filter((entry) => entry.item.runId === match.item.runId)
+    : [];
+  const previous = before.findLastIndex(
+    ({ item: call }) =>
+      call.type === "dynamic_tool" &&
+      call.toolName?.endsWith("tell_user") &&
+      typeof call.input === "object" &&
+      call.input !== null &&
+      "kind" in call.input &&
+      call.input.kind === "decide",
+  );
+  return readLatestTurn(before.slice(previous + 1));
 }
 
 export const zenThreadKey = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
