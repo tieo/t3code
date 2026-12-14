@@ -4,8 +4,9 @@ import { zenNarration } from "@t3tools/client-runtime/state/zen-overview";
 import { ZenListen } from "./ZenListen";
 import { useGT } from "gt-react";
 import { MessageCircleQuestionIcon, ReplyIcon } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TextFieldSpeechControls, useTextFieldSpeech } from "~/speech/useTextFieldSpeech";
+import { useNowSecond } from "~/hooks/useNowSecond";
 import { useThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -16,6 +17,74 @@ import { ZenDock } from "./ZenDock";
 import { ZenOption } from "./ZenOption";
 import { type readDecisionDetails, readOptionLabel } from "./zen.logic";
 import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
+
+function ContextTime({ start }: { start: number }) {
+  const now = useNowSecond();
+  return <time className="tabular-nums">{Math.max(0, Math.floor((now - start) / 1000))}s</time>;
+}
+
+function DecisionExplanation({ item }: { item: ClientInfoItem }) {
+  const gt = useGT();
+  const explain = useAtomCommand(serverEnvironment.explainInfoItem);
+  const current = useRef<AbortController | null>(null);
+  const [state, setState] = useState<
+    | { phase: "idle" | "failed" }
+    | { phase: "running"; start: number }
+    | { phase: "ready"; text: string; model: string; seconds: string }
+  >({ phase: "idle" });
+  useEffect(() => () => current.current?.abort(), []);
+  const run = async () => {
+    if (current.current) return;
+    const controller = new AbortController();
+    current.current = controller;
+    const start = Date.now();
+    setState({ phase: "running", start });
+    const result = await explain(
+      { environmentId: item.environmentId, input: { itemId: item.itemId } },
+      { signal: controller.signal },
+    );
+    if (controller.signal.aborted) return;
+    current.current = null;
+    setState(
+      result._tag === "Success"
+        ? { phase: "ready", ...result.value, seconds: ((Date.now() - start) / 1000).toFixed(1) }
+        : { phase: "failed" },
+    );
+  };
+  if (state.phase === "ready") {
+    return (
+      <div data-zen-explanation="" className="w-full space-y-1 wrap-anywhere" role="status">
+        <p className="whitespace-pre-line text-sm">{state.text}</p>
+        <p className="text-xs text-muted-foreground">
+          {state.model} · {state.seconds}s
+        </p>
+      </div>
+    );
+  }
+  if (state.phase === "running") {
+    return (
+      <Button
+        size="sm"
+        variant="ghost-muted"
+        onClick={() => {
+          current.current?.abort();
+          current.current = null;
+          setState({ phase: "idle" });
+        }}
+      >
+        <progress className="w-12" aria-label={gt`Loading`} />
+        <ContextTime start={state.start} />
+        {gt`Stop`}
+      </Button>
+    );
+  }
+  return (
+    <Button size="sm" variant="ghost-muted" onClick={() => void run()}>
+      <MessageCircleQuestionIcon />
+      {state.phase === "failed" ? gt`Retry` : gt`Ask for context`}
+    </Button>
+  );
+}
 
 export function ZenDecision({
   row,
@@ -75,24 +144,18 @@ export function ZenDecision({
     <>
       {renderContext(
         thread ? (
-          <Button
-            size="sm"
-            variant="ghost-muted"
-            disabled={blocked}
-            onClick={() => setAsking(!asking)}
-          >
-            {asking ? (
-              <>
-                <ReplyIcon />
-                {gt`Your answer`}
-              </>
-            ) : (
-              <>
-                <MessageCircleQuestionIcon />
-                {gt`Ask for context`}
-              </>
-            )}
-          </Button>
+          <div className="flex flex-wrap items-center gap-1">
+            <DecisionExplanation key={key} item={item} />
+            <Button
+              size="sm"
+              variant="ghost-muted"
+              disabled={blocked}
+              onClick={() => setAsking(!asking)}
+            >
+              <ReplyIcon />
+              {asking ? gt`Your answer` : gt`Ask a question`}
+            </Button>
+          </div>
         ) : null,
       )}
       <div className="grid min-w-0 gap-2 bg-background py-2">

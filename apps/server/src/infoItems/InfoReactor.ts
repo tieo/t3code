@@ -5,6 +5,7 @@
 import {
   CommandId,
   type InfoItem,
+  type InfoItemId,
   isListedThreadLineage,
   MessageId,
   type OrchestrationV2DomainEvent,
@@ -86,6 +87,31 @@ export class InfoReactor extends Context.Service<
     >;
   }
 >()("t3/infoItems/InfoReactor") {}
+
+export const explainDecision = Effect.fn("InfoReactor.explainDecision")(function* (
+  itemId: InfoItemId,
+) {
+  const infos = yield* InfoItems.InfoItems;
+  const prompt = yield* infos.decisionPrompt(itemId);
+  const { textGenerationModelSelection } = yield* (yield* ServerSettings.ServerSettingsService)
+    .getSettings;
+  const cwd = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+    prefix: "t3-decision-",
+  });
+  const result = yield* (yield* TextGeneration.TextGeneration)
+    .generateTranscriptionPostProcessing({
+      cwd,
+      prompt,
+      modelSelection: textGenerationModelSelection,
+    })
+    .pipe(Effect.timeout("30 seconds"));
+  const text = result.transcription.trim();
+  if (!text)
+    return yield* new InfoItems.InfoItemRefusedError({
+      reason: "The model returned no explanation.",
+    });
+  return { text, model: (result.ranOn ?? textGenerationModelSelection).model };
+}, Effect.scoped);
 
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
