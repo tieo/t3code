@@ -1,3 +1,4 @@
+import "~/index.css";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -239,7 +240,7 @@ it("limits only third party Antigravity models and clears the badge at reset", a
       ["gemini-pro-orchestrator", "Orchestrator (Carbon)"],
       ["gemini-pro-orchestrator-argon", "Orchestrator (Argon)"],
       ["claude-opus-5-5", "Claude Opus 5.5"],
-      ["claude-sonnet-5-5", "Claude Sonnet 5.5"],
+      ["claude-sonnet-5-5", "Claude Sonnet 5.5 (workspace model with a long display name)"],
     ] as const
   ).map(([slug, name]) => ({ slug, name, isCustom: false, capabilities: {} }));
 
@@ -299,6 +300,8 @@ it("limits only third party Antigravity models and clears the badge at reset", a
       await expect.element(badge).not.toBeInTheDocument();
     } else {
       await expect.element(badge).toBeVisible();
+      const badgeLabel = badge.element();
+      expect(badgeLabel.scrollWidth).toBeLessThanOrEqual(badgeLabel.clientWidth);
     }
   }
   await act(async () => {
