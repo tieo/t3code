@@ -249,7 +249,13 @@ it("limits only third party Antigravity models and clears the badge at reset", a
         checkedAt,
         windows: [
           { id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 0 },
-          { id: "gemini-weekly", kind: "weekly", label: "Gemini", usedPercent: 0.050616 },
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini",
+            usedPercent: 0.05061626434326172,
+          },
+          { id: "3p-5h", kind: "session", label: "Third party", usedPercent: 0 },
           {
             id: "3p-weekly",
             kind: "weekly",
