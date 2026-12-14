@@ -329,6 +329,8 @@ function limitedByThread(
  * such an entry it starts on its own seat, where it was recorded.
  */
 export function importedSessionStartSelection(input: {
+  readonly runtimeMode?: RuntimeMode;
+  readonly groupSource?: ProviderInstanceId;
   readonly own: ModelSelection;
   readonly modelChain: ReadonlyArray<ModelChainEntry>;
   readonly providers: readonly ServerProvider[];
@@ -336,9 +338,19 @@ export function importedSessionStartSelection(input: {
   readonly settings: ServerSettings;
   readonly projectId: ProjectId | null;
 }): ModelSelection {
-  const group = input.settings.providerInstances[input.own.instanceId]?.seatGroup;
+  const group =
+    input.settings.providerInstances[input.groupSource ?? input.own.instanceId]?.seatGroup;
   const pick = pickBySeatRoom(input.modelChain, (entry) =>
-    chainSeatCandidates(entry, input.providers, input.now, input.settings, group, input.projectId),
+    chainSeatCandidates(
+      entry,
+      input.providers,
+      input.now,
+      input.settings,
+      group,
+      input.projectId,
+      [],
+      input.runtimeMode,
+    ),
   );
   return pick === null
     ? input.own
