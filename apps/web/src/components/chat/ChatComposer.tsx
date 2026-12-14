@@ -173,7 +173,10 @@ import {
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
 import { useDictationShortcut } from "../../speech/useDictationShortcut";
 import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
-import { useEnvironmentSpeechInput, type VoiceInputPersistentDraft } from "../../speech/useEnvironmentSpeechInput";
+import {
+  useEnvironmentSpeechInput,
+  type VoiceInputPersistentDraft,
+} from "../../speech/useEnvironmentSpeechInput";
 import {
   ComposerSpeechButton,
   ComposerSpeechRecordingPill,

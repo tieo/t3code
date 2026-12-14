@@ -150,7 +150,7 @@ import Migration0136 from "./Migrations/136_LinkerOutbox.ts";
 import Migration0137 from "./Migrations/137_LinkerSendHardening.ts";
 import Migration0138 from "./Migrations/138_NetworkResume.ts";
 import Migration0139 from "./Migrations/139_SeatFailureIndex.ts";
-import Migration0140 from "./Migrations/134_RefreshLinkLabelSearchText.ts";
+import Migration0140 from "./Migrations/140_RefreshLinkLabelSearchText.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
