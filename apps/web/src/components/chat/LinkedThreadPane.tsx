@@ -96,7 +96,7 @@ export function LinkedThread(props: {
   readonly renderHeader?: (title: string) => ReactNode;
   /** Connect once without being asked; what it cannot do alone is left to the button. */
   readonly autoConnect?: boolean;
-  readonly missingLink?: ReactNode;
+  readonly renderMissingLink?: (retry: () => void) => ReactNode;
 }) {
   const { surface, panelRef } = props;
   const gt = useGT();
@@ -248,7 +248,8 @@ export function LinkedThread(props: {
           error: view.history.failed ? gt`Could not load earlier turns. Try again.` : null,
           onLoadEarlier: view.loadEarlier,
         };
-  if (failure?.missingLink && props.missingLink && projection === null) return props.missingLink;
+  if (failure?.missingLink && props.renderMissingLink && projection === null)
+    return props.renderMissingLink(retry);
   return (
     // `data-chat-canvas` gives the timeline the side gutters it has in a thread's own chat.
     <div
