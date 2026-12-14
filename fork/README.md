@@ -74,6 +74,13 @@ publishes the same release from a machine with `gh` signed in:
 node fork/releaser/release.ts --host <ssh-host> [--rev main] [--dry-run] [--foreground]
 ```
 
+Add `--connector` to build the relay connector separately from the CLI. The local
+checkout must contain the requested commit. The worker installs the frozen relay
+dependencies, runs the flow tests and imports the bundled module. The launcher
+verifies the returned checksum. With `--dry-run` it stops there. Otherwise it
+skips an identical bundle or publishes `connector-<short sha>` without changing
+the latest CLI release. Hosts keep their existing pin until a separate rollout.
+
 The release runs in a systemd user unit, `fork-release-<sha>`, so it outlives the
 session that started it; the command follows its log (`~/.cache/fork-release/`) and
 ends with its result. Running the command again for the same commit follows the unit
