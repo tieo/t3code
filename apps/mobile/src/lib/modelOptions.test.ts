@@ -127,9 +127,17 @@ describe("mobile model options", () => {
         },
       ],
     } as unknown as ServerConfig;
-    expect(buildModelOptions(metered, selection, undefined, null)[0]?.isLimited).toBe(true);
+    expect(buildModelOptions(config, selection, undefined, null)[0]?.usage).toEqual({
+      state: "unknown",
+    });
+    expect(buildModelOptions(metered, selection, undefined, null)[0]?.usage).toEqual({
+      state: "full",
+      resetsAt: "2026-09-03T12:01:00Z",
+    });
     _clock.mockReturnValue(Date.parse("2026-09-03T12:01:00Z"));
-    expect(buildModelOptions(metered, selection, undefined, null)[0]?.isLimited).toBeUndefined();
+    expect(buildModelOptions(metered, selection, undefined, null)[0]?.usage).toEqual({
+      state: "unknown",
+    });
 
     const pushed = {
       providers: [

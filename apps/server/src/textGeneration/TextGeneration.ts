@@ -131,7 +131,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     // Whether a seat can run this operation with a model at all, whatever its readings say.
-    const canRun = (provider: (typeof snapshots)[number], _driver: string, model: string) =>
+    const canRun = (provider: (typeof snapshots)[number], model: string) =>
       provider.status !== "error" &&
       isProviderAvailable(provider) &&
       isProviderTextGenerationCapable(provider) &&
@@ -145,7 +145,7 @@ export const make = Effect.gen(function* () {
         settings,
         projectId: projectId ?? null,
         now,
-        usable: (seat, model) => canRun(seat, seat.driver, model),
+        usable: (seat, model) => canRun(seat, model),
       });
     if (unusable || full) {
       const rejected = selection;
@@ -160,7 +160,7 @@ export const make = Effect.gen(function* () {
               resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
               provider.installed &&
               provider.auth.status !== "unauthenticated" &&
-              canRun(provider, driver, model) &&
+              canRun(provider, model) &&
               seatModelRoom(provider, model, now)._tag !== "full"
             );
           },

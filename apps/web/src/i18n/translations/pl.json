@@ -11131,7 +11131,6 @@
   "6be60e9733a1cef6": "Usuń z ulubionych",
   "3cd02de4e4cc8443": "Dodaj do ulubionych",
   "5c07d8f2e865bc06": "Niedostępne",
-  "a7a1d0e0bde0a73b": "Ograniczony",
   "d0caab10e0d663f5": ["Model ", ["label"]],
   "fb5da2e7b41533ea": ["Skonfiguruj ", ["provider"]],
   "b89a621d9a9fe022": "Otwórz konfigurację dostawcy",
@@ -25472,5 +25471,10 @@
   "906ff163a619191c": "Użyj zamiast tego kodu parowania",
   "fd57ce952a2aa416": "opcjonalnie",
   "22061727f95c9104": "Skrypt warunku",
-  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0."
+  "b751a2090c6d9411": "Uruchamia się przed każdym zaplanowanym uruchomieniem. Agent startuje tylko, gdy skrypt zakończy się kodem 0.",
+  "98eb1e744b9fd094": "Not known yet",
+  "baacf0bee285a985": "Ograniczony",
+  "1ae83ea029b105cc": ["Limited until ", ["time"]],
+  "3a2ee1674afa0a05": [["provider"], " is disabled for this account"],
+  "c78dc35616307f9a": [["label"], ": ", ["usage"], "."]
 }

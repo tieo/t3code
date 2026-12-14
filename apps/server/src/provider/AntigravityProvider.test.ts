@@ -131,13 +131,15 @@ const makeLayerTest = (runBackgroundWork: boolean) =>
     ),
   );
 const layerTest = makeLayerTest(false);
+const DENIED =
+  "This service has been disabled in this account for violation of Terms of Service. Please submit an appeal to continue using this product.";
 
 type ProbeError = EffectAcpErrors.AcpError | ProviderSetupError;
 
 const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   options: {
     readonly auth?: { readonly type: string; readonly label: string };
-    readonly deniedAccount?: string;
+    readonly deniedAccount?: { readonly email: string; readonly message?: string };
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly enabled?: boolean;
     readonly safe?: boolean;
@@ -342,18 +344,21 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     Effect.gen(function* () {
       let email = "alice@example.com";
       const harness = yield* makeHarness({
-        deniedAccount: email,
+        deniedAccount: { email, message: DENIED },
         readAccountEmail: Effect.sync(() => email),
       });
       yield* harness.initialize;
-      expect((yield* harness.provider.snapshot.getSnapshot).availability).toBe("unavailable");
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        availability: "unavailable",
+        message: DENIED,
+      });
       const old = yield* harness.provider.captureAccessDenial;
       email = "bob@example.com";
       yield* harness.provider.snapshot.refresh;
-      yield* old;
+      yield* old(DENIED);
       expect((yield* harness.provider.snapshot.getSnapshot).accessRecovery).toBeUndefined();
       const different = yield* makeHarness({
-        deniedAccount: "alice@example.com",
+        deniedAccount: { email: "alice@example.com" },
         readAccountEmail: Effect.succeed(email),
       });
       yield* different.initialize;
@@ -369,16 +374,17 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* harness.initialize;
         yield* harness.provider.onSessionStarted(started, "/workspace");
         const deny = yield* harness.provider.captureAccessDenial;
-        yield* deny;
+        yield* deny(DENIED);
         yield* harness.provider.onSessionStarted(started, "/workspace");
         yield* harness.provider.snapshot.refresh;
         expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
           status: "error",
           availability: "unavailable",
+          message: DENIED,
           accessRecovery: { url: "https://antigravity.google.com/appeal" },
         });
         yield* harness.provider.onSignedIn;
-        yield* deny;
+        yield* deny(DENIED);
         expect((yield* harness.provider.snapshot.getSnapshot).accessRecovery).toBeUndefined();
       }),
   );

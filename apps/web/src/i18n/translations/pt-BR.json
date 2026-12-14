@@ -10187,7 +10187,6 @@
   "6be60e9733a1cef6": "Remover dos favoritos",
   "3cd02de4e4cc8443": "Adicionar aos favoritos",
   "5c07d8f2e865bc06": "Indisponível",
-  "a7a1d0e0bde0a73b": "Limitado",
   "d0caab10e0d663f5": ["Modelo ", ["label"]],
   "fb5da2e7b41533ea": ["Configurar ", ["provider"]],
   "b89a621d9a9fe022": "Abrir a configuração do provedor",
@@ -23844,5 +23843,10 @@
   "906ff163a619191c": "Usar um código de pareamento em vez disso",
   "fd57ce952a2aa416": "opcional",
   "22061727f95c9104": "Script de verificação",
-  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0."
+  "b751a2090c6d9411": "Executa antes de cada execução agendada. O agente só começa se o script terminar com 0.",
+  "98eb1e744b9fd094": "Not known yet",
+  "baacf0bee285a985": "Limitado",
+  "1ae83ea029b105cc": ["Limited until ", ["time"]],
+  "3a2ee1674afa0a05": [["provider"], " is disabled for this account"],
+  "c78dc35616307f9a": [["label"], ": ", ["usage"], "."]
 }
