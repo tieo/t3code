@@ -54,11 +54,9 @@ export const tellUser = Effect.fn("InfoItems.mcp.tellUser")(function* (input: Te
       : undefined;
   if (input.about !== undefined && threadId !== null) {
     const openItems = yield* OpenItems.OpenItems;
-    const [item] = (yield* openItems
-      .list({ state: "open", earlierNotes: false })
-      .pipe(Effect.orElseSucceed(() => []))).filter(
-      (candidate) => candidate.itemId === input.about,
-    );
+    const [item] = yield* openItems
+      .list({ state: "open", itemId: input.about, summary: true })
+      .pipe(Effect.orElseSucceed(() => []));
     if (item !== undefined) {
       const projects = new Map<string, string | null>();
       for (const id of [
