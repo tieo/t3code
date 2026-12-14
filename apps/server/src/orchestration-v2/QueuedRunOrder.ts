@@ -64,7 +64,10 @@ export function queuedRunsInDeliveryOrder(
       if (
         run !== undefined &&
         (next === undefined ||
-          DateTime.toEpochMillis(run.requestedAt) < DateTime.toEpochMillis(next.run.requestedAt))
+          DateTime.toEpochMillis(run.requestedAt) < DateTime.toEpochMillis(next.run.requestedAt) ||
+          (DateTime.toEpochMillis(run.requestedAt) ===
+            DateTime.toEpochMillis(next.run.requestedAt) &&
+            run.ordinal < next.run.ordinal))
       ) {
         next = { lane, run };
       }
