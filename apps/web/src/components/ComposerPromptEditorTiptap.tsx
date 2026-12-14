@@ -1553,6 +1553,18 @@ function ComposerPromptEditorTiptapInner(
   const editor = useEditor(
     {
       extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
+      // Create the initial node views before EditorContent mounts. Adding them in a layout
+      // effect would make Tiptap call flushSync during React's commit.
+      onBeforeCreate: ({ editor: initial }) => {
+        if (!value) return;
+        initial.setOptions({
+          content: buildDocJson(value, (name) => composerSkillMeta(skills, name), {
+            styling: richText,
+            literalText,
+            isKnownModel: (instanceId, model) => modelKeys.has(modelMentionKey(instanceId, model)),
+          }),
+        });
+      },
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,
@@ -2103,20 +2115,6 @@ function ComposerPromptEditorTiptapInner(
         const replacements = skillChipReplacements(editor.state.doc, skillLabelFor, isKnownModel);
         if (replacements.length > 0) replaceSkillChips(editor, replacements);
       }
-    } else if (initialSelection && value.length > 0) {
-      // Hydrate initial drafts here instead of passing content to useEditor, which would rebuild doc JSON on every render.
-      editor.view.updateState(
-        EditorState.create({
-          doc: editor.schema.nodeFromJSON(
-            buildDocJson(value, skillLabelFor, {
-              styling: richText,
-              literalText,
-              isKnownModel,
-            }),
-          ),
-          plugins: editor.state.plugins,
-        }),
-      );
     } else if (previousSnapshot.value !== value) {
       saveCitationDraft(editor, previousSnapshot.value, draftKey);
       editor.commands.setContent(
