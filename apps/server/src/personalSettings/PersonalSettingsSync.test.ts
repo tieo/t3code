@@ -1,10 +1,11 @@
 import { it } from "@effect/vitest";
-import { EnvironmentId, type PersonalSettingsDocument } from "@t3tools/contracts";
+import { EnvironmentId, PeerLinkError, type PersonalSettingsDocument } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientResponse, HttpRouter } from "effect/http";
+import { TestClock } from "effect/testing";
+import { HttpClient, HttpClientError, HttpClientResponse, HttpRouter } from "effect/http";
 import { describe, expect } from "vite-plus/test";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -32,7 +33,9 @@ const harness = (input: {
   readonly seed: EnvironmentId | null;
   readonly status: number;
   readonly body?: string;
+  readonly failures?: ReadonlyArray<"transport" | "unreachable" | "wrong-peer">;
 }) => {
+  const attempts: string[] = [];
   const merges: Array<EnvironmentId | null> = [];
   const warnings: Array<string> = [];
   const layer = syncLayer.pipe(
@@ -53,22 +56,48 @@ const harness = (input: {
       Layer.succeed(PeerLinks.PeerLinks, {
         enabled: Effect.succeed(true),
         names: Effect.succeed([{ environmentId: PEER, label: "Peer" }]),
-        resolve: () => Effect.succeed({ url: "http://peer.invalid", token: "token" } as never),
+        resolve: () =>
+          Effect.suspend(() => {
+            const attempt = attempts.length;
+            attempts.push("resolve");
+            if (input.failures?.[attempt] === "wrong-peer") {
+              return Effect.fail(
+                new PeerLinkError({
+                  reason: "unreachable",
+                  message: "Wrong peer",
+                  answeredAs: "Other",
+                }),
+              );
+            }
+            if (input.failures?.[attempt] === "unreachable") {
+              return Effect.fail(new PeerLinkError({ reason: "unreachable", message: "Offline" }));
+            }
+            return Effect.succeed({ url: "http://peer.invalid", token: "token" } as never);
+          }),
       } as unknown as PeerLinks.PeerLinks["Service"]),
     ),
     Layer.provide(
       Layer.succeed(
         HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          Effect.succeed(
+        HttpClient.make((request) => {
+          const attempt = attempts.length - 1;
+          attempts[attempt] = "post";
+          if (input.failures?.[attempt] === "transport") {
+            return Effect.fail(
+              new HttpClientError.HttpClientError({
+                reason: new HttpClientError.TransportError({ request }),
+              }),
+            );
+          }
+          return Effect.succeed(
             HttpClientResponse.fromWeb(
               request,
               new Response(input.body ?? JSON.stringify({ document: reply }), {
                 status: input.status,
               }),
             ),
-          ),
-        ),
+          );
+        }),
       ),
     ),
     Layer.provide(
@@ -86,10 +115,61 @@ const harness = (input: {
     ],
     { mergeWithExisting: false },
   );
-  return { layer: Layer.merge(layer, logger), merges, warnings };
+  return { layer: Layer.merge(layer, logger), merges, warnings, attempts };
 };
 
 describe("personal settings sync", () => {
+  for (const failure of ["transport", "unreachable"] as const) {
+    it.effect(`recovers a transient ${failure} failure within the same exchange`, () => {
+      const { layer, warnings, attempts, merges } = harness({
+        seed: PEER,
+        status: 200,
+        failures: [failure],
+      });
+      return Effect.gen(function* () {
+        const sync = yield* PersonalSettingsSync;
+        yield* TestClock.adjust(0);
+        expect(attempts).toEqual([failure === "transport" ? "post" : "resolve", "post"]);
+        expect(merges).toEqual([PEER]);
+        expect((yield* sync.status)[0]?.problem).toBeNull();
+        expect(warnings.filter((message) => message.includes("did not sync"))).toEqual([]);
+      }).pipe(Effect.provide(layer));
+    });
+  }
+
+  it.effect("stops before posting when a different peer answers", () => {
+    const { layer, attempts, merges } = harness({
+      seed: PEER,
+      status: 200,
+      failures: ["wrong-peer"],
+    });
+    return Effect.gen(function* () {
+      yield* PersonalSettingsSync;
+      yield* TestClock.adjust(0);
+      expect(attempts).toEqual(["resolve"]);
+      expect(merges).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("stops after one transport retry and reports a persistent failure", () => {
+    const { layer, attempts, merges, warnings } = harness({
+      seed: PEER,
+      status: 200,
+      failures: ["transport", "transport"],
+    });
+    return Effect.gen(function* () {
+      const sync = yield* PersonalSettingsSync;
+      yield* TestClock.adjust(0);
+      expect(attempts).toEqual(["post", "post"]);
+      expect(merges).toEqual([]);
+      expect((yield* sync.status)[0]?.problem).toContain("could not be reached");
+      expect(warnings.filter((message) => message.includes("did not sync"))).toHaveLength(1);
+      yield* sync.syncNow;
+      expect(merges).toEqual([PEER]);
+      expect((yield* sync.status)[0]?.problem).toBeNull();
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("ignores a reply from a machine this one links to but did not choose as seed", () => {
     const { layer, merges } = harness({ seed: null, status: 200 });
     return Effect.gen(function* () {
@@ -110,10 +190,11 @@ describe("personal settings sync", () => {
   });
 
   it.effect("says a refused link once, not on every round", () => {
-    const { layer, warnings } = harness({ seed: PEER, status: 404 });
+    const { layer, warnings, attempts } = harness({ seed: PEER, status: 404 });
     return Effect.gen(function* () {
       const sync = yield* PersonalSettingsSync;
-      yield* sync.syncNow;
+      yield* TestClock.adjust(0);
+      expect(attempts).toEqual(["post"]);
       yield* sync.syncNow;
       yield* sync.syncNow;
       expect(warnings.filter((message) => message.includes("did not sync"))).toHaveLength(1);
