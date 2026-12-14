@@ -352,7 +352,10 @@ const make = Effect.gen(function* () {
   });
 
   const byCreation = sql`ORDER BY created_at, rowid`;
-  const selectCurrent = (where: ReturnType<typeof sql.and>, order: typeof byCreation = byCreation) =>
+  const selectCurrent = (
+    where: ReturnType<typeof sql.and>,
+    order: typeof byCreation = byCreation,
+  ) =>
     sql`
       SELECT item_id AS "itemId", text, kind, asker_thread_id AS "askerThreadId",
         blocked_on_thread_id AS "blockedOnThreadId", created_at AS "createdAt",
