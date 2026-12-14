@@ -23,6 +23,7 @@ import {
   readLatestTurn,
   readOptionLabel,
   readDecisionDetails,
+  readDecisionQuestion,
   resolveZenSections,
   resolveZenShown,
   shownZenSections,
@@ -42,6 +43,21 @@ import {
   ZEN_STEP_BOUND_MS,
 } from "./zenOutbox";
 import { openZenOutboxStore } from "./zenOutboxStore";
+
+describe("readDecisionQuestion", () => {
+  it("keeps context on either side of the question and leaves compound decisions intact", () => {
+    expect(readDecisionQuestion("The VPN is off. Start the VPN? Approval is required.")).toEqual({
+      heading: "Start the VPN?",
+      summary: "The VPN is off. Approval is required.",
+    });
+    expect(readDecisionQuestion("Which view? [Tree](file:///tree.html)")).toEqual({
+      heading: "Which view?",
+      summary: "[Tree](file:///tree.html)",
+    });
+    expect(readDecisionQuestion("Start now? Or wait?")).toBeNull();
+    expect(readDecisionQuestion("Open [the view](file:///tree.html)?")).toBeNull();
+  });
+});
 
 describe("readDecisionDetails", () => {
   it("binds explanations to the option letter even when the choices are reordered", () => {
