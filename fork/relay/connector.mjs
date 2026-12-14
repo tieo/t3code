@@ -62,6 +62,8 @@ function settings(
 
 function stream(config, flow, side, credentials, connectionId) {
   let socket;
+  const { streamId } = flow.stats;
+  config.event("stream-open", { streamId });
   let negotiationFrames = 0;
   let negotiated = false;
   const earlyMessages = [];
@@ -90,10 +92,10 @@ function stream(config, flow, side, credentials, connectionId) {
   void flow.closed.then((reason) => {
     channelReady.reject(Error(reason));
     close();
-    config.event("stream-closed", { reason });
+    config.event("stream-closed", { streamId, reason, ...flow.stats.timeout });
   });
   void flow.ready.then(
-    () => config.event("stream-ready"),
+    () => config.event("stream-ready", { streamId }),
     () => {},
   );
   try {
