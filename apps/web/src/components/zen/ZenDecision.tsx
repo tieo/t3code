@@ -67,6 +67,7 @@ function DecisionExplanation({ item }: { item: ClientInfoItem }) {
       <Button
         size="sm"
         variant="ghost-muted"
+        aria-label={gt`Stop`}
         onClick={() => {
           current.current?.abort();
           current.current = null;
