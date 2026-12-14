@@ -216,6 +216,14 @@ export const InfoItem = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
   about: Schema.optional(OpenItemId),
   zenContext: Schema.optional(ZenContext),
+  sourceImages: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        contextId: Schema.String,
+        attachmentId: Schema.String,
+      }),
+    ),
+  ),
   key: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(Schema.String)),
   url: Schema.optional(Schema.String),

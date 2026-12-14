@@ -18,6 +18,19 @@ import { effectiveSnoozed } from "./threadSettled.ts";
 import { hasUnseenCompletion } from "./threadStatus.ts";
 import type { ZenOpenItem, ZenQueueThread } from "./zenQueue.ts";
 
+export function zenSourceContent(text: string, item?: ClientInfoItem) {
+  const images: Array<{ name: string; attachmentId: string | null }> = [];
+  const words = text.replace(
+    /\[Image: ([^\]\n]+?); ref=(image_[\w-]+)\]/g,
+    (_, name: string, id: string) => {
+      const matches = item?.sourceImages?.filter((image) => image.contextId === id);
+      images.push({ name, attachmentId: matches?.length === 1 ? matches[0]!.attachmentId : null });
+      return name;
+    },
+  );
+  return { words, images };
+}
+
 /**
  * Every type of item a session can hold. Questions and approvals are read from the thread shell;
  * owed items are the user's open requests; the rest are info items.
@@ -507,6 +520,7 @@ function sameItem(left: ZenRowItem, right: ZenRowItem): boolean {
     left.subagent?.title === right.subagent?.title &&
     (left.options ?? []).join("\n") === (right.options ?? []).join("\n") &&
     left.sourceText === right.sourceText &&
+    JSON.stringify(left.infoItem?.sourceImages) === JSON.stringify(right.infoItem?.sourceImages) &&
     left.infoItem?.about === right.infoItem?.about &&
     left.infoItem?.answer === right.infoItem?.answer &&
     JSON.stringify(left.infoItem?.earlier) === JSON.stringify(right.infoItem?.earlier) &&

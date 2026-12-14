@@ -1,8 +1,14 @@
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import type { DetailRoutes } from "../../routes.ts";
+import { useAssetUrlState } from "../../state/assets.ts";
+import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { openImagePreview } from "../files/openImagePreview.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { seenDwellMs } from "@t3tools/client-runtime/state/info-items";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   zenContext,
+  zenSourceContent,
   type ZenOverviewRow,
   type ZenRowItem,
 } from "@t3tools/client-runtime/state/zen-overview";
@@ -15,7 +21,7 @@ import {
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import { createContext, useContext, useState, useSyncExternalStore } from "react";
-import { Text, View } from "nitro-ui-renderer";
+import { Image, Text, View } from "nitro-ui-renderer";
 
 import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
@@ -601,6 +607,40 @@ function Controls(props: { readonly row: ZenOverviewRow; readonly item: ZenRowIt
   }
 }
 
+function SourceImage({
+  environmentId,
+  attachmentId,
+  name,
+}: {
+  environmentId: EnvironmentId;
+  attachmentId: string | null;
+  name: string;
+}) {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const theme = useTheme();
+  const m = useMessages();
+  const resource = attachmentId ? ({ _tag: "attachment", attachmentId } as const) : null;
+  const asset = useAssetUrlState(environmentId, resource);
+  if (!resource || asset._tag === "Failure")
+    return (
+      <Text color={theme.muted} fontSize={14}>
+        {m(msg("Image unavailable"))}
+      </Text>
+    );
+  if (asset._tag !== "Success") return <ActivityIndicator />;
+  return (
+    <Pressable
+      onPress={() => openImagePreview(navigation, { environmentId, title: name, resource })}
+    >
+      <Image
+        image={imageLoaderFor(asset.url)}
+        resizeMode="contain"
+        layout={{ width: 220, height: 132 }}
+      />
+    </Pressable>
+  );
+}
+
 function Source({ row }: { readonly row: ZenOverviewRow }) {
   const theme = useTheme();
   const m = useMessages();
@@ -610,6 +650,7 @@ function Source({ row }: { readonly row: ZenOverviewRow }) {
   const top = row.top;
   const source = top?.type === "secret" ? undefined : top?.sourceText;
   const context = zenContext(row);
+  const content = zenSourceContent(source ?? "", top?.infoItem);
   const hasContext = Boolean(source || context.length);
   const title = top?.subagent
     ? top.subagent.title || m(msg("Subagent"))
@@ -694,8 +735,15 @@ function Source({ row }: { readonly row: ZenOverviewRow }) {
           {source ? (
             <View layout={{ gap: 4 }}>
               <Text color={theme.foreground} fontSize={16} lineHeight={23}>
-                {source}
+                {content.words}
               </Text>
+              {content.images.map((image, index) => (
+                <SourceImage
+                  key={JSON.stringify([image.attachmentId, index])}
+                  environmentId={row.thread.environmentId}
+                  {...image}
+                />
+              ))}
               <Button
                 compact
                 tone="text"
