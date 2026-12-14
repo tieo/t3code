@@ -13,7 +13,7 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { getProviderOptionDescriptors } from "@t3tools/shared/model";
-import { usageReadingsShowFull } from "@t3tools/shared/usageLimits";
+import { nextUsageChange, usageReadingsShowFull } from "@t3tools/shared/usageLimits";
 
 export type ModelOption = {
   readonly key: string;
@@ -80,16 +80,18 @@ export function buildModelOptions(
   current: ModelSelection | null,
   projectId: ProjectId | null,
 ): ReadonlyArray<ModelOption> {
-  if (config === null) return computeModelOptions(config, current, projectId);
-  let byArguments = modelOptionsCache.get(config);
-  if (!byArguments) {
-    byArguments = new Map();
-    modelOptionsCache.set(config, byArguments);
+  if (config === null) return computeModelOptions(Date.now(), config, current, projectId);
+  const now = Date.now();
+  let cache = modelOptionsCache.get(config);
+  if (!cache || now >= cache.expiresAt) {
+    cache = { expiresAt: nextUsageChange(config.providers, now), byArguments: new Map() };
+    modelOptionsCache.set(config, cache);
   }
+  const { byArguments } = cache;
   const key = JSON.stringify([current?.instanceId ?? null, current?.model ?? null, projectId]);
   let options = byArguments.get(key);
   if (!options) {
-    options = computeModelOptions(config, current, projectId);
+    options = computeModelOptions(now, config, current, projectId);
     byArguments.set(key, options);
   }
   return options;
@@ -98,9 +100,13 @@ export function buildModelOptions(
 // A config is replaced, never changed, when the server pushes one. The composer, its menus and
 // the picker each rebuild options on every render for every model offered, hundreds with some
 // providers.
-const modelOptionsCache = new WeakMap<ServerConfig, Map<string, ReadonlyArray<ModelOption>>>();
+const modelOptionsCache = new WeakMap<
+  ServerConfig,
+  { expiresAt: number; byArguments: Map<string, ReadonlyArray<ModelOption>> }
+>();
 
 function computeModelOptions(
+  now: number,
   config: ServerConfig | null,
   current: ModelSelection | null,
   projectId: ProjectId | null,
@@ -151,7 +157,7 @@ function computeModelOptions(
         driver: provider.driver,
         isDefault: model.isDefault === true,
         isLegacy: model.isLegacy === true,
-        isLimited: usageReadingsShowFull(provider, model.slug),
+        isLimited: usageReadingsShowFull(provider, model.slug, now),
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,
         selection: { instanceId: provider.instanceId, model: model.slug },
@@ -162,7 +168,7 @@ function computeModelOptions(
     config?.settings,
     config?.providers ?? [],
     current,
-    Date.now(),
+    now,
     projectId,
   );
   return seats
