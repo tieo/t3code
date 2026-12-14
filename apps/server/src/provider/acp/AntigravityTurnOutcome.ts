@@ -329,7 +329,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   profileDirectory: string,
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
-  onAccessDenied?: Effect.Effect<void>,
+  onAccessDenied?: (message: string) => Effect.Effect<void>,
 ) {
   const typedOnly: PromptOutcomeCheck = (result) =>
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
@@ -408,7 +408,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const now = retired ? undefined : yield* DateTime.now;
     const failure = turnFailure(result.stopReason, step, now);
     if (!retired && failure?.failure.class === "seat_unavailable" && onAccessDenied)
-      yield* onAccessDenied;
+      yield* onAccessDenied(failure.failure.message);
     // The reply finished but session/prompt never answered.
     const finished =
       retired &&

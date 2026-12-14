@@ -10233,7 +10233,6 @@
   "6be60e9733a1cef6": "Aus Favoriten entfernen",
   "3cd02de4e4cc8443": "Zu Favoriten hinzufügen",
   "5c07d8f2e865bc06": "Nicht verfügbar",
-  "a7a1d0e0bde0a73b": "Limitiert",
   "d0caab10e0d663f5": ["Modell ", ["label"]],
   "fb5da2e7b41533ea": [["provider"], " einrichten"],
   "b89a621d9a9fe022": "Anbietereinrichtung öffnen",
@@ -23796,5 +23795,10 @@
   "5e6b352829dca448": "Persönliche Einstellungen synchronisieren",
   "ad386c6ab6e5fc9a": "Synchronisierung nicht verfügbar",
   "20fbfc4bcd6c8d30": "Keine ausgehenden Verknüpfungen",
-  "ef115591e2c5baa3": "Erste Synchronisierung steht aus"
+  "ef115591e2c5baa3": "Erste Synchronisierung steht aus",
+  "98eb1e744b9fd094": "Noch unbekannt",
+  "baacf0bee285a985": "Limitiert",
+  "1ae83ea029b105cc": ["Limitiert bis ", ["time"]],
+  "3a2ee1674afa0a05": [["provider"], " ist für dieses Konto deaktiviert"],
+  "c78dc35616307f9a": [["label"], ": ", ["usage"], "."]
 }

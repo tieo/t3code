@@ -10097,7 +10097,6 @@
   "6be60e9733a1cef6": "Ta bort från favoriter",
   "3cd02de4e4cc8443": "Lägg till i favoriter",
   "5c07d8f2e865bc06": "Inte tillgänglig",
-  "a7a1d0e0bde0a73b": "Begränsad",
   "d0caab10e0d663f5": ["Modell ", ["label"]],
   "fb5da2e7b41533ea": ["Konfigurera ", ["provider"]],
   "b89a621d9a9fe022": "Öppna leverantörskonfiguration",
@@ -23558,5 +23557,10 @@
   "5e6b352829dca448": "Synkronisering av personliga inställningar",
   "ad386c6ab6e5fc9a": "Synkronisering är inte tillgänglig",
   "20fbfc4bcd6c8d30": "Inga utgående länkar",
-  "ef115591e2c5baa3": "Väntar på första synkroniseringen"
+  "ef115591e2c5baa3": "Väntar på första synkroniseringen",
+  "98eb1e744b9fd094": "Not known yet",
+  "baacf0bee285a985": "Begränsad",
+  "1ae83ea029b105cc": ["Limited until ", ["time"]],
+  "3a2ee1674afa0a05": [["provider"], " is disabled for this account"],
+  "c78dc35616307f9a": [["label"], ": ", ["usage"], "."]
 }

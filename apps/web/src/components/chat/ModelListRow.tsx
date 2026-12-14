@@ -1,7 +1,8 @@
+import type { ModelUsageBadge } from "@t3tools/shared/usageLimitsCopy";
 import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
-import { CheckIcon, CircleAlertIcon, StarIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, CircleHelpIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
 import { Button } from "../ui/button";
@@ -32,8 +33,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
   showInstanceBadge: boolean;
   showNewBadge?: boolean;
   unavailable?: boolean;
-  /** The instance's usage readings show no room for this model; picking it stays possible. */
-  limited?: boolean;
+  /** What the instance's usage readings say about this model; picking it stays possible. */
+  usageBadge?: ModelUsageBadge | null;
   jumpLabel?: string | null;
   disabledReason?: string | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
@@ -74,7 +75,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
       />
       <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
         <div
-          className="min-w-0 truncate text-sm font-normal leading-snug"
+          // The name gives way more slowly than a usage badge, which truncates first.
+          className="min-w-0 shrink-[0.3] truncate text-sm font-normal leading-snug"
           // Names the row in full on hover only when it is cut off.
           onPointerEnter={(event) => {
             const name = event.currentTarget;
@@ -103,10 +105,25 @@ export const ModelListRow = memo(function ModelListRow(props: {
           <Badge variant="outline" size="sm">
             <T context="badge on a model that cannot be selected">Unavailable</T>
           </Badge>
-        ) : props.limited ? (
-          <Badge variant="warning" size="sm">
+        ) : props.usageBadge?.tone === "limited" ? (
+          <Badge
+            variant="warning"
+            size="sm"
+            className="min-w-0 shrink"
+            title={props.usageBadge.label}
+          >
             <CircleAlertIcon aria-hidden />
-            <T context="badge on a model whose account has no usage left">Limited</T>
+            <span className="truncate">{props.usageBadge.label}</span>
+          </Badge>
+        ) : props.usageBadge?.tone === "unknown" ? (
+          <Badge
+            variant="outline"
+            size="sm"
+            className="min-w-0 shrink"
+            title={props.usageBadge.label}
+          >
+            <CircleHelpIcon aria-hidden />
+            <span className="truncate">{props.usageBadge.label}</span>
           </Badge>
         ) : null}
       </div>

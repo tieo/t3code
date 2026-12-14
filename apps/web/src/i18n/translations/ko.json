@@ -9529,7 +9529,6 @@
   "6be60e9733a1cef6": "즐겨찾기에서 제거",
   "3cd02de4e4cc8443": "즐겨찾기에 추가",
   "5c07d8f2e865bc06": "사용할 수 없음",
-  "a7a1d0e0bde0a73b": "한도 도달",
   "d0caab10e0d663f5": ["모델 ", ["label"]],
   "fb5da2e7b41533ea": [["provider"], " 설정"],
   "b89a621d9a9fe022": "제공자 설정 열기",
@@ -22528,5 +22527,10 @@
   "5e6b352829dca448": "개인 설정 동기화",
   "ad386c6ab6e5fc9a": "동기화할 수 없음",
   "20fbfc4bcd6c8d30": "나가는 연결 없음",
-  "ef115591e2c5baa3": "첫 동기화 대기 중"
+  "ef115591e2c5baa3": "첫 동기화 대기 중",
+  "98eb1e744b9fd094": "Not known yet",
+  "baacf0bee285a985": "한도 도달",
+  "1ae83ea029b105cc": ["Limited until ", ["time"]],
+  "3a2ee1674afa0a05": [["provider"], " is disabled for this account"],
+  "c78dc35616307f9a": [["label"], ": ", ["usage"], "."]
 }

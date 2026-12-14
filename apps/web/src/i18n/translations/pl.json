@@ -11121,7 +11121,6 @@
   "6be60e9733a1cef6": "Usuń z ulubionych",
   "3cd02de4e4cc8443": "Dodaj do ulubionych",
   "5c07d8f2e865bc06": "Niedostępne",
-  "a7a1d0e0bde0a73b": "Ograniczony",
   "d0caab10e0d663f5": ["Model ", ["label"]],
   "fb5da2e7b41533ea": ["Skonfiguruj ", ["provider"]],
   "b89a621d9a9fe022": "Otwórz konfigurację dostawcy",
@@ -25352,5 +25351,10 @@
   "5e6b352829dca448": "Synchronizacja ustawień osobistych",
   "ad386c6ab6e5fc9a": "Synchronizacja niedostępna",
   "20fbfc4bcd6c8d30": "Brak połączeń wychodzących",
-  "ef115591e2c5baa3": "Oczekiwanie na pierwszą synchronizację"
+  "ef115591e2c5baa3": "Oczekiwanie na pierwszą synchronizację",
+  "98eb1e744b9fd094": "Not known yet",
+  "baacf0bee285a985": "Ograniczony",
+  "1ae83ea029b105cc": ["Limited until ", ["time"]],
+  "3a2ee1674afa0a05": [["provider"], " is disabled for this account"],
+  "c78dc35616307f9a": [["label"], ": ", ["usage"], "."]
 }

@@ -9984,7 +9984,6 @@
   "6be60e9733a1cef6": "Remove from favorites",
   "3cd02de4e4cc8443": "Add to favorites",
   "5c07d8f2e865bc06": "Unavailable",
-  "a7a1d0e0bde0a73b": "Limited",
   "d0caab10e0d663f5": ["Model ", ["label"]],
   "fb5da2e7b41533ea": ["Set up ", ["provider"]],
   "b89a621d9a9fe022": "Open provider setup",
@@ -23423,5 +23422,10 @@
   "5e6b352829dca448": "Personal settings sync",
   "ad386c6ab6e5fc9a": "Sync unavailable",
   "20fbfc4bcd6c8d30": "No outgoing links",
-  "ef115591e2c5baa3": "Waiting for first sync"
+  "ef115591e2c5baa3": "Waiting for first sync",
+  "98eb1e744b9fd094": "Not known yet",
+  "baacf0bee285a985": "Limited",
+  "1ae83ea029b105cc": ["Limited until ", ["time"]],
+  "3a2ee1674afa0a05": [["provider"], " is disabled for this account"],
+  "c78dc35616307f9a": [["label"], ": ", ["usage"], "."]
 }

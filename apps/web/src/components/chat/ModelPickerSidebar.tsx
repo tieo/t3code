@@ -1,8 +1,9 @@
+import type { ModelUsageBadge } from "@t3tools/shared/usageLimitsCopy";
 import { Toolbar } from "@base-ui/react/toolbar";
 import { type ProviderInstanceId } from "@t3tools/contracts";
 import { memo, type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
 import { msg, T, useMessages } from "gt-react";
-import { CircleAlertIcon, PlusIcon, StarIcon } from "lucide-react";
+import { BanIcon, CircleAlertIcon, CircleHelpIcon, PlusIcon, StarIcon } from "lucide-react";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
@@ -54,8 +55,8 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
   selected: boolean;
   hovered: boolean;
-  /** Its usage readings show no room for the model in the composer; it stays selectable. */
-  limited: boolean;
+  /** What its usage readings say about the model in the composer; it stays selectable. */
+  usageBadge: ModelUsageBadge | null;
   disabledInstanceIds: ReadonlySet<ProviderInstanceId> | undefined;
   selectableUnavailableInstanceIds: ReadonlySet<ProviderInstanceId> | undefined;
   getDisabledInstanceTooltip: ((entry: ProviderInstanceEntry) => string) | undefined;
@@ -64,6 +65,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
   setHoveredInstanceId: Dispatch<SetStateAction<ProviderInstanceId | null>>;
 }) {
   const isUnavailable = !isProviderInstancePickerReady(props.entry);
+  const usageBadge = isUnavailable ? null : props.usageBadge;
   const isContextDisabled = props.disabledInstanceIds?.has(props.entry.instanceId) ?? false;
   const unavailableSelectionIsReachable =
     props.selectableUnavailableInstanceIds?.has(props.entry.instanceId) ?? false;
@@ -73,8 +75,10 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
     ? describeUnavailableInstance(props.entry, props.messageResolver)
     : isContextDisabled
       ? (props.getDisabledInstanceTooltip?.(props.entry) ?? props.entry.displayName)
-      : props.limited
-        ? props.messageResolver(msg`${{ label: props.entry.displayName }}: Limited.`)
+      : usageBadge
+        ? props.messageResolver(
+            msg`${{ label: props.entry.displayName }}: ${{ usage: usageBadge.label }}.`,
+          )
         : props.entry.displayName;
 
   const button = (
@@ -102,15 +106,28 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
       aria-pressed={props.selected}
       type="button"
       aria-label={
-        isUnavailable || isContextDisabled || props.limited ? tooltip : props.entry.displayName
+        isUnavailable || isContextDisabled || usageBadge ? tooltip : props.entry.displayName
       }
     >
-      {props.limited ? (
+      {usageBadge?.tone === "limited" ? (
         <CircleAlertIcon
           aria-hidden
           data-model-picker-limited="true"
           strokeWidth={2.5}
           className="pointer-events-none absolute top-0.5 right-0.5 z-40 size-3 rounded-full bg-popover text-warning-foreground"
+        />
+      ) : props.entry.snapshot.accessRecovery ? (
+        <BanIcon
+          aria-hidden
+          strokeWidth={2.5}
+          className="pointer-events-none absolute top-0.5 right-0.5 z-40 size-3 rounded-full bg-popover text-destructive-foreground"
+        />
+      ) : usageBadge?.tone === "unknown" ? (
+        <CircleHelpIcon
+          aria-hidden
+          data-model-picker-usage-unknown="true"
+          strokeWidth={2.5}
+          className="pointer-events-none absolute top-0.5 right-0.5 z-40 size-3 rounded-full bg-popover text-muted-foreground"
         />
       ) : null}
       <ProviderInstanceIcon
@@ -162,7 +179,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   showFavorites?: boolean;
   disabledInstanceIds?: ReadonlySet<ProviderInstanceId>;
   selectableUnavailableInstanceIds?: ReadonlySet<ProviderInstanceId>;
-  limitedInstanceIds?: ReadonlySet<ProviderInstanceId>;
+  usageBadgeByInstanceId?: ReadonlyMap<ProviderInstanceId, ModelUsageBadge | null>;
   getDisabledInstanceTooltip?: (entry: ProviderInstanceEntry) => string;
   /** Pins an Add provider action under the scrolling provider list. */
   onAddProvider?: () => void;
@@ -254,7 +271,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
               instanceEntries={props.instanceEntries}
               selected={props.selectedInstanceId === entry.instanceId}
               hovered={hoveredInstanceId === entry.instanceId}
-              limited={props.limitedInstanceIds?.has(entry.instanceId) ?? false}
+              usageBadge={props.usageBadgeByInstanceId?.get(entry.instanceId) ?? null}
               disabledInstanceIds={props.disabledInstanceIds}
               selectableUnavailableInstanceIds={props.selectableUnavailableInstanceIds}
               getDisabledInstanceTooltip={props.getDisabledInstanceTooltip}

@@ -1154,7 +1154,12 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
       ...(rememberedMetadata && cachedStatus?.accessRecovery && cachedStatus.auth.email
-        ? { deniedAccount: cachedStatus.auth.email }
+        ? {
+            deniedAccount: {
+              email: cachedStatus.auth.email,
+              ...(cachedStatus.message ? { message: cachedStatus.message } : {}),
+            },
+          }
         : {}),
       supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),

@@ -12682,7 +12682,6 @@
   "d775066d1e25943a": "Kunde inte återställa utkastet",
   "d034ec1ac1e1d7ae": "Dold",
   "d4c37d2d4ca7393d": "Inte tillgänglig",
-  "48da96ee26f0214d": "Begränsad",
   "ec8d146a2c411dc1": ["Visa modell: ", ["provider"], ", ", ["model"]],
   "b574088365d63a31": ["Dölj modell: ", ["provider"], ", ", ["model"]],
   "228a4d50a9bcd113": ["Ta bort från favoriter: ", ["provider"], ", ", ["model"]],
@@ -14040,5 +14039,7 @@
   "3b27a6a490c52fa4": "Tillämpa",
   "3ca07b766c1166b2": "Inga meddelanden",
   "f0a85ed2255042bb": "Ångra allt",
-  "8d511b3d5342825f": "Infoga svar"
+  "8d511b3d5342825f": "Infoga svar",
+  "98eb1e744b9fd094": "Not known yet",
+  "1ae83ea029b105cc": ["Limited until ", ["time"]]
 }
