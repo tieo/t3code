@@ -96,6 +96,22 @@ const make = Effect.gen(function* () {
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const fileSystem = yield* FileSystem.FileSystem;
   const firstCompletion = firstSighting(1000);
+  // A group shutdown can kill the generator before the reactor scope is interrupted.
+  let stopping = false;
+  const stopChecks = () => {
+    stopping = true;
+  };
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      process.on("SIGINT", stopChecks);
+      process.on("SIGTERM", stopChecks);
+    }),
+    () =>
+      Effect.sync(() => {
+        process.off("SIGINT", stopChecks);
+        process.off("SIGTERM", stopChecks);
+      }),
+  );
 
   const shadowCheck = Effect.fn("InfoReactor.shadowCheck")(function* (
     runId: string,
@@ -132,14 +148,16 @@ const make = Effect.gen(function* () {
     const { textGenerationModelSelection } = yield* settings.getSettings;
     const instance = textGenerationModelSelection.instanceId;
     const at = DateTime.formatIso(yield* DateTime.now);
-    const state = checkStates.get(instance) ?? initialCheckState;
-    if (!checkMayRun(state, at)) return;
+    const previous = checkStates.get(instance);
+    const state = previous ?? initialCheckState;
+    if (stopping || !checkMayRun(state, at)) return;
     const outcome = yield* shadowCheck(runId, reply).pipe(
       Effect.as({ ok: true as const, cause: "" }),
       Effect.catchCause((cause) =>
         Effect.succeed({ ok: false as const, cause: Cause.pretty(cause).split("\n")[0] ?? "" }),
       ),
     );
+    if (stopping) return;
     const next = afterCheck(state, { ok: outcome.ok, at });
     checkStates.set(instance, next.state);
     const key = `check:${instance}`;
@@ -157,8 +175,11 @@ const make = Effect.gen(function* () {
           knownEta: next.state.retryAt ?? undefined,
         })
         .pipe(Effect.ignore);
-    } else if (next.report === "recovered") {
-      yield* Effect.logInfo("info shadow check resumed", { instance });
+    } else if (outcome.ok && (next.report === "recovered" || previous === undefined)) {
+      // The card survives a restart, while the backoff map starts empty.
+      if (next.report === "recovered") {
+        yield* Effect.logInfo("info shadow check resumed", { instance });
+      }
       yield* infos.endKey(key, "t3:recovered").pipe(Effect.ignore);
     }
   });
@@ -207,6 +228,7 @@ const make = Effect.gen(function* () {
         reply.trim() !== "" &&
         !isTrivialTurn(records.turnItems, reply) &&
         isCheckedDriver(thread.providerInstanceId) &&
+        !stopping &&
         (yield* infos.claimCheck(run.id))
       ) {
         yield* guardedCheck(run.id, reply);
