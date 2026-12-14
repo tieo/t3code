@@ -247,6 +247,7 @@ interface AntigravityProviderOptions {
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
   readonly canInstall?: boolean;
   readonly auth?: { readonly type: string; readonly label: string };
+  readonly deniedAccount?: string;
   readonly readAccountEmail?: Effect.Effect<string | undefined>;
   /** Modes the last session advertised, saved because initialize alone does not report them. */
   readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
@@ -322,11 +323,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     supportsTextGeneration: false,
     workspaceSnapshots: [],
   } satisfies ServerProviderDraft;
+  const initialEmail = options.deniedAccount ? yield* readAccountEmail : undefined;
   const metadata = yield* SubscriptionRef.make<AntigravityProviderState>({
-    draft: initialDraft,
+    draft: { ...initialDraft, auth: withAuthEmail(initialDraft.auth, initialEmail) },
     authRevision: 0,
     accountGeneration: 0,
-    accessDenied: false,
+    accessDenied: initialEmail !== undefined && initialEmail === options.deniedAccount,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
   const discoveredSkills = new Map<string, ServerProvider["skills"]>();
@@ -361,6 +363,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     }
   });
   // Catalog and quota reads can succeed while generation is forbidden.
+  const reconcileAccount = (state: AntigravityProviderState, email: string | undefined) =>
+    email && state.draft.auth.email && email !== state.draft.auth.email
+      ? { ...state, accessDenied: false, accountGeneration: state.accountGeneration + 1 }
+      : state;
   const snapshotOf = (state: AntigravityProviderState) =>
     options.stampIdentity(state.draft).pipe(
       Effect.map((snapshot): ServerProvider => {
@@ -511,7 +517,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             ? signInMessage
             : authUncheckedMessage);
       return {
-        ...state,
+        ...reconcileAccount(state, accountEmail),
         draft: {
           ...draft,
           auth,
@@ -547,8 +553,9 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    if (initialized !== undefined) yield* refreshUsage(true);
-    return yield* snapshotOf(next);
+    if (initialized === undefined) return yield* snapshotOf(next);
+    yield* refreshUsage(true);
+    return yield* getSnapshot;
   });
 
   const resolveMaintenance =
@@ -630,7 +637,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const workspace = cwd ? workspaces.find((entry) => entry.cwd === cwd) : undefined;
       const skills = cwd ? discoveredSkills.get(cwd) : undefined;
       const next = {
-        ...state,
+        ...reconcileAccount(state, accountEmail),
         authRevision: state.authRevision + 1,
         draft: {
           ...draft,

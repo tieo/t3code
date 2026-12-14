@@ -137,6 +137,7 @@ type ProbeError = EffectAcpErrors.AcpError | ProviderSetupError;
 const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
   options: {
     readonly auth?: { readonly type: string; readonly label: string };
+    readonly deniedAccount?: string;
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly enabled?: boolean;
     readonly safe?: boolean;
@@ -161,6 +162,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
+      ...(options.deniedAccount ? { deniedAccount: options.deniedAccount } : {}),
       ...(options.readAccountEmail ? { readAccountEmail: options.readAccountEmail } : {}),
       ...(probeUsage
         ? {
@@ -333,6 +335,29 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         });
         expect(yield* Ref.get(harness.probeCalls)).toBe(1);
       }
+    }),
+  );
+
+  it.effect("restores a denial only for the same account and clears it on a profile change", () =>
+    Effect.gen(function* () {
+      let email = "alice@example.com";
+      const harness = yield* makeHarness({
+        deniedAccount: email,
+        readAccountEmail: Effect.sync(() => email),
+      });
+      yield* harness.initialize;
+      expect((yield* harness.provider.snapshot.getSnapshot).availability).toBe("unavailable");
+      const old = yield* harness.provider.captureAccessDenial;
+      email = "bob@example.com";
+      yield* harness.provider.snapshot.refresh;
+      yield* old;
+      expect((yield* harness.provider.snapshot.getSnapshot).accessRecovery).toBeUndefined();
+      const different = yield* makeHarness({
+        deniedAccount: "alice@example.com",
+        readAccountEmail: Effect.succeed(email),
+      });
+      yield* different.initialize;
+      expect((yield* different.provider.snapshot.getSnapshot).accessRecovery).toBeUndefined();
     }),
   );
 
