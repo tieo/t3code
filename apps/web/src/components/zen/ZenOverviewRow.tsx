@@ -51,6 +51,7 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
+import ChatMarkdown from "../ChatMarkdown";
 import { ZenDecision } from "./ZenDecision";
 import { readOptionLabel } from "./zen.logic";
 import { ZenOption } from "./ZenOption";
@@ -538,7 +539,16 @@ export function ZenOverviewRow({
           <span className="truncate">{top.subagent.title ?? gt`Subagent`}</span>
         </p>
       ) : null}
-      {top !== null && top.type === "owed" ? null : top !== null && top.text !== "" ? (
+      {top?.type === "decide" && top.text.includes("file:///") ? (
+        <ChatMarkdown
+          text={top.text.replace(/(^|\s)\((file:\/\/\/[^\s()<>]+)\)/gu, "$1<$2>")}
+          cwd={undefined}
+          threadRef={top.subagent?.thread ?? row.thread}
+          lineBreaks
+          parseRawHtml={false}
+          className="relative min-w-0 text-question font-semibold tracking-tight text-pretty select-text wrap-anywhere [&_p]:m-0"
+        />
+      ) : top !== null && top.type === "owed" ? null : top !== null && top.text !== "" ? (
         <p
           className={cn(
             "relative m-0 whitespace-pre-wrap text-question font-semibold tracking-tight text-pretty select-text wrap-anywhere",
