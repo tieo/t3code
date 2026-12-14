@@ -79,9 +79,14 @@ export function readDecisionDetails(text: string, options: readonly string[]) {
   if (matches < 2) return null;
   const intro = lines.slice(0, first).join("\n").trim();
   const split = intro.search(/:\s/);
+  const explanation = split > 0 ? intro.slice(split + 1).trim() : "";
+  const end = explanation.search(/\.\s+\p{Lu}/u);
+  const fold =
+    end > 0 && !explanation.includes("?") && explanation.slice(0, end).split("`").length % 2 === 1;
   return {
     heading: split > 0 ? intro.slice(0, split) : intro,
-    body: split > 0 ? intro.slice(split + 1).trim() : "",
+    summary: fold ? explanation.slice(0, end + 1) : explanation,
+    body: fold ? explanation.slice(end + 1).trim() : "",
     descriptions,
     certainty,
   };

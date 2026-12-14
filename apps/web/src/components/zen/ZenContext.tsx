@@ -13,7 +13,7 @@ import {
   isProviderSendTurnSupportedImageMimeType,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { cn, randomUUID } from "~/lib/utils";
 import { useAssistantMessageText, useThreadVisibleTurnItems } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
@@ -327,6 +327,7 @@ export function ZenFollowUp({
 }
 
 export function ZenDecisionContext({
+  action,
   row,
   item,
   phone,
@@ -337,6 +338,7 @@ export function ZenDecisionContext({
   onOpen,
 }: {
   row: ZenOverviewRow;
+  action: ReactNode;
   item: ClientInfoItem;
   phone: boolean;
   index: number;
@@ -423,6 +425,7 @@ export function ZenDecisionContext({
           <p className="text-sm text-muted-foreground">{gt`No additional context available`}</p>
         ) : null}
       </div>
+      {action}
       {turn.pages.length ? (
         <div className="flex h-[48dvh] flex-col">
           <ZenMockPane
