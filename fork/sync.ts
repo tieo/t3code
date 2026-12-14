@@ -54,6 +54,33 @@ export function pickBase(input: {
   return candidates.find((t) => input.descendsFromBase(t.sha)) ?? null;
 }
 
+/** A rebase failure the sync reported and main has not moved past since. */
+export interface OpenFailure {
+  readonly base: string;
+  readonly tag: string;
+  readonly firstReported: string;
+  /** The thread started for it once the owner left it a day, so later nights reuse it. */
+  readonly escalatedThread: string | null;
+}
+
+/**
+ * What a failed rebase does: a new failure goes to the owner; one still open on main's same base
+ * a later night means nobody acted, so it goes to a thread that can.
+ */
+export function failureStep(
+  open: OpenFailure | null,
+  failure: { readonly base: string; readonly tag: string },
+  now: Date,
+): { readonly open: OpenFailure; readonly escalate: boolean } {
+  if (open === null || open.base !== failure.base) {
+    return {
+      open: { ...failure, firstReported: now.toISOString(), escalatedThread: null },
+      escalate: false,
+    };
+  }
+  return { open: { ...open, tag: failure.tag }, escalate: true };
+}
+
 function env(name: string): string {
   const value = process.env[name];
   if (!value) throw new Error(`${name} is not set`);
@@ -405,6 +432,25 @@ function main(): void {
   git("fetch", "--quiet", "--force", "origin", "main", "--tags");
   git("fetch", "--quiet", "--force", "upstream", "--tags");
 
+  // The timer runs the clone's copy of this file, checked out by the previous night. Main's
+  // newer changes.json or state can need main's newer script, so that one runs instead.
+  const self = NodeURL.fileURLToPath(import.meta.url);
+  const clonedSelf = NodePath.join(repo, "fork/sync.ts");
+  if (
+    process.env.FORK_SYNC_REEXEC === undefined &&
+    NodeFS.existsSync(clonedSelf) &&
+    NodeFS.realpathSync(self) === NodeFS.realpathSync(clonedSelf) &&
+    git("show", "origin/main:fork/sync.ts") !== NodeFS.readFileSync(self, "utf8").trim()
+  ) {
+    git("checkout", "--quiet", "--force", "-B", "fork-sync", "origin/main");
+    const rerun = NodeChildProcess.spawnSync(process.execPath, [self, ...process.argv.slice(2)], {
+      stdio: "inherit",
+      env: { ...process.env, FORK_SYNC_REEXEC: "1" },
+    });
+    process.exitCode = rerun.status ?? 1;
+    return;
+  }
+
   const tags: TagInfo[] = git(
     "for-each-ref",
     "refs/tags",
@@ -445,6 +491,10 @@ function main(): void {
 
   if (dryRun) console.log(`base ${base}, ${tags.length} release tags, next ${next?.tag ?? "none"}`);
   let failed = false;
+  const failurePath = NodePath.join(stateDir, "rebase-failure.json");
+  const openFailure = readJson<OpenFailure | null>(failurePath, null);
+  let escalation: OpenFailure | null = null;
+  if (next === null && openFailure !== null) commits.push(() => NodeFS.rmSync(failurePath));
   if (next !== null) {
     const subjects = (range: string) =>
       git("log", "--format=%s", range).split("\n").filter(Boolean);
@@ -468,7 +518,11 @@ function main(): void {
           : `Rebase of main onto ${next.tag} conflicts at ${conflictAt}. main stays on ${base}.`,
       );
       failed = true;
+      const step = failureStep(openFailure, { base, tag: next.tag }, now);
+      if (step.escalate) escalation = step.open;
+      else commits.push(() => writeJson(failurePath, step.open));
     } else {
+      if (openFailure !== null) commits.push(() => NodeFS.rmSync(failurePath, { force: true }));
       const after = new Set(subjects(`${next.tag}..fork-sync`));
       const dropped = before.filter((s) => !after.has(s));
       if (!dryRun) {
@@ -582,6 +636,32 @@ function main(): void {
       NodeFS.appendFileSync(logPath, `${now.toISOString()}\n${report.join("\n")}\n`);
       NodeChildProcess.execFileSync("t3", ["thread", "send", owner, "-"], { input: message });
     }
+  }
+  if (escalation !== null && !dryRun) {
+    const open = escalation;
+    const project = process.env.FORK_ESCALATE_PROJECT;
+    const brief =
+      `The fork sync has failed to rebase main onto ${open.tag} since ${open.firstReported}, and ${owner} ` +
+      `has not acted. Rebase main onto ${open.tag} as fork/README.md describes: resolve every conflict ` +
+      `keeping both sides' intent, prove every fork commit is on the result or covered upstream, ` +
+      `run check:changed, then push with --force-with-lease against the main you read.\n${report.join("\n")}`;
+    let thread = open.escalatedThread;
+    if (project === undefined) {
+      // Nowhere else to go: the owner hears it again, marked as unanswered.
+      NodeChildProcess.execFileSync("t3", ["thread", "send", owner, "-"], {
+        input: `fork sync, unanswered since ${open.firstReported}: ${report[0] ?? ""}`,
+      });
+    } else if (thread !== null) {
+      NodeChildProcess.execFileSync("t3", ["thread", "send", thread, "-"], { input: brief });
+    } else {
+      // A new thread takes a seat with room, which the owner's thread may not have.
+      thread = NodeChildProcess.execFileSync(
+        "t3",
+        ["thread", "start", project, "-", "--title", `Fork sync onto ${open.tag}`],
+        { input: brief, encoding: "utf8" },
+      ).trim();
+    }
+    commits.push(() => writeJson(failurePath, { ...open, escalatedThread: thread }));
   }
   if (!dryRun) for (const commit of commits) commit();
   if (failed) process.exitCode = 1;
