@@ -256,6 +256,7 @@ const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 interface ChatMarkdownProps {
   renderInsights?: boolean;
   previewMarkdownFences?: boolean;
+  preferHtmlLinkLabels?: boolean;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
   text: string;
@@ -601,6 +602,7 @@ function useChatMarkdownState(
     onTaskListChange,
     isStreaming = false,
     previewMarkdownFences = false,
+    preferHtmlLinkLabels = false,
     skills = EMPTY_MARKDOWN_SKILLS,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1031,6 +1033,7 @@ function useChatMarkdownState(
     // that follows a link's own label.
     spoken: boolean,
     mediaSource?: string,
+    linkLabel?: string,
   ) => {
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
@@ -1068,15 +1071,18 @@ function useChatMarkdownState(
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         line={fileLinkMeta.line}
-        label={fileLinkLabel(
-          {
-            path: fileLinkMeta.filePath,
-            ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
-            ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
-            ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
-          },
-          fileLinkParentSuffixByPath,
-        )}
+        label={
+          linkLabel ??
+          fileLinkLabel(
+            {
+              path: fileLinkMeta.filePath,
+              ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
+              ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
+              ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
+            },
+            fileLinkParentSuffixByPath,
+          )
+        }
         spoken={spoken}
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}
@@ -1152,6 +1158,7 @@ function useChatMarkdownState(
     mathEnabled,
     isStreaming,
     previewMarkdownFences,
+    preferHtmlLinkLabels,
     linkTargetPreference,
     markdownFileLinkMetaByHref,
     onTaskListChange,
@@ -1393,6 +1400,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       issuesEnabled,
       updateThreadPullRequestLink,
       fileLinkChip,
+      preferHtmlLinkLabels,
       renderContextReference,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
@@ -1736,13 +1744,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
           `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${markdownDestination(normalizedHref)})`;
     // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
     const labelledWithFile = isMarkdownFileLinkLabel(label, normalizedHref);
+    const linkedTitle =
+      preferHtmlLinkLabels && !labelledWithFile && /\.html?$/i.test(fileLinkMeta.basename)
+        ? label.trim()
+        : "";
     const chip = fileLinkChip(
       fileLinkMeta,
       copyMarkdown,
-      labelledWithFile,
+      labelledWithFile || !!linkedTitle,
       parseMarkdownSandboxFileLink(normalizedHref) ? undefined : normalizedHref,
+      linkedTitle || undefined,
     );
-    return labelledWithFile ? (
+    return labelledWithFile || linkedTitle ? (
       chip
     ) : (
       <span data-markdown-copy={copyMarkdown}>
