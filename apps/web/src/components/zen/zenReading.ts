@@ -60,13 +60,20 @@ export function editZenDraft(key: string, patch: Draft) {
 
 export async function sendZenDraft(
   key: string,
-  send: () => Promise<AtomCommandResult<unknown, unknown>>,
+  send: () => Promise<AtomCommandResult<unknown, unknown> | null>,
   receipt?: ClientInfoItem,
 ) {
   const status = useReading.getState().drafts[key]?.status;
   if (status === "sending" || status === "sent") return;
   editZenDraft(key, { status: "sending" });
-  const result = await send();
+  const result = await send().catch((error: unknown) => {
+    console.error("Zen follow-up delivery failed", error);
+    return null;
+  });
+  if (result === null) {
+    editZenDraft(key, { status: "failed" });
+    return;
+  }
   if (result._tag === "Success" && key.startsWith("ask:")) {
     const topic = key.slice("ask:".length);
     // A follow-up leaves the original request open. Undo returns to it without resending.
