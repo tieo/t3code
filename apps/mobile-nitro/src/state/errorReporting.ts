@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/errorReporting";
 import { Platform } from "nitro-ui-core";
 
+import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { t3Platform } from "../platform/native.ts";
 import { environmentPresentations } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -30,6 +31,8 @@ export function installErrorReporting(): () => void {
     tags: { os: Platform.OS },
   });
   installClientErrorReporting(reporting);
+  const unsubscribeState = onAppStateChange((state) => reporting.setActive(state === "active"));
+  reporting.setActive(currentAppState() === "active");
   const unsubscribe = appAtomRegistry.subscribe(
     environmentPresentations.presentationsAtom,
     reporting.observe,
@@ -52,7 +55,9 @@ export function installErrorReporting(): () => void {
     });
   }
   return () => {
+    unsubscribeState();
     unsubscribe();
+    reporting.setActive(false);
     if (previous !== undefined) errorUtils?.setGlobalHandler(previous);
   };
 }
