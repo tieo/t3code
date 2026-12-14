@@ -519,8 +519,8 @@ function main(): void {
       );
       failed = true;
       const step = failureStep(openFailure, { base, tag: next.tag }, now);
+      if (!dryRun) writeJson(failurePath, step.open);
       if (step.escalate) escalation = step.open;
-      else commits.push(() => writeJson(failurePath, step.open));
     } else {
       if (openFailure !== null) commits.push(() => NodeFS.rmSync(failurePath, { force: true }));
       const after = new Set(subjects(`${next.tag}..fork-sync`));
@@ -630,38 +630,38 @@ function main(): void {
     const logPath = NodePath.join(stateDir, "upstream-report.log");
     const shown = report.slice(0, REPORT_LINES_MAX);
     const hidden = report.length - shown.length;
-    const message = `fork sync: ${shown.join("\n")}${hidden > 0 ? `\n+${hidden} more, see ${logPath}` : ""}`;
+    const project = process.env.FORK_ESCALATE_PROJECT?.trim();
+    const prefix =
+      escalation && !project
+        ? `fork sync, failing since ${escalation.firstReported}: `
+        : "fork sync: ";
+    const message = `${prefix}${shown.join("\n")}${hidden > 0 ? `\n+${hidden} more, see ${logPath}` : ""}`;
     if (dryRun) console.log(message);
     else {
       NodeFS.appendFileSync(logPath, `${now.toISOString()}\n${report.join("\n")}\n`);
-      NodeChildProcess.execFileSync("t3", ["thread", "send", owner, "-"], { input: message });
+      if (escalation && project) {
+        const brief =
+          `The fork sync has failed since ${escalation.firstReported}. Its latest target is ${escalation.tag}. ` +
+          `Rebase main onto ${escalation.tag} as fork/README.md describes: resolve every conflict ` +
+          `keeping both sides' intent, prove every fork commit is on the result or covered upstream, ` +
+          `run check:changed, then push with --force-with-lease against the main you read.\n${message}`;
+        if (escalation.escalatedThread === null) {
+          const thread = NodeChildProcess.execFileSync(
+            "t3",
+            ["thread", "start", project, "-", "--title", `Fork sync onto ${escalation.tag}`],
+            { input: brief, encoding: "utf8" },
+          ).trim();
+          if (!thread) throw new Error("The fork sync escalation returned no thread ID.");
+          writeJson(failurePath, { ...escalation, escalatedThread: thread });
+        } else {
+          NodeChildProcess.execFileSync("t3", ["thread", "send", escalation.escalatedThread, "-"], {
+            input: brief,
+          });
+        }
+      } else {
+        NodeChildProcess.execFileSync("t3", ["thread", "send", owner, "-"], { input: message });
+      }
     }
-  }
-  if (escalation !== null && !dryRun) {
-    const open = escalation;
-    const project = process.env.FORK_ESCALATE_PROJECT;
-    const brief =
-      `The fork sync has failed to rebase main onto ${open.tag} since ${open.firstReported}, and ${owner} ` +
-      `has not acted. Rebase main onto ${open.tag} as fork/README.md describes: resolve every conflict ` +
-      `keeping both sides' intent, prove every fork commit is on the result or covered upstream, ` +
-      `run check:changed, then push with --force-with-lease against the main you read.\n${report.join("\n")}`;
-    let thread = open.escalatedThread;
-    if (project === undefined) {
-      // Nowhere else to go: the owner hears it again, marked as unanswered.
-      NodeChildProcess.execFileSync("t3", ["thread", "send", owner, "-"], {
-        input: `fork sync, unanswered since ${open.firstReported}: ${report[0] ?? ""}`,
-      });
-    } else if (thread !== null) {
-      NodeChildProcess.execFileSync("t3", ["thread", "send", thread, "-"], { input: brief });
-    } else {
-      // A new thread takes a seat with room, which the owner's thread may not have.
-      thread = NodeChildProcess.execFileSync(
-        "t3",
-        ["thread", "start", project, "-", "--title", `Fork sync onto ${open.tag}`],
-        { input: brief, encoding: "utf8" },
-      ).trim();
-    }
-    commits.push(() => writeJson(failurePath, { ...open, escalatedThread: thread }));
   }
   if (!dryRun) for (const commit of commits) commit();
   if (failed) process.exitCode = 1;
