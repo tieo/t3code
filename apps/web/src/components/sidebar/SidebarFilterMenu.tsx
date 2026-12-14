@@ -1,3 +1,4 @@
+import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import {
   hostFilterShowsProject,
@@ -15,7 +16,7 @@ import {
   ServerIcon,
   XIcon,
 } from "lucide-react";
-import { useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { create } from "zustand";
 
 import { cn } from "~/lib/utils";
@@ -23,16 +24,13 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { environmentCatalog } from "../../connection/catalog";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { textDirection } from "../../textDirection";
+import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import {
   Combobox,
-  ComboboxCollection,
   ComboboxEmpty,
-  ComboboxGroup,
-  ComboboxGroupLabel,
   ComboboxItem,
-  ComboboxList,
   ComboboxPopup,
   ComboboxSearchInput,
   ComboboxTrigger,
@@ -143,6 +141,14 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
     },
   ];
   const allItems = groups.flatMap((group) => group.items);
+  const [query, setQuery] = useState("");
+  const filter = ComboboxPrimitive.useFilter();
+  const controller = useVirtualizedCombobox();
+  const normalized = query.trim().normalize("NFC");
+  const filtered = !normalized
+    ? allItems
+    : allItems.filter((item) => filter.contains(item.label.normalize("NFC"), normalized));
+  const keys = filtered.map((item) => item.value);
   const hostNames = (project: SidebarProjectSnapshot) =>
     [
       ...new Set(
@@ -187,7 +193,9 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
   return (
     <Combobox<FilterItem, true>
       multiple
-      items={groups}
+      items={allItems}
+      filteredItems={filtered}
+      virtualized
       autoHighlight
       itemToStringLabel={(item) => item.label}
       isItemEqualToValue={(a, b) => a.value === b.value}
@@ -196,9 +204,15 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
       open={open}
       onOpenChange={(open, eventDetails) => {
         if (eventDetails.isCanceled) return;
+        if (!open) {
+          setQuery("");
+          controller.clearHighlight();
+          highlightedRef.current = null;
+        }
         setSidebarFilterMenuOpen(open);
       }}
-      onItemHighlighted={(item) => {
+      onItemHighlighted={(item, details) => {
+        controller.onItemHighlighted(open, item?.value, details);
         highlightedRef.current = item ?? null;
       }}
     >
@@ -217,6 +231,8 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
         finalFocus={(closeType) => closeType === "keyboard"}
       >
         <ComboboxSearchInput
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
           aria-label={gt`Filter hosts and projects`}
           placeholder={gt`Filter hosts and projects...`}
           onKeyDown={(event) => {
@@ -238,33 +254,47 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
           }}
         />
         <ComboboxEmpty>{gt`No matching hosts or projects.`}</ComboboxEmpty>
-        <ComboboxList aria-multiselectable scrollAreaClassName="max-h-[min(22rem,60vh)]">
-          {(group: FilterGroup) => (
-            <ComboboxGroup key={group.value} items={group.items}>
-              <ComboboxGroupLabel>{group.label}</ComboboxGroupLabel>
-              <ComboboxCollection>
-                {(item: FilterItem) => (
-                  <SidebarFilterRow
-                    key={item.value}
-                    item={item}
-                    isChosen={chosenValues.has(item.value)}
-                    hostsLabel={
-                      item.kind !== "project"
-                        ? null
-                        : item.onHiddenHosts
-                          ? hostNames(item.project)
-                          : props.projectHostsLabel(item.project)
-                    }
-                    onOnly={() => only(item)}
-                    onContextMenu={(event) => {
-                      if (item.kind === "project") props.onProjectContextMenu(event, item.project);
-                    }}
-                  />
+        <VirtualizedComboboxList
+          items={keys}
+          controller={controller}
+          searchQuery={query}
+          initialSelectedIndex={filtered.findIndex((item) => chosenValues.has(item.value))}
+          extraData={selected}
+          aria-multiselectable
+          renderItem={(_, index) => {
+            const item = filtered[index]!;
+            const heading =
+              filtered[index - 1]?.kind !== item.kind
+                ? groups.find((group) => group.items[0]?.kind === item.kind)?.label
+                : undefined;
+            return (
+              <div>
+                {heading && (
+                  <div className="px-2 pt-2 pb-1 font-medium text-muted-foreground text-xs">
+                    {heading}
+                  </div>
                 )}
-              </ComboboxCollection>
-            </ComboboxGroup>
-          )}
-        </ComboboxList>
+                <SidebarFilterRow
+                  index={index}
+                  count={keys.length}
+                  item={item}
+                  isChosen={chosenValues.has(item.value)}
+                  hostsLabel={
+                    item.kind !== "project"
+                      ? null
+                      : item.onHiddenHosts
+                        ? hostNames(item.project)
+                        : props.projectHostsLabel(item.project)
+                  }
+                  onOnly={() => only(item)}
+                  onContextMenu={(event) => {
+                    if (item.kind === "project") props.onProjectContextMenu(event, item.project);
+                  }}
+                />
+              </div>
+            );
+          }}
+        />
         <div className="flex items-center gap-1.5 border-t border-border/70 px-3 py-1.5 text-xs text-muted-foreground">
           <Kbd>Enter</Kbd>
           <span>{gt({ context: "filter key hint" })`toggle`}</span>
@@ -283,6 +313,8 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
 }
 
 function SidebarFilterRow(props: {
+  index: number;
+  count: number;
   item: FilterItem;
   isChosen: boolean;
   hostsLabel: string | null;
@@ -301,6 +333,9 @@ function SidebarFilterRow(props: {
     );
   return (
     <ComboboxItem
+      index={props.index}
+      aria-posinset={props.index + 1}
+      aria-setsize={props.count}
       value={item}
       selectedFill={false}
       className="group/filter-row"
@@ -319,6 +354,7 @@ function SidebarFilterRow(props: {
         <HostConnectionIcon host={item.host} className="size-4" />
       ) : (
         <ProjectFavicon
+          defer
           project={item.project}
           fallbackProjects={groupIconFallbacks(item.project.memberProjects, item.project)}
           className="size-4 shrink-0"
