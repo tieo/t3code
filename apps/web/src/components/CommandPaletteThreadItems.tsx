@@ -125,6 +125,7 @@ type PaletteActiveThread = {
  * threads alone and keep their identity while the query changes.
  */
 function useThreadActionItems(input: {
+  readonly query: string;
   readonly activeThread: PaletteActiveThread | null;
   readonly runThread: (thread: SidebarThreadSummary) => Promise<void>;
 }) {
@@ -133,6 +134,10 @@ function useThreadActionItems(input: {
   const gt = useGT();
   const { chosen: hostScope } = useHostScope();
   const allThreads = useVisibleThreadShells();
+  const query = input.query.trim();
+  const exactThreadId = query
+    ? allThreads.find((thread) => thread.handoff?.state === "departed" && thread.id === query)?.id
+    : undefined;
   const threads =
     hostScope.length === 0
       ? allThreads
@@ -144,6 +149,7 @@ function useThreadActionItems(input: {
   return buildThreadActionItems(
     {
       threads,
+      exactThreadId,
       ...(environments.length > 1
         ? {
             environmentLabelOf: (thread: (typeof threads)[number]) =>
@@ -243,7 +249,7 @@ export function useCommandPaletteThreadItems(input: {
       params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
     });
   });
-  const threadItems = useThreadActionItems({ activeThread, runThread });
+  const threadItems = useThreadActionItems({ activeThread, runThread, query: threadSearchQuery });
 
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
   const itemForMatch = (match: EnvironmentThreadSearchMatch) =>
