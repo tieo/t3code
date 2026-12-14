@@ -1850,3 +1850,55 @@ it("applies the same pool, alias and freshness rules to picker badges and seat m
   expect(usageReadingsShowFull(seat, "claude-opus-5-5", now + 1000)).toBe(true);
   expect(usageReadingsShowFull(seat, "claude-opus-5-5", now + 3600000)).toBe(false);
 });
+
+it("keeps Gemini available when only the Antigravity third party week is full", () => {
+  const checkedAt = "2026-12-14T12:14:46.616Z";
+  const at = Date.parse(checkedAt);
+  const windows = [
+    {
+      id: "gemini-5h",
+      kind: "session",
+      label: "Gemini Models · 5-hour",
+      usedPercent: 0,
+      resetsAt: "2026-12-14T17:14:48.000Z",
+      windowDurationMins: 300,
+    },
+    {
+      id: "gemini-weekly",
+      kind: "weekly",
+      label: "Gemini Models · Weekly",
+      usedPercent: 0.05061626434326172,
+      resetsAt: "2026-12-21T00:34:56.000Z",
+      windowDurationMins: 10080,
+    },
+    {
+      id: "3p-5h",
+      kind: "session",
+      label: "Claude and GPT models · 5-hour",
+      usedPercent: 0,
+      windowDurationMins: 300,
+    },
+    {
+      id: "3p-weekly",
+      kind: "weekly",
+      label: "Claude and GPT models · Weekly",
+      usedPercent: 100,
+      resetsAt: "2026-12-15T16:26:41.000Z",
+      windowDurationMins: 10080,
+    },
+  ] as const;
+  const seat = (includeThirdParty: boolean) =>
+    provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      usageLimits: {
+        checkedAt,
+        windows: includeThirdParty
+          ? windows
+          : windows.filter((entry) => !entry.id.startsWith("3p-")),
+      },
+    });
+  expect(usageReadingsShowFull(seat(false), "gemini-4-neon", at)).toBe(false);
+  expect(usageReadingsShowFull(seat(true), "gemini-4-neon", at)).toBe(false);
+  expect(usageReadingsShowFull(seat(true), "claude-opus-5-5", at)).toBe(true);
+  expect(usageReadingsShowFull(seat(false), "claude-opus-5-5", at)).toBe(false);
+});
