@@ -503,7 +503,9 @@ it.effect.each(["root", "nested", "worktree"] as const)(
       const statusCwd = location === "nested" ? path.join(cwd, "nested") : cwd;
       yield* fs.makeDirectory(statusCwd, { recursive: true });
 
-      const result = yield* TestClock.withLive(driver.statusDetailsLocal(statusCwd).pipe(Effect.result));
+      const result = yield* TestClock.withLive(
+        driver.statusDetailsLocal(statusCwd).pipe(Effect.result),
+      );
       assert.isTrue(Result.isFailure(result));
       if (Result.isFailure(result)) assert.include(result.failure.detail, "index is locked");
       assert.isFalse(yield* fs.exists(runsPath));
@@ -514,11 +516,13 @@ it.effect.each(["root", "nested", "worktree"] as const)(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
           exists: (file) =>
-            fs.exists(file).pipe(
-              Effect.tap((exists) =>
-                exists && file.endsWith("index.lock") ? fs.remove(lockPath) : Effect.void,
+            fs
+              .exists(file)
+              .pipe(
+                Effect.tap((exists) =>
+                  exists && file.endsWith("index.lock") ? fs.remove(lockPath) : Effect.void,
+                ),
               ),
-            ),
         }),
       );
       const status = yield* TestClock.withLive(reader.statusDetailsLocal(statusCwd));
