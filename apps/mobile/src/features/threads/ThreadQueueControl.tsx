@@ -266,7 +266,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
       {workflow?.isHeld && queuedRuns.length > 0 ? (
-        <View className="gap-2 py-3">
+        <View className="gap-2 px-5 py-3">
           <Text className="text-sm text-foreground-muted">
             <T>Queue paused</T>
           </Text>
