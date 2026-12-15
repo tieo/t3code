@@ -527,6 +527,7 @@ it.each([
 });
 
 function makeLocalCommandHarness(input: {
+  readonly threadId?: ThreadId;
   readonly text: string;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
@@ -593,7 +594,7 @@ function makeLocalCommandHarness(input: {
 }) {
   const settledRuns: Array<string> = [];
   const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
-  const threadId = ThreadId.make("thread-native-account-command");
+  const threadId = input.threadId ?? ThreadId.make("thread-native-account-command");
   const runId = RunId.make("run-native-account-command");
   const rootNodeId = NodeId.make("root-native-account-command");
   const attemptId = RunAttemptId.make("attempt-native-account-command");
@@ -2373,6 +2374,24 @@ effectIt.effect.each([
       },
     );
     expect(source).toBe(input.source);
+  }),
+);
+
+effectIt.effect("keeps the workspace role out of ordinary prompts and stored user text", () =>
+  Effect.gen(function* () {
+    const text = "What needs me?";
+    for (const id of ["thread:workspace-assistant:1", "thread-native-account-command"]) {
+      const harness = makeLocalCommandHarness({
+        text,
+        threadId: ThreadId.make(id),
+        sideChat: { contextRun: "delivered" },
+      });
+      yield* harness.start;
+      const turn = harness.startTurn.mock.calls[0]![0];
+      expect(turn.message.text.slice(turn.inlineContextLength)).toBe(text);
+      expect(turn.message.text.includes("<workspace_assistant")).toBe(id.endsWith(":1"));
+      expect(harness.startRootRun.mock.calls[0]?.[0].message.text).toBe(text);
+    }
   }),
 );
 
