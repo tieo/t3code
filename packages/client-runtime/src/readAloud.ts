@@ -586,7 +586,7 @@ export function createReadAloudController(
         void next.finished.catch(() => {});
         await waitForResume();
         if (active !== owner) return;
-        do {
+        for (;;) {
           starting = true;
           await next.play();
           if (active !== owner) return;
@@ -596,7 +596,7 @@ export function createReadAloudController(
             await waitForResume();
             if (active !== owner) return;
           } else break;
-        } while (active === owner);
+        }
         publish({ id, status: "playing" });
         await next.finished;
         if (active !== owner) return;
