@@ -69,16 +69,22 @@ export const ProviderSignIn = Schema.Struct({
 });
 export type ProviderSignIn = typeof ProviderSignIn.Type;
 
-export const ProviderSignInAction = Schema.Literals(["start", "respond", "status", "cancel"]);
+export const ProviderSignInAction = Schema.Literals([
+  "start",
+  "verify-existing",
+  "respond",
+  "status",
+  "cancel",
+]);
 export type ProviderSignInAction = typeof ProviderSignInAction.Type;
 
 export const ProviderSignInInput = Schema.Struct({
   action: ProviderSignInAction,
-  /** For `start`. */
+  /** For `start` and `verify-existing`. */
   instanceId: Schema.optionalKey(ProviderInstanceId),
   /** The provider's sign-in method, such as `claudeai` or `console`; default for `start`. */
   methodId: Schema.optionalKey(SignInId),
-  /** For `start`: the account the instance's home was named for. */
+  /** The account the instance's home was named for. Required for `verify-existing`. */
   expectEmail: Schema.optionalKey(Email),
   /** For `respond`, `status` and `cancel`. */
   authId: Schema.optionalKey(SignInId),

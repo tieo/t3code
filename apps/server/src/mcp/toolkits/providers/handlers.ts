@@ -49,6 +49,13 @@ export const layer = McpToolAccess.toLayer(ProvidersToolkit, {
             })
             .pipe(Effect.mapError(toFailure));
         }
+        case "verify-existing": {
+          if (input.instanceId === undefined) return yield* missing(input.action, "instanceId");
+          if (input.expectEmail === undefined) return yield* missing(input.action, "expectEmail");
+          return yield* signIn
+            .verifyExisting({ instanceId: input.instanceId, expectEmail: input.expectEmail })
+            .pipe(Effect.mapError(toFailure));
+        }
         case "respond": {
           if (input.authId === undefined) return yield* missing("respond", "authId");
           if (input.code === undefined) return yield* missing("respond", "code");

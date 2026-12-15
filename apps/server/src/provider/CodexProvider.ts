@@ -246,7 +246,7 @@ export function codexPlanLabel(planType: string | null | undefined): string | un
   }
 }
 
-function codexAccountEmail(account: CodexSchema.V2GetAccountResponse["account"]) {
+export function codexAccountEmail(account: CodexSchema.V2GetAccountResponse["account"]) {
   if (!account || account.type !== "chatgpt") return undefined;
   return account.email;
 }
