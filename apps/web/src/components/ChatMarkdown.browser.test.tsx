@@ -80,18 +80,19 @@ vi.mock(import("../state/server"), async (original) => {
   };
 });
 vi.mock(import("../state/session"), async (original) => {
+  const actual = await original();
   const { AuthStandardClientScopes } = await import("@t3tools/contracts");
   const granted = new Set<string>(AuthStandardClientScopes);
   const hasScope = (environmentId: unknown, scope: string) =>
     environmentId !== null && granted.has(scope);
   return {
-    ...(await original()),
+    ...actual,
     useEnvironmentScope: hasScope as never,
     readEnvironmentScope: hasScope as never,
     readPreparedConnection: ((environmentId: string) =>
       environmentId === "workspace"
         ? { httpBaseUrl: "https://work.example.test/relay/work" }
-        : null) as never,
+        : actual.readPreparedConnection(environmentId as EnvironmentId)) as never,
   };
 });
 const deniedEnvironmentId = vi.hoisted(() => "denied-environment");

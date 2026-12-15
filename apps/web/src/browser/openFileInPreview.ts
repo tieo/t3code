@@ -110,7 +110,7 @@ export async function openUrlInPreview<E>(input: {
   });
 }
 
-export async function openFileInPreview<AssetError, PreviewError>(input: {
+interface BrowserFileUrlInput<AssetError> {
   readonly threadRef: ScopedThreadRef;
   readonly filePath: string;
   readonly workspaceRoot: string | undefined;
@@ -119,23 +119,11 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
     readonly environmentId: EnvironmentId;
     readonly input: { readonly resource: AssetResource };
   }) => Promise<AtomCommandResult<AssetCreateUrlResult, AssetError>>;
-  readonly openPreview: OpenPreviewMutation<PreviewError>;
-}): Promise<
-  AtomCommandResult<
-    void,
-    AssetError | PreviewError | BrowserPreviewUnavailableError | BrowserSettingsReadError
-  >
-> {
-  if (!isPreviewAvailableFor(input.threadRef.environmentId)) {
-    return AsyncResult.failure(
-      Cause.fail(
-        new BrowserPreviewUnavailableError({
-          message: m(msg("The integrated browser is unavailable in this runtime.")),
-        }),
-      ),
-    );
-  }
-  const hostRef = rightPanelHostRef(input.threadRef);
+}
+
+export async function resolveBrowserFileUrl<AssetError>(
+  input: BrowserFileUrlInput<AssetError>,
+): Promise<AtomCommandResult<string, AssetError>> {
   const insideWorkspace =
     mediaFileReference(input.filePath, input.workspaceRoot).relativePath !== undefined;
   const assetResult = await input.createAssetUrl({
@@ -157,9 +145,34 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
       Cause.die(new Error("The environment returned an invalid asset URL.")),
     );
   }
+  return AsyncResult.success(assetUrl);
+}
+
+export async function openFileInPreview<AssetError, PreviewError>(
+  input: BrowserFileUrlInput<AssetError> & {
+    readonly openPreview: OpenPreviewMutation<PreviewError>;
+  },
+): Promise<
+  AtomCommandResult<
+    void,
+    AssetError | PreviewError | BrowserPreviewUnavailableError | BrowserSettingsReadError
+  >
+> {
+  if (!isPreviewAvailableFor(input.threadRef.environmentId)) {
+    return AsyncResult.failure(
+      Cause.fail(
+        new BrowserPreviewUnavailableError({
+          message: m(msg("The integrated browser is unavailable in this runtime.")),
+        }),
+      ),
+    );
+  }
+  const hostRef = rightPanelHostRef(input.threadRef);
+  const target = await resolveBrowserFileUrl(input);
+  if (target._tag === "Failure") return AsyncResult.failure(target.cause);
   return openUrlInPreview({
     threadRef: hostRef,
-    url: assetUrl,
+    url: target.value,
     openPreview: input.openPreview,
   });
 }

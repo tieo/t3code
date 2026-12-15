@@ -149,7 +149,7 @@ import {
   resolveMarkdownFileHostPath,
 } from "../markdownFileHostPath";
 import { isElectron } from "../env";
-import { readLocalApi } from "../localApi";
+import { openResolvedWebLink, readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
@@ -204,6 +204,7 @@ import { isPreviewSupportedInRuntime } from "../previewStateStore";
 import {
   isBrowserPreviewFile,
   openFileInPreview,
+  resolveBrowserFileUrl,
   openUrlInPreview,
   BrowserPreviewUnavailableError,
   isBrowserSettingsReadError,
@@ -753,6 +754,7 @@ function useChatMarkdownState(
     isMacOS,
     serverBrowser,
   } = useAtomValue(markdownServerConfigFieldsAtom(environmentId));
+  const canReadFileLinks = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
   const canPreviewFiles =
     threadRef !== undefined &&
     canOperatePreview &&
@@ -1046,6 +1048,21 @@ function useChatMarkdownState(
         cwd,
         findWorkspaceMatch: () => findWorkspaceFileMatch(fileLinkMeta),
       });
+    const openInNewTab = () =>
+      openResolvedWebLink(async () => {
+        const source = threadRef && readPreparedConnection(threadRef.environmentId);
+        if (!threadRef || !source) throw new Error(gt`Environment is not connected.`);
+        const { absolutePath } = await resolveHostPath();
+        const result = await resolveBrowserFileUrl({
+          threadRef,
+          filePath: absolutePath,
+          workspaceRoot: cwd,
+          httpBaseUrl: source.httpBaseUrl,
+          createAssetUrl,
+        });
+        if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+        return result.value;
+      });
     const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
     const canOpenApp =
       environmentId !== null &&
@@ -1141,6 +1158,11 @@ function useChatMarkdownState(
                   cwd,
                   resolveHostPath().then(({ absolutePath }) => absolutePath),
                 )
+            : undefined
+        }
+        onOpenInNewTab={
+          threadRef && canReadFileLinks && isBrowserPreviewFile(fileLinkMeta.filePath)
+            ? openInNewTab
             : undefined
         }
         onOpenInBrowser={

@@ -51,6 +51,7 @@ interface MarkdownFileLinkProps {
   resolveDragPath: () => Promise<string>;
   resolveCopyPaths: () => Promise<ReturnType<typeof markdownFileCopyPaths>>;
   openInEditorMenuLabel: string;
+  onOpenInNewTab?: (() => Promise<void>) | undefined;
   onOpenInBrowser?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenMedia?: (() => void) | undefined;
   onReveal?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
@@ -78,6 +79,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   onOpenInPanel,
   openInEditorMenuLabel,
   onOpenInBrowser,
+  onOpenInNewTab,
   onOpenMedia,
   onReveal,
   revealLabel,
@@ -136,6 +138,19 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       return;
     }
     handleOpenInEditor();
+  };
+
+  const handleOpenInNewTab = () => {
+    void onOpenInNewTab?.().catch((cause: unknown) => {
+      reportMarkdownActionFailure({ operation: "open-file-in-new-tab", target: targetPath }, cause);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Unable to open file in browser`,
+          description: cause instanceof Error ? cause.message : gt`An error occurred.`,
+        }),
+      );
+    });
   };
 
   const handleOpenInBrowser = () => {
@@ -269,6 +284,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
           ...(onOpenInBrowser
             ? ([{ id: "open-in-browser", label: gt`Open in integrated browser` }] as const)
             : []),
+          ...(onOpenInNewTab
+            ? ([{ id: "open-in-new-tab", label: gt`Open in new tab` }] as const)
+            : []),
           ...(onReveal && revealLabel ? ([{ id: "reveal", label: revealLabel }] as const) : []),
           ...(onDownload && !isDirectory
             ? ([
@@ -291,6 +309,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       }
       if (clicked === "open-in-browser") {
         handleOpenInBrowser();
+        return;
+      }
+      if (clicked === "open-in-new-tab") {
+        handleOpenInNewTab();
         return;
       }
       if (clicked === "reveal") {
@@ -379,7 +401,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       }}
       onAuxClick={(event) => {
         // Middle-clicking an <a> skips onClick and would open href as a broken app route.
-        if (event.button === 1) event.preventDefault();
+        if (event.button !== 1) return;
+        event.preventDefault();
+        if (onOpenInNewTab) handleOpenInNewTab();
       }}
       onContextMenu={handleContextMenu}
       onKeyDown={openContextMenuFromKeyboard}
@@ -453,6 +477,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.onOpenInPanel === next.onOpenInPanel &&
     previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
     previous.onOpenInBrowser === next.onOpenInBrowser &&
+    previous.onOpenInNewTab === next.onOpenInNewTab &&
     previous.onOpenMedia === next.onOpenMedia &&
     previous.onReveal === next.onReveal &&
     previous.resolveCopyPaths === next.resolveCopyPaths &&

@@ -14,6 +14,35 @@ import { m } from "./i18n/messages";
 
 let cachedApi: LocalApi | undefined;
 
+export async function openResolvedWebLink(target: string | (() => Promise<string>)): Promise<void> {
+  const cannotOpen = () => new Error(m(msg("Unable to open link.")));
+  if (window.desktopBridge) {
+    if (!(await window.desktopBridge.openExternal(
+      typeof target === "string" ? target : await target(),
+    ))) throw cannotOpen();
+    return;
+  }
+
+  if (typeof target === "string" && !isWebUrl(target)) throw cannotOpen();
+
+  // Open during the click, before a file grant or other async URL resolution starts.
+  const opened = window.open("", "_blank");
+  if (!opened) throw cannotOpen();
+  opened.opener = null;
+  try {
+    const url = typeof target === "string" ? target : await target();
+    if (!isWebUrl(url) || opened.closed) throw cannotOpen();
+    const link = opened.document.createElement("a");
+    link.href = url;
+    link.rel = "noreferrer";
+    opened.document.body.append(link);
+    link.click();
+  } catch (error) {
+    opened.close();
+    throw error;
+  }
+}
+
 export function createLocalApi(): LocalApi {
   return {
     dialogs: {
@@ -26,27 +55,7 @@ export function createLocalApi(): LocalApi {
       },
     },
     shell: {
-      openExternal: async (url) => {
-        if (window.desktopBridge) {
-          const opened = await window.desktopBridge.openExternal(url);
-          if (!opened) {
-            throw new Error(m(msg("Unable to open link.")));
-          }
-          return;
-        }
-
-        if (!isWebUrl(url)) throw new Error(m(msg("Unable to open link.")));
-        // `noopener` makes open() return null even on success, so open a blank tab to detect a
-        // blocked pop-up, then navigate it through a `noreferrer` link to keep our origin private.
-        const opened = window.open("", "_blank");
-        if (!opened) throw new Error(m(msg("Unable to open link.")));
-        opened.opener = null;
-        const link = opened.document.createElement("a");
-        link.href = url;
-        link.rel = "noreferrer";
-        opened.document.body.append(link);
-        link.click();
-      },
+      openExternal: openResolvedWebLink,
       openSystemSettings: async (pane) => {
         if (!window.desktopBridge) {
           throw new Error(m(msg("Unable to open System Settings.")));
