@@ -133,25 +133,31 @@ describe("personal settings sync", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("stops before posting when peer identity cannot be verified", () => {
-    const { layer, attempts, merges } = harness({
+  it.effect("recovers a peer restart on the next exchange without a warning", () => {
+    const { layer, attempts, merges, warnings } = harness({
       seed: PEER,
       status: 200,
       failures: ["unreachable"],
     });
     return Effect.gen(function* () {
-      yield* PersonalSettingsSync;
+      const sync = yield* PersonalSettingsSync;
       yield* TestClock.adjust(0);
       expect(attempts).toEqual(["resolve"]);
       expect(merges).toEqual([]);
+      expect((yield* sync.status)[0]?.problem).toContain("could not be reached");
+      yield* TestClock.adjust("1 minute");
+      expect(attempts).toEqual(["resolve", "post"]);
+      expect(merges).toEqual([PEER]);
+      expect((yield* sync.status)[0]?.problem).toBeNull();
+      expect(warnings.filter((message) => message.includes("did not sync"))).toHaveLength(0);
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("stops after one transport retry and reports a persistent failure", () => {
+  it.effect("warns once when a transport outage lasts through the next sync interval", () => {
     const { layer, attempts, merges, warnings } = harness({
       seed: PEER,
       status: 200,
-      failures: ["transport", "transport"],
+      failures: ["transport", "transport", "unreachable", "unreachable"],
     });
     return Effect.gen(function* () {
       const sync = yield* PersonalSettingsSync;
@@ -159,6 +165,11 @@ describe("personal settings sync", () => {
       expect(attempts).toEqual(["post", "post"]);
       expect(merges).toEqual([]);
       expect((yield* sync.status)[0]?.problem).toContain("could not be reached");
+      expect(warnings.filter((message) => message.includes("did not sync"))).toHaveLength(0);
+      yield* TestClock.adjust("1 minute");
+      expect(attempts).toEqual(["post", "post", "resolve"]);
+      expect(warnings.filter((message) => message.includes("did not sync"))).toHaveLength(1);
+      yield* TestClock.adjust("1 minute");
       expect(warnings.filter((message) => message.includes("did not sync"))).toHaveLength(1);
       yield* sync.syncNow;
       expect(merges).toEqual([PEER]);
