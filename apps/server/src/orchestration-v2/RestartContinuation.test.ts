@@ -1172,6 +1172,8 @@ it.effect("only continues an automatic review if it has recoverable work", () =>
       type: "user_message",
       runId,
       status: "completed",
+      attachments: [],
+      text: "Check open work.",
     } as const;
     const calls = [
       { type: "dynamic_tool", status: "completed", toolName: "t3-code.info_item_list" },
@@ -1218,7 +1220,10 @@ it.effect("only continues an automatic review if it has recoverable work", () =>
           Layer.merge(
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getThreadRecords: () => Effect.succeed(projection),
-              recoverDelegatedTask: () => Effect.sync(() => { cleanupCalls += 1; }),
+              recoverDelegatedTask: () =>
+                Effect.sync(() => {
+                  cleanupCalls += 1;
+                }),
               dispatch: () =>
                 Effect.sync(() => {
                   continuations += 1;

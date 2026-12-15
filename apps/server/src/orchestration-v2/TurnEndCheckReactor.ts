@@ -26,7 +26,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
-const PUSH_MESSAGE_PREFIX = "message:turn-end-check:";
+import { PUSH_MESSAGE_PREFIX } from "./TurnEndCheckIdentity.ts";
 // Hooks may keep a session working on purpose; this bounds how long they can hold it.
 const MAX_CONSECUTIVE_PUSHES = 3;
 const HOOKS_ENV = "T3CODE_TURN_END_HOOKS";
@@ -198,7 +198,9 @@ export function firstSighting(limit: number): (runId: string) => boolean {
 /** A restart wrapper does not reset automatic check depth. */
 export function recoveredMessageId(
   run: Pick<OrchestrationV2Run, "userMessageId" | "restartContinuationOfRunId">,
-  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "userMessageId" | "restartContinuationOfRunId">>,
+  runs: ReadonlyArray<
+    Pick<OrchestrationV2Run, "id" | "userMessageId" | "restartContinuationOfRunId">
+  >,
 ): string {
   let source = run;
   for (let depth = 0; depth < MAX_CONSECUTIVE_PUSHES; depth += 1) {
@@ -324,10 +326,7 @@ const make = Effect.gen(function* () {
         ["messages", "runs", "turnItems"],
         { messageRoles: ["assistant"], messageRunIds: [run.id], turnItemRunId: run.id },
       );
-      const depth = checkDepth(
-        recoveredMessageId(run, records.runs),
-        records.turnItems,
-      );
+      const depth = checkDepth(recoveredMessageId(run, records.runs), records.turnItems);
       if (depth >= MAX_CONSECUTIVE_PUSHES || (depth > 0 && hooks.length === 0)) return;
       const thread = records.thread;
       if (thread.archivedAt !== null || thread.deletedAt !== null) return;

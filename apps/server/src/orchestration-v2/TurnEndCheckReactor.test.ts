@@ -210,9 +210,10 @@ it("continues the prior check depth through restart wrappers", () => {
   };
   assert.strictEqual(checkDepth(recoveredMessageId(recovered, [opening]), runItems([])), 1);
   assert.strictEqual(
-    checkDepth(recoveredMessageId(recovered, [opening]), runItems([
-      { type: "user_message", inputIntent: "steer", createdBy: "user" },
-    ])),
+    checkDepth(
+      recoveredMessageId(recovered, [opening]),
+      runItems([{ type: "user_message", inputIntent: "steer", createdBy: "user" }]),
+    ),
     0,
   );
 });

@@ -21,7 +21,7 @@ import type {
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
-import { turnCheckOf } from "./TurnEndCheckReactor.ts";
+import { PUSH_MESSAGE_PREFIX } from "./TurnEndCheckIdentity.ts";
 import {
   type BackgroundWorkLossCause,
   CHECK_BEFORE_REPEAT_PROMPT,
@@ -335,7 +335,7 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     if (
       sourceMessage?.createdBy === "agent" &&
       sourceMessage.creationSource === "server" &&
-      turnCheckOf(sourceMessage.id) !== null &&
+      sourceMessage.id.startsWith(PUSH_MESSAGE_PREFIX) &&
       source.delegatedTaskId === undefined &&
       source.outputSchema === undefined &&
       note.work.length === 0 &&
