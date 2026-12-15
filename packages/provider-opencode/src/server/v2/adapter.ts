@@ -75,6 +75,12 @@ import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import {
+  isFreshContextPrefixTurn,
+  makeContextPrefixReporter,
+  observeContextPrefixComponent,
+} from "@t3tools/provider-core/server/contextPrefixEvidence";
 import {
   formatUserInstructions,
   OPENCODE_INSTRUCTION_SOURCES,
@@ -907,6 +913,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const crypto = yield* Digest.Digest;
   const driver = OPENCODE_PROVIDER;
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
   let nativeGoalSupport: boolean | undefined;
   const mcpServerNameFor = (threadId: string) =>
     t3McpServerName(threadId).pipe(Effect.provideService(Digest.Digest, crypto));
@@ -951,6 +960,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const trimmed = normalized.replace(/\/+$/, "");
       return trimmed.length === 0 ? "/" : trimmed;
     };
+    const reportContextPrefix = prefixLogger
+      ? makeContextPrefixReporter(prefixLogger, {
+          driver,
+          instanceId,
+          providerSessionId: input.providerSessionId,
+        })
+      : undefined;
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
@@ -4869,7 +4885,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 turnInput.threadId,
               ),
             );
-      const instructions = [
+      const runtimeParts = [
         buildRuntimeInstructions({
           agentFeedback: mcpAvailable ? (turnInput.agentFeedback ?? "off") : "off",
           harness: "OpenCode",
@@ -4884,10 +4900,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         mcpAvailable
           ? 'To wait for a background shell you started (tests, a build), call `t3_background_wait` with `taskIds: ["<shellId>"]` before you end your turn. If it ends only after the user acts, such as approving a sign-in link you sent, also pass `needsUserAction: true`. Do not mark work you leave running, or PRs.'
           : undefined,
-        state.userInstructions,
-      ]
-        .filter((part) => part !== undefined && part.length > 0)
-        .join("\n\n");
+      ].filter((part): part is string => part !== undefined && part.length > 0);
+      const appliedRules = state.userInstructions === "" ? [] : [state.userInstructions];
+      const instructions = [...runtimeParts, ...appliedRules].join("\n\n");
       if (instructions !== state.instructions) {
         yield* client.session.instructions.entry.put({
           sessionID: Session.ID.make(sessionId),
@@ -4895,6 +4910,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           value: instructions,
         });
         state.instructions = instructions;
+      }
+      if (reportContextPrefix !== undefined && isFreshContextPrefixTurn(turnInput)) {
+        yield* reportContextPrefix(turnInput, "fresh-session", {
+          runtimeInstructions: observeContextPrefixComponent(runtimeParts),
+          appliedRuleFiles: observeContextPrefixComponent(appliedRules),
+        });
       }
     });
 
@@ -5298,6 +5319,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
+      ...(reportContextPrefix === undefined ? {} : { recordsContextPrefix: "fresh" as const }),
       get providerSession() {
         return session;
       },

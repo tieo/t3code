@@ -12,6 +12,7 @@ import type {
 import * as Effect from "effect/Effect";
 
 import type { EventNdjsonLogger } from "./ProviderEventLoggers.ts";
+import type { ProviderAdapterV2TurnInput } from "./ProviderAdapter.ts";
 
 const MAX_COMPONENT_BYTES = 512 * 1_024;
 const MAX_COMPONENT_PARTS = 128;
@@ -55,6 +56,25 @@ interface ContextPrefixIdentity {
   readonly compactionItemId?: string;
   readonly stage: "fresh-session" | "after-compaction";
   readonly reportedContextTokens?: number;
+}
+
+export function isFreshContextPrefixTurn(turn: ProviderAdapterV2TurnInput): boolean {
+  return (
+    turn.providerTurnOrdinal === 1 && turn.nativeThreadHasTurns !== true && turn.resume !== true
+  );
+}
+
+export function observeSubmittedHandoff(
+  turn: ProviderAdapterV2TurnInput,
+  submittedTexts: ReadonlyArray<string>,
+): ContextPrefixObservation | undefined {
+  const length = turn.inlineContextLength;
+  if (length === undefined || length <= 0) return undefined;
+  if (length > MAX_COMPONENT_BYTES) return { state: "unavailable", reason: "over-limit" };
+  const text = turn.message.text.slice(0, length);
+  return submittedTexts.some((part) => part.startsWith(text))
+    ? observeContextPrefixComponent([text])
+    : undefined;
 }
 
 export function observeContextPrefixComponent(
@@ -139,7 +159,7 @@ export function makeContextPrefixReporter(
     turn: Pick<ContextPrefixIdentity, "threadId" | "runId" | "attemptId">,
     stage: ContextPrefixIdentity["stage"],
     observations: Parameters<typeof contextPrefixEvidence>[1],
-    reportedContextTokens?: number,
+    compaction?: Pick<ContextPrefixIdentity, "compactionItemId" | "reportedContextTokens">,
   ) =>
     Effect.suspend(() =>
       logger.write(
@@ -150,7 +170,7 @@ export function makeContextPrefixReporter(
             runId: turn.runId,
             attemptId: turn.attemptId,
             stage,
-            ...(reportedContextTokens === undefined ? {} : { reportedContextTokens }),
+            ...compaction,
           },
           observations,
         ),

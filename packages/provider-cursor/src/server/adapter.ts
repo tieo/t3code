@@ -67,6 +67,12 @@ import {
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import {
+  isFreshContextPrefixTurn,
+  makeContextPrefixReporter,
+  observeContextPrefixComponent,
+} from "@t3tools/provider-core/server/contextPrefixEvidence";
 import {
   CURSOR_INSTRUCTION_SOURCES,
   formatUserInstructions,
@@ -1120,6 +1126,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const adapterOptions = options;
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
   const apiKey = adapterOptions.environment.CURSOR_API_KEY?.trim() || undefined;
 
   return ProviderAdapter.ProviderAdapterV2.of({
@@ -1134,6 +1143,13 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
     openSession: Effect.fn("CursorAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const sessionScope = yield* Effect.scope;
+        const reportContextPrefix = prefixLogger
+          ? makeContextPrefixReporter(prefixLogger, {
+              driver: CursorAgentSdk.CURSOR_PROVIDER,
+              instanceId: adapterOptions.instanceId,
+              providerSessionId: input.providerSessionId,
+            })
+          : undefined;
         const createdAt = yield* DateTime.now;
         // Read once per session; they ride with the runtime notes, which follow compaction.
         const userInstructions =
@@ -3275,6 +3291,30 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 }),
               ),
             );
+            if (
+              reportContextPrefix !== undefined &&
+              resume === undefined &&
+              !compacted &&
+              isFreshContextPrefixTurn(turnInput)
+            ) {
+              const hasRuleFiles = userInstructions.length > 0;
+              yield* reportContextPrefix(
+                turnInput,
+                "fresh-session",
+                runtimeInstructions === undefined
+                  ? {}
+                  : {
+                      runtimeInstructions: observeContextPrefixComponent([
+                        hasRuleFiles
+                          ? runtimeInstructions.slice(0, -userInstructions.length - 2)
+                          : runtimeInstructions,
+                      ]),
+                      appliedRuleFiles: observeContextPrefixComponent(
+                        hasRuleFiles ? [userInstructions] : [],
+                      ),
+                    },
+              );
+            }
             // A resume sends no new instructions, and a native one still continues the stopped request.
             if (resume === undefined) {
               yield* Ref.set(told, {
@@ -3481,6 +3521,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           instanceId: adapterOptions.instanceId,
           driver: CursorAgentSdk.CURSOR_PROVIDER,
           providerSessionId: input.providerSessionId,
+          ...(reportContextPrefix === undefined ? {} : { recordsContextPrefix: "fresh" as const }),
           get providerSession() {
             const phase = startupPhase ?? (nextTurnLaunches() ? "launch" : undefined);
             return phase === undefined ? session : { ...session, startupPhase: phase };

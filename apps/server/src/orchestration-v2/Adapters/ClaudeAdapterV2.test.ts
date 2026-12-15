@@ -53,7 +53,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -10258,7 +10258,20 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   it.effect("shows automatic compaction before its boundary and completes the same item", () =>
     Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
+      const evidence: unknown[] = [];
+      const harness = yield* makeWakeHarness.pipe(
+        Effect.provideService(ProviderEventLoggers.ProviderEventLoggers, {
+          native: undefined,
+          canonical: {
+            filePath: "test",
+            write: (event) =>
+              Effect.sync(() => {
+                evidence.push(event);
+              }),
+            close: () => Effect.void,
+          },
+        }),
+      );
       const observeCompactions = Effect.fnUntraced(function* (uuid: string) {
         // A later notice receipt confirms the event subscriber consumed preceding updates.
         yield* Queue.offer(
@@ -10344,6 +10357,16 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.equal(completed.beforeTokenCount, 1500);
       assert.equal(completed.afterTokenCount, 400);
       assert.deepEqual(completed.completedAt, reported[1]?.completedAt);
+      expect(evidence).toContainEqual(
+        expect.objectContaining({
+          stage: "after-compaction",
+          compactionItemId: completed.id,
+          reportedContextTokens: 400,
+          components: expect.objectContaining({
+            compactionContext: { state: "unavailable", reason: "not-observed" },
+          }),
+        }),
+      );
 
       yield* harness.offerAndWait(
         claudeSdkFrame({
