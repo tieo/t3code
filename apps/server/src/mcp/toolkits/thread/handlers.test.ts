@@ -6,7 +6,7 @@ import { normalizeAnswerKeys, queueEntry } from "./handlers.ts";
 
 it("queueEntry cuts queued text at a whole grapheme", () => {
   const runId = RunId.make("run-1");
-  const entry = (text: string) =>
+  const entry = (text: string, held = false) =>
     queueEntry(
       {
         runs: [
@@ -15,6 +15,7 @@ it("queueEntry cuts queued text at a whole grapheme", () => {
             status: "queued",
             requestedAt: DateTime.makeUnsafe(0),
             userMessageId: MessageId.make("message-1"),
+            ...(held ? { queueHeld: true, queueHoldReason: "restart" } : {}),
           },
         ],
         messages: [{ id: MessageId.make("message-1"), text }],
@@ -27,6 +28,11 @@ it("queueEntry cuts queued text at a whole grapheme", () => {
   expect(entry(`${"a".repeat(999)}🇺🇸`)).toMatchObject({ text: "a".repeat(999), truncated: true });
   expect(entry(`${"a".repeat(999)}ကါ`)).toMatchObject({ text: "a".repeat(999), truncated: true });
   expect(entry("a".repeat(1000))).toMatchObject({ text: "a".repeat(1000), truncated: false });
+  expect(entry("Hold this until recovery", true)).toMatchObject({
+    position: 1,
+    queueHeld: true,
+    queueHoldReason: "restart",
+  });
 });
 
 it("normalizeAnswerKeys unwraps a quoted key only when it uniquely matches a question id", () => {
