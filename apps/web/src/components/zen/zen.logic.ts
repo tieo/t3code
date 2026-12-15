@@ -7,6 +7,7 @@ import type {
 import type { ZenItem } from "@t3tools/client-runtime/state/zen-queue";
 import type { OrchestrationV2ProjectedTurnItem, ScopedThreadRef } from "@t3tools/contracts";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
+import { markdownLinkLabels } from "@t3tools/shared/markdownLinks";
 import { compactDynamicToolOutput, htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 
@@ -130,6 +131,19 @@ export function readDecisionDetails(text: string, options: readonly string[]) {
     descriptions,
     certainty,
   };
+}
+
+export function zenQueueTitle(row: Pick<ZenOverviewRow, "top" | "title">): string | null {
+  const item = row.top;
+  if (!item?.text) return row.title;
+  const heading =
+    item.type === "decide"
+      ? (
+          readDecisionDetails(item.text, item.options ?? item.infoItem?.options ?? []) ??
+          readDecisionQuestion(item.text)
+        )?.heading
+      : undefined;
+  return markdownLinkLabels(heading ?? item.text);
 }
 
 export interface ZenTurnContent {
