@@ -335,6 +335,7 @@ export function seatMoveCommands(
     if (
       currentSeat === undefined ||
       !seatReady(currentSeat) ||
+      context.deadInstances?.includes(currentSeat.instanceId) ||
       limited.has(currentSeat.instanceId) ||
       seatModelRoom(currentSeat, current.model, nowMs)._tag === "full"
     )
@@ -347,6 +348,7 @@ export function seatMoveCommands(
     modelChanged &&
     currentSeat !== undefined &&
     seatReady(currentSeat) &&
+    !context.deadInstances?.includes(currentSeat.instanceId) &&
     roomBesideLimits(currentSeat, current.model, context, nowMs)._tag !== "full"
   )
     return [continueCommand(thread.id, thread.latestRunId)];
