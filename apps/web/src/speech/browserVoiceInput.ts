@@ -40,6 +40,7 @@ export function createBrowserVoiceInputPlatform(input: {
   readonly getStatusListener?: () => ((status: EnvironmentSpeechStatus) => void) | undefined;
   readonly getStreamingEnabled: () => boolean;
   readonly getMicrophoneId: () => string | Promise<string>;
+  readonly needsEchoCancellation?: () => boolean;
   readonly onLevel: (level: number) => void;
   readonly onText: (text: SpeechStreamText) => void;
   /** The environment's progress installing its model on first use; null once that is over. */
@@ -174,6 +175,7 @@ export function createAppleSpeechVoiceInputPlatform(input: {
   readonly hasAudioConsent: () => boolean;
   readonly getTranscriptionOptions: () => SpeechTranscriptionOptions;
   readonly getMicrophoneId: () => string | Promise<string>;
+  readonly needsEchoCancellation?: () => boolean;
   readonly onLevel: (level: number) => void;
   readonly onError: (message: string, code?: VoiceInputErrorCode) => void;
 }) {

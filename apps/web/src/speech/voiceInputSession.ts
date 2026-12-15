@@ -57,6 +57,7 @@ export type VoiceRecordingContext = {
 
 export type VoiceInputTarget = {
   readonly ownerKey: string;
+  readonly echoCancellation?: boolean | undefined;
   /** Names the draft in the indicator shown while its editor is off screen. */
   readonly label: string | null;
   /** A target that can outlive its editor (a thread draft) keeps recording when the owner changes. */
@@ -192,6 +193,7 @@ export class VoiceInputSession {
         };
       },
       getMicrophoneId: chooseRecordingMicrophone,
+      needsEchoCancellation: () => this.target?.echoCancellation === true,
       onLevel: (level: number) => {
         this.levelHistory.copyWithin(0, 1);
         this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
