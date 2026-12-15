@@ -21,6 +21,7 @@ import type {
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { turnCheckOf } from "./TurnEndCheckReactor.ts";
 import {
   type BackgroundWorkLossCause,
   CHECK_BEFORE_REPEAT_PROMPT,
@@ -331,6 +332,43 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
       projection.providerTurns,
       projection.attempts,
     );
+    if (
+      sourceMessage?.createdBy === "agent" &&
+      sourceMessage.creationSource === "server" &&
+      turnCheckOf(sourceMessage.id) !== null &&
+      source.delegatedTaskId === undefined &&
+      source.outputSchema === undefined &&
+      note.work.length === 0 &&
+      !projection.runtimeRequests.some((request) => request.status === "pending")
+    ) {
+      const { turnItems } = yield* threads.getThreadRecords(input.threadId, ["turnItems"], {
+        turnItemRunId: source.id,
+      });
+      const hasUnfinishedWork = turnItems.some((item) => {
+        switch (item.type) {
+          case "user_message":
+            return item.messageId !== source.userMessageId;
+          case "assistant_message":
+          case "reasoning":
+          case "system_notice":
+            return false;
+          case "command_execution":
+            return (
+              item.status !== "completed" ||
+              item.monitor === true ||
+              item.completionWake !== undefined ||
+              item.outputIndicatesFailure === true
+            );
+          case "dynamic_tool":
+          case "file_search":
+          case "web_search":
+            return item.status !== "completed";
+          default:
+            return true;
+        }
+      });
+      if (!hasUnfinishedWork) return;
+    }
     const noteText =
       note.work.length === 0
         ? undefined

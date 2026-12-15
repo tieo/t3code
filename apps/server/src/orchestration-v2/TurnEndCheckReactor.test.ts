@@ -1,3 +1,4 @@
+import { MessageId, RunId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 
 import {
@@ -9,6 +10,7 @@ import {
   mcpToolOf,
   parseHooks,
   pushDepth,
+  recoveredMessageId,
   assistantTextsOf,
   toolCallsOf,
   toolCallsWithin,
@@ -194,4 +196,23 @@ it("checks a steered turn like a fresh user turn", () => {
   assert.strictEqual(checkDepth(pushed, runItems([{ ...steer, createdBy: "agent" }])), 1);
   // Hooks judge the steer, the newest message the turn has to answer.
   assert.strictEqual(lastUserMessage(runItems([steer]))?.text, "and?");
+});
+
+it("continues the prior check depth through restart wrappers", () => {
+  const opening = {
+    id: RunId.make("run:doner"),
+    userMessageId: MessageId.make("message:turn-end-check:1:c=codeguard@kw2sixz3:thread:prior"),
+  };
+  const recovered = {
+    id: RunId.make("run:restart-doner"),
+    userMessageId: MessageId.make("message:restart-continuation:run:doner"),
+    restartContinuationOfRunId: opening.id,
+  };
+  assert.strictEqual(checkDepth(recoveredMessageId(recovered, [opening]), runItems([])), 1);
+  assert.strictEqual(
+    checkDepth(recoveredMessageId(recovered, [opening]), runItems([
+      { type: "user_message", inputIntent: "steer", createdBy: "user" },
+    ])),
+    0,
+  );
 });

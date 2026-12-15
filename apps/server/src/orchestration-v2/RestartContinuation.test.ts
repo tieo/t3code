@@ -1159,3 +1159,78 @@ it.effect("prepares independent continuations together and waits for durable wri
     yield* Fiber.join(fiber);
   }),
 );
+
+it.effect("only continues an automatic review if it has recoverable work", () =>
+  Effect.gen(function* () {
+    const base = makeProjection();
+    const checkId = MessageId.make("message:turn-end-check:1:c=codeguard@kw2sixz3:thread:prior");
+    const opened = {
+      id: checkId,
+      messageId: checkId,
+      createdBy: "agent",
+      creationSource: "server",
+      type: "user_message",
+      runId,
+      status: "completed",
+    } as const;
+    const calls = [
+      { type: "dynamic_tool", status: "completed", toolName: "t3-code.info_item_list" },
+      { type: "command_execution", status: "completed", exitCode: 0 },
+    ];
+    const review = {
+      ...base,
+      messages: [opened],
+      runs: [{ ...base.runs[0]!, userMessageId: checkId, status: "cancelled" }],
+      turnItems: [opened, ...calls],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const userMessage = MessageId.make("message:user:restart");
+    const genuineUserTurn = {
+      ...review,
+      messages: [{ ...opened, id: userMessage, createdBy: "user", creationSource: "web" }],
+      runs: [{ ...review.runs[0]!, userMessageId: userMessage }],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const withLaterMessage = {
+      ...review,
+      turnItems: [
+        ...review.turnItems,
+        { ...opened, messageId: userMessage, inputIntent: "steer", createdBy: "user" },
+      ],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const withReceipt = {
+      ...review,
+      runtimeRequests: [{ kind: "dynamic_tool_call", status: "pending" }],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const withEdit = {
+      ...review,
+      turnItems: [...review.turnItems, { type: "file_change", status: "completed", runId }],
+    } as unknown as OrchestrationV2ThreadProjection;
+    for (const [projection, expected] of [
+      [review, 0],
+      [genuineUserTurn, 1],
+      [withLaterMessage, 1],
+      [withReceipt, 1],
+      [withEdit, 1],
+    ] as const) {
+      let continuations = 0;
+      let cleanupCalls = 0;
+      yield* continueRestartedRun({ threadId, sourceRunId: runId }).pipe(
+        Effect.provide(
+          Layer.merge(
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadRecords: () => Effect.succeed(projection),
+              recoverDelegatedTask: () => Effect.sync(() => { cleanupCalls += 1; }),
+              dispatch: () =>
+                Effect.sync(() => {
+                  continuations += 1;
+                  return {} as never;
+                }),
+            }),
+            ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+          ),
+        ),
+      );
+      assert.strictEqual(continuations, expected);
+      assert.strictEqual(cleanupCalls, 1);
+    }
+  }),
+);

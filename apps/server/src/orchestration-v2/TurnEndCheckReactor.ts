@@ -4,6 +4,7 @@ import {
   isListedThreadLineage,
   MessageId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -194,6 +195,21 @@ export function firstSighting(limit: number): (runId: string) => boolean {
   };
 }
 
+/** A restart wrapper does not reset automatic check depth. */
+export function recoveredMessageId(
+  run: Pick<OrchestrationV2Run, "userMessageId" | "restartContinuationOfRunId">,
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "userMessageId" | "restartContinuationOfRunId">>,
+): string {
+  let source = run;
+  for (let depth = 0; depth < MAX_CONSECUTIVE_PUSHES; depth += 1) {
+    if (source.restartContinuationOfRunId === undefined) break;
+    const previous = runs.find((candidate) => candidate.id === source.restartContinuationOfRunId);
+    if (previous === undefined) break;
+    source = previous;
+  }
+  return source.userMessageId;
+}
+
 /** The run's check depth: a person's steer starts the count over, as if they opened the turn. */
 export function checkDepth(
   userMessageId: string | undefined,
@@ -308,7 +324,10 @@ const make = Effect.gen(function* () {
         ["messages", "runs", "turnItems"],
         { messageRoles: ["assistant"], messageRunIds: [run.id], turnItemRunId: run.id },
       );
-      const depth = checkDepth(run.userMessageId, records.turnItems);
+      const depth = checkDepth(
+        recoveredMessageId(run, records.runs),
+        records.turnItems,
+      );
       if (depth >= MAX_CONSECUTIVE_PUSHES || (depth > 0 && hooks.length === 0)) return;
       const thread = records.thread;
       if (thread.archivedAt !== null || thread.deletedAt !== null) return;
