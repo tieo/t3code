@@ -44,23 +44,13 @@ built-in Actions token is not, so the sync runs on a host and not in Actions.
 
 ## What a build must pass before it is published
 
-`fork-release.yml` on GitHub-hosted runners, as two gates that run side by side:
+`fork-release.yml` prepares and smoke-tests the archive while a separate
+job checks the affected files and tests. The publisher verifies the
+archive checksum and the commit recorded by both jobs. The default `fast`
+profile runs the full server suite after publishing. `medium` runs the server
+shards before publishing. `safe` also gates on the other workspace suites.
 
-1. Check and build:
-   - `vp run check:changed <base tag>`: format, lint, typecheck of affected packages
-     and the tests beside the files our commits change.
-   - Build of the server and web client, the single executable, and the CLI archive
-     with upstream's own scripts.
-   - `scripts/smoke-cli-archive.ts` on the archive.
-2. The full server test suite in 8 shards, which also covers the tests of code that
-   depends on what we changed.
-
-Only when both pass does the publish job release the archive, after verifying its
-checksum. A failed check, build, smoke test or shard publishes nothing; hosts keep
-the last release.
-
-Running the workflow by hand on a branch, or with `dry_run`, runs every gate and
-publishes nothing:
+A manual run with `dry_run` exercises all gates and publishes nothing:
 
 ```
 gh workflow run fork-release.yml --repo tieo/t3code --ref <branch> -f dry_run=true
@@ -95,23 +85,29 @@ session that started it; the command follows its log (`~/.cache/fork-release/`) 
 ends with its result. Running the command again for the same commit follows the unit
 already running. `--foreground` runs it in the calling process instead.
 
-`--host` (or `FORK_RELEASE_HOST`) names the ssh host that builds; no host is built in.
-It builds there through `heavy-queue`, as the host user (not root, like the
-runner) in an Ubuntu 24.04 container
-(`fork/releaser/Containerfile`, the runner's environment: the single executable is
-the host's Node binary and the archive copies libatomic out of its Ubuntu package),
-runs `check:changed` against the base and uses the CI dependency graph to select
-complete affected suites since the last successful full run. Reuse requires a clean
-checkout, a verified ancestor and matching suite, runtime, configuration, launcher
-and image fingerprints. Missing evidence or unknown changes run all workspace
-suites except the evals. Failures stop the build. Logs stay under
-`~/scratch/fork-release/logs/<tag>`. A release that reused results queues a separate
-validation pass after publication. It runs the remaining suites when the published
-revision and build inputs match the recorded passes, otherwise all suites. Releases, dry runs and validation use the ordinary batch queue. Only publication builds receive release priority. Each worker requests eight CPUs and uses a private home directory. The queue labels builds `fork-release-<sha>` and follow-up checks `fork-validation-<sha>` with the first seven commit characters. The four lightweight validation suites listed in `selection.cjs` together request 3 GiB after publication. A changed plan or toolchain requeues validation at normal capacity before tests run. Explicit `--mem` takes precedence. Successful combined coverage refreshes the full baseline. Use `--full --dry-run` for a full rehearsal including archive smoke. After the
-build it adds `fork/tools` to the archive as `tools/` ([tools README](tools/README.md)) and, after the
-smoke test, checks the files in it and runs two of them. It then copies the archive back, verifies `SHA256SUMS` and creates the
-`fork-<base>-<sha>` release. The host keeps its clone, caches and outputs under
-`~/scratch/fork-release`; a failed build keeps its worktree there.
+`--host` (or `FORK_RELEASE_HOST`) names the SSH host that runs the release
+workers through `heavy-queue`. The archive and checks use separate checkouts of
+the requested commit in the same Ubuntu 24.04 release image. The publisher
+requires both receipts, matches the commit and image, and verifies the archive
+checksum. The archive includes the resource monitor and fork tools and runs in
+an isolated smoke test before it is eligible for publication.
+
+| Profile          | Before publication                                                                                               | After publication                                                                             |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `fast` (default) | Affected checks and tests, plus archive smoke                                                                    | Full workspace suite                                                                          |
+| `medium`         | Affected checks and the complete affected suites selected from a matching validated ancestor, plus archive smoke | Remaining workspace suites. If no reusable evidence exists, all suites run before publication |
+| `safe`           | Affected checks, all workspace suites, and archive smoke                                                         | No remaining suites                                                                           |
+
+Use `--profile safe` for changes that need the full gate up front, such as a
+migration, permission change, or recovery change. `--full` is an alias.
+`--check-base <ref>` selects an explicit ancestor for the affected checks.
+Use `--dry-run` to exercise a profile without publishing.
+
+The release logs are under `~/scratch/fork-release/logs/` on the worker.
+Post-publication validation checks the published revision and proof
+fingerprints before crediting any suite. A validation failure leaves a failed
+job receipt. Host activation remains a separate action using the pinned
+archive and checksum.
 
 ## Overlap watch
 

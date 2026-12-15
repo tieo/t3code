@@ -13,6 +13,7 @@ import * as NodeURL from "node:url";
 const REPO = "tieo/t3code";
 const REPO_URL = `https://github.com/${REPO}.git`;
 const RESULT_PREFIX = "FORK_RELEASE_RESULT ";
+const GATE_PREFIX = "FORK_RELEASE_GATE ";
 const TOOL_FILES = ["release.ts", "Containerfile", "selection.cjs"];
 const connectConfig: {
   publicBuildEnv(files: { configFile: string; envExample: string }): Record<string, string>;
@@ -28,12 +29,11 @@ const MAX_QUEUE_MINUTES = 90;
 const QUEUE_GAVE_UP = 75;
 
 const REQUEUE = "FORK_VALIDATION_REQUEUE";
-const { smallValidationKey, validationKeyMem } = NodeModule.createRequire(import.meta.url)(
-  "./selection.cjs",
-);
+const { archiveFromReceipts, releaseProfile, smallValidationKey, validationKeyMem } =
+  NodeModule.createRequire(import.meta.url)("./selection.cjs");
 
 interface BuildResult {
-  readonly validationKey?: string;
+  readonly imageId: string;
   readonly tag: string;
   readonly sha: string;
   readonly version: string;
@@ -156,23 +156,6 @@ function read(
     stdio: ["ignore", "pipe", "inherit"],
     maxBuffer: 64 * 1024 * 1024,
   }).trim();
-}
-
-/** Runs a command to completion without blocking the event loop, so two can run side by side. */
-function runAsync(
-  command: string,
-  args: ReadonlyArray<string>,
-  options: { cwd?: string; env?: NodeJS.ProcessEnv },
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const child = NodeChildProcess.spawn(command, args, { stdio: "inherit", ...options });
-    child.on("error", reject);
-    child.on("exit", (code, signal) =>
-      code === 0
-        ? resolve()
-        : reject(new Error(`${command} ${args.join(" ")} exited with ${code ?? signal}`)),
-    );
-  });
 }
 
 function flags(argv: ReadonlyArray<string>): Map<string, string | true> {
@@ -326,7 +309,11 @@ function suitePlan(
   values: Map<string, string | true>,
   config: Record<string, string>,
 ) {
-  const full = { selected: suites, record: () => undefined };
+  const profile = releaseProfile(values.get("profile"), values.has("full"));
+  const fallback = {
+    selected: profile === "fast" && !values.has("validate-only") ? [] : suites,
+    record: () => undefined,
+  };
   try {
     const file = stringFlag(values, "evidence");
     const git = (...args: string[]) => read("git", args);
@@ -389,7 +376,12 @@ function suitePlan(
         record,
       };
     }
-    if (values.has("full") || !NodeFS.existsSync(file)) return { selected: suites, record };
+    if (!values.has("validate-only") && profile === "fast") {
+      return { selected: [], record: () => save(partial, []) };
+    }
+    if (profile === "safe" || values.has("validate-only") || !NodeFS.existsSync(file)) {
+      return { selected: suites, record };
+    }
     try {
       const receipt = JSON.parse(NodeFS.readFileSync(file, "utf8"));
       const require = NodeModule.createRequire(import.meta.url);
@@ -424,8 +416,8 @@ function suitePlan(
     }
     return { selected: suites, record };
   } catch (error) {
-    log(`Cannot establish release inputs: ${String(error)}. Running all suites.`);
-    return full;
+    log(`Cannot establish reusable suite evidence: ${String(error)}`);
+    return fallback;
   }
 }
 
@@ -435,6 +427,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   const brand = stringFlag(values, "brand");
   const outDir = stringFlag(values, "out");
   const logDir = stringFlag(values, "logs");
+  const checkBase = stringFlag(values, "check-base", base);
   const cwd = process.cwd();
   const publicConfig = connectConfig.publicBuildEnv({
     configFile: NodePath.join(cwd, "fork/connect.config.json"),
@@ -462,88 +455,80 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   NodeFS.rmSync(logDir, { recursive: true, force: true });
   NodeFS.mkdirSync(logDir, { recursive: true });
 
-  // The checks and every suite run to the end, so one run lists every failure before the build.
-  const failures: Array<string> = [];
-  const suites = releaseSuites(cwd);
-  if (values.has("validate-only")) {
-    const plan = suitePlan(suites, values, publicConfig);
-    if (
-      values.has("validation-key") &&
-      (!("validationKey" in plan) || plan.validationKey !== stringFlag(values, "validation-key"))
-    ) {
-      NodeFS.writeFileSync(NodePath.join(logDir, "requeue"), "changed");
+  if (!values.has("archive-only")) {
+    // The checks and every suite run to the end, so one run lists every failure before the build.
+    const failures: Array<string> = [];
+    const suites = releaseSuites(cwd);
+    if (values.has("validate-only")) {
+      const plan = suitePlan(suites, values, publicConfig);
+      if (
+        values.has("validation-key") &&
+        (!("validationKey" in plan) || plan.validationKey !== stringFlag(values, "validation-key"))
+      ) {
+        NodeFS.writeFileSync(NodePath.join(logDir, "requeue"), "changed");
+        return;
+      }
+      const failed = await runSuites(plan.selected, cwd, env, logDir);
+      if (failed.length > 0) {
+        throw new Error(`Post-publication validation failed:\n${failed.join("\n")}`);
+      }
+      plan.record();
       return;
     }
-    const failed = await runSuites(plan.selected, cwd, env, logDir);
-    if (failed.length > 0) {
-      throw new Error(`Post-publication validation failed:\n${failed.join("\n")}`);
+    const checkStart = Date.now();
+    log("Check our changes against the base...");
+    const profile = releaseProfile(values.get("profile"), values.has("full"));
+    run("git", ["merge-base", "--is-ancestor", checkBase, "HEAD"], { cwd, env });
+    const checkArgs = ["run", "check:changed", checkBase];
+    if (profile !== "fast") checkArgs.push("--skip-tests");
+    if (profile === "safe" && compilerCoveredByClientSuites(suites, env)) {
+      checkArgs.push("--skip-react-compiler");
+      log("React Compiler coverage is included in the web and mobile suite results.");
+    }
+    const check = await runLogged("vp", checkArgs, {
+      cwd,
+      env,
+      log: NodePath.join(logDir, "check-changed.log"),
+    });
+    if (check !== 0) {
+      const checkLog = NodePath.join(logDir, "check-changed.log");
+      const summary = NodeFS.readFileSync(checkLog, "utf8")
+        .replace(ANSI, "")
+        .split("check:changed summary");
+      const steps = (summary[1] ?? "")
+        .split("\n")
+        // Each summary line is "  OUTCOME  step  time", its columns split by two spaces.
+        .flatMap((line) => {
+          const [outcome, step, time] = line.trim().split(/\s{2,}/);
+          return outcome === "FAIL" || outcome === "TIMEOUT" ? [`${step}: ${outcome} ${time}`] : [];
+        });
+      failures.push(
+        ...(steps.length > 0 ? steps : [`exited with ${check}`]).map(
+          (step) => `check:changed: ${step} (${checkLog})`,
+        ),
+      );
+    }
+    log(`Check our changes against the base done in ${elapsed(checkStart)}`);
+
+    const plan = suitePlan(suites, values, publicConfig);
+    failures.push(...(await runSuites(plan.selected, cwd, env, logDir)));
+    if (failures.length > 0) {
+      throw new Error(`Release gate failed:\n${failures.join("\n")}`);
     }
     plan.record();
+    log(`Prepublication gate passed in ${elapsed(checkStart)}`);
     return;
   }
-  const checkStart = Date.now();
-  log("Check our changes against the base...");
-  const checkArgs = ["run", "check:changed", base, "--skip-tests"];
-  if (compilerCoveredByClientSuites(suites, env)) {
-    checkArgs.push("--skip-react-compiler");
-    log("React Compiler coverage is included in the web and mobile suite results.");
-  }
-  const check = await runLogged("vp", checkArgs, {
-    cwd,
-    env,
-    log: NodePath.join(logDir, "check-changed.log"),
-  });
-  if (check !== 0) {
-    const checkLog = NodePath.join(logDir, "check-changed.log");
-    const summary = NodeFS.readFileSync(checkLog, "utf8")
-      .replace(ANSI, "")
-      .split("check:changed summary");
-    const steps = (summary[1] ?? "")
-      .split("\n")
-      // Each summary line is "  OUTCOME  step  time", its columns split by two spaces.
-      .flatMap((line) => {
-        const [outcome, step, time] = line.trim().split(/\s{2,}/);
-        return outcome === "FAIL" || outcome === "TIMEOUT" ? [`${step}: ${outcome} ${time}`] : [];
-      });
-    failures.push(
-      ...(steps.length > 0 ? steps : [`exited with ${check}`]).map(
-        (step) => `check:changed: ${step} (${checkLog})`,
-      ),
-    );
-  }
-  log(`Check our changes against the base done in ${elapsed(checkStart)}`);
-
-  const plan = suitePlan(suites, values, publicConfig);
-  // The suites and the Rust build share nothing, so they run side by side;
-  // the release build below rewrites package versions and must wait for the tests.
   const monitorDir = NodePath.join(NodeOS.tmpdir(), "cli-resource-monitor");
-  const parallelStart = Date.now();
-  log("Selected test suites and resource monitor build...");
-  await Promise.all([
-    runSuites(plan.selected, cwd, env, logDir).then((suiteFailures) =>
-      failures.push(...suiteFailures),
-    ),
-    runAsync(
-      "cargo",
-      [
-        "build",
-        "--locked",
-        "--release",
-        "--manifest-path",
-        "native/resource-monitor/Cargo.toml",
-        "--target",
-        "x86_64-unknown-linux-gnu",
-      ],
-      { cwd, env },
-    ),
+  step("Build resource monitor", "cargo", [
+    "build",
+    "--locked",
+    "--release",
+    "--manifest-path",
+    "native/resource-monitor/Cargo.toml",
+    "--target",
+    "x86_64-unknown-linux-gnu",
   ]);
-  log(`Selected test suites and resource monitor build done in ${elapsed(parallelStart)}`);
-  if (failures.length > 0) {
-    throw new Error(
-      `Stopped before the build; failing:\n${failures.map((f) => `  ${f}`).join("\n")}`,
-    );
-  }
-  plan.record();
   NodeFS.mkdirSync(NodePath.join(monitorDir, "linux-x64"), { recursive: true });
   NodeFS.copyFileSync(
     NodePath.join(
@@ -608,10 +593,33 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   );
 }
 
+function ensureImage(values: Map<string, string | true>): void {
+  const image = stringFlag(values, "image");
+  if (!/^localhost\/fork-release-build:[a-f0-9]{16}$/.test(image)) {
+    throw new Error("Invalid release image tag");
+  }
+  if (NodeChildProcess.spawnSync("podman", ["image", "exists", image]).status === 0) return;
+  const buildArgs = ["NODE_VERSION", "PNPM_VERSION", "PLAYWRIGHT_VERSION"].flatMap((name) => [
+    "--build-arg",
+    `${name}=${stringFlag(values, name)}`,
+  ]);
+  log(`Building image ${image}...`);
+  run("podman", [
+    "build",
+    "--file",
+    NodePath.join(HERE, "Containerfile"),
+    "--tag",
+    image,
+    ...buildArgs,
+    HERE,
+  ]);
+}
+
 function build(values: Map<string, string | true>): void {
   const sha = stringFlag(values, "sha");
   const root = NodePath.join(NodeOS.homedir(), "scratch/fork-release");
-  const repo = NodePath.join(root, "repo");
+  const archiveOnly = values.has("archive-only");
+  const repo = NodePath.join(root, archiveOnly ? "repo-archive" : "repo");
   const cache = NodePath.join(root, "cache");
   const start = Date.now();
 
@@ -658,25 +666,26 @@ function build(values: Map<string, string | true>): void {
     .digest("hex")
     .slice(0, 16);
   const image = `localhost/fork-release-build:${imageHash}`;
-  const hasImage = NodeChildProcess.spawnSync("podman", ["image", "exists", image]).status === 0;
-  if (!hasImage) {
-    log(`Building image ${image}...`);
-    run("podman", [
-      "build",
-      "--file",
-      containerfile,
-      "--tag",
+  if (NodeChildProcess.spawnSync("podman", ["image", "exists", image]).status !== 0) {
+    NodeFS.mkdirSync(cache, { recursive: true });
+    run("flock", [
+      NodePath.join(cache, `image-${imageHash}.lock`),
+      process.execPath,
+      NodeURL.fileURLToPath(import.meta.url),
+      "ensure-image",
+      "--image",
       image,
-      ...Object.entries(buildArgs).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]),
-      HERE,
+      ...Object.entries(buildArgs).flatMap(([name, value]) => [`--${name}`, value]),
     ]);
   }
 
-  const runName = values.has("trial") ? tag + "-trial-" + NodeCrypto.randomUUID() : tag;
+  const runName = `${tag}-${NodeCrypto.randomUUID()}${archiveOnly ? "-archive" : "-checks"}`;
   const outDir = NodePath.join(root, "out", runName);
   const logs = NodePath.join(root, "logs", runName);
   const imageId = read("podman", ["image", "inspect", "--format", "{{.Id}}", image]);
-  if (!imageId) throw new Error("Missing release image ID");
+  if (!/^(?:sha256:)?[a-f0-9]{64}$/.test(imageId)) {
+    throw new Error("Missing release image ID");
+  }
   for (const dir of ["pnpm-store", "cargo-registry", "cargo-git"]) {
     NodeFS.mkdirSync(NodePath.join(cache, dir), { recursive: true });
   }
@@ -704,6 +713,7 @@ function build(values: Map<string, string | true>): void {
     run("podman", [
       "run",
       "--rm",
+      "--pull=never",
       "--cgroups=disabled",
       "--userns=keep-id",
       // An init reaps orphans as the runner's does, so a killed background process is gone.
@@ -737,6 +747,7 @@ function build(values: Map<string, string | true>): void {
       version,
       "--brand",
       brand,
+      ...(values.has("check-base") ? ["--check-base", stringFlag(values, "check-base")] : []),
       "--out",
       outDir,
       "--logs",
@@ -748,7 +759,9 @@ function build(values: Map<string, string | true>): void {
       imageId,
       "--evidence",
       NodePath.join(cache, "full-suite-evidence.json"),
-      ...(values.has("full") ? ["--full"] : []),
+      "--profile",
+      releaseProfile(values.get("profile"), values.has("full")),
+      ...(archiveOnly ? ["--archive-only"] : []),
       ...(values.has("validate-only") ? ["--validate-only"] : []),
       // Under the mounted root, so pnpm hard-links from the store instead of copying across mounts.
       "--store",
@@ -766,9 +779,20 @@ function build(values: Map<string, string | true>): void {
     log(`Full validation passed for ${sha} in ${elapsed(start)}`);
     return;
   }
-  const keyFile = NodePath.join(logs, "validation-key");
+  if (!archiveOnly) {
+    const keyFile = NodePath.join(logs, "validation-key");
+    const result = {
+      sha,
+      imageId,
+      ...(NodeFS.existsSync(keyFile)
+        ? { validationKey: NodeFS.readFileSync(keyFile, "utf8") }
+        : {}),
+    };
+    console.log(GATE_PREFIX + JSON.stringify(result));
+    return;
+  }
   const result: BuildResult = {
-    ...(NodeFS.existsSync(keyFile) ? { validationKey: NodeFS.readFileSync(keyFile, "utf8") } : {}),
+    imageId,
     tag,
     sha,
     version,
@@ -948,7 +972,8 @@ function releaseConnector(
  */
 async function releaseInUnit(values: Map<string, string | true>): Promise<number> {
   const sha = resolveSha(stringFlag(values, "rev", "main"));
-  const runId = `${values.has("connector") ? "connector-" : ""}${sha.slice(0, 7)}${values.has("full") ? "-full" : ""}${values.has("dry-run") ? "-trial" : ""}`;
+  const profile = releaseProfile(values.get("profile"), values.has("full"));
+  const runId = `${values.has("connector") ? "connector-" : ""}${sha.slice(0, 7)}${profile === "fast" ? "" : `-${profile}`}${values.has("dry-run") ? "-trial" : ""}`;
   const unit = `fork-release-${runId}`;
   const stateDir = NodePath.join(NodeOS.homedir(), ".cache", "fork-release");
   const logFile = NodePath.join(stateDir, `${runId}.log`);
@@ -1021,14 +1046,21 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
 
 async function release(values: Map<string, string | true>, validationKey?: string): Promise<void> {
   const host = values.has("host") ? stringFlag(values, "host") : process.env.FORK_RELEASE_HOST;
-  const mem = stringFlag(values, "mem", values.has("connector") ? "2" : "8");
+  const profile = releaseProfile(values.get("profile"), values.has("full"));
+  const mem = stringFlag(
+    values,
+    "mem",
+    values.has("connector") ? "2" : profile === "fast" ? "4" : "8",
+  );
   const dryRun = values.get("dry-run") === true;
-  if (values.has("validate-only") && !values.has("full"))
-    throw new Error("Validation requires --full.");
-  if (values.has("full") && !dryRun)
-    throw new Error("Use --full with --dry-run for separate validation.");
+  if (values.has("validate-only") && profile !== "safe") {
+    throw new Error("Post-publication validation requires the safe profile");
+  }
   const start = Date.now();
   const sha = resolveSha(stringFlag(values, "rev", "main"));
+  const checkBase = values.has("check-base")
+    ? resolveSha(stringFlag(values, "check-base"))
+    : undefined;
   if (values.has("connector")) return releaseConnector(host, sha, mem, dryRun);
   if (!host) throw new Error("--host or FORK_RELEASE_HOST is required");
   // heavy-queue asks the job's owner about a job holding the queue, so it takes the session id.
@@ -1037,62 +1069,69 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   log(`Releasing ${sha} on ${host}${dryRun ? " (dry run)" : ""}`);
 
   const node = heavyHostNode(host);
-  const stage = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
-  const output = await (async () => {
-    NodeFS.mkdirSync(NodePath.join(stage, "tool"));
-    for (const name of [...TOOL_FILES, "../connect-config.cjs"]) {
-      NodeFS.copyFileSync(NodePath.join(HERE, name), NodePath.join(stage, "tool", name));
-    }
-    const env: NodeJS.ProcessEnv = { ...process.env, T3CODE_THREAD_ID: agent };
-    if (dryRun) delete env.REMOTE_RUN_PRIORITY;
-    else env.REMOTE_RUN_PRIORITY = "release";
-    return new Promise<string>((resolve, reject) => {
-      const child = NodeChildProcess.spawn(
-        "remote-run",
-        [
-          "--host",
-          host,
-          "--mem",
-          (validationKey && validationKeyMem(validationKey)) || mem,
-          "--cpu",
-          String(BUILD_CPUS),
-          "--label",
-          `fork-${values.has("validate-only") ? "validation" : "release"}-${sha.slice(0, 7)}`,
-          "--queue-minutes",
-          String(MAX_QUEUE_MINUTES),
-          "--",
-          node,
-          "tool/release.ts",
-          "build",
-          "--sha",
-          sha,
-          ...(validationKey ? ["--validation-key", validationKey] : []),
-          ...(dryRun ? ["--trial"] : []),
-          ...(values.has("full") ? ["--full"] : []),
-          ...(values.has("validate-only") ? ["--validate-only"] : []),
-        ],
-        { cwd: stage, env, stdio: ["ignore", "pipe", "inherit"] },
-      );
-      let text = "";
-      child.stdout.on("data", (chunk: Buffer) => {
-        text += chunk.toString();
-        process.stdout.write(chunk);
-      });
-      child.on("error", reject);
-      child.on("exit", (code) =>
-        code === 0
-          ? resolve(text)
-          : reject(
-              new Error(
-                code === QUEUE_GAVE_UP
-                  ? `${host}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
-                  : `Build on ${host} exited with ${code}`,
+  const worker = async (archiveOnly: boolean) => {
+    const stage = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
+    return await (async () => {
+      NodeFS.mkdirSync(NodePath.join(stage, "tool"));
+      for (const name of [...TOOL_FILES, "../connect-config.cjs"]) {
+        NodeFS.copyFileSync(NodePath.join(HERE, name), NodePath.join(stage, "tool", name));
+      }
+      const env: NodeJS.ProcessEnv = { ...process.env, T3CODE_THREAD_ID: agent };
+      if (dryRun) delete env.REMOTE_RUN_PRIORITY;
+      else env.REMOTE_RUN_PRIORITY = "release";
+      return new Promise<string>((resolve, reject) => {
+        const child = NodeChildProcess.spawn(
+          "remote-run",
+          [
+            "--host",
+            host,
+            "--mem",
+            archiveOnly
+              ? stringFlag(values, "mem", "5")
+              : (validationKey && validationKeyMem(validationKey)) || mem,
+            "--cpu",
+            String(archiveOnly || profile === "fast" ? 4 : BUILD_CPUS),
+            "--label",
+            `fork-${archiveOnly ? "archive" : values.has("validate-only") ? "validation" : "checks"}-${sha.slice(0, 7)}`,
+            "--queue-minutes",
+            String(MAX_QUEUE_MINUTES),
+            "--",
+            node,
+            "tool/release.ts",
+            "build",
+            "--sha",
+            sha,
+            ...(validationKey ? ["--validation-key", validationKey] : []),
+            "--profile",
+            profile,
+            ...(checkBase ? ["--check-base", checkBase] : []),
+            ...(archiveOnly ? ["--archive-only"] : []),
+            ...(values.has("validate-only") ? ["--validate-only"] : []),
+          ],
+          { cwd: stage, env, stdio: ["ignore", "pipe", "inherit"] },
+        );
+        let text = "";
+        child.stdout.on("data", (chunk: Buffer) => {
+          text += chunk.toString();
+          process.stdout.write(chunk);
+        });
+        child.on("error", reject);
+        child.on("exit", (code) =>
+          code === 0
+            ? resolve(text)
+            : reject(
+                new Error(
+                  code === QUEUE_GAVE_UP
+                    ? `${host}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
+                    : `Build on ${host} exited with ${code}`,
+                ),
               ),
-            ),
-      );
-    });
-  })().finally(() => NodeFS.rmSync(stage, { recursive: true, force: true }));
+        );
+      });
+    })().finally(() => NodeFS.rmSync(stage, { recursive: true, force: true }));
+  };
   if (values.has("validate-only")) {
+    const output = await worker(false);
     if (validationKey && output.split("\n").includes(REQUEUE)) {
       log("Validation inputs changed. Requeuing at full capacity.");
       await release(values);
@@ -1101,9 +1140,17 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     }
     return;
   }
-  const line = output.split("\n").find((l) => l.startsWith(RESULT_PREFIX));
-  if (!line) throw new Error(`Build on ${host} reported no result`);
+  const [checked, archived] = await Promise.allSettled([worker(false), worker(true)]);
+  if (checked.status === "rejected") throw checked.reason;
+  if (archived.status === "rejected") throw archived.reason;
+  const gateLine = checked.value.split("\n").find((line) => line.startsWith(GATE_PREFIX));
+  const line = archived.value.split("\n").find((line) => line.startsWith(RESULT_PREFIX));
+  if (!line || !gateLine) throw new Error(`Release on ${host} did not return both receipts`);
   const result: BuildResult = JSON.parse(line.slice(RESULT_PREFIX.length));
+  const gate: { sha: string; imageId: string; validationKey?: string } = JSON.parse(
+    gateLine.slice(GATE_PREFIX.length),
+  );
+  const archiveName: string = archiveFromReceipts(sha, gate, result);
 
   const local = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
   try {
@@ -1112,10 +1159,12 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       .trim()
       .split("\n")
       .map((l) => l.split(/\s+/) as [string, string]);
-    if (sums.length === 0) throw new Error("SHA256SUMS lists nothing");
-    for (const [hash, name] of sums) {
-      if (sha256(NodePath.join(local, name)) !== hash)
-        throw new Error(`${name} does not match SHA256SUMS`);
+    if (
+      sums.length !== 1 ||
+      sums[0]?.[1] !== archiveName ||
+      sha256(NodePath.join(local, archiveName)) !== sums[0][0]
+    ) {
+      throw new Error(`${archiveName} does not match SHA256SUMS`);
     }
     log(`Verified ${sums.map(([, n]) => n).join(", ")}`);
     if (dryRun) {
@@ -1138,17 +1187,17 @@ async function release(values: Map<string, string | true>, validationKey?: strin
       "--latest",
     ]);
     log(`Published ${result.tag} in ${elapsed(start)}`);
-    if (output.includes("] Reusing ") && !values.has("full")) {
+    if (profile === "fast" || (profile === "medium" && checked.value.includes("] Reusing "))) {
       log("Starting separate full validation after publication.");
       await release(
         new Map<string, string | true>([
           ...values,
           ["rev", sha],
           ["dry-run", true],
-          ["full", true],
+          ["profile", "safe"],
           ["validate-only", true],
         ]),
-        values.has("mem") ? undefined : result.validationKey,
+        values.has("mem") ? undefined : gate.validationKey,
       );
     }
   } finally {
@@ -1163,6 +1212,7 @@ try {
   if (mode === "bundle-connector") bundleConnector();
   else if (mode === "steps") await steps(flags(rest));
   else if (mode === "build") build(flags(rest));
+  else if (mode === "ensure-image") ensureImage(flags(rest));
   else {
     const values = flags(mode === undefined ? [] : [mode, ...rest]);
     if (
