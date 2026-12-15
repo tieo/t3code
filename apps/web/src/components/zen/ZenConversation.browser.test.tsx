@@ -30,14 +30,18 @@ const capture = vi.hoisted(() => {
   return {
     subscribe(callback: () => void) {
       listeners.add(callback);
-      return () => { listeners.delete(callback); };
+      return () => {
+        listeners.delete(callback);
+      };
     },
     snapshot: () => snapshot,
     reset(values: string[]) {
       next = [...values];
       confirm = false;
     },
-    setCommit(callback: (text: string) => void) { commit = callback; },
+    setCommit(callback: (text: string) => void) {
+      commit = callback;
+    },
     async start() {
       transcript = next.shift() ?? "";
       publish({ level: 0.2, state: { phase: "recording", error: null } });
@@ -117,16 +121,12 @@ it.each([320, 720, 1280])(
 
 it("waits for a separate spoken confirmation, then reads the response to that send", async () => {
   const spoken: string[] = [];
-  const start = vi.spyOn(readAloudController, "start").mockImplementation(async (
-    _id,
-    text,
-    _settings,
-    _from,
-    options,
-  ) => {
-    spoken.push(text);
-    options?.onComplete?.();
-  });
+  const start = vi
+    .spyOn(readAloudController, "start")
+    .mockImplementation(async (_id, text, _settings, _from, options) => {
+      spoken.push(text);
+      options?.onComplete?.();
+    });
   const send = vi.fn<(text: string, id: MessageId) => Promise<void>>().mockResolvedValue();
   const onSent = vi.fn();
   const onClose = vi.fn();
