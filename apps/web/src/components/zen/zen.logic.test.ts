@@ -71,6 +71,16 @@ describe("readDecisionQuestion", () => {
         "Chat picker ([picker-state.html](file:///home/user/My%20mocks/picker-state.html)): dot = ready, ? = unknown. Only if allowed.",
     });
   });
+
+  it("uses the leading decision instruction as the heading and retains its links", () => {
+    const summary =
+      "I recommend Reconciliation (85%) because it shows overlapping counters. [Measured changes](file:///mocks/changes.html)";
+    expect(readDecisionQuestion(`Choose the resource tree layout. ${summary}`)).toEqual({
+      heading: "Choose the resource tree layout.",
+      summary,
+    });
+    expect(readDecisionQuestion(`The resource tree is ready. ${summary}`)).toBeNull();
+  });
 });
 
 describe("zenQueueTitle", () => {
