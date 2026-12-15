@@ -9,7 +9,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { useClientSettings } from "~/hooks/useSettings";
-import { readAloudController } from "~/speech/readAloud";
+import { CONVERSATION_PLAYBACK_PREFIX, readAloudController } from "~/speech/readAloud";
 import { Button } from "../ui/button";
 
 type Direction = -1 | 1;
@@ -43,7 +43,7 @@ export function ZenConversation({
   );
   const [open, setOpen] = useState(false);
   const continueFrom = useRef<string | null>(null);
-  const id = `zen-conversation:${cardKey}`;
+  const id = `${CONVERSATION_PLAYBACK_PREFIX}${cardKey}`;
   const status = playback.id === id ? playback.status : "idle";
   const playing = status === "playing" || status === "loading";
   const text = lines.join("\n\n");
