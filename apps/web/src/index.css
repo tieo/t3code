@@ -2549,6 +2549,52 @@ code {
   --diff-deletion-foreground: light-dark(var(--color-red-700), var(--color-red-400));
 }
 
+.conversation-orb {
+  display: inline-block;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse at 68% 46%, #5eebce 0%, transparent 58%),
+    radial-gradient(ellipse at 32% 75%, #12768a 0%, #14294b 56%, #0c1831 82%);
+  box-shadow:
+    inset 0 0 0 1px #91e8e43b,
+    0 0 1.4em #158f9859;
+  transition: transform 280ms ease-out;
+}
+
+.conversation-orb[data-phase="speaking"] {
+  background:
+    radial-gradient(ellipse at 63% 41%, #d2a6ff 0%, transparent 58%),
+    radial-gradient(ellipse at 32% 75%, #5d50cd 0%, #25214e 58%, #13182b 82%);
+  box-shadow:
+    inset 0 0 0 1px #cbadff69,
+    0 0 1.4em #7554ca63;
+  transform: scale(1.05);
+}
+
+.conversation-orb:is(
+  [data-phase="starting"],
+  [data-phase="transcribing"],
+  [data-phase="waiting"],
+  [data-phase="sending"]
+) {
+  background:
+    radial-gradient(ellipse at 63% 41%, #a4d5ff 0%, transparent 58%),
+    radial-gradient(ellipse at 32% 75%, #415cb9 0%, #232b56 58%, #13182b 82%);
+  box-shadow:
+    inset 0 0 0 1px #a4cbfe59,
+    0 0 1.4em #466bbc61;
+}
+
+.conversation-orb[data-phase="paused"] {
+  filter: saturate(0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-orb {
+    transition: none;
+  }
+}
+
 /* Chat width setting. Comfortable keeps the default --chat-content-max-width,
    which sizes the timeline lane, the composer, and ChatCanvas's width probe. */
 :root[data-chat-width="wide"] {
