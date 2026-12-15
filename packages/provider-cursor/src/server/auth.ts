@@ -55,7 +55,6 @@ export interface CursorAuth {
 export interface CursorAuthOptions {
   readonly instanceId: ProviderInstanceId;
   readonly displayName: string;
-  readonly enabled: boolean;
   readonly apiKey?: string;
   readonly store: SdkCredentialStore;
   readonly credentialBinding?: NonNullable<ProviderAuthController["credentialBinding"]>;
@@ -87,8 +86,7 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
       state: { ...current.state, ...patch },
     }));
 
-  const readApiKey = Effect.gen(function* () {
-    if (configuredKey) return configuredKey;
+  const readBrowserCredentials = Effect.gen(function* () {
     const credentials = yield* Effect.tryPromise({
       try: () => options.store.load(),
       catch: (cause) =>
@@ -102,9 +100,13 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
     const now = yield* Clock.currentTimeMillis;
     return credentials &&
       (credentials.apiKeyExpiresAtMs === undefined || credentials.apiKeyExpiresAtMs > now)
-      ? credentials.apiKey
+      ? credentials
       : undefined;
   });
+
+  const readApiKey = configuredKey
+    ? Effect.succeed(configuredKey)
+    : readBrowserCredentials.pipe(Effect.map((credentials) => credentials?.apiKey));
 
   const requireApiKey = Effect.gen(function* () {
     if (operation !== "idle") {
@@ -327,17 +329,19 @@ export const makeCursorAuth = Effect.fn("makeCursorAuth")(function* (options: Cu
       owner: "t3",
       key: `cursor:${options.instanceId}`,
     },
+    ...(configuredKey === undefined
+      ? {
+          accountEmail: readBrowserCredentials.pipe(
+            Effect.map((credentials) => credentials?.email?.trim() || undefined),
+            Effect.orElseSucceed(() => undefined),
+          ),
+        }
+      : {}),
     isChangingCredentials: Effect.sync(() => operation !== "idle"),
     start: (owner, stopSessions = Effect.void) =>
       lock.withPermits(1)(
         Effect.uninterruptible(
           Effect.gen(function* () {
-            if (!options.enabled)
-              return yield* new ProviderSetupError({
-                instanceId: options.instanceId,
-                operation: "start",
-                detail: "Enable Grok Build before signing in.",
-              });
             if (configuredKey)
               return yield* new ProviderSetupError({
                 instanceId: options.instanceId,

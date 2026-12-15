@@ -28,7 +28,35 @@ const instance = (instanceId: string, homePath?: string) =>
 it.effect("reports the home each instance really uses on this host beside the configured one", () =>
   Effect.gen(function* () {
     const readout = yield* ProviderReadout.ProviderReadout;
-    const { providers } = yield* readout.read({});
+    const { providers, drivers } = yield* readout.read({});
+    assert.deepStrictEqual(
+      Object.fromEntries(
+        drivers?.map(({ driver, credentialScope, acceptsHome, nativeSignIn }) => [
+          driver,
+          { credentialScope, acceptsHome, nativeSignIn },
+        ]) ?? [],
+      ),
+      {
+        codex: { credentialScope: "per-home", acceptsHome: true, nativeSignIn: "supported" },
+        claudeAgent: { credentialScope: "per-home", acceptsHome: true, nativeSignIn: "supported" },
+        cursor: { credentialScope: "per-instance", acceptsHome: false, nativeSignIn: "supported" },
+        fx: { credentialScope: "shared", acceptsHome: false, nativeSignIn: "unsupported" },
+        opencode: { credentialScope: "shared", acceptsHome: false, nativeSignIn: "unsupported" },
+        antigravity: {
+          credentialScope: "per-instance",
+          acceptsHome: false,
+          nativeSignIn: "supported",
+        },
+        kiro: { credentialScope: "unknown", acceptsHome: false, nativeSignIn: "unsupported" },
+        pi: { credentialScope: "shared", acceptsHome: false, nativeSignIn: "unsupported" },
+        muse: { credentialScope: "unknown", acceptsHome: false, nativeSignIn: "unsupported" },
+        acpRegistry: {
+          credentialScope: "unknown",
+          acceptsHome: false,
+          nativeSignIn: "requires-enabled",
+        },
+      },
+    );
     const byId = new Map(providers.map((entry) => [entry.instanceId, entry]));
     // No home in settings: the configured one is null, the resolved one is the default it uses.
     assert.strictEqual(byId.get(ProviderInstanceId.make("claudeAgent"))?.homePath, null);

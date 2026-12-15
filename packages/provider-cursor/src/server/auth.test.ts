@@ -44,7 +44,6 @@ const makeHarness = Effect.fn("makeCursorAuthHarness")(function* (
   const auth = yield* makeCursorAuth({
     instanceId,
     displayName: "Personal Cursor",
-    enabled: true,
     store,
     onChanged: (signedIn) =>
       Effect.sync(() => {
@@ -265,14 +264,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("CursorAuth", (it
       }),
   );
 
-  it.effect("ignores expired browser credentials and rejects disabled sign-in", () =>
+  it.effect("replaces expired browser credentials and reports the verified email", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness({ enabled: false });
+      const harness = yield* makeHarness();
       yield* Effect.promise(() =>
         harness.store.save({ ...harness.credentials, apiKeyExpiresAtMs: 0 }),
       );
       expect(yield* harness.auth.readApiKey).toBeUndefined();
-      expect(Exit.isFailure(yield* Effect.exit(harness.auth.controller.start(owner)))).toBe(true);
+      yield* harness.auth.controller.start(owner);
+      yield* phase(harness.auth, "waiting");
+      expect(yield* harness.auth.readApiKey).toBeUndefined();
+      yield* Effect.sync(() => harness.complete.resolve());
+      yield* phase(harness.auth, "succeeded");
+      expect(yield* harness.auth.readApiKey).toBe(harness.credentials.apiKey);
+      expect(yield* harness.auth.controller.accountEmail ?? Effect.undefined).toBe(
+        harness.credentials.email,
+      );
     }),
   );
 });

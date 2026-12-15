@@ -33,10 +33,38 @@ export const ProviderReadout = Schema.Struct({
 });
 export type ProviderReadout = typeof ProviderReadout.Type;
 
+/** The driver's default native sign-in storage before any instance overrides. */
+export const ProviderCredentialScope = Schema.Literals([
+  "per-home",
+  "per-instance",
+  "shared",
+  "unknown",
+]);
+export type ProviderCredentialScope = typeof ProviderCredentialScope.Type;
+
+export const ProviderNativeSignIn = Schema.Literals([
+  "supported",
+  "requires-enabled",
+  "unsupported",
+]);
+export type ProviderNativeSignIn = typeof ProviderNativeSignIn.Type;
+
+export const ProviderDriverReadout = Schema.Struct({
+  driver: ProviderDriverKind,
+  credentialScope: ProviderCredentialScope,
+  /** Whether `t3 providers add --home` accepts a path for this driver. */
+  acceptsHome: Schema.Boolean,
+  /** Whether T3 can start native sign-in, including before the instance is enabled for work. */
+  nativeSignIn: Schema.optionalKey(ProviderNativeSignIn),
+});
+export type ProviderDriverReadout = typeof ProviderDriverReadout.Type;
+
 export const ProvidersReadout = Schema.Struct({
-  /** Changes exactly when `providers` changes; pass it back as `after` to wait for the next change. */
+  /** Pass back as `after` to wait for a change in the readout. */
   revision: TrimmedNonEmptyString,
   providers: Schema.Array(ProviderReadout),
+  /** Includes registered drivers without instances. Absent on servers predating this field. */
+  drivers: Schema.optionalKey(Schema.Array(ProviderDriverReadout)),
 });
 export type ProvidersReadout = typeof ProvidersReadout.Type;
 
