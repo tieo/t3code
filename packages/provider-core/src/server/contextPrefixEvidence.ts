@@ -54,6 +54,7 @@ interface ContextPrefixIdentity {
   readonly threadId: ThreadId;
   readonly runId: RunId | null;
   readonly attemptId: RunAttemptId | null;
+  readonly receiptCorrelationId?: string;
   readonly compactionItemId?: string;
   readonly stage: "fresh-session" | "after-compaction";
   readonly reportedContextTokens?: number;
@@ -115,6 +116,9 @@ export function contextPrefixEvidence(
     threadId: identity.threadId,
     runId: identity.runId,
     attemptId: identity.attemptId,
+    ...(identity.receiptCorrelationId === undefined
+      ? {}
+      : { receiptCorrelationId: identity.receiptCorrelationId }),
     stage: identity.stage,
     ...(identity.compactionItemId === undefined
       ? {}
@@ -161,7 +165,7 @@ export function makeContextPrefixReporter(
   session: Pick<ContextPrefixIdentity, "driver" | "instanceId" | "providerSessionId">,
 ) {
   return (
-    turn: Pick<ContextPrefixIdentity, "threadId" | "runId" | "attemptId">,
+    turn: Pick<ContextPrefixIdentity, "threadId" | "runId" | "attemptId" | "receiptCorrelationId">,
     stage: ContextPrefixIdentity["stage"],
     observations: Parameters<typeof contextPrefixEvidence>[1],
     compaction?: Pick<
@@ -177,6 +181,9 @@ export function makeContextPrefixReporter(
             threadId: turn.threadId,
             runId: turn.runId,
             attemptId: turn.attemptId,
+            ...(turn.receiptCorrelationId === undefined
+              ? {}
+              : { receiptCorrelationId: turn.receiptCorrelationId }),
             stage,
             ...compaction,
           },

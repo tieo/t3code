@@ -535,6 +535,7 @@ export const layerWithOptions = (
           | "threadId"
           | "runId"
           | "attemptId"
+          | "receiptCorrelationId"
           | "stage"
           | "compactionItemId"
           | "reportedContextTokens"
@@ -2999,6 +3000,19 @@ export const layerWithOptions = (
               ),
             ),
           );
+        const withReceiptCorrelation = <Input extends { readonly threadId: ThreadId }>(
+          input: Input,
+        ) =>
+          Ref.get(sessions).pipe(
+            Effect.map((current) => {
+              const receiptCorrelationId = current
+                .get(sessionKey(providerSessionId))
+                ?.mcpCredentialIdByThread.get(input.threadId);
+              return receiptCorrelationId === undefined
+                ? input
+                : { ...input, receiptCorrelationId };
+            }),
+          );
         return {
           ...runtime,
           // Pi replaces its session snapshot as metadata changes.
@@ -3113,22 +3127,31 @@ export const layerWithOptions = (
             ),
           startTurn: (input) =>
             busyTurn(input, () =>
-              prepareRtfText(input.message.attachments).pipe(
-                Effect.andThen(agentFeedbackMode),
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
-                Effect.tap(() =>
-                  (runtime.recordsContextPrefix === undefined ||
-                    runtime.recordsContextPrefix === "compaction") &&
-                  input.nativeThreadHasTurns !== true &&
-                  input.providerTurnOrdinal === 1 &&
-                  input.resume !== true
-                    ? reportUnobservedPrefix(runtime, {
-                        threadId: input.threadId,
-                        runId: input.runId,
-                        attemptId: input.attemptId,
-                        stage: "fresh-session",
-                      })
-                    : Effect.void,
+              withReceiptCorrelation(input).pipe(
+                Effect.flatMap((turn) =>
+                  prepareRtfText(turn.message.attachments).pipe(
+                    Effect.andThen(agentFeedbackMode),
+                    Effect.flatMap((agentFeedback) =>
+                      runtime.startTurn({ ...turn, agentFeedback }),
+                    ),
+                    Effect.tap(() =>
+                      (runtime.recordsContextPrefix === undefined ||
+                        runtime.recordsContextPrefix === "compaction") &&
+                      turn.nativeThreadHasTurns !== true &&
+                      turn.providerTurnOrdinal === 1 &&
+                      turn.resume !== true
+                        ? reportUnobservedPrefix(runtime, {
+                            threadId: turn.threadId,
+                            runId: turn.runId,
+                            attemptId: turn.attemptId,
+                            stage: "fresh-session",
+                            ...(turn.receiptCorrelationId === undefined
+                              ? {}
+                              : { receiptCorrelationId: turn.receiptCorrelationId }),
+                          })
+                        : Effect.void,
+                    ),
+                  ),
                 ),
                 turnMetrics("send", input.modelSelection.model),
               ),
@@ -3138,7 +3161,8 @@ export const layerWithOptions = (
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.resumeTurn!(input).pipe(
+                    withReceiptCorrelation(input).pipe(
+                      Effect.flatMap(runtime.resumeTurn!),
                       turnMetrics("resume", input.modelSelection.model),
                     ),
                   ),
@@ -3148,7 +3172,8 @@ export const layerWithOptions = (
             : {
                 compactThread: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
                   busyTurn(input, () =>
-                    runtime.compactThread!(input).pipe(
+                    withReceiptCorrelation(input).pipe(
+                      Effect.flatMap(runtime.compactThread!),
                       turnMetrics("compact", input.modelSelection.model),
                     ),
                   ),
