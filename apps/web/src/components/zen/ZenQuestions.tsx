@@ -15,7 +15,7 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ZenDock } from "./ZenDock";
 import { ZenOption, type ZenOptionState } from "./ZenOption";
-import { readOptionLabel } from "./zen.logic";
+import { readNumberedOptionLabels } from "./zen.logic";
 
 function ZenQuestionTitle({
   text,
@@ -120,6 +120,7 @@ export function ZenQuestions({
       {shown.map((question) => {
         const index = questions.indexOf(question);
         const draft = drafts[question.id];
+        const labels = readNumberedOptionLabels(question.options.map((option) => option.label));
         return (
           <section
             key={question.id}
@@ -136,7 +137,7 @@ export function ZenQuestions({
               <div className="grid auto-rows-[1fr_auto]">
                 {question.options.map((option, optionIndex) => {
                   const value = option.value ?? option.label;
-                  const read = readOptionLabel(option.label);
+                  const read = labels[optionIndex]!;
                   return (
                     <div key={value} className="contents not-last:[&>div]:mb-2">
                       <ZenOption

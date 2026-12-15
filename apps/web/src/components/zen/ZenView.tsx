@@ -1,14 +1,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import {
-  type ReactNode,
-  useEffect,
-  useEffectEvent,
-  useState,
-  useLayoutEffect,
-  useRef,
-} from "react";
+import { useEffect, useEffectEvent, useState, useLayoutEffect, useRef } from "react";
 
 import { undoLatestThreadAction, useThreadUndoNotice } from "~/hooks/showThreadUndoNotice";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -142,7 +135,6 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
     ? topics.filter((row) => laterKeys.has(row.key))
     : active.filter((row) => row.section === topic?.section);
   const position = waiting.findIndex((row) => row.key === topic?.key);
-  const queuePosition = active.findIndex((row) => row.key === topic?.key);
   const move = (action: Parameters<typeof zenMove>[2]) =>
     useReading.setState({ cursor: zenMove(topics, cursor, action) });
   const select = (row: ZenOverviewRow) => {
@@ -321,13 +313,12 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const undoShortcut = shortcutLabelForCommand(keybindings, "thread.undo");
   const lines = topic ? zenNarration(topic) : [];
   const touch = useRef<{ x: number; y: number } | null>(null);
-  const renderDecisionContext = (action: ReactNode) =>
+  const renderDecisionContext = () =>
     decision && topic ? (
       <ZenDecisionContext
         key={topic.key}
         row={topic}
         item={decision}
-        action={action}
         phone={phone}
         full={mockState.full}
         index={mockState.index}
@@ -390,9 +381,18 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
           <div className="hidden sm:block sm:flex-1" />
           {!queueOpen && topic ? (
             <>
+              {!decision && topic.sessionEnded === null ? (
+                <Button
+                  size="icon-sm"
+                  variant="ghost-muted"
+                  aria-label={gt`Open session`}
+                  onClick={openSession}
+                >
+                  <ExternalLinkIcon />
+                </Button>
+              ) : null}
               {active.length > 1 ? (
                 <>
-                  {" "}
                   <Button
                     size="icon-sm"
                     variant="ghost-muted"
@@ -407,25 +407,15 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                   </Button>
                 </>
               ) : null}
-              {!decision && topic.sessionEnded === null ? (
-                <Button
-                  size="icon-sm"
-                  variant="ghost-muted"
-                  aria-label={gt`Open session`}
-                  onClick={openSession}
-                >
-                  <ExternalLinkIcon />
-                </Button>
-              ) : null}
             </>
           ) : null}
         </header>
-        {!queueOpen && queuePosition >= 0 ? (
+        {!queueOpen && position >= 0 ? (
           <progress
             aria-label={gt`Queue`}
             className="mx-4 h-0.5 w-auto shrink-0 appearance-none overflow-hidden border-0 bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-muted-foreground [&::-moz-progress-bar]:bg-muted-foreground"
-            value={queuePosition + 1}
-            max={active.length}
+            value={position + 1}
+            max={waiting.length}
           />
         ) : null}
         {overview.unknown.length ? (
@@ -509,6 +499,16 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                     context={context}
                     onOpen={openSession}
                   />
+                  {!decision && topic.top?.type !== "secret" ? (
+                    <div className="mt-2 flex flex-wrap items-center gap-1 empty:hidden [&>[data-zen-playback]]:order-first">
+                      {context && recipient ? (
+                        <div className="flex min-h-13 min-w-0 flex-1 items-center gap-1 rounded-3xl border border-input bg-card p-1.5 focus-within:ring-2 focus-within:ring-ring/40 focus-within:ring-inset">
+                          <ZenFollowUp key={`reply:${topic.key}`} row={topic} thread={recipient} />
+                        </div>
+                      ) : null}
+                      <ZenListen id={topic.key} lines={lines} />
+                    </div>
+                  ) : null}
                 </div>
               </div>
             )}
@@ -519,23 +519,14 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
         )}
         {!queueOpen &&
         (topic || cursor.later.some((key) => topics.some((row) => row.key === key))) ? (
-          <footer
-            className={
-              decision || card
-                ? "relative mx-auto mb-2 flex w-full max-w-140 items-center justify-end gap-2 px-4 empty:hidden"
-                : "relative mx-auto mb-4 mt-2 flex min-h-13 w-[calc(100%-2rem)] max-w-140 shrink-0 items-center justify-between gap-1 rounded-3xl border border-input bg-card p-1.5 focus-within:ring-2 focus-within:ring-ring/40 focus-within:ring-inset sm:mb-7"
-            }
-          >
+          <footer className="relative mx-auto mb-2 flex w-full max-w-140 shrink-0 flex-wrap items-center justify-end gap-2 px-4 empty:hidden [&>[data-zen-playback]]:order-first">
             {cursor.later.some((key) => topics.some((row) => row.key === key)) ? (
               <Button size="sm" variant="ghost" onClick={() => move("undo")}>
                 <UndoIcon />
                 {gt`Undo`}
               </Button>
             ) : null}
-            {!decision && !card && context && topic && recipient ? (
-              <ZenFollowUp key={`reply:${topic.key}`} row={topic} thread={recipient} />
-            ) : null}
-            {!decision && topic && topic.top?.type !== "secret" ? (
+            {card && topic && topic.top?.type !== "secret" ? (
               <ZenListen key={`listen:${topic.key}`} id={topic.key} lines={lines} />
             ) : null}
           </footer>

@@ -51,20 +51,45 @@ export function readOptionLabel(label: string): ZenOptionLabel {
   };
 }
 
+const LETTERED_OPTION = /^([A-Z]):\s+(\S.*)$/s;
+
+export function readNumberedOptionLabels(options: readonly string[]): ZenOptionLabel[] {
+  const lettered = options.map((option) => LETTERED_OPTION.exec(option));
+  const letters = new Set(lettered.map((parts) => parts?.[1]));
+  const hasLetterSequence =
+    options.length > 1 && options.every((_, index) => letters.has(String.fromCharCode(65 + index)));
+  return options.map((option, index) =>
+    readOptionLabel(hasLetterSequence ? (lettered[index]?.[2] ?? option) : option),
+  );
+}
+
 const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
 
 export function readDecisionQuestion(text: string) {
-  const end = text.indexOf("?");
-  if (end < 0 || text.lastIndexOf("?") !== end || /[\n`[]/.test(text.slice(0, end))) return null;
-  const question = sentences.segment(text).containing(end);
-  if (!question || !question.segment.trimEnd().endsWith("?")) return null;
+  const questions = [...sentences.segment(text)].filter(
+    ({ index, segment }) =>
+      segment.trimEnd().endsWith("?") &&
+      !text
+        .slice(index + segment.length)
+        .trimStart()
+        .startsWith("="),
+  );
+  const [question] = questions;
+  if (questions.length !== 1 || !question || /[\n`[]/.test(question.segment.trim())) return null;
   const before = text.slice(0, question.index).trim();
-  const after = text.slice(end + 1).trim();
-  return { heading: question.segment.trim(), summary: [before, after].filter(Boolean).join(" ") };
+  const after = text.slice(question.index + question.segment.length).trim();
+  const summary = [before, after]
+    .filter(Boolean)
+    .join(" ")
+    .replace(
+      /\bmock:\s*(\/(?!\/)[^\r\n()<>[\]?#]+?\.html?)\b/gi,
+      (_, path: string) => `[${path.slice(path.lastIndexOf("/") + 1)}](file://${encodeURI(path)})`,
+    );
+  return { heading: question.segment.trim(), summary };
 }
 
 export function readDecisionDetails(text: string, options: readonly string[]) {
-  if (!text.includes("\n") || text.includes("://") || options.length < 2) return null;
+  if (!text.includes("\n") || options.length < 2) return null;
   const keys = options.map((option) => /^([A-Z]):\s+/.exec(option)?.[1]);
   if (keys.includes(undefined) || new Set(keys).size !== keys.length) return null;
   const lines = text.trim().split(/\r?\n/);
@@ -77,7 +102,7 @@ export function readDecisionDetails(text: string, options: readonly string[]) {
   for (const line of lines.slice(first)) {
     if (!line.trim()) continue;
     const match = marker.exec(line.trim());
-    if (!match) return null;
+    if (!match || match[3]!.includes("://")) return null;
     const index = keys.indexOf(match[1]);
     if (index < 0 || descriptions[index] !== undefined) return null;
     descriptions[index] = match[3];
@@ -90,6 +115,9 @@ export function readDecisionDetails(text: string, options: readonly string[]) {
   }
   if (matches < 2) return null;
   const intro = lines.slice(0, first).join("\n").trim();
+  const question = readDecisionQuestion(intro);
+  if (question) return { ...question, body: "", descriptions, certainty };
+  if (intro.includes("://")) return null;
   const split = intro.search(/:\s/);
   const explanation = split > 0 ? intro.slice(split + 1).trim() : "";
   const end = explanation.search(/\.\s+\p{Lu}/u);
