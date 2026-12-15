@@ -4794,6 +4794,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   searchThreadStream: "orchestration.searchThreadStream",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   getThreadFamily: "orchestration.getThreadFamily",
+  getWorkspaceAssistant: "orchestration.getWorkspaceAssistant",
   getThreadTitles: "orchestration.getThreadTitles",
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
@@ -5622,6 +5623,10 @@ export const OrchestrationV2RpcSchemas = {
   getThreadFamily: {
     input: OrchestrationV2GetThreadFamilyInput,
     output: OrchestrationV2ThreadFamily,
+  },
+  getWorkspaceAssistant: {
+    input: Schema.Struct({}),
+    output: Schema.Struct({ threadId: ThreadId, exists: Schema.Boolean }),
   },
   getThreadTitles: {
     input: OrchestrationV2GetThreadTitlesInput,
