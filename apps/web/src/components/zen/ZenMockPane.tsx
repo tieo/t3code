@@ -1,5 +1,7 @@
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
+  HTML_RENDER_FULLSCREEN_PARAM,
   htmlRenderFileName,
   htmlRenderMockPinModeMessage,
   htmlRenderMockPinsMessage,
@@ -28,6 +30,7 @@ import { useLongLivedAssetUrl } from "~/assets/longLivedAssetUrls";
 import { cn, randomUUID } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
+import { workspaceAssetResource } from "../files/filePreviewMode";
 import { Button } from "../ui/button";
 import {
   Menu,
@@ -42,6 +45,16 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import type { ZenPin } from "./zen.logic";
 import { dispatchZen, setZenFocusPin, useZenStore } from "./zenStore";
+
+export type LinkedMock = {
+  readonly path: string;
+  readonly title: string;
+  readonly workspaceRoot: string;
+};
+type ZenMockPage = HtmlRenderReference | LinkedMock;
+
+const mockPageKey = (page: ZenMockPage) =>
+  "path" in page ? `file:${page.path}` : page.attachmentId;
 
 const NO_PINS: ReadonlyArray<ZenPin> = [];
 
@@ -90,7 +103,7 @@ export function ZenMockPane({
   pinKey: string | null;
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef;
-  pages: ReadonlyArray<HtmlRenderReference>;
+  pages: ReadonlyArray<ZenMockPage>;
   index: number;
   full: boolean;
   phone: boolean;
@@ -101,6 +114,8 @@ export function ZenMockPane({
 }) {
   const gt = useGT();
   const page = pages[Math.min(index, pages.length - 1)]!;
+  const pageKey = mockPageKey(page);
+  const linked = pages.some((entry) => "path" in entry);
   const [stage, setStage] = useState({ width: 0, height: 0 });
   const [view, setView] = useState<ZenMockView>({ zoom: 1, hand: false });
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -140,7 +155,7 @@ export function ZenMockPane({
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const post = (message: unknown) => frameRef.current?.contentWindow?.postMessage(message, "*");
   const [statesByPage, setStatesByPage] = useState<Readonly<Record<string, ZenPageStates>>>({});
-  const pageStates = statesByPage[page.attachmentId];
+  const pageStates = statesByPage[pageKey];
   const states = pageStates?.states ?? [];
   const currentState = states.find((state) => state.id === pageStates?.current) ?? null;
   const showState = (id: string) => post(htmlRenderMockShowStateMessage(id));
@@ -164,8 +179,7 @@ export function ZenMockPane({
     useZenStore((state) => (pinKey === null ? undefined : state.machine.pins[pinKey]?.pins)) ??
     NO_PINS;
   const pinMode = useZenStore((state) => pinKey !== null && state.machine.pinMode);
-  const onPage = (pin: ZenPin) =>
-    pin.page === page.attachmentId && pin.state === (currentState?.id ?? null);
+  const onPage = (pin: ZenPin) => pin.page === pageKey && pin.state === (currentState?.id ?? null);
   const pagePins = pins.filter(onPage);
   // The page only says where the reader clicked; the note is typed and removed in Zen itself.
   const onPin = (event: HtmlRenderMockPinEvent) => {
@@ -174,7 +188,7 @@ export function ZenMockPane({
       type: "pin-add",
       pin: {
         id,
-        page: page.attachmentId,
+        page: pageKey,
         pageTitle: page.title,
         state: currentState?.id ?? null,
         stateTitle: currentState ? `${currentState.id} ${currentState.title}` : null,
@@ -205,7 +219,7 @@ export function ZenMockPane({
       data-zen-mock=""
       className={cn(
         "flex min-h-0 min-w-0 flex-1 flex-col gap-2 bg-background px-3 pb-3 sm:px-5 sm:pt-3 sm:pb-4 [@media(max-height:700px)]:gap-1.5 [@media(max-height:700px)]:px-3 [@media(max-height:700px)]:pt-2",
-        full && "absolute inset-0 z-20",
+        full && (linked ? "fixed inset-0 z-50" : "absolute inset-0 z-20"),
       )}
       onKeyDown={(event) => {
         if (event.target instanceof HTMLElement && event.target.closest("textarea,input")) return;
@@ -215,6 +229,35 @@ export function ZenMockPane({
         }
       }}
     >
+      {linked && pages.length > 1 ? (
+        <div className="flex shrink-0 gap-1 overflow-x-auto" role="group" aria-label={gt`Mocks`}>
+          {pages.map((candidate, candidateIndex) => (
+            <Button
+              key={mockPageKey(candidate)}
+              size="sm"
+              variant={candidateIndex === index ? "outline" : "ghost-muted"}
+              aria-pressed={candidateIndex === index}
+              className="shrink-0"
+              onClick={() => onIndexChange(candidateIndex)}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                event.preventDefault();
+                const direction = event.key === "ArrowRight" ? 1 : -1;
+                const next =
+                  direction === 1
+                    ? (event.currentTarget.nextElementSibling ??
+                      event.currentTarget.parentElement?.firstElementChild)
+                    : (event.currentTarget.previousElementSibling ??
+                      event.currentTarget.parentElement?.lastElementChild);
+                if (next instanceof HTMLElement) next.focus();
+                onIndexChange((candidateIndex + direction + pages.length) % pages.length);
+              }}
+            >
+              {candidate.title}
+            </Button>
+          ))}
+        </div>
+      ) : null}
       <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-1">
         {states.length > 1 ? (
           <div
@@ -280,6 +323,8 @@ export function ZenMockPane({
               <ChevronRightIcon />
             </Button>
           </div>
+        ) : linked && pages.length > 1 ? (
+          <div className="flex-1" />
         ) : (
           <span className="min-w-0 flex-1 truncate px-1 text-sm text-muted-foreground">
             {page.title}
@@ -390,7 +435,7 @@ export function ZenMockPane({
             style={{ width: layoutWidth * scale, height: layoutHeight * scale }}
           >
             <ZenPageFrame
-              key={page.attachmentId}
+              key={pageKey}
               environmentId={environmentId}
               threadRef={threadRef}
               page={page}
@@ -400,7 +445,7 @@ export function ZenMockPane({
               frameRef={frameRef}
               onLoaded={syncPins}
               onMockStates={(next) =>
-                setStatesByPage((current) => ({ ...current, [page.attachmentId]: next }))
+                setStatesByPage((current) => ({ ...current, [pageKey]: next }))
               }
               onMockPin={pinKey === null ? undefined : onPin}
               onEscape={() => onFullChange(false)}
@@ -449,58 +494,60 @@ export function ZenMockPane({
           </div>
         </div>
       </div>
-      <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2.5">
-        {pages.length > 1 ? (
-          <div className="flex items-center" role="group" aria-label={gt`Pages`}>
-            <Button
-              size="icon-sm"
-              variant="ghost-muted"
-              data-zen-mock-action="previous"
-              aria-label={gt`Previous page`}
-              title={gt`Show the previous page (←)`}
-              onClick={() => flip(-1)}
-            >
-              <ChevronLeftIcon />
-            </Button>
-            {pages.map((candidate, candidateIndex) => (
-              <SharedTooltipTrigger
-                key={candidate.attachmentId}
-                label={gt`Show page ${{ number: candidateIndex + 1 }}: ${{ title: candidate.title }}`}
-                render={
-                  <button
-                    type="button"
-                    aria-current={candidateIndex === index}
-                    aria-label={gt`Page ${{ number: candidateIndex + 1 }}: ${{ title: candidate.title }}`}
-                    onClick={() => onIndexChange(candidateIndex)}
-                    className="grid h-8 place-items-center px-0.75"
-                  />
-                }
+      {!linked || footer ? (
+        <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2.5">
+          {pages.length > 1 && !linked ? (
+            <div className="flex items-center" role="group" aria-label={gt`Pages`}>
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                data-zen-mock-action="previous"
+                aria-label={gt`Previous page`}
+                title={gt`Show the previous page (←)`}
+                onClick={() => flip(-1)}
               >
-                <i
-                  className={cn(
-                    "block h-1 rounded-full transition-[width,background-color] duration-200",
-                    candidateIndex === index ? "w-7 bg-foreground" : "w-3.5 bg-foreground/30",
-                  )}
-                />
-              </SharedTooltipTrigger>
-            ))}
-            <Button
-              size="icon-sm"
-              variant="ghost-muted"
-              data-zen-mock-action="next"
-              aria-label={gt`Next page`}
-              title={gt`Show the next page (→)`}
-              onClick={() => flip(1)}
-            >
-              <ChevronRightIcon />
-            </Button>
-          </div>
-        ) : null}
-        {states.length > 1 ? (
-          <span className="min-w-0 truncate text-sm text-muted-foreground">{page.title}</span>
-        ) : null}
-        {footer}
-      </div>
+                <ChevronLeftIcon />
+              </Button>
+              {pages.map((candidate, candidateIndex) => (
+                <SharedTooltipTrigger
+                  key={mockPageKey(candidate)}
+                  label={gt`Show page ${{ number: candidateIndex + 1 }}: ${{ title: candidate.title }}`}
+                  render={
+                    <button
+                      type="button"
+                      aria-current={candidateIndex === index}
+                      aria-label={gt`Page ${{ number: candidateIndex + 1 }}: ${{ title: candidate.title }}`}
+                      onClick={() => onIndexChange(candidateIndex)}
+                      className="grid h-8 place-items-center px-0.75"
+                    />
+                  }
+                >
+                  <i
+                    className={cn(
+                      "block h-1 rounded-full transition-[width,background-color] duration-200",
+                      candidateIndex === index ? "w-7 bg-foreground" : "w-3.5 bg-foreground/30",
+                    )}
+                  />
+                </SharedTooltipTrigger>
+              ))}
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                data-zen-mock-action="next"
+                aria-label={gt`Next page`}
+                title={gt`Show the next page (→)`}
+                onClick={() => flip(1)}
+              >
+                <ChevronRightIcon />
+              </Button>
+            </div>
+          ) : null}
+          {states.length > 1 ? (
+            <span className="min-w-0 truncate text-sm text-muted-foreground">{page.title}</span>
+          ) : null}
+          {footer}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -521,7 +568,7 @@ function ZenPageFrame({
 }: {
   environmentId: EnvironmentId;
   threadRef: ScopedThreadRef;
-  page: HtmlRenderReference;
+  page: ZenMockPage;
   width: number;
   height: number;
   scale: number;
@@ -532,13 +579,22 @@ function ZenPageFrame({
   onEscape: () => void;
 }) {
   const gt = useGT();
-  const resource = {
-    _tag: "attachment" as const,
-    attachmentId: page.attachmentId,
-    fileName: htmlRenderFileName(page.title),
-    mimeType: "text/html",
-    disposition: "inline" as const,
-  };
+  const linked = "path" in page;
+  const resource = linked
+    ? workspaceAssetResource({
+        kind: "workspace-file",
+        threadRef,
+        draft: false,
+        workspaceRoot: page.workspaceRoot,
+        absolutePath: page.path,
+      })
+    : {
+        _tag: "attachment" as const,
+        attachmentId: page.attachmentId,
+        fileName: htmlRenderFileName(page.title),
+        mimeType: "text/html",
+        disposition: "inline" as const,
+      };
   const [src, setSrc] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const assetUrl = useLongLivedAssetUrl(src === null ? environmentId : null, resource);
@@ -546,6 +602,21 @@ function ZenPageFrame({
   const refresh = useAssetUrlRefresh(environmentId, resource);
   const [loaded, setLoaded] = useState(false);
   const failed = src === null && assetUrl._tag === "Failure";
+  const mockReadFailed = linked && failed && assetUrl.reason !== "missing-file-access";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- report transitions into a failed linked-file read
+  useEffect(() => {
+    if (mockReadFailed) {
+      reportClientError(
+        {
+          kind: "zen-mock-open",
+          level: "warning",
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- diagnostic intake message
+          message: "Zen could not open the linked mock",
+        },
+        environmentId,
+      );
+    }
+  }, [mockReadFailed, environmentId]);
   return (
     <>
       {src !== null ? (
@@ -566,7 +637,9 @@ function ZenPageFrame({
         >
           <HtmlRenderDocument
             key={attempt}
-            src={src}
+            src={
+              linked ? `${src}${src.includes("?") ? "&" : "?"}${HTML_RENDER_FULLSCREEN_PARAM}` : src
+            }
             title={page.title}
             threadRef={threadRef}
             className="block size-full bg-background"

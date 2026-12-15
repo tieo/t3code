@@ -1,7 +1,14 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent, useState, useLayoutEffect, useRef } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useState,
+  useLayoutEffect,
+  useRef,
+  type ComponentProps,
+} from "react";
 
 import { undoLatestThreadAction, useThreadUndoNotice } from "~/hooks/showThreadUndoNotice";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -221,7 +228,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
     if (key === "Escape") {
       if (mockState.full) {
         event.preventDefault();
-        setMock({ ...mockState, full: false });
+        if (!click('[data-zen-mock-action="full"]')) setMock({ ...mockState, full: false });
         return;
       }
       event.preventDefault();
@@ -313,7 +320,19 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
   const undoShortcut = shortcutLabelForCommand(keybindings, "thread.undo");
   const lines = topic ? zenNarration(topic) : [];
   const touch = useRef<{ x: number; y: number } | null>(null);
-  const renderDecisionContext = () =>
+  const returnMockFocus = useRef<HTMLElement | null>(null);
+  const setDecisionMockFull = (full: boolean, index?: number) => {
+    if (full && document.activeElement instanceof HTMLElement) {
+      returnMockFocus.current = document.activeElement;
+    } else if (!full) {
+      returnMockFocus.current?.focus({ preventScroll: true });
+      returnMockFocus.current = null;
+    }
+    setMock({ ...mockState, full, index: index ?? mockState.index });
+  };
+  const renderDecisionContext: ComponentProps<typeof TopicRow>["renderDecisionContext"] = (
+    linkedMocks,
+  ) =>
     decision && topic ? (
       <ZenDecisionContext
         key={topic.key}
@@ -322,8 +341,9 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
         phone={phone}
         full={mockState.full}
         index={mockState.index}
-        onFullChange={(full) => setMock({ ...mockState, full })}
+        onFullChange={setDecisionMockFull}
         onIndexChange={(index) => setMock({ ...mockState, index })}
+        linkedMocks={linkedMocks}
         onOpen={openSession}
       />
     ) : null;
@@ -496,6 +516,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                     row={topic}
                     project={project}
                     renderDecisionContext={renderDecisionContext}
+                    onOpenMock={(index) => setDecisionMockFull(true, index)}
                     context={context}
                     onOpen={openSession}
                   />
