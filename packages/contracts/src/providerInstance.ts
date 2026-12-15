@@ -95,6 +95,8 @@ export const ProviderInstanceConfig = Schema.Struct({
   badgeIcon: Schema.optional(TrimmedNonEmptyString),
   /** A usage-limited thread moves only between instances of the same group; none means it never moves. */
   seatGroup: Schema.optional(TrimmedNonEmptyString),
+  /** Model slugs this instance can serve when its driver's catalog includes extra models. */
+  modelAllowlist: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   environment: Schema.optionalKey(ProviderInstanceEnvironment),
   enabled: Schema.optionalKey(Schema.Boolean),
   usageAccess: Schema.optionalKey(ProviderUsageAccess),
