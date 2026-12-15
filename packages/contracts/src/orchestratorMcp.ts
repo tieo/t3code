@@ -505,6 +505,26 @@ export const OrchestratorMcpThreadListResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadListResult = typeof OrchestratorMcpThreadListResult.Type;
 
+export const OrchestratorMcpThreadActivityInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  cursor: Schema.optional(NonNegativeInt),
+  limit: Schema.optional(clampedPositiveInt(100)),
+});
+export type OrchestratorMcpThreadActivityInput = typeof OrchestratorMcpThreadActivityInput.Type;
+
+export const OrchestratorMcpThreadActivityResult = Schema.Struct({
+  threads: Schema.Array(
+    Schema.Struct({
+      threadId: ThreadId,
+      status: OrchestratorMcpThreadStatus,
+      latestRunId: Schema.NullOr(RunId),
+      pendingBackgroundCount: NonNegativeInt,
+    }),
+  ),
+  nextCursor: Schema.NullOr(NonNegativeInt),
+});
+export type OrchestratorMcpThreadActivityResult = typeof OrchestratorMcpThreadActivityResult.Type;
+
 export const OrchestratorMcpThreadReadInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId.annotate({
