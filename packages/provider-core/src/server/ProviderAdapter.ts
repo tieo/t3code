@@ -620,6 +620,8 @@ export interface ProviderAdapterV2TurnInput {
   readonly providerTurnOrdinal: number;
   readonly restartContinuationOfRunId?: RunId;
   readonly resume?: true;
+  /** The issued MCP credential's opaque identifier, pinned to this turn for receipt joins. */
+  readonly receiptCorrelationId?: string;
   readonly attemptId: RunAttemptId;
   readonly rootNodeId: NodeId;
   readonly providerThread: OrchestrationV2ProviderThread;
