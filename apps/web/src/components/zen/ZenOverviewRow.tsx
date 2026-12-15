@@ -13,6 +13,7 @@ import {
   type RuntimeRequestId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { extractMarkdownLinkHrefs } from "@t3tools/shared/markdownLinks";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   AlarmClockIcon,
@@ -35,9 +36,10 @@ import {
   XIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { useThreadShell } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import { serverEnvironment } from "~/state/server";
 import { threadEnvironment } from "~/state/threads";
@@ -48,6 +50,7 @@ import { useSeen } from "../infoItems/useSeen";
 import { DEFAULT_APPROVAL_OPTIONS } from "../chat/ComposerPendingApprovalActions";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
+import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
@@ -58,6 +61,12 @@ import { ZenOption } from "./ZenOption";
 import { EtaHistoryTrigger } from "./ZenEtaHistory";
 import { useZenNow } from "./useZenQueue";
 import { formatMinutes, minutesSince } from "./zenOverview.logic";
+
+const WorkspaceBrowserPreview = lazy(() =>
+  import("../files/FilePreviewPanel").then((module) => ({
+    default: module.WorkspaceBrowserPreview,
+  })),
+);
 
 const TYPE_ICON: Record<ZenItemType, LucideIcon> = {
   question: MessageCircleQuestionIcon,
@@ -457,6 +466,17 @@ export function ZenOverviewRow({
   const question = details ?? (top?.type === "decide" ? readDecisionQuestion(top.text) : null);
   const headingText = question?.heading;
   const summary = question?.summary;
+  const [mock, setMock] = useState<{
+    path: string;
+    title: string;
+    item: string | undefined;
+  } | null>(null);
+  const sourceRef = top?.subagent?.thread ?? row.thread;
+  const sourceThread = useThreadShell(sourceRef);
+  const workspaceRoot = sourceThread?.worktreePath ?? project?.workspaceRoot;
+  const selectedMock = mock?.item === top?.key ? mock : null;
+  const openMock = (path: string, title: string) =>
+    setMock({ path, title, item: top?.key });
   const seenResult =
     top !== null &&
     (top.type === "result" || top.type === "failure") &&
@@ -550,8 +570,10 @@ export function ZenOverviewRow({
           {summary ? (
             <ChatMarkdown
               text={summary.replace(/(^|\s)\((file:\/\/\/[^\s()<>]+)\)/gu, "$1<$2>")}
-              cwd={undefined}
-              threadRef={top?.subagent?.thread ?? row.thread}
+              cwd={workspaceRoot}
+              threadRef={sourceRef}
+              onOpenHtmlFile={openMock}
+              onOpenFilePanel={open}
               lineBreaks
               preferHtmlLinkLabels
               parseRawHtml={false}
@@ -559,15 +581,22 @@ export function ZenOverviewRow({
             />
           ) : null}
         </div>
-      ) : top?.type === "decide" && top.text.includes("file:///") ? (
+      ) : top !== null &&
+        (top.type === "decide" || top.type === "result" || top.type === "failure") &&
+        (top.text.includes("file:///") || extractMarkdownLinkHrefs(top.text).length > 0) ? (
         <ChatMarkdown
           text={top.text.replace(/(^|\s)\((file:\/\/\/[^\s()<>]+)\)/gu, "$1<$2>")}
-          cwd={undefined}
-          threadRef={top.subagent?.thread ?? row.thread}
+          cwd={workspaceRoot}
+          threadRef={sourceRef}
+          onOpenHtmlFile={openMock}
+          onOpenFilePanel={open}
           preferHtmlLinkLabels
           lineBreaks
           parseRawHtml={false}
-          className="relative min-w-0 text-question font-semibold tracking-tight text-pretty select-text wrap-anywhere [&_p]:m-0"
+          className={cn(
+            "relative min-w-0 text-base leading-relaxed select-text wrap-anywhere [&_p]:m-0",
+            seenResult && "text-muted-foreground",
+          )}
         />
       ) : top !== null && top.type === "owed" ? null : top !== null && top.text !== "" ? (
         <p
@@ -583,6 +612,31 @@ export function ZenOverviewRow({
           {row.turnEnd.lastMessage}
         </p>
       ) : null}
+      {selectedMock && (
+        <Dialog open onOpenChange={(open) => !open && setMock(null)}>
+          <DialogPopup
+            bottomStickOnMobile={false}
+            className="h-[88dvh] max-w-[min(94vw,90rem)] overflow-hidden"
+          >
+            <DialogHeader>
+              <DialogTitle className="me-10">{selectedMock.title}</DialogTitle>
+            </DialogHeader>
+            <Suspense fallback={<Spinner size="lg" className="m-auto" />}>
+              <WorkspaceBrowserPreview
+                key={selectedMock.path}
+                environmentId={sourceRef.environmentId}
+                threadRef={sourceRef}
+                workspaceRoot={workspaceRoot ?? ""}
+                absolutePath={selectedMock.path}
+                title={selectedMock.title}
+                draft={false}
+                workspaceMutationId={null}
+                onUnhandledEscape={() => setMock(null)}
+              />
+            </Suspense>
+          </DialogPopup>
+        </Dialog>
+      )}
       {top?.type === "decide" && !decision ? context : null}
       {top?.infoItem?.answer !== undefined ? (
         <blockquote className="relative whitespace-pre-wrap rounded-xl bg-muted p-4 text-base wrap-anywhere">

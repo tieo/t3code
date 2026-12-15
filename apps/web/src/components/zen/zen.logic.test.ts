@@ -24,6 +24,7 @@ import {
   readOptionLabel,
   readDecisionDetails,
   readDecisionQuestion,
+  zenQueueTitle,
   resolveZenSections,
   resolveZenShown,
   shownZenSections,
@@ -56,6 +57,32 @@ describe("readDecisionQuestion", () => {
     });
     expect(readDecisionQuestion("Start now? Or wait?")).toBeNull();
     expect(readDecisionQuestion("Open [the view](file:///tree.html)?")).toBeNull();
+  });
+});
+
+describe("zenQueueTitle", () => {
+  const item = { key: "card", at: "2026-12-15T08:00:00Z", open: true, tick: null };
+
+  it("uses the question without the linked explanation in the queue", () => {
+    expect(
+      zenQueueTitle({
+        title: "Session",
+        top: {
+          ...item,
+          type: "decide",
+          text: "Which view? Open the [tree](file:///mocks/tree.html).",
+        },
+      }),
+    ).toBe("Which view?");
+  });
+
+  it("keeps the name of a linked result without its destination", () => {
+    expect(
+      zenQueueTitle({
+        title: "Session",
+        top: { ...item, type: "result", text: "Done. [Evidence](<file:///my notes/report.md>)." },
+      }),
+    ).toBe("Done. Evidence.");
   });
 });
 

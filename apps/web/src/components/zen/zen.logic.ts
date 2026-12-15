@@ -1,3 +1,4 @@
+import { markdownLinkLabels } from "@t3tools/shared/markdownLinks";
 import type { ZenOverviewRow } from "@t3tools/client-runtime/state/zen-overview";
 import type {
   PendingThreadRequests,
@@ -102,6 +103,19 @@ export function readDecisionDetails(text: string, options: readonly string[]) {
     descriptions,
     certainty,
   };
+}
+
+export function zenQueueTitle(row: Pick<ZenOverviewRow, "top" | "title">): string | null {
+  const item = row.top;
+  if (!item?.text) return row.title;
+  const heading =
+    item.type === "decide"
+      ? (
+          readDecisionDetails(item.text, item.options ?? item.infoItem?.options ?? []) ??
+          readDecisionQuestion(item.text)
+        )?.heading
+      : undefined;
+  return markdownLinkLabels(heading ?? item.text);
 }
 
 export interface ZenTurnContent {
