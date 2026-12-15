@@ -13,6 +13,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ProviderInteractionMode,
+  RunId,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -33,6 +34,7 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -1008,6 +1010,16 @@ it.effect("admits provider and OAuth client credentials and points only clients 
           }),
         ),
       ).pipe(
+        Layer.provide(
+          Layer.mock(EventSink.EventSinkV2)({
+            takeQueuedMessageIntake: (threadId) =>
+              Effect.succeed(
+                threadId === providerScope.thread?.threadId
+                  ? [RunId.make("queued-correction")]
+                  : [],
+              ),
+          }),
+        ),
         Layer.provide(ServerSettings.layerTest()),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
@@ -1067,7 +1079,11 @@ it.effect("admits provider and OAuth client credentials and points only clients 
           });
         });
 
-      expect((yield* call(providerToken)).status).toBe(200);
+      const providerResult = yield* call(providerToken);
+      expect(providerResult.status).toBe(200);
+      expect(yield* providerResult.text).toContain(
+        "queuedRunIds with t3_queue read: queued-correction",
+      );
       // The tool gets its own span, without its arguments, which starts once authentication has ended.
       const toolSpan = traced.spans.find((span) => span.name === "mcp.tool.probe");
       expect(Object.fromEntries(toolSpan?.attributes ?? [])).toEqual({
@@ -1083,7 +1099,9 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       expect(traced.order.slice(0, traced.order.indexOf(`start ${toolSpan?.spanId}`))).toContain(
         `end ${authSpan?.spanId}`,
       );
-      expect((yield* call(clientToken)).status).toBe(200);
+      const clientResult = yield* call(clientToken);
+      expect(clientResult.status).toBe(200);
+      expect(yield* clientResult.text).not.toContain("queued-correction");
       expect(seen.map((scope) => scope.requestNamespace)).toEqual([
         "provider-session",
         "client:session-1",
