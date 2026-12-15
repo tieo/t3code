@@ -15,7 +15,7 @@ import { Button } from "../ui/button";
 import { ZenFollowUp } from "./ZenContext";
 import { ZenDock } from "./ZenDock";
 import { ZenOption } from "./ZenOption";
-import { type readDecisionDetails, readOptionLabel } from "./zen.logic";
+import { type readDecisionDetails, readNumberedOptionLabels } from "./zen.logic";
 import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
 
 function ContextTime({ start }: { start: number }) {
@@ -95,7 +95,7 @@ export function ZenDecision({
   details,
   renderContext,
 }: {
-  renderContext: (action: ReactNode) => ReactNode;
+  renderContext: () => ReactNode;
   details: ReturnType<typeof readDecisionDetails>;
   row: ZenOverviewRow;
   item: ClientInfoItem;
@@ -138,31 +138,16 @@ export function ZenDecision({
     );
   };
   const options = item.options ?? [];
-  const labels = options.map(readOptionLabel);
+  const labels = readNumberedOptionLabels(options);
   const explicit = labels.findIndex((label) => label.recommended);
   const scored = details?.certainty.flatMap((value, index) => (value === undefined ? [] : [index]));
-  const recommendation = explicit >= 0 ? explicit : scored?.length === 1 ? scored[0] : 0;
+  const recommendation = explicit >= 0 ? explicit : scored?.length === 1 ? scored[0] : undefined;
   return (
     <>
-      {renderContext(
-        thread ? (
-          <div className="flex flex-wrap items-center gap-1">
-            <DecisionExplanation key={key} item={item} />
-            <Button
-              size="sm"
-              variant="ghost-muted"
-              disabled={blocked}
-              onClick={() => setAsking(!asking)}
-            >
-              <ReplyIcon />
-              {asking ? gt`Your answer` : gt`Ask a question`}
-            </Button>
-          </div>
-        ) : null,
-      )}
+      {renderContext()}
       <div className="grid min-w-0 gap-2 bg-background py-2">
-        {details ? (
-          <div>
+        <div className="flex flex-wrap items-center gap-1 empty:hidden">
+          {details ? (
             <Button
               data-zen-details=""
               variant="ghost-muted"
@@ -172,8 +157,22 @@ export function ZenDecision({
             >
               {expanded ? gt`Hide details` : gt`Show details`}
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+          {thread ? (
+            <>
+              <DecisionExplanation key={key} item={item} />
+              <Button
+                size="sm"
+                variant="ghost-muted"
+                disabled={blocked}
+                onClick={() => setAsking(!asking)}
+              >
+                <ReplyIcon />
+                {asking ? gt`Your answer` : gt`Ask a question`}
+              </Button>
+            </>
+          ) : null}
+        </div>
         {expanded && details?.body ? (
           <ChatMarkdown
             text={details.body}
@@ -206,11 +205,9 @@ export function ZenDecision({
             );
           })}
         </div>
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center">
-            {later}
-            <ZenListen id={row.key} lines={zenNarration(row)} />
-          </div>
+        <div className="flex flex-wrap items-center gap-y-2">
+          {later}
+          <ZenListen id={row.key} lines={zenNarration(row)} />
         </div>
         {asking && thread ? (
           <div className="flex rounded-2xl border bg-popover px-3 py-2">
