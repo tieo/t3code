@@ -347,6 +347,7 @@ export const ServerProvider = Schema.Struct({
   modelsRetained: Schema.optionalKey(Schema.Boolean),
   // Set by a ready check whose `models` may lack some the provider still offers, so they are kept.
   modelsIncomplete: Schema.optionalKey(Schema.Boolean),
+  modelAllowlist: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   // Kept apart from `models` so clients that predate it never offer them.
   updateRequiredModels: Schema.optionalKey(Schema.Array(ServerProviderUpdateRequiredModel)),
   slashCommands: Schema.Array(ServerProviderSlashCommand).pipe(
