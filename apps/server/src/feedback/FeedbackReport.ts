@@ -163,6 +163,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 project import-sessions",
   "t3 thread",
   "t3 thread list",
+  "t3 thread activity",
   "t3 thread start",
   "t3 thread send",
   "t3 thread show",

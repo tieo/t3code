@@ -422,7 +422,8 @@ const ThreadActivityTool = Tool.make("t3_thread_activity", {
   .annotate(Tool.Title, "Read T3 thread activity")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
-  .annotate(Tool.Idempotent, true);
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromThreads);
 
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
