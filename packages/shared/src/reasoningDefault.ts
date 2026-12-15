@@ -1,3 +1,4 @@
+import { DEFAULT_REASONING_LEVEL } from "@t3tools/contracts";
 import type {
   DefaultReasoningLevel,
   ModelCapabilities,
@@ -15,7 +16,6 @@ const RANK_OF: ReadonlyMap<string, number> = new Map([
   ["none", 0],
   ["off", 0],
   ["minimal", 1],
-  ["low", 2],
   ["medium", 3],
   ["high", 4],
   ["xhigh", 5],
@@ -33,6 +33,12 @@ export const REASONING_EFFORT_OPTION_IDS: ReadonlyArray<string> = [
   "thinking_level",
   "thought_level",
 ];
+
+const FIXED_MEDIUM_MODEL = "gpt-6.2-sol";
+
+export function isLowReasoning(value: unknown): boolean {
+  return typeof value === "string" && value.toLowerCase() === "low";
+}
 
 export function isReasoningOptionId(id: string): boolean {
   return id === "thinking" || REASONING_EFFORT_OPTION_IDS.includes(id);
@@ -60,7 +66,7 @@ export function nearestReasoningOption(
   if (target === undefined) return undefined;
   let best: { readonly option: ProviderOptionChoice; readonly rank: number } | undefined;
   for (const option of options) {
-    const rank = RANK_OF.get(option.id);
+    const rank = RANK_OF.get(option.id.toLowerCase());
     if (rank === undefined) continue;
     if (
       best === undefined ||
@@ -79,19 +85,45 @@ function withDescriptorDefault(
 ): ProviderOptionDescriptor {
   if (!isReasoningDescriptor(descriptor)) return descriptor;
   const chosen = nearestReasoningOption(descriptor.options, level);
-  if (chosen === undefined) return descriptor;
-  const marked = descriptor.options.every(
-    (option) => (option.isDefault === true) === (option.id === chosen.id),
-  );
+  const options = descriptor.options.filter((option) => !isLowReasoning(option.id));
+  if (chosen === undefined) {
+    if (options.length === descriptor.options.length) return descriptor;
+    const { currentValue, ...rest } = descriptor;
+    return {
+      ...rest,
+      options,
+      ...(!isLowReasoning(currentValue) && currentValue !== undefined ? { currentValue } : {}),
+    };
+  }
+  const marked =
+    options.length === descriptor.options.length &&
+    options.every((option) => (option.isDefault === true) === (option.id === chosen.id));
   if (marked && descriptor.currentValue === chosen.id) return descriptor;
   return {
     ...descriptor,
-    options: descriptor.options.map((option) => {
+    options: options.map((option) => {
       const { isDefault: _previous, ...rest } = option;
       return option.id === chosen.id ? { ...rest, isDefault: true } : rest;
     }),
     currentValue: chosen.id,
   };
+}
+
+export function withoutLowReasoning(
+  descriptor: ProviderOptionDescriptor,
+): ProviderOptionDescriptor {
+  if (
+    !isReasoningDescriptor(descriptor) ||
+    !descriptor.options.some((option) => isLowReasoning(option.id))
+  ) {
+    return descriptor;
+  }
+  const offered = descriptor.options.filter((option) => !isLowReasoning(option.id));
+  const current =
+    descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
+  return isLowReasoning(current)
+    ? withDescriptorDefault(descriptor, DEFAULT_REASONING_LEVEL)
+    : { ...descriptor, options: offered };
 }
 
 /** Marks the level nearest `level` as each reasoning descriptor's default and current value. */
@@ -113,10 +145,35 @@ export function withDefaultReasoningLevelCapabilities<
 
 /** The same list with every model's reasoning default moved to `level`'s nearest offer. */
 export function withDefaultReasoningLevelModels<
-  Model extends { readonly capabilities?: ModelCapabilities | null | undefined },
+  Model extends {
+    readonly slug?: string;
+    readonly capabilities?: ModelCapabilities | null | undefined;
+  },
 >(models: ReadonlyArray<Model>, level: DefaultReasoningLevel): ReadonlyArray<Model> {
   const next = models.map((model) => {
-    const capabilities = withDefaultReasoningLevelCapabilities(model.capabilities, level);
+    const fixed = model.slug === FIXED_MEDIUM_MODEL;
+    const capabilities = withDefaultReasoningLevelCapabilities(
+      model.capabilities,
+      fixed ? DEFAULT_REASONING_LEVEL : level,
+    );
+    if (fixed && capabilities?.optionDescriptors) {
+      return {
+        ...model,
+        capabilities: {
+          ...capabilities,
+          optionDescriptors: capabilities.optionDescriptors.map((descriptor) =>
+            isReasoningDescriptor(descriptor) && descriptor.currentValue === DEFAULT_REASONING_LEVEL
+              ? {
+                  ...descriptor,
+                  options: descriptor.options.filter(
+                    (option) => option.id === DEFAULT_REASONING_LEVEL,
+                  ),
+                }
+              : descriptor,
+          ),
+        },
+      };
+    }
     return capabilities === model.capabilities ? model : { ...model, capabilities };
   });
   return next.every((model, index) => model === models[index]) ? models : next;
@@ -136,5 +193,16 @@ export function defaultReasoningSelection(
   }
   const value =
     descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
-  return value === undefined ? undefined : { id: descriptor.id, value };
+  return value === undefined || isLowReasoning(value) ? undefined : { id: descriptor.id, value };
+}
+
+export function allowedReasoningEffort(
+  model: string,
+  effort: string | undefined,
+  choices: ReadonlyArray<ProviderOptionChoice> = [],
+): string | undefined {
+  if (model === FIXED_MEDIUM_MODEL) return DEFAULT_REASONING_LEVEL;
+  return isLowReasoning(effort)
+    ? (nearestReasoningOption(choices, DEFAULT_REASONING_LEVEL)?.id ?? DEFAULT_REASONING_LEVEL)
+    : effort;
 }

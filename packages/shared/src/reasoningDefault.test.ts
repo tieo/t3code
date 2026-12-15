@@ -41,12 +41,13 @@ describe("withDefaultReasoningLevel", () => {
     expect(defaultOf(next)).toEqual({ current: "medium", marked: ["medium"] });
   });
 
-  it("takes the lower level when two offered levels are equally near", () => {
+  it("omits Low and uses the next supported level", () => {
     const next = withDefaultReasoningLevel(
       [effortDescriptor("reasoningEffort", ["low", "high"], "high")],
       "medium",
     );
-    expect(defaultOf(next)).toEqual({ current: "low", marked: ["low"] });
+    expect(defaultOf(next)).toEqual({ current: "high", marked: ["high"] });
+    expect(next[0]).toMatchObject({ options: [{ id: "high" }] });
   });
 
   it("takes the nearest level when the setting is above every offer", () => {
