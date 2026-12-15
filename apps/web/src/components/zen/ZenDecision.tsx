@@ -160,7 +160,9 @@ export function ZenDecision({
           ) : null}
           {thread ? (
             <>
-              <DecisionExplanation key={key} item={item} />
+              <div hidden={details !== null && !expanded}>
+                <DecisionExplanation key={key} item={item} />
+              </div>
               <Button
                 size="sm"
                 variant="ghost-muted"
