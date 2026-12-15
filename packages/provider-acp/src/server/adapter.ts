@@ -159,6 +159,11 @@ import {
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import {
+  makeContextPrefixReporter,
+  observeContextPrefixComponent,
+} from "@t3tools/provider-core/server/contextPrefixEvidence";
 import {
   formatUserInstructions,
   type NativeInstructionSources,
@@ -2771,6 +2776,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   yield* mcpSessions.recoversToolResultImages(options.instanceId);
   const toolCallPolicy = Option.getOrUndefined(yield* Effect.serviceOption(ToolCallPolicy));
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
   const { flavor, selfInvocation: self } = options;
   const callLauncher = yield* writeAcpMcpCallLauncher(host.paths.stateDir);
   const resolveExecutable = yield* SpawnExecutableResolution;
@@ -2840,6 +2848,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
     openSession: Effect.fn("AcpAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const sessionScope = yield* Effect.scope;
+        const reportContextPrefix = prefixLogger
+          ? makeContextPrefixReporter(prefixLogger, {
+              driver,
+              instanceId: options.instanceId,
+              providerSessionId: input.providerSessionId,
+            })
+          : undefined;
         let itemIdentityVersion: 2 | undefined =
           input.initialProviderItemIdentityVersion ??
           (input.initialNativeThreadId === undefined ? 2 : undefined);
@@ -11628,20 +11643,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           const sessionCarriesUserInstructions =
             sessionSetup !== null &&
             flavor.sessionCarriesUserInstructions?.(sessionSetup.initializeResult) === true;
-          const runtimeInstructions = [
-            buildRuntimeInstructions({
-              agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
-              harness: flavor.runtimeHarness ?? driver,
-              model: turnInput.modelSelection.model,
-              runtimePolicy: turnInput.runtimePolicy,
-              pullRequestLinking:
-                sessionSetup === null ||
-                flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
-            }),
-            ...(userInstructions === "" || sessionCarriesUserInstructions
-              ? []
-              : [userInstructions]),
-          ].join("\n\n");
+          const runtimeNotes = buildRuntimeInstructions({
+            agentFeedback: instructionState.hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
+            harness: flavor.runtimeHarness ?? driver,
+            model: turnInput.modelSelection.model,
+            runtimePolicy: turnInput.runtimePolicy,
+            pullRequestLinking:
+              sessionSetup === null ||
+              flavor.sessionCarriesPullRequestLinking?.(sessionSetup.initializeResult) !== true,
+          });
+          const promptRuleFiles =
+            userInstructions === "" || sessionCarriesUserInstructions ? [] : [userInstructions];
+          const runtimeInstructions = [runtimeNotes, ...promptRuleFiles].join("\n\n");
           // The agent keeps its own history, so resend only after compaction or when the text changes.
           const sendRuntimeInstructions =
             !isNativeSlashCommand &&
@@ -11672,6 +11685,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             prompt,
             instructionState: text === messageText ? undefined : instructionState,
             runtimeInstructions: sendRuntimeInstructions ? runtimeInstructions : undefined,
+            prefixParts: sendRuntimeInstructions ? { runtimeNotes, promptRuleFiles } : undefined,
             appContextEntries,
             compactionMarker,
           };
@@ -11796,6 +11810,34 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     result.stopReason !== "error"
                   ) {
                     const promptParts = settle.promptParts;
+                    const turn = context.input;
+                    if (
+                      reportContextPrefix !== undefined &&
+                      promptParts !== null &&
+                      turn.providerTurnOrdinal === 1 &&
+                      turn.nativeThreadHasTurns !== true &&
+                      turn.resume !== true
+                    ) {
+                      const parts = promptParts.prefixParts;
+                      yield* reportContextPrefix(
+                        turn,
+                        "fresh-session",
+                        parts === undefined
+                          ? {}
+                          : {
+                              runtimeInstructions: observeContextPrefixComponent([
+                                parts.runtimeNotes,
+                              ]),
+                              ...(parts.promptRuleFiles.length === 0
+                                ? {}
+                                : {
+                                    appliedRuleFiles: observeContextPrefixComponent(
+                                      parts.promptRuleFiles,
+                                    ),
+                                  }),
+                            },
+                      );
+                    }
                     yield* Ref.update(promptInstructionStates, (current) => {
                       if (promptParts?.instructionState === undefined) return current;
                       const updated = new Map(current);
@@ -12966,6 +13008,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           instanceId: options.instanceId,
           driver,
           providerSessionId: input.providerSessionId,
+          ...(reportContextPrefix === undefined ? {} : { recordsContextPrefix: "fresh" as const }),
           get providerSession() {
             return providerSession;
           },
