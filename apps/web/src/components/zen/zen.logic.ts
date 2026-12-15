@@ -67,7 +67,8 @@ export function readNumberedOptionLabels(options: readonly string[]): ZenOptionL
 const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
 
 export function readDecisionQuestion(text: string) {
-  const questions = [...sentences.segment(text)].filter(
+  const segments = [...sentences.segment(text)];
+  const questions = segments.filter(
     ({ index, segment }) =>
       segment.trimEnd().endsWith("?") &&
       !text
@@ -75,8 +76,13 @@ export function readDecisionQuestion(text: string) {
         .trimStart()
         .startsWith("="),
   );
-  const [question] = questions;
-  if (questions.length !== 1 || !question || /[\n`[]/.test(question.segment.trim())) return null;
+  const first = segments[0];
+  const directive =
+    first && /^(?:Choose|Pick|Select)\s+[^\n.`[]{1,95}\.$/iu.test(first.segment.trim())
+      ? first
+      : undefined;
+  const question = questions.length === 0 ? directive : questions[0];
+  if (questions.length > 1 || !question || /[\n`[]/.test(question.segment.trim())) return null;
   const before = text.slice(0, question.index).trim();
   const after = text.slice(question.index + question.segment.length).trim();
   const summary = [before, after]
