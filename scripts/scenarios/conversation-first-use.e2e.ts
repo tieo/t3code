@@ -6,6 +6,7 @@ test(
   "Conversation starts recording on a capable host on first use",
   WEB,
   async ({ t3, browser, screen }) => {
+    await browser.setViewport({ width: 1862, height: 900 });
     await browser.route(/\/api\/voice\/status$/, (route) =>
       route.fulfill({
         json: {
@@ -36,6 +37,14 @@ test(
     expect(
       await browser.evaluate(() => localStorage.getItem("t3code:voice-audio-grant:v1")),
     ).toBeNull();
+    const composerLane = () =>
+      browser.evaluate(() => {
+        const lane = document.querySelector("[data-chat-composer-stack]")?.getBoundingClientRect();
+        return lane ? { left: lane.left, right: lane.right } : null;
+      });
+    await expect(browser.locator("[data-chat-composer-stack]")).toBeVisible();
+    const before = await composerLane();
+    expect(before).not.toBeNull();
     await screen.getByRole("button", "Conversation mode").tap();
     const toolbar = screen.getByRole("toolbar", "Conversation mode");
     await expect(toolbar.getByRole("status")).toHaveText("Listening");
@@ -44,6 +53,27 @@ test(
       return stored ? JSON.parse(stored).destination.kind : null;
     });
     expect(destination).toBe("environment");
+    await expect(browser.locator("[data-conversation-gutter]")).toBeVisible();
+    expect(await composerLane()).toEqual(before);
+    expect(
+      await browser.evaluate(() => {
+        const orb = document.querySelector("[data-conversation-gutter]")?.getBoundingClientRect();
+        const lane = document.querySelector("[data-chat-composer-stack]")?.getBoundingClientRect();
+        return Boolean(orb && lane && orb.left > lane.right);
+      }),
+    ).toBe(true);
+    const composer = screen.getByTestId("composer-editor");
+    await composer.tap();
+    await composer.pressSequentially("Keep this draft");
+    await screen.getByRole("button", "Zen").tap();
+    await expect(browser.locator("[data-conversation-zen]")).toBeVisible();
+    await expect(toolbar.getByRole("status")).toHaveText("Listening");
+    await screen.getByRole("button", "Leave Zen").tap();
+    await expect(browser.locator("[data-conversation-gutter]")).toBeVisible();
+    await expect(composer).toHaveText("Keep this draft");
+    await browser.setViewport({ width: 390, height: 844 });
+    await expect(browser.locator("[data-conversation-gutter]")).toHaveCount(0);
+    await expect(toolbar.getByRole("status")).toHaveText("Listening");
     await toolbar.getByRole("button", "Close").tap();
     await expect(toolbar).toHaveCount(0);
   },
