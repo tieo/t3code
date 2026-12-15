@@ -311,7 +311,7 @@ export function SessionEditorView(props: {
     setFocusedUuid(uuid);
   };
 
-  const startEdit = async (row: SessionEditorRow, detached = !row.messageId) => {
+  const startEdit = async (row: SessionEditorRow, detached?: boolean) => {
     if (
       locked ||
       field ||
@@ -325,7 +325,7 @@ export function SessionEditorView(props: {
     const draft = changes.edits.get(row.uuid);
     const value = {
       kind: "edit" as const,
-      detached,
+      detached: detached ?? !row.messageId,
       uuid: row.uuid,
       role: row.kind === "user" ? ("user" as const) : ("assistant" as const),
     };
