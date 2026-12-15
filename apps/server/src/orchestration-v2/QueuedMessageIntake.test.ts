@@ -22,7 +22,7 @@ function queued(
   held = false,
 ) {
   const id = RunId.make(name);
-  const userMessageId = MessageId.make(`message:${name}`);
+  const userMessageId = overrides.id ?? MessageId.make(`message:${name}`);
   const run = {
     id,
     threadId,
@@ -91,4 +91,22 @@ it("limits checkpoint intake and drops a queued message when it is held", () => 
     },
   ]);
   assert.deepEqual(intake.take(threadId), [entries[1]!.id, entries[3]!.id]);
+});
+
+it("offers an owned T3 job receipt once without crowding out user corrections", () => {
+  const intake = makeQueuedMessageIntake();
+  const receipt = (id: string, createdBy: "agent" | "user" = "agent") =>
+    queued(id, {
+      id: MessageId.make(`message:t3-job:${id}`),
+      createdBy,
+      creationSource: "server",
+      notification: { source: { kind: "command" }, outcome: "completed", summary: "Job ended" },
+    });
+  const corrections = ["one", "two", "three"].map((id) => queued(id));
+  const older = receipt("t3job-111111111111");
+  const latest = receipt("t3job-222222222222");
+  const spoofed = receipt("t3job-333333333333", "user");
+  for (const entry of [...corrections, older, latest, spoofed]) intake.observe(entry.events);
+  assert.deepEqual(intake.take(threadId), [...corrections.map(({ id }) => id), latest.id]);
+  assert.deepEqual(intake.take(threadId), []);
 });
