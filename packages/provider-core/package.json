@@ -135,6 +135,10 @@
       "types": "./src/server/ProviderContinuationRequests.ts",
       "import": "./src/server/ProviderContinuationRequests.ts"
     },
+    "./server/reasoningDispatch": {
+      "types": "./src/server/reasoningDispatch.ts",
+      "import": "./src/server/reasoningDispatch.ts"
+    },
     "./server/ProviderEventLoggers": {
       "types": "./src/server/ProviderEventLoggers.ts",
       "import": "./src/server/ProviderEventLoggers.ts"
