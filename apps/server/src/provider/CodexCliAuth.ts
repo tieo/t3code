@@ -13,7 +13,7 @@ import type * as CodexClient from "effect-codex-app-server/client";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
 
-import { withCodexAppServerClient } from "./CodexProvider.ts";
+import { codexAccountEmail, withCodexAppServerClient } from "./CodexProvider.ts";
 
 const METHODS: ReadonlyArray<ProviderAuthMethod> = [
   { id: "chatgpt", name: "ChatGPT account", description: null, type: "agent" },
@@ -216,11 +216,20 @@ export const makeCodexCliAuth = Effect.fn("makeCodexCliAuth")(function* (options
     Effect.as("Signed out of Codex."),
   );
 
+  const accountEmail = openClient("verify").pipe(
+    Effect.flatMap((client) => client.request("account/read", { refreshToken: false })),
+    Effect.map(({ account }) => codexAccountEmail(account) ?? undefined),
+    Effect.scoped,
+    Effect.timeout("10 seconds"),
+    Effect.orElseSucceed(() => undefined),
+  );
+
   return yield* ProviderAuthFlow.make({
     instanceId: options.instanceId,
     credentialBinding: { owner: "provider", key: options.credentialKey },
     methods: Effect.succeed(METHODS),
     defaultMethodId: "chatgpt",
+    accountEmail,
     authenticate,
     logout,
   });

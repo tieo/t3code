@@ -24,15 +24,18 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { makeCodexCliAuth } from "./CodexCliAuth.ts";
 import * as ProviderAuthService from "./ProviderAuthService.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderSignIn from "./ProviderSignIn.ts";
 
 const claude = ProviderDriverKind.make("claudeAgent");
+const codex = ProviderDriverKind.make("codex");
 const antigravity = ProviderDriverKind.make("antigravity");
 const seat = ProviderInstanceId.make("seat-alex");
 const drivers: ReadonlyArray<ProviderSignIn.SignInDriver> = [
   { driverKind: claude, metadata: {}, defaultConfig: () => ({ binaryPath: "", homePath: "" }) },
+  { driverKind: codex, metadata: {}, defaultConfig: () => ({ binaryPath: "", homePath: "" }) },
   { driverKind: antigravity, metadata: {}, defaultConfig: () => ({}) },
 ];
 const SIGN_IN_URL = "https://claude.ai/oauth/authorize?code=true&state=test";
@@ -109,12 +112,18 @@ const makeController = (instanceId: ProviderInstanceId, script: Script) => {
 };
 
 const makeHarness = Effect.fn("ProviderSignIn.test.harness")(function* (
-  options: { readonly script?: Script; readonly instances?: Record<string, unknown> } = {},
+  options: {
+    readonly script?: Script;
+    readonly instances?: Record<string, unknown>;
+    readonly makeAuth?: (home: string) => ReturnType<typeof makeCodexCliAuth>;
+  } = {},
 ) {
   const script: Script = options.script ?? { accountEmail: "alex@example.com" };
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-sign-in-test-" });
+  const driver = options.makeAuth === undefined ? claude : codex;
+  const home = path.join(root, driver === codex ? ".codex-alex" : ".claude-alex");
   const settingsLayer = ServerSettings.ServerSettingsService.layerTest({
     providerInstances: {
       claudeAgent: {
@@ -128,7 +137,7 @@ const makeHarness = Effect.fn("ProviderSignIn.test.harness")(function* (
   const settings = yield* Effect.provide(ServerSettings.ServerSettingsService, settingsLayer);
   // Built up front, as the registry builds an instance's controller once.
   const controllers = new Map<ProviderInstanceId, ProviderAuthController>([
-    [seat, yield* makeController(seat, script)],
+    [seat, yield* options.makeAuth?.(home) ?? makeController(seat, script)],
   ]);
   const getInstance = (instanceId: ProviderInstanceId) =>
     Effect.gen(function* () {
@@ -183,8 +192,7 @@ const makeHarness = Effect.fn("ProviderSignIn.test.harness")(function* (
       ),
     ),
   );
-  const home = path.join(root, ".claude-alex");
-  const addSeat = service.add({ driver: claude, instanceId: seat, home });
+  const addSeat = service.add({ driver, instanceId: seat, home });
   return { service, settings, root, home, addSeat, fileSystem };
 });
 
@@ -270,6 +278,74 @@ describe("ProviderSignIn", () => {
       assert.strictEqual((yield* settings.getSettings).providerInstances[seat]?.enabled, true);
       assert.strictEqual((yield* service.status({ authId: result.authId })).state, "signed_in");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.live(
+    "verifies the existing account of a disabled Codex home without opening another login",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-codex-existing-" });
+        const log = path.join(dir, "requests.jsonl");
+        const binaryPath = path.join(dir, "codex");
+        const peer = path.join(import.meta.dirname, "testFixtures", "codexLoginMockPeer.mjs");
+        yield* fileSystem.writeFileString(
+          binaryPath,
+          `#!/bin/sh\nexec "${process.execPath}" "${peer}" "$@"\n`,
+        );
+        yield* fileSystem.chmod(binaryPath, 0o755);
+        const { addSeat, home, service, settings } = yield* makeHarness({
+          makeAuth: (homePath) =>
+            makeCodexCliAuth({
+              instanceId: seat,
+              credentialKey: `codex:${homePath}`,
+              launch: {
+                binaryPath,
+                homePath,
+                environment: {
+                  T3_CODEX_LOGIN_LOG: log,
+                  T3_CODEX_LOGIN_SCENARIO: "existingAccount",
+                },
+              },
+              onChanged: Effect.void,
+            }),
+        });
+        const added = yield* addSeat;
+        assert.isFalse(added.enabled);
+        yield* fileSystem.writeFileString(path.join(home, "fixture-account"), "a@example.com");
+        const result = yield* startAndShow(service, "A@Example.com");
+        assert.strictEqual(result.state, "signed_in");
+        assert.strictEqual(result.accountEmail, "a@example.com");
+        assert.isTrue((yield* settings.getSettings).providerInstances[seat]?.enabled);
+        const verified = yield* service.verifyExisting({
+          instanceId: seat,
+          expectEmail: "a@example.com",
+        });
+        assert.strictEqual(verified.state, "signed_in");
+        const requests = yield* fileSystem.readFileString(log);
+        assert.include(requests, '"method":"account/read","params":{"refreshToken":false}');
+        assert.notInclude(requests, "account/login/start");
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect.each([
+    [undefined, "could not verify"],
+    ["someone-else@example.com", "differs from the expected"],
+  ] as const)(
+    "keeps an unverified existing account (%s) disabled without starting a login",
+    ([accountEmail, message]) =>
+      Effect.gen(function* () {
+        const script: Script = { accountEmail, alreadySignedIn: true };
+        const { addSeat, service, settings } = yield* makeHarness({ script });
+        yield* addSeat;
+        const failure = yield* failureOf(
+          service.verifyExisting({ instanceId: seat, expectEmail: "alex@example.com" }),
+        );
+        assert.include(failure, message);
+        assert.strictEqual(script.logins ?? 0, 0);
+        assert.isFalse((yield* settings.getSettings).providerInstances[seat]?.enabled);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("runs the normal sign-in when the home holds another account", () =>

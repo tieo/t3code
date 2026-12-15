@@ -54,7 +54,7 @@ const ProviderAddTool = Tool.make("t3_provider_add", {
 const ProviderSignInTool = Tool.make("t3_provider_sign_in", {
   ...shared,
   description:
-    "Sign a provider instance in for a person elsewhere. `start` (instanceId, optional expectEmail) returns `url` for the person to open, or `signed_in` at once when the instance already holds expectEmail's account; `respond` (authId, code) passes the code or redirect URL the page shows; `status` and `cancel` take authId. With expectEmail, another account leaves the instance disabled. Full-access caller only.",
+    "Sign a provider instance in for a person elsewhere. `start` (instanceId, optional expectEmail) returns `url` for the person to open, or `signed_in` at once when the instance already holds expectEmail's account. `verify-existing` requires instanceId and expectEmail and enables only a verified match without opening a new login. `respond` (authId, code) passes the code or redirect URL the page shows; `status` and `cancel` take authId. With expectEmail, another account leaves the instance disabled. Full-access caller only.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...ProviderSignInInput.fields,
