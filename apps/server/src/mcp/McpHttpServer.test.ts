@@ -900,6 +900,7 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
           type: "context_prefix.advertised",
           version: 1,
           scope: "t3-mcp-advertisement",
+          receiptCorrelationId: scope.thread?.providerSessionId,
           threadId: scope.thread?.threadId,
           providerSessionId: scope.thread?.providerSessionId,
           instanceId: scope.thread?.providerInstanceId,
