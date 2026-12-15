@@ -1,0 +1,127 @@
+/// <reference lib="dom" />
+import { expect } from "e2e";
+import { test, WEB } from "./t3.ts";
+
+test(
+  "Conversation starts recording on a capable host on first use",
+  WEB,
+  async ({ t3, browser, screen }) => {
+    await browser.route(/\/api\/voice\/status$/, (route) =>
+      route.fulfill({
+        json: {
+          supported: true,
+          state: "ready",
+          modelId: "scenario-speech",
+          model: "Scenario speech",
+          size: 1024,
+          supportsStreaming: false,
+          supportsTranslation: false,
+          acceleration: "cpu",
+          benchmarkTier: "cpu",
+          modelUnloadTimeout: "never",
+          gpuDevices: [],
+        },
+      }),
+    );
+    await browser.addInitScript(() => {
+      navigator.mediaDevices.getUserMedia = async () => {
+        const context = new AudioContext();
+        await context.resume();
+        return context.createMediaStreamDestination().stream;
+      };
+    });
+    const project = await t3.project("Conversation first use");
+    const thread = await t3.thread({ project, title: "First conversation", messages: ["First"] });
+    await t3.open(thread);
+    expect(
+      await browser.evaluate(() => localStorage.getItem("t3code:voice-audio-grant:v1")),
+    ).toBeNull();
+    await screen.getByRole("button", "Conversation mode").tap();
+    const toolbar = screen.getByRole("toolbar", "Conversation mode");
+    await expect(toolbar.getByRole("status")).toHaveText("Listening");
+    const destination = await browser.evaluate(() => {
+      const stored = localStorage.getItem("t3code:voice-audio-grant:v1");
+      return stored ? JSON.parse(stored).destination.kind : null;
+    });
+    expect(destination).toBe("environment");
+    await toolbar.getByRole("button", "Close").tap();
+    await expect(toolbar).toHaveCount(0);
+  },
+);
+
+test(
+  "Conversation offers a recovery action when transcription is off",
+  WEB,
+  async ({ t3, browser, screen }) => {
+    await browser.addInitScript(() => {
+      localStorage.setItem("t3code:voice-audio-grant:v1", JSON.stringify("off"));
+    });
+    const project = await t3.project("Conversation recovery");
+    const thread = await t3.thread({ project, title: "Voice is off", messages: ["First"] });
+    await t3.open(thread);
+    await screen.getByRole("button", "Conversation mode").tap();
+    const toolbar = screen.getByRole("toolbar", "Conversation mode");
+    await toolbar.getByRole("button", "Choose where to transcribe. Off").tap();
+    await expect(screen.getByRole("group", "Transcribe with")).toBeVisible();
+  },
+);
+
+test(
+  "Conversation waits for a configured destination without asking for retry",
+  WEB,
+  async ({ t3, browser, screen }) => {
+    const statusGate = Promise.withResolvers<void>();
+    await browser.route(/\/api\/voice\/status$/, async (route) => {
+      await statusGate.promise;
+      await route.fulfill({
+        json: {
+          supported: true,
+          state: "ready",
+          modelId: "scenario-speech",
+          model: "Scenario speech",
+          size: 1024,
+          supportsStreaming: false,
+          supportsTranslation: false,
+          acceleration: "cpu",
+          benchmarkTier: "cpu",
+          modelUnloadTimeout: "never",
+          gpuDevices: [],
+        },
+      });
+    });
+    await browser.addInitScript(() => {
+      const environmentId = location.pathname.split("/")[1];
+      if (!environmentId || !location.pathname.split("/")[2]) return;
+      localStorage.setItem(
+        "t3code:voice-audio-grant:v1",
+        JSON.stringify({
+          id: "cold-conversation-fixture",
+          destination: { kind: "environment", environmentId },
+        }),
+      );
+      navigator.mediaDevices.getUserMedia = async () => {
+        const context = new AudioContext();
+        await context.resume();
+        return context.createMediaStreamDestination().stream;
+      };
+    });
+    try {
+      const project = await t3.project("Conversation with delayed voice status");
+      const thread = await t3.thread({
+        project,
+        title: "Configured conversation",
+        messages: ["First"],
+      });
+      await t3.open(thread);
+      await screen.getByRole("button", "Conversation mode").tap();
+      const toolbar = screen.getByRole("toolbar", "Conversation mode");
+      await toolbar.getByRole("status").waitFor();
+      statusGate.resolve();
+      await expect(toolbar.getByRole("status")).toHaveText("Listening");
+      await toolbar.getByRole("button", "Close").tap();
+      await expect(toolbar).toHaveCount(0);
+    } finally {
+      statusGate.resolve();
+    }
+  },
+);
