@@ -91,7 +91,7 @@ vi.mock(import("../state/session"), async (original) => {
     readEnvironmentScope: hasScope as never,
     readPreparedConnection: ((environmentId: string) =>
       environmentId === "workspace"
-        ? { httpBaseUrl: "https://work.example.test/relay/work" }
+        ? { httpBaseUrl: "https://work.example.test/peers/workspace" }
         : actual.readPreparedConnection(environmentId as EnvironmentId)) as never,
   };
 });
@@ -726,7 +726,7 @@ describe("ChatMarkdown workspace file opens", () => {
       });
       const target = popup.document.querySelector("a");
       expect(target?.href).toBe(
-        "https://work.example.test/relay/work/api/assets/grant/analysis-history-and-diff.html",
+        "https://work.example.test/peers/workspace/api/assets/grant/analysis-history-and-diff.html",
       );
       expect(target?.rel).toBe("noreferrer");
       expect(popup.opener).toBeNull();
