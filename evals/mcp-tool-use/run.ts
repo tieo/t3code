@@ -3402,6 +3402,7 @@ const Flags = Schema.Struct({
   ]),
   "user-instructions": Schema.Literals(["keep", "drop"]),
   arm: Schema.Literals(ARMS),
+  "ordinary-context": Schema.Boolean,
   "dry-run": Schema.Boolean,
   "stop-on-regression": Schema.Boolean,
   "regression-budget": Schema.optional(PositiveIntOrZero),
@@ -3444,6 +3445,7 @@ const main = Effect.gen(function* () {
       "user-instructions": { ...string, default: "drop" },
       // `raw` runs without T3's PR, CI and issue tools, to compare against the CLIs.
       arm: { ...string, default: "tools" },
+      "ordinary-context": { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
       "stop-on-regression": { type: "boolean", default: false },
       "regression-budget": string,
@@ -3517,6 +3519,7 @@ const main = Effect.gen(function* () {
         expect: flags.arm === "raw" ? (testCase.expectRaw ?? testCase.expect) : testCase.expect,
         setup: {
           ...testCase.setup,
+          ...(flags["ordinary-context"] ? { workspaceAssistant: false } : {}),
           priorTurns,
         },
       };
@@ -3661,6 +3664,9 @@ const main = Effect.gen(function* () {
       kind,
       pattern,
       role: testCase.setup.role,
+      ...(testCase.setup.workspaceAssistant === undefined
+        ? {}
+        : { context: testCase.setup.workspaceAssistant ? "assistant" : "ordinary" }),
       arm: flags.arm,
       shellModel: config.shellModel,
     };
