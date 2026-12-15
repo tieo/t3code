@@ -12,6 +12,7 @@ import {
 } from "~/speech/readAloud";
 import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
 import { Button } from "../ui/button";
+import { ComposerSpeechUnavailableButton } from "./ComposerSpeechButton";
 
 type Phase =
   | "starting"
@@ -53,7 +54,6 @@ export function ChatHandsFree({
     environmentId: thread.environmentId,
     projectId,
     ownerKey: playbackId,
-    offerSetup: false,
     cleanup: false,
     echoCancellation: true,
     readDraft: () => EMPTY_DRAFT,
@@ -87,7 +87,7 @@ export function ChatHandsFree({
       setError(message);
       setPhase("paused");
     };
-    if (!recording.available) {
+    if (!recording.canStart) {
       fail(gt`Voice input is not available`);
       return;
     }
@@ -263,6 +263,9 @@ export function ChatHandsFree({
         <span role="status" className="max-w-56 px-1 text-sm">
           {status}
         </span>
+        {phase === "paused" && recording.unavailable ? (
+          <ComposerSpeechUnavailableButton unavailable={recording.unavailable} size="compact" />
+        ) : null}
         {phase === "paused" ? (
           <Button
             size="icon-sm"
