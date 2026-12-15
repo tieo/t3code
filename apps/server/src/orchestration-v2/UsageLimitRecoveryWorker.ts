@@ -8,6 +8,7 @@ import {
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   type ServerProvider,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import { chainEntryNamesModel, chainEntryServedBy } from "@t3tools/shared/modelChain";
 import {
@@ -59,6 +60,8 @@ const holdInfoKey = (threadId: string) =>
 
 const seatReady = (provider: ServerProvider) =>
   provider.enabled &&
+  provider.installed !== false &&
+  provider.auth?.status !== "unauthenticated" &&
   (provider.status === "ready" || provider.status === "warning") &&
   provider.availability !== "unavailable";
 
@@ -71,6 +74,8 @@ export interface LimitedThreadRule {
   readonly waitForResetMs: number;
   /** `modelChain` while `continueLimitedThreadsDownModelChain` is on, else empty. */
   readonly chain?: ReadonlyArray<ModelChainEntry>;
+  /** After the configured order is exhausted, consider the group's other ready models. */
+  readonly tryOtherSeats?: boolean;
   /** Whether a seat may run threads of a project; a project can turn seats off. */
   readonly enabledInProject?: (projectId: ProjectId | undefined, instanceId: string) => boolean;
 }
@@ -111,6 +116,26 @@ interface SeatCandidate {
   readonly room: SeatModelRoom;
 }
 
+function canRecoverOnSeat(
+  provider: ServerProvider,
+  context: ProjectionStore.ProjectionSeatMoveContext,
+  inGroup: (instanceId: string) => boolean,
+  enabledInProject: LimitedThreadRule["enabledInProject"],
+): boolean {
+  return (
+    inGroup(provider.instanceId) &&
+    seatReady(provider) &&
+    // A seat that lacks the thread's mode would clamp it to approval-required and stall it.
+    seatRunsRuntimeMode(provider, context.runtimeMode) &&
+    (enabledInProject?.(context.projectId, provider.instanceId) ?? true)
+  );
+}
+
+const recoveryModelAvailable = (provider: ServerProvider, model: ServerProviderModel) =>
+  !provider.subProviders?.some(
+    (backend) => backend.name === model.subProvider && backend.unavailableReason !== undefined,
+  );
+
 /**
  * Seats of the thread's group that serve `entry` (its pinned seat, or any seat of its driver in its
  * group, a seat added later included) and list its model, with their room.
@@ -126,16 +151,14 @@ function entryCandidates(
 ): ReadonlyArray<SeatCandidate> {
   return providers.flatMap((provider) => {
     if (
-      !inGroup(provider.instanceId) ||
       !chainEntryServedBy(entry, provider, seatGroups.get(provider.instanceId)) ||
-      !seatReady(provider) ||
-      // A seat that lacks the thread's mode would clamp it to approval-required and stall it.
-      !seatRunsRuntimeMode(provider, context.runtimeMode) ||
-      !(enabledInProject?.(context.projectId, provider.instanceId) ?? true)
+      !canRecoverOnSeat(provider, context, inGroup, enabledInProject)
     )
       return [];
     const model = provider.models.find(
-      (candidate) => candidate.slug === entry.model || candidate.aliases?.includes(entry.model),
+      (candidate) =>
+        (candidate.slug === entry.model || candidate.aliases?.includes(entry.model)) &&
+        recoveryModelAvailable(provider, candidate),
     );
     if (model === undefined) return [];
     return [
@@ -194,6 +217,8 @@ function limitedThreadTarget(
     )?.driver;
   const group = dead === undefined ? seatGroups.get(context.failedInstanceId) : dead.group;
   const inGroup = (instanceId: string) => seatGroups.get(instanceId) === group;
+  const deadOn = (instanceId: ProviderInstanceId) =>
+    dead?.instanceIds.has(instanceId) || context.deadInstances?.includes(instanceId);
   const limitedOn = (instanceId: string) =>
     instanceId === context.failedInstanceId ||
     context.limitedInstances.some(
@@ -230,15 +255,36 @@ function limitedThreadTarget(
     ).filter(
       // The model it hit its limit on, on that seat, is no move; a dead seat serves no model.
       (candidate) =>
-        !dead?.instanceIds.has(candidate.instanceId) &&
+        !deadOn(candidate.instanceId) &&
         !(
           limitedOn(candidate.instanceId) &&
           (entry.sameModel || candidate.selection.model === currentModel)
         ),
     ),
   );
-  if (pick === null) return null;
-  return { selection: pick.candidate.selection, sameModel: pick.entry.sameModel };
+  if (pick !== null)
+    return { selection: pick.candidate.selection, sameModel: pick.entry.sameModel };
+  if (!rule.tryOtherSeats) return null;
+
+  const otherCandidates = providers.flatMap((provider) => {
+    const { instanceId } = provider;
+    if (deadOn(instanceId) || !canRecoverOnSeat(provider, context, inGroup, rule.enabledInProject))
+      return [];
+    return provider.models
+      .toSorted((left, right) => Number(right.isDefault === true) - Number(left.isDefault === true))
+      .filter(
+        (model) =>
+          recoveryModelAvailable(provider, model) &&
+          (!limitedOn(instanceId) || model.slug !== currentModel),
+      )
+      .map((model) => ({
+        instanceId,
+        selection: { instanceId, model: model.slug },
+        room: roomBesideLimits(provider, model.slug, context, nowMs),
+      }));
+  });
+  const fallback = pickBySeatRoom(otherCandidates, (candidate) => [candidate]);
+  return fallback === null ? null : { selection: fallback.candidate.selection, sameModel: false };
 }
 
 /**
@@ -308,8 +354,15 @@ export function seatMoveCommands(
   if (resetMs !== null && resetMs - nowMs <= rule.waitForResetMs) return null;
   // A model the user picked is never swapped for another model of the chain; one the chain
   // picked walks on.
-  const chain = modelChanged && context.movedByServer !== true ? [] : (rule.chain ?? []);
-  const target = limitedThreadTarget(context, providers, nowMs, seatGroups, rule, chain);
+  const manuallyChanged = modelChanged && context.movedByServer !== true;
+  const target = limitedThreadTarget(
+    context,
+    providers,
+    nowMs,
+    seatGroups,
+    manuallyChanged ? { ...rule, tryOtherSeats: false } : rule,
+    manuallyChanged ? [] : (rule.chain ?? []),
+  );
   if (target === null) return null;
   return [
     {
@@ -806,9 +859,8 @@ const makeSweep = Effect.gen(function* () {
     const readVersion = yield* due.version;
     const preferences = yield* settings.getSettings;
     // Walking the chain moves running work across models and providers, so it is its own setting.
-    const chain = preferences.continueLimitedThreadsDownModelChain ? preferences.modelChain : [];
-    // A chain of one model has nowhere else to go.
-    const walksChain = chain.length > 1;
+    const walksChain = preferences.continueLimitedThreadsDownModelChain;
+    const chain = walksChain ? preferences.modelChain : [];
     const found = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
@@ -828,6 +880,7 @@ const makeSweep = Effect.gen(function* () {
       move: preferences.moveLimitedThreads,
       waitForResetMs: preferences.limitWaitForResetMinutes * 60_000,
       chain,
+      tryOtherSeats: walksChain,
       // A seat the registry runs without a settings entry is on unless its project turns it off.
       enabledInProject: (projectId, instanceId) =>
         Object.hasOwn(preferences.providerInstances, instanceId) ||
