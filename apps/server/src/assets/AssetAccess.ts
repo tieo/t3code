@@ -667,6 +667,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         yield* HostProcess.HomeDirectory,
       );
       if (!path.isAbsolute(requestedPath)) {
+        if (isNetworkPath(requestedPath)) {
+          return yield* new AssetWorkspaceAssetNotFoundError({
+            resource: input.resource,
+            checkedPath: requestedPath,
+          });
+        }
         if (!input.workspaceRoot) {
           return yield* new AssetWorkspaceContextNotFoundError({ resource: input.resource });
         }

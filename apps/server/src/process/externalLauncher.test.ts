@@ -19,6 +19,7 @@ import { EDITORS } from "@t3tools/contracts";
 import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import * as ExternalLauncher from "./externalLauncher.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
@@ -575,6 +576,32 @@ it.effect.each([
     const result = yield* ExternalLauncher.resolveWslFileManagerPath(target, "Ubuntu-24.04");
     assert.equal(result, expected);
   }).pipe(Effect.provide(wslpathSpawner(wslpath))),
+);
+
+it.effect("uses the local WSL mount to resolve shares without a distro environment variable", () =>
+  Effect.gen(function* () {
+    const path = String.raw`\\wsl.localhost\Ubuntu-24.04\home\user\project\mocks\index.html`;
+    const otherDistro = path.replace("Ubuntu-24.04", "Debian");
+    assert.equal(yield* toHostDrivePath(path), "/home/user/project/mocks/index.html");
+    assert.equal(yield* toHostDrivePath(otherDistro), otherDistro);
+    assert.equal(
+      yield* toHostDrivePath(path).pipe(Effect.provideService(HostProcess.KernelRelease, "linux")),
+      path,
+    );
+    for (const posix of [
+      "/home/user/project",
+      "/shared/project",
+      "/build/vcs/project",
+      "/mnt/u/project",
+    ]) {
+      assert.equal(yield* toHostDrivePath(posix), posix);
+    }
+  }).pipe(
+    Effect.provide(wslpathSpawner("\\\\wsl.localhost\\Ubuntu-24.04\\")),
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(HostProcess.KernelRelease, "6.6.1-microsoft-standard-WSL2"),
+    Effect.provideService(HostProcess.Environment, {}),
+  ),
 );
 
 it.live.skipIf(!windowsHost)("opens Windows folders through the default shell handler", () =>

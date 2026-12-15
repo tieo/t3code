@@ -17,9 +17,12 @@ let cachedApi: LocalApi | undefined;
 export async function openResolvedWebLink(target: string | (() => Promise<string>)): Promise<void> {
   const cannotOpen = () => new Error(m(msg("Unable to open link.")));
   if (window.desktopBridge) {
-    if (!(await window.desktopBridge.openExternal(
-      typeof target === "string" ? target : await target(),
-    ))) throw cannotOpen();
+    if (
+      !(await window.desktopBridge.openExternal(
+        typeof target === "string" ? target : await target(),
+      ))
+    )
+      throw cannotOpen();
     return;
   }
 

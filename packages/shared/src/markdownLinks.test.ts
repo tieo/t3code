@@ -87,6 +87,20 @@ describe("parseMarkdownFileLink", () => {
     expect(parseMarkdownFileLink(href)).toBeNull();
   });
 
+  it("treats a protocol-relative WSL share as a file without treating other hosts as shares", () => {
+    expect(
+      resolveMarkdownFileLinkTarget(
+        "//wsl.localhost/Ubuntu-24.04/home/user/project/mocks/analysis-history-and-diff.html",
+        "/home/user/project",
+      ),
+    ).toBe(
+      String.raw`\\wsl.localhost\Ubuntu-24.04\home\user\project\mocks\analysis-history-and-diff.html`,
+    );
+    expect(
+      resolveMarkdownFileLinkTarget("//example.test/docs/index.html", "/home/user/project"),
+    ).toBeNull();
+  });
+
   it("resolves a sandbox link as an absolute host path, even outside the workspace", () => {
     const href = "Sandbox:/Users/me/agent-output/example/brief%20%23final.txt#L3C2";
     expect(parseMarkdownFileLink(href)).toEqual({

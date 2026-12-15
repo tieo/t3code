@@ -661,51 +661,71 @@ describe("ChatMarkdown workspace file opens", () => {
     threadId: ThreadId.make("thread"),
   };
 
-  it("opens an HTML link in a new tab using the source environment's path", async () => {
-    setup();
-    createAssetUrl.mockReset().mockResolvedValue(
-      AsyncResult.success({ relativeUrl: "/api/assets/grant/analysis-history-and-diff.html" }),
-    );
-    const path = "/home/user/project/mocks/analysis-history-and-diff.html";
-    const popup = {
-      opener: window,
-      document: document.implementation.createHTMLDocument(),
-      close: vi.fn(),
-      closed: false,
-    };
-    using openTab = vi.spyOn(window, "open").mockImplementation(() => popup as unknown as Window);
-    using followLink = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-    await using screen = await renderText(`[Analysis history](file://${path})`, {
-      cwd: "/home/user/project",
-      threadRef,
-    });
+  it.each([
+    {
+      fileHref: "file:///home/user/project/mocks/analysis-history-and-diff.html",
+      path: "/home/user/project/mocks/analysis-history-and-diff.html",
+      kind: "workspace-file",
+    },
+    {
+      fileHref:
+        "//wsl.localhost/Ubuntu-24.04/home/user/project/mocks/analysis-history-and-diff.html",
+      path: String.raw`\\wsl.localhost\Ubuntu-24.04\home\user\project\mocks\analysis-history-and-diff.html`,
+      kind: "media-file",
+    },
+  ])(
+    "opens an HTML link in a new tab from its source: $fileHref",
+    async ({ fileHref, path, kind }) => {
+      setup();
+      createAssetUrl
+        .mockReset()
+        .mockResolvedValue(
+          AsyncResult.success({ relativeUrl: "/api/assets/grant/analysis-history-and-diff.html" }),
+        );
+      const popup = {
+        opener: window,
+        document: document.implementation.createHTMLDocument(),
+        close: vi.fn(),
+        closed: false,
+      };
+      using openTab = vi.spyOn(window, "open").mockImplementation(() => popup as unknown as Window);
+      using followLink = vi
+        .spyOn(HTMLAnchorElement.prototype, "click")
+        .mockImplementation(() => {});
+      await using screen = await renderText(`[Analysis history](${fileHref})`, {
+        cwd: "/home/user/project",
+        threadRef,
+      });
 
-    await act(() => screen.container.querySelector("a")!.dispatchEvent(
-      new MouseEvent("contextmenu", { bubbles: true, button: 2 }),
-    ));
-    const item = await vi.waitFor(() => {
-      const match = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-        (element) => element.textContent?.trim() === "Open in new tab",
+      await act(() =>
+        screen.container
+          .querySelector("a")!
+          .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, button: 2 })),
       );
-      expect(match).toBeDefined();
-      return match!;
-    });
-    await act(() => item.click());
+      const item = await vi.waitFor(() => {
+        const match = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+          (element) => element.textContent?.trim() === "Open in new tab",
+        );
+        expect(match).toBeDefined();
+        return match!;
+      });
+      await act(() => item.click());
 
-    expect(openTab).toHaveBeenCalledOnce();
-    await vi.waitFor(() => expect(followLink).toHaveBeenCalledOnce());
-    expect(createAssetUrl).toHaveBeenCalledExactlyOnceWith({
-      environmentId: threadRef.environmentId,
-      input: { resource: { _tag: "workspace-file", threadId: threadRef.threadId, path } },
-    });
-    const target = popup.document.querySelector("a");
-    expect(target?.href).toBe(
-      "https://work.example.test/relay/work/api/assets/grant/analysis-history-and-diff.html",
-    );
-    expect(target?.rel).toBe("noreferrer");
-    expect(popup.opener).toBeNull();
-    expect(popup.close).not.toHaveBeenCalled();
-  });
+      expect(openTab).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(followLink).toHaveBeenCalledOnce());
+      expect(createAssetUrl).toHaveBeenCalledExactlyOnceWith({
+        environmentId: threadRef.environmentId,
+        input: { resource: { _tag: kind, threadId: threadRef.threadId, path } },
+      });
+      const target = popup.document.querySelector("a");
+      expect(target?.href).toBe(
+        "https://work.example.test/relay/work/api/assets/grant/analysis-history-and-diff.html",
+      );
+      expect(target?.rel).toBe("noreferrer");
+      expect(popup.opener).toBeNull();
+      expect(popup.close).not.toHaveBeenCalled();
+    },
+  );
 
   it("opens a path from markdown rendered in another checkout under that checkout", async () => {
     setup();
