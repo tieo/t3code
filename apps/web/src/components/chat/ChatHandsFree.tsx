@@ -1,5 +1,6 @@
 import type { MessageId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { use, useEffect, useEffectEvent, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import { useGT } from "gt-react";
 import { RotateCcwIcon, XIcon } from "lucide-react";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -13,6 +14,9 @@ import {
 import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
 import { Button } from "../ui/button";
 import { ComposerSpeechUnavailableButton } from "./ComposerSpeechButton";
+import { useChatCanvas } from "./ChatCanvasContext";
+import { conversationGutter } from "./chatConversationGutter";
+import { ConversationPresentationContext } from "./ConversationPresentationContext";
 
 type Phase =
   | "starting"
@@ -44,6 +48,15 @@ export function ChatHandsFree({
   readonly onClose: () => void;
 }) {
   const gt = useGT();
+  const gutter = conversationGutter(useChatCanvas());
+  const presentation = use(ConversationPresentationContext);
+  const holdSession = presentation?.holdSession;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain this thread across Zen navigation until its microphone owner unmounts
+  useEffect(() => holdSession?.(threadKey), [holdSession, threadKey]);
+  const [canvas, setCanvas] = useState<HTMLElement | null>(null);
+  const attach = useStableCallback((element: HTMLSpanElement | null) => {
+    setCanvas(element?.closest<HTMLElement>("[data-chat-canvas]") ?? null);
+  });
   const preferences = useClientSettings((settings) => settings.readAloud);
   const playbackId = `${CONVERSATION_PLAYBACK_PREFIX}hands-free:${threadKey}`;
   const [phase, setPhase] = useState<Phase>("starting");
@@ -247,47 +260,94 @@ export function ChatHandsFree({
       paused: gt`Paused`,
     }[phase];
 
+  const closeConversation = () => {
+    stop();
+    onClose();
+  };
+  const closeOnEscape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape") return;
+    event.stopPropagation();
+    closeConversation();
+  };
+  const unavailable = phase === "paused" ? recording.unavailable : null;
+  const recovery = unavailable ? (
+    <ComposerSpeechUnavailableButton unavailable={unavailable} size="compact" />
+  ) : null;
+  const retry =
+    phase === "paused" ? (
+      <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Try again`} onClick={converse}>
+        <RotateCcwIcon />
+      </Button>
+    ) : null;
+  const zenHost = presentation?.zenHost ?? null;
+  const position = canvas && gutter;
+  const orbHost = zenHost ?? (position ? canvas : null);
   return (
-    <div className="relative size-7">
-      <div
-        role="toolbar"
-        aria-label={gt`Conversation mode`}
-        className="absolute end-0 bottom-full z-10 flex min-w-max items-center gap-1 rounded-lg border bg-background p-1 shadow-md"
-        onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
-          event.stopPropagation();
-          stop();
-          onClose();
-        }}
-      >
-        <span role="status" className="max-w-56 px-1 text-sm">
-          {status}
-        </span>
-        {phase === "paused" && recording.unavailable ? (
-          <ComposerSpeechUnavailableButton unavailable={recording.unavailable} size="compact" />
-        ) : null}
-        {phase === "paused" ? (
+    <>
+      <span ref={attach} aria-hidden />
+      {orbHost ? (
+        createPortal(
+          <div
+            role="toolbar"
+            aria-label={gt`Conversation mode`}
+            data-conversation-gutter={zenHost ? undefined : true}
+            data-conversation-zen={zenHost ? true : undefined}
+            className={
+              zenHost
+                ? "flex min-w-0 max-w-full flex-col items-center gap-4 px-5 text-center"
+                : "absolute z-10 flex min-w-0 flex-col items-center gap-2 text-center"
+            }
+            style={zenHost ? undefined : (position ?? undefined)}
+            onKeyDown={closeOnEscape}
+          >
+            <span
+              className={
+                zenHost ? "conversation-orb size-32 sm:size-48" : "conversation-orb size-24"
+              }
+              data-phase={phase}
+              aria-hidden
+            />
+            <span role="status" className="w-full text-sm wrap-break-word">
+              {status}
+            </span>
+            <div className="flex items-center justify-center gap-1">
+              {recovery}
+              {retry}
+              <Button
+                size="icon-sm"
+                variant="ghost-muted"
+                aria-label={gt`Close`}
+                onClick={closeConversation}
+              >
+                <XIcon />
+              </Button>
+            </div>
+          </div>,
+          orbHost,
+        )
+      ) : (
+        <div
+          role="toolbar"
+          aria-label={gt`Conversation mode`}
+          className="flex shrink-0 items-center"
+          onKeyDown={closeOnEscape}
+        >
+          <span role="status" className="sr-only">
+            {status}
+          </span>
+          {recovery}
+          {retry}
           <Button
             size="icon-sm"
             variant="ghost-muted"
-            aria-label={gt`Try again`}
-            onClick={converse}
+            aria-label={gt`Close`}
+            title={status}
+            onClick={closeConversation}
           >
-            <RotateCcwIcon />
+            <span className="conversation-orb size-4" data-phase={phase} aria-hidden />
           </Button>
-        ) : null}
-        <Button
-          size="icon-sm"
-          variant="ghost-muted"
-          aria-label={gt`Close`}
-          onClick={() => {
-            stop();
-            onClose();
-          }}
-        >
-          <XIcon />
-        </Button>
-      </div>
-    </div>
+        </div>
+      )}
+    </>
   );
 }
