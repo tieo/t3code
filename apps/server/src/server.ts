@@ -1080,6 +1080,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ),
   ),
   McpHttpServer.layer.pipe(
+    Layer.provide(RuntimeLayer.layerEventSink),
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     // Only agents and the CLI start jobs; its sweeper finishes jobs earlier servers started.
