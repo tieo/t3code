@@ -4,7 +4,7 @@ import { useGT } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon, PauseIcon, PlayIcon, SquareIcon } from "lucide-react";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
-import { readAloudController } from "../../speech/readAloud";
+import { CONVERSATION_PLAYBACK_PREFIX, readAloudController } from "../../speech/readAloud";
 import {
   readAloudAway,
   returnToReadAloud,
@@ -27,20 +27,21 @@ export function ReadAloudBar() {
   );
   const away = useSyncExternalStore(subscribeReadAloudAway, readAloudAway);
   const settings = useClientSettings((value) => value.readAloud);
-  const shown =
+  const active =
     state.status === "loading" || state.status === "playing" || state.status === "paused";
+  const shown = active && !state.id?.startsWith(CONVERSATION_PLAYBACK_PREFIX);
   const [level, setLevel] = useState(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Follows the playing audio's loudness, which only the player reports.
   useEffect(() => (shown ? readAloudController.subscribeLevel(setLevel) : undefined), [shown]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Holds a document listener that pauses reading when a page video or audio starts.
   useEffect(() => {
-    if (!shown) return;
+    if (!active) return;
     // Media events do not bubble, so only a capture listener hears every page video start.
     // The read-aloud audio is never in the document, so it does not pause itself.
     const pauseForMedia = () => readAloudController.pause();
     document.addEventListener("play", pauseForMedia, true);
     return () => document.removeEventListener("play", pauseForMedia, true);
-  }, [shown]);
+  }, [active]);
   if (!shown) return null;
   const paused = state.status === "paused";
   const toggle = paused ? gt`Resume reading` : gt`Pause reading`;
