@@ -4,9 +4,9 @@
 {
   # Tagged fork-v<version>-<fork commit> (fork-release.yml).
   server = {
-    version = "0.1.15-nightly.20261206.5825";
-    commit = "de8a188";
-    sha256 = "c8c7f6cda21d74388ae3def473b4b875f8157a057a4ba6b7767e98dfb4cba3e6";
+    version = "0.1.16-nightly.20261211.6055";
+    commit = "a93542e";
+    sha256 = "a1aa0a0800891f6fab260a6474b0b57e2775c2c51968a3f2b43a4b91005e7975";
   };
   # fork/relay bundled into one file, released as connector-<fork commit>.
   connector = {
