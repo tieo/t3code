@@ -60,7 +60,10 @@ function ChatRouteLayout() {
               <XIcon />
             </Button>
           </header>
-          <div className="grid min-h-0 flex-1 place-items-center overflow-auto scrollbar-gutter-both" ref={setZenHost} />
+          <div
+            className="grid min-h-0 flex-1 place-items-center overflow-auto scrollbar-gutter-both"
+            ref={setZenHost}
+          />
         </section>
       ) : null}
       <GlobalVoiceInputIndicator hidden={modalOpen || zenVoiceOpen} />
