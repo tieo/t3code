@@ -186,6 +186,7 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 providers catalog",
   "t3 providers sign-in",
   "t3 providers sign-in start",
+  "t3 providers sign-in verify-existing",
   "t3 providers sign-in respond",
   "t3 providers sign-in status",
   "t3 providers sign-in cancel",

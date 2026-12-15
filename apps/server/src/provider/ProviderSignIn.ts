@@ -94,6 +94,10 @@ export class ProviderSignIn extends Context.Service<
       readonly methodId?: string;
       readonly expectEmail?: string;
     }) => Effect.Effect<ProviderSignInResult, ProviderSignInError>;
+    readonly verifyExisting: (input: {
+      readonly instanceId: ProviderInstanceId;
+      readonly expectEmail: string;
+    }) => Effect.Effect<ProviderSignInResult, ProviderSignInError>;
     /** `code` is the provider's one-time code or the redirect URL; it is never logged. */
     readonly respond: (input: {
       readonly authId: string;
@@ -173,6 +177,7 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
   const path = yield* Path.Path;
   const scope = yield* Scope.Scope;
   const records = new Map<string, SignInRecord>();
+  const starting = new Set<ProviderInstanceId>();
   let owners = 0;
 
   const readSettings = settings.getSettings.pipe(
@@ -562,8 +567,15 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
     };
   });
 
-  const start: ProviderSignIn["Service"]["start"] = Effect.fn("ProviderSignIn.start")(
-    function* (input) {
+  const startOrVerify = Effect.fn("ProviderSignIn.startOrVerify")(
+    function* (
+      input: {
+        readonly instanceId: ProviderInstanceId;
+        readonly expectEmail?: string;
+        readonly methodId?: string;
+      },
+      existingOnly: boolean,
+    ) {
       yield* prune;
       const instance = yield* liveInstance(input.instanceId);
       if (instance.auth === undefined) {
@@ -579,15 +591,18 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
           `Sign-in ${record.authId} is already running on ${input.instanceId}. Respond to it, or cancel it first.`,
         );
       }
-      owners += 1;
-      const owner = `t3-provider-sign-in:${owners}`;
+      const ownerNumber = ++owners;
+      const owner = `t3-provider-sign-in:${ownerNumber}`;
       if (input.expectEmail !== undefined) {
         const existing = yield* readAccountEmail(input.instanceId).pipe(
           Effect.orElseSucceed(() => undefined),
         );
         if (existing !== undefined && sameEmail(existing, input.expectEmail)) {
+          if (instance.auth.isChangingCredentials && (yield* instance.auth.isChangingCredentials)) {
+            return yield* fail("conflict", "This provider's credentials are changing.");
+          }
           const record: SignInRecord = {
-            authId: `already-signed-in:${owners}`,
+            authId: `already-signed-in:${ownerNumber}`,
             instanceId: input.instanceId,
             driver: instance.driverKind,
             owner,
@@ -606,6 +621,14 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
           yield* Deferred.succeed(record.outcome, result);
           records.set(record.authId, record);
           return result;
+        }
+        if (existingOnly) {
+          return yield* fail(
+            existing === undefined ? "unavailable" : "conflict",
+            existing === undefined
+              ? "The provider could not verify an existing signed-in account."
+              : "The signed-in account differs from the expected account.",
+          );
         }
       }
       const started = yield* providerAuth
@@ -661,7 +684,22 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
       }
       return result;
     },
+    (effect, { instanceId }) =>
+      Effect.acquireUseRelease(
+        Effect.gen(function* () {
+          if (starting.has(instanceId)) {
+            return yield* fail("conflict", `Sign-in is already starting on ${instanceId}.`);
+          }
+          starting.add(instanceId);
+        }),
+        () => effect,
+        () => Effect.sync(() => starting.delete(instanceId)).pipe(Effect.asVoid),
+      ),
   );
+
+  const start: ProviderSignIn["Service"]["start"] = (input) => startOrVerify(input, false);
+  const verifyExisting: ProviderSignIn["Service"]["verifyExisting"] = (input) =>
+    startOrVerify(input, true);
 
   const respond: ProviderSignIn["Service"]["respond"] = Effect.fnUntraced(function* (input) {
     const record = yield* recordOf(input.authId);
@@ -759,7 +797,7 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
     },
   );
 
-  return ProviderSignIn.of({ add, start, respond, status, cancel });
+  return ProviderSignIn.of({ add, start, verifyExisting, respond, status, cancel });
 });
 
 export const layer = Layer.effect(ProviderSignIn, make(BUILT_IN_DRIVERS));

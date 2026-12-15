@@ -431,12 +431,34 @@ const signInLookupCommand = (action: "status" | "cancel", description: string) =
     ),
   );
 
+const signInVerifyExistingCommand = Command.make("verify-existing", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  instance: instanceFlag,
+  expectEmail: Flag.String("expect-email"),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("Verify the expected existing account and enable the instance."),
+  Command.withHandler((flags) =>
+    callProviderTool(
+      flags,
+      "t3_provider_sign_in",
+      { action: "verify-existing", instanceId: flags.instance, expectEmail: flags.expectEmail },
+      ProviderSignIn,
+    ).pipe(
+      Effect.flatMap((result) => reportSignIn(result, flags.json)),
+      reportThreadErrors,
+    ),
+  ),
+);
+
 const signInCommand = Command.make("sign-in").pipe(
   Command.withDescription(
     "Sign a provider instance in from anywhere: start prints the page, respond passes its code.",
   ),
   Command.withSubcommands([
     signInStartCommand,
+    signInVerifyExistingCommand,
     signInRespondCommand,
     signInLookupCommand("status", "Where a sign-in stands."),
     signInLookupCommand("cancel", "Stop a sign-in that has not finished."),
