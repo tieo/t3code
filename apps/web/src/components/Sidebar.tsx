@@ -2346,7 +2346,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       ? list?.querySelector(`[data-sidebar-row="${CSS.escape(activeKey)}"]`)?.closest("li")
       : null;
     let carried = null;
-    if (heading && viewport) {
+    if (heading && list) {
       const members = new Set(groupOutlines.get(activeKey)!.members.map(threadShellKey));
       let last: Element = heading;
       for (
@@ -2358,7 +2358,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }
       carried = {
         height: last.getBoundingClientRect().bottom - heading.getBoundingClientRect().bottom,
-        contentHeight: viewport.scrollHeight,
+        contentHeight: list.scrollHeight,
       };
     }
     dragCarriedRef.current = carried;
