@@ -44,7 +44,7 @@ export function ChatConversation({
         thread={thread}
         projectId={projectId}
         initialReply={initialReply}
-        reply={replyId === null ? null : (reply?.trim() || undefined)}
+        reply={replyId === null ? null : reply?.trim() || undefined}
         send={(message, id) => send(threadKey, message, id)}
         onSent={setSentMessage}
         onClose={() => {
