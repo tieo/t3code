@@ -1,4 +1,5 @@
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
+import { isLowReasoning } from "@t3tools/shared/reasoningDefault";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeUtil from "node:util";
 import { AgentScope } from "@t3tools/shared/AgentScope";
@@ -3546,7 +3547,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       );
 
       const applySelection = Effect.fnUntraced(function* (modelSelection: ModelSelection) {
-        const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
+        const selectedThinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
+        const thinking = isLowReasoning(selectedThinking) ? undefined : selectedThinking;
         // pi.setModel and /preset can change the model without an RPC event.
         // Confirm cached selections against Pi before skipping them.
         const modelCached =
@@ -3576,6 +3578,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           if (
             thinking === undefined &&
             baselineThinking !== null &&
+            !isLowReasoning(baselineThinking) &&
             appliedThinking !== baselineThinking
           ) {
             yield* request({ type: "set_thinking_level", level: baselineThinking });
@@ -3613,7 +3616,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         const effectiveThinking =
           thinking ??
           (modelSelection.model === PI_INHERIT_MODEL_SLUG
-            ? undefined
+            ? isLowReasoning(baselineThinking) || isLowReasoning(selectedThinking)
+              ? DEFAULT_REASONING_LEVEL
+              : undefined
             : piDefaultThinkingLevel(
                 Array.isArray(discoveredModels)
                   ? discoveredModels.find(
@@ -3940,6 +3945,11 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               if (pendingAck === null) break;
               // The native event pump needs the permit to consume the actual ACK.
               yield* Deferred.await(pendingAck);
+            }
+            if (payload !== null && turnInput.reportReasoningDispatch !== undefined) {
+              yield* turnInput.reportReasoningDispatch({
+                resolved: appliedThinking ?? undefined,
+              });
             }
             // Pi acks `prompt` only after slash-command expansion completes,
             // and extension commands may block on user dialogs indefinitely.

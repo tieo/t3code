@@ -1,3 +1,4 @@
+import type { ReasoningDispatchReport } from "./reasoningDispatch.ts";
 import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
@@ -624,6 +625,7 @@ export interface ProviderAdapterV2TurnInput {
   /** Leading characters of `message.text` that are inline handoff context, not the user's words. */
   readonly inlineContextLength?: number;
   readonly modelSelection: ModelSelection;
+  readonly reportReasoningDispatch?: ReasoningDispatchReport;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   readonly appContext?: ReadonlyArray<{
     readonly key: string;

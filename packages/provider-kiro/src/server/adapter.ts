@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { KiroSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { nearestReasoningOption } from "@t3tools/shared/reasoningDefault";
+import { isLowReasoning, nearestReasoningOption } from "@t3tools/shared/reasoningDefault";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -299,11 +299,12 @@ const applyKiroEffort = Effect.fn("KiroAdapterV2.applyKiroEffort")(function* (
   const effortOption = advertised.value.find((option) => option.id === KIRO_EFFORT_CONFIG_ID);
   if (effortOption?.type !== "select") return;
   const requested =
-    explicit ??
-    nearestReasoningOption(
-      selectValues(effortOption).map((id) => ({ id, label: id })),
-      defaultLevel,
-    )?.id;
+    explicit !== undefined && !isLowReasoning(explicit)
+      ? explicit
+      : nearestReasoningOption(
+          selectValues(effortOption).map((id) => ({ id, label: id })),
+          defaultLevel,
+        )?.id;
   if (requested === undefined || !selectValues(effortOption).includes(requested)) return;
   yield* runtime.setConfigOption(KIRO_EFFORT_CONFIG_ID, requested).pipe(
     Effect.catchTags({

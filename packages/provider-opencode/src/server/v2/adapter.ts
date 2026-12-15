@@ -88,7 +88,7 @@ import { t3OrchestrationSystemPrompt } from "@t3tools/provider-core/server/orche
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
-import { nearestReasoningOption } from "@t3tools/shared/reasoningDefault";
+import { isLowReasoning, nearestReasoningOption } from "@t3tools/shared/reasoningDefault";
 import {
   htmlRenderFromToolItem,
   SEND_TO_USER_TOOL_NAME,
@@ -824,7 +824,9 @@ const modelRef = (
   if (parsed === null) return undefined;
   // A selection that names no variant starts on the listed variant nearest the default level;
   // choosing "Default" in the picker names one and keeps OpenCode's own.
-  const selected = selection.options?.some((option) => option.id === "variant")
+  const selected = selection.options?.some(
+    (option) => option.id === "variant" && !isLowReasoning(option.value),
+  )
     ? OpenCodeRuntime.openCodeVariant(selection)
     : listedVariants === undefined
       ? undefined
@@ -5210,7 +5212,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       if (!sending()) return;
-      return yield* client.session
+      yield* client.session
         .prompt({
           sessionID,
           id,
@@ -5221,6 +5223,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             : { skills: skills.map((id) => ({ id: Skill.ID.make(id) })) }),
         })
         .pipe(Effect.asVoid);
+      if (turnInput.reportReasoningDispatch !== undefined) {
+        yield* turnInput.reportReasoningDispatch({ resolved: state.model?.variant });
+      }
     });
 
     const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {

@@ -65,6 +65,7 @@ import {
   dynamicToolTitle,
 } from "@t3tools/shared/toolActivity";
 import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3tools/shared/model";
+import { allowedReasoningEffort } from "@t3tools/shared/reasoningDefault";
 import { appendGeneratedImageEmbeds } from "@t3tools/shared/generatedImageMarkdown";
 import { parseSemver } from "@t3tools/shared/semver";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -159,6 +160,7 @@ import {
   makeContextPrefixReporter,
   observeSubmittedHandoff,
 } from "@t3tools/provider-core/server/contextPrefixEvidence";
+import { writeReasoningDispatch } from "@t3tools/provider-core/server/reasoningDispatch";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { field } from "../unknownField.ts";
 import {
@@ -1021,9 +1023,11 @@ function codexReasoningEffort(
   const descriptor = models
     .find((candidate) => candidate.slug === modelSelection.model)
     ?.capabilities?.optionDescriptors?.find((candidate) => candidate.id === "reasoningEffort");
-  return (
+  return allowedReasoningEffort(
+    modelSelection.model,
     getModelSelectionStringOptionValue(modelSelection, "reasoningEffort") ??
-    (descriptor?.type === "select" ? descriptor.currentValue : undefined)
+      (descriptor?.type === "select" ? descriptor.currentValue : undefined),
+    descriptor?.type === "select" ? descriptor.options : undefined,
   );
 }
 
@@ -3131,7 +3135,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               threadId: nativeThreadId,
               expectedTurnId: nativeTurnId,
               prompt: CODEX_PROMPT_SUGGESTION_PROMPT,
-              effort: "low",
+              effort: "medium",
             });
             const suggestion =
               (yield* decodeCodexThreadSampleResponse(response)).text?.trim() ?? "";
@@ -4341,6 +4345,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               createdBy: "agent",
               creationSource: "provider",
             });
+            if (prefixLogger !== undefined) {
+              const resolved = reportedSelection?.options?.find(
+                (option) => option.id === "reasoningEffort",
+              )?.value;
+              yield* writeReasoningDispatch(prefixLogger, {
+                driver: CODEX_PROVIDER,
+                threadId: input.context.projectionThreadId,
+                runId: input.context.input.runId,
+                attemptId: input.context.input.attemptId,
+                nativeChildId: input.nativeThreadId,
+                entryPath: "native-child",
+                operation: "start",
+                boundary: "provider-reported",
+                resolved: typeof resolved === "string" ? resolved : undefined,
+              });
+            }
             const subagent = {
               parentContext: input.context,
               providerThread,
@@ -8973,6 +8993,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const started = yield* client
               .request("turn/start", { ...turnStartParams, input })
               .pipe(withAppServerDeadline("turn/start"));
+            if (turnInput.reportReasoningDispatch !== undefined) {
+              yield* turnInput.reportReasoningDispatch({
+                resolved: turnStartParams.effort ?? undefined,
+              });
+            }
             if (prefixLogger !== undefined && isFreshContextPrefixTurn(turnInput)) {
               const handoffContext = observeSubmittedHandoff(
                 turnInput,

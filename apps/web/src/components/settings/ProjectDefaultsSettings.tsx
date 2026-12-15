@@ -1,7 +1,8 @@
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import {
   DEFAULT_SERVER_SETTINGS,
-  DefaultReasoningLevel,
+  DEFAULT_REASONING_LEVEL_CHOICES,
+  type DefaultReasoningLevel,
   type ModelSelection,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
@@ -298,7 +299,6 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
 
   const mixedReasoning = useScopedSettingsMixed(["defaultReasoningLevel"]);
   const reasoningLevelLabels: Record<DefaultReasoningLevel, string> = {
-    low: gt`Low`,
     medium: gt`Medium`,
     high: gt`High`,
     xhigh: gt`Extra High`,
@@ -342,7 +342,7 @@ export function ProjectDefaultsSettings({ category }: { category: ProjectSetting
             </SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
-            {DefaultReasoningLevel.literals.map((level) => (
+            {DEFAULT_REASONING_LEVEL_CHOICES.map((level) => (
               <SelectItem key={level} value={level}>
                 {reasoningLevelLabels[level]}
               </SelectItem>
