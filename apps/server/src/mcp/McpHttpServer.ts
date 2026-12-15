@@ -541,6 +541,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
                     version: 1,
                     scope: "t3-mcp-advertisement",
                     threadId: provider.threadId,
+                    receiptCorrelationId: provider.providerSessionId,
                     providerSessionId: provider.providerSessionId,
                     instanceId: provider.providerInstanceId,
                     components: { advertisedToolSchemas },
