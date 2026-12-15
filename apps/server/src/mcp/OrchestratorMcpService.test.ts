@@ -4690,12 +4690,16 @@ describe("OrchestratorMcpService thread list", () => {
   it.effect("keeps background-only activity on settled threads without loading idle shells", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const full = yield* mcp.listThreads(client, { allProjects: true, includeSubagents: true });
+      const full = yield* mcp.listThreads(client, {
+        allProjects: true,
+        includeSubagents: true,
+        limit: 100,
+      });
       shellRequests.length = 0;
       const activity = yield* mcp.listThreadActivity(client, { limit: 1 });
       assert.equal(activity.threads.length, 1);
       assert.equal(activity.nextCursor, 1);
-      const rest = yield* mcp.listThreadActivity(client, { cursor: activity.nextCursor! });
+      const rest = yield* mcp.listThreadActivity(client, { cursor: 1, limit: 100 });
       assert.isNull(rest.nextCursor);
       const expected = full.threads
         .filter(
