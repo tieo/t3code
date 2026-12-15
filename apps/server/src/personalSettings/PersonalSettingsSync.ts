@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  PeerLinkError,
   PERSONAL_SETTINGS_MAX_BYTES,
   PERSONAL_SETTINGS_SYNC_ROUTE,
   PersonalSettingsSyncRequest,
@@ -44,6 +45,11 @@ export interface PersonalSettingsLinkStatus {
   readonly problem: string | null;
 }
 
+interface ExchangeStatus extends PersonalSettingsLinkStatus {
+  readonly unreachableSinceMs: number | null;
+  readonly warned: boolean;
+}
+
 export class PersonalSettingsSync extends Context.Service<
   PersonalSettingsSync,
   {
@@ -68,6 +74,13 @@ class ExchangeRefused extends Schema.TaggedError<ExchangeRefused>()("ExchangeRef
 
 const isExchangeRefused = Schema.is(ExchangeRefused);
 const isReplyTooLarge = Schema.is(ReplyTooLarge);
+const isPeerLinkError = Schema.is(PeerLinkError);
+
+const isTransportFailure = (error: unknown): boolean =>
+  HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError";
+
+const isUnreachable = (error: unknown): boolean =>
+  (isPeerLinkError(error) && error.reason === "unreachable") || isTransportFailure(error);
 
 const problemOf = (error: unknown): string => {
   if (isExchangeRefused(error)) {
@@ -110,7 +123,7 @@ const make = Effect.gen(function* () {
   const personal = yield* PersonalSettings;
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
-  const statuses = yield* Ref.make(new Map<EnvironmentId, PersonalSettingsLinkStatus>());
+  const statuses = yield* Ref.make(new Map<EnvironmentId, ExchangeStatus>());
 
   /**
    * Sends this environment's document to one it links to, which merges it as a trusted caller.
@@ -139,33 +152,47 @@ const make = Effect.gen(function* () {
       // A repeated POST is safe because peers merge only newer settings entries.
       Effect.retry({
         times: 1,
-        while: (error) =>
-          HttpClientError.isHttpClientError(error) && error.reason._tag === "TransportError",
+        while: isTransportFailure,
       }),
       Effect.timeout(EXCHANGE_TIMEOUT),
       Effect.result,
     );
     const now = yield* DateTime.now;
     const problem = outcome._tag === "Success" ? null : problemOf(outcome.failure);
-    const previous = (yield* Ref.get(statuses)).get(environmentId);
-    // Said once per change of state, not every minute while a link stays refused.
-    if (problem !== null && problem !== previous?.problem) {
-      yield* Effect.logWarning("Personal settings did not sync with a linked environment.", {
-        environmentId,
-        problem,
-        cause: outcome._tag === "Failure" ? outcome.failure : undefined,
-      });
-    }
-    yield* Ref.update(statuses, (current) => {
+    const unreachable = outcome._tag === "Failure" && isUnreachable(outcome.failure);
+    const nowMs = DateTime.toEpochMillis(now);
+    const warn = yield* Ref.modify(statuses, (current) => {
+      const previous = current.get(environmentId);
+      const sameFailure =
+        previous?.problem === problem && (previous?.unreachableSinceMs != null) === unreachable;
+      const unreachableSinceMs = unreachable
+        ? ((sameFailure ? previous?.unreachableSinceMs : null) ?? nowMs)
+        : null;
+      const warned = sameFailure && previous?.warned === true;
+      // The status updates on every attempt. A restart can recover by the next periodic exchange.
+      const report =
+        problem !== null &&
+        !warned &&
+        (unreachableSinceMs === null ||
+          nowMs - unreachableSinceMs >= Duration.toMillis(SYNC_INTERVAL));
       const next = new Map(current);
       next.set(environmentId, {
         environmentId,
         label,
         lastSyncedAt: problem === null ? now : (previous?.lastSyncedAt ?? null),
         problem,
+        unreachableSinceMs,
+        warned: warned || report,
       });
-      return next;
+      return [report, next];
     });
+    if (warn) {
+      yield* Effect.logWarning("Personal settings did not sync with a linked environment.", {
+        environmentId,
+        problem,
+        cause: outcome._tag === "Failure" ? outcome.failure : undefined,
+      });
+    }
   });
 
   const syncNow = Effect.gen(function* () {
@@ -183,6 +210,8 @@ const make = Effect.gen(function* () {
               label,
               lastSyncedAt: null,
               problem: null,
+              unreachableSinceMs: null,
+              warned: false,
             },
           ]),
         ),
@@ -202,7 +231,16 @@ const make = Effect.gen(function* () {
 
   return PersonalSettingsSync.of({
     syncNow,
-    status: Ref.get(statuses).pipe(Effect.map((current) => [...current.values()])),
+    status: Ref.get(statuses).pipe(
+      Effect.map((current) =>
+        [...current.values()].map(({ environmentId, label, lastSyncedAt, problem }) => ({
+          environmentId,
+          label,
+          lastSyncedAt,
+          problem,
+        })),
+      ),
+    ),
   });
 });
 
