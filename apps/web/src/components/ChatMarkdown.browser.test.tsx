@@ -697,10 +697,17 @@ describe("ChatMarkdown workspace file opens", () => {
         threadRef,
       });
 
+      const link = screen.container.querySelector("a")!;
+      const primaryClick = new MouseEvent("click", { bubbles: true, cancelable: true });
+      using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+      await act(() => link.dispatchEvent(primaryClick));
+      expect(primaryClick.defaultPrevented).toBe(true);
+      await vi.waitFor(() =>
+        expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, path, undefined),
+      );
+
       await act(() =>
-        screen.container
-          .querySelector("a")!
-          .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, button: 2 })),
+        link.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, button: 2 })),
       );
       const item = await vi.waitFor(() => {
         const match = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
