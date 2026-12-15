@@ -33,14 +33,15 @@ const COMPONENTS = [
 ] as const;
 
 export type ContextPrefixComponent = (typeof COMPONENTS)[number];
+type ObservationBoundary = "submitted" | "advertised" | "reported";
 export type ContextPrefixObservation =
   | {
       readonly state: "observed";
-      readonly boundary: "submitted" | "advertised";
+      readonly boundary: ObservationBoundary;
       readonly bytes: number;
       readonly sha256: string;
     }
-  | { readonly state: "absent"; readonly boundary: "submitted" | "advertised" }
+  | { readonly state: "absent"; readonly boundary: ObservationBoundary }
   | {
       readonly state: "unavailable";
       readonly reason: "provider-hidden" | "not-observed" | "over-limit";
@@ -56,6 +57,7 @@ interface ContextPrefixIdentity {
   readonly compactionItemId?: string;
   readonly stage: "fresh-session" | "after-compaction";
   readonly reportedContextTokens?: number;
+  readonly reportedContextTokenKind?: "provider-estimate";
 }
 
 export function isFreshContextPrefixTurn(turn: ProviderAdapterV2TurnInput): boolean {
@@ -79,7 +81,7 @@ export function observeSubmittedHandoff(
 
 export function observeContextPrefixComponent(
   parts: ReadonlyArray<string>,
-  boundary: "submitted" | "advertised" = "submitted",
+  boundary: ObservationBoundary = "submitted",
 ): ContextPrefixObservation {
   if (parts.length === 0) return { state: "absent", boundary };
   if (parts.length > MAX_COMPONENT_PARTS) return { state: "unavailable", reason: "over-limit" };
@@ -120,6 +122,9 @@ export function contextPrefixEvidence(
     ...(identity.reportedContextTokens === undefined
       ? {}
       : { reportedContextTokens: identity.reportedContextTokens }),
+    ...(identity.reportedContextTokenKind === undefined
+      ? {}
+      : { reportedContextTokenKind: identity.reportedContextTokenKind }),
     components: Object.fromEntries(
       COMPONENTS.map((component) => {
         const observation = observations[component];
@@ -159,7 +164,10 @@ export function makeContextPrefixReporter(
     turn: Pick<ContextPrefixIdentity, "threadId" | "runId" | "attemptId">,
     stage: ContextPrefixIdentity["stage"],
     observations: Parameters<typeof contextPrefixEvidence>[1],
-    compaction?: Pick<ContextPrefixIdentity, "compactionItemId" | "reportedContextTokens">,
+    compaction?: Pick<
+      ContextPrefixIdentity,
+      "compactionItemId" | "reportedContextTokens" | "reportedContextTokenKind"
+    >,
   ) =>
     Effect.suspend(() =>
       logger.write(

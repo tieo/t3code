@@ -1,4 +1,6 @@
-import { assert, describe, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { observeContextPrefixComponent } from "@t3tools/provider-core/server/contextPrefixEvidence";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CheckpointId,
@@ -4278,7 +4280,20 @@ describe("PiAdapterV2", () => {
   it.effect("steers /compact as RPC compact instead of a prompt", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
-      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const evidence: unknown[] = [];
+      const { runtime, takeEvent } = yield* openRuntime(fake).pipe(
+        Effect.provideService(ProviderEventLoggers.ProviderEventLoggers, {
+          native: undefined,
+          canonical: {
+            filePath: "test",
+            write: (event) =>
+              Effect.sync(() => {
+                evidence.push(event);
+              }),
+            close: () => Effect.void,
+          },
+        }),
+      );
       const providerThread = yield* runtime.ensureThread({
         threadId: THREAD_ID,
         modelSelection: modelSelection("default"),
@@ -4321,12 +4336,24 @@ describe("PiAdapterV2", () => {
         aborted: false,
         willRetry: false,
       });
-      yield* takeEvent(
+      const completed = yield* takeEvent(
         (event) =>
           event.type === "turn_item.updated" &&
           event.turnItem.type === "compaction" &&
           event.turnItem.status === "completed",
       );
+      expect(evidence).toContainEqual(
+        expect.objectContaining({
+          stage: "after-compaction",
+          compactionItemId: completed.type === "turn_item.updated" ? completed.turnItem.id : null,
+          reportedContextTokens: 2_000,
+          reportedContextTokenKind: "provider-estimate",
+          components: expect.objectContaining({
+            compactionContext: observeContextPrefixComponent(["smaller"], "reported"),
+          }),
+        }),
+      );
+      assert.notInclude(JSON.stringify(evidence), "smaller");
       yield* fake.emit({ type: "response", command: "compact", success: true });
       yield* fake.emit({ type: "agent_settled" });
       yield* fake.takeRequest("get_state");
