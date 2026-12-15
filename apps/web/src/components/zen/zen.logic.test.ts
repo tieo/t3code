@@ -22,6 +22,7 @@ import {
   readDecisionTurn,
   readLatestTurn,
   readOptionLabel,
+  readNumberedOptionLabels,
   readDecisionDetails,
   readDecisionQuestion,
   resolveZenSections,
@@ -57,6 +58,18 @@ describe("readDecisionQuestion", () => {
     expect(readDecisionQuestion("Start now? Or wait?")).toBeNull();
     expect(readDecisionQuestion("Open [the view](file:///tree.html)?")).toBeNull();
   });
+
+  it("keeps a picker legend and its mock out of the decision heading", () => {
+    expect(
+      readDecisionQuestion(
+        "Chat picker (mock: /home/user/My mocks/picker-state.html): dot = ready, ? = unknown. Can a limited model still be picked? Only if allowed.",
+      ),
+    ).toEqual({
+      heading: "Can a limited model still be picked?",
+      summary:
+        "Chat picker ([picker-state.html](file:///home/user/My%20mocks/picker-state.html)): dot = ready, ? = unknown. Only if allowed.",
+    });
+  });
 });
 
 describe("readDecisionDetails", () => {
@@ -85,6 +98,20 @@ describe("readDecisionDetails", () => {
       expect(readDecisionDetails(text, ["A: First", "B: Second"])).toBeNull();
     }
   });
+  it("keeps a mock link with the question and binds the tradeoffs to their options", () => {
+    expect(
+      readDecisionDetails(
+        "Which layout should open? Compare [tree](file:///tree.html).\nA (75 %): Shows changes.\nB: Shows exceptions.",
+        ["A: Tree", "B: Daily review"],
+      ),
+    ).toEqual({
+      heading: "Which layout should open?",
+      summary: "Compare [tree](file:///tree.html).",
+      body: "",
+      descriptions: ["Shows changes.", "Shows exceptions."],
+      certainty: [75, undefined],
+    });
+  });
 });
 
 describe("readOptionLabel", () => {
@@ -104,6 +131,23 @@ describe("readOptionLabel", () => {
   ])("%s", (label, expected) => {
     expect(readOptionLabel(label)).toEqual(expected);
   });
+});
+
+it("keeps numeric shortcuts as the only numbering for lettered decision options", () => {
+  expect(
+    readNumberedOptionLabels([
+      "B: Copy folders",
+      "A: Use remote-run (Recommended, 75%)",
+      "C: Both",
+    ]),
+  ).toEqual([
+    { label: "Copy folders", recommended: false, certainty: null },
+    { label: "Use remote-run", recommended: true, certainty: 75 },
+    { label: "Both", recommended: false, certainty: null },
+  ]);
+  expect(readNumberedOptionLabels(["C: drive", "System folder"]).map(({ label }) => label)).toEqual(
+    ["C: drive", "System folder"],
+  );
 });
 
 describe("readLatestTurn", () => {
