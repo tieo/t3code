@@ -34,8 +34,7 @@ const resolveWslShare = Effect.fnUntraced(function* (
 ) {
   const kernel = yield* HostProcess.KernelRelease;
   if (!kernel.toLowerCase().includes("microsoft")) return requestedPath;
-  const env = yield* HostProcess.Environment;
-  const distro = env.WSL_DISTRO_NAME || WSL_SHARE.exec(yield* translateWslPath("-w", "/"))?.[1];
+  const distro = WSL_SHARE.exec(yield* translateWslPath("-w", "/"))?.[1];
   if (distro?.toLowerCase() !== match[1]?.toLowerCase()) return requestedPath;
   return `/${(match[2] ?? "").replaceAll("\\", "/").replace(/^\/+/, "")}`;
 });
