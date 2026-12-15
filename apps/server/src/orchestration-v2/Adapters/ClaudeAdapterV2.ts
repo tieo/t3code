@@ -16515,6 +16515,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (userMessage !== null && !turnInput.resume) {
               yield* attachTurn;
               yield* offerUserMessage;
+              if (turnInput.reportReasoningDispatch !== undefined) {
+                yield* turnInput.reportReasoningDispatch({
+                  resolved: querySession.selection.effort,
+                });
+              }
               return;
             }
             // Transcript reads suspend replay; hold SDK frames until the buffer is applied to preserve order.

@@ -191,6 +191,32 @@ describe("CodexAdapterV2 assistant message streaming", () => {
 });
 
 describe("CodexAdapterV2 runtime policy", () => {
+  it.effect.each([
+    { model: "gpt-6.2-sol", savedEffort: undefined, expected: "medium" },
+    { model: "gpt-6.2-sol", savedEffort: "high", expected: "medium" },
+    { model: "gpt-5.4", savedEffort: "low", expected: "medium" },
+    { model: "gpt-5.4", savedEffort: "high", expected: "high" },
+  ])(
+    "enforces reasoning at turn dispatch for $model with $savedEffort",
+    ({ model, savedEffort, expected }) =>
+      Effect.gen(function* () {
+        const params = yield* CodexAdapterV2.buildCodexTurnStartParams({
+          nativeThreadId: "native-effort-check",
+          codexInput: [{ type: "text", text: "test" }],
+          runtimePolicy: { runtimeMode: "full-access", interactionMode: "default", cwd: null },
+          modelSelection: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model,
+            ...(savedEffort === undefined
+              ? {}
+              : { options: [{ id: "reasoningEffort", value: savedEffort }] }),
+          },
+        });
+        assert.equal(params.effort, expected);
+        assert.equal(params.collaborationMode?.settings.reasoning_effort, expected);
+      }),
+  );
+
   it.effect.each([false, true])(
     "selects native collaboration modes without prompt overrides with hasT3Mcp=%s",
     (hasT3Mcp) =>
@@ -3397,7 +3423,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 threadId: nativeThreadId,
                 expectedTurnId: nativeTurnId,
                 prompt: CodexAdapterV2.CODEX_PROMPT_SUGGESTION_PROMPT,
-                effort: "low",
+                effort: "medium",
               },
             },
           },
@@ -10864,7 +10890,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 nativeThreadId: RESUME_NATIVE_THREAD,
                 nativeTurnId: RESUME_NATIVE_TURN,
                 prompt: RESUME_PROMPT,
-                effort: "low",
+                effort: "medium",
+                turnPolicy: {
+                  approvalPolicy: {
+                    granular: {
+                      mcp_elicitations: true,
+                      request_permissions: false,
+                      rules: false,
+                      sandbox_approval: false,
+                      skill_approval: false,
+                    },
+                  },
+                  sandboxPolicy: { type: "dangerFullAccess" },
+                },
               }),
               ...items.map((item) => ({
                 type: "emit_inbound" as const,

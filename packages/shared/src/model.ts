@@ -1,3 +1,4 @@
+import { withoutLowReasoning } from "./reasoningDefault.ts";
 import {
   type CustomModelSetting,
   MODEL_SLUG_ALIASES_BY_PROVIDER,
@@ -280,7 +281,9 @@ export function getProviderOptionDescriptors(input: {
   selections?: ReadonlyArray<ProviderOptionSelection> | null | undefined;
 }): ReadonlyArray<ProviderOptionDescriptor> {
   const { caps } = input;
-  const baseDescriptors = (caps.optionDescriptors ?? []).map(cloneDescriptor);
+  const baseDescriptors = (caps.optionDescriptors ?? []).map((descriptor) =>
+    cloneDescriptor(withoutLowReasoning(descriptor)),
+  );
   const selections = withLegacyUltracodeEffort(baseDescriptors, input.selections);
 
   return baseDescriptors.map((descriptor) =>
