@@ -94,6 +94,11 @@ import {
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
 } from "./mcpExtensionSource.ts";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import {
+  makeContextPrefixReporter,
+  observeContextPrefixComponent,
+} from "@t3tools/provider-core/server/contextPrefixEvidence";
 import { PI_STANDARD_SERVICE_TIER, piDefaultThinkingLevel } from "./modelCapabilities.ts";
 import { piModelErrorFailure } from "./account.ts";
 
@@ -505,6 +510,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
   const host = yield* ProviderHost.ProviderHost;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const toolCallPolicy = Option.getOrUndefined(yield* Effect.serviceOption(ToolCallPolicy));
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
   const { continuationRequests } = options;
 
   const protocolError = (detail: string, payload?: unknown) =>
@@ -526,6 +534,13 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
     openSession: Effect.fn("PiAdapterV2.openSession")(function* (
       input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
     ) {
+      const reportContextPrefix = prefixLogger
+        ? makeContextPrefixReporter(prefixLogger, {
+            driver: PI_PROVIDER,
+            instanceId: options.instanceId,
+            providerSessionId: input.providerSessionId,
+          })
+        : undefined;
       if (input.runtimePolicy.interactionMode === "plan")
         return yield* protocolError("Pi does not support dedicated Plan mode");
       const scope = yield* Effect.scope;
@@ -1357,11 +1372,30 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           compaction.startedAt,
           completedAt,
         );
+        const base = baseItemFields(turn, compaction.nativeItemId, compaction.startedAt, emittedAt);
+        if (status === "completed" && reportContextPrefix !== undefined) {
+          yield* reportContextPrefix(
+            turn.turnInput,
+            "after-compaction",
+            details.summary === undefined
+              ? {}
+              : { compactionContext: observeContextPrefixComponent([details.summary], "reported") },
+            {
+              compactionItemId: base.id,
+              ...(details.afterTokenCount === undefined
+                ? {}
+                : {
+                    reportedContextTokens: details.afterTokenCount,
+                    reportedContextTokenKind: "provider-estimate",
+                  }),
+            },
+          );
+        }
         yield* emit({
           type: "turn_item.updated",
           driver: PI_PROVIDER,
           turnItem: {
-            ...baseItemFields(turn, compaction.nativeItemId, compaction.startedAt, emittedAt),
+            ...base,
             status,
             title: compactionTitle(status),
             completedAt,
@@ -4009,6 +4043,9 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         instanceId: options.instanceId,
         driver: PI_PROVIDER,
         providerSessionId: input.providerSessionId,
+        ...(reportContextPrefix === undefined
+          ? {}
+          : { recordsContextPrefix: "compaction" as const }),
         get providerSession() {
           return sessionEntity;
         },
