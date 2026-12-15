@@ -42,6 +42,7 @@ import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTi
 import {
   ThreadGroup,
   OrchestrationV2Actor,
+  OrchestrationV2QueueHoldReason,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
   OrchestrationV2RunStatus,
@@ -737,6 +738,8 @@ export const OrchestratorMcpQueueEntry = Schema.Struct({
   messageId: Schema.optional(MessageId),
   senderThreadId: Schema.optional(ThreadId),
   queuedAt: Schema.optional(IsoDateTime),
+  queueHeld: Schema.optional(Schema.Boolean),
+  queueHoldReason: Schema.optional(OrchestrationV2QueueHoldReason),
   source: Schema.optional(OrchestrationV2CreationSource),
   createdBy: Schema.optional(OrchestrationV2Actor),
   text: Schema.String,
