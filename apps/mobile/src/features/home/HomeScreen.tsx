@@ -135,6 +135,7 @@ import {
 interface HomeScreenProps {
   /** Whether this list is the one on screen; see `useHomeRouteVisible`. */
   readonly visible: boolean;
+  readonly pickingDestination?: boolean;
   readonly selection: ThreadSelectionState;
   readonly onSelectionChange: (
     next: ThreadSelectionState | ((current: ThreadSelectionState) => ThreadSelectionState),
@@ -261,8 +262,11 @@ export function HomeScreen(props: HomeScreenProps) {
   const rowLayout = useThreadRowLayout();
   const m = useMessages();
   const usesNativeWorkspaceColumns = useNativeWorkspaceColumnsSupported();
-  const workspace = useWorkspaceTabControls();
-  const threadsTab = useWorkspaceTabsSelector((state) => state.tabs.threads);
+  const workspaceTabs = useWorkspaceTabControls();
+  const workspace = props.pickingDestination ? null : workspaceTabs;
+  const threadsTab = useWorkspaceTabsSelector((state) =>
+    props.pickingDestination ? undefined : state.tabs.threads,
+  );
   const [initialScrollOffset] = useState(() => workspace?.getScrollOffset("threads") ?? 0);
   const [scrollAnchor] = useState(createListScrollAnchor);
   const primaryColumn = use(NativePrimaryColumnContext);
@@ -556,6 +560,10 @@ export function HomeScreen(props: HomeScreenProps) {
   // A row listed for a message match opens the thread at that message, by
   // tap or by shortcut.
   const selectThread = (thread: EnvironmentThreadShell) => {
+    if (props.pickingDestination) {
+      onSelectThread(thread);
+      return;
+    }
     const key = threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id });
     const messageId = contentOnlyThreadKeys.has(key)
       ? threadSearchMatchByKey.get(key)?.messageId
@@ -638,7 +646,7 @@ export function HomeScreen(props: HomeScreenProps) {
       !hasSearchQuery &&
       (searchMode === undefined || searchMode === "resting") &&
       pendingOrder === null &&
-      activeNewTask === null &&
+      (props.pickingDestination || activeNewTask === null) &&
       shelfPreferencesLoaded,
     props.shownEnvironmentIds.join(",") || null,
     v2ScopedProjectGroup?.key ?? null,
@@ -808,10 +816,10 @@ export function HomeScreen(props: HomeScreenProps) {
         onRenameThread={handleRenameThread}
         onRegenerateThreadTitle={handleRegenerateThreadTitle}
         titleRegenerationSupported={titleRegenerationEnvironmentIds.has(thread.environmentId)}
-        canOperateThread={rowPermissions.canOperateThread}
-        triageOnly={rowPermissions.triageOnly}
-        canShareWithGuest={rowPermissions.canShareWithGuest}
-        canMoveThreads={rowPermissions.canMoveThreads}
+        canOperateThread={!props.pickingDestination && rowPermissions.canOperateThread}
+        triageOnly={!props.pickingDestination && rowPermissions.triageOnly}
+        canShareWithGuest={!props.pickingDestination && rowPermissions.canShareWithGuest}
+        canMoveThreads={!props.pickingDestination && rowPermissions.canMoveThreads}
         settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
         onSettleThread={handleSettleThread}
         snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
@@ -877,7 +885,7 @@ export function HomeScreen(props: HomeScreenProps) {
           .map((id) => environmentLabelsById.get(id) ?? "this environment")
           .join(", ");
   const emptyState = deriveHomeEmptyState(props.catalogState, props.projects.length, m);
-  const bottomNotice = (
+  const bottomNotice = props.pickingDestination ? null : (
     <ThreadUndoNotice
       visible={props.visible}
       onOpenThread={props.onOpenThread}
