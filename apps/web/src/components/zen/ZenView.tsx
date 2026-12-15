@@ -549,6 +549,7 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
             {topic ? (
               <ZenConversation
                 cardKey={topic.top?.key ?? topic.key}
+                environmentId={topic.thread.environmentId}
                 lines={lines}
                 optionCount={
                   topic.top?.infoItem?.answer === undefined

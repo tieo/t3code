@@ -389,6 +389,11 @@ export function createReadAloudController(
   /** Words for the reply's formulas when replies render them, so they are not read as TeX. */
   prepareMath: (markdown: string) => SpeakMath | undefined | Promise<SpeakMath | undefined> = () =>
     undefined,
+  fallbackSettings?: (
+    error: unknown,
+    settings: ReadAloudSettings,
+    id: string,
+  ) => ReadAloudSettings | undefined,
 ) {
   let state: ReadAloudState = { id: null, status: "idle" };
   let active: AbortController | null = null;
@@ -555,54 +560,77 @@ export function createReadAloudController(
     active = owner;
     try {
       for (const chunk of chunks) {
-        publish({ id, status: paused ? "paused" : "loading" });
-        const from = Math.max(0, Math.min(offset, chunk.start + chunk.text.length) - chunk.start);
-        spokenAt = chunk.start + from;
-        // A speed picked during the reading applies to the chunks after it too.
-        const next = await prepare(
-          chunk.text,
-          reading?.settings ?? settings,
-          owner.signal,
-          from > 0 ? from : undefined,
-          chunk.part,
-        );
-        if (active !== owner) {
-          dispose(next);
-          return;
-        }
-        playback = next;
-        chunkStart = chunk.start;
-        chunkFrom = chunk.start + from;
-        chunkEnd = chunk.start + chunk.text.length;
-        if (next.words)
-          unfollow = next.words((word) => {
-            if (word) spokenAt = chunk.start + word.start;
-            const position =
-              word && readAloudPosition(speech, chunk.start + word.start, chunk.start + word.end);
-            publishHighlight(position ? { id, ...position } : null);
-          });
-        if (levelListeners.size) followLevels();
-        // Playback can fail while the platform is still activating its audio session.
-        void next.finished.catch(() => {});
-        await waitForResume();
-        if (active !== owner) return;
         for (;;) {
-          starting = true;
-          await next.play();
-          if (active !== owner) return;
-          starting = false;
-          if (paused) {
-            next.pause();
+          const currentSettings: ReadAloudSettings = reading?.settings ?? settings;
+          try {
+            publish({ id, status: paused ? "paused" : "loading" });
+            const from = Math.max(
+              0,
+              Math.min(offset, chunk.start + chunk.text.length) - chunk.start,
+            );
+            spokenAt = chunk.start + from;
+            // A speed picked during the reading applies to the chunks after it too.
+            const next = await prepare(
+              chunk.text,
+              currentSettings,
+              owner.signal,
+              from > 0 ? from : undefined,
+              chunk.part,
+            );
+            if (active !== owner) {
+              dispose(next);
+              return;
+            }
+            playback = next;
+            chunkStart = chunk.start;
+            chunkFrom = chunk.start + from;
+            chunkEnd = chunk.start + chunk.text.length;
+            if (next.words)
+              unfollow = next.words((word) => {
+                if (word) spokenAt = chunk.start + word.start;
+                const position =
+                  word &&
+                  readAloudPosition(speech, chunk.start + word.start, chunk.start + word.end);
+                publishHighlight(position ? { id, ...position } : null);
+              });
+            if (levelListeners.size) followLevels();
+            // Playback can fail while the platform is still activating its audio session.
+            void next.finished.catch(() => {});
             await waitForResume();
             if (active !== owner) return;
-          } else break;
+            for (;;) {
+              starting = true;
+              await next.play();
+              if (active !== owner) return;
+              starting = false;
+              if (paused) {
+                next.pause();
+                await waitForResume();
+                if (active !== owner) return;
+              } else break;
+            }
+            publish({ id, status: "playing" });
+            await next.finished;
+            if (active !== owner) return;
+            stopFollowing();
+            dispose(next);
+            playback = null;
+            break;
+          } catch (error) {
+            if (active !== owner) return;
+            const nextSettings: ReadAloudSettings | undefined = fallbackSettings?.(
+              error,
+              reading?.settings ?? currentSettings,
+              id,
+            );
+            if (!nextSettings || !reading) throw error;
+            stopFollowing();
+            if (playback) dispose(playback);
+            playback = null;
+            starting = false;
+            reading = { ...reading, settings: nextSettings };
+          }
         }
-        publish({ id, status: "playing" });
-        await next.finished;
-        if (active !== owner) return;
-        stopFollowing();
-        dispose(next);
-        playback = null;
       }
       if (active === owner) {
         release();

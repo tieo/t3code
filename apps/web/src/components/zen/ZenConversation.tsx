@@ -1,8 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
 import {
   HeadphonesIcon,
-  MicIcon,
   PauseIcon,
   PlayIcon,
   SkipBackIcon,
@@ -10,13 +10,18 @@ import {
   XIcon,
 } from "lucide-react";
 import { useClientSettings } from "~/hooks/useSettings";
-import { CONVERSATION_PLAYBACK_PREFIX, readAloudController } from "~/speech/readAloud";
+import {
+  CONVERSATION_PLAYBACK_PREFIX,
+  conversationReadAloudSettings,
+  readAloudController,
+} from "~/speech/readAloud";
 import { Button } from "../ui/button";
 
 type Direction = -1 | 1;
 
 export function ZenConversation({
   cardKey,
+  environmentId = null,
   lines,
   optionCount,
   canStep,
@@ -24,10 +29,10 @@ export function ZenConversation({
   canNext = canStep,
   onStep,
   onClose,
-  onHandsFree,
   placement = "inline",
 }: {
   readonly cardKey: string;
+  readonly environmentId?: EnvironmentId | null;
   readonly lines: readonly string[];
   readonly optionCount: number;
   readonly canStep: boolean;
@@ -35,7 +40,6 @@ export function ZenConversation({
   readonly canNext?: boolean;
   readonly onStep: (direction: Direction) => void;
   readonly onClose?: () => void;
-  readonly onHandsFree?: (() => void) | undefined;
   readonly placement?: "inline" | "under-trigger";
 }) {
   const gt = useGT();
@@ -50,7 +54,9 @@ export function ZenConversation({
   const status = playback.id === id ? playback.status : "idle";
   const playing = status === "playing" || status === "loading";
   const text = lines.join("\n\n");
-  const available = text !== "" && (preferences.provider !== "off" || "speechSynthesis" in window);
+  const available =
+    text !== "" &&
+    (preferences.provider !== "off" || environmentId !== null || "speechSynthesis" in window);
 
   function play() {
     if (!available || playing) return;
@@ -59,7 +65,7 @@ export function ZenConversation({
       void readAloudController.start(
         id,
         text,
-        preferences.provider === "off" ? { ...preferences, provider: "system" } : preferences,
+        conversationReadAloudSettings(preferences, environmentId),
       );
   }
   function step(direction: Direction) {
@@ -193,19 +199,6 @@ export function ZenConversation({
       >
         <SkipForwardIcon />
       </Button>
-      {onHandsFree ? (
-        <Button
-          size="icon-sm"
-          variant="ghost-muted"
-          aria-label={gt`Start hands-free`}
-          onClick={() => {
-            readAloudController.interrupt(id, "stop");
-            onHandsFree();
-          }}
-        >
-          <MicIcon />
-        </Button>
-      ) : null}
       <Button
         size="icon-sm"
         variant="ghost-muted"

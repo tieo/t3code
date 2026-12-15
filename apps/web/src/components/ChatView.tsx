@@ -618,6 +618,7 @@ export default function ChatView(props: ChatViewProps) {
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
   const [localZenThreadKey, setLocalZenThreadKey] = useState<string | null>(null);
+  const [conversationThreadKey, setConversationThreadKey] = useState<string | null>(null);
   const localZenButtonRef = useRef<HTMLButtonElement>(null);
   const localZenOpen = localZenThreadKey === routeThreadKey;
   const closeLocalZen = () => {
@@ -4027,20 +4028,28 @@ export default function ChatView(props: ChatViewProps) {
     keybindings,
     "rightPanel.toggleMaximized",
   );
+  const canStartConversation =
+    canOperateThread && !rightPanelMaximized && activeThreadShell?.archivedAt === null;
+  const conversationActive = canStartConversation && conversationThreadKey === routeThreadKey;
+  if (conversationThreadKey !== null && !conversationActive) setConversationThreadKey(null);
+  const conversationControl =
+    !embedded && isServerThread && activeThreadRef && !rightPanelMaximized ? (
+      <ChatConversation
+        key={`conversation:${displayedTimelineKey}`}
+        threadKey={displayedTimelineKey}
+        thread={activeThreadRef}
+        rows={serverVisibleTurnItems}
+        runs={serverProjection?.runs ?? EMPTY_RUNS}
+        projectId={activeProject?.id ?? null}
+        canSpeak={canStartConversation}
+        active={conversationActive}
+        onActiveChange={(active) => setConversationThreadKey(active ? routeThreadKey : null)}
+        send={sendConversationVoiceReplyStable}
+      />
+    ) : null;
   const panelToggleControls = (
     <div className="flex h-full shrink-0 items-center gap-1">
-      {!embedded && isServerThread && activeThreadRef && !rightPanelMaximized ? (
-        <ChatConversation
-          key={displayedTimelineKey}
-          threadKey={displayedTimelineKey}
-          thread={activeThreadRef}
-          rows={serverVisibleTurnItems}
-          runs={serverProjection?.runs ?? EMPTY_RUNS}
-          projectId={activeProject?.id ?? null}
-          canSpeak={canOperateThread && activeThreadShell?.archivedAt === null}
-          send={sendConversationVoiceReplyStable}
-        />
-      ) : null}
+      {canOperateThread ? null : conversationControl}
       {!embedded && isServerThread && activeThreadShell && !rightPanelMaximized ? (
         <Button
           ref={localZenButtonRef}
@@ -4435,6 +4444,8 @@ export default function ChatView(props: ChatViewProps) {
                             ) : null}
                             {!composerMounted ? null : (
                               <ChatComposer
+                                conversationActive={conversationActive}
+                                conversationControl={canOperateThread ? conversationControl : null}
                                 canOperateThread={canOperateThread}
                                 reportedModelSelection={reportedModelSelection}
                                 multipleModelSelections={multipleModelSelections}
