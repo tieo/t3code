@@ -101,6 +101,7 @@ import {
   AuthTerminalOperateScope,
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
+  CommandId,
   type AssistantCitation,
   type ResponseContextRecord,
   type ChatFileAttachment,
@@ -2307,6 +2308,35 @@ export default function ChatView(props: ChatViewProps) {
     }
   };
   const sendAppMessageStable = useStableCallback(sendAppMessage);
+  const sendConversationVoiceReply = async (target: string, text: string, messageId: MessageId) => {
+    if (
+      target !== currentRouteThreadKeyRef.current ||
+      activeThreadShell == null ||
+      activeThreadShell.archivedAt !== null ||
+      !canOperateThread ||
+      pendingUserInputs.length > 0 ||
+      pendingApprovals.length > 0
+    ) {
+      throw new Error(gt`Cannot send a voice reply in this chat right now.`);
+    }
+    const result = await startThreadTurn({
+      environmentId,
+      input: {
+        commandId: CommandId.make(messageId),
+        threadId: activeThreadShell.id,
+        message: { messageId, role: "user", text, attachments: [] },
+        runtimeMode,
+        interactionMode: activeThreadShell.interactionMode,
+        dispatchMode: "queue",
+      },
+    });
+    if (result._tag !== "Success") {
+      const error = result._tag === "Failure" ? squashAtomCommandFailure(result) : null;
+      throw error instanceof Error ? error : new Error(gt`Could not send the voice reply.`);
+    }
+  };
+  const sendConversationVoiceReplyStable = useStableCallback(sendConversationVoiceReply);
+
   const queuedRunsControlRef = useRef<QueuedRunsControlHandle>(null);
   const steerNextQueuedMessage = (repeat = false) =>
     routeKind !== "draft" && queuedRunsControlRef.current?.steerNext(repeat) === true;
@@ -4005,6 +4035,10 @@ export default function ChatView(props: ChatViewProps) {
           threadKey={displayedTimelineKey}
           thread={activeThreadRef}
           rows={serverVisibleTurnItems}
+          runs={serverProjection?.runs ?? EMPTY_RUNS}
+          projectId={activeProject?.id ?? null}
+          canSpeak={canOperateThread && activeThreadShell?.archivedAt === null}
+          send={sendConversationVoiceReplyStable}
         />
       ) : null}
       {!embedded && isServerThread && activeThreadShell && !rightPanelMaximized ? (
