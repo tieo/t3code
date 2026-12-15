@@ -2,7 +2,7 @@
 // compaction or a hand-off between sessions cannot lose them. Plain rows, not orchestration events:
 // nothing replays them; clients follow the open ones through `subscribeOpen`.
 import {
-  type MessageId,
+  MessageId,
   OpenItemId,
   OpenItemKind,
   OpenItemResolution,
@@ -80,6 +80,8 @@ const OpenItemRow = Schema.Struct({
   text: Schema.String,
   kind: OpenItemKind,
   askerThreadId: ThreadId,
+  sourceMessageId: Schema.NullOr(MessageId),
+  deliveryMessageId: Schema.NullOr(MessageId),
   blockedOnThreadId: Schema.NullOr(ThreadId),
   createdAt: Schema.String,
   lastProgressAt: Schema.NullOr(Schema.String),
@@ -110,6 +112,8 @@ const decodeWaitRows = Schema.decodeUnknownEffect(Schema.Array(WaitRow));
 const cut = (text: string, length: number) => Array.from(text).slice(0, length).join("");
 
 const toItem = ({
+  sourceMessageId,
+  deliveryMessageId,
   resolution,
   closedAt,
   waitUntil,
@@ -117,6 +121,8 @@ const toItem = ({
   ...row
 }: typeof OpenItemRow.Type): OrchestratorMcpOpenItem => ({
   ...row,
+  ...(sourceMessageId === null ? {} : { sourceMessageId }),
+  ...(deliveryMessageId === null ? {} : { deliveryMessageId }),
   ...(waitUntil === null ? {} : { waitUntil }),
   ...(waitingFor === null ? {} : { waitingFor }),
   state: closedAt === null ? "open" : "closed",
@@ -133,6 +139,7 @@ export class OpenItems extends Context.Service<
       readonly askerThreadId: ThreadId;
       readonly blockedOnThreadId?: ThreadId | undefined;
       readonly sourceMessageId?: MessageId | undefined;
+      readonly deliveryMessageId?: MessageId | undefined;
     }) => Effect.Effect<
       { readonly itemId: OpenItemId; readonly createdAt: string },
       OpenItemsStorageError
@@ -199,7 +206,11 @@ export class OpenItems extends Context.Service<
       readonly messageId: MessageId;
       readonly message: string;
       readonly openItem?:
-        | { readonly text: string; readonly kind?: OpenItemKind | undefined }
+        | {
+            readonly text: string;
+            readonly kind?: OpenItemKind | undefined;
+            readonly sourceMessageId?: MessageId | undefined;
+          }
         | { readonly itemId: OpenItemId };
     }) => Effect.Effect<
       { readonly openItemId?: OpenItemId },
@@ -269,6 +280,9 @@ const make = Effect.gen(function* () {
   );
   const hasColumn = (column: string) => columns.some(({ name }) => name === column);
   yield* Effect.all([
+    hasColumn("delivery_message_id")
+      ? Effect.void
+      : sql`ALTER TABLE open_items ADD COLUMN delivery_message_id TEXT`,
     hasColumn("wait_until") ? Effect.void : sql`ALTER TABLE open_items ADD COLUMN wait_until TEXT`,
     hasColumn("waiting_for")
       ? Effect.void
@@ -352,6 +366,8 @@ const make = Effect.gen(function* () {
   });
 
   const byCreation = sql`ORDER BY created_at, rowid`;
+  // Older handoffs put the receiver's agent message in source_message_id. Only an
+  // original user message still present in the asking thread is evidence of origin.
   const selectCurrent = (
     where: ReturnType<typeof sql.and>,
     order: typeof byCreation = byCreation,
@@ -359,6 +375,12 @@ const make = Effect.gen(function* () {
     sql`
       SELECT item_id AS "itemId", text, kind, asker_thread_id AS "askerThreadId",
         blocked_on_thread_id AS "blockedOnThreadId", created_at AS "createdAt",
+        CASE WHEN EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_messages AS m
+          WHERE m.message_id = source_message_id AND m.thread_id = asker_thread_id
+            AND m.role = 'user' AND json_extract(m.payload_json, '$.createdBy') = 'user'
+        ) THEN source_message_id END AS "sourceMessageId",
+        delivery_message_id AS "deliveryMessageId",
         last_progress_at AS "lastProgressAt", last_note AS "lastNote",
         wait_until AS "waitUntil", waiting_for AS "waitingFor", resolution,
         closed_at AS "closedAt"
@@ -448,6 +470,7 @@ const make = Effect.gen(function* () {
         asker_thread_id: input.askerThreadId,
         blocked_on_thread_id: input.blockedOnThreadId ?? null,
         source_message_id: input.sourceMessageId ?? null,
+        delivery_message_id: input.deliveryMessageId ?? null,
         created_at: createdAt,
       })}`;
       yield* changed;
@@ -577,7 +600,8 @@ const make = Effect.gen(function* () {
         kind: input.openItem.kind ?? "request",
         askerThreadId: input.senderThreadId,
         blockedOnThreadId: input.targetThreadId,
-        sourceMessageId: input.messageId,
+        sourceMessageId: input.openItem.sourceMessageId,
+        deliveryMessageId: input.messageId,
       });
       return { openItemId: itemId };
     },

@@ -276,6 +276,7 @@ import {
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
+import { WorkspaceAssistantButton } from "./sidebar/WorkspaceAssistantButton";
 import { ZenOverviewButton } from "./zen/ZenOverviewButton";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
@@ -3769,7 +3770,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchResultCount={threadSearchResults.length}
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
-              zenOverview={<ZenOverviewButton />}
+              workspaceActions={
+                <>
+                  <WorkspaceAssistantButton />
+                  <ZenOverviewButton />
+                </>
+              }
             />
             <SidebarActiveFilters
               hosts={hostScopeOptions}

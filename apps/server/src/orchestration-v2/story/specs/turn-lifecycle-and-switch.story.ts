@@ -41,6 +41,28 @@ describe("Spec: Turn Lifecycle, Runtime Requests & Provider Switch", () => {
     );
   });
 
+  it.effect("adds the workspace role only to the assistant's provider prompt", () => {
+    const assistant = Thread.ref("thread:workspace-assistant:1");
+    const regular = Thread.ref("ordinary");
+    const prompt = "What needs me?";
+    return story(
+      Story.when(Thread.create(assistant)),
+      Story.when(Thread.send(assistant, prompt)),
+      Story.turnStarts(assistant, /<workspace_assistant[\s\S]*What needs me\?$/),
+      Story.projection(assistant, (p) => {
+        assert.equal(p.messages.find((m) => m.role === "user")?.text, prompt);
+      }),
+      Story.emit(Provider.turnCompleted(assistant)),
+      Story.when(Thread.create(regular)),
+      Story.when(Thread.send(regular, prompt)),
+      Story.turnStarts(regular, /^(?![\s\S]*<workspace_assistant)[\s\S]*What needs me\?$/),
+      Story.projection(regular, (p) => {
+        assert.equal(p.messages.find((m) => m.role === "user")?.text, prompt);
+      }),
+      Story.emit(Provider.turnCompleted(regular)),
+    );
+  });
+
   it.effect("routes the next turn to the new provider after provider.switch", () => {
     const t1 = Thread.ref("provider-switch");
     const claudeModel = {
