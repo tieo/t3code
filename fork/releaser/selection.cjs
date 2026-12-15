@@ -1,3 +1,35 @@
+function releaseProfile(profile, full) {
+  if (full && profile !== undefined && profile !== "safe") {
+    throw new Error("--full requires the safe release profile");
+  }
+  const value = full ? "safe" : (profile ?? "fast");
+  if (value !== "fast" && value !== "medium" && value !== "safe") {
+    throw new Error("--profile must be fast, medium, or safe");
+  }
+  return value;
+}
+
+function archiveFromReceipts(sha, gate, archive) {
+  const name = `t3-${archive.version}-linux-x64.tar.gz`;
+  const tagPrefix = `fork-v${archive.version}-`;
+  const tagCommit = archive.tag.startsWith(tagPrefix) ? archive.tag.slice(tagPrefix.length) : "";
+  if (
+    archive.sha !== sha ||
+    gate.sha !== sha ||
+    !/^(?:sha256:)?[a-f0-9]{64}$/.test(archive.imageId) ||
+    archive.imageId !== gate.imageId ||
+    !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(archive.version) ||
+    !/^[a-f0-9]{7,40}$/.test(tagCommit) ||
+    !sha.startsWith(tagCommit) ||
+    archive.files.length !== 2 ||
+    !archive.files.includes(name) ||
+    !archive.files.includes("SHA256SUMS")
+  ) {
+    throw new Error("Archive and release gate receipts do not match the requested release");
+  }
+  return name;
+}
+
 // The release planner only narrows a complete, successful baseline. A change to
 // the workspace graph or test scripts must first establish another baseline.
 function selectSuites(names, receipt, fingerprint, changes, ci) {
@@ -69,4 +101,11 @@ function validationKeyMem(key) {
   return match ? match[1] : undefined;
 }
 
-module.exports = { selectSuites, validationSuites, smallValidationKey, validationKeyMem };
+module.exports = {
+  archiveFromReceipts,
+  releaseProfile,
+  selectSuites,
+  validationSuites,
+  smallValidationKey,
+  validationKeyMem,
+};
