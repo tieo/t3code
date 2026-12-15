@@ -821,8 +821,41 @@ export const OrchestratorMcpThreadForceStopInput = Schema.Struct({
 });
 export type OrchestratorMcpThreadForceStopInput = typeof OrchestratorMcpThreadForceStopInput.Type;
 
+const OrchestratorMcpApprovedReaderInput = Schema.Struct({
+  projectId: Schema.optional(ProjectId),
+  providerInstanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(TrimmedNonEmptyString),
+});
+export type OrchestratorMcpApprovedReaderInput = typeof OrchestratorMcpApprovedReaderInput.Type;
+
+const OrchestratorMcpApprovedReaderResult = Schema.Union([
+  Schema.Struct({
+    status: Schema.Literal("selected"),
+    target: Schema.Struct({
+      providerInstanceId: ProviderInstanceId,
+      driverKind: ProviderDriverKind,
+      model: TrimmedNonEmptyString,
+    }),
+  }),
+  Schema.Struct({
+    status: Schema.Literal("unavailable"),
+    reason: Schema.Literals([
+      "project_required",
+      "no_eligible_approved_model",
+      "fixed_target_unavailable",
+    ]),
+  }),
+]);
+export type OrchestratorMcpApprovedReaderResult = typeof OrchestratorMcpApprovedReaderResult.Type;
+
 export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
+  approvedReader: Schema.optional(
+    OrchestratorMcpApprovedReaderInput.annotate({
+      description:
+        "Select a model for bulk reading or routine review with reported quota: Haiku, then Luna or Hydrogen. Pass the destination project when outside its thread. A specified instance or model stays fixed.",
+    }),
+  ),
   search: Schema.optional(
     TrimmedNonEmptyString.check(Schema.isMaxLength(200)).annotate({
       description: "Match model ids and labels. Replaces the short list.",
@@ -1016,6 +1049,7 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   providers: Schema.Array(OrchestratorMcpProviderCapability),
+  approvedReader: Schema.optional(OrchestratorMcpApprovedReaderResult),
   features: Schema.Struct({
     appOwnedSubagents: Schema.Boolean,
     asyncPolling: Schema.Boolean,
