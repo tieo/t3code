@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
+import { parseMobileCustomThemes } from "@t3tools/shared/mobileTheme";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useEffect, useRef } from "react";
@@ -134,8 +135,9 @@ export function WidgetSyncCoordinator() {
     const timer = setTimeout(() => {
       hasPublishedOnceRef.current = true;
       try {
-        const light = themeFor(preferences.lightThemeId, "light").variables;
-        const dark = themeFor(preferences.darkThemeId, "dark").variables;
+        const customThemes = parseMobileCustomThemes(preferences.customThemes);
+        const light = themeFor(preferences.lightThemeId, "light", customThemes).variables;
+        const dark = themeFor(preferences.darkThemeId, "dark", customThemes).variables;
         const payload = {
           ...snapshot,
           theme: createWidgetTheme(preferences.theme, { light, dark }),
@@ -154,6 +156,7 @@ export function WidgetSyncCoordinator() {
     preferences.theme,
     preferences.lightThemeId,
     preferences.darkThemeId,
+    preferences.customThemes,
   ]);
 
   useEffect(() => {

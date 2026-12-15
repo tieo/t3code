@@ -7,7 +7,11 @@ import {
   type SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
-import { MOBILE_THEME_IDS, type MobileThemeId } from "@t3tools/shared/themePalettes";
+import {
+  isMobileBuiltInThemeId,
+  parseMobileCustomThemes,
+  type MobileThemeChoice,
+} from "@t3tools/shared/mobileTheme";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import type { createServerEnvironmentAtoms } from "./state/server.ts";
 import { runAtomCommand } from "./state/runtime.ts";
@@ -89,8 +93,10 @@ export function planPersonalSettingsSync(input: {
 type Values = Readonly<Record<string, unknown>>;
 interface MobilePreferences {
   themeMode?: "light" | "dark" | "system";
-  lightThemeId?: MobileThemeId | "material-you";
-  darkThemeId?: MobileThemeId | "material-you";
+  lightThemeId?: MobileThemeChoice;
+  darkThemeId?: MobileThemeChoice;
+  /** The synced theme library as the environment holds it; phones read it and never edit it. */
+  customThemes?: ReadonlyArray<unknown>;
   language?: string;
   followUpBehavior?: "queue" | "steer";
   toolCallVisibility?: ToolCallVisibility;
@@ -125,6 +131,8 @@ export function planMobileSettings(
   const local: Record<string, unknown> = {};
   const defaults: Record<string, unknown> = {};
   const incoming: Record<string, unknown> = {};
+  const remoteLibrary = remote["theme.customThemes"];
+  const library = parseMobileCustomThemes(remoteLibrary);
   for (const [key, [name, fallback]] of Object.entries(fields)) {
     if (!reactNative && (name === "readAloud" || name === "mathRenderingEnabled")) continue;
     const value = prefs[name] ?? fallback;
@@ -133,7 +141,11 @@ export function planMobileSettings(
       if (value === "material-you") continue;
       other ??= remote["theme.theme"];
       if (other === "light" || other === "dark" || other === "system") other = "t3-code";
-      if (other !== undefined && !MOBILE_THEME_IDS.some((id) => id === other)) {
+      if (
+        other !== undefined &&
+        !isMobileBuiltInThemeId(other) &&
+        !library.some((theme) => theme.id === other)
+      ) {
         // A web-only palette must survive first contact with a phone that has its own theme.
         if (!Object.hasOwn(baseline, key)) {
           defaults[key] = value;
@@ -155,6 +167,9 @@ export function planMobileSettings(
     defaults,
   });
   const patch: MobilePreferences = {};
+  if (Array.isArray(remoteLibrary) && !personalValuesEqual(remoteLibrary, prefs.customThemes)) {
+    patch.customThemes = remoteLibrary;
+  }
   for (const [key, value] of Object.entries(plan.apply)) {
     Object.assign(patch, { [fields[key as keyof typeof fields][0]]: value });
   }
