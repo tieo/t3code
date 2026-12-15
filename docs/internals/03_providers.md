@@ -77,6 +77,10 @@ and permission claims match what the protocol can enforce.
 
 ## Model manifest
 
+An instance behind a gateway with a restricted catalog can set `modelAllowlist` on its
+`providerInstances` entry. The slugs restrict discovered and cached models across launches and
+refreshes. The driver still supplies each model's metadata.
+
 The bundled [`model-manifest.json`](../../apps/server/src/provider/model-manifest.json) enables
 offline startup while remote fetches from `main` update metadata between releases. A bundled
 manifest outranks the cached remote copy by `updatedAt`, so **bump `updatedAt` on every edit**.

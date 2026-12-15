@@ -27,6 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as InfoItems from "../infoItems/InfoItems.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { hydrateCachedProvider } from "../provider/providerStatusCache.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -194,6 +195,42 @@ describe("seatMoveCommands", () => {
 
   it("stays put without another instance", () => {
     assert.isNull(seatMoveCommands(thread, context(), [source], nowMs, groups, moveOn));
+  });
+
+  it("only sends configured models to a restricted gateway after a seat fails", () => {
+    const opus = { ...source.models[0]!, slug: "claude-opus-5-5" };
+    const gemini = { ...source.models[1]!, slug: "gemini-web-auto", isCustom: true };
+    const gateway = provider("gemini-claude", null, { models: [opus, gemini] });
+    const configuredGateway = { ...gateway, models: [gemini], modelAllowlist: [gemini.slug] };
+    const cachedGateway = hydrateCachedProvider({
+      cachedProvider: gateway,
+      fallbackProvider: configuredGateway,
+    });
+    const refreshedGateway = ProviderRegistry.mergeProviderSnapshot(gateway, {
+      ...configuredGateway,
+      modelsIncomplete: true,
+    });
+    const failed = { ...thread, lastErrorClass: "seat_unavailable" as const };
+    const current = context({
+      currentModelSelection: { instanceId: failedOn, model: opus.slug },
+      failedModel: opus.slug,
+    });
+    const sameGroup = new Map([...groups, [gateway.instanceId, "personal"]]);
+    for (const snapshot of [cachedGateway, refreshedGateway]) {
+      const providers = [{ ...source, models: [opus] }, snapshot];
+      assert.deepStrictEqual(
+        seatFailureCommands(failed, current, providers, nowMs, sameGroup, moveOn),
+        { type: "exhausted" },
+      );
+      const plan = seatFailureCommands(failed, current, providers, nowMs, sameGroup, {
+        ...moveOn,
+        chain: [{ driver: gateway.driver, model: gemini.slug, seatGroup: "personal" }],
+      });
+      assert.deepStrictEqual(plan?.type === "continue" && switchTarget(plan.commands), {
+        instanceId: gateway.instanceId,
+        model: gemini.slug,
+      });
+    }
   });
 
   it("moves only between instances of the failed instance's group", () => {
