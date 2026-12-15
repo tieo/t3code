@@ -390,7 +390,7 @@ export function cancelledBeforeStart(
   return run.status === "cancelled" && neverStarted(run);
 }
 
-/** A follow-up task's runs: those tagged with it, and the untagged wakes for subagents they started. */
+/** Tagged runs and older continuations or wakes linked back to the same follow-up task. */
 export function delegatedTaskRuns(
   projection: {
     readonly runs: ReadonlyArray<OrchestrationV2Run>;
@@ -408,6 +408,17 @@ export function delegatedTaskRuns(
   );
   for (let grew = owned.size > 0; grew;) {
     grew = false;
+    for (const run of projection.runs) {
+      if (!untagged.has(run.id) || owned.has(run.id)) continue;
+      const source =
+        run.restartContinuationOfRunId ??
+        run.usageLimitContinuationOfRunId ??
+        run.manualContinuationOfRunId;
+      if (source !== undefined && owned.has(source)) {
+        owned.add(run.id);
+        grew = true;
+      }
+    }
     for (const { runId, delegatedCompletion } of projection.messages) {
       if (
         runId === null ||
