@@ -2,7 +2,8 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   getMobileThemePreviewColors,
-  MOBILE_THEME_OPTIONS,
+  mobileThemeOptions,
+  type MobileCustomTheme,
   type MobileThemeAppearance,
 } from "@t3tools/shared/mobileTheme";
 import { mixThemePreviewBase } from "@t3tools/shared/themePreview";
@@ -45,7 +46,7 @@ import {
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
-import { type Theme, themeFor, useTheme } from "../../ui/theme.ts";
+import { type Theme, themeFor, useCustomThemes, useTheme } from "../../ui/theme.ts";
 import { ChoiceRow, Note, ToggleRow } from "./controls.tsx";
 
 const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: string | Msg }> = [
@@ -174,6 +175,7 @@ function ModeCard(props: {
   readonly themeIds: { readonly light: ThemeId; readonly dark: ThemeId };
 }) {
   const theme = useTheme();
+  const customThemes = useCustomThemes();
   const panes: ReadonlyArray<MobileThemeAppearance> =
     props.mode === "auto" ? ["light", "dark"] : [props.mode];
   return (
@@ -197,7 +199,7 @@ function ModeCard(props: {
           {panes.map((appearance) => (
             <PreviewPane
               key={appearance}
-              tokens={themeFor(props.themeIds[appearance], appearance)}
+              tokens={themeFor(props.themeIds[appearance], appearance, customThemes)}
             />
           ))}
         </View>
@@ -218,12 +220,13 @@ function previewColorsFor(
   themeId: ThemeId,
   appearance: MobileThemeAppearance,
   systemPalettes: MaterialYouPalettes | null,
+  customThemes: ReadonlyArray<MobileCustomTheme>,
 ) {
   if (themeId === "material-you" && systemPalettes !== null) {
     const p = systemPalettes[appearance];
     return { canvas: p.surface, accent: p.primary, messageAction: p.tertiary };
   }
-  return getMobileThemePreviewColors(themeId, appearance);
+  return getMobileThemePreviewColors(themeId, appearance, customThemes);
 }
 
 /** The theme's preview orb: its accent and action colors over its mixed base. */
@@ -235,7 +238,12 @@ function Orb(props: {
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
-  const colors = previewColorsFor(props.themeId, props.appearance, props.systemPalettes);
+  const colors = previewColorsFor(
+    props.themeId,
+    props.appearance,
+    props.systemPalettes,
+    useCustomThemes(),
+  );
   return (
     <Pressable
       onPress={props.onPress}
@@ -560,7 +568,8 @@ export function AppearanceScreen() {
   });
   const systemColorsAvailable = isSystemColorsAvailable();
   const systemPalettes = systemColorsAvailable ? readSystemColorPalettes() : null;
-  const availableThemes = MOBILE_THEME_OPTIONS.filter(
+  const customThemes = useCustomThemes();
+  const availableThemes = mobileThemeOptions(customThemes).filter(
     (option) => option.id !== "material-you" || systemColorsAvailable,
   );
   const themeRows = Array.from({ length: Math.ceil(availableThemes.length / 2) }, (_, row) =>

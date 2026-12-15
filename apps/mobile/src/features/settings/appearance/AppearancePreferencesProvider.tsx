@@ -42,9 +42,12 @@ import {
   createMobileThemePairPatch,
   createMobileThemeSelectionPatch,
   normalizeMobileThemeMode,
+  parseMobileCustomThemes,
+  resolveMobileThemeAppearance,
   resolveMobileThemeIds,
+  type MobileCustomTheme,
   type MobileThemeAppearance,
-  type MobileThemeId,
+  type MobileThemeChoice,
   type MobileThemeIds,
   type MobileThemeMode,
 } from "../../../lib/mobileTheme";
@@ -56,8 +59,10 @@ import {
 
 interface AppearancePreferencesContextValue {
   readonly appearance: ResolvedAppearance;
-  readonly themeId: MobileThemeId;
+  readonly themeId: MobileThemeChoice;
   readonly themeIds: MobileThemeIds;
+  /** Palettes from the synced theme library, offered beside the built-in themes. */
+  readonly customThemes: ReadonlyArray<MobileCustomTheme>;
   readonly themeMode: MobileThemeMode;
   readonly androidNavigationStyle: AndroidNavigationStyle;
   readonly setAndroidNavigationStyle: (value: AndroidNavigationStyle) => void;
@@ -72,9 +77,9 @@ interface AppearancePreferencesContextValue {
   readonly isReady: boolean;
   readonly setThemeIdForAppearance: (
     appearance: MobileThemeAppearance,
-    value: MobileThemeId,
+    value: MobileThemeChoice,
   ) => void;
-  readonly setThemeIdForBothAppearances: (value: MobileThemeId) => void;
+  readonly setThemeIdForBothAppearances: (value: MobileThemeChoice) => void;
   readonly setThemeMode: (value: MobileThemeMode) => void;
   readonly setBaseFontSize: (value: number) => void;
   readonly fontId: MobileFontId;
@@ -124,10 +129,13 @@ const systemColorPalettesAtom = Atom.make((get): MaterialYouPalettes | null => {
 function resolveThemeVariablesByAppearance(
   themeIds: MobileThemeIds,
   palettes: MaterialYouPalettes | null,
+  customThemes: ReadonlyArray<MobileCustomTheme>,
 ): Readonly<Record<MobileThemeAppearance, MobileThemeVariables>> {
-  const resolve = (appearance: MobileThemeAppearance) => {
-    const base = getMobileThemeRuntimeVariables(themeIds[appearance], appearance, Platform.OS);
-    return themeIds[appearance] === "material-you" && palettes
+  const resolve = (slot: MobileThemeAppearance) => {
+    const themeId = themeIds[slot];
+    const appearance = resolveMobileThemeAppearance(themeId, slot, customThemes);
+    const base = getMobileThemeRuntimeVariables(themeId, appearance, Platform.OS, customThemes);
+    return themeId === "material-you" && palettes
       ? materialYouPaletteToMobileThemeVariables(palettes[appearance], appearance, base)
       : base;
   };
@@ -222,20 +230,19 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     process.env.EXPO_PUBLIC_T3_FLOATING_TABS === "1",
   );
   const themeMode = normalizeMobileThemeMode(storedPreferences?.themeMode);
-  const themeAppearance = themeMode === "system" ? systemColorScheme : themeMode;
-  const resolvedThemeIds = resolveMobileThemeIds(storedPreferences ?? {});
-  const themeIds = useMemo<MobileThemeIds>(
-    () => ({ light: resolvedThemeIds.light, dark: resolvedThemeIds.dark }),
-    [resolvedThemeIds.dark, resolvedThemeIds.light],
-  );
-  const themeId = themeIds[themeAppearance];
+  const deviceAppearance = themeMode === "system" ? systemColorScheme : themeMode;
+  const customThemes = parseMobileCustomThemes(storedPreferences?.customThemes);
+  const themeIds: MobileThemeIds = resolveMobileThemeIds(storedPreferences ?? {}, customThemes);
+  const themeId = themeIds[deviceAppearance];
+  const themeAppearance = resolveMobileThemeAppearance(themeId, deviceAppearance, customThemes);
   const systemColorsActive = themeId === "material-you" && isSystemColorsAvailable;
   const systemColorPalettes = useAtomValue(systemColorPalettesAtom);
   const themeVariablesByAppearance = resolveThemeVariablesByAppearance(
     themeIds,
     systemColorPalettes,
+    customThemes,
   );
-  const themeVariables = themeVariablesByAppearance[themeAppearance];
+  const themeVariables = themeVariablesByAppearance[deviceAppearance];
   const activeThemeName = getMobileUniwindThemeName(themeId, themeAppearance);
   const { baseFontSize, codeFontSize, codeWordBreak, terminalFontSize } = preferences;
   const appearance = useMemo(
@@ -253,18 +260,19 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     void savePreferences(patch);
   };
 
-  const setThemeIdForAppearance = (appearance: MobileThemeAppearance, value: MobileThemeId) => {
+  const setThemeIdForAppearance = (appearance: MobileThemeAppearance, value: MobileThemeChoice) => {
     // Read at call time: a second pick before the next render must build on
     // the first one's optimistic write.
     const selected = resolveMobileThemeIds(
       storedPreferencesOf(appAtomRegistry.get(mobilePreferencesAtom)) ?? {},
+      customThemes,
     );
     updateThemePreferences(
-      createMobileThemeSelectionPatch(selected, themeAppearance, appearance, value),
+      createMobileThemeSelectionPatch(selected, deviceAppearance, appearance, value),
     );
   };
 
-  const setThemeIdForBothAppearances = (value: MobileThemeId) => {
+  const setThemeIdForBothAppearances = (value: MobileThemeChoice) => {
     updateThemePreferences(createMobileThemePairPatch(value));
   };
 
@@ -332,6 +340,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       appearance,
       themeId,
       themeIds,
+      customThemes,
       themeMode,
       androidNavigationStyle,
       setAndroidNavigationStyle,
@@ -362,6 +371,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       appearance,
       themeId,
       themeIds,
+      customThemes,
       themeMode,
       androidNavigationStyle,
       setAndroidNavigationStyle,
