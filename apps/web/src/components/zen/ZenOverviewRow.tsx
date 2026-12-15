@@ -575,6 +575,7 @@ export function ZenOverviewRow({
               cwd={workspaceRoot}
               threadRef={sourceRef}
               onOpenHtmlFile={openMock}
+              onOpenFilePanel={() => onOpen(row)}
               lineBreaks
               parseRawHtml={false}
               className="text-base text-muted-foreground [&_p]:m-0"
@@ -589,6 +590,7 @@ export function ZenOverviewRow({
           cwd={workspaceRoot}
           threadRef={sourceRef}
           onOpenHtmlFile={openMock}
+          onOpenFilePanel={() => onOpen(row)}
           lineBreaks
           parseRawHtml={false}
           className={cn(
