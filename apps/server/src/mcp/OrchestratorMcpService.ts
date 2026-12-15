@@ -101,7 +101,8 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
-import { modelUsageState } from "@t3tools/shared/usageLimits";
+import { selectApprovedReader } from "./approvedReader.ts";
+import { modelUsageState, seatRunsRuntimeMode } from "@t3tools/shared/usageLimits";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Semaphore from "effect/Semaphore";
@@ -3292,18 +3293,22 @@ const make = Effect.gen(function* () {
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
-      const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
+      const reader = input.approvedReader;
+      const readerProject =
+        reader?.projectId !== undefined && reader.projectId !== parent?.thread.projectId
+          ? yield* requireProject(reader.projectId)
+          : undefined;
+      const projectId = readerProject?.id ?? parent?.thread.projectId;
+      const cwd =
+        readerProject?.workspaceRoot ??
+        (parent === undefined ? undefined : yield* parentWorkspaceCwd(parent));
       const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       const enabledForCaller = (provider: ServerProvider) =>
-        parent === undefined ||
-        resolveProjectProviderInstanceEnabled(
-          settings,
-          parent.thread.projectId,
-          provider.instanceId,
-        );
+        projectId === undefined ||
+        resolveProjectProviderInstanceEnabled(settings, projectId, provider.instanceId);
       const providerInstances = yield* Effect.serviceOption(
         ProviderInstanceRegistry.ProviderInstanceRegistry,
       );
@@ -3397,7 +3402,38 @@ const make = Effect.gen(function* () {
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const readerSeat =
+        reader?.providerInstanceId ??
+        (readerProject === undefined
+          ? inherited?.instanceId
+          : resolveProjectSettings(settings, readerProject.id, readerProject).settings
+              .defaultModelSelection?.instanceId);
+      const readerGroup =
+        readerSeat === undefined ? undefined : settings.providerInstances[readerSeat]?.seatGroup;
+      const approvedReader =
+        reader === undefined
+          ? undefined
+          : projectId === undefined
+            ? { status: "unavailable" as const, reason: "project_required" as const }
+            : selectApprovedReader({
+                fixed: reader,
+                providers,
+                nowMs,
+                eligible: (provider) =>
+                  enabledForCaller(provider) &&
+                  settings.providerInstances[provider.instanceId]?.seatGroup === readerGroup &&
+                  seatRunsRuntimeMode(provider, limits.runtimeMode) &&
+                  providerConstraints(
+                    provider,
+                    orchestrationCapableInstanceIds.has(provider.instanceId),
+                  ).length === 0,
+                hidden: (provider, slug) =>
+                  settings.providerModelPreferences?.[provider.instanceId]?.hiddenModels?.includes(
+                    slug,
+                  ) ?? false,
+              });
       return {
+        ...(approvedReader === undefined ? {} : { approvedReader }),
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
         inheritedModel: inherited?.model ?? null,

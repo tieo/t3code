@@ -2778,6 +2778,105 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
+  it.effect.each([
+    { lunaDisabled: false, expected: "selected" },
+    { lunaDisabled: true, expected: "unavailable" },
+  ] as const)(
+    "offers a quota-verified reader when Haiku is full and Luna is disabled for this project: $lunaDisabled",
+    ({ lunaDisabled, expected }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-12-10T12:00:00.000Z"));
+        const claude = ProviderInstanceId.make("claude-readers");
+        const options = [
+          {
+            instanceId: claude,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            model: "claude-haiku-5-5",
+            usedPercent: 100,
+          },
+          {
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-6-luna",
+            usedPercent: 30,
+          },
+          {
+            instanceId: antigravityInstanceId,
+            driver: ProviderDriverKind.make("antigravity"),
+            model: "gemini-4-hydrogen",
+            usedPercent: undefined,
+          },
+        ];
+        const providers = options.map(({ usedPercent, ...provider }) => ({
+          ...providerSnapshot(provider),
+          ...(usedPercent === undefined
+            ? {}
+            : {
+                usageLimits: {
+                  checkedAt: "2026-12-10T11:59:00.000Z",
+                  windows: [
+                    {
+                      id: "weekly",
+                      kind: "weekly" as const,
+                      label: "Weekly",
+                      usedPercent,
+                      resetsAt: "2026-12-14T00:34:56.000Z",
+                    },
+                  ],
+                },
+              }),
+        }));
+        const layerDependencies = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadRecords: () => Effect.succeed(parentProjection([])),
+          }),
+          providerRegistryLayer(providers),
+          adapterRegistryLayer(providers.map((provider) => provider.instanceId)),
+          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ServerSettings.layerTest({
+            projectSettingsOverrides: {
+              [projectId]: { providerInstances: { [codexInstanceId]: { enabled: !lunaDisabled } } },
+            },
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const preflight = yield* service.capabilities(scope, {
+            search: "haiku",
+            approvedReader: {},
+          });
+          assert.deepEqual(
+            preflight.approvedReader,
+            expected === "selected"
+              ? {
+                  status: "selected",
+                  target: {
+                    providerInstanceId: codexInstanceId,
+                    driverKind: "codex",
+                    model: "gpt-6-luna",
+                  },
+                }
+              : { status: "unavailable", reason: "no_eligible_approved_model" },
+          );
+          for (const approvedReader of [
+            { model: "claude-haiku-5-5" },
+            { providerInstanceId: claude },
+          ]) {
+            assert.deepEqual(
+              (yield* service.capabilities(scope, { approvedReader })).approvedReader,
+              { status: "unavailable", reason: "fixed_target_unavailable" },
+            );
+          }
+          assert.isUndefined((yield* service.capabilities(scope)).approvedReader);
+        }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
+      }),
+  );
+
   it.effect.each(["async", "wait"] as const)(
     "prepares a delegated child whose %s caller goes away after its run commits",
     (mode) =>
