@@ -1,5 +1,11 @@
 import type { ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
-import { ArrowUpRightIcon, MessagesSquareIcon, PaperclipIcon, XIcon } from "lucide-react";
+import {
+  ArrowUpRightIcon,
+  ChevronDownIcon,
+  MessagesSquareIcon,
+  PaperclipIcon,
+  XIcon,
+} from "lucide-react";
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { useOpenItemUrl } from "../infoItems/InfoItemParts";
 import { ZenMockPane } from "./ZenMockPane";
@@ -14,7 +20,7 @@ import {
   isProviderSendTurnSupportedImageMimeType,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { cn, randomUUID } from "~/lib/utils";
 import { useAssistantMessageText, useThreadVisibleTurnItems } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
@@ -397,6 +403,9 @@ export function ZenDecisionContext({
   onOpen: () => void;
 }) {
   const gt = useGT();
+  const sourceId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const showSource = !phone || expanded;
   const ref = row.top?.subagent?.thread ?? row.thread;
   const items = useThreadVisibleTurnItems(ref);
   const openUrl = useOpenItemUrl(item.environmentId);
@@ -426,10 +435,27 @@ export function ZenDecisionContext({
       className="min-w-0 space-y-3 rounded-2xl bg-muted/40 p-4 sm:col-start-1 sm:row-start-1 sm:row-end-5 sm:p-5"
     >
       <div className="flex items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
-          <MessagesSquareIcon className="size-4" aria-hidden />
-          {gt`Source & context`}
-        </h2>
+        {phone ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost-muted"
+            aria-expanded={expanded}
+            aria-controls={sourceId}
+            onClick={() => {
+              if (expanded && full) onFullChange(false);
+              setExpanded(!expanded);
+            }}
+          >
+            <ChevronDownIcon className={expanded ? "rotate-180" : undefined} aria-hidden />
+            {gt`Source & context`}
+          </Button>
+        ) : (
+          <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+            <MessagesSquareIcon className="size-4" aria-hidden />
+            {gt`Source & context`}
+          </h2>
+        )}
         {row.sessionEnded === null ? (
           <Button
             size="icon-sm"
@@ -443,60 +469,66 @@ export function ZenDecisionContext({
           </Button>
         ) : null}
       </div>
-      <div className="space-y-3 wrap-anywhere">
-        {request && request !== source ? (
-          <blockquote className="mb-3 border-s-2 border-foreground/20 ps-3">
-            <SourceContent row={row} text={request} />
-          </blockquote>
-        ) : null}
-        {comparison ? (
-          <ol className="grid gap-3">
-            {examples.map((line, i) => (
-              <li
-                className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-3"
-                key={item.options?.[i]}
-              >
-                <span className="grid size-6 place-items-center rounded-full border border-border font-mono text-xs">
-                  {i + 1}
-                </span>
-                <ZenWords text={line} threadRef={ref} />
-              </li>
-            ))}
-          </ol>
-        ) : source ? (
-          <blockquote className="border-s-2 border-foreground/20 ps-3">
-            <SourceContent row={row} text={source} />
-          </blockquote>
-        ) : null}
-        {turn.messageItemIds.length ? (
-          <div className="max-h-[28dvh] space-y-3 overflow-y-auto">
-            {turn.messageItemIds.map((id) => (
-              <SourceMessage key={id} id={id} row={row} />
-            ))}
-          </div>
+      <div id={sourceId} hidden={!showSource} className="space-y-3">
+        {showSource ? (
+          <>
+            <div className="space-y-3 wrap-anywhere">
+              {request && request !== source ? (
+                <blockquote className="mb-3 border-s-2 border-foreground/20 ps-3">
+                  <SourceContent row={row} text={request} />
+                </blockquote>
+              ) : null}
+              {comparison ? (
+                <ol className="grid gap-3">
+                  {examples.map((line, i) => (
+                    <li
+                      className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-3"
+                      key={item.options?.[i]}
+                    >
+                      <span className="grid size-6 place-items-center rounded-full border border-border font-mono text-xs">
+                        {i + 1}
+                      </span>
+                      <ZenWords text={line} threadRef={ref} />
+                    </li>
+                  ))}
+                </ol>
+              ) : source ? (
+                <blockquote className="border-s-2 border-foreground/20 ps-3">
+                  <SourceContent row={row} text={source} />
+                </blockquote>
+              ) : null}
+              {turn.messageItemIds.length ? (
+                <div className="max-h-[28dvh] space-y-3 overflow-y-auto">
+                  {turn.messageItemIds.map((id) => (
+                    <SourceMessage key={id} id={id} row={row} />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            {turn.pages.length ? (
+              <div className="flex h-[48dvh] flex-col">
+                <ZenMockPane
+                  pinKey={null}
+                  environmentId={ref.environmentId}
+                  threadRef={ref}
+                  pages={turn.pages}
+                  index={index}
+                  full={full}
+                  phone={phone}
+                  onIndexChange={onIndexChange}
+                  onFullChange={onFullChange}
+                />
+              </div>
+            ) : null}
+            {item.url ? (
+              <Button size="sm" variant="outline" onClick={() => openUrl(item.url!)}>
+                <ArrowUpRightIcon />
+                <T>Open the link</T>
+              </Button>
+            ) : null}
+          </>
         ) : null}
       </div>
-      {turn.pages.length ? (
-        <div className="flex h-[48dvh] flex-col">
-          <ZenMockPane
-            pinKey={null}
-            environmentId={ref.environmentId}
-            threadRef={ref}
-            pages={turn.pages}
-            index={index}
-            full={full}
-            phone={phone}
-            onIndexChange={onIndexChange}
-            onFullChange={onFullChange}
-          />
-        </div>
-      ) : null}
-      {item.url ? (
-        <Button size="sm" variant="outline" onClick={() => openUrl(item.url!)}>
-          <ArrowUpRightIcon />
-          <T>Open the link</T>
-        </Button>
-      ) : null}
     </aside>
   );
 }
