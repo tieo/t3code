@@ -481,6 +481,9 @@ export function useEnvironmentSpeechInput(input: HookInput) {
     Boolean(navigator.mediaDevices?.getUserMedia) &&
     typeof AudioWorkletNode !== "undefined";
   const available = destinationReady && !busyElsewhere && browserCanRecord;
+  const canStart =
+    available ||
+    (prepared !== null && status?.prepared !== prepared && !busyElsewhere && browserCanRecord);
   // One reason per field: the destination's own problem first, since Voice settings can fix it.
   const unavailableReason: VoiceUnavailableReason | null =
     available || input.offerSetup === false
@@ -507,6 +510,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
   }, [unavailableReason, destination.environmentId]);
   return {
     available,
+    canStart,
     unavailable,
     status: currentStatus,
     transcriptionEnvironmentId: destination.environmentId,
