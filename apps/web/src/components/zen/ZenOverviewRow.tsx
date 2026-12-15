@@ -492,11 +492,13 @@ export function ZenOverviewRow({
   return (
     <div
       ref={attach}
+      data-zen-decision-row={decision ? "" : undefined}
       className={cn(
         "group/row relative flex flex-col gap-3.5",
+        top?.type === "decide" && top.open && "sm:grid sm:auto-rows-min sm:items-start sm:gap-x-8",
         top?.type === "decide" &&
           top.open &&
-          "sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:auto-rows-min sm:items-start sm:gap-x-8 sm:[&>*:not([data-zen-context])]:col-start-2",
+          "sm:not-has-[>[data-zen-context]]:mx-auto sm:not-has-[>[data-zen-context]]:max-w-140 sm:has-[>[data-zen-context]]:grid-cols-[repeat(2,minmax(0,1fr))] sm:[&:has(>[data-zen-context])>*:not([data-zen-context])]:col-start-2",
       )}
     >
       {/* An archived or deleted session has nothing to open; only what it owes stays. */}
