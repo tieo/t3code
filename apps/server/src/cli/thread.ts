@@ -2,6 +2,7 @@ import {
   NonNegativeInt,
   OrchestratorMcpFailure,
   OrchestratorMcpQueueList,
+  OrchestratorMcpThreadActivityResult,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
@@ -1149,6 +1150,38 @@ const threadListCommand = Command.make("list", {
   ),
 );
 
+const threadActivityCommand = Command.make("activity", {
+  ...projectLocationFlags,
+  environment: environmentFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription("List queued or executing threads and pending background work."),
+  Command.withHandler((flags) =>
+    withThreadTools(
+      { ...flags, clientLabel: "t3 thread cli" },
+      Effect.fn("cli.thread.activity")(function* (tools) {
+        const threads: Array<OrchestratorMcpThreadActivityResult["threads"][number]> = [];
+        let cursor: number | null = 0;
+        while (cursor !== null) {
+          const page: OrchestratorMcpThreadActivityResult = yield* tools.call(
+            "t3_thread_activity",
+            { cursor, limit: 100 },
+            OrchestratorMcpThreadActivityResult,
+          );
+          threads.push(...page.threads);
+          cursor = page.nextCursor;
+        }
+        if (flags.json) return yield* printJson(threads);
+        for (const thread of threads) {
+          yield* Console.log(
+            `${thread.threadId}  ${thread.status.padEnd(11)}  ${thread.pendingBackgroundCount} background`,
+          );
+        }
+      }),
+    ).pipe(reportThreadErrors),
+  ),
+);
+
 const threadStartCommand = Command.make("start", {
   ...projectLocationFlags,
   project: Argument.String("project").pipe(
@@ -1649,6 +1682,7 @@ export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Start, message, and read threads on the running server."),
   Command.withSubcommands([
     threadListCommand,
+    threadActivityCommand,
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
