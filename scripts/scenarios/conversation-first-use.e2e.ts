@@ -26,6 +26,8 @@ test(
     );
     await browser.addInitScript(() => {
       navigator.mediaDevices.getUserMedia = async () => {
+        const page = document.documentElement.dataset;
+        page.conversationMicStarts = String(Number(page.conversationMicStarts ?? 0) + 1);
         const context = new AudioContext();
         await context.resume();
         return context.createMediaStreamDestination().stream;
@@ -33,6 +35,8 @@ test(
     });
     const project = await t3.project("Conversation first use");
     const thread = await t3.thread({ project, title: "First conversation", messages: ["First"] });
+    await t3.open();
+    await expect(screen.getByRole("button", "Assistant")).toBeVisible({ timeout: 45_000 });
     await t3.open(thread);
     expect(
       await browser.evaluate(() => localStorage.getItem("t3code:voice-audio-grant:v1")),
@@ -71,11 +75,27 @@ test(
     await screen.getByRole("button", "Leave Zen").tap();
     await expect(browser.locator("[data-conversation-gutter]")).toBeVisible();
     await expect(composer).toHaveText("Keep this draft");
+    expect(
+      await browser.evaluate(() => document.documentElement.dataset.conversationMicStarts ?? null),
+    ).toBe("1");
     await browser.setViewport({ width: 390, height: 844 });
     await expect(browser.locator("[data-conversation-gutter]")).toHaveCount(0);
     await expect(toolbar.getByRole("status")).toHaveText("Listening");
     await toolbar.getByRole("button", "Close").tap();
     await expect(toolbar).toHaveCount(0);
+    await browser.setViewport({ width: 1862, height: 900 });
+    const chatUrl = await browser.url();
+    const assistant = screen.getByRole("button", "Assistant");
+    await assistant.tap();
+    await expect.poll(() => browser.url()).not.toBe(chatUrl);
+    const assistantUrl = await browser.url();
+    await screen.getByRole("button", "Conversation mode").tap();
+    await expect(toolbar.getByRole("status")).toHaveText("Listening");
+    await toolbar.getByRole("button", "Close").tap();
+    await t3.open(thread);
+    await expect(composer).toHaveText("Keep this draft");
+    await assistant.tap();
+    await expect.poll(() => browser.url()).toBe(assistantUrl);
   },
 );
 

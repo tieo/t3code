@@ -8,6 +8,7 @@ import { createAgentDeviceClient } from "agent-device";
 import type { E2EConfig } from "e2e";
 import * as Effect from "effect/Effect";
 import * as Path from "effect/Path";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schedule from "effect/Schedule";
 
@@ -18,7 +19,12 @@ const resolved = await Effect.gen(function* () {
   const path = yield* Path.Path;
   const env = yield* HostProcess.Environment;
   const scripts = yield* path.fromFileUrl(new URL(".", import.meta.url));
-  const home = path.resolve(scripts, "../.t3/scenarios");
+  const userHome = yield* HostProcess.HomeDirectory;
+  const digest = yield* Digest.Digest;
+  const checkoutHash = yield* digest.digestHex(Digest.sha256, new TextEncoder().encode(scripts));
+  const checkoutKey = checkoutHash.slice(0, 16);
+  // Scratch is disabled when the scenario home sits inside the checkout.
+  const home = path.join(userHome, ".cache", "t3-code-scenarios", checkoutKey);
   // A pooled device reaches this machine over the tailnet, not localhost.
   const host = yield* run("tailscale", ["ip", "-4"]).pipe(
     Effect.map((result) => result.stdout.trim().split("\n")[0] ?? ""),
@@ -44,10 +50,10 @@ const resolved = await Effect.gen(function* () {
       metroPort: Number(env.T3_SCENARIO_METRO_PORT ?? 8_190),
     },
   };
-}).pipe(Effect.provide(NodeServices.layer), Effect.runPromise);
+}).pipe(Effect.provide([NodeServices.layer, NodeCrypto.layer]), Effect.runPromise);
 
 export const APP_DIR = resolved.appDir;
-/** T3 homes only scenarios use, recreated on every run. `.t3` is gitignored. */
+/** Isolated T3 homes under the scenario cache, recreated on every run. */
 export const T3_HOME = resolved.home;
 export const MOBILE_T3_HOME = `${T3_HOME}-mobile`;
 export const MOBILE = resolved.mobile;
