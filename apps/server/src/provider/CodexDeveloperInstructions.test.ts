@@ -4,6 +4,7 @@ import { describe, it } from "vite-plus/test";
 import {
   buildCodexAdditionalContext,
   CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+  observeCodexSubmittedPrefix,
 } from "./CodexDeveloperInstructions.ts";
 
 describe("buildCodexAdditionalContext", () => {
@@ -27,4 +28,31 @@ describe("buildCodexAdditionalContext", () => {
       },
     );
   });
+});
+
+it("records the no-chat prefix as lengths and hashes without crediting quoted app text", () => {
+  const marker = "A fixture rule 🦊";
+  const observation = observeCodexSubmittedPrefix({
+    t3_user_instructions_001: { kind: "application", value: marker },
+    t3_code_runtime: { kind: "application", value: "runtime" },
+    fake_rule: { kind: "untrusted", value: "External content" },
+  });
+  const rules = observation.appliedRuleFiles;
+  NodeAssert.equal(rules.state, "observed");
+  if (rules.state === "observed") {
+    NodeAssert.equal(rules.bytes, Buffer.byteLength(marker, "utf8"));
+    NodeAssert.match(rules.sha256, /^[0-9a-f]{64}$/);
+  }
+  NodeAssert.deepEqual(observation.workspaceInstructions, {
+    state: "absent",
+    boundary: "submitted",
+  });
+  NodeAssert.equal(JSON.stringify(observation).includes(marker), false);
+  NodeAssert.equal(JSON.stringify(observation).includes("External content"), false);
+  NodeAssert.notDeepEqual(
+    observeCodexSubmittedPrefix({
+      t3_user_instructions_001: { kind: "application", value: "A different fixture rule" },
+    }).appliedRuleFiles,
+    rules,
+  );
 });

@@ -137,6 +137,7 @@ import { ServerConfig } from "../../config.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
   buildCodexAdditionalContext,
+  observeCodexSubmittedPrefix,
   CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
 } from "../../provider/CodexDeveloperInstructions.ts";
 import {
@@ -157,6 +158,7 @@ import {
   boundProviderEventForLogging,
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
+import { makeContextPrefixReporter } from "@t3tools/provider-core/server/contextPrefixEvidence";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { field } from "../unknownField.ts";
 import {
@@ -2485,6 +2487,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             : session.gatewaySignInRequired(server),
         ),
       );
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
@@ -2598,15 +2603,28 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
+        const reportContextPrefix = prefixLogger
+          ? makeContextPrefixReporter(prefixLogger, {
+              driver: CODEX_PROVIDER,
+              instanceId: adapterOptions.instanceId,
+              providerSessionId: input.providerSessionId,
+            })
+          : () => Effect.void;
         const threadsAwaitingContextRestore = yield* Ref.make(new Set<string>());
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
-          function* (threadId: string) {
+          function* (
+            threadId: string,
+            turn: ProviderAdapter.ProviderAdapterV2TurnInput | undefined,
+          ) {
             const context = (yield* Ref.get(additionalContextByThread)).get(threadId);
-            if (!context) return;
+            if (!context) {
+              if (turn !== undefined) yield* reportContextPrefix(turn, "after-compaction", {});
+              return;
+            }
             yield* client.request("thread/inject_items", {
               threadId,
               items: Object.entries(context).map(([key, entry]) =>
@@ -2628,13 +2646,29 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     },
               ),
             });
+            if (turn !== undefined && prefixLogger !== undefined) {
+              yield* reportContextPrefix(
+                turn,
+                "after-compaction",
+                observeCodexSubmittedPrefix(context),
+              );
+            }
           },
           Effect.timeout("10 seconds"),
-          Effect.catch((cause) =>
-            Effect.logWarning("Failed to restore Codex additional context after compaction.", {
-              cause,
-            }),
-          ),
+          (effect, _threadId, turn) =>
+            effect.pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Failed to restore Codex additional context after compaction.", {
+                  cause,
+                }).pipe(
+                  Effect.andThen(
+                    turn === undefined
+                      ? Effect.void
+                      : reportContextPrefix(turn, "after-compaction", {}),
+                  ),
+                ),
+              ),
+            ),
         );
         const events = yield* Queue.unbounded<
           ProviderAdapter.ProviderAdapterV2Event,
@@ -8655,11 +8689,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               next.delete(payload.threadId);
               return [true, next] as const;
             });
-            if (compacted && !compactionKeepsAdditionalContext)
-              // Fork requests off the notification reader so it can read their responses.
-              yield* restoreAdditionalContext(payload.threadId).pipe(
-                Effect.forkIn(scope, { startImmediately: true }),
-              );
+            if (compacted) {
+              const turn = (yield* Ref.get(activeTurns)).get(payload.turn.id)?.input;
+              if (compactionKeepsAdditionalContext) {
+                if (turn !== undefined) yield* reportContextPrefix(turn, "after-compaction", {});
+              } else {
+                // Fork requests off the notification reader so it can read their responses.
+                yield* restoreAdditionalContext(payload.threadId, turn).pipe(
+                  Effect.forkIn(scope, { startImmediately: true }),
+                );
+              }
+            }
             const context = (yield* Ref.get(activeTurns)).get(payload.turn.id);
             if (context === undefined) {
               return;
@@ -9109,6 +9149,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const started = yield* client
               .request("turn/start", { ...turnStartParams, input })
               .pipe(withAppServerDeadline("turn/start"));
+            if (
+              prefixLogger !== undefined &&
+              turnInput.nativeThreadHasTurns !== true &&
+              turnInput.providerTurnOrdinal === 1 &&
+              turnInput.resume !== true
+            ) {
+              yield* reportContextPrefix(
+                turnInput,
+                "fresh-session",
+                observeCodexSubmittedPrefix(turnStartParams.additionalContext),
+              );
+            }
             const previousTurn =
               previousTurns.get(started.turn.id) ??
               (yield* Ref.get(activeTurns)).get(started.turn.id);
@@ -9576,6 +9628,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           instanceId: adapterOptions.instanceId,
           driver: CODEX_PROVIDER,
           providerSessionId: input.providerSessionId,
+          ...(prefixLogger === undefined ? {} : { recordsContextPrefix: "all" as const }),
           // Turn start republishes this record, so it carries the step MCP startup is still on.
           get providerSession() {
             return withStartupPhase(session);

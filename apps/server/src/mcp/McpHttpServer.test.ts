@@ -61,6 +61,8 @@ import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { observeContextPrefixComponent } from "@t3tools/provider-core/server/contextPrefixEvidence";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
@@ -782,6 +784,7 @@ it.effect(
 it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize fallback", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      const evidence: unknown[] = [];
       const token = "providerTokenWithoutDots";
       const scope: McpInvocationContext.McpInvocationScope = {
         environmentId,
@@ -810,6 +813,19 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
         ),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          Layer.succeed(ProviderEventLoggers.ProviderEventLoggers, {
+            native: undefined,
+            canonical: {
+              filePath: "test",
+              write: (event) =>
+                Effect.sync(() => {
+                  evidence.push(event);
+                }),
+              close: () => Effect.void,
+            },
+          }),
+        ),
         Layer.provide(
           Layer.mock(McpSessionRegistry.McpSessionRegistry)({
             resolve: (presented) =>
@@ -879,6 +895,22 @@ it.effect("answers 2026-07-28 discovery and keeps 2025-06-18 as the initialize f
       expect(tools.result.tools).toEqual(
         expect.arrayContaining([expect.objectContaining({ name: "probe" })]),
       );
+      expect(evidence).toEqual([
+        {
+          type: "context_prefix.advertised",
+          version: 1,
+          scope: "t3-mcp-advertisement",
+          threadId: scope.thread?.threadId,
+          providerSessionId: scope.thread?.providerSessionId,
+          instanceId: scope.thread?.providerInstanceId,
+          components: {
+            advertisedToolSchemas: observeContextPrefixComponent(
+              [JSON.stringify(tools.result.tools)],
+              "advertised",
+            ),
+          },
+        },
+      ]);
 
       // The Go MCP SDK sends this without request metadata, though 2026-07-28 does not define it.
       const rootsChanged = (

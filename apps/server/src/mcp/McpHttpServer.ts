@@ -74,6 +74,8 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { observeContextPrefixComponent } from "@t3tools/provider-core/server/contextPrefixEvidence";
 import {
   CODEX_DIRECT_ONLY_T3_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
@@ -205,6 +207,37 @@ const normalizeMcpHttpResponse = (
   return response.status === 200 && bodyIsEmpty
     ? HttpServerResponse.setStatus(response, 202)
     : response;
+};
+
+const decodeToolsListResponse = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      result: Schema.Struct({
+        tools: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
+      }),
+    }),
+  ),
+);
+const MAX_ADVERTISEMENT_RESPONSE_BYTES = 512 * 1_024;
+const advertisementDecoder = new TextDecoder();
+
+const observeToolsListResponse = (response: HttpServerResponse.HttpServerResponse) => {
+  const { body } = response;
+  if (
+    response.status !== 200 ||
+    body._tag !== "Uint8Array" ||
+    body.contentLength > MAX_ADVERTISEMENT_RESPONSE_BYTES ||
+    !body.contentType.startsWith("application/json")
+  ) {
+    return Option.none();
+  }
+  const text = advertisementDecoder.decode(body.body);
+  if (!text.includes('"tools":')) return Option.none();
+  return decodeToolsListResponse(text).pipe(
+    Option.map(({ result }) =>
+      observeContextPrefixComponent([encodeJsonText(result.tools)], "advertised"),
+    ),
+  );
 };
 
 // The first protocol is the fallback for clients that offer an unknown version.
@@ -353,6 +386,9 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
   const linksDisabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
   // A managed policy turns links off here: they wait until it no longer does.
@@ -486,8 +522,34 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const client = admitted.client;
     const linkExpiresAt = client?.linkExpiresAt;
+    const provider = admitted.thread;
+    const method = request.headers["mcp-method"];
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
+      Effect.tap((response) =>
+        prefixLogger !== undefined &&
+        provider !== undefined &&
+        client === undefined &&
+        request.method === "POST" &&
+        (method === undefined || method === "tools/list")
+          ? Option.match(observeToolsListResponse(response), {
+              onNone: () => Effect.void,
+              onSome: (advertisedToolSchemas) =>
+                prefixLogger.write(
+                  {
+                    type: "context_prefix.advertised",
+                    version: 1,
+                    scope: "t3-mcp-advertisement",
+                    threadId: provider.threadId,
+                    providerSessionId: provider.providerSessionId,
+                    instanceId: provider.providerInstanceId,
+                    components: { advertisedToolSchemas },
+                  },
+                  provider.threadId,
+                ),
+            })
+          : Effect.void,
+      ),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>
