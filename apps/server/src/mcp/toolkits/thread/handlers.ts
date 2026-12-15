@@ -67,6 +67,8 @@ export function queueEntry(
     messageId: message.id,
     ...(message.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
     queuedAt: DateTime.formatIso(run.requestedAt),
+    ...(run.queueHeld === undefined ? {} : { queueHeld: run.queueHeld }),
+    ...(run.queueHoldReason === undefined ? {} : { queueHoldReason: run.queueHoldReason }),
     source: message.creationSource,
     createdBy: message.createdBy,
     ...cutQueuedText(message.text, limit),
