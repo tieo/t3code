@@ -4311,6 +4311,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           attemptId: RunAttemptId.make("context-attempt"),
           text: "work",
         }),
+        receiptCorrelationId: "context-session",
         modelSelection,
       });
       yield* harness.firstTerminal;
@@ -4321,6 +4322,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       assert.isDefined(fresh);
       assert.isDefined(compacted);
       assert.equal(fresh?.attemptId, RunAttemptId.make("context-attempt"));
+      assert.equal(fresh?.receiptCorrelationId, "context-session");
+      assert.equal(compacted?.receiptCorrelationId, fresh?.receiptCorrelationId);
+      assert.notEqual(fresh?.providerSessionId, fresh?.receiptCorrelationId);
       assert.deepEqual(fresh?.components, compacted?.components);
       assert.deepEqual(fresh?.components.providerInstructions, {
         state: "unavailable",
