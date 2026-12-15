@@ -1,3 +1,4 @@
+import { reportClientError } from "@t3tools/client-runtime/errorReporting";
 import { useEffect, useRef, useState } from "react";
 import { useGT } from "gt-react";
 import { RefreshCwIcon, XIcon } from "lucide-react";
@@ -92,6 +93,7 @@ function LocalZenPanelBody({
     setExpired(false);
     const createdAt = new Date().toISOString();
     onSubmittedAt(createdAt);
+    let accepted = false;
     try {
       const result = await start({
         environmentId: thread.environmentId,
@@ -101,7 +103,13 @@ function LocalZenPanelBody({
           message: {
             messageId: MessageId.make(randomUUID()),
             role: "user",
-            text: `Use the installed catch-up skill to review this conversation only. Check the current evidence and surface decisions, outstanding tasks and answers I may have missed. For this review, take read-only actions. Publish the review with tell_user kind result and key ${JSON.stringify(reviewKey)}. Use the same key with kind failure if the skill or required conversation evidence is unavailable.`,
+            text: [
+              "Use the installed catch-up skill to review this conversation only.",
+              "Check the current evidence and surface decisions, outstanding tasks and answers I may have missed.",
+              "For this review, take read-only actions.",
+              `Publish the review with tell_user kind result and key ${JSON.stringify(reviewKey)}.`,
+              "Use the same key with kind failure if the skill or required conversation evidence is unavailable.",
+            ].join(" "),
             attachments: [],
           },
           runtimeMode: thread.runtimeMode,
@@ -111,10 +119,20 @@ function LocalZenPanelBody({
           resendAfterSocketLoss: false,
         },
       });
-      if (result._tag !== "Success") onSubmittedAt(null);
-    } finally {
-      sending.current = false;
+      accepted = result._tag === "Success";
+    } catch {
+      reportClientError(
+        {
+          kind: "local-zen-refresh",
+          level: "warning",
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- diagnostic intake message
+          message: "Local Zen could not start the catch-up review",
+        },
+        thread.environmentId,
+      );
     }
+    sending.current = false;
+    if (!accepted) onSubmittedAt(null);
   };
 
   return (
