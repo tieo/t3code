@@ -9,7 +9,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
-import { McpSchema, McpServer } from "effect/ai";
+import { McpSchema, McpServer, Tool } from "effect/ai";
 
 import { AssetSigner } from "../assets/AssetSigner.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
@@ -24,9 +24,19 @@ import { TaskFolders } from "../workspace/TaskFolders.ts";
 import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { PreviewControlsToolkit } from "../mcp/toolkits/previewControls/tools.ts";
+import { HtmlToolkit } from "../mcp/toolkits/html/tools.ts";
+import { MessageToolkit } from "../mcp/toolkits/message/tools.ts";
+import { EnvironmentToolkit } from "../mcp/toolkits/environment/tools.ts";
+import { ThemeToolkit } from "../mcp/toolkits/theme/tools.ts";
+import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
+import { WorktreeToolkit } from "../mcp/toolkits/worktree/tools.ts";
+import { ThreadToolkit } from "../mcp/toolkits/thread/tools.ts";
+import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
 import { PreviewAutomationBroker } from "../mcp/PreviewAutomationBroker.ts";
 import {
   CLAUDE_PROVIDER,
+  CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS,
   makeClaudeQueryOptions,
 } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
@@ -208,3 +218,31 @@ it.effect("agent context matches the committed budget", () =>
     ).toEqual(budget);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );
+
+it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
+  const readOnlyToolNames = [
+    ...Object.values(OrchestratorToolkit.tools),
+    ...Object.values(ThreadToolkit.tools),
+    ...Object.values(WorktreeToolkit.tools),
+    ...Object.values(ProjectToolkit.tools),
+    ...Object.values(EnvironmentToolkit.tools),
+    ...Object.values(ThemeToolkit.tools),
+    ...Object.values(PreviewControlsToolkit.tools),
+    ...Object.values(HtmlToolkit.tools),
+    ...Object.values(MessageToolkit.tools),
+  ]
+    .filter((tool) => {
+      const enabledWhen = Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen);
+      return (
+        Context.get(tool.annotations, Tool.Readonly) &&
+        enabledWhen !== McpInvocationContext.hiddenFromThreads &&
+        enabledWhen !== McpInvocationContext.linkedCallersOnly
+      );
+    })
+    .map((tool) => `mcp__t3-code__${tool.name}`)
+    .sort();
+
+  // regression: #32022 Claude Plan mode asks before every non-read-only MCP call
+  expect(readOnlyToolNames).toContain("mcp__t3-code__t3_background_wait");
+  expect([...CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS].sort()).toEqual(readOnlyToolNames);
+});
