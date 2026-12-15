@@ -1056,6 +1056,23 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
   return hrefs.map(({ href }) => href);
 }
 
+export function markdownLinkLabels(text: string): string {
+  if (!text.includes("](")) return text;
+  const markdown = normalizeLoneCarriageReturns(text);
+  const links: Array<{ start: number; end: number; label: string }> = [];
+  visitLinkTails(markdown, (_href, from, end, start, image) => {
+    while ((links.at(-1)?.start ?? -1) > start) links.pop();
+    links.push({ start, end, label: markdown.slice(start + (image ? 2 : 1), from - 1) });
+  });
+  let end = 0;
+  let result = "";
+  for (const link of links) {
+    result += markdown.slice(end, link.start) + link.label;
+    end = link.end;
+  }
+  return result + markdown.slice(end);
+}
+
 export function resolveMarkdownFileLinkTarget(
   href: string | undefined,
   cwd?: string,

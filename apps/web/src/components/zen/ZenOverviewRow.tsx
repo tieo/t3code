@@ -13,6 +13,7 @@ import {
   type RuntimeRequestId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { extractMarkdownLinkHrefs } from "@t3tools/shared/markdownLinks";
 import { T, useGT, useMessages, Var } from "gt-react";
 import {
   AlarmClockIcon,
@@ -474,9 +475,8 @@ export function ZenOverviewRow({
   const sourceRef = top?.subagent?.thread ?? row.thread;
   const sourceThread = useThreadShell(sourceRef);
   const workspaceRoot = sourceThread?.worktreePath ?? project?.workspaceRoot;
-  const selectedMock = mock?.item === decision?.itemId ? mock : null;
-  const openMock = (path: string, title: string) =>
-    setMock({ path, title, item: decision?.itemId });
+  const selectedMock = mock?.item === top?.key ? mock : null;
+  const openMock = (path: string, title: string) => setMock({ path, title, item: top?.key });
   const seenResult =
     top !== null &&
     (top.type === "result" || top.type === "failure") &&
@@ -582,7 +582,9 @@ export function ZenOverviewRow({
             />
           ) : null}
         </div>
-      ) : top?.type === "decide" && top.text.includes("file:///") ? (
+      ) : top !== null &&
+        (top.type === "decide" || top.type === "result" || top.type === "failure") &&
+        (top.text.includes("file:///") || extractMarkdownLinkHrefs(top.text).length > 0) ? (
         <ChatMarkdown
           text={top.text.replace(/(^|\s)\((file:\/\/\/[^\s()<>]+)\)/gu, "$1<$2>")}
           cwd={workspaceRoot}
@@ -591,7 +593,10 @@ export function ZenOverviewRow({
           preferHtmlLinkLabels
           lineBreaks
           parseRawHtml={false}
-          className="relative min-w-0 text-question font-semibold tracking-tight text-pretty select-text wrap-anywhere [&_p]:m-0"
+          className={cn(
+            "relative min-w-0 text-base leading-relaxed select-text wrap-anywhere [&_p]:m-0",
+            seenResult && "text-muted-foreground",
+          )}
         />
       ) : top !== null && top.type === "owed" ? null : top !== null && top.text !== "" ? (
         <p

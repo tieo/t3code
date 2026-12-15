@@ -26,6 +26,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ZenOverviewHostFilter } from "./ZenOverviewHostFilter";
 import { useZenNow } from "./useZenQueue";
 import type { useZenOverview } from "./useZenOverview";
+import { zenQueueTitle } from "./zen.logic";
 
 const SECTION_ICON: Record<ZenSectionId, LucideIcon> = {
   need: HandIcon,
@@ -203,7 +204,7 @@ export function ZenIndex({
                       onClick={() => select(row)}
                     >
                       <span className="line-clamp-2 font-medium wrap-anywhere">
-                        {row.top?.text || row.title || gt`Unknown topic`}
+                        {zenQueueTitle(row) || gt`Unknown topic`}
                       </span>
                       {row.top?.text ? (
                         <span className="block truncate text-xs text-muted-foreground">

@@ -100,6 +100,8 @@ export function ZenContext({ embedded, row }: { embedded: boolean; row: ZenOverv
   const items = useThreadVisibleTurnItems(row.top?.subagent?.thread ?? row.thread);
   const turn = readLatestTurn(items);
   const source = row.top?.sourceText;
+  const extra = (!embedded && row.top?.text) || turn.userMessage || turn.messageItemIds.length;
+  if (!source && !extra) return null;
   return (
     <section className={embedded ? "w-full" : "mx-auto w-full max-w-3xl px-5 py-2"}>
       {source ? (
@@ -136,9 +138,6 @@ export function ZenContext({ embedded, row }: { embedded: boolean; row: ZenOverv
           {turn.messageItemIds.map((id) => (
             <SourceMessage key={id} id={id} row={row} />
           ))}
-          {!turn.userMessage && !turn.messageItemIds.length && !source ? (
-            <p>{gt`No additional context available`}</p>
-          ) : null}
         </div>
       ) : null}
     </section>
