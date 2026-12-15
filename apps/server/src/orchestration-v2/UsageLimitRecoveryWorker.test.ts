@@ -1286,7 +1286,7 @@ it.effect("a thread already limited moves once the list or a seat's readings giv
   }),
 );
 
-it.effect("a sweep walks a chain of more than one model only with its own setting on", () =>
+it.effect("a sweep uses other compatible models only when automatic fallback is enabled", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(nowMs);
     const thread = failedThread(HOUR_MS, -3 * HOUR_MS);
@@ -1386,19 +1386,18 @@ it.effect("a sweep walks a chain of more than one model only with its own settin
         yield* Layer.build(layer).pipe(Effect.scoped);
         return { dispatched, moveFlags };
       });
-    const off = yield* run(chain.slice(0, 1));
-    assert.deepStrictEqual(off.dispatched, []);
-    assert.deepStrictEqual(off.moveFlags, [false]);
     // A chain alone, as migration builds from a default and a fallback model, moves nothing.
     const settingOff = yield* run(chain, false);
     assert.deepStrictEqual(settingOff.dispatched, []);
     assert.deepStrictEqual(settingOff.moveFlags, [false]);
-    const on = yield* run(chain);
-    assert.deepStrictEqual(on.moveFlags, [true]);
-    assert.deepStrictEqual(on.dispatched, [
-      { instanceId: agy, model: "claude-opus" },
-      "message.dispatch",
-    ]);
+    for (const modelChain of [[], chain.slice(0, 1), chain]) {
+      const on = yield* run(modelChain);
+      assert.deepStrictEqual(on.moveFlags, [true]);
+      assert.deepStrictEqual(on.dispatched, [
+        { instanceId: agy, model: "claude-opus" },
+        "message.dispatch",
+      ]);
+    }
   }),
 );
 
@@ -2135,6 +2134,78 @@ describe("a thread whose seat cannot run it", () => {
       "seat-failure:thread:limited:run:limited:seat-codex:gpt-5=>seat-codex",
       "seat-failure-resume:thread:limited:run:limited",
     ]);
+  });
+
+  it("tries a ready driver outside the configured chain before giving up", () => {
+    const otherDriver = ProviderDriverKind.make("future-driver");
+    const otherSeat = ProviderInstanceId.make("seat-other");
+    const signedOut = ProviderInstanceId.make("seat-signed-out");
+    const scopedGroups = new Map([
+      ...groups,
+      [otherSeat, "personal"],
+      [signedOut, "personal"],
+      [seatWork, "work"],
+    ]);
+    const catalog = [
+      { ...seat(seatA).models[0]!, slug: "secondary" },
+      { ...seat(seatA).models[0]!, slug: "primary", isDefault: true },
+    ];
+    const gateway = (
+      id: ProviderInstanceId,
+      auth: ServerProvider["auth"] = { status: "authenticated" },
+    ) => seat(id, otherDriver, { models: catalog, installed: true, auth });
+    const providers = [
+      seat(seatA),
+      seat(seatCodex, codex, { status: "error" }),
+      gateway(seatWork),
+      gateway(signedOut, { status: "unauthenticated" }),
+      gateway(otherSeat),
+    ];
+    const rule = {
+      ...noChain,
+      chain: [{ driver: codex, model: "gpt-5", seatGroup: "personal" }],
+      tryOtherSeats: true,
+    };
+    const plan = seatFailureCommands(failed, context(), providers, nowMs, scopedGroups, rule);
+    assert.deepStrictEqual(targets(plan), [
+      "seat-failure:thread:limited:run:limited:seat-other:primary=>seat-other",
+      "seat-failure-resume:thread:limited:run:limited",
+    ]);
+    assert.deepStrictEqual(
+      seatFailureCommands(failed, context(), providers, nowMs, scopedGroups, {
+        ...rule,
+        enabledInProject: (_project, instanceId) => instanceId !== otherSeat,
+      }),
+      { type: "exhausted" },
+    );
+    assert.deepStrictEqual(
+      seatFailureCommands(failed, context(), providers, nowMs, scopedGroups, {
+        ...rule,
+        tryOtherSeats: false,
+      }),
+      { type: "exhausted" },
+    );
+  });
+
+  it("uses a compatible fallback when the only configured model is limited", () => {
+    const limited = failedThread(HOUR_MS, -3 * HOUR_MS);
+    const providers = [
+      seat(seatA),
+      seat(seatCodex, codex, { installed: true, auth: { status: "authenticated" } }),
+    ];
+    const rule = {
+      ...noChain,
+      chain: [{ driver: claudeAgent, model: "claude-opus", seatGroup: "personal" }],
+      tryOtherSeats: true,
+    };
+    const commands = seatMoveCommands(limited, context(), providers, nowMs, groups, rule);
+    assert.deepStrictEqual(
+      commands?.[0]?.type === "provider.switch" && commands[0].modelSelection,
+      {
+        instanceId: seatCodex,
+        model: "gpt-5",
+      },
+    );
   });
 
   it("says so when every seat is dead, and plans nothing to retry", () => {
