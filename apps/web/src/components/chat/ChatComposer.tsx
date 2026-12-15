@@ -456,6 +456,8 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  conversationControl?: React.ReactNode;
+  conversationActive?: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -1326,6 +1328,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isComposerCollapsedMobile =
     isMobileViewport &&
     !forceExpandedOnMobile &&
+    !props.conversationActive &&
     !isComposerFocused &&
     !hasMultilinePrompt &&
     pendingUserInputs.length === 0;
@@ -4625,6 +4628,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   )}
                 </button>
                 {collapsedComposerImagePreviews}
+                {props.conversationControl ? (
+                  <span className="shrink-0" data-chat-composer-collapsed-controls="true">
+                    {props.conversationControl}
+                  </span>
+                ) : null}
                 <CollapsedComposerStopAction
                   key={`${environmentId}:${activeThreadId ?? "new"}`}
                   canOperateThread={canOperateThread}
@@ -4935,6 +4943,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     {composerControls}
                   </div>
+                  {isComposerCollapsedMobile ? null : props.conversationControl}
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}
