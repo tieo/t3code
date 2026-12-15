@@ -710,7 +710,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
       Schema.Struct({ itemId: OpenItemId }),
     ]).annotate({
       description:
-        "`text`: track the user's request this message carries as a new open item, blocked on the target thread, in the user's words, verbatim. `itemId`: record this message as progress on that existing item. Without `openItem` a send records progress on no item.",
+        "`text`: track the user's request verbatim as a new open item blocked on the target thread. `sourceMessageId`: original user message in the sending thread. `itemId`: record progress on that item. Omit to avoid tracking.",
     }),
   ),
 });
