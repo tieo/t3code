@@ -3111,7 +3111,8 @@ export const layerWithOptions = (
                 Effect.andThen(agentFeedbackMode),
                 Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
                 Effect.tap(() =>
-                  runtime.recordsContextPrefix === undefined &&
+                  (runtime.recordsContextPrefix === undefined ||
+                    runtime.recordsContextPrefix === "compaction") &&
                   input.nativeThreadHasTurns !== true &&
                   input.providerTurnOrdinal === 1 &&
                   input.resume !== true
@@ -3477,6 +3478,7 @@ export const layerWithOptions = (
               Effect.andThen(armRetryStall),
               Effect.andThen(
                 entry.runtime.recordsContextPrefix !== "all" &&
+                  entry.runtime.recordsContextPrefix !== "compaction" &&
                   event.type === "turn_item.updated" &&
                   event.turnItem.type === "compaction" &&
                   event.turnItem.status === "completed"
