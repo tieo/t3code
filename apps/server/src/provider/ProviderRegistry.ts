@@ -52,6 +52,7 @@ import {
   isCachedProviderCorrelated,
   orderProviderSnapshots,
   readProviderStatusCache,
+  restrictProviderModels,
   resolveProviderStatusCachePath,
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
@@ -446,7 +447,10 @@ export const mergeProviderSnapshot = (
   }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   const { message: _uncheckedMessage, ...nextWithoutMessage } = nextProvider;
-  const models = mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models);
+  const models = restrictProviderModels(
+    mergeProviderModels(nextProvider, previousProvider.models, nextProvider.models),
+    nextProvider.modelAllowlist,
+  );
   // Folder catalogs were compared with the old machine catalog, so every folder rescans.
   const previousWorkspaceSnapshots = Equal.equals(models, previousProvider.models)
     ? previousProvider.workspaceSnapshots
@@ -480,7 +484,24 @@ export const mergeProviderSnapshot = (
     )
       ? { modelsRetained: true }
       : {}),
-    ...(workspaceSnapshots === undefined ? {} : { workspaceSnapshots }),
+    ...(workspaceSnapshots === undefined
+      ? {}
+      : {
+          workspaceSnapshots:
+            nextProvider.modelAllowlist === undefined
+              ? workspaceSnapshots
+              : workspaceSnapshots.map((snapshot) =>
+                  snapshot.models === undefined
+                    ? snapshot
+                    : {
+                        ...snapshot,
+                        models: restrictProviderModels(
+                          snapshot.models,
+                          nextProvider.modelAllowlist,
+                        ),
+                      },
+                ),
+        }),
     ...(nextProvider.workspaceRescannedAt === undefined &&
     previousProvider.workspaceRescannedAt !== undefined
       ? { workspaceRescannedAt: previousProvider.workspaceRescannedAt }

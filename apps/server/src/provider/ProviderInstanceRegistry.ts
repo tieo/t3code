@@ -31,6 +31,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
+import { restrictProviderModels } from "./providerStatusCache.ts";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
 
 export class ProviderInstanceRegistry extends Context.Service<
@@ -104,6 +105,16 @@ const withLivePresentation = (
     }
     if (current.badgeIcon) next.badgeIcon = current.badgeIcon;
     else delete next.badgeIcon;
+    if (current.modelAllowlist !== undefined) {
+      next.modelAllowlist = current.modelAllowlist;
+      next.models = restrictProviderModels(snapshot.models, current.modelAllowlist);
+      if (snapshot.updateRequiredModels !== undefined) {
+        next.updateRequiredModels = restrictProviderModels(
+          snapshot.updateRequiredModels,
+          current.modelAllowlist,
+        );
+      }
+    }
     return next;
   };
   const { snapshot, snapshotForCwd } = instance;
@@ -122,7 +133,22 @@ const withLivePresentation = (
       streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(Stream.map(restamp)),
     },
     ...(snapshotForCwd
-      ? { snapshotForCwd: (cwd, options) => snapshotForCwd(cwd, options).pipe(Effect.map(restamp)) }
+      ? {
+          snapshotForCwd: (cwd, options) =>
+            snapshotForCwd(cwd, options).pipe(
+              Effect.map((snapshot) => ({
+                ...restamp(snapshot),
+                ...(snapshot.workspaceModels === undefined
+                  ? {}
+                  : {
+                      workspaceModels: restrictProviderModels(
+                        snapshot.workspaceModels,
+                        current.modelAllowlist,
+                      ),
+                    }),
+              })),
+            ),
+        }
       : {}),
   };
   const setPresentation = (entry: ProviderInstanceConfig) => {
