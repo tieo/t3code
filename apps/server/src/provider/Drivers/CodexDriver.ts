@@ -171,6 +171,8 @@ export const CodexDriver: ProviderDriver<
   metadata: {
     displayName: "Codex",
     supportsMultipleInstances: true,
+    nativeSignIn: "supported",
+    credentialScope: "per-home",
   },
   configSchema: CodexSettings,
   defaultConfig: (): CodexSettings => decodeCodexSettings({}),
