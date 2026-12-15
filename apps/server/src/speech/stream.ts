@@ -108,7 +108,7 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
         discard: true,
       });
     }
-  });
+  }).pipe(Effect.scoped);
   yield* Effect.raceFirst(read, idle).pipe(Effect.ignore);
 });
 

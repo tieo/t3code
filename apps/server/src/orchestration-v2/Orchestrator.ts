@@ -9540,11 +9540,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
 
-    // A run the thread queues for itself continues the task of the run that sent it.
+    // Automatic continuations and self-dispatches still belong to the task that started them.
+    const taskSourceRunId =
+      command.restartContinuationOfRunId ??
+      (command.creationSource === "server" && command.createdBy === "agent"
+        ? command.manualContinuationOfRunId
+        : undefined);
     const continuedTaskId = projection.runs.find((run) =>
-      command.restartContinuationOfRunId === undefined
+      taskSourceRunId === undefined
         ? command.senderThreadId === command.threadId && isActiveRun(run)
-        : run.id === command.restartContinuationOfRunId,
+        : run.id === taskSourceRunId,
     )?.delegatedTaskId;
 
     if (projection.thread.settledOverride !== null) {

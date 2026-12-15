@@ -418,6 +418,15 @@ describe("seatMoveCommands", () => {
     );
   });
 
+  it("does not resume onto a preselected seat that already rejected this thread", () => {
+    const selected = ProviderInstanceId.make("claude-b");
+    const moved = context({
+      currentModelSelection: { instanceId: selected, model: "claude-opus" },
+      deadInstances: [selected],
+    });
+    assert.isNull(seatMoveCommands(thread, moved, [source, provider(selected, [window(10)])], nowMs, groups, moveOn));
+  });
+
   it("waits on its own seat while the reset is within the wait window", () => {
     const providers = [source, provider("claude-b", [window(10)])];
     for (const resetInMs of [HOUR_MS / 2, HOUR_MS]) {
