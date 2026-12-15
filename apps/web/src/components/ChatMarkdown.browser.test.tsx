@@ -8,15 +8,17 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import "../index.css";
 
+import { assetEnvironment } from "../state/assets";
 import { filesystemEnvironment } from "../state/filesystem";
 import { useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
 
-const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
+const { workspaceSearch, filesystemMetadata, createAssetUrl } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
   filesystemMetadata: vi.fn(),
+  createAssetUrl: vi.fn(),
 }));
 const parsedSources = vi.hoisted(() => [] as string[]);
 const nativeFileDrag = vi.hoisted(() => ({ enabled: false }));
@@ -43,7 +45,11 @@ vi.mock(import("../markdown/wordsHast"), async (original) => {
 vi.mock(import("../state/use-atom-query-runner"), async (original) => ({
   ...(await original()),
   useAtomQueryRunner: ((family: unknown) =>
-    family === filesystemEnvironment.getMetadata ? filesystemMetadata : workspaceSearch) as never,
+    family === filesystemEnvironment.getMetadata
+      ? filesystemMetadata
+      : family === assetEnvironment.createUrl
+        ? createAssetUrl
+        : workspaceSearch) as never,
 }));
 
 // Atoms derived from the server config run in the real registry over a missing config.
@@ -82,6 +88,10 @@ vi.mock(import("../state/session"), async (original) => {
     ...(await original()),
     useEnvironmentScope: hasScope as never,
     readEnvironmentScope: hasScope as never,
+    readPreparedConnection: ((environmentId: string) =>
+      environmentId === "workspace"
+        ? { httpBaseUrl: "https://work.example.test/relay/work" }
+        : null) as never,
   };
 });
 const deniedEnvironmentId = vi.hoisted(() => "denied-environment");
@@ -649,6 +659,52 @@ describe("ChatMarkdown workspace file opens", () => {
     environmentId: EnvironmentId.make("workspace"),
     threadId: ThreadId.make("thread"),
   };
+
+  it("opens an HTML link in a new tab using the source environment's path", async () => {
+    setup();
+    createAssetUrl.mockReset().mockResolvedValue(
+      AsyncResult.success({ relativeUrl: "/api/assets/grant/analysis-history-and-diff.html" }),
+    );
+    const path = "/home/user/project/mocks/analysis-history-and-diff.html";
+    const popup = {
+      opener: window,
+      document: document.implementation.createHTMLDocument(),
+      close: vi.fn(),
+      closed: false,
+    };
+    using openTab = vi.spyOn(window, "open").mockImplementation(() => popup as unknown as Window);
+    using followLink = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await using screen = await renderText(`[Analysis history](file://${path})`, {
+      cwd: "/home/user/project",
+      threadRef,
+    });
+
+    await act(() => screen.container.querySelector("a")!.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, button: 2 }),
+    ));
+    const item = await vi.waitFor(() => {
+      const match = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        (element) => element.textContent?.trim() === "Open in new tab",
+      );
+      expect(match).toBeDefined();
+      return match!;
+    });
+    await act(() => item.click());
+
+    expect(openTab).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(followLink).toHaveBeenCalledOnce());
+    expect(createAssetUrl).toHaveBeenCalledExactlyOnceWith({
+      environmentId: threadRef.environmentId,
+      input: { resource: { _tag: "workspace-file", threadId: threadRef.threadId, path } },
+    });
+    const target = popup.document.querySelector("a");
+    expect(target?.href).toBe(
+      "https://work.example.test/relay/work/api/assets/grant/analysis-history-and-diff.html",
+    );
+    expect(target?.rel).toBe("noreferrer");
+    expect(popup.opener).toBeNull();
+    expect(popup.close).not.toHaveBeenCalled();
+  });
 
   it("opens a path from markdown rendered in another checkout under that checkout", async () => {
     setup();
