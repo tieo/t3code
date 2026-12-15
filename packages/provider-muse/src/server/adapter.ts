@@ -45,6 +45,11 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { T3_CODE_BROWSER_TOOL_INSTRUCTIONS } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  isFreshContextPrefixTurn,
+  makeContextPrefixReporter,
+  observeContextPrefixComponent,
+} from "@t3tools/provider-core/server/contextPrefixEvidence";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import {
   MuseApproval,
@@ -80,7 +85,8 @@ import {
   type createMuseSdkHost,
   type MuseSdkHost,
 } from "./sdk.ts";
-import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as Option from "effect/Option";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
   providerMessageTextWithAttachmentPaths,
@@ -299,6 +305,9 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   const agentScope = yield* AgentScope;
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
 
   const protocolError = (detail: string, payload?: unknown) =>
     new ProviderAdapter.ProviderAdapterProtocolError({
@@ -322,6 +331,13 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
       if (input.runtimePolicy.interactionMode === "plan")
         return yield* protocolError("Muse Code does not support dedicated Plan mode");
       const scope = yield* Effect.scope;
+      const reportContextPrefix = prefixLogger
+        ? makeContextPrefixReporter(prefixLogger, {
+            driver: MUSE_PROVIDER,
+            instanceId: options.instanceId,
+            providerSessionId: input.providerSessionId,
+          })
+        : undefined;
       // Native realpath also corrects filesystem case, which Muse validates.
       const requestedCwd = input.runtimePolicy.cwd ?? providerHost.paths.cwd;
       const cwd = yield* museCanonicalPath(requestedCwd);
@@ -2216,21 +2232,21 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               turnInput.runtimePolicy.workspace?.extraRoots ?? [],
               (root) => museCanonicalPath(root).pipe(Effect.flatMap(museWorkspaceRoot)),
             );
+            const runtimeInstructions =
+              buildRuntimeInstructions({
+                agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
+                harness: "Muse Code",
+                model: session.model ?? undefined,
+                reasoningEffort: effort,
+                runtimePolicy: turnInput.runtimePolicy,
+              }) + (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : "");
             const result = yield* request(
               "turn/start",
               {
                 input: [
                   {
                     type: "text",
-                    text:
-                      buildRuntimeInstructions({
-                        agentFeedback: hasT3Mcp ? (turnInput.agentFeedback ?? "off") : "off",
-                        harness: "Muse Code",
-                        model: session.model ?? undefined,
-                        reasoningEffort: effort,
-                        runtimePolicy: turnInput.runtimePolicy,
-                      }) +
-                      (hasBrowserTools ? `\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` : ""),
+                    text: runtimeInstructions,
                   },
                   ...parts,
                 ],
@@ -2248,6 +2264,11 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
                 failHost(new Error("Muse admitted an unowned turn")),
               );
               return yield* protocolError("Muse admitted the turn under an unexpected identity");
+            }
+            if (reportContextPrefix !== undefined && isFreshContextPrefixTurn(turnInput)) {
+              yield* reportContextPrefix(turnInput, "fresh-session", {
+                runtimeInstructions: observeContextPrefixComponent([runtimeInstructions]),
+              });
             }
           }
         }).pipe(
@@ -2310,6 +2331,7 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
         instanceId: options.instanceId,
         driver: MUSE_PROVIDER,
         providerSessionId: input.providerSessionId,
+        ...(reportContextPrefix === undefined ? {} : { recordsContextPrefix: "fresh" as const }),
         providerSession: session,
         events: Stream.fromQueue(events),
         backgroundTasksEndWithProcess: true,

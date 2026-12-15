@@ -160,8 +160,10 @@ import {
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
+  isFreshContextPrefixTurn,
   makeContextPrefixReporter,
   observeContextPrefixComponent,
+  observeSubmittedHandoff,
 } from "@t3tools/provider-core/server/contextPrefixEvidence";
 import {
   formatUserInstructions,
@@ -12207,15 +12209,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     if (
                       reportContextPrefix !== undefined &&
                       promptParts !== null &&
-                      turn.providerTurnOrdinal === 1 &&
-                      turn.nativeThreadHasTurns !== true &&
-                      turn.resume !== true
+                      isFreshContextPrefixTurn(turn)
                     ) {
                       const parts = promptParts.prefixParts;
-                      yield* reportContextPrefix(
+                      const handoffContext = observeSubmittedHandoff(
                         turn,
-                        "fresh-session",
-                        parts === undefined
+                        promptParts.prompt.flatMap((part) =>
+                          part.type === "text" ? [part.text] : [],
+                        ),
+                      );
+                      yield* reportContextPrefix(turn, "fresh-session", {
+                        ...(handoffContext === undefined ? {} : { handoffContext }),
+                        ...(parts === undefined
                           ? {}
                           : {
                               runtimeInstructions: observeContextPrefixComponent([
@@ -12228,8 +12233,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                       parts.promptRuleFiles,
                                     ),
                                   }),
-                            },
-                      );
+                            }),
+                      });
                     }
                     yield* Ref.update(promptInstructionStates, (current) => {
                       if (promptParts?.instructionState === undefined) return current;
