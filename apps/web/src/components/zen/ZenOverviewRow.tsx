@@ -35,9 +35,10 @@ import {
   XIcon,
   type LucideIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
+import { useThreadShell } from "~/state/entities";
 import { useEnvironmentScope } from "~/state/session";
 import { serverEnvironment } from "~/state/server";
 import { threadEnvironment } from "~/state/threads";
@@ -48,16 +49,23 @@ import { useSeen } from "../infoItems/useSeen";
 import { DEFAULT_APPROVAL_OPTIONS } from "../chat/ComposerPendingApprovalActions";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
+import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "../ui/dialog";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
 import ChatMarkdown from "../ChatMarkdown";
 import { ZenDecision } from "./ZenDecision";
-import { readDecisionDetails, readDecisionQuestion, readOptionLabel } from "./zen.logic";
+import { readDecisionDetails, readDecisionQuestion, readNumberedOptionLabels } from "./zen.logic";
 import { ZenOption } from "./ZenOption";
 import { EtaHistoryTrigger } from "./ZenEtaHistory";
 import { useZenNow } from "./useZenQueue";
 import { formatMinutes, minutesSince } from "./zenOverview.logic";
+
+const WorkspaceBrowserPreview = lazy(() =>
+  import("../files/FilePreviewPanel").then((module) => ({
+    default: module.WorkspaceBrowserPreview,
+  })),
+);
 
 const TYPE_ICON: Record<ZenItemType, LucideIcon> = {
   question: MessageCircleQuestionIcon,
@@ -278,6 +286,7 @@ function RowQuestion({
   );
   const locked =
     !canRespond || !answer.live || draft?.status === "sending" || draft?.status === "sent";
+  const labels = readNumberedOptionLabels(answer.options.map((option) => option.label));
   return (
     <div className="grid gap-2">
       <div className="grid min-w-0 auto-rows-fr gap-2 empty:hidden">
@@ -287,7 +296,7 @@ function RowQuestion({
             <ZenOption
               key={value}
               index={index}
-              {...readOptionLabel(option.label)}
+              {...labels[index]!}
               description={option.description}
               multiSelect={false}
               state={selected === option ? "picked" : "idle"}
@@ -444,7 +453,7 @@ export function ZenOverviewRow({
   later: ReactNode;
   row: Row;
   project: EnvironmentProject | null;
-  renderDecisionContext: (action: ReactNode) => ReactNode;
+  renderDecisionContext: () => ReactNode;
   context: ReactNode;
   onOpen: (row: Row) => void;
 }) {
@@ -457,6 +466,17 @@ export function ZenOverviewRow({
   const question = details ?? (top?.type === "decide" ? readDecisionQuestion(top.text) : null);
   const headingText = question?.heading;
   const summary = question?.summary;
+  const [mock, setMock] = useState<{
+    path: string;
+    title: string;
+    item: string | undefined;
+  } | null>(null);
+  const sourceRef = top?.subagent?.thread ?? row.thread;
+  const sourceThread = useThreadShell(sourceRef);
+  const workspaceRoot = sourceThread?.worktreePath ?? project?.workspaceRoot;
+  const selectedMock = mock?.item === decision?.itemId ? mock : null;
+  const openMock = (path: string, title: string) =>
+    setMock({ path, title, item: decision?.itemId });
   const seenResult =
     top !== null &&
     (top.type === "result" || top.type === "failure") &&
@@ -550,8 +570,9 @@ export function ZenOverviewRow({
           {summary ? (
             <ChatMarkdown
               text={summary.replace(/(^|\s)\((file:\/\/\/[^\s()<>]+)\)/gu, "$1<$2>")}
-              cwd={undefined}
-              threadRef={top?.subagent?.thread ?? row.thread}
+              cwd={workspaceRoot}
+              threadRef={sourceRef}
+              onOpenHtmlFile={openMock}
               lineBreaks
               preferHtmlLinkLabels
               parseRawHtml={false}
@@ -562,8 +583,9 @@ export function ZenOverviewRow({
       ) : top?.type === "decide" && top.text.includes("file:///") ? (
         <ChatMarkdown
           text={top.text.replace(/(^|\s)\((file:\/\/\/[^\s()<>]+)\)/gu, "$1<$2>")}
-          cwd={undefined}
-          threadRef={top.subagent?.thread ?? row.thread}
+          cwd={workspaceRoot}
+          threadRef={sourceRef}
+          onOpenHtmlFile={openMock}
           preferHtmlLinkLabels
           lineBreaks
           parseRawHtml={false}
@@ -583,6 +605,31 @@ export function ZenOverviewRow({
           {row.turnEnd.lastMessage}
         </p>
       ) : null}
+      {selectedMock && (
+        <Dialog open onOpenChange={(open) => !open && setMock(null)}>
+          <DialogPopup
+            bottomStickOnMobile={false}
+            className="h-[88dvh] max-w-[min(94vw,90rem)] overflow-hidden"
+          >
+            <DialogHeader>
+              <DialogTitle className="me-10">{selectedMock.title}</DialogTitle>
+            </DialogHeader>
+            <Suspense fallback={<Spinner size="lg" className="m-auto" />}>
+              <WorkspaceBrowserPreview
+                key={selectedMock.path}
+                environmentId={sourceRef.environmentId}
+                threadRef={sourceRef}
+                workspaceRoot={workspaceRoot ?? ""}
+                absolutePath={selectedMock.path}
+                title={selectedMock.title}
+                draft={false}
+                workspaceMutationId={null}
+                onUnhandledEscape={() => setMock(null)}
+              />
+            </Suspense>
+          </DialogPopup>
+        </Dialog>
+      )}
       {top?.type === "decide" && !decision ? context : null}
       {top?.infoItem?.answer !== undefined ? (
         <blockquote className="relative whitespace-pre-wrap rounded-xl bg-muted p-4 text-base wrap-anywhere">

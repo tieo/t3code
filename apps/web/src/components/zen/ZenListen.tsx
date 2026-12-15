@@ -48,7 +48,7 @@ export function ZenListen({ id, lines }: { id: string; lines: readonly string[] 
     return (
       <>
         <ReadAloudButton id={audioId} text={lines.join("\n\n")} />
-        <div className="absolute inset-x-0 top-full">
+        <div data-zen-playback="" className="w-full empty:hidden">
           <ReadAloudBar />
         </div>
       </>
@@ -60,7 +60,7 @@ export function ZenListen({ id, lines }: { id: string; lines: readonly string[] 
   }
   const playing = mode === "starting" || mode === "playing";
   return (
-    <div className="flex shrink-0 items-center gap-1">
+    <>
       <Button
         size="icon-sm"
         variant="ghost-muted"
@@ -77,7 +77,7 @@ export function ZenListen({ id, lines }: { id: string; lines: readonly string[] 
         {playing ? <PauseIcon /> : mode === "paused" ? <PlayIcon /> : <HeadphonesIcon />}
       </Button>
       {mode !== "idle" ? (
-        <div className="absolute inset-x-0 bottom-full z-30 mb-2 mx-auto max-w-xl rounded-xl border bg-popover p-3 shadow-lg">
+        <div data-zen-playback="" className="w-full min-w-0 rounded-xl border bg-popover p-3">
           <div className="flex items-center justify-between">
             <span role="status">
               {mode === "failed"
@@ -126,7 +126,7 @@ export function ZenListen({ id, lines }: { id: string; lines: readonly string[] 
           </div>
         </div>
       ) : null}
-    </div>
+    </>
   );
 }
 
