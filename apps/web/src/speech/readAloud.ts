@@ -72,6 +72,8 @@ const environmentReadAloud = createEnvironmentReadAloud({
   run: (effect, signal) => runEnvironmentSpeech(effect, signal && { signal }),
 });
 
+export const CONVERSATION_PLAYBACK_PREFIX = "zen-conversation:";
+
 export const warmReadAloud = environmentReadAloud.warm;
 
 export const readAloudController = createReadAloudController(
