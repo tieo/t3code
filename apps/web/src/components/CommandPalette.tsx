@@ -143,6 +143,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+import { useWorkspaceAssistant } from "../hooks/useWorkspaceAssistant";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -553,6 +554,7 @@ function OpenCommandPaletteDialog(props: {
   });
   const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
   const startTriage = useStartTriage();
+  const openWorkspaceAssistant = useWorkspaceAssistant();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,
   });
@@ -2120,6 +2122,17 @@ function OpenCommandPaletteDialog(props: {
       await navigate({ to: "/usage" });
     },
   });
+
+  if (openWorkspaceAssistant) {
+    actionItems.push({
+      kind: "action",
+      value: "action:workspace-assistant",
+      searchTerms: ["assistant", "workspace", "catch up"],
+      title: gt`Open assistant`,
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: openWorkspaceAssistant,
+    });
+  }
 
   actionItems.push({
     kind: "action",

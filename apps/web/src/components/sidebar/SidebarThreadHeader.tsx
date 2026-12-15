@@ -31,8 +31,7 @@ export interface SidebarThreadHeaderProps {
   searchResultCount: number;
   activeSearchResultIndex: number;
   onClearSearch: () => void;
-  /** The way into the Zen overview, before the project picker. */
-  zenOverview?: ReactNode;
+  workspaceActions?: ReactNode;
 }
 
 export function SidebarThreadHeader({
@@ -51,7 +50,7 @@ export function SidebarThreadHeader({
   searchResultCount,
   activeSearchResultIndex,
   onClearSearch,
-  zenOverview,
+  workspaceActions,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
   const history = useSearchQueryHistoryStore();
@@ -123,7 +122,7 @@ export function SidebarThreadHeader({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center">
-        {zenOverview}
+        {workspaceActions}
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}

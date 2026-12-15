@@ -2070,6 +2070,21 @@ const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
       })
       .pipe(Effect.as(thread));
   };
+  const first = yield* store.getWorkspaceAssistant();
+  assert.strictEqual(first.exists, false);
+  assert.deepEqual(yield* store.getWorkspaceAssistant(), first);
+  const assistant = yield* create(first.threadId, { worktreePath: null, archived: true });
+  assert.deepEqual(yield* store.getWorkspaceAssistant(), { threadId: assistant.id, exists: true });
+  yield* store.apply({
+    id: EventId.make("event:assistant:deleted"),
+    type: "thread.deleted",
+    threadId: assistant.id,
+    occurredAt: now,
+    payload: { ...assistant, deletedAt: now },
+  });
+  const next = yield* store.getWorkspaceAssistant();
+  assert.strictEqual(next.exists, false);
+  assert.notStrictEqual(next.threadId, assistant.id);
   yield* create("thread:active", { worktreePath: "/worktrees/active" });
   yield* create("thread:archived", { worktreePath: "/worktrees/archived", archived: true });
   yield* create("thread:local", { worktreePath: null });

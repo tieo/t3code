@@ -700,6 +700,11 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
     Schema.Union([
       Schema.Struct({
         text: OpenItemText,
+        sourceMessageId: Schema.optional(
+          MessageId.annotate({
+            description: "Original user message in the sending thread, when known.",
+          }),
+        ),
         kind: Schema.optional(OpenItemKind),
       }),
       Schema.Struct({ itemId: OpenItemId }),
@@ -1340,6 +1345,8 @@ export const OrchestratorMcpOpenItem = Schema.Struct({
   text: Schema.String,
   kind: OpenItemKind,
   askerThreadId: ThreadId,
+  sourceMessageId: Schema.optional(MessageId),
+  deliveryMessageId: Schema.optional(MessageId),
   blockedOnThreadId: Schema.NullOr(ThreadId),
   createdAt: IsoDateTime,
   lastProgressAt: Schema.NullOr(IsoDateTime),

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -21,7 +22,7 @@ const other = ThreadId.make("thread-other");
 const waiter = ThreadId.make("thread-waiter");
 
 const layer = OpenItems.layer.pipe(
-  Layer.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
 );
 
 it.layer(layer)("OpenItems", (it) => {
@@ -186,7 +187,10 @@ it.layer(layer)("OpenItems", (it) => {
         targetThreadId: worker,
         messageId: MessageId.make("message-ask"),
         message: "Please rename the button",
-        openItem: { text: "rename the button to Cancel" },
+        openItem: {
+          text: "rename the button to Cancel",
+          sourceMessageId: MessageId.make("original"),
+        },
       });
       const itemId = sent.openItemId;
       if (itemId === undefined) return assert.fail("the send recorded no item");
@@ -199,6 +203,16 @@ it.layer(layer)("OpenItems", (it) => {
       const [item] = yield* openItems.list({ state: "open", threadId: worker });
       assert.strictEqual(item?.itemId, itemId);
       assert.strictEqual(item?.kind, "request");
+      assert.strictEqual(item?.deliveryMessageId, "message-ask");
+      assert.strictEqual(item?.sourceMessageId, undefined);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+        VALUES ('original', ${asker}, 'user', 0, '2026-01-01', '2026-01-01', '{"createdBy":"user"}')`;
+      const readOrigin = openItems.list({ state: "open", itemId, summary: true });
+      assert.strictEqual((yield* readOrigin)[0]?.sourceMessageId, "original");
+      yield* sql`UPDATE orchestration_v2_projection_messages SET thread_id = ${worker} WHERE message_id = 'original'`;
+      assert.strictEqual((yield* readOrigin)[0]?.sourceMessageId, undefined);
       assert.strictEqual(item?.askerThreadId, asker);
       assert.strictEqual(item?.blockedOnThreadId, worker);
       assert.strictEqual(item?.lastProgressAt, null);
