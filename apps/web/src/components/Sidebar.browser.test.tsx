@@ -1399,7 +1399,7 @@ describe("sidebar thread group collapse", () => {
       );
     }
     window.localStorage.removeItem("t3code:sidebar:collapsed-groups");
-    window.localStorage.setItem("t3code:sidebar:snoozed-expanded", "true");
+    window.localStorage.removeItem("t3code:sidebar:snoozed-expanded");
 
     const proj = project("t3code");
     const group = { id: "shared-group", name: "Shared Group" };
@@ -1446,6 +1446,9 @@ describe("sidebar thread group collapse", () => {
       </SidebarProvider>,
     );
 
+    const shelf = screen.getByRole("button", { name: /^Snoozed\s*2$/ });
+    await expect.element(shelf).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(shelf);
     const heading = (section: string) =>
       screen.container.querySelector<HTMLButtonElement>(
         `button[data-sidebar-row="group:${section}:shared-group"]`,

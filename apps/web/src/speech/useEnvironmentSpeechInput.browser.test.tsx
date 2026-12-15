@@ -333,8 +333,12 @@ it("dictates to the host the draft's thread runs on when no destination was chos
   setup();
   await using _screen = await render(<Probe />);
   expect(mocks.voice.available).toBe(true);
-  await act(() => mocks.voice.start());
+  let started: Promise<void> | undefined;
+  await act(() => {
+    started = mocks.voice.start();
+  });
   await vi.waitFor(() => expect(mocks.voice.state.phase).toBe("recording"));
+  await started;
   expect(mocks.voice.transcriptionEnvironmentId).toBe(THREAD_ENV);
   expect(JSON.parse(localStorage.getItem("t3code:voice-audio-grant:v1")!)).toMatchObject({
     destination: { kind: "environment", environmentId: THREAD_ENV },
