@@ -2350,10 +2350,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       remoteName,
     ];
     const objectsPath = path.join(gitCommonDir, "objects");
-    const fetchOptions = {
-      fallbackErrorDetail: "Background Git fetch exited with a non-zero status.",
-      timeoutMs: Duration.toMillis(STATUS_UPSTREAM_FETCH_TIMEOUT),
-    };
+    const timeoutMs = Duration.toMillis(STATUS_UPSTREAM_FETCH_TIMEOUT);
     // A failed or killed fetch leaves its partial `tmp_pack_*` behind, and nothing tells it apart
     // from another Git process's. So the download goes to a directory only this fetch writes to,
     // named like Git's own quarantine so `git gc` prunes one a crash left. A dry run downloads
@@ -2367,8 +2364,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           fetchCwd,
           ["--git-dir", gitCommonDir, "count-objects", "-v"],
         );
-        const options = (writableObjects: string) => ({
-          ...fetchOptions,
+        const options = (writableObjects: string, fallbackErrorDetail: string) => ({
+          timeoutMs,
+          fallbackErrorDetail,
           env: {
             ...STATUS_UPSTREAM_REFRESH_ENV,
             ...sshEnv,
@@ -2379,7 +2377,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "GitVcsDriver.fetchRemoteForStatus.download",
           fetchCwd,
           fetchArgs("--dry-run"),
-          options(privateObjects),
+          options(privateObjects, "Background Git fetch failed while downloading remote objects."),
         );
         yield* adoptPrivateObjects(privateObjects, objectsPath);
         // A dry run names each ref it would move on stderr and is silent when none would.
@@ -2395,7 +2393,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "GitVcsDriver.fetchRemoteForStatus",
           fetchCwd,
           ["-c", "fetch.unpackLimit=1", ...fetchArgs("--quiet")],
-          options(sealedObjects),
+          options(
+            sealedObjects,
+            "Background Git fetch failed while updating remote-tracking refs.",
+          ),
         ).pipe(
           // A fetch may have moved some refs before returning an error. A repository nobody has
           // listed refs for has no snapshot to replace, so it takes no snapshot cache slot.
