@@ -3958,10 +3958,24 @@ export default function ChatView(props: ChatViewProps) {
     "rightPanel.toggleMaximized",
   );
   const panelToggleControls = (
-    <PanelLayoutControls
-      {...panelToggleControlProps}
-      showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
-    />
+    <div className="flex h-full shrink-0 items-center gap-1">
+      {!embedded && isServerThread && activeThreadShell && !rightPanelMaximized ? (
+        <Button
+          ref={localZenButtonRef}
+          size="icon-sm"
+          variant="ghost-muted"
+          aria-label={gt`Catch up`}
+          aria-expanded={localZenOpen}
+          onClick={localZenOpen ? closeLocalZen : () => setLocalZenThreadKey(routeThreadKey)}
+        >
+          <PanelRightOpenIcon />
+        </Button>
+      ) : null}
+      <PanelLayoutControls
+        {...panelToggleControlProps}
+        showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
+      />
+    </div>
   );
   const threadPanelHeaderControl = <ThreadPanelHeaderControl {...panelToggleControlProps} />;
   const panelLayoutControls = (
@@ -4060,18 +4074,6 @@ export default function ChatView(props: ChatViewProps) {
                 : {})}
               {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
             />
-            {!embedded && isServerThread && activeThreadShell ? (
-              <Button
-                ref={localZenButtonRef}
-                size="icon-sm"
-                variant="ghost-muted"
-                aria-label={gt`Catch up`}
-                aria-expanded={localZenOpen}
-                onClick={localZenOpen ? closeLocalZen : () => setLocalZenThreadKey(routeThreadKey)}
-              >
-                <PanelRightOpenIcon />
-              </Button>
-            ) : null}
           </header>
         )}
 
