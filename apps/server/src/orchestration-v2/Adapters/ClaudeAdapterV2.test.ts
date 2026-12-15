@@ -73,7 +73,8 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { Tool } from "effect/ai";
+import { McpSchema, Tool } from "effect/ai";
+import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeCompaction";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -663,7 +664,14 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
     ]
-      .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
+      .filter((tool) => {
+        const enabledWhen = Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen);
+        return (
+          Context.get(tool.annotations, Tool.Readonly) &&
+          enabledWhen !== McpInvocationContext.hiddenFromThreads &&
+          enabledWhen !== McpInvocationContext.linkedCallersOnly
+        );
+      })
       .map((tool) => `mcp__t3-code__${tool.name}`)
       .sort();
 
