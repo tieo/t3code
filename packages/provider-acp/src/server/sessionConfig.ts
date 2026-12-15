@@ -4,7 +4,11 @@ import type {
   ProviderOptionDescriptor,
   ProviderOptionSelection,
 } from "@t3tools/contracts";
-import { isReasoningOptionId, nearestReasoningOption } from "@t3tools/shared/reasoningDefault";
+import {
+  isLowReasoning,
+  isReasoningOptionId,
+  nearestReasoningOption,
+} from "@t3tools/shared/reasoningDefault";
 import type * as EffectAcpSchema from "effect-acp/compat";
 
 import type { AcpSessionModeState } from "./runtimeModel.ts";
@@ -190,7 +194,12 @@ export function acpReasoningDefaultSelection(
   );
   if (option?.type !== "select") return undefined;
   // A flavor can store the level under a different id from the live ACP control.
-  if (selections?.some(({ id }) => id === option.id || isReasoningOptionId(id))) return undefined;
+  if (
+    selections?.some(
+      ({ id, value }) => (id === option.id || isReasoningOptionId(id)) && !isLowReasoning(value),
+    )
+  )
+    return undefined;
   const chosen = nearestReasoningOption(
     flattenSelectChoices(option.options).map((choice) => ({
       id: choice.value,

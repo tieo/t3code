@@ -15,7 +15,10 @@ import {
   getProviderOptionDescriptors,
   readCustomModelEntries,
 } from "@t3tools/shared/model";
-import { withDefaultReasoningLevelCapabilities } from "@t3tools/shared/reasoningDefault";
+import {
+  allowedReasoningEffort,
+  withDefaultReasoningLevelCapabilities,
+} from "@t3tools/shared/reasoningDefault";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 
 import {
@@ -581,7 +584,7 @@ export function resolveClaudeCatalogEffort(
   raw: string | null | undefined,
 ): string | undefined {
   if (!resolveClaudeCatalogModel(catalog, model)) {
-    const effort = raw?.trim();
+    const effort = allowedReasoningEffort("", raw?.trim());
     return effort && (CLAUDE_EFFORT_LEVELS as ReadonlyArray<string>).includes(effort)
       ? effort
       : undefined;

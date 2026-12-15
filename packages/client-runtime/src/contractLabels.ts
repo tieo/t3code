@@ -4,7 +4,8 @@
  */
 import {
   type BrowserImportFailureReason,
-  DefaultReasoningLevel,
+  DEFAULT_REASONING_LEVEL_CHOICES,
+  type DefaultReasoningLevel,
   isRuntimeModeAbove,
   managedCapabilityDenial as contractsManagedCapabilityDenial,
   managedUpdatesDenial as contractsManagedUpdatesDenial,
@@ -23,7 +24,6 @@ import { mFallback, msg, type Msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 const reasoningLabels: Record<DefaultReasoningLevel, string | Msg> = {
-  low: msg("Low"),
   medium: msg("Medium"),
   high: msg("High"),
   xhigh: msg("Extra High"),
@@ -31,7 +31,7 @@ const reasoningLabels: Record<DefaultReasoningLevel, string | Msg> = {
   ultra: msg("Ultra"),
 };
 
-export const DEFAULT_REASONING_CHOICES = DefaultReasoningLevel.literals.map((value) => ({
+export const DEFAULT_REASONING_CHOICES = DEFAULT_REASONING_LEVEL_CHOICES.map((value) => ({
   value,
   title: reasoningLabels[value],
 }));

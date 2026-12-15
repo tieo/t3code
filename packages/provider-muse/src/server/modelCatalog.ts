@@ -3,6 +3,7 @@ import type { SendUserTurnOptions } from "@muse-code/sdk";
 import { ModelCapabilities, ServerProviderModel } from "@t3tools/contracts";
 import { MuseSettings } from "../settings.ts";
 import { createModelCapabilities, getProviderOptionDescriptors } from "@t3tools/shared/model";
+import { allowedReasoningEffort } from "@t3tools/shared/reasoningDefault";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
@@ -89,7 +90,7 @@ export function resolveMuseReasoningEffort(
   capabilities: ModelCapabilities | null | undefined,
   effort: string | undefined,
 ): string | undefined {
-  if (!capabilities) return effort;
+  if (!capabilities) return allowedReasoningEffort("", effort);
   const descriptor = getProviderOptionDescriptors({
     caps: capabilities,
     selections: effort ? [{ id: "reasoningEffort", value: effort }] : undefined,
