@@ -7,6 +7,7 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { scrubReportText } from "@t3tools/shared/errorReporting";
 import { assert, it, describe } from "@effect/vitest";
 import { afterAll, vi } from "vite-plus/test";
 import * as Cause from "effect/Cause";
@@ -2222,6 +2223,25 @@ it.effect.each(["healthy"] as const)("bounds a %s remote fetch at five minutes",
     ),
   ),
 );
+
+it("keeps the background Git fetch detail and reason after redacting the checkout path", () => {
+  const checkout = "/workspace/projects/private checkout";
+  const detail = "Background Git fetch failed while updating remote-tracking refs.";
+  const error = new GitCommandError({
+    operation: "GitVcsDriver.fetchRemoteForStatus",
+    command: "git",
+    cwd: checkout,
+    detail,
+    reason: "authentication_failed",
+    exitCode: 128,
+  });
+
+  const report = scrubReportText(error.message);
+
+  assert.include(report, detail);
+  assert.include(report, "authentication_failed");
+  assert.notInclude(report, checkout);
+});
 
 describe("rejected git refs", () => {
   const remoteUrl = "https://user:token-123@git.example.invalid/org/secret-repo.git";
