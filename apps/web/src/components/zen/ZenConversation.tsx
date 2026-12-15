@@ -19,13 +19,21 @@ export function ZenConversation({
   lines,
   optionCount,
   canStep,
+  canPrevious = canStep,
+  canNext = canStep,
   onStep,
+  onClose,
+  placement = "inline",
 }: {
   readonly cardKey: string;
   readonly lines: readonly string[];
   readonly optionCount: number;
   readonly canStep: boolean;
+  readonly canPrevious?: boolean;
+  readonly canNext?: boolean;
   readonly onStep: (direction: Direction) => void;
+  readonly onClose?: () => void;
+  readonly placement?: "inline" | "under-trigger";
 }) {
   const gt = useGT();
   const preferences = useClientSettings((settings) => settings.readAloud);
@@ -52,7 +60,7 @@ export function ZenConversation({
       );
   }
   function step(direction: Direction) {
-    if (!canStep) return;
+    if (direction === -1 ? !canPrevious : !canNext) return;
     continueFrom.current = playing ? id : null;
     readAloudController.interrupt(id, "stop");
     onStep(direction);
@@ -95,7 +103,7 @@ export function ZenConversation({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- paint only the option whose text the speech engine is reporting
   useEffect(() => {
-    if (!open) return;
+    if (!open || placement !== "inline") return;
     const offsets = lines.map(
       (_, index) => lines.slice(0, index).join("\n\n").length + (index ? 2 : 0),
     );
@@ -128,7 +136,7 @@ export function ZenConversation({
       marked?.removeAttribute("data-zen-speaking");
       document.removeEventListener("click", pauseOnAnswer, true);
     };
-  }, [id, lines, open, optionCount]);
+  }, [id, lines, open, optionCount, placement]);
 
   if (!open)
     return available ? (
@@ -145,18 +153,22 @@ export function ZenConversation({
       </Button>
     ) : null;
 
-  return (
+  const toolbar = (
     <div
       role="toolbar"
       aria-label={gt`Conversation mode`}
-      className="flex w-full items-center justify-center gap-2"
+      className={
+        placement === "inline"
+          ? "flex w-full items-center justify-center gap-2"
+          : "absolute end-0 top-full flex min-w-max items-center gap-2 rounded-lg border bg-background p-1 shadow-md"
+      }
     >
       <Button
         size="icon-sm"
         variant="ghost-muted"
         aria-label={gt`Previous`}
         onClick={() => step(-1)}
-        disabled={!canStep}
+        disabled={!canPrevious}
       >
         <SkipBackIcon />
       </Button>
@@ -174,7 +186,7 @@ export function ZenConversation({
         variant="ghost-muted"
         aria-label={gt`Next`}
         onClick={() => step(1)}
-        disabled={!canStep}
+        disabled={!canNext}
       >
         <SkipForwardIcon />
       </Button>
@@ -186,6 +198,7 @@ export function ZenConversation({
           continueFrom.current = null;
           readAloudController.interrupt(id, "stop");
           setOpen(false);
+          onClose?.();
         }}
       >
         <XIcon />
@@ -195,4 +208,5 @@ export function ZenConversation({
       ) : null}
     </div>
   );
+  return placement === "inline" ? toolbar : <div className="relative size-7">{toolbar}</div>;
 }

@@ -1,3 +1,4 @@
+import { ChatConversation } from "./chat/ChatConversation";
 import { PanelRightOpenIcon } from "lucide-react";
 import { Button } from "./ui/button";
 import { LocalZenPanel } from "./zen/LocalZenPanel";
@@ -3998,6 +3999,14 @@ export default function ChatView(props: ChatViewProps) {
   );
   const panelToggleControls = (
     <div className="flex h-full shrink-0 items-center gap-1">
+      {!embedded && isServerThread && activeThreadRef && !rightPanelMaximized ? (
+        <ChatConversation
+          key={displayedTimelineKey}
+          threadKey={displayedTimelineKey}
+          thread={activeThreadRef}
+          rows={serverVisibleTurnItems}
+        />
+      ) : null}
       {!embedded && isServerThread && activeThreadShell && !rightPanelMaximized ? (
         <Button
           ref={localZenButtonRef}
