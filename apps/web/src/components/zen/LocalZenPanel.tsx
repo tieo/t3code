@@ -88,6 +88,7 @@ function LocalZenPanelBody({
   const refresh = async () => {
     if (!canRefresh || !connected || waiting || sending.current) return;
     sending.current = true;
+    heading.current?.focus({ preventScroll: true });
     setExpired(false);
     const createdAt = new Date().toISOString();
     onSubmittedAt(createdAt);
