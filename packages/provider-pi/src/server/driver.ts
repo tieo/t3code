@@ -74,6 +74,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
   metadata: {
     displayName: "Pi",
     supportsMultipleInstances: true,
+    credentialScope: "shared",
   },
   usage: piUsageReader,
   configSchema: PiSettings,

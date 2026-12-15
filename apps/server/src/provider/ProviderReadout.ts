@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import {
   isProviderWorkspaceSnapshotCurrent,
+  type ProviderDriverReadout,
   type ProviderInstanceConfigMap,
   type ProviderInstanceId,
   type ProviderReadout as ProviderReadoutEntry,
@@ -11,6 +12,7 @@ import {
   type ServerProvider,
   type ServerProviderWorkspaceSnapshot,
 } from "@t3tools/contracts";
+import { acceptsProviderHome } from "@t3tools/provider-core/server/driver";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -23,6 +25,7 @@ import * as Stream from "effect/Stream";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+import { BUILT_IN_DRIVERS } from "./builtInDrivers.ts";
 
 const unavailableForCatalog = (provider: ServerProvider) =>
   !provider.enabled ||
@@ -61,6 +64,7 @@ function providersReadout(
   providers: ReadonlyArray<ServerProvider>,
   instances: ProviderInstanceConfigMap | undefined,
   resolvedHomes: ReadonlyMap<string, string | null>,
+  drivers: ReadonlyArray<ProviderDriverReadout>,
 ): ProvidersReadout {
   const entries = providers.map((provider): ProviderReadoutEntry => ({
     instanceId: provider.instanceId,
@@ -87,10 +91,10 @@ function providersReadout(
     return { ...entry, usageLimits: limits };
   });
   const revision = NodeCrypto.createHash("sha256")
-    .update(encodeJson(compared))
+    .update(encodeJson({ providers: compared, drivers }))
     .digest("hex")
     .slice(0, 16);
-  return { revision, providers: entries };
+  return { revision, providers: entries, drivers };
 }
 
 export class ProviderReadout extends Context.Service<
@@ -112,6 +116,12 @@ export class ProviderReadout extends Context.Service<
 
 const make = Effect.gen(function* () {
   const registry = yield* ProviderRegistry.ProviderRegistry;
+  const drivers = BUILT_IN_DRIVERS.map((driver): ProviderDriverReadout => ({
+    driver: driver.driverKind,
+    credentialScope: driver.metadata.credentialScope ?? "unknown",
+    acceptsHome: acceptsProviderHome(driver),
+    nativeSignIn: driver.metadata.nativeSignIn ?? "unsupported",
+  }));
   const settings = yield* ServerSettings.ServerSettingsService;
   // Unreadable settings leave `homePath` out, which reads as unknown rather than the default home.
   const instances = settings.getSettings.pipe(
@@ -138,7 +148,7 @@ const make = Effect.gen(function* () {
     );
   const readout = (providers: ReadonlyArray<ServerProvider>) =>
     Effect.zipWith(instances, resolvedHomes(providers), (configs, homes) =>
-      providersReadout(providers, configs, homes),
+      providersReadout(providers, configs, homes, drivers),
     );
   const current = Effect.flatMap(registry.getProviders, readout);
 

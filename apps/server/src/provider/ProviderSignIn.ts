@@ -16,7 +16,7 @@ import {
   type ProviderSignInState,
   type ProviderSetupError,
 } from "@t3tools/contracts";
-import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import { acceptsProviderHome, type ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -130,11 +130,6 @@ const configBinary = (instance: ProviderInstanceConfig | undefined) => {
       ? config.binaryPath
       : undefined;
   return typeof binary === "string" && binary.trim().length > 0 ? binary.trim() : undefined;
-};
-
-const keepsHome = (driver: SignInDriver) => {
-  const defaults = driver.defaultConfig();
-  return typeof defaults === "object" && defaults !== null && "homePath" in defaults;
 };
 
 /** How a waiting sign-in is finished, read from what the provider asks of the person. */
@@ -447,7 +442,7 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
     }
     const home = input.home ?? null;
     if (home !== null) {
-      if (!keepsHome(driver)) {
+      if (!acceptsProviderHome(driver)) {
         return yield* fail(
           "invalid_request",
           `The ${input.driver} driver keeps no home of its own per instance. Leave out --home.`,
