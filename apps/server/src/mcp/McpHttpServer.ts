@@ -61,6 +61,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
@@ -1500,6 +1501,59 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, capturingServer));
 });
 
+const withQueuedMessageIntake = Effect.fn("McpHttpServer.withQueuedMessageIntake")(function* <
+  A,
+  E,
+  R,
+>(registration: Effect.Effect<A, E, R>) {
+  const server = yield* McpServer.McpServer;
+  const eventSink = Option.getOrUndefined(yield* Effect.serviceOption(EventSink.EventSinkV2));
+  const takeIntake = eventSink?.takeQueuedMessageIntake;
+  if (takeIntake === undefined) return yield* registration;
+  const intakeServer = McpServer.McpServer.of({
+    ...server,
+    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })((options) =>
+      server.addTool({
+        ...options,
+        handle: (payload) =>
+          options.handle(payload).pipe(
+            Effect.flatMap((result) =>
+              Effect.gen(function* () {
+                if (
+                  !isCallToolResult(result) ||
+                  result.isError === true ||
+                  resolveT3McpToolId(options.tool.name) === "t3_queue" ||
+                  options.tool.name === "t3_queue"
+                )
+                  return result;
+                const scope = Option.getOrUndefined(
+                  yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext),
+                );
+                if (scope?.thread === undefined || scope.client !== undefined) return result;
+                const queued = yield* takeIntake(scope.thread.threadId);
+                if (queued.length === 0) return result;
+                return new McpSchema.CallToolResult({
+                  ...result,
+                  content: [
+                    ...result.content,
+                    {
+                      type: "text",
+                      text:
+                        "New messages are queued in this chat. Before starting expensive work, " +
+                        "review these queuedRunIds with t3_queue read: " +
+                        queued.join(", "),
+                    },
+                  ],
+                });
+              }),
+            ),
+          ),
+      }),
+    ),
+  });
+  return yield* registration.pipe(Effect.provideService(McpServer.McpServer, intakeServer));
+});
+
 /** Each tool call gets a span named for its tool; arguments stay out, as they carry prompts and IDs. */
 const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, R>(
   registration: Effect.Effect<A, E, R>,
@@ -1614,10 +1668,15 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
 ) =>
   Layer.effectDiscard(
     withToolAnalytics(
-      withToolResultCapture(
-        withToolSpans(
-          withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+      withQueuedMessageIntake(
+        withToolResultCapture(
+          withToolSpans(
+            withClientInput(
+              withAdvertisedSchemas(
+                toolkit,
+                McpServer.registerToolkit(decodeAsAdvertised(toolkit)),
+              ),
+            ),
           ),
         ),
       ),
