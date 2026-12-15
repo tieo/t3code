@@ -64,6 +64,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import packageJson from "../../../package.json" with { type: "json" };
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type { contextPrefixEvidence } from "@t3tools/provider-core/server/contextPrefixEvidence";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as EffectWorker from "../EffectWorker.ts";
@@ -4155,6 +4156,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       // Codex queues items injected mid-turn as pending input and samples again.
       const wireOrder: Array<string> = [];
       const restoreRequested = yield* Deferred.make<void>();
+      const prefixReceipts = yield* Queue.unbounded<ReturnType<typeof contextPrefixEvidence>>();
       const harness = yield* makeCodexReplayHarness(
         transcript,
         undefined,
@@ -4193,6 +4195,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             },
           },
         ]),
+      ).pipe(
+        Effect.provideService(ProviderEventLoggers.ProviderEventLoggers, {
+          native: undefined,
+          canonical: {
+            filePath: "fixture-context-receipts",
+            write: (event) =>
+              Queue.offer(prefixReceipts, event as ReturnType<typeof contextPrefixEvidence>).pipe(
+                Effect.asVoid,
+              ),
+            close: () => Effect.void,
+          },
+        }),
       );
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
         environmentId: EnvironmentId.make("test"),
@@ -4215,6 +4229,22 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       yield* harness.firstTerminal;
       yield* Deferred.await(restoreRequested);
+      const receipts = [yield* Queue.take(prefixReceipts), yield* Queue.take(prefixReceipts)];
+      const fresh = receipts.find((receipt) => receipt.stage === "fresh-session");
+      const compacted = receipts.find((receipt) => receipt.stage === "after-compaction");
+      assert.isDefined(fresh);
+      assert.isDefined(compacted);
+      assert.equal(fresh?.attemptId, RunAttemptId.make("context-attempt"));
+      assert.deepEqual(fresh?.components, compacted?.components);
+      assert.deepEqual(fresh?.components.providerInstructions, {
+        state: "unavailable",
+        reason: "provider-hidden",
+      });
+      assert.deepEqual(compacted?.components.compactionContext, {
+        state: "unavailable",
+        reason: "not-observed",
+      });
+      assert.notInclude(JSON.stringify(receipts), "delegate_task");
       assert.equal(harness.terminalEvents()[0]?.status, "completed");
       assert.deepEqual(
         wireOrder,

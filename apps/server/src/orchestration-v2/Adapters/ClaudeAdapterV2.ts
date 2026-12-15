@@ -247,6 +247,10 @@ import {
   boundProviderEventForLogging,
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
+import {
+  makeContextPrefixReporter,
+  observeContextPrefixComponent,
+} from "@t3tools/provider-core/server/contextPrefixEvidence";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
   findMessageInHistoryTail,
@@ -2933,7 +2937,7 @@ const subagentInstructions =
       hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext },
     });
 
-export function makeClaudeQueryOptions(input: {
+interface ClaudeQueryOptionsInput {
   readonly modelSelection: ModelSelection;
   readonly modelCatalog?: ClaudeModelCatalog;
   readonly nativeThreadId: string;
@@ -2976,7 +2980,13 @@ export function makeClaudeQueryOptions(input: {
    * CLAUDE_CODE_ENABLE_CFC=1. Claude Code still lets user and managed settings turn it off.
    */
   readonly claudeInChrome?: boolean;
-}): ClaudeAgentSdkQueryOptions {
+}
+
+export function makeClaudeQueryOptions(input: ClaudeQueryOptionsInput): ClaudeAgentSdkQueryOptions {
+  return makeClaudeQueryAssembly(input).options;
+}
+
+function makeClaudeQueryAssembly(input: ClaudeQueryOptionsInput) {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
     // claudeLaunchArgDirectories reads every --add-dir into additionalDirectories.
@@ -3084,6 +3094,24 @@ export function makeClaudeQueryOptions(input: {
     ...(toolInstructions === "" ? [] : [toolInstructions]),
     ...userInstructionSections(input.userInstructionFiles ?? [], CLAUDE_HOOK_CONTEXT_MAX_BYTES),
   ];
+  const runtimeInstructions =
+    buildRuntimeInstructions({
+      harness: "Claude Code",
+      agentFeedback,
+      runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
+    }) +
+    (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
+      ? ""
+      : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
+        CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
+        CLAUDE_SEND_TO_USER_INSTRUCTIONS +
+        (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
+        (deviceInstructions ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n` : ""));
+  const prefixParts = {
+    runtimeInstructions: [runtimeInstructions],
+    appliedRuleFiles: userInstructions === "" ? [] : [userInstructions],
+    providerAppendInstructions: launchAppendSystemPrompt,
+  };
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -3137,22 +3165,9 @@ export function makeClaudeQueryOptions(input: {
       type: "preset" as const,
       preset: "claude_code" as const,
       append: [
-        buildRuntimeInstructions({
-          harness: "Claude Code",
-          agentFeedback,
-          runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
-        }) +
-          (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
-            ? ""
-            : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
-              CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
-              CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-              (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
-              (deviceInstructions
-                ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
-                : "")),
-        ...(userInstructions === "" ? [] : [userInstructions]),
-        ...launchAppendSystemPrompt,
+        ...prefixParts.runtimeInstructions,
+        ...prefixParts.appliedRuleFiles,
+        ...prefixParts.providerAppendInstructions,
       ].join("\n\n"),
     },
     ...(subagentContext.length > 0 || input.onStop !== undefined || input.onPreToolUse !== undefined
@@ -3181,7 +3196,10 @@ export function makeClaudeQueryOptions(input: {
   ];
   const withDirectories =
     additionalDirectories.length === 0 ? options : { ...options, additionalDirectories };
-  return input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd };
+  return {
+    options: input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd },
+    prefixParts,
+  };
 }
 
 /**
@@ -6889,6 +6907,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+  const prefixLogger = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+  )?.canonical;
   const toolCallPolicy = Option.getOrUndefined(yield* Effect.serviceOption(ToolCallPolicy));
   const { attachmentsDir, fileSystem, path, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
@@ -7206,6 +7227,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     ),
     openSession: Effect.fn("ClaudeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
+        const reportContextPrefix = prefixLogger
+          ? makeContextPrefixReporter(prefixLogger, {
+              driver: CLAUDE_PROVIDER,
+              instanceId: adapterOptions.instanceId,
+              providerSessionId: input.providerSessionId,
+            })
+          : () => Effect.void;
+
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const loadUserInstructions = input.userInstructions;
@@ -13450,6 +13479,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : undefined;
             context.compactionTokens = afterTokenCount;
             if (afterTokenCount !== undefined) yield* emitContextUsage(context, afterTokenCount);
+            yield* reportContextPrefix(context.input, "after-compaction", {}, afterTokenCount);
             yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CLAUDE_PROVIDER,
@@ -15789,7 +15819,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   { cwd: turnInput.runtimePolicy.cwd, ...claudeCodeInstructionSources(homePath) },
                   turnInput.threadId,
                 );
-          const queryOptions = makeClaudeQueryOptions({
+          const { options: queryOptions, prefixParts } = makeClaudeQueryAssembly({
             agentFeedback: turnInput.agentFeedback ?? "off",
             userInstructionFiles,
             modelSelection: turnInput.modelSelection,
@@ -15892,6 +15922,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : Effect.void,
             ),
           );
+          if (prefixLogger !== undefined && !shouldResume) {
+            yield* reportContextPrefix(turnInput, "fresh-session", {
+              runtimeInstructions: observeContextPrefixComponent(prefixParts.runtimeInstructions),
+              appliedRuleFiles: observeContextPrefixComponent(prefixParts.appliedRuleFiles),
+              providerAppendInstructions: observeContextPrefixComponent(
+                prefixParts.providerAppendInstructions,
+              ),
+            });
+          }
           // A new session's spawn applied this turn's title. A resume keeps the session's stored
           // title, so the last applied one stays authoritative until a turn compares again.
           if (!shouldResume) {
@@ -17387,6 +17426,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           instanceId: adapterOptions.instanceId,
           driver: CLAUDE_PROVIDER,
           providerSessionId: input.providerSessionId,
+          ...(prefixLogger === undefined ? {} : { recordsContextPrefix: "all" as const }),
           get providerSession() {
             const phase = reportedStartupPhase ?? (nextTurnLaunches() ? "launch" : undefined);
             return phase === undefined ? session : { ...session, startupPhase: phase };

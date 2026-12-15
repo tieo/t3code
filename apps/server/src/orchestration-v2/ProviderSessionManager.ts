@@ -62,6 +62,8 @@ import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { contextPrefixEvidence } from "@t3tools/provider-core/server/contextPrefixEvidence";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
   type McpProviderSessionTools,
@@ -523,6 +525,33 @@ export const layerWithOptions = (
       const prepareRtfText = yield* DocumentText.makeRtfAttachmentPreparer();
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const prefixLogger = Option.getOrUndefined(
+        yield* Effect.serviceOption(ProviderEventLoggers.ProviderEventLoggers),
+      )?.canonical;
+      const reportUnobservedPrefix = (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        input: Pick<
+          Parameters<typeof contextPrefixEvidence>[0],
+          | "threadId"
+          | "runId"
+          | "attemptId"
+          | "stage"
+          | "compactionItemId"
+          | "reportedContextTokens"
+        >,
+      ) =>
+        prefixLogger?.write(
+          contextPrefixEvidence(
+            {
+              ...input,
+              driver: runtime.driver,
+              instanceId: runtime.instanceId,
+              providerSessionId: runtime.providerSessionId,
+            },
+            {},
+          ),
+          input.threadId,
+        ) ?? Effect.void;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const pathService = yield* Effect.serviceOption(Path.Path);
@@ -3087,6 +3116,19 @@ export const layerWithOptions = (
               prepareRtfText(input.message.attachments).pipe(
                 Effect.andThen(agentFeedbackMode),
                 Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.tap(() =>
+                  runtime.recordsContextPrefix === undefined &&
+                  input.nativeThreadHasTurns !== true &&
+                  input.providerTurnOrdinal === 1 &&
+                  input.resume !== true
+                    ? reportUnobservedPrefix(runtime, {
+                        threadId: input.threadId,
+                        runId: input.runId,
+                        attemptId: input.attemptId,
+                        stage: "fresh-session",
+                      })
+                    : Effect.void,
+                ),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -3439,6 +3481,23 @@ export const layerWithOptions = (
                   : touchActivity(entry.runtime.providerSessionId, { providerActivity: true }),
             ).pipe(
               Effect.andThen(armRetryStall),
+              Effect.andThen(
+                entry.runtime.recordsContextPrefix !== "all" &&
+                  event.type === "turn_item.updated" &&
+                  event.turnItem.type === "compaction" &&
+                  event.turnItem.status === "completed"
+                  ? reportUnobservedPrefix(entry.runtime, {
+                      threadId: event.turnItem.threadId,
+                      runId: event.turnItem.runId,
+                      attemptId: null,
+                      stage: "after-compaction",
+                      compactionItemId: event.turnItem.id,
+                      ...(event.turnItem.afterTokenCount === undefined
+                        ? {}
+                        : { reportedContextTokens: event.turnItem.afterTokenCount }),
+                    })
+                  : Effect.void,
+              ),
               Effect.andThen(
                 event.type === "provider_session.updated"
                   ? persistProviderSessionUpdate(entry, event)
