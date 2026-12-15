@@ -524,6 +524,7 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         return current?.ownerKey === owner ? current : null;
       };
       return {
+        getState: () => bound()?.state ?? IDLE_VOICE_STATE,
         stop: () => bound()?.stop() ?? Promise.resolve(),
         cancel: () => bound()?.cancel(),
       };
