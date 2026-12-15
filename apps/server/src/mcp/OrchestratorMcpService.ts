@@ -40,6 +40,8 @@ import {
   type OrchestratorMcpListScheduledTasksInput,
   type ProjectId,
   type OrchestratorMcpThreadDetail,
+  type OrchestratorMcpThreadActivityInput,
+  type OrchestratorMcpThreadActivityResult,
   type OrchestratorMcpThreadForceStopInput,
   type OrchestratorMcpThreadInterruptInput,
   type OrchestratorMcpThreadInterruptResult,
@@ -275,6 +277,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadListInput,
   ) => Effect.Effect<OrchestratorMcpThreadListResult, OrchestratorMcpFailure>;
+  readonly listThreadActivity: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpThreadActivityInput,
+  ) => Effect.Effect<OrchestratorMcpThreadActivityResult, OrchestratorMcpFailure>;
   readonly readThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadReadInput,
@@ -4081,6 +4087,47 @@ const make = Effect.gen(function* () {
           { concurrency: 1 },
         );
         return { threads: created };
+      },
+    ),
+    listThreadActivity: Effect.fn("OrchestratorMcpService.listThreadActivity")(
+      function* (scope, input) {
+        yield* loadCaller(scope, []);
+        const listFailure = (error: unknown) =>
+          failure("orchestration_error", `Unable to read thread activity: ${errorMessage(error)}`);
+        const index = yield* threadManagement
+          .listActiveShellIndex()
+          .pipe(Effect.mapError(listFailure));
+        const candidateIds = index
+          .filter(
+            ({ mayBeLive, lineage }) =>
+              mayBeLive && lineage.relationshipToParent !== "subagent" && lineage.sideChat !== true,
+          )
+          .map(({ id }) => id)
+          .reverse();
+        if (candidateIds.length === 0) return { threads: [], nextCursor: null };
+        const { threads } = yield* threadManagement
+          .getShellSnapshot({ location: "active", threadIds: candidateIds })
+          .pipe(Effect.mapError(listFailure));
+        const nowMs = yield* Clock.currentTimeMillis;
+        const shells = new Map(threads.map((thread) => [thread.id, thread]));
+        const activity = candidateIds.flatMap((threadId) => {
+          const shell = shells.get(threadId);
+          if (shell === undefined) return [];
+          const status = threadStatus(shell, nowMs);
+          const pendingBackgroundCount = shell.pendingBackgroundTasks?.length ?? 0;
+          if (
+            pendingBackgroundCount === 0 &&
+            (status === "waiting" || !LIVE_LISTED_THREAD_STATUSES.has(status))
+          )
+            return [];
+          return [{ threadId, status, latestRunId: shell.latestRunId, pendingBackgroundCount }];
+        });
+        const cursor = input.cursor ?? 0;
+        const end = cursor + (input.limit ?? DEFAULT_THREAD_LIST_LIMIT);
+        return {
+          threads: activity.slice(cursor, end),
+          nextCursor: end < activity.length ? end : null,
+        };
       },
     ),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {

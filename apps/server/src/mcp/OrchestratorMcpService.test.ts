@@ -4519,6 +4519,12 @@ describe("OrchestratorMcpService thread list", () => {
       activityRunStatus: null,
       latestRunId: RunId.make("run:e-latest"),
       latestRunCompletedAt: null,
+      ...(started === "earlier"
+        ? {
+            settledOverride: "settled" as const,
+            settledAt: DateTime.makeUnsafe("2026-01-02T00:00:00Z"),
+          }
+        : {}),
       pendingBackgroundTasks: [
         {
           taskId: "build",
@@ -4679,6 +4685,45 @@ describe("OrchestratorMcpService thread list", () => {
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
       ),
     ),
+  );
+
+  it.effect("keeps background-only activity on settled threads without loading idle shells", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const full = yield* mcp.listThreads(client, { allProjects: true, includeSubagents: true });
+      shellRequests.length = 0;
+      const activity = yield* mcp.listThreadActivity(client, { limit: 1 });
+      assert.equal(activity.threads.length, 1);
+      assert.equal(activity.nextCursor, 1);
+      const rest = yield* mcp.listThreadActivity(client, { cursor: activity.nextCursor! });
+      assert.isNull(rest.nextCursor);
+      const expected = full.threads
+        .filter(
+          (thread) =>
+            ["queued", "starting", "preparing", "running"].includes(thread.status) ||
+            (thread.pendingBackgroundTasks?.length ?? 0) > 0,
+        )
+        .map(({ threadId, status, latestRunId, pendingBackgroundTasks }) => ({
+          threadId,
+          status,
+          latestRunId,
+          pendingBackgroundCount: pendingBackgroundTasks?.length ?? 0,
+        }));
+      const combined = [...activity.threads, ...rest.threads];
+      assert.sameDeepMembers(combined, expected);
+      assert.includeDeepMembers(combined, [
+        {
+          threadId: ThreadId.make("thread:e-earlier-turn-command"),
+          status: "completed",
+          latestRunId: RunId.make("run:e-latest"),
+          pendingBackgroundCount: 1,
+        },
+      ]);
+      assert.isTrue(
+        full.threads.find((thread) => thread.threadId === "thread:e-earlier-turn-command")?.settled,
+      );
+      assert.isFalse(shellRequests.flat().includes(ThreadId.make("thread:c-settled")));
+    }).pipe(Effect.provide(service)),
   );
 
   it.effect("lists snoozed threads across every project with allProjects", () =>
