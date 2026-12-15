@@ -3288,7 +3288,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
-  it.effect("refuses an async answer on an archived thread and keeps the question pending", () =>
+  it.effect("refuses an async answer on an archived thread and leaves the question cancelled", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -3313,6 +3313,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         commandId: CommandId.make("runtime-archived-question-archive"),
         threadId,
       });
+      const archived = (yield* orchestrator.getThreadProjection(threadId)).runtimeRequests.find(
+        (request) => request.id === requestId,
+      );
+      assert.equal(archived?.status, "cancelled");
+      assert.equal(archived?.responseCapability.type, "not_resumable");
       const commandId = CommandId.make("runtime-archived-question-answer");
       const answered = yield* orchestrator
         .dispatch({
@@ -3325,7 +3330,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         .pipe(Effect.result);
       assert.equal(answered._tag, "Failure");
       const projection = yield* orchestrator.getThreadProjection(threadId);
-      assert.equal(projection.runtimeRequests[0]?.status, "pending");
+      assert.deepEqual(
+        projection.runtimeRequests.find((request) => request.id === requestId),
+        archived,
+      );
       assert.deepEqual(projection.messages, []);
       assert.deepEqual(yield* outbox.listByCommandId(commandId), []);
     }),
