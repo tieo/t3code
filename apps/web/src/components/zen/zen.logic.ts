@@ -1,3 +1,11 @@
+import { isHostPath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import {
+  absoluteFilePathMatches,
+  extractInlineCodeSpans,
+  extractMarkdownLinks,
+  inlineCodeFilePathCandidate,
+  resolveMarkdownFileLink,
+} from "@t3tools/shared/markdownLinks";
 import type { ZenOverviewRow } from "@t3tools/client-runtime/state/zen-overview";
 import type {
   PendingThreadRequests,
@@ -604,4 +612,28 @@ export function bindZenCards(
     cards.set(row.key, item);
   }
   return { topics, cards };
+}
+
+export function readLinkedDecisionMocks(text: string, workspaceRoot: string | undefined) {
+  const pages = new Map<string, { path: string; title: string; workspaceRoot: string }>();
+  const add = (href: string, label?: string) => {
+    const file = resolveMarkdownFileLink(href, workspaceRoot);
+    if (!file || !/\.html?$/i.test(file.position.path)) return;
+    const path = workspaceRoot
+      ? resolveWorkspaceFilePath(file.position.path, workspaceRoot)
+      : file.position.path;
+    if (!isHostPath(path) || pages.has(path)) return;
+    pages.set(path, {
+      path,
+      title: label?.trim() || file.sourcePath.split(/[/\\]/).at(-1) || file.sourcePath,
+      workspaceRoot: workspaceRoot ?? "",
+    });
+  };
+  for (const { href, label } of extractMarkdownLinks(text)) add(href, label);
+  for (const span of extractInlineCodeSpans(text)) {
+    const path = inlineCodeFilePathCandidate(span);
+    if (path) add(path);
+  }
+  for (const { path } of absoluteFilePathMatches(text)) add(path);
+  return [...pages.values()];
 }
