@@ -42,6 +42,7 @@ import {
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
+import { isLowReasoning } from "@t3tools/shared/reasoningDefault";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
@@ -150,6 +151,7 @@ import {
   acpChoiceId,
   ACP_SESSION_MODE_OPTION_ID,
   acpReasoningDefaultSelection,
+  isAcpThoughtLevelOption,
   flattenSelectChoices,
 } from "./sessionConfig.ts";
 import * as AcpSessionRuntime from "./AcpSessionRuntime.ts";
@@ -10809,6 +10811,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
               );
               if (!advertisedValues.includes(selection.value)) continue;
+              if (isAcpThoughtLevelOption(option) && isLowReasoning(selection.value)) continue;
             }
             yield* runtime.setConfigOption(selection.id, selection.value).pipe(
               Effect.catchTags({
@@ -10918,6 +10921,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 const choices = option.options.flatMap((entry) =>
                   "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
                 );
+                if (isAcpThoughtLevelOption(option) && isLowReasoning(saved.value)) continue;
                 if (option.currentValue !== saved.value && choices.includes(saved.value)) {
                   yield* runtime.setConfigOption(option.id, saved.value);
                 }
@@ -12555,6 +12559,24 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* applyReasoningDefault(turnInput.modelSelection);
               }
             }
+            const reasoningOption = (yield* runtime.getConfigOptions).find(
+              (option) => option.type === "select" && isAcpThoughtLevelOption(option),
+            );
+            const effectiveReasoning =
+              reasoningOption?.type === "select" ? reasoningOption.currentValue : undefined;
+            if (isLowReasoning(effectiveReasoning)) {
+              if (turnInput.reportReasoningDispatch !== undefined) {
+                yield* turnInput.reportReasoningDispatch({
+                  resolved: effectiveReasoning,
+                  boundary: "provider-reported",
+                  result: "blocked",
+                });
+              }
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver,
+                detail: "The provider still reports Low reasoning after configuration.",
+              });
+            }
             // Checked after activation: a loaded session advertises its own commands.
             const compactionSetup = yield* Ref.get(activeSessionSetup);
             const sessionCommandNames =
@@ -12990,6 +13012,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 compactSession,
               },
             ).pipe(Effect.forkIn(sessionScope));
+            if (turnInput.reportReasoningDispatch !== undefined) {
+              yield* turnInput.reportReasoningDispatch({
+                resolved: effectiveReasoning,
+                boundary: "provider-reported",
+              });
+            }
           },
           (effect, turnInput) =>
             effect.pipe(

@@ -2265,6 +2265,9 @@ export const makeMuseAdapterV2 = Effect.fn("makeMuseAdapterV2")(function* (
               );
               return yield* protocolError("Muse admitted the turn under an unexpected identity");
             }
+            if (turnInput.reportReasoningDispatch !== undefined) {
+              yield* turnInput.reportReasoningDispatch({ resolved: effort });
+            }
             if (reportContextPrefix !== undefined && isFreshContextPrefixTurn(turnInput)) {
               yield* reportContextPrefix(turnInput, "fresh-session", {
                 runtimeInstructions: observeContextPrefixComponent([runtimeInstructions]),

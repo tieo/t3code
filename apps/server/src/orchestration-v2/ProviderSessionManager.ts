@@ -63,6 +63,13 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { contextPrefixEvidence } from "@t3tools/provider-core/server/contextPrefixEvidence";
+import {
+  type ReasoningDispatchEntry,
+  type ReasoningDispatchOperation,
+  type ReasoningDispatchReport,
+  requestedReasoningEffort,
+  writeReasoningDispatch,
+} from "@t3tools/provider-core/server/reasoningDispatch";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import {
   EMPTY_MCP_PROVIDER_SESSION_TOOLS,
@@ -3007,6 +3014,57 @@ export const layerWithOptions = (
                 : { ...input, receiptCorrelationId };
             }),
           );
+        const withReasoningReceipt = <
+          Input extends
+            | ProviderAdapter.ProviderAdapterV2TurnInput
+            | ProviderAdapter.ProviderAdapterV2ResumeTurnInput,
+          E,
+        >(
+          input: Input,
+          operation: ReasoningDispatchOperation,
+          dispatch: (input: Input) => Effect.Effect<void, E>,
+        ) =>
+          Effect.suspend(() => {
+            if (prefixLogger === undefined) return dispatch(input);
+            const { appThread, threadId, runId, attemptId } = input;
+            const entryPath: ReasoningDispatchEntry =
+              appThread.delegatedFrom !== undefined ||
+              (appThread.linkOrigin !== undefined && appThread.linkOrigin.adopted !== true)
+                ? "linked-worker"
+                : appThread.lineage.relationshipToParent === "subagent"
+                  ? "delegated"
+                  : "root";
+            const identity = {
+              driver: runtime.driver,
+              threadId,
+              runId,
+              attemptId,
+              operation,
+              entryPath,
+              requested: requestedReasoningEffort(input.modelSelection),
+            };
+            let reported = false;
+            const reportReasoningDispatch: ReasoningDispatchReport = (receipt) =>
+              Effect.suspend(() => {
+                if (reported) return Effect.void;
+                reported = true;
+                return writeReasoningDispatch(prefixLogger, {
+                  ...identity,
+                  ...receipt,
+                  boundary: receipt.boundary ?? "submitted",
+                });
+              });
+            return dispatch({ ...input, reportReasoningDispatch }).pipe(
+              Effect.tap(() =>
+                reported
+                  ? Effect.void
+                  : writeReasoningDispatch(prefixLogger, {
+                      ...identity,
+                      boundary: "runtime-dispatch",
+                    }),
+              ),
+            );
+          });
         return {
           ...runtime,
           // Pi replaces its session snapshot as metadata changes.
@@ -3126,7 +3184,7 @@ export const layerWithOptions = (
                 Effect.flatMap((turn) =>
                   agentFeedbackMode.pipe(
                     Effect.flatMap((agentFeedback) =>
-                      runtime.startTurn({ ...turn, agentFeedback }),
+                      withReasoningReceipt({ ...turn, agentFeedback }, "start", runtime.startTurn),
                     ),
                     Effect.tap(() =>
                       (runtime.recordsContextPrefix === undefined ||
@@ -3156,7 +3214,9 @@ export const layerWithOptions = (
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
                   busyTurn(input, () =>
                     withReceiptCorrelation(input).pipe(
-                      Effect.flatMap(runtime.resumeTurn!),
+                      Effect.flatMap((turn) =>
+                        withReasoningReceipt(turn, "resume", runtime.resumeTurn!),
+                      ),
                       turnMetrics("resume", input.modelSelection.model),
                     ),
                   ),
@@ -3167,7 +3227,9 @@ export const layerWithOptions = (
                 compactThread: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
                   busyTurn(input, () =>
                     withReceiptCorrelation(input).pipe(
-                      Effect.flatMap(runtime.compactThread!),
+                      Effect.flatMap((turn) =>
+                        withReasoningReceipt(turn, "compact", runtime.compactThread!),
+                      ),
                       turnMetrics("compact", input.modelSelection.model),
                     ),
                   ),
