@@ -312,6 +312,7 @@ it("tests the selected model after download and preserves its transcript across 
       await vi.mocked(useEnvironmentSpeechInput).withImplementation(
         (input) => ({
           available: true,
+          canStart: true,
           unavailable: null,
           status,
           transcriptionEnvironmentId: target.environmentId,
