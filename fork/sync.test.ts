@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { test } from "node:test";
@@ -127,4 +127,55 @@ if (action[1] === "start") console.log("recovery-thread");
     git("-C", checkout, "rev-parse", "origin/main"),
     git("-C", fork, "rev-parse", "main"),
   );
+});
+
+test("uses the published watch list even when the checkout stays on an older main", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "t3-fork-watch-"));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const origin = join(root, "origin");
+  const checkout = join(root, "checkout");
+  const requests = join(root, "gh-requests.txt");
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      ["-c", "user.name=Fork test", "-c", "user.email=test@example.test", ...args],
+      { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+    ).trim();
+
+  git("init", "--initial-branch=main", origin);
+  git("-C", origin, "commit", "--allow-empty", "-m", "Base");
+  git("-C", origin, "tag", "v1.0.0");
+  git("clone", origin, checkout);
+  git("-C", checkout, "remote", "add", "upstream", origin);
+
+  mkdirSync(join(origin, "fork"));
+  writeFileSync(
+    join(origin, "fork", "changes.json"),
+    JSON.stringify({ changes: [{ id: "fresh", terms: ["fresh watch"] }] }),
+  );
+  git("-C", origin, "add", "fork/changes.json");
+  git("-C", origin, "commit", "-m", "Add watch");
+  writeFileSync(
+    join(root, "gh"),
+    `#!${process.execPath}
+require("node:fs").appendFileSync(process.env.TEST_FORK_WATCH, process.argv.slice(2).join(" ") + "\\n");
+console.log('{"data":{}}');
+`,
+    { mode: 0o700 },
+  );
+
+  const run = spawnSync(process.execPath, [fileURLToPath(new URL("./sync.ts", import.meta.url))], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: root + delimiter + process.env.PATH,
+      FORK_REPO_DIR: checkout,
+      FORK_STATE_DIR: root,
+      FORK_OWNER_THREAD: "owner",
+      TEST_FORK_WATCH: requests,
+    },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(readFileSync(requests, "utf8"), /in:title "fresh watch"/);
+  assert.equal(git("-C", checkout, "rev-parse", "HEAD"), git("-C", origin, "rev-parse", "v1.0.0"));
 });
