@@ -24,6 +24,7 @@ import {
   readOptionLabel,
   readDecisionDetails,
   readDecisionQuestion,
+  readLinkedDecisionMocks,
   zenQueueTitle,
   resolveZenSections,
   resolveZenShown,
@@ -78,6 +79,32 @@ describe("saved Work decision headings", () => {
       summary:
         "Chat picker ([picker-state.html](file:///mocks/picker-state.html)): each model shows its bridge state (? = unknown). It would get today's limit error.",
     });
+  });
+});
+
+describe("readLinkedDecisionMocks", () => {
+  it("finds all four named mocks on the saved desktop decision in order", () => {
+    const source =
+      "I recommend the [tree](file:///mocks/introspection/tree.html) with the biggest changes highlighted. " +
+      "[Daily review](file:///mocks/introspection/focus.html) prioritizes exceptions. " +
+      "[Time](file:///mocks/introspection/time.html) and [usage](file:///mocks/introspection/spend.html) could open beside either view.";
+    expect(
+      readLinkedDecisionMocks(source, "/work").map(({ title, path }) => [title, path]),
+    ).toEqual([
+      ["tree", "/mocks/introspection/tree.html"],
+      ["Daily review", "/mocks/introspection/focus.html"],
+      ["Time", "/mocks/introspection/time.html"],
+      ["usage", "/mocks/introspection/spend.html"],
+    ]);
+  });
+
+  it("handles old bare and inline-code mock paths and deduplicates alternate spellings", () => {
+    expect(
+      readLinkedDecisionMocks(
+        "Mock: /home/user/picker.html. Also `mocks/mobile.html` and [again](file:///home/user/picker.html). [Notes](./notes.md) [External](https://site.test/home.html)",
+        "/work",
+      ).map(({ path }) => path),
+    ).toEqual(["/home/user/picker.html", "/work/mocks/mobile.html"]);
   });
 });
 

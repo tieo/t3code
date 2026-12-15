@@ -56,7 +56,13 @@ import { Spinner } from "../ui/spinner";
 import { editZenDraft, sendZenDraft, useReading } from "./zenReading";
 import ChatMarkdown from "../ChatMarkdown";
 import { ZenDecision } from "./ZenDecision";
-import { readDecisionDetails, readDecisionQuestion, readOptionLabel } from "./zen.logic";
+import type { LinkedMock } from "./ZenMockPane";
+import {
+  readDecisionDetails,
+  readDecisionQuestion,
+  readLinkedDecisionMocks,
+  readOptionLabel,
+} from "./zen.logic";
 import { ZenOption } from "./ZenOption";
 import { EtaHistoryTrigger } from "./ZenEtaHistory";
 import { useZenNow } from "./useZenQueue";
@@ -444,6 +450,7 @@ function Controls({
  */
 export function ZenOverviewRow({
   renderDecisionContext,
+  onOpenMock,
   later,
   row,
   project,
@@ -453,7 +460,8 @@ export function ZenOverviewRow({
   later: ReactNode;
   row: Row;
   project: EnvironmentProject | null;
-  renderDecisionContext: (action: ReactNode) => ReactNode;
+  renderDecisionContext: (action: ReactNode, linkedMocks: ReadonlyArray<LinkedMock>) => ReactNode;
+  onOpenMock: (index: number) => void;
   context: ReactNode;
   onOpen: (row: Row) => void;
 }) {
@@ -475,7 +483,23 @@ export function ZenOverviewRow({
   const sourceThread = useThreadShell(sourceRef);
   const workspaceRoot = sourceThread?.worktreePath ?? project?.workspaceRoot;
   const selectedMock = mock?.item === top?.key ? mock : null;
-  const openMock = (path: string, title: string) => setMock({ path, title, item: top?.key });
+  const linkedMocks =
+    decision && top
+      ? readLinkedDecisionMocks(
+          [summary ?? top.text, decision.zenContext, ...(decision.options ?? []), decision.url]
+            .filter(Boolean)
+            .join("\n\n"),
+          workspaceRoot,
+        )
+      : [];
+  const openMock = (path: string, title: string) => {
+    const index = linkedMocks.findIndex((entry) => entry.path === path);
+    if (index >= 0) {
+      onOpenMock(index);
+      return;
+    }
+    setMock({ path, title, item: top?.key });
+  };
   const seenResult =
     top !== null &&
     (top.type === "result" || top.type === "failure") &&
@@ -649,7 +673,7 @@ export function ZenOverviewRow({
           item={decision}
           later={later}
           details={details}
-          renderContext={renderDecisionContext}
+          renderContext={(action) => renderDecisionContext(action, linkedMocks)}
         />
       ) : top !== null ? (
         <div

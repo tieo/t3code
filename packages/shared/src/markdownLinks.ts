@@ -1038,6 +1038,19 @@ function visitLinkTails(
   }
 }
 
+export function extractMarkdownLinks(text: string): Array<{ href: string; label: string }> {
+  const links: Array<{ href: string; label: string; offset: number }> = [];
+  const markdown = normalizeLoneCarriageReturns(text);
+  visitLinkTails(markdown, (href, from, _to, start, image) => {
+    if (image) {
+      while ((links.at(-1)?.offset ?? -Infinity) > start) links.pop();
+    }
+    if (href && !image)
+      links.push({ href, label: markdown.slice(start + 1, from - 1), offset: from });
+  });
+  return links.map(({ href, label }) => ({ href, label }));
+}
+
 export function extractMarkdownLinkHrefs(text: string): string[] {
   const hrefs: Array<{ href: string; offset: number }> = [];
   visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {

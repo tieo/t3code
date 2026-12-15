@@ -2,7 +2,7 @@ import type { ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
 import { ArrowUpRightIcon, MessagesSquareIcon, PaperclipIcon, XIcon } from "lucide-react";
 import { useAssetUrlState } from "~/assets/assetUrls";
 import { useOpenItemUrl } from "../infoItems/InfoItemParts";
-import { ZenMockPane } from "./ZenMockPane";
+import { ZenMockPane, type LinkedMock } from "./ZenMockPane";
 import { zenSourceContent, type ZenOverviewRow } from "@t3tools/client-runtime/state/zen-overview";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
@@ -388,6 +388,7 @@ export function ZenDecisionContext({
   onIndexChange,
   onFullChange,
   onOpen,
+  linkedMocks,
 }: {
   row: ZenOverviewRow;
   action: ReactNode;
@@ -398,6 +399,7 @@ export function ZenDecisionContext({
   onIndexChange: (index: number) => void;
   onFullChange: (full: boolean) => void;
   onOpen: () => void;
+  linkedMocks: ReadonlyArray<LinkedMock>;
 }) {
   const gt = useGT();
   const ref = row.top?.subagent?.thread ?? row.thread;
@@ -413,16 +415,31 @@ export function ZenDecisionContext({
     .map((line) => line.trim())
     .filter(Boolean);
   const comparison = examples && examples.length === item.options?.length && examples.length > 1;
+  const pages = [...linkedMocks, ...turn.pages];
+  const hasSource = request || source || comparison || turn.messageItemIds.length > 0 || item.url;
   return (
     <aside
       data-zen-context=""
       className={cn(
         "min-w-0 rounded-2xl sm:col-start-1 sm:row-start-1 sm:row-end-5 sm:p-5",
-        source || request || turn.messageItemIds.length || turn.pages.length || item.url
-          ? "space-y-3 bg-muted/40 p-4"
-          : "sm:space-y-2 sm:bg-muted/40",
+        hasSource || pages.length > 0 ? "space-y-3 bg-muted/40 p-4" : "sm:space-y-2 sm:bg-muted/40",
       )}
     >
+      {linkedMocks.length > 0 ? (
+        <div className="-mx-3 flex h-[min(50dvh,34rem)] min-h-64 flex-col sm:mx-0">
+          <ZenMockPane
+            pinKey={null}
+            environmentId={ref.environmentId}
+            threadRef={ref}
+            pages={pages}
+            index={Math.min(index, pages.length - 1)}
+            full={full}
+            phone={phone}
+            onIndexChange={onIndexChange}
+            onFullChange={onFullChange}
+          />
+        </div>
+      ) : null}
       <div className="flex items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
           <MessagesSquareIcon className="size-4" aria-hidden />
@@ -441,7 +458,7 @@ export function ZenDecisionContext({
           </Button>
         ) : null}
       </div>
-      <div className="space-y-3 wrap-anywhere">
+      <div className="space-y-3 wrap-anywhere empty:hidden">
         {request && request !== source ? (
           <blockquote className="mb-3 border-s-2 border-foreground/20 ps-3">
             <SourceContent row={row} text={request} />
@@ -475,7 +492,7 @@ export function ZenDecisionContext({
         ) : null}
       </div>
       {action}
-      {turn.pages.length ? (
+      {linkedMocks.length === 0 && turn.pages.length ? (
         <div className="flex h-[48dvh] flex-col">
           <ZenMockPane
             pinKey={null}
