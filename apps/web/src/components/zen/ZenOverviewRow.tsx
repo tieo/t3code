@@ -575,6 +575,7 @@ export function ZenOverviewRow({
               cwd={workspaceRoot}
               threadRef={sourceRef}
               onOpenHtmlFile={openMock}
+              onOpenFilePanel={() => onOpen(row)}
               lineBreaks
               preferHtmlLinkLabels
               parseRawHtml={false}
@@ -590,6 +591,7 @@ export function ZenOverviewRow({
           cwd={workspaceRoot}
           threadRef={sourceRef}
           onOpenHtmlFile={openMock}
+          onOpenFilePanel={() => onOpen(row)}
           preferHtmlLinkLabels
           lineBreaks
           parseRawHtml={false}
