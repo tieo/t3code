@@ -103,6 +103,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
   metadata: {
     displayName: "Claude",
     supportsMultipleInstances: true,
+    nativeSignIn: "supported",
+    credentialScope: "per-home",
   },
   configSchema: ClaudeSettings,
   defaultConfig: (): ClaudeSettings => decodeClaudeSettings({}),

@@ -80,6 +80,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, Path.Path> = {
   metadata: {
     displayName: "Pi",
     supportsMultipleInstances: true,
+    credentialScope: "shared",
   },
   usage: piUsageReader,
   configSchema: PiSettings,

@@ -265,6 +265,7 @@ export const OpenCodeDriver: ProviderDriver<
   metadata: {
     displayName: "OpenCode",
     supportsMultipleInstances: true,
+    credentialScope: "shared",
   },
   configSchema: OpenCodeSettings,
   defaultConfig: (): OpenCodeSettings => decodeOpenCodeSettings({}),

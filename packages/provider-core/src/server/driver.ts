@@ -5,6 +5,8 @@ import type {
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
   AcpRegistrySetProviderInput,
+  ProviderCredentialScope,
+  ProviderNativeSignIn,
   ProviderDriverKind,
   ResolvedProviderInstanceEnvironment,
   ProviderInstanceId,
@@ -31,6 +33,14 @@ export interface ProviderDriverMetadata {
   /** Defaults to true; false rejects multiple instances of a global resource. */
   readonly supportsMultipleInstances?: boolean;
   readonly hasDefaultInstance?: boolean;
+  /** Where the native sign-in lives with the driver's default configuration. */
+  readonly credentialScope?: ProviderCredentialScope;
+  readonly nativeSignIn?: ProviderNativeSignIn;
+}
+
+export function acceptsProviderHome(driver: { readonly defaultConfig: () => unknown }): boolean {
+  const defaults = driver.defaultConfig();
+  return typeof defaults === "object" && defaults !== null && "homePath" in defaults;
 }
 
 export type ProviderWorkspaceSnapshot = ServerProvider &

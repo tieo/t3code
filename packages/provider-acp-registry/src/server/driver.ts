@@ -623,6 +623,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     snapshotOmitsDisplayName: true,
     supportsMultipleInstances: true,
     hasDefaultInstance: false,
+    nativeSignIn: "requires-enabled",
   },
   configSchema: AcpRegistrySettings,
   defaultConfig: () => decodeSettings({}),

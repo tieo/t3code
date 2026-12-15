@@ -104,6 +104,7 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
   metadata: {
     displayName: "fx",
     supportsMultipleInstances: true,
+    credentialScope: "shared",
   },
   configSchema: FxSettings,
   defaultConfig: (): FxSettings => decodeFxSettings({}),
