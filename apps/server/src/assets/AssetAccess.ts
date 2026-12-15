@@ -36,7 +36,7 @@ import {
   isProjectFaviconPath,
   PROJECT_FAVICON_FALLBACK_MARKER,
 } from "@t3tools/shared/projectFavicon";
-import { isNetworkPath } from "@t3tools/shared/path";
+import { isHostPath, isNetworkPath } from "@t3tools/shared/path";
 import { MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
@@ -667,7 +667,7 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         yield* HostProcess.HomeDirectory,
       );
       if (!path.isAbsolute(requestedPath)) {
-        if (isNetworkPath(requestedPath)) {
+        if (isHostPath(requestedPath)) {
           return yield* new AssetWorkspaceAssetNotFoundError({
             resource: input.resource,
             checkedPath: requestedPath,
@@ -743,6 +743,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         imageDimensions = finalized.imageDimensions;
         fileRevision = finalized.fileRevision;
         break;
+      }
+      if (isHostPath(hostPath)) {
+        return yield* new AssetWorkspaceAssetNotFoundError({
+          resource: input.resource,
+          checkedPath: hostPath,
+        });
       }
       const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(draftWorkspaceRoot).pipe(
         Effect.mapError(

@@ -417,6 +417,29 @@ describe("AssetAccess", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "does not serve a workspace lookalike for an unmapped drive path",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-unmapped-drive-" });
+        const drivePath = String.raw`Z:\reports\index.html`;
+        yield* fs.writeFileString(path.join(root, drivePath), "workspace lookalike");
+        const threadId = ThreadId.make("thread-1");
+        for (const resource of [
+          { _tag: "media-file", threadId, path: drivePath },
+          { _tag: "draft-workspace-file", cwd: root, path: drivePath },
+        ] as const) {
+          const result = yield* issueAssetUrl({ resource, workspaceRoot: root }).pipe(
+            Effect.provideService(HostProcess.KernelRelease, "linux"),
+            Effect.flip,
+          );
+          expect(result._tag).toBe("AssetWorkspaceAssetNotFoundError");
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("previews draft audio and video from relative workspace paths", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

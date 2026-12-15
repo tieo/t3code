@@ -552,7 +552,7 @@ it.effect("launches an installed editor with platform-safe arguments", () =>
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-const wslpathSpawner = (out: string | undefined) =>
+const wslpathSpawner = (out: string | undefined, args?: readonly string[]) =>
   Layer.succeed(
     ChildProcessSpawner.ChildProcessSpawner,
     ChildProcessSpawner.make((command) =>
@@ -561,6 +561,7 @@ const wslpathSpawner = (out: string | undefined) =>
           throw new Error("Expected a standard command");
         }
         assert.equal(command.command, "wslpath");
+        if (args !== undefined) assert.deepEqual(command.args, args);
         return makeMockDetachedHandle(
           out === undefined ? { exitCode: 1 } : { exitCode: 0, stdout: `${out}\n` },
         );
@@ -598,6 +599,27 @@ it.effect("uses the local WSL mount to resolve shares without a distro environme
     }
   }).pipe(
     Effect.provide(wslpathSpawner("\\\\wsl.localhost\\Ubuntu-24.04\\")),
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provideService(HostProcess.KernelRelease, "6.6.1-microsoft-standard-WSL2"),
+    Effect.provideService(HostProcess.Environment, {}),
+  ),
+);
+
+it.effect.each([
+  { target: String.raw`U:\user\reports\index.html`, mounted: "/mnt/u/user/reports/index.html" },
+  { target: String.raw`R:\shared\reports\index.html`, mounted: "/mnt/r/shared/reports/index.html" },
+  { target: String.raw`Z:\vcs\reports\index.html`, mounted: undefined },
+])("uses the current mount for $target", ({ target, mounted }) =>
+  Effect.gen(function* () {
+    assert.equal(yield* toHostDrivePath(target), mounted ?? target);
+    assert.equal(
+      yield* toHostDrivePath(target).pipe(
+        Effect.provideService(HostProcess.KernelRelease, "linux"),
+      ),
+      target,
+    );
+  }).pipe(
+    Effect.provide(wslpathSpawner(mounted, ["-u", target])),
     Effect.provideService(HostProcess.Platform, "linux"),
     Effect.provideService(HostProcess.KernelRelease, "6.6.1-microsoft-standard-WSL2"),
     Effect.provideService(HostProcess.Environment, {}),

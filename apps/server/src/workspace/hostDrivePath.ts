@@ -32,8 +32,6 @@ const resolveWslShare = Effect.fnUntraced(function* (
   requestedPath: string,
   match: RegExpExecArray,
 ) {
-  const kernel = yield* HostProcess.KernelRelease;
-  if (!kernel.toLowerCase().includes("microsoft")) return requestedPath;
   const distro = WSL_SHARE.exec(yield* translateWslPath("-w", "/"))?.[1];
   if (distro?.toLowerCase() !== match[1]?.toLowerCase()) return requestedPath;
   return `/${(match[2] ?? "").replaceAll("\\", "/").replace(/^\/+/, "")}`;
@@ -51,8 +49,10 @@ export const toHostDrivePath = Effect.fnUntraced(function* (requestedPath: strin
   }
   if (platform !== "linux" || requestedPath.includes("\0")) return requestedPath;
   const share = WSL_SHARE.exec(requestedPath);
+  if (share === null && !isWindowsDrivePath(requestedPath)) return requestedPath;
+  const kernel = yield* HostProcess.KernelRelease;
+  if (!kernel.toLowerCase().includes("microsoft")) return requestedPath;
   if (share !== null) return yield* resolveWslShare(requestedPath, share);
-  if (!isWindowsDrivePath(requestedPath)) return requestedPath;
   const linuxPath = yield* translateWslPath("-u", requestedPath);
   return linuxPath.startsWith("/") ? linuxPath : requestedPath;
 });

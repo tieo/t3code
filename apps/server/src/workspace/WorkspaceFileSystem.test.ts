@@ -287,6 +287,23 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         }),
     );
 
+    it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "does not read a workspace lookalike for an unmapped drive path",
+      () =>
+        Effect.gen(function* () {
+          const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTempDir;
+          const drivePath = String.raw`Z:\reports\index.html`;
+          yield* fs.writeFileString(path.join(cwd, drivePath), "workspace lookalike");
+          const error = yield* service
+            .readFile({ cwd, relativePath: drivePath })
+            .pipe(Effect.provideService(HostProcess.KernelRelease, "linux"), Effect.flip);
+          expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
+        }),
+    );
+
     it.effect("refuses a network path outside the workspace", () =>
       Effect.gen(function* () {
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
