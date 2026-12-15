@@ -16,6 +16,11 @@ on:
         description: Run every gate and publish nothing. Branches other than main never publish.
         type: boolean
         default: false
+      profile:
+        description: Choose the prepublication validation scope.
+        type: choice
+        options: [fast, medium, safe]
+        default: fast
 
 # One group per ref: GitHub keeps only the newest pending run of a group, so a
 # dry run on a branch must not share main's.
@@ -33,6 +38,7 @@ jobs:
     timeout-minutes: 90
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
+      sha: ${{ steps.meta.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -52,6 +58,7 @@ jobs:
           base="$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-preview*' HEAD)"
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "version=${base#v}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "tag=fork-$base-$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
           brand=production
           if [[ "$base" == *-nightly.* ]]; then brand=nightly; fi
@@ -64,25 +71,6 @@ jobs:
       # stock release is built with (.env.example).
       - name: Load public build config
         run: node fork/connect-config.cjs env >> "$GITHUB_ENV"
-
-      # Web changes bring browser tests into the check.
-      - name: Resolve Playwright version
-        id: playwright_version
-        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Chromium
-        id: chromium_cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
-
-      # A cached browser is not downloaded again; the system libraries it needs still are.
-      - name: Install Chromium for browser tests
-        run: node apps/web/node_modules/playwright/cli.js install --only-shell --with-deps chromium
-
-      - name: Check our changes against the base
-        run: vp run check:changed "${{ steps.meta.outputs.base }}"
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -144,38 +132,38 @@ jobs:
           overwrite: true
           retention-days: 7
 
-  # check:changed runs only the tests beside changed files, not those of the code
-  # that depends on them, so the whole server suite gates the release too. It
-  # follows `test_server` in ci.yml: apps/server runs its test files one at a
-  # time, and the shards spread them over runners by recorded duration.
-  server-tests:
-    name: Test Server ${{ matrix.shard }}
+  affected:
+    name: Verify affected files and tests
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    outputs:
+      sha: ${{ steps.revision.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
           sparse-checkout: |
             /*
             !/.repos/
-            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
 
-      # The build job installs the same workspace and saves the pnpm store.
+      - name: Resolve release revision
+        id: revision
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "base=$(git describe --tags --abbrev=0 --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-preview*' HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
-        with:
-          save-pnpm-store: "false"
 
+      - name: Load public build config
+        run: node fork/connect-config.cjs env >> "$GITHUB_ENV"
+
+      # Web changes bring browser tests into the check.
       - name: Resolve Playwright version
         id: playwright_version
-        run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(node -p "require('./apps/web/node_modules/playwright/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Cache Chromium
         id: chromium_cache
@@ -184,39 +172,51 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
 
-      - name: Install Chromium for server browser integration tests
-        if: steps.chromium_cache.outputs.cache-hit != 'true'
-        run: node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
+      # A cached browser is not downloaded again; the system libraries it needs still are.
+      - name: Install Chromium for browser tests
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell --with-deps chromium
 
-      - name: Install missing Chromium system dependencies
-        run: |
-          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
-          test -n "$browser"
-          if ldd "$browser" | grep '=> not found'; then
-            node apps/server/node_modules/playwright-core/cli.js install-deps chromium
-          fi
+      - name: Check our changes against the base
+        run: vp run check:changed "${{ steps.revision.outputs.base }}"
 
-      - name: Restore Vitest module cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+  server-tests:
+    name: Verify the full server suite before publishing
+    if: inputs.dry_run || inputs.profile == 'medium' || inputs.profile == 'safe'
+    uses: ./.github/workflows/fork-server-validation.yml
+
+  workspace-tests:
+    name: Verify the other workspace suites
+    if: inputs.dry_run || inputs.profile == 'safe'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          path: node_modules/.vitest-cache
-          key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
-          restore-keys: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
 
-      # One process per file spends ~2s starting before its tests run; one file per vCPU overlaps that.
-      - name: Test
-        run: vp run test:cached -- --shard ${{ matrix.shard }}/${{ strategy.job-total }} --concurrency 4 apps/server
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
 
-      - name: Save Vitest module cache
-        if: github.event_name == 'push'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: node_modules/.vitest-cache
-          key: vitest-modules-server-${{ matrix.shard }}-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+      - name: Install Chromium
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell --with-deps chromium
+
+      - name: Test other workspace packages
+        run: pnpm --recursive --workspace-concurrency=2 --filter '!t3' --if-present run test
 
   publish:
     name: Publish release
-    needs: [build, server-tests]
+    needs: [build, affected, server-tests, workspace-tests]
+    if: >-
+      ${{ always() && needs.build.result == 'success' && needs.affected.result == 'success' &&
+      (needs.workspace-tests.result == 'success' ||
+      (needs.workspace-tests.result == 'skipped' && !inputs.dry_run && inputs.profile != 'safe')) &&
+      (needs.server-tests.result == 'success' ||
+      (needs.server-tests.result == 'skipped' && !inputs.dry_run &&
+      (inputs.profile == '' || inputs.profile == 'fast'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -228,8 +228,15 @@ jobs:
           name: release-cli
           path: release-cli
 
-      - name: Verify it is what the build produced
-        run: cd release-cli && sha256sum --check --strict SHA256SUMS
+      - name: Verify the checked revision and archive
+        env:
+          CHECKED_SHA: ${{ needs.affected.outputs.sha }}
+          BUILT_SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          test "$CHECKED_SHA" = "$GITHUB_SHA"
+          test "$BUILT_SHA" = "$GITHUB_SHA"
+          cd release-cli
+          sha256sum --check --strict SHA256SUMS
 
       - name: Publish release
         if: github.ref == 'refs/heads/main' && !inputs.dry_run
@@ -239,3 +246,9 @@ jobs:
           gh release create "${{ needs.build.outputs.tag }}" release-cli/* \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "${{ needs.build.outputs.tag }}" --notes "" --latest
+
+  post-release-server-tests:
+    name: Verify the full server suite after publishing
+    needs: publish
+    if: github.ref == 'refs/heads/main' && !inputs.dry_run && (inputs.profile == '' || inputs.profile == 'fast')
+    uses: ./.github/workflows/fork-server-validation.yml

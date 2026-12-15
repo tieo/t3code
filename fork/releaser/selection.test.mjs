@@ -4,7 +4,7 @@ import ci from "../../.github/scripts/ci-changes.cjs";
 import selection from "./selection.cjs";
 
 const { readWorkspace, decide } = ci;
-const { selectSuites } = selection;
+const { releaseProfile, selectSuites } = selection;
 
 const packages = readWorkspace();
 const names = packages.filter((pkg) => pkg.hasTest).map((pkg) => pkg.name);
@@ -16,6 +16,43 @@ function plan(paths, receipt = evidence, workspace = packages) {
     decide,
   });
 }
+
+test("normal releases gate on affected checks and full validation is explicit", () => {
+  NodeAssert.equal(releaseProfile(undefined, false), "fast");
+  NodeAssert.equal(releaseProfile("medium", false), "medium");
+  NodeAssert.equal(releaseProfile("safe", false), "safe");
+  NodeAssert.equal(releaseProfile(undefined, true), "safe");
+  NodeAssert.throws(() => releaseProfile("unknown", false), /--profile/);
+  NodeAssert.throws(() => releaseProfile("fast", true), /--full/);
+});
+
+test("publication requires archive and gate receipts for the same revision and image", () => {
+  const sha = "a".repeat(40);
+  const imageId = "b".repeat(64);
+  const gate = { sha, imageId };
+  const version = "0.1.16-nightly.20261209.5980";
+  const name = `t3-${version}-linux-x64.tar.gz`;
+  const archive = {
+    sha,
+    imageId,
+    version,
+    tag: `fork-v${version}-aaaaaaaa`,
+    files: [name, "SHA256SUMS"],
+  };
+  NodeAssert.equal(selection.archiveFromReceipts(sha, gate, archive), name);
+  NodeAssert.throws(
+    () => selection.archiveFromReceipts(sha, { ...gate, sha: "c".repeat(40) }, archive),
+    /do not match/,
+  );
+  NodeAssert.throws(
+    () => selection.archiveFromReceipts(sha, gate, { ...archive, imageId: "c".repeat(64) }),
+    /do not match/,
+  );
+  NodeAssert.throws(
+    () => selection.archiveFromReceipts(sha, gate, { ...archive, files: [name, "../SHA256SUMS"] }),
+    /do not match/,
+  );
+});
 
 test("a web change keeps the complete web suite and its test consumers", () => {
   NodeAssert.deepEqual(plan([web]).sort(), ["@t3tools/scripts", "@t3tools/web"]);
