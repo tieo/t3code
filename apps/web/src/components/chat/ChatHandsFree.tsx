@@ -10,7 +10,14 @@ import { useEnvironmentSpeechInput } from "~/speech/useEnvironmentSpeechInput";
 import { Button } from "../ui/button";
 import { handsFreeConfirmation } from "./chatHandsFree.logic";
 
-type Phase = "speaking" | "listening" | "transcribing" | "confirming" | "review" | "sending" | "waiting";
+type Phase =
+  | "speaking"
+  | "listening"
+  | "transcribing"
+  | "confirming"
+  | "review"
+  | "sending"
+  | "waiting";
 const EMPTY_DRAFT = { text: "", selection: { start: 0, end: 0 } };
 
 export function ChatHandsFree({
@@ -67,7 +74,11 @@ export function ChatHandsFree({
       text,
       preferences.provider === "off" ? { ...preferences, provider: "system" } : preferences,
       undefined,
-      { onComplete: () => { completed = true; } },
+      {
+        onComplete: () => {
+          completed = true;
+        },
+      },
     );
     return completed && !signal.aborted;
   }
@@ -82,7 +93,8 @@ export function ChatHandsFree({
     await recording.start();
     if (signal.aborted) return "";
     const state = capture.getState();
-    if (state.phase !== "recording") throw new Error(state.error ?? gt`Voice input is not available`);
+    if (state.phase !== "recording")
+      throw new Error(state.error ?? gt`Voice input is not available`);
     await new Promise<void>((resolve) => {
       const began = performance.now();
       let heardAt: number | null = null;
@@ -149,7 +161,8 @@ export function ChatHandsFree({
         if (!message) break;
         setDraft(message);
         setPhase("speaking");
-        if (!(await speak(`${message}\n\n${gt`Say “Send it”, “Try again”, or “Cancel”.`}`, signal))) break;
+        if (!(await speak(`${message}\n\n${gt`Say “Send it”, “Try again”, or “Cancel”.`}`, signal)))
+          break;
         const confirmation = handsFreeConfirmation(await listen(signal, true));
         if (confirmation === "send") {
           await submit(message, signal);
@@ -240,27 +253,46 @@ export function ChatHandsFree({
         className="absolute end-0 top-full flex w-60 flex-col gap-1 rounded-lg border bg-background p-2 shadow-md"
       >
         <div className="flex items-center gap-1">
-          <span role="status" className="min-w-0 flex-1 text-sm">{status}</span>
+          <span role="status" className="min-w-0 flex-1 text-sm">
+            {status}
+          </span>
           {recording.state.phase === "recording" ? (
-            <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Stop recording`} onClick={() => { stopRequested.current = true; }}>
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              aria-label={gt`Stop recording`}
+              onClick={() => {
+                stopRequested.current = true;
+              }}
+            >
               <MicOffIcon />
             </Button>
           ) : null}
           {phase === "review" ? (
-            <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Try again`} onClick={() => {
-              const controller = new AbortController();
-              current.current = controller;
-              void converse(gt`Go ahead with your reply.`, controller.signal);
-            }}>
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              aria-label={gt`Try again`}
+              onClick={() => {
+                const controller = new AbortController();
+                current.current = controller;
+                void converse(gt`Go ahead with your reply.`, controller.signal);
+              }}
+            >
               <RotateCcwIcon />
             </Button>
           ) : null}
           {phase === "review" && draft ? (
-            <Button size="icon-sm" variant="ghost-muted" aria-label={gt`Send`} onClick={() => {
-              const controller = new AbortController();
-              current.current = controller;
-              void submit(draft, controller.signal);
-            }}>
+            <Button
+              size="icon-sm"
+              variant="ghost-muted"
+              aria-label={gt`Send`}
+              onClick={() => {
+                const controller = new AbortController();
+                current.current = controller;
+                void submit(draft, controller.signal);
+              }}
+            >
               <SendIcon />
             </Button>
           ) : null}
