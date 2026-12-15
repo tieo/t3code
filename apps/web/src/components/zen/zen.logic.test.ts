@@ -60,6 +60,27 @@ describe("readDecisionQuestion", () => {
   });
 });
 
+describe("saved Work decision headings", () => {
+  it("keeps a directive separate from its linked recommendation", () => {
+    const summary =
+      "I recommend Reconciliation (85%). [Measured changes](file:///mocks/changes.html)";
+    expect(readDecisionQuestion(`Choose the resource tree layout. ${summary}`)).toEqual({
+      heading: "Choose the resource tree layout.",
+      summary,
+    });
+  });
+
+  it("finds the question after a bare mock path and ignores the status legend", () => {
+    const card =
+      "Chat picker (mock: /mocks/picker-state.html): each model shows its bridge state (? = unknown). Can a limited model still be picked? It would get today's limit error.";
+    expect(readDecisionQuestion(card)).toEqual({
+      heading: "Can a limited model still be picked?",
+      summary:
+        "Chat picker ([picker-state.html](file:///mocks/picker-state.html)): each model shows its bridge state (? = unknown). It would get today's limit error.",
+    });
+  });
+});
+
 describe("zenQueueTitle", () => {
   const item = { key: "card", at: "2026-12-15T08:00:00Z", open: true, tick: null };
 

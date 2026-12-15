@@ -475,8 +475,7 @@ export function ZenOverviewRow({
   const sourceThread = useThreadShell(sourceRef);
   const workspaceRoot = sourceThread?.worktreePath ?? project?.workspaceRoot;
   const selectedMock = mock?.item === top?.key ? mock : null;
-  const openMock = (path: string, title: string) =>
-    setMock({ path, title, item: top?.key });
+  const openMock = (path: string, title: string) => setMock({ path, title, item: top?.key });
   const seenResult =
     top !== null &&
     (top.type === "result" || top.type === "failure") &&

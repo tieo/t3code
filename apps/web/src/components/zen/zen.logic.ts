@@ -55,13 +55,32 @@ export function readOptionLabel(label: string): ZenOptionLabel {
 const sentences = new Intl.Segmenter(undefined, { granularity: "sentence" });
 
 export function readDecisionQuestion(text: string) {
-  const end = text.indexOf("?");
-  if (end < 0 || text.lastIndexOf("?") !== end || /[\n`[]/.test(text.slice(0, end))) return null;
-  const question = sentences.segment(text).containing(end);
-  if (!question || !question.segment.trimEnd().endsWith("?")) return null;
+  const segments = [...sentences.segment(text)];
+  const questions = segments.filter(
+    ({ index, segment }) =>
+      segment.trimEnd().endsWith("?") &&
+      !text
+        .slice(index + segment.length)
+        .trimStart()
+        .startsWith("="),
+  );
+  const first = segments[0];
+  const directive =
+    first && /^(?:Choose|Pick|Select)\s+[^\n.`[]{1,95}\.$/iu.test(first.segment.trim())
+      ? first
+      : undefined;
+  const question = questions.length === 0 ? directive : questions[0];
+  if (questions.length > 1 || !question || /[\n`[]/.test(question.segment.trim())) return null;
   const before = text.slice(0, question.index).trim();
-  const after = text.slice(end + 1).trim();
-  return { heading: question.segment.trim(), summary: [before, after].filter(Boolean).join(" ") };
+  const after = text.slice(question.index + question.segment.length).trim();
+  const summary = [before, after]
+    .filter(Boolean)
+    .join(" ")
+    .replace(
+      /\bmock:\s*(\/(?!\/)[^\r\n()<>[\]?#]+?\.html?)\b/gi,
+      (_, path: string) => `[${path.slice(path.lastIndexOf("/") + 1)}](file://${encodeURI(path)})`,
+    );
+  return { heading: question.segment.trim(), summary };
 }
 
 export function readDecisionDetails(text: string, options: readonly string[]) {
