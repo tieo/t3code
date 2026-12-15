@@ -162,6 +162,7 @@ it.effect.each([
         }),
       ),
       Effect.provideService(HostProcess.Environment, {}),
+      Effect.provideService(HostProcess.KernelRelease, "6.6.1-microsoft-standard-WSL2"),
     );
     assert.deepEqual(
       spawned.map((command) => command.command),
