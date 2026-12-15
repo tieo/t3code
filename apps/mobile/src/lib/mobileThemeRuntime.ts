@@ -6,9 +6,8 @@ import {
 } from "./fontFamilies";
 import { BUILT_IN_THEME_IDS, type BuiltInThemeId } from "@t3tools/shared/themePalettes";
 import {
-  DEFAULT_MOBILE_THEME_ID,
   type MobileThemeAppearance,
-  type MobileThemeId,
+  type MobileThemeChoice,
   type MobileThemeMode,
 } from "./mobileTheme";
 
@@ -45,13 +44,14 @@ const UNIWIND_THEME_NAMES: ReadonlyArray<"light" | "dark" | MobileUniwindThemeNa
   ]),
 ];
 
+/** A custom palette has no stylesheet theme; its scoped variables carry every color. */
 export function getMobileUniwindThemeName(
-  themeId: MobileThemeId,
+  themeId: MobileThemeChoice,
   appearance: MobileThemeAppearance,
 ): MobileUniwindThemeName {
-  return themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you"
-    ? appearance
-    : `${themeId}-${appearance}`;
+  return (BUILT_IN_THEME_IDS as readonly string[]).includes(themeId)
+    ? `${themeId as BuiltInThemeId}-${appearance}`
+    : appearance;
 }
 
 export function createMobileThemeRuntimeOperations(

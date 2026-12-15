@@ -1,4 +1,4 @@
-import type { MobileThemeId, MobileThemeIds } from "../../lib/mobileTheme";
+import type { MobileThemeChoice, MobileThemeId, MobileThemeIds } from "../../lib/mobileTheme";
 import type { ShowcaseScene } from "./nativeShowcaseScene";
 import { isShowcaseNativeContentReady, type ShowcaseRenderSignal } from "./showcaseRenderSignal";
 
@@ -70,7 +70,7 @@ export interface ShowcaseReadinessInput {
   readonly orientationSettled: boolean;
   readonly themeApplied: boolean;
   readonly agentActivityStaged: boolean;
-  readonly themeId: MobileThemeId;
+  readonly themeId: MobileThemeChoice;
   readonly renderSignal: ShowcaseRenderSignal | null;
   /** Counts render-signal changes; a redraw report restarts the settle delay. */
   readonly renderReports: number;
