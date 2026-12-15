@@ -215,8 +215,10 @@ describe("makeManagedServerProvider", () => {
               ],
             }),
           };
-          const defaultOf = (snapshot: ServerProvider) => {
-            const descriptor = snapshot.models[0]?.capabilities?.optionDescriptors?.[0];
+          const otherModel = { ...model, slug: "test-model", name: "Test model" };
+          const defaultOf = (snapshot: ServerProvider, slug = otherModel.slug) => {
+            const descriptor = snapshot.models.find((entry) => entry.slug === slug)?.capabilities
+              ?.optionDescriptors?.[0];
             return descriptor?.type === "select" ? descriptor.currentValue : undefined;
           };
           const provider = yield* makeManagedServerProvider<TestSettings>({
@@ -224,7 +226,8 @@ describe("makeManagedServerProvider", () => {
             getSettings: Effect.succeed({ enabled: true }),
             streamSettings: Stream.empty,
             haveSettingsChanged: () => false,
-            initialSnapshot: () => Effect.succeed({ ...initialSnapshot, models: [model] }),
+            initialSnapshot: () =>
+              Effect.succeed({ ...initialSnapshot, models: [model, otherModel] }),
             checkProvider: Effect.never,
             refreshInterval: "1 hour",
           }).pipe(
@@ -253,7 +256,9 @@ describe("makeManagedServerProvider", () => {
           yield* Ref.set(current, next);
           yield* PubSub.publish(settings, next);
           assert.strictEqual(defaultOf(Array.from(yield* Fiber.join(changes))[0]!), "high");
-          assert.strictEqual(defaultOf(yield* provider.getSnapshot), "high");
+          const snapshot = yield* provider.getSnapshot;
+          assert.strictEqual(defaultOf(snapshot), "high");
+          assert.strictEqual(defaultOf(snapshot, model.slug), "medium");
         }),
       ),
   );
