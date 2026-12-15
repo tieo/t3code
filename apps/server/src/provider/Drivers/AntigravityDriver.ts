@@ -1137,13 +1137,13 @@ export const AntigravityDriver: ProviderDriver<
       readAccountEmail:
         auth.authMethod === "oauth-personal"
           ? usage.accountEmail.pipe(
-              Effect.flatMap((email) =>
-                email
-                  ? Effect.succeed(email)
-                  : readAntigravityAccountEmail(profileDirectory).pipe(
-                      Effect.provideService(FileSystem.FileSystem, fileSystem),
-                      Effect.provideService(Path.Path, path),
-                    ),
+              Effect.filterOrElse(
+                (email) => Boolean(email),
+                () =>
+                  readAntigravityAccountEmail(profileDirectory).pipe(
+                    Effect.provideService(FileSystem.FileSystem, fileSystem),
+                    Effect.provideService(Path.Path, path),
+                  ),
               ),
             )
           : usage.accountEmail,

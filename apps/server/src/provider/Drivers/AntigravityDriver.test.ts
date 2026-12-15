@@ -1448,7 +1448,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     "reports id_token_email from the profile token file without exposing the token",
     () =>
       Effect.gen(function* () {
-        const h = yield* makeHarness();
+        const h = yield* makeHarness({ usageAccess: Effect.succeed(true) });
         const tokenPath = h.path.join(
           h.profileDirectory,
           "antigravity-acp",
