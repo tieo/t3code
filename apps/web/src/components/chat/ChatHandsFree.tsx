@@ -153,7 +153,10 @@ export function ChatHandsFree({
       setError(null);
       setPhase("speaking");
       if (!(await speak(text, signal))) {
-        if (!signal.aborted) throw new Error(gt`Playback unavailable`);
+        if (!signal.aborted) {
+          setError(gt`Playback unavailable`);
+          setPhase("review");
+        }
         return;
       }
       while (!signal.aborted) {
@@ -214,27 +217,23 @@ export function ChatHandsFree({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the stored reply to the exact sent message starts the next spoken turn
   useEffect(() => {
-    if (phase !== "waiting" || reply === undefined) return;
-    if (reply === null) {
-      setError(gt`No reply is ready to read.`);
-      setPhase("review");
-      return;
-    }
-    next(reply);
-  }, [gt, phase, reply]);
+    if (phase === "waiting" && reply != null) next(reply);
+  }, [phase, reply]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- bounds an abandoned or unanswered hands-free turn
   useEffect(() => {
-    if (phase !== "waiting") return;
+    if (phase !== "waiting" || reply === null) return;
     const timeout = window.setTimeout(() => {
       setError(gt`No reply is ready to read.`);
       setPhase("review");
     }, 5 * 60_000);
     return () => clearTimeout(timeout);
-  }, [gt, phase]);
+  }, [gt, phase, reply]);
 
+  const replyFailed = phase === "waiting" && reply === null;
+  const reviewing = phase === "review" || replyFailed;
   const status =
-    error ??
+    (replyFailed ? gt`No reply is ready to read.` : error) ??
     {
       speaking: gt`Speaking`,
       listening: gt`Listening`,
@@ -268,7 +267,7 @@ export function ChatHandsFree({
               <MicOffIcon />
             </Button>
           ) : null}
-          {phase === "review" ? (
+          {reviewing ? (
             <Button
               size="icon-sm"
               variant="ghost-muted"
@@ -282,7 +281,7 @@ export function ChatHandsFree({
               <RotateCcwIcon />
             </Button>
           ) : null}
-          {phase === "review" && draft ? (
+          {reviewing && draft ? (
             <Button
               size="icon-sm"
               variant="ghost-muted"
