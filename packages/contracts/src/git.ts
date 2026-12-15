@@ -418,7 +418,7 @@ export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitC
 }) {
   override get message(): string {
     const reason = this.reason === undefined ? "" : ` (${this.reason})`;
-    return `Git command failed in ${this.operation} (${this.cwd}): ${this.detail}${reason}`;
+    return `Git command failed in ${this.operation}: ${this.detail}${reason} (working directory ${this.cwd})`;
   }
 }
 
