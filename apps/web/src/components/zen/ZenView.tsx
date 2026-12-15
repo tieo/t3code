@@ -41,7 +41,7 @@ import {
 } from "lucide-react";
 import { ZenOverviewRow as TopicRow } from "./ZenOverviewRow";
 import { ZenContext, ZenFollowUp, ZenDecisionContext } from "./ZenContext";
-import { ZenListen } from "./ZenListen";
+import { ZenConversation } from "./ZenConversation";
 import { ZenIndex, useSectionTitle } from "./ZenOverviewPage";
 import { useReading } from "./zenReading";
 import { Button } from "../ui/button";
@@ -527,7 +527,6 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                           <ZenFollowUp key={`reply:${topic.key}`} row={topic} thread={recipient} />
                         </div>
                       ) : null}
-                      <ZenListen id={topic.key} lines={lines} />
                     </div>
                   ) : null}
                 </div>
@@ -547,8 +546,20 @@ export function ZenView({ queueOpen = false }: { queueOpen?: boolean }) {
                 {gt`Undo`}
               </Button>
             ) : null}
-            {card && topic && topic.top?.type !== "secret" ? (
-              <ZenListen key={`listen:${topic.key}`} id={topic.key} lines={lines} />
+            {topic ? (
+              <ZenConversation
+                cardKey={topic.top?.key ?? topic.key}
+                lines={lines}
+                optionCount={
+                  topic.top?.infoItem?.answer === undefined
+                    ? topic.top?.inlineAnswer?.kind === "pick"
+                      ? topic.top.inlineAnswer.options.length
+                      : (topic.top?.options?.length ?? 0)
+                    : 0
+                }
+                canStep={active.length > 1}
+                onStep={step}
+              />
             ) : null}
           </footer>
         ) : null}

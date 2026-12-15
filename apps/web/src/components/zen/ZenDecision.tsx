@@ -1,7 +1,5 @@
 import type { ClientInfoItem } from "@t3tools/client-runtime/state/info-items";
 import type { ZenOverviewRow } from "@t3tools/client-runtime/state/zen-overview";
-import { zenNarration } from "@t3tools/client-runtime/state/zen-overview";
-import { ZenListen } from "./ZenListen";
 import { useGT } from "gt-react";
 import { MessageCircleQuestionIcon, ReplyIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -207,10 +205,7 @@ export function ZenDecision({
             );
           })}
         </div>
-        <div className="flex flex-wrap items-center gap-y-2">
-          {later}
-          <ZenListen id={row.key} lines={zenNarration(row)} />
-        </div>
+        <div className="flex flex-wrap items-center gap-y-2">{later}</div>
         {asking && thread ? (
           <div className="flex rounded-2xl border bg-popover px-3 py-2">
             <ZenFollowUp row={row} thread={thread} />
