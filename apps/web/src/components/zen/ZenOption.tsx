@@ -103,7 +103,7 @@ export function ZenOption({
           disabled={disabled}
           onClick={onSelect}
           className={cn(
-            "grid min-h-14 w-full grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border px-4 py-3.5 text-start outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset lg:min-h-15 lg:py-4 [@media(max-height:700px)]:min-h-11.5 [@media(max-height:700px)]:py-2.5",
+            "grid min-h-14 w-full grid-cols-[1.5rem_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border px-4 py-3.5 text-start outline-none transition-colors duration-150 data-zen-speaking:ring-2 data-zen-speaking:ring-ring focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset lg:min-h-15 lg:py-4 [@media(max-height:700px)]:min-h-11.5 [@media(max-height:700px)]:py-2.5",
             recommended ? "border-border bg-foreground/[0.035]" : "border-border/60",
             state === "idle" &&
               !disabled &&
