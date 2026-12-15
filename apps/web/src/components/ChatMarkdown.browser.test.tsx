@@ -3,7 +3,7 @@ import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import "../index.css";
@@ -702,21 +702,13 @@ describe("ChatMarkdown workspace file opens", () => {
       using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
       await act(() => link.dispatchEvent(primaryClick));
       expect(primaryClick.defaultPrevented).toBe(true);
+      const panelPath = kind === "workspace-file" ? "mocks/analysis-history-and-diff.html" : path;
       await vi.waitFor(() =>
-        expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, path, undefined),
+        expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, panelPath, undefined),
       );
 
-      await act(() =>
-        link.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, button: 2 })),
-      );
-      const item = await vi.waitFor(() => {
-        const match = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-          (element) => element.textContent?.trim() === "Open in new tab",
-        );
-        expect(match).toBeDefined();
-        return match!;
-      });
-      await act(() => item.click());
+      await page.elementLocator(link).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Open in new tab" }).click();
 
       expect(openTab).toHaveBeenCalledOnce();
       await vi.waitFor(() => expect(followLink).toHaveBeenCalledOnce());
