@@ -43,6 +43,10 @@
       "types": "./src/server/collectStreamText.ts",
       "import": "./src/server/collectStreamText.ts"
     },
+    "./server/contextPrefixEvidence": {
+      "types": "./src/server/contextPrefixEvidence.ts",
+      "import": "./src/server/contextPrefixEvidence.ts"
+    },
     "./server/driver": {
       "types": "./src/server/driver.ts",
       "import": "./src/server/driver.ts"
