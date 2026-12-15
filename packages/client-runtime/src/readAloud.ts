@@ -496,7 +496,9 @@ export function createReadAloudController(
       fromWord = false,
       keepPaused = false,
       responseAt,
+      onComplete,
     }: {
+      onComplete?: () => void;
       fromWord?: boolean;
       keepPaused?: boolean;
       responseAt?: number | undefined;
@@ -602,7 +604,10 @@ export function createReadAloudController(
         dispose(next);
         playback = null;
       }
-      if (active === owner) release();
+      if (active === owner) {
+        release();
+        onComplete?.();
+      }
     } catch (error) {
       if (active !== owner) return;
       release();
