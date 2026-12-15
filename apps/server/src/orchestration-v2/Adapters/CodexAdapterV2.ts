@@ -158,7 +158,11 @@ import {
   boundProviderEventForLogging,
   shouldPersistProviderEvent,
 } from "../../provider/EventNdjsonLogger.ts";
-import { makeContextPrefixReporter } from "@t3tools/provider-core/server/contextPrefixEvidence";
+import {
+  isFreshContextPrefixTurn,
+  makeContextPrefixReporter,
+  observeSubmittedHandoff,
+} from "@t3tools/provider-core/server/contextPrefixEvidence";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { field } from "../unknownField.ts";
 import {
@@ -9149,17 +9153,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const started = yield* client
               .request("turn/start", { ...turnStartParams, input })
               .pipe(withAppServerDeadline("turn/start"));
-            if (
-              prefixLogger !== undefined &&
-              turnInput.nativeThreadHasTurns !== true &&
-              turnInput.providerTurnOrdinal === 1 &&
-              turnInput.resume !== true
-            ) {
-              yield* reportContextPrefix(
+            if (prefixLogger !== undefined && isFreshContextPrefixTurn(turnInput)) {
+              const handoffContext = observeSubmittedHandoff(
                 turnInput,
-                "fresh-session",
-                observeCodexSubmittedPrefix(turnStartParams.additionalContext),
+                input.flatMap((part) => (part.type === "text" ? [part.text] : [])),
               );
+              yield* reportContextPrefix(turnInput, "fresh-session", {
+                ...observeCodexSubmittedPrefix(turnStartParams.additionalContext),
+                ...(handoffContext === undefined ? {} : { handoffContext }),
+              });
             }
             const previousTurn =
               previousTurns.get(started.turn.id) ??

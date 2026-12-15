@@ -13376,7 +13376,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 : undefined;
             context.compactionTokens = afterTokenCount;
             if (afterTokenCount !== undefined) yield* emitContextUsage(context, afterTokenCount);
-            yield* reportContextPrefix(context.input, "after-compaction", {}, afterTokenCount);
+            yield* reportContextPrefix(
+              context.input,
+              "after-compaction",
+              {},
+              {
+                compactionItemId: compaction.id,
+                ...(afterTokenCount === undefined
+                  ? {}
+                  : { reportedContextTokens: afterTokenCount }),
+              },
+            );
             yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CLAUDE_PROVIDER,
