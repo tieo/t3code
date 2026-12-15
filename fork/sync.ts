@@ -537,14 +537,18 @@ function main(): void {
   }
 
   // Overlap watch: new upstream PRs, issues and discussions matching a change's words.
-  const changes = readJson<{
-    changes: {
-      id: string;
-      terms: string[];
-      // A change not yet put upstream names its plan and, once filed, the issue to watch.
-      upstream?: string[] | { plan: string; issue: string | null };
-    }[];
-  }>(NodePath.join(repo, "fork/changes.json"), { changes: [] }).changes;
+  const watchPathOnMain = "fork/changes.json";
+  const changes = git("ls-tree", "--name-only", mainSha, "--", watchPathOnMain)
+    ? (
+        JSON.parse(git("show", `${mainSha}:${watchPathOnMain}`)) as {
+          changes: {
+            id: string;
+            terms: string[];
+            upstream?: string[] | { plan: string; issue: string | null };
+          }[];
+        }
+      ).changes
+    : [];
   const linkedChanges = changes.map((change) => ({
     id: change.id,
     upstream: Array.isArray(change.upstream)
