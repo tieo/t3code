@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } fro
 import { useGT } from "gt-react";
 import {
   HeadphonesIcon,
+  MicIcon,
   PauseIcon,
   PlayIcon,
   SkipBackIcon,
@@ -23,6 +24,7 @@ export function ZenConversation({
   canNext = canStep,
   onStep,
   onClose,
+  onHandsFree,
   placement = "inline",
 }: {
   readonly cardKey: string;
@@ -33,6 +35,7 @@ export function ZenConversation({
   readonly canNext?: boolean;
   readonly onStep: (direction: Direction) => void;
   readonly onClose?: () => void;
+  readonly onHandsFree?: (() => void) | undefined;
   readonly placement?: "inline" | "under-trigger";
 }) {
   const gt = useGT();
@@ -190,6 +193,19 @@ export function ZenConversation({
       >
         <SkipForwardIcon />
       </Button>
+      {onHandsFree ? (
+        <Button
+          size="icon-sm"
+          variant="ghost-muted"
+          aria-label={gt`Start hands-free`}
+          onClick={() => {
+            readAloudController.interrupt(id, "stop");
+            onHandsFree();
+          }}
+        >
+          <MicIcon />
+        </Button>
+      ) : null}
       <Button
         size="icon-sm"
         variant="ghost-muted"
