@@ -1141,11 +1141,12 @@ function trailingProviderFailures(
     const failedAtMs = DateTime.toEpochMillis(run.completedAt ?? run.requestedAt);
     newestFailedAtMs ??= failedAtMs;
     if (newestFailedAtMs - failedAtMs > FAILURE_RETRY_STREAK_WINDOW_MS) break;
-    const failureClass = latestRootProviderFailure(run, projection.turnItems)?.class;
+    const failure = latestRootProviderFailure(run, projection.turnItems);
     if (
-      failureClass === undefined ||
-      failureClass === "validation_error" ||
-      failureClass === "usage_limit"
+      failure == null ||
+      failure.class === "validation_error" ||
+      failure.class === "usage_limit" ||
+      isOversizedProviderRequest(failure)
     )
       break;
     count += 1;
@@ -10225,7 +10226,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const failure = latestRootProviderFailure(latestRun, projection.turnItems);
       const sentByPerson = command.createdBy === "user" && command.scheduledTaskId === undefined;
-      if (!sentByPerson && isOversizedProviderRequest(failure)) {
+      if (!sentByPerson && !freshContext && isOversizedProviderRequest(failure)) {
         return { run: latestRun, reason: "failure" as const };
       }
       if (failure?.class !== "usage_limit" || failure.resetAt == null) return undefined;
