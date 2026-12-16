@@ -10,15 +10,16 @@ test(
     const project = await t3.project("demo", {
       ".reports/report.html": "<!doctype html><html><body><h1>Quarterly report</h1></body></html>",
     });
-    const thread = await t3.thread({ project, title: "Review report", messages: ["Start"] });
+    const thread = await t3.thread({
+      project,
+      title: "Review report",
+      messages: ["Open [report.html](./.reports/report.html)"],
+    });
     await t3.open(thread);
-    await screen.getByTestId("composer-editor").waitFor({ timeout: 60_000 });
-
-    await browser.keyboard.press("Control+p");
-    await screen.getByPlaceholder("Search files…").fill("report.html");
-    await expect(screen.getByRole("option", "report.html", { exact: false })).toBeVisible();
-    await browser.keyboard.press("Enter");
-    await expect(screen.getByPlaceholder("Search files…")).not.toBeVisible();
+    const message = screen.getByRole("button", /^Agent Open/);
+    await message.waitFor({ timeout: 60_000 });
+    await message.tap();
+    await screen.getByRole("link", /^report\.html/).tap();
 
     const report = browser.frameLocator('iframe[title=".reports/report.html"]');
     try {
