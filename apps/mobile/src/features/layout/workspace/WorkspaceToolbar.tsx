@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../../state/active-new-task";
 import { Toolbar } from "../../../components/ui/Toolbar";
@@ -246,7 +247,11 @@ export function WorkspaceToolbar(props: {
             : null}
           {selectedTab === "threads" ? (
             <Toolbar.Button
-              accessibilityLabel={gt`Zen overview, ${{ count: zenCount }} waiting`}
+              accessibilityLabel={
+                Platform.OS === "android"
+                  ? gt`Agenda`
+                  : gt`Zen overview, ${{ count: zenCount }} waiting`
+              }
               icon="water.waves"
               onPress={openZenOverview}
             />

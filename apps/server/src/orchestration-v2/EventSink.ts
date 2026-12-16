@@ -15,6 +15,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { isUnheldQueuedRun, makeQueuedMessageIntake } from "./QueuedMessageIntake.ts";
+import { installAgendaSchema } from "../agenda/Schema.ts";
+import { captureAgendaSource } from "../agenda/Intake.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -295,6 +297,7 @@ const layerBase: Layer.Layer<
   EventSinkV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    yield* installAgendaSchema(sql).pipe(Effect.orDie);
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -498,6 +501,16 @@ const layerBase: Layer.Layer<
         yield* Effect.forEach(storedEvents, (stored) => projectionStore.apply(stored.event), {
           concurrency: 1,
         });
+        for (const stored of storedEvents) {
+          if (
+            stored.event.type === "transcript.edited" ||
+            (stored.event.type === "turn-item.updated" &&
+              stored.event.payload.type === "dynamic_tool" &&
+              stored.event.payload.status === "completed") ||
+            (stored.event.type === "message.updated" && !stored.event.payload.streaming)
+          )
+            yield* captureAgendaSource(sql, stored);
+        }
         const sequence = storedEvents.at(-1)?.sequence;
         if (sequence !== undefined) {
           const batch = yield* CurrentProviderBatch;

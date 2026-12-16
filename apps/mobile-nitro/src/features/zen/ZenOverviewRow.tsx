@@ -73,7 +73,7 @@ function useMinuteNow(): number {
   return useSecondClock(true, (ms) => Math.floor(ms / 60_000) * 60_000);
 }
 
-function Tick(props: { readonly tick: ZenRowItem["tick"] }) {
+export function Tick(props: { readonly tick: ZenRowItem["tick"] }) {
   const theme = useTheme();
   if (props.tick === null) return null;
   return (
@@ -459,9 +459,11 @@ export function ActControls(props: { readonly item: ZenRowItem }) {
 }
 
 /** A sign-in that closed unanswered: ask the session for it again, or let it go. */
-function LapsedSecretControls(props: { readonly item: ZenRowItem }) {
+export function LapsedSecretControls(props: {
+  readonly info: Pick<NonNullable<ZenRowItem["infoItem"]>, "environmentId" | "itemId">;
+}) {
   const m = useMessages();
-  const info = props.item.infoItem!;
+  const { info } = props;
   const canOperate = useOperate(info.environmentId);
   const [sent, setSent] = useState<"retry" | "dismiss" | null>(null);
   const run = (which: "retry" | "dismiss") => {
@@ -532,20 +534,31 @@ function RequestControls({
   readonly row: ZenOverviewRow;
   readonly item: ZenRowItem;
 }) {
-  const m = useMessages();
   const actions = useContext(ZenRowActionsContext);
-  const thread = item.subagent?.thread ?? row.thread;
+  return (
+    <RuntimeRequestControls
+      item={item}
+      thread={item.subagent?.thread ?? row.thread}
+      open={() => actions.openThread(row)}
+    />
+  );
+}
+
+export function RuntimeRequestControls({
+  thread,
+  item,
+  open,
+}: {
+  thread: ZenOverviewRow["thread"];
+  item: ZenRowItem;
+  open: () => void;
+}) {
+  const m = useMessages();
   const canOperate = useOperate(thread.environmentId);
   const responding = useAtomValue(respondingRequestsAtom);
   const { requestId, inlineAnswer: answer } = item;
   if (requestId === undefined || !answer?.live || answer.options?.length === 0) {
-    return (
-      <Button
-        label={m(msg("Open thread"))}
-        tone="primary"
-        onPress={() => actions.openThread(row)}
-      />
-    );
+    return <Button label={m(msg("Open thread"))} tone="primary" onPress={open} />;
   }
   const send = async (response: Parameters<typeof respondFromShell>[2]) => {
     const result = await respondFromShell(thread, requestId, response);
@@ -597,7 +610,7 @@ function Controls(props: { readonly row: ZenOverviewRow; readonly item: ZenRowIt
       return item.infoItem === undefined ? (
         <SecretControls row={row} />
       ) : (
-        <LapsedSecretControls key={item.key} item={item} />
+        <LapsedSecretControls key={item.key} info={item.infoItem} />
       );
     case "approval":
     case "question":

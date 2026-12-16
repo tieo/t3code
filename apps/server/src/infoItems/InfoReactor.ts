@@ -4,6 +4,7 @@
 // run.updated, and the check runs on the text generation model the user chose.
 import {
   CommandId,
+  type ChatAttachment,
   type InfoItem,
   type InfoItemId,
   isListedThreadLineage,
@@ -24,6 +25,7 @@ import * as Stream from "effect/Stream";
 
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
+import { OrchestrationEventStore } from "../persistence/OrchestrationEventStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import {
@@ -113,8 +115,40 @@ export const explainDecision = Effect.fn("InfoReactor.explainDecision")(function
   return { text, model: (result.ranOn ?? textGenerationModelSelection).model };
 }, Effect.scoped);
 
+// The command receipt and message identity survive a restart between dispatch and acknowledgement.
+export const deliverAnswer = Effect.fn("InfoReactor.deliverAnswer")(function* (
+  infos: InfoItems.InfoItems["Service"],
+  engine: Orchestrator.OrchestratorV2["Service"],
+  answer: {
+    itemId: InfoItemId;
+    threadId: ThreadId;
+    text: string;
+    attachments: readonly ChatAttachment[];
+  },
+) {
+  const { itemId, threadId, text } = answer;
+  yield* engine
+    .dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`server:info-answer:${itemId}`),
+      threadId,
+      messageId: MessageId.make(`message:info-answer:${itemId}`),
+      text,
+      attachments: answer.attachments,
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "server",
+    })
+    .pipe(
+      Effect.timeout("30 seconds"),
+      Effect.tapError(() => infos.settleDelivery(itemId, false)),
+    );
+  yield* infos.settleDelivery(itemId, true);
+});
+
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
+  const events = yield* OrchestrationEventStore;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const infos = yield* InfoItems.InfoItems;
   const textGeneration = yield* TextGeneration.TextGeneration;
@@ -420,6 +454,16 @@ const make = Effect.gen(function* () {
   });
 
   const sweep = Effect.fn("InfoReactor.sweep")(function* () {
+    yield* Effect.forEach(
+      yield* infos.pendingAnswers(),
+      (answer) =>
+        deliverAnswer(infos, engine, answer).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logError("answer delivery failed", { itemId: answer.itemId, cause }),
+          ),
+        ),
+      { concurrency: 4, discard: true },
+    );
     yield* infos.endPastPhoneSteps();
     yield* infos.sweepStale();
     yield* alertOverdue();
@@ -429,13 +473,40 @@ const make = Effect.gen(function* () {
   const start: InfoReactor["Service"]["start"] = Effect.fn("InfoReactor.start")(function* () {
     const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) =>
-        (event.type === "run.updated" && event.payload.status === "completed") ||
-        event.type === "thread.archived" ||
-        event.type === "thread.unarchived" ||
-        event.type === "thread.deleted"
-          ? threadReactions.run(event.threadId, handle(event))
-          : Effect.void,
+      Stream.runForEach(
+        Stream.unwrap(
+          events.latestApplicationSequence.pipe(
+            Effect.map((afterSequence) => events.streamApplicationEvents({ afterSequence })),
+          ),
+        ),
+        (stored) => {
+          if ("aggregateKind" in stored)
+            return stored.type === "project.deleted" ||
+              (stored.type === "project.meta-updated" && stored.payload.archivedAt !== undefined)
+              ? Effect.asVoid(infos.notifyAgenda())
+              : Effect.void;
+          const { event } = stored;
+          const wake =
+            event.type === "run.updated" ||
+            (event.type === "run.created" && event.payload.queueHeld === true) ||
+            event.type === "transcript.edited" ||
+            (event.type === "turn-item.updated" &&
+              event.payload.type === "dynamic_tool" &&
+              event.payload.status === "completed") ||
+            (event.type === "message.updated" && !event.payload.streaming) ||
+            event.type === "thread.metadata-updated" ||
+            event.type === "thread.archived" ||
+            event.type === "thread.unarchived" ||
+            event.type === "thread.deleted";
+          const handleThread =
+            (event.type === "run.updated" && event.payload.status === "completed") ||
+            event.type === "thread.archived" ||
+            event.type === "thread.unarchived" ||
+            event.type === "thread.deleted"
+              ? threadReactions.run(event.threadId, handle(event))
+              : Effect.void;
+          return wake ? Effect.andThen(infos.notifyAgenda(), handleThread) : handleThread;
+        },
       ).pipe(
         Effect.catchCause((cause) => Effect.logWarning("info turn end stream failed", { cause })),
       ),

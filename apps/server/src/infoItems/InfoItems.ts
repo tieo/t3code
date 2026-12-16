@@ -1,7 +1,17 @@
 // What agents tell the user through `tell_user`, and what became of it: delivered to a client,
 // seen on screen, done. Plain rows like open items, not orchestration events. A read is recorded
 // here and never wakes an agent; agents see it in the results of their next calls.
+import { installAgendaSchema } from "../agenda/Schema.ts";
+import { makeCandidateReview } from "../agenda/Review.ts";
+import { installAgendaChanges } from "../agenda/Changes.ts";
 import {
+  cardAnswerText,
+  ChatAttachment,
+  type InfoItemsAnswerInput,
+  type AgendaSourceInput,
+  type AgendaSubscribeInput,
+  AgendaItem,
+  type AgendaPage,
   type InfoItem,
   InfoItemEtaChange,
   InfoItemEtaKind,
@@ -317,14 +327,25 @@ export class InfoItems extends Context.Service<
     readonly markDone: (
       itemIds: ReadonlyArray<InfoItemId>,
     ) => Effect.Effect<number, InfoItemsStorageError>;
-    /**
-     * Records the option the user picked, or the words they typed instead; the caller hands it to
-     * the thread. The question is the card's text as it stands in this call, which is what the
-     * user answered, so it comes back with the answer.
-     */
+    /** The immutable outbound message survives interruption after an answer commits. */
+    readonly pendingAnswers: (itemId?: InfoItemId) => Effect.Effect<
+      ReadonlyArray<{
+        itemId: InfoItemId;
+        threadId: ThreadId;
+        text: string;
+        attachments: readonly ChatAttachment[];
+      }>,
+      InfoItemsStorageError
+    >;
+    readonly settleDelivery: (
+      itemId: InfoItemId,
+      delivered: boolean,
+    ) => Effect.Effect<void, InfoItemsStorageError>;
+    /** A decision and the delivery of its reply commit atomically. */
     readonly answer: (
       itemId: InfoItemId,
-      choice: { readonly option: string } | { readonly reply: string },
+      choice: { readonly option: string; readonly note?: string } | { readonly reply: string },
+      uploads?: InfoItemsAnswerInput["uploads"],
     ) => Effect.Effect<
       {
         readonly threadId: ThreadId | null;
@@ -340,6 +361,16 @@ export class InfoItems extends Context.Service<
       itemId: InfoItemId,
     ) => Effect.Effect<string, InfoItemsStorageError | InfoItemRefusedError>;
     readonly listLive: () => Effect.Effect<InfoItemsListResult, InfoItemsStorageError>;
+    readonly agendaSource: (
+      input: AgendaSourceInput,
+    ) => Effect.Effect<string | null, InfoItemsStorageError>;
+    readonly watchCandidates: ReturnType<typeof makeCandidateReview>["watchCandidates"];
+    readonly readCandidates: ReturnType<typeof makeCandidateReview>["readCandidates"];
+    readonly decideCandidate: ReturnType<typeof makeCandidateReview>["decideCandidate"];
+    readonly notifyAgenda: () => Effect.Effect<boolean>;
+    readonly subscribeAgenda: (
+      options?: AgendaSubscribeInput,
+    ) => Stream.Stream<AgendaPage, InfoItemsStorageError>;
     readonly subscribeLive: () => Stream.Stream<InfoItemsLiveEvent, InfoItemsStorageError>;
     /** What became of each item answering these open items, newest first. */
     readonly statesAbout: (
@@ -471,6 +502,7 @@ const make = Effect.gen(function* () {
   const storageError = (operation: string) => (cause: unknown) =>
     new InfoItemsStorageError({ operation, cause });
   const changes = yield* PubSub.sliding<void>(1);
+  const sources = yield* PubSub.sliding<void>(1);
   let version = 0;
   const changed = Effect.suspend(() => {
     version += 1;
@@ -489,6 +521,9 @@ const make = Effect.gen(function* () {
     sql`CREATE INDEX IF NOT EXISTS info_items_key_idx ON info_items(key, replaced_by)`,
     sql`CREATE INDEX IF NOT EXISTS info_items_about_idx ON info_items(about_item_id)`,
     sql`CREATE INDEX IF NOT EXISTS info_items_created_idx ON info_items(created_at)`,
+    sql`CREATE TABLE IF NOT EXISTS info_answer_outbox (
+      item_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, text TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0
+    )`,
     sql`CREATE TABLE IF NOT EXISTS info_turns (
       run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, model TEXT NOT NULL,
       ended_at TEXT NOT NULL, told INTEGER NOT NULL, last_message TEXT NOT NULL,
@@ -583,6 +618,16 @@ const make = Effect.gen(function* () {
     ],
     { concurrency: 1 },
   ).pipe(Effect.mapError(storageError("index the tables of")));
+
+  const deliveryColumns = yield* sql<{ name: string }>`PRAGMA table_info(info_answer_outbox)`.pipe(
+    Effect.mapError(storageError("read delivery columns")),
+  );
+  if (!deliveryColumns.some((column) => column.name === "attachments_json"))
+    yield* sql`ALTER TABLE info_answer_outbox ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'`.pipe(
+      Effect.mapError(storageError("add delivery attachments")),
+    );
+  yield* installAgendaSchema(sql).pipe(Effect.mapError(storageError("initialize Agenda in")));
+  yield* installAgendaChanges(sql).pipe(Effect.mapError(storageError("index Agenda changes in")));
 
   const columns = sql`
     item_id AS "itemId", kind, text, source, thread_id AS "threadId",
@@ -867,7 +912,20 @@ const make = Effect.gen(function* () {
       Effect.mapError(storageError(operation)),
     );
   const markDelivered = mark("markDelivered", "delivered_at");
-  const markSeen = mark("markSeen", "seen_at");
+  const markCardSeen = mark("markSeen", "seen_at");
+  const markSeen = Effect.fn("InfoItems.markSeen")(function* (ids: ReadonlyArray<InfoItemId>) {
+    const jobIds = ids.filter((id) => id.startsWith("info:job:"));
+    if (!jobIds.length) return yield* markCardSeen(ids);
+    const receipts = yield* sql<{
+      item_id: InfoItemId;
+    }>`UPDATE agenda_jobs SET seen_at=${yield* now}
+      WHERE item_id IN ${sql.in(jobIds)} AND ended_at IS NOT NULL AND seen_at IS NULL RETURNING item_id`.pipe(
+      Effect.mapError(storageError("acknowledge a job in")),
+    );
+    if (receipts.length) yield* PubSub.publish(sources, undefined);
+    const seen = new Set(receipts.map((r) => r.item_id));
+    return receipts.length + (yield* markCardSeen(ids.filter((id) => !seen.has(id))));
+  });
   const markDone = mark("markDone", "done_at");
 
   const availableCard = sql.and([
@@ -886,13 +944,222 @@ const make = Effect.gen(function* () {
               AND (owner.archived_at IS NOT NULL OR owner.deleted_at IS NOT NULL)
           )`,
   ]);
+  const agendaSource = Effect.fn("InfoItems.agendaSource")(function* ({
+    requestId,
+    threadId,
+    messageId,
+    sourceRevision,
+  }: AgendaSourceInput) {
+    const rows = yield* sql<{ text: string | null }>`
+      SELECT CASE WHEN r.target IS NULL THEN substr(json_extract(m.payload_json,'$.text'),1,1200)
+        ELSE substr(o.text,1,1200) END AS text FROM open_items o
+      LEFT JOIN agenda_reviews r ON r.target=o.item_id AND r.action='create'
+      JOIN orchestration_v2_projection_messages m ON m.thread_id=COALESCE(o.source_thread_id,o.asker_thread_id) AND m.message_id=o.source_message_id
+      JOIN orchestration_v2_projection_threads t ON t.thread_id=m.thread_id
+      LEFT JOIN agenda_intake a ON a.thread_id=m.thread_id AND a.message_id=m.message_id
+      WHERE a.sequence IS ${sourceRevision} AND o.item_id=${requestId} AND m.thread_id=${threadId} AND m.message_id=${messageId}
+        AND ((r.target IS NULL AND m.role='user') OR
+          (r.sequence=a.sequence AND r.thread_id=m.thread_id AND r.message_id=m.message_id AND a.revision=m.updated_at AND m.role=a.role))
+        AND m.streaming=0 AND t.deleted_at IS NULL AND t.archived_at IS NULL
+      LIMIT 1
+    `.pipe(Effect.mapError(storageError("read Agenda source from")));
+    return rows[0]?.text ?? null;
+  });
+
+  const decodeVisuals = Schema.decodeUnknownEffect(
+    Schema.fromJsonString(AgendaItem.fields.visuals),
+  );
+  const agendaRows = Effect.fn("InfoItems.agendaRows")(
+    function* (after: number | null) {
+      const [watermark] = yield* sql<{
+        sequence: number;
+      }>`SELECT COALESCE(MAX(sequence),0) AS sequence FROM agenda_changes`;
+      const sequence = watermark!.sequence;
+      if (after === sequence) return { items: [], changedIds: [], sequence };
+      const dirty = sql`SELECT item_id FROM agenda_changes WHERE sequence>${after}
+      UNION SELECT item_id FROM info_items WHERE about_item_id IN (
+        SELECT item_id FROM agenda_changes WHERE sequence>${after}
+      )`;
+      const changedIds = after === null ? [] : yield* sql<{ item_id: string }>`${dirty}`;
+      const filter = after === null ? sql`` : sql`AND item_id IN (${dirty})`;
+      const rows = yield* sql<
+        Omit<AgendaItem, "options" | "visuals" | "eta" | "etaKind"> &
+          Pick<Row, "eta" | "etaKind" | "seenAt" | "deliveredAt" | "doneAt"> & {
+            cardId: string | null;
+            optionsJson: string | null;
+            visualsJson: string | null;
+          }
+      >`
+      WITH evidence AS (
+        SELECT item_id AS id, 'request' AS kind, text, COALESCE(last_progress_at,created_at) AS at,
+          COALESCE(blocked_on_thread_id,asker_thread_id) AS owner, item_id AS request, NULL AS context, NULL AS optionsJson, NULL AS url, NULL AS step
+        FROM open_items WHERE closed_at IS NULL ${filter}
+        UNION ALL
+        SELECT 'held:'||r.run_id,'held',t.title,COALESCE(json_extract(r.payload_json,'$.queueHeldAt'),r.requested_at),
+          r.thread_id,NULL,NULL,NULL,NULL,NULL
+        FROM orchestration_v2_projection_runs r JOIN orchestration_v2_projection_threads t ON t.thread_id=r.thread_id
+        -- SQLite uses the partial recovery index only with its full status predicate.
+        WHERE r.status='queued' AND r.status IN ('queued','preparing','starting','running','waiting')
+          AND t.deleted_at IS NULL AND t.archived_at IS NULL AND json_extract(r.payload_json,'$.queueHeld') IS 1
+          ${after === null ? sql`` : sql`AND 'held:'||r.run_id IN (${dirty})`}
+        UNION ALL
+        SELECT item_id,kind,text,created_at,thread_id,about_item_id,zen_context,options_json,url,step
+        FROM info_items WHERE ${availableCard} ${filter} AND is_end = 0 AND done_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM agenda_jobs job WHERE job.item_id=info_items.item_id)
+          AND source != 'inferred' AND withdrawn_at IS NULL AND answer IS NULL
+          AND (kind IN ('decide','act','status','secret') OR (kind IN ('result','failure') AND seen_at IS NULL))
+        UNION ALL
+        SELECT item_id,CASE state WHEN 'running' THEN 'status' WHEN 'exited' THEN 'result' ELSE 'failure' END,
+         label,COALESCE(ended_at,created_at),thread_id,NULL,NULL,NULL,NULL,NULL FROM agenda_jobs WHERE seen_at IS NULL ${filter}
+        UNION ALL
+        SELECT item_id,CASE WHEN failures=0 THEN 'status' ELSE 'failure' END,text,done_at,
+         thread_id,about_item_id,NULL,NULL,NULL,NULL
+        FROM info_items JOIN (SELECT item_id,failures FROM info_answer_outbox) USING(item_id)
+        WHERE 1=1 ${filter}
+      )
+      SELECT e.id,e.kind,substr(e.text,1,4001) AS text,e.at,e.owner AS "threadId",
+        t.project_id AS "projectId",t.title,e.request AS "requestId",e.context,e.optionsJson,e.url,e.step,
+        CASE WHEN e.kind='decide' AND t.thread_id IS NOT NULL THEN (
+         SELECT json_group_array(json_object('attachmentId',attachment_id,'title',title,'height',height))
+          FROM (SELECT attachment_id,title,height FROM agenda_visuals WHERE decision=e.id AND thread_id=e.owner ORDER BY ordinal LIMIT 24)
+        ) END AS "visualsJson",
+        j.state AS "jobState",j.exit_code AS "exitCode",
+        card.item_id AS "cardId",card.eta,card.eta_kind AS "etaKind",
+        card.seen_at AS "seenAt",card.delivered_at AS "deliveredAt",card.done_at AS "doneAt",
+        (SELECT failures FROM info_answer_outbox WHERE item_id=e.id) AS "deliveryFailures",
+        CASE WHEN e.request IS NULL THEN NULL WHEN o.item_id IS NULL THEN 'missing'
+          WHEN o.closed_at IS NULL THEN 'open' ELSE 'closed' END AS "requestState",
+        a.sequence AS "sourceRevision",o.last_progress_at AS "progressAt",o.wait_until AS "waitUntil",
+        CASE WHEN e.kind != 'request' THEN substr(o.text,1,4001) END AS original,
+        COALESCE(o.source_thread_id,o.asker_thread_id) AS "requestThreadId",o.source_message_id AS "messageId",
+        substr(o.last_note,1,2001) AS progress,o.waiting_for AS "waitingFor"
+      FROM evidence e LEFT JOIN agenda_jobs j ON j.item_id=e.id LEFT JOIN open_items o ON o.item_id=e.request
+      LEFT JOIN info_items card ON card.item_id=e.id AND j.item_id IS NULL
+      LEFT JOIN agenda_intake a ON a.thread_id=COALESCE(o.source_thread_id,o.asker_thread_id) AND a.message_id=o.source_message_id
+      LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=e.owner
+        AND t.deleted_at IS NULL AND t.archived_at IS NULL
+    `;
+      const items: AgendaItem[] = [];
+      for (const {
+        optionsJson,
+        visualsJson,
+        cardId,
+        eta,
+        etaKind,
+        seenAt,
+        deliveredAt,
+        doneAt,
+        ...item
+      } of rows) {
+        const options = optionsJson === null ? null : decodeOptions(optionsJson);
+        items.push({
+          ...item,
+          ...(cardId === null ? {} : { cardState: stateOf({ seenAt, deliveredAt, doneAt }) }),
+          ...(eta === null || etaKind === null ? {} : { eta, etaKind }),
+          visuals: visualsJson === null ? [] : yield* decodeVisuals(visualsJson),
+          options: options?._tag === "Some" ? options.value : null,
+        });
+      }
+      return { items, changedIds, sequence };
+    },
+    sql.withTransaction,
+    Effect.mapError(storageError("read Agenda from")),
+  );
+
+  const subscribeAgenda = ({ includeLapsedSecrets, includeHeldRuns }: AgendaSubscribeInput = {}) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const cards = yield* PubSub.subscribe(changes);
+        const source = yield* PubSub.subscribe(sources);
+        const requests = yield* openItems.subscribeChanges();
+        let cursor: number | null = null;
+        const previous = new Map<string, string>();
+        return Stream.merge(
+          Stream.merge(Stream.fromSubscription(cards), Stream.fromSubscription(source)),
+          Stream.fromSubscription(requests),
+        ).pipe(
+          Stream.prepend([undefined]),
+          Stream.mapEffect(() => agendaRows(cursor)),
+          Stream.flatMap(({ items: rows, changedIds, sequence }) => {
+            const reset = cursor === null;
+            cursor = sequence;
+            const missing = new Set(changedIds.map((row) => row.item_id));
+            const items = rows.filter((row) => {
+              if (
+                (row.kind === "secret" && !includeLapsedSecrets) ||
+                (row.kind === "held" && !includeHeldRuns)
+              )
+                return false;
+              missing.delete(row.id);
+              const value = JSON.stringify(row);
+              if (previous.get(row.id) === value) return false;
+              previous.set(row.id, value);
+              return true;
+            });
+            const removed = Array.from(missing).filter((id) => previous.delete(id));
+            const pages: AgendaPage[] = [];
+            const length = Math.max(items.length, removed.length, reset ? 1 : 0);
+            for (let i = 0; i < length; i += 100)
+              pages.push({
+                sequence,
+                reset: reset && i === 0,
+                complete: i + 100 >= length,
+                items: items.slice(i, i + 100),
+                removed: removed.slice(i, i + 100),
+              });
+            return Stream.fromIterable(pages);
+          }),
+        );
+      }),
+    );
+
   const openRequest = sql`(about_item_id IS NULL OR about_item_id IN
     (SELECT item_id FROM open_items WHERE closed_at IS NULL))`;
 
+  const deliveryFiles = Schema.fromJsonString(Schema.Array(ChatAttachment));
+  const encodeDeliveryFiles = Schema.encodeEffect(deliveryFiles);
+  const decodeDeliveryFiles = Schema.decodeUnknownEffect(deliveryFiles);
+  const pendingAnswers = Effect.fn("InfoItems.pendingAnswers")(function* (itemId?: InfoItemId) {
+    const rows = yield* sql<{
+      itemId: InfoItemId;
+      threadId: ThreadId;
+      text: string;
+      attachments_json: string;
+    }>`
+      SELECT item_id AS itemId,thread_id AS threadId,text,attachments_json FROM info_answer_outbox
+      WHERE ${itemId === undefined ? sql`failures < 5` : sql`item_id=${itemId}`} ORDER BY rowid LIMIT 100`.pipe(
+      Effect.mapError(storageError("read pending answers")),
+    );
+    const pending = [];
+    for (const { attachments_json, ...row } of rows) {
+      const decoded = yield* Effect.result(decodeDeliveryFiles(attachments_json));
+      if (decoded._tag === "Success") {
+        pending.push({ ...row, attachments: decoded.success });
+        continue;
+      }
+      yield* settleDelivery(row.itemId, false);
+      if (itemId !== undefined)
+        return yield* storageError("decode answer attachments")(decoded.failure);
+      yield* Effect.logError("Could not decode stored answer attachments", { itemId: row.itemId });
+    }
+    return pending;
+  });
+  const settleDelivery = Effect.fn("InfoItems.settleDelivery")(function* (
+    id: InfoItemId,
+    delivered: boolean,
+  ) {
+    yield* (
+      delivered
+        ? sql`DELETE FROM info_answer_outbox WHERE item_id=${id}`
+        : sql`UPDATE info_answer_outbox SET failures=failures+1 WHERE item_id=${id}`
+    ).pipe(Effect.mapError(storageError("record answer delivery")));
+    yield* PubSub.publish(sources, undefined);
+  });
   const answer = Effect.fn("InfoItems.answer")(
     function* (
       itemId: InfoItemId,
-      choice: { readonly option: string } | { readonly reply: string },
+      choice: { readonly option: string; readonly note?: string } | { readonly reply: string },
+      uploads?: InfoItemsAnswerInput["uploads"],
     ) {
       const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`]));
       if (row === undefined || row.kind !== "decide") {
@@ -901,6 +1168,10 @@ const make = Effect.gen(function* () {
       if (row.doneAt !== null) {
         return yield* new InfoItemRefusedError({ reason: "This decision was already answered." });
       }
+      if (uploads && uploads.threadId !== row.threadId)
+        return yield* new InfoItemRefusedError({
+          reason: "The upload belongs to a different thread.",
+        });
       const option = "option" in choice ? choice.option : choice.reply;
       if ("option" in choice) {
         const options = row.optionsJson === null ? undefined : decodeOptions(row.optionsJson);
@@ -910,10 +1181,12 @@ const make = Effect.gen(function* () {
           });
         }
       }
+      const words =
+        "option" in choice && choice.note?.trim() ? option + "\n" + choice.note : option;
       const at = yield* now;
       // Only the first answer wins: two devices answering at once must not send two replies.
       const won = yield* sql`
-        UPDATE info_items SET answer = ${option}, done_at = ${at},
+        UPDATE info_items SET answer = ${words}, done_at = ${at},
           delivered_at = COALESCE(delivered_at, ${at}), seen_at = COALESCE(seen_at, ${at})
         WHERE item_id = ${itemId} AND done_at IS NULL AND ${availableCard} AND ${openRequest}
         RETURNING item_id
@@ -926,9 +1199,25 @@ const make = Effect.gen(function* () {
             : "This decision is no longer available.",
         });
       }
-      yield* changed;
-      return { threadId: row.threadId, question: row.text, about: row.about, words: option };
+      if (row.threadId !== null) {
+        const [request] =
+          row.about === null
+            ? []
+            : yield* sql<{ text: string }>`SELECT text FROM open_items WHERE item_id=${row.about}`;
+        const text = cardAnswerText(
+          {
+            question: row.text,
+            ...(row.about === null ? {} : { openItem: { id: row.about, title: request?.text } }),
+          },
+          words,
+        );
+        const files = yield* encodeDeliveryFiles(uploads?.attachments ?? []);
+        yield* sql`INSERT INTO info_answer_outbox(item_id,thread_id,text,attachments_json) VALUES(${itemId},${row.threadId},${text},${files})`;
+      }
+      return { threadId: row.threadId, question: row.text, about: row.about, words };
     },
+    sql.withTransaction,
+    Effect.tap(() => changed),
     Effect.catchTags({
       SqlError: (cause) => Effect.fail(storageError("answer")(cause)),
       SchemaError: (cause) => Effect.fail(storageError("answer")(cause)),
@@ -1761,10 +2050,13 @@ const make = Effect.gen(function* () {
         DateTime.subtract(DateTime.makeUnsafe(at), { days: 2 }),
       );
       yield* sql`DELETE FROM info_reminder_parts WHERE created_at < ${cutoff}`;
+      const receipts = yield* sql`
+        DELETE FROM agenda_jobs WHERE ended_at < ${cutoff} RETURNING item_id
+      `;
       // Finished items go; each key keeps its newest rows for its history and run lengths.
       const items = yield* sql`
         DELETE FROM info_items
-        WHERE created_at < ${cutoff}
+        WHERE created_at < ${cutoff} AND item_id NOT IN (SELECT item_id FROM info_answer_outbox)
           AND (replaced_by IS NOT NULL OR ended_at IS NOT NULL OR done_at IS NOT NULL
             OR seen_at IS NOT NULL OR key IS NULL)
           AND (key IS NULL OR rowid NOT IN (
@@ -1782,6 +2074,7 @@ const make = Effect.gen(function* () {
         DELETE FROM info_turns WHERE ended_at < ${cutoff} AND latest = 0 RETURNING run_id
       `;
       yield* sql`DELETE FROM info_felt_misses WHERE at < ${feltCutoff}`;
+      if (receipts.length > 0) yield* PubSub.publish(sources, undefined);
       if (items.length > 0 || turns.length > 0) yield* changed;
       return { items: items.length, turns: turns.length };
     },
@@ -1835,6 +2128,12 @@ const make = Effect.gen(function* () {
     answer,
     notAResult,
     listLive,
+    ...makeCandidateReview(sql, openItems, sources),
+    notifyAgenda: Effect.fn("InfoItems.notifyAgenda")(() => PubSub.publish(sources, undefined)),
+    pendingAnswers,
+    settleDelivery,
+    agendaSource,
+    subscribeAgenda,
     subscribeLive,
     statesAbout,
     recordTurnEnd,
