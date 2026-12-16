@@ -5,6 +5,7 @@ import { installAgendaSchema } from "../agenda/Schema.ts";
 import { makeCandidateReview } from "../agenda/Review.ts";
 import { installAgendaChanges } from "../agenda/Changes.ts";
 import {
+  AgendaRemoteBlocker,
   cardAnswerText,
   ChatAttachment,
   type InfoItemsAnswerInput,
@@ -966,6 +967,9 @@ const make = Effect.gen(function* () {
     return rows[0]?.text ?? null;
   });
 
+  const decodeRemoteBlocker = Schema.decodeUnknownEffect(
+    Schema.fromJsonString(AgendaRemoteBlocker),
+  );
   const decodeVisuals = Schema.decodeUnknownEffect(
     Schema.fromJsonString(AgendaItem.fields.visuals),
   );
@@ -987,6 +991,7 @@ const make = Effect.gen(function* () {
           Pick<Row, "eta" | "etaKind" | "seenAt" | "deliveredAt" | "doneAt"> & {
             cardId: string | null;
             optionsJson: string | null;
+            remoteBlockerJson: string | null;
             visualsJson: string | null;
           }
       >`
@@ -1032,7 +1037,7 @@ const make = Effect.gen(function* () {
         a.sequence AS "sourceRevision",o.last_progress_at AS "progressAt",o.wait_until AS "waitUntil",
         CASE WHEN e.kind != 'request' THEN substr(o.text,1,4001) END AS original,
         COALESCE(o.source_thread_id,o.asker_thread_id) AS "requestThreadId",o.source_message_id AS "messageId",
-        substr(o.last_note,1,2001) AS progress,o.waiting_for AS "waitingFor"
+        o.remote_blocker AS "remoteBlockerJson",substr(o.last_note,1,2001) AS progress,o.waiting_for AS "waitingFor"
       FROM evidence e LEFT JOIN agenda_jobs j ON j.item_id=e.id LEFT JOIN open_items o ON o.item_id=e.request
       LEFT JOIN info_items card ON card.item_id=e.id AND j.item_id IS NULL
       LEFT JOIN agenda_intake a ON a.thread_id=COALESCE(o.source_thread_id,o.asker_thread_id) AND a.message_id=o.source_message_id
@@ -1043,6 +1048,7 @@ const make = Effect.gen(function* () {
       for (const {
         optionsJson,
         visualsJson,
+        remoteBlockerJson,
         cardId,
         eta,
         etaKind,
@@ -1054,6 +1060,9 @@ const make = Effect.gen(function* () {
         const options = optionsJson === null ? null : decodeOptions(optionsJson);
         items.push({
           ...item,
+          ...(remoteBlockerJson === null
+            ? {}
+            : { remoteBlocker: yield* decodeRemoteBlocker(remoteBlockerJson) }),
           ...(cardId === null ? {} : { cardState: stateOf({ seenAt, deliveredAt, doneAt }) }),
           ...(eta === null || etaKind === null ? {} : { eta, etaKind }),
           visuals: visualsJson === null ? [] : yield* decodeVisuals(visualsJson),
