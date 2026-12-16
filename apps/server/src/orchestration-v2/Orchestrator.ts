@@ -3143,6 +3143,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return true;
   });
 
+  const oversizedPromptRun = Effect.fn("Orchestrator.oversizedPromptRun")(function* (
+    threadId: ThreadId,
+    providerThreadId: ProviderThreadId,
+  ) {
+    const run = yield* projectionStore.getLastPromptRun(threadId, providerThreadId);
+    if (run?.status !== "failed") return undefined;
+    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemRunIds: [run.id],
+      turnItemTypes: ["error"],
+      turnItemStatuses: ["failed"],
+    });
+    return isOversizedProviderRequest(latestRootProviderFailure(run, turnItems)) ? run : undefined;
+  });
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -3298,9 +3312,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         options?.latestRunEnded === true && failedRun?.status === "failed"
           ? failedRun.id
           : options?.failedRunId;
+      const latestFailure = latestRootProviderFailure(failedRun, projection.turnItems);
+      const oversized = isOversizedProviderRequest(latestFailure);
       const failure =
-        failedRun && failedRunId !== undefined && failedRun.id === failedRunId
-          ? latestRootProviderFailure(failedRun, projection.turnItems)
+        failedRun?.id === failedRunId ||
+        (oversized &&
+          options?.userStarted !== true &&
+          queuedRun.providerThreadId === failedRun?.providerThreadId &&
+          !isProviderWakeRun(projection, queuedRun))
+          ? latestFailure
           : undefined;
       const failureClass = failure?.class;
       const worktreeMissing =
@@ -3318,10 +3338,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const providerFailed =
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
+        !(oversized && queuedRun.freshContext === true) &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId;
       if (worktreeMissing || instanceDisabled || providerFailed) {
         // A buffered wake prompts nothing: it replays output the CLI already produced.
-        const wakes =
+        const canProceed =
           worktreeMissing || instanceDisabled
             ? []
             : queuedRunsInDeliveryOrder(projection).filter((run) => {
@@ -3330,8 +3351,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 );
                 return (
                   run.queueHeld !== true &&
-                  message !== undefined &&
-                  isBufferedProviderNotification(message)
+                  ((oversized && run.freshContext === true) ||
+                    (message !== undefined && isBufferedProviderNotification(message)))
                 );
               });
         const now = yield* DateTime.now;
@@ -3340,7 +3361,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? "usageLimit"
             : "failure";
         const heldNow = projection.runs.filter(
-          (run) => run.status === "queued" && !wakes.some((wake) => wake.id === run.id),
+          (run) => run.status === "queued" && !canProceed.some((allowed) => allowed.id === run.id),
         );
         // A provider failure is often brief: the queue retries on its own a few times first.
         // The command read keeps only recent runs; the count needs every failed one before.
@@ -3442,7 +3463,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 },
               ],
         );
-        return wakes.length > 0 ? ("retry" as const) : ("none" as const);
+        return canProceed.length > 0 ? ("retry" as const) : ("none" as const);
       }
       // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.
       // Started runs have prompts; cancelled queued messages do not.
@@ -4466,8 +4487,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       // Only the newest run completing shows the thread moved past the hold; a late or
       // bookkeeping update to an older run, overtaken by a failure or Stop, does not.
+      const completed = latestExecutedRun(projection.runs);
       if (
-        latestExecutedRun(projection.runs)?.id !== completedRunId ||
+        completed?.id !== completedRunId ||
         projection.turnItems.length > 0 ||
         worktreeSetupPending(projection)
       )
@@ -4486,9 +4508,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (run) => run.queueHoldReason === "restart" || unattended.has(run.userMessageId),
       );
       const now = yield* DateTime.now;
-      const released = held.filter(
+      const releasable = held.filter(
         (run) =>
           unattended.has(run.userMessageId) || (restartOnly && run.queueHoldReason === "restart"),
+      );
+      const sessions = new Set(
+        releasable.flatMap((run) =>
+          run.queueHoldReason === "failure" && run.providerThreadId !== null
+            ? [run.providerThreadId]
+            : [],
+        ),
+      );
+      const freshMessage =
+        completed.freshContext === true && sessions.size > 0
+          ? (yield* projectionStore.getMessagesById(threadId, [completed.userMessageId]))[0]
+          : undefined;
+      const blockedSessions = new Set<ProviderThreadId>();
+      if (freshMessage === undefined || freshMessage.scheduledTaskId !== undefined) {
+        for (const session of sessions) {
+          if (yield* oversizedPromptRun(threadId, session)) blockedSessions.add(session);
+        }
+      }
+      const released = releasable.filter(
+        (run) =>
+          run.queueHoldReason !== "failure" ||
+          run.providerThreadId === null ||
+          !blockedSessions.has(run.providerThreadId),
       );
       if (released.length === 0) return;
       yield* writeSystemEvents(
@@ -10216,7 +10261,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.manualContinuationOfRunId !== undefined ||
         command.restartContinuationOfRunId !== undefined ||
         isBufferedProviderNotification({ ...command, delegatedCompletion }) ||
-        latestRun?.status !== "failed"
+        latestRun === undefined
       ) {
         return undefined;
       }
@@ -10224,17 +10269,39 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.modelSelection ??
         projection.thread.pendingModelSelection ??
         projection.thread.modelSelection;
+      const sentByPerson = command.createdBy === "user" && command.scheduledTaskId === undefined;
+      if (!sentByPerson && !freshContext) {
+        const providerThread = dispatchProviderThread(
+          projection,
+          { ...command, delegatedCompletion },
+          false,
+        );
+        if (providerThread?.providerInstanceId === selection.instanceId) {
+          const blocked =
+            latestRun.providerThreadId === providerThread.id &&
+            !isProviderWakeRun(projection, latestRun)
+              ? latestRun.status === "failed" &&
+                isOversizedProviderRequest(
+                  latestRootProviderFailure(latestRun, projection.turnItems),
+                )
+                ? latestRun
+                : undefined
+              : yield* oversizedPromptRun(command.threadId, providerThread.id).pipe(
+                  mapDispatchError(command),
+                );
+          if (blocked?.modelSelection.model === selection.model) {
+            return { run: blocked, reason: "failure" as const };
+          }
+        }
+      }
       if (
+        latestRun.status !== "failed" ||
         latestRun.modelSelection.instanceId !== selection.instanceId ||
         latestRun.modelSelection.model !== selection.model
       ) {
         return undefined;
       }
       const failure = latestRootProviderFailure(latestRun, projection.turnItems);
-      const sentByPerson = command.createdBy === "user" && command.scheduledTaskId === undefined;
-      if (!sentByPerson && !freshContext && isOversizedProviderRequest(failure)) {
-        return { run: latestRun, reason: "failure" as const };
-      }
       if (failure?.class !== "usage_limit" || failure.resetAt == null) return undefined;
       const resetAhead = Date.parse(failure.resetAt) > DateTime.toEpochMillis(yield* DateTime.now);
       const earlierHeld = projection.runs.some(
