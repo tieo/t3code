@@ -39,18 +39,20 @@ test(
     await app.screenshot("inline-edit");
     await screen.getByRole("button", "Save", { exact: true }).tap();
     await screen.getByRole("button", "Changes", { exact: true }).tap();
+    await expect(screen.getByTestId("editor-review")).toBeVisible();
     await app.screenshot("review-changes");
-    expect(
-      await browser.evaluate(() => {
-        const panel = document.querySelector('[data-testid="editor-side-panel"]');
+    for (const width of [390, 726, 1440]) {
+      await browser.setViewport({ width, height: 900 });
+      const room = await browser.evaluate(() => {
+        const panel = document.querySelector('[data-testid="editor-tools"]');
         const composer = document.querySelector("[data-chat-composer-overlay]");
-        return Boolean(
-          panel &&
-          composer &&
-          panel.getBoundingClientRect().bottom <= composer.getBoundingClientRect().top + 1,
-        );
-      }),
-    ).toBe(true);
+        return panel && composer
+          ? composer.getBoundingClientRect().top - panel.getBoundingClientRect().bottom
+          : null;
+      });
+      expect(room).not.toBeNull();
+      expect(room ?? -2).toBeGreaterThanOrEqual(-1);
+    }
     await screen.getByRole("button", "Apply", { exact: true }).tap();
     await browser.locator('[data-testid="changes-bar"]').waitFor({ state: "hidden" });
     await screen.getByRole("button", "Edit session", { exact: true }).tap();
@@ -58,10 +60,8 @@ test(
     await expect(composer).toHaveText("Continue from here");
     await app.screenshot("normal-chat-after-edit");
     await screen.getByRole("button", "Edit session", { exact: true }).tap();
-    const changes = screen.getByRole("button", "Changes", { exact: true });
-    const editorPanel = browser.locator('[data-testid="editor-side-panel"]');
-    if (!(await editorPanel.isVisible())) await changes.tap();
-    await editorPanel.getByRole("button", "Put back", { exact: true }).first().tap();
+    await screen.getByRole("button", "History", { exact: true }).tap();
+    await screen.getByRole("button", "Put back", { exact: true }).first().tap();
     await browser
       .locator('[data-row-uuid][data-kind="user"]')
       .getByText("first", { exact: true })
