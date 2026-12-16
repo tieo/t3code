@@ -14,6 +14,7 @@ const calls = vi.hoisted(() => ({
   },
   disarmed: [] as unknown[],
   fullTextReads: 0,
+  refresh: null as Promise<unknown> | null,
   memory: [] as unknown[],
 }));
 
@@ -66,6 +67,7 @@ vi.mock(
 vi.mock(import("../../state/use-atom-command"), () => ({
   useAtomCommand: ((command: { name: string }) =>
     async ({ input }: { input: unknown }) => {
+      if (command.name === "read" && calls.refresh) return calls.refresh;
       if (command.name === "memory-list")
         return {
           _tag: "Success",
@@ -142,7 +144,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
     }) as never,
 }));
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { useSessionEditorMode, activateSessionEditorLink } from "../../state/sessionEditorMode";
 import { SessionEditorView, SessionMessage } from "./SessionEditorView";
 
@@ -361,4 +363,38 @@ it("preserves an unsaved memory draft across thread navigation and saves against
   await expect
     .element(screen.getByTestId("editor-tools").getByRole("button", { name: "Undo" }))
     .toBeVisible();
+});
+
+it("keeps the original guard when a reconnect read finishes after editing starts", async () => {
+  calls.applied.length = 0;
+  await using screen = await render(view(true, "reconnecting"));
+  const row = rowOf(screen, "Third message");
+  await expect.element(row).toBeVisible();
+  const refresh = Promise.withResolvers<unknown>();
+  calls.refresh = refresh.promise;
+  try {
+    window.dispatchEvent(new Event("online"));
+    await row.getByRole("button", { name: "Edit" }).click();
+    await screen.getByRole("textbox", { name: "Edit" }).fill("my draft");
+    await act(() =>
+      refresh.resolve({
+        _tag: "Success",
+        value: {
+          revision: "elsewhere",
+          rows: [sessionRow("u3", "user", "Other device", { fingerprint: "replacement" })],
+          nextBefore: null,
+          unparseableLines: 0,
+          copies: [],
+        },
+      }),
+    );
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await screen.getByRole("button", { name: "Apply" }).click();
+    expect(calls.applied[0]).toMatchObject({
+      revision: "r1",
+      operations: [{ uuid: "u3", expected: "original-u3", text: "my draft" }],
+    });
+  } finally {
+    calls.refresh = null;
+  }
 });

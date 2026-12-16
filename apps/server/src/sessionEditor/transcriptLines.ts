@@ -8,11 +8,9 @@ const encoder = new TextEncoder();
 export function splitLines(bytes: Uint8Array): Array<TranscriptLine> {
   const lines: Array<TranscriptLine> = [];
   let start = 0;
-  for (let i = 0; i < bytes.length; i++) {
-    if (bytes[i] === NEWLINE) {
-      lines.push(bytes.subarray(start, i));
-      start = i + 1;
-    }
+  for (let end = bytes.indexOf(NEWLINE); end !== -1; end = bytes.indexOf(NEWLINE, start)) {
+    lines.push(bytes.subarray(start, end));
+    start = end + 1;
   }
   if (start < bytes.length) lines.push(bytes.subarray(start));
   return lines;

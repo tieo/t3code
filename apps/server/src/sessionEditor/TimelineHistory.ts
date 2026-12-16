@@ -19,6 +19,7 @@ import {
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { turnItemsSinceContextBoundary } from "../orchestration-v2/contextBoundary.ts";
+import { forEachLine } from "./transcriptEdit.ts";
 import type { TranscriptRecordPlan, TranscriptSnapshot } from "./TranscriptRecord.ts";
 
 // Individual tool results can be large. Encode one record at a time so a whole
@@ -49,23 +50,34 @@ function* snapshotRecords(value: TranscriptSnapshot) {
   for (const item of value.items) yield encodeItem(item) + "\n";
 }
 
-export async function readSnapshot(file: string): Promise<TranscriptSnapshot> {
-  const handle = await NodeFSP.open(file, "r");
-  try {
-    let info: ReturnType<typeof decodeHeader> | undefined;
-    const messages: ReturnType<typeof decodeMessage>[] = [];
-    const items: ReturnType<typeof decodeItem>[] = [];
-    for await (const line of handle.readLines()) {
-      if (!info) info = decodeHeader(line);
-      else if (messages.length < info.messages) messages.push(decodeMessage(line));
-      else items.push(decodeItem(line));
+// writeFile issues a write for every yielded chunk. Bound the batch independently of transcript size.
+function* snapshotChunks(value: TranscriptSnapshot) {
+  let chunk = "";
+  for (const record of snapshotRecords(value)) {
+    chunk += record;
+    if (chunk.length >= 64 * 1024) {
+      yield chunk;
+      chunk = "";
     }
-    if (!info || messages.length !== info.messages || items.length !== info.items)
-      throw new Error("The saved conversation is incomplete.");
-    return { lineage: info.lineage, messages, items };
-  } finally {
-    await handle.close();
   }
+  if (chunk) yield chunk;
+}
+
+export async function readSnapshot(file: string): Promise<TranscriptSnapshot> {
+  let info: ReturnType<typeof decodeHeader> | undefined;
+  const messages: ReturnType<typeof decodeMessage>[] = [];
+  const items: ReturnType<typeof decodeItem>[] = [];
+  // readLines also splits on U+2028 and U+2029, both valid inside a JSON string.
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  await forEachLine(file, (bytes) => {
+    const line = decoder.decode(bytes);
+    if (!info) info = decodeHeader(line);
+    else if (messages.length < info.messages) messages.push(decodeMessage(line));
+    else items.push(decodeItem(line));
+  });
+  if (!info || messages.length !== info.messages || items.length !== info.items)
+    throw new Error("The saved conversation is incomplete.");
+  return { lineage: info.lineage, messages, items };
 }
 export const digest = (text: string) => NodeCrypto.createHash("sha256").update(text).digest("hex");
 
@@ -125,9 +137,13 @@ export function timelineOf(state: EditorProjection) {
       portable: true,
     });
   }
+  return { rows, texts };
+}
+
+export function timelineRevision(texts: ReadonlyMap<string, string>) {
   const hash = NodeCrypto.createHash("sha256");
   for (const [id, text] of texts) hash.update(JSON.stringify([id, text]));
-  return { rows, texts, revision: hash.digest("hex") };
+  return hash.digest("hex");
 }
 
 // A preview is never a message identity. Only align occurrences when both sides agree on
@@ -199,7 +215,7 @@ export async function writeSnapshot(folder: string, id: string, value: Transcrip
   const file = NodePath.join(folder, id);
   const temporary = file + "." + NodeCrypto.randomUUID() + ".tmp";
   try {
-    await NodeFSP.writeFile(temporary, snapshotRecords(value), {
+    await NodeFSP.writeFile(temporary, snapshotChunks(value), {
       flag: "wx",
       mode: 0o600,
       flush: true,

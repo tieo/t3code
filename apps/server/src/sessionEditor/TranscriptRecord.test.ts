@@ -1,11 +1,24 @@
 import { assert, describe, it } from "@effect/vitest";
-import type {
-  OrchestrationV2ConversationMessage,
-  OrchestrationV2TurnItem,
+import {
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2ProviderThread,
+  ProviderThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { planTranscriptRecord, restorePlan } from "./TranscriptRecord.ts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import {
+  SessionEditorRecord,
+  layer,
+  planTranscriptRecord,
+  restorePlan,
+} from "./TranscriptRecord.ts";
 
 const at = DateTime.makeUnsafe("2026-12-10T10:00:00Z");
 
@@ -78,6 +91,49 @@ const plan = (operations: Parameters<typeof planTranscriptRecord>[0]["operations
     now: "2026-12-10T11:00:00.000Z",
     newMessageId: (ordinal) => `m-new-${ordinal}` as OrchestrationV2ConversationMessage["id"],
   });
+
+it.effect("keeps the active provider selected when an edit marks returning providers stale", () => {
+  const threadId = ThreadId.make("thread_1");
+  const active = ProviderThreadId.make("current");
+  const other = ProviderThreadId.make("returning");
+  const updates: OrchestrationV2ProviderThread[] = [];
+  const state = {
+    thread: { activeProviderThreadId: active },
+    providerThreads: [active, other].map((id) => ({
+      id,
+      appThreadId: threadId,
+      ownerNodeId: null,
+    })),
+  };
+  return Effect.gen(function* () {
+    const editor = yield* SessionEditorRecord;
+    yield* editor.record({ threadId, plan: plan([]), copies: [], rewrittenProviderId: active });
+    assert.equal(updates.at(-1)?.id, active);
+    assert.isTrue(updates.find((thread) => thread.id === other)?.pendingTranscriptEdit);
+    assert.isNotTrue(updates.find((thread) => thread.id === active)?.pendingTranscriptEdit);
+  }).pipe(
+    Effect.provide(
+      layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            Layer.mock(ProjectionStoreV2)({
+              getThreadRecords: () => Effect.succeed(state as never),
+            }),
+            Layer.mock(EventSinkV2)({
+              write: ({ events }) =>
+                Effect.sync(() => {
+                  for (const event of events)
+                    if (event.type === "provider-thread.updated") updates.push(event.payload);
+                  return [];
+                }),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+});
 
 describe("planTranscriptRecord", () => {
   it("gives an edited message its new text and an edited mark, on the message and its timeline item", () => {

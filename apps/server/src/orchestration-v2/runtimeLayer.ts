@@ -239,6 +239,7 @@ const layerSessionEditor = SessionEditor.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerSessionEditorRecord,
+      layerEventSink,
       ThreadCommandExecutor.layer,
       layerProviderSessionManagerProvided,
     ),
