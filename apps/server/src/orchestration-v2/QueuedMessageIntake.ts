@@ -6,6 +6,8 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 
+import { queuedJobReceipt } from "./QueuedRunOrder.ts";
+
 const MAX_INTAKE_THREADS = 512;
 const MAX_INTAKE_IDS = 3;
 
@@ -24,13 +26,6 @@ const isIntakeMessage = (message: OrchestrationV2ConversationMessage): boolean =
   ((message.createdBy === "user" && message.creationSource !== "server") ||
     (message.createdBy === "agent" &&
       (message.senderThreadId !== undefined || message.linkedSender !== undefined)));
-
-const isOwnedJobReceipt = (message: OrchestrationV2ConversationMessage): boolean =>
-  message.role === "user" &&
-  message.createdBy === "agent" &&
-  message.creationSource === "server" &&
-  message.id.startsWith("message:t3-job:t3job-") &&
-  message.notification?.source.kind === "command";
 
 type PendingHint = { readonly id: RunId; readonly jobReceipt: boolean };
 
@@ -58,10 +53,11 @@ export function makeQueuedMessageIntake() {
       for (const event of events) {
         if (event.type !== "message.updated") continue;
         const message = event.payload;
-        const jobReceipt = isOwnedJobReceipt(message);
-        if (message.runId === null || (!jobReceipt && !isIntakeMessage(message))) continue;
+        if (message.runId === null) continue;
         const run = queued.get(message.runId);
         if (run?.userMessageId !== message.id || run.threadId !== message.threadId) continue;
+        const jobReceipt = queuedJobReceipt(run, message) !== undefined;
+        if (!jobReceipt && !isIntakeMessage(message)) continue;
         const threadId = message.threadId;
         const previous = pending.get(threadId) ?? [];
         if (previous.some(({ id }) => id === run.id)) continue;

@@ -96,10 +96,7 @@ it("limits checkpoint intake and drops a queued message when it is held", () => 
 
 it("offers an owned T3 job receipt once without crowding out user corrections", () => {
   const intake = makeQueuedMessageIntake();
-  const receipt = (
-    id: string,
-    overrides: Partial<OrchestrationV2ConversationMessage> = {},
-  ) =>
+  const receipt = (id: string, overrides: Partial<OrchestrationV2ConversationMessage> = {}) =>
     queued(id, {
       id: MessageId.make(`message:t3-job:${id}`),
       creationSource: "server",

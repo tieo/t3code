@@ -127,6 +127,7 @@ export function queuedJobReceipt(
 ) {
   if (
     !message ||
+    message.role !== "user" ||
     message.runId !== run.id ||
     message.threadId !== run.threadId ||
     !/^message:t3-job:t3job-[a-f0-9]{12}$/.test(message.id) ||
