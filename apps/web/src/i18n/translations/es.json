@@ -6701,8 +6701,6 @@
   "c239ef746faef305": "Usar T3 Code en otra app (MCP)",
   "c4a57796810f295b": "Abrir flujos de trabajo",
   "cb786d50180baabf": "Abrir uso",
-  "1c876492b76c9bd4": "Abrir el asistente",
-  "456fe953b6d4e04f": "Resumen de Zen",
   "43bf8f748f083289": "Enfocar la siguiente área de trabajo",
   "b67bb846c01caafa": "Enfocar el área de trabajo anterior",
   "534ca1f3a56c84db": "Abrir ajustes",
@@ -23009,9 +23007,6 @@
   "4793864ee3d4fb8e": "Filtrar hosts",
   "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue",
   "8bb424e9f3a01fd4": "Zen",
-  "0e0bb4f7ea55661a": "Abrir Zen",
-  "e40230cf696cc222": "Zen: alternar",
-  "d4f22b2c8d99a2c5": "Zen: Resumen",
   "e8df527f9bcfdf0c": "Respuesta enviada",
   "44bb3fd2005f9a8a": "Mensaje enviado",
   "f1840c2f6e1464c7": "Marcado como leído",
@@ -23883,7 +23878,6 @@
   "d783c50f8d5f6df0": ["Revisar ", ["count"]],
   "a375dcd0b23c850d": "Vista previa",
   "fe1c1f28d52ecb5c": "Tus mensajes",
-  "dbc38e57e69444f9": "Sugerencias para este hilo",
   "dabdac6c4b90eb8c": "Compromiso",
   "ee2435ba9a874611": "Instrucción",
   "e99415bce01b1962": "Creada",
@@ -23896,5 +23890,6 @@
   "2d7bbf4481705a0a": "Solicitud existente",
   "6d2b2af0d224f363": "Más solicitudes",
   "b134cdbafad69479": "Vincular solicitud",
-  "6ff7b6a1f0fc27ba": "Deshacer y descartar la solicitud"
+  "6ff7b6a1f0fc27ba": "Deshacer y descartar la solicitud",
+  "2221ccd92ca41111": "Mostrar u ocultar Agenda"
 }

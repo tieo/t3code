@@ -11,12 +11,10 @@ import {
   agendaSection,
   agendaSections,
   agendaView,
-  agendaProjectOptions,
   agendaHosts,
   agendaCandidateScopes,
   filterAgenda,
   createAgendaAtom,
-  type AgendaScope,
   type NamedAgendaProject,
   type AgendaRow,
 } from "@t3tools/client-runtime/state/agenda";
@@ -37,7 +35,8 @@ import {
   XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { create } from "zustand";
+import { useAgenda, closeAgenda as close } from "./agendaStore";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { environmentSummaries } from "~/state/presentation";
 import { serverEnvironment } from "~/state/server";
@@ -57,23 +56,10 @@ const agendaAtom = createAgendaAtom(
   serverEnvironment,
   environmentSession,
 );
-export const useAgenda = create<{
-  open: boolean;
-  scope: AgendaScope | NamedAgendaProject;
-  opener: HTMLElement | null;
-  digest: boolean;
-  host: string | null;
-  query: string | null;
-}>(() => ({ open: false, scope: "all", opener: null, digest: false, host: null, query: null }));
-function close() {
-  const { opener } = useAgenda.getState();
-  useAgenda.setState({ open: false, opener: null });
-  opener?.focus({ preventScroll: true });
-}
-
-export function Agenda({ current }: { current: ScopedThreadRef | null }) {
+type AgendaProps = { current: ScopedThreadRef | null; draft: NamedAgendaProject | null };
+export function Agenda({ current, draft }: AgendaProps) {
   const open = useAgenda((s) => s.open);
-  return open ? <AgendaPanel current={current} /> : null;
+  return open ? <AgendaPanel current={current} draft={draft} /> : null;
 }
 const icons = [CircleHelpIcon, CircleCheckIcon, ClockIcon, CircleDotIcon, ClockIcon];
 const colors = [
@@ -84,12 +70,12 @@ const colors = [
   "text-muted-foreground",
 ];
 
-function AgendaPanel({ current }: { current: ScopedThreadRef | null }) {
+function AgendaPanel({ current, draft }: AgendaProps) {
   const locale = useLocale();
   const now = Date.parse(useZenNow());
   const gt = useGT(),
     m = useMessages();
-  const scope = useAgenda((s) => s.scope);
+  const selectedScope = useAgenda((s) => s.scope);
   const data = useAtomValue(agendaAtom);
   const shells = useVisibleThreadShells();
   const active =
@@ -104,23 +90,18 @@ function AgendaPanel({ current }: { current: ScopedThreadRef | null }) {
   const [candidateKey, setCandidateKey] = useState<string | null>(null);
   const environments = useAtomValue(environmentSummaries.environmentsAtom);
   const projectList = useProjects();
-  const projects = agendaProjectOptions(projectList, environments);
-  const projectKey = (p: NamedAgendaProject) => JSON.stringify([p.environmentId, p.projectId]);
-  const selectedScope = typeof scope === "string" ? scope : projectKey(scope);
-  const knownScope =
-    typeof scope === "string"
-      ? scope === "all" || !!current
-      : projects.some((project) => project.id === selectedScope);
-  const { visible: scoped, source } = agendaView(data.rows, scope, current, shells, data.hosts);
+  const project = active ?? draft;
+  const scope = selectedScope === "project" && project ? "project" : "all";
+  const filter = scope === "project" && project ? project : "all";
+  const { visible: scoped, source } = agendaView(data.rows, filter, current, shells, data.hosts);
   const digest = useAgenda((s) => s.digest);
   const query = useAgenda((s) => s.query);
   const host = useAgenda((s) => s.host);
   const hosts = agendaHosts(environments);
-  const feeds = agendaCandidateScopes(hosts, scope, active, host);
+  const feeds = agendaCandidateScopes(hosts, filter, active, host);
   const activeKey =
-    knownScope &&
     (scope === "all" || feeds.length > 0) &&
-    JSON.stringify([selectedScope, host, scope === "all" ? null : feeds[0]?.scope]);
+    JSON.stringify([scope, host, scope === "all" ? null : feeds[0]?.scope]);
   const suggestions = activeKey && activeKey === candidateKey;
   const visible = filterAgenda(scoped, host, query);
   const [folded, setFolded] = useState<ReadonlySet<number>>(new Set());
@@ -190,7 +171,7 @@ function AgendaPanel({ current }: { current: ScopedThreadRef | null }) {
     >
       <div inert={!!reviewRow || !!suggestions} className="flex min-h-0 flex-1 flex-col">
         <header className="flex items-center gap-1 border-b px-2 py-2 wco:pr-(--workspace-native-controls-inset) [-webkit-app-region:no-drag]">
-          <h2 className="mr-auto text-base font-medium outline-none" ref={heading} tabIndex={-1}>
+          <h2 className="mr-auto text-sm font-medium outline-none" ref={heading} tabIndex={-1}>
             <Menu>
               <MenuTrigger>
                 <span className="flex items-center gap-1">
@@ -210,43 +191,11 @@ function AgendaPanel({ current }: { current: ScopedThreadRef | null }) {
                   <MenuRadioItem closeOnClick value="digest">{gt`Work digest`}</MenuRadioItem>
                 </MenuRadioGroup>
                 {activeKey && (
-                  <MenuItem onClick={() => setCandidateKey(activeKey)}>
-                    {scope === "thread" ? gt`Suggestions for current thread` : gt`Suggestions`}
-                  </MenuItem>
+                  <MenuItem onClick={() => setCandidateKey(activeKey)}>{gt`Suggestions`}</MenuItem>
                 )}
               </MenuPopup>
             </Menu>
           </h2>
-          <select
-            aria-label={gt`Scope`}
-            className="min-w-0 rounded bg-background p-1 text-xs"
-            value={selectedScope}
-            onChange={(event) => {
-              const key = event.currentTarget.value;
-              const named = projects.find((project) => project.id === key);
-              if (named)
-                useAgenda.setState({
-                  scope: named.scope,
-                });
-              else if (key === "all" || key === "thread" || key === "project")
-                useAgenda.setState({ scope: key });
-              reset();
-            }}
-          >
-            {(["all", "project", "thread"] as const).map((s) => (
-              <option key={s} disabled={!current && s !== "all"} value={s}>
-                {m(agendaScopes[s])}
-              </option>
-            ))}
-            {typeof scope !== "string" && !knownScope && (
-              <option disabled value={selectedScope}>{gt`Unavailable`}</option>
-            )}
-            {projects.map((project) => (
-              <option key={project.id} value={project.id}>
-                {project.title}
-              </option>
-            ))}
-          </select>
           {(hosts.length > 1 || host) && (
             <Menu>
               <MenuTrigger
@@ -309,6 +258,22 @@ function AgendaPanel({ current }: { current: ScopedThreadRef | null }) {
             <XIcon />
           </Button>
         </header>
+        <div className="flex justify-end border-b px-2 py-1.5">
+          <ToggleGroup
+            aria-label={gt`Scope`}
+            value={[scope]}
+            onValueChange={([next]) => {
+              if (next !== "project" && next !== "all") return;
+              useAgenda.setState({ scope: next, host: null });
+              reset();
+            }}
+          >
+            <ToggleGroupItem value="project" disabled={!project}>
+              {m(agendaScopes.project)}
+            </ToggleGroupItem>
+            <ToggleGroupItem value="all">{m(agendaScopes.all)}</ToggleGroupItem>
+          </ToggleGroup>
+        </div>
         {query !== null && (
           <div className="border-b p-2">
             <Input
@@ -331,15 +296,21 @@ function AgendaPanel({ current }: { current: ScopedThreadRef | null }) {
           </div>
         )}
         <div ref={list} className="min-h-0 flex-1 overflow-y-auto overscroll-contain text-sm">
-          {data.unavailable.map(({ environmentId, host }) => (
-            <p
-              className="px-4 py-2 text-muted-foreground"
-              key={environmentId}
-            >{gt`Unavailable: ${{ host }}`}</p>
-          ))}
+          {data.unavailable
+            .filter(
+              ({ environmentId }) =>
+                (scope === "all" || project?.environmentId === environmentId) &&
+                (!host || host === environmentId),
+            )
+            .map(({ environmentId, host }) => (
+              <p
+                className="px-3 py-1.5 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                key={environmentId}
+              >{gt`Unavailable: ${{ host }}`}</p>
+            ))}
           {!visible.length && (
             <p className="p-4 text-muted-foreground">
-              {data.known && knownScope && (!host || hosts.some((h) => h.id === host))
+              {data.known && (!host || hosts.some((h) => h.id === host))
                 ? gt`No items`
                 : gt`Unavailable`}
             </p>
@@ -501,13 +472,7 @@ function AgendaPanel({ current }: { current: ScopedThreadRef | null }) {
             new Map(projectList.map((p) => [JSON.stringify([p.environmentId, p.id]), p.title]))
           }
           available={data.hosts}
-          title={
-            scope === "thread" && active
-              ? active.title
-              : typeof scope === "string"
-                ? m(agendaScopes[scope])
-                : (projects.find((p) => p.id === selectedScope)?.title ?? gt`Unavailable`)
-          }
+          title={m(agendaScopes[scope])}
           back={() => {
             setCandidateKey(null);
             requestAnimationFrame(() => heading.current?.focus());
@@ -518,6 +483,20 @@ function AgendaPanel({ current }: { current: ScopedThreadRef | null }) {
         <AgendaReview
           key={reviewRow.key}
           row={reviewRow}
+          source={
+            source(reviewRow, true) && reviewRow.messageId && reviewRow.requestId ? (
+              <SourceButton
+                key={JSON.stringify([
+                  reviewRow.key,
+                  reviewRow.messageId,
+                  reviewRow.requestThreadId,
+                  reviewRow.sourceRevision,
+                ])}
+                row={reviewRow}
+                go={go}
+              />
+            ) : null
+          }
           go={go}
           back={back}
           previous={

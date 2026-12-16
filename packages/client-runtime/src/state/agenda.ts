@@ -389,30 +389,11 @@ export const agendaScopes = {
 export function agendaMenu(
   m: M,
   storage: ReturnType<typeof createZenReadingStore>,
-  current: ScopedThreadRef | null,
-  projects: readonly Project[],
   environments: readonly Host[],
   reset: () => void,
 ) {
-  const {
-    agendaScope: selected,
-    agendaHost: host = null,
-    agendaDigest: digest = false,
-  } = storage.snapshot();
-  const scope = current || typeof selected === "object" ? (selected ?? "all") : "all";
+  const { agendaHost: host = null, agendaDigest: digest = false } = storage.snapshot();
   const hosts = agendaHosts(environments);
-  const scopes = [
-    ...(["all", "project", "thread"] as const).map((s) => ({
-      id: s,
-      scope: s,
-      title: m(agendaScopes[s]),
-      disabled: !current && s !== "all",
-    })),
-    ...agendaProjectOptions(projects, environments).map((p) => ({ ...p, disabled: false })),
-  ];
-  const active =
-    typeof scope === "string" ? scope : JSON.stringify([scope.environmentId, scope.projectId]);
-  const label = scopes.find((s) => s.id === active)?.title;
   const hostLabel = hosts.find((h) => h.id === host)?.title;
   const unavailable = m(msg("Unavailable"));
   const items = [
@@ -438,29 +419,25 @@ export function agendaMenu(
           },
         }))
       : []),
-    ...scopes.map((option) => ({
-      id: option.id,
-      icon: option.id === "thread" ? "bubble.left" : "folder",
-      title: option.title,
-      disabled: option.disabled,
-      selected: active === option.id,
-      onPress: () => {
-        reset();
-        storage.setAgendaScope(option.scope);
-      },
-    })),
   ];
   return {
     items,
     digest,
-    scope,
     host,
-    known: !!label && (!host || !!hostLabel),
-    subtitle: [label ?? unavailable, host ? (hostLabel ?? unavailable) : null]
-      .filter(Boolean)
-      .join(" · "),
+    known: !host || !!hostLabel,
+    subtitle: host ? (hostLabel ?? unavailable) : "",
   };
 }
+
+export function agendaSwitch(m: M, current: ScopedThreadRef | null, selected: "project" | "all") {
+  const scope = current ? selected : "all";
+  const options = (["project", "all"] as const).map((value) => ({
+    value,
+    label: m(agendaScopes[value]),
+  }));
+  return { scope, options };
+}
+
 export const agendaSections = [
   msg("On you"),
   msg("New answers"),
