@@ -4983,6 +4983,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               dispatchMode: { type: "start_immediately" },
             });
           }
+          const beforeRetry = yield* orchestrator.getThreadProjection(threadId);
+          assert.lengthOf(beforeRetry.runs, initialMessages.length + 2);
+          const now = yield* DateTime.now;
+          yield* eventSink.write({
+            events: beforeRetry.runs.slice(1).map((run) => ({
+              id: EventId.make(`${run.id}:old-failure-retry`),
+              type: "run.updated" as const,
+              threadId,
+              runId: run.id,
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: { ...run, queueRetryAt: now },
+            })),
+          });
           yield* orchestrator.retryFailureHold(threadId, failedRunId);
           const projection = yield* orchestrator.getThreadProjection(threadId);
           assert.lengthOf(projection.runs, initialMessages.length + 2);
