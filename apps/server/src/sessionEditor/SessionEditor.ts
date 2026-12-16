@@ -27,11 +27,13 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { ErrorReporting, disabled } from "../observability/ErrorReporting.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -130,6 +132,29 @@ export class SessionEditor extends Context.Service<
 >()("t3/sessionEditor/SessionEditor") {}
 
 const make = Effect.gen(function* () {
+  const reporting = Option.getOrElse(yield* Effect.serviceOption(ErrorReporting), () => disabled);
+  const reportFailure = (action: "save" | "restore") => (error: SessionEditorError) => {
+    const { reason } = error;
+    if (
+      reason !== "failed" &&
+      reason !== "disk-space" &&
+      reason !== "broken-chain" &&
+      reason !== "over-budget"
+    )
+      return Effect.void;
+    // Direct and queued writes meet here. Details can contain transcript text and local paths.
+    return Effect.sync(() =>
+      reporting.report({
+        kind: "session-editor",
+        level: reason === "over-budget" ? "warning" : "error",
+        message:
+          reason === "over-budget" ? "Session edit refused" : `Session editor ${action} failed`,
+        state: true,
+        tags: { action, reason, ...(reason === "over-budget" ? { path: "portable" } : {}) },
+        fingerprint: ["session-editor", action, reason],
+      }),
+    );
+  };
   const projection = yield* ProjectionStore.ProjectionStoreV2;
   const events = yield* EventSink.EventSinkV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -542,11 +567,11 @@ const make = Effect.gen(function* () {
             "unknown-entry",
             "A selected entry no longer belongs to this conversation.",
           );
-        const size = measureHandoff(location.state, plan, budget);
-        if (size.omitted > 0)
+        const size = measureHandoff(location.state, plan, location.providerThread, budget);
+        if (size.missingEdit)
           return yield* failure(
             "over-budget",
-            `The edited conversation needs ${size.bytes} bytes. The handoff limit is ${size.budget} bytes.`,
+            `The edited messages need ${size.bytes} bytes. The handoff limit is ${size.budget} bytes.`,
           );
       }
       yield* prepareWrite(location, threadId);
@@ -584,13 +609,22 @@ const make = Effect.gen(function* () {
           "failed",
           "The timeline could not be updated. The original is in History.",
         );
+      // Editing text preserves timeline order, so its revision needs no second projection read.
+      if (portable && operations.length === 1 && operations[0]?._tag === "edit") {
+        const item = plan.items[0];
+        if (item && current.texts.has(item.id)) {
+          current.texts.set(item.id, operations[0].text);
+          return { revision: timelineRevision(current.texts), copy };
+        }
+      }
       const revision =
         portable || path === null
           ? (yield* status(threadId)).revision!
           : revisionOf(yield* attempt("Reading the revision", () => NodeFSP.stat(path)));
       return { revision, copy };
     },
-    (effect, input) => executor.withLock(input.threadId, effect),
+    (effect, input) =>
+      executor.withLock(input.threadId, effect).pipe(Effect.tapError(reportFailure("save"))),
   );
 
   const putBack = Effect.fn("SessionEditor.putBack")(
@@ -649,7 +683,8 @@ const make = Effect.gen(function* () {
       if (!recorded) return yield* failure("failed", "The timeline could not be restored.");
       return { revision: (yield* status(threadId)).revision! };
     },
-    (effect, input) => executor.withLock(input.threadId, effect),
+    (effect, input) =>
+      executor.withLock(input.threadId, effect).pipe(Effect.tapError(reportFailure("restore"))),
   );
   const currentRevision = Effect.fn("SessionEditor.currentRevision")(function* ({
     path,

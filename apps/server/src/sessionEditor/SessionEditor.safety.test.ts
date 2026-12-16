@@ -8,6 +8,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { ErrorReporting, disabled } from "../observability/ErrorReporting.ts";
 import * as ServerConfig from "../config.ts";
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
@@ -156,7 +157,25 @@ it.effect("a Codex apply is refused, file untouched, when the live session canno
   Effect.gen(function* () {
     const { home, path } = yield* Effect.promise(() => setup("codex"));
     const before = yield* Effect.promise(() => NodeFSP.readFile(path));
-    const error = yield* applyOnce(home, path, [], true, "codex", "l2").pipe(Effect.flip);
+    const reports: unknown[] = [];
+    const error = yield* applyOnce(home, path, [], true, "codex", "l2").pipe(
+      Effect.flip,
+      Effect.provideService(ErrorReporting, {
+        ...disabled,
+        enabled: true,
+        report: (event) => reports.push(event),
+      }),
+    );
+    expect(reports).toEqual([
+      {
+        kind: "session-editor",
+        level: "error",
+        message: "Session editor save failed",
+        state: true,
+        tags: { action: "save", reason: "failed" },
+        fingerprint: ["session-editor", "save", "failed"],
+      },
+    ]);
     expect(error.reason).toBe("failed");
     expect(recorded).toHaveLength(0);
     expect(Buffer.compare(yield* Effect.promise(() => NodeFSP.readFile(path)), before)).toBe(0);
