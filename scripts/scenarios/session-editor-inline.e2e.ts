@@ -10,8 +10,42 @@ test(
     const thread = await t3.thread({ project, title: "Edit a session", messages: ["first"] });
     await t3.open(thread);
     await screen.getByText("first fixture turn complete").waitFor({ timeout: 90_000 });
+    const edit = screen.getByRole("button", "Edit session", { exact: true });
+    const details = screen.getByRole("button", "Toggle thread details panel", { exact: true });
+    const styleFor = (label: string) =>
+      browser.evaluate((label) => {
+        const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+          (node) => node.getAttribute("aria-label") === label && node.getClientRects().length > 0,
+        );
+        if (!button) throw new Error(`Missing visible header control: ${label}`);
+        const bounds = button.getBoundingClientRect();
+        const style = getComputedStyle(button);
+        return {
+          width: bounds.width,
+          height: bounds.height,
+          radius: style.borderRadius,
+          background: style.backgroundColor,
+          foreground: style.color,
+          border: style.borderColor,
+          pressed: button.getAttribute("aria-pressed") === "true",
+          hit: button.contains(
+            document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2),
+          ),
+        };
+      }, label);
+    const moveOffHeader = () => browser.locator('[data-testid="composer-editor"]').hover();
+    const pressedButton = (label: string, pressed: boolean) =>
+      browser.locator(`button[aria-label="${label}"][aria-pressed="${pressed}"]`).waitFor();
     for (const width of [390, 726, 1440]) {
       await browser.setViewport({ width, height: 900 });
+      if ((await styleFor("Toggle thread details panel")).pressed) await details.tap();
+      await pressedButton("Toggle thread details panel", false);
+      await moveOffHeader();
+      const editStyle = await styleFor("Edit session");
+      expect(editStyle.hit).toBe(true);
+      expect(editStyle, "Editor header matches the adjacent toggle").toEqual(
+        await styleFor("Toggle thread details panel"),
+      );
       expect(
         await browser.evaluate(() => {
           const header = document.querySelector("[data-chat-header]");
@@ -29,6 +63,22 @@ test(
         }),
       ).toEqual([true, true]);
     }
+    await details.tap();
+    await pressedButton("Toggle thread details panel", true);
+    await moveOffHeader();
+    const activeDetails = await styleFor("Toggle thread details panel");
+    await details.tap();
+    await pressedButton("Toggle thread details panel", false);
+    await edit.tap();
+    await pressedButton("Edit session", true);
+    await moveOffHeader();
+    await app.screenshot("editor-header-active");
+    expect(
+      await styleFor("Edit session"),
+      "Editor header matches the adjacent toggle when pressed",
+    ).toEqual(activeDetails);
+    await edit.tap();
+    await pressedButton("Edit session", false);
     const composer = browser.locator('[data-testid="composer-editor"]');
     await composer.fill("Continue from here");
     await screen.getByRole("button", "Edit session", { exact: true }).tap();
