@@ -248,6 +248,19 @@ describe("resolveMarkdownFileLinkTarget", () => {
     );
   });
 
+  it("resolves the WSL citation to a file on the thread source", () => {
+    const href = "//wsl.localhost/Ubuntu-24.04/home/user/project/analysis-history-and-diff.html";
+    expect(resolveMarkdownFileLinkTarget(href, "/home/user/project")).toBe(
+      "\\\\wsl.localhost\\Ubuntu-24.04\\home\\user\\project\\analysis-history-and-diff.html",
+    );
+    expect(
+      resolveMarkdownFileLinkTarget(
+        "//example.test/Ubuntu-24.04/report.html",
+        "/home/user/project",
+      ),
+    ).toBeNull();
+  });
+
   it("links a network path only inside the project's share", () => {
     const cwd = "\\\\server\\share";
     expect(resolveMarkdownFileLinkTarget("file://server/share/workspace-image.svg", cwd)).toBe(
