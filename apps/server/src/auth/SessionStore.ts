@@ -642,9 +642,16 @@ const make = Effect.gen(function* () {
     instanceKey: serverConfig.stateDir,
     environmentId: yield* serverEnvironment.getEnvironmentId,
     development: serverConfig.devUrl !== undefined,
+    previousCookieName: serverConfig.previousSessionCookieName,
   } as const;
   const cookieName = resolveSessionCookieName(cookieInput);
   const legacyCookieName = resolveLegacySessionCookieName(cookieInput);
+  if (
+    serverConfig.previousSessionCookieName !== undefined &&
+    serverConfig.previousSessionCookieName !== legacyCookieName
+  ) {
+    yield* Effect.logWarning("Ignoring T3CODE_PREVIOUS_SESSION_COOKIE_NAME for this listener.");
+  }
   const devAuth = resolveReusableDevAuth(serverConfig);
   if (devAuth) {
     yield* authSessions
