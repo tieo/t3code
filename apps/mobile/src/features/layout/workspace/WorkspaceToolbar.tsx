@@ -258,7 +258,7 @@ export function WorkspaceToolbar(props: {
                   ? gt`Agenda`
                   : gt`Zen overview, ${{ count: zenCount }} waiting`
               }
-              icon="water.waves"
+              icon={Platform.OS === "android" ? "checklist" : "water.waves"}
               onPress={openZenOverview}
             />
           ) : null}

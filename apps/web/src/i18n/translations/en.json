@@ -6577,8 +6577,6 @@
   "c239ef746faef305": "Use T3 Code in another app (MCP)",
   "c4a57796810f295b": "Open workflows",
   "cb786d50180baabf": "Open usage",
-  "1c876492b76c9bd4": "Open assistant",
-  "456fe953b6d4e04f": "Zen overview",
   "43bf8f748f083289": "Focus Next Workspace Area",
   "b67bb846c01caafa": "Focus Previous Workspace Area",
   "534ca1f3a56c84db": "Open settings",
@@ -22801,9 +22799,6 @@
   "4793864ee3d4fb8e": "Filter hosts",
   "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue",
   "8bb424e9f3a01fd4": "Zen",
-  "0e0bb4f7ea55661a": "Open Zen",
-  "e40230cf696cc222": "Zen: Toggle",
-  "d4f22b2c8d99a2c5": "Zen: Overview",
   "e8df527f9bcfdf0c": "Answer sent",
   "44bb3fd2005f9a8a": "Reply sent",
   "f1840c2f6e1464c7": "Marked read",
@@ -23722,7 +23717,6 @@
   "d783c50f8d5f6df0": ["Review ", ["count"]],
   "a375dcd0b23c850d": "Preview",
   "fe1c1f28d52ecb5c": "Your messages",
-  "dbc38e57e69444f9": "Suggestions for current thread",
   "dabdac6c4b90eb8c": "Promise",
   "ee2435ba9a874611": "Instruction",
   "e99415bce01b1962": "Created",
@@ -23735,5 +23729,6 @@
   "2d7bbf4481705a0a": "Existing request",
   "6d2b2af0d224f363": "More requests",
   "b134cdbafad69479": "Link request",
-  "6ff7b6a1f0fc27ba": "Undo and drop request"
+  "6ff7b6a1f0fc27ba": "Undo and drop request",
+  "2221ccd92ca41111": "Toggle Agenda"
 }

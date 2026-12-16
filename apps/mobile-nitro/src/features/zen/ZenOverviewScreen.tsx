@@ -272,8 +272,7 @@ function TopicLink({ row, select }: Rows["row"]) {
 }
 
 export function ZenOverviewScreen() {
-  const [agenda, setAgenda] = useState(Platform.OS === "android");
-  return agenda ? <AgendaScreen zen={() => setAgenda(false)} /> : <ZenScreen />;
+  return Platform.OS === "android" ? <AgendaScreen /> : <ZenScreen />;
 }
 
 function ZenScreen() {
