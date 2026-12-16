@@ -285,7 +285,9 @@ export const withEnvironment = (tools: ThreadTools, environmentId: string): Thre
       tool,
       tool.startsWith("t3_thread_") ||
         tool.startsWith("t3_project_") ||
-        tool.startsWith("t3_provider")
+        tool.startsWith("t3_provider") ||
+        tool === "t3_pending_request" ||
+        tool === "t3_queue"
         ? { ...args, environmentId }
         : args,
       schema,
