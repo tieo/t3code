@@ -4081,6 +4081,7 @@ export default function ChatView(props: ChatViewProps) {
       rightPanelOpen={rightPanelOpen}
       animationsActive={panelAnimationsActive}
       maximized={rightPanelMaximized}
+      docked={rightPanelControlsAtRoot && rightPanelOpen && !maximizedPreviewContent}
       floatingRestore={maximizedPreviewContent}
       onToggleMaximized={toggleRightPanelMaximizedStable}
       maximizeShortcutLabel={rightPanelMaximizeShortcutLabel}
@@ -4864,8 +4865,8 @@ export default function ChatView(props: ChatViewProps) {
           maximized={rightPanelMaximized}
           contentOnly={maximizedPreviewContent}
           layoutControls={
-            rightPanelOpen ? (
-              <div className="mr-px flex items-center gap-1">
+            rightPanelOpen && !maximizedPreviewContent ? (
+              <div className="mr-px flex shrink-0 items-center gap-1">
                 <RightPanelMaximizeControl
                   maximized={rightPanelMaximized}
                   onToggle={toggleRightPanelMaximizedStable}
