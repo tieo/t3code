@@ -3,10 +3,9 @@ export const useAgenda = create<{
   open: boolean;
   scope: "all" | "project";
   opener: HTMLElement | null;
-  digest: boolean;
   host: string | null;
   query: string | null;
-}>(() => ({ open: false, scope: "project", opener: null, digest: false, host: null, query: null }));
+}>(() => ({ open: false, scope: "project", opener: null, host: null, query: null }));
 export function closeAgenda() {
   const { opener } = useAgenda.getState();
   useAgenda.setState({ open: false, opener: null });
