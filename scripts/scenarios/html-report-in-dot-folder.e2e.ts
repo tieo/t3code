@@ -99,7 +99,9 @@ test(
       await expect
         .poll(() =>
           browser.evaluate(() => {
-            const maximize = document.querySelector('[aria-label="Maximize panel"]');
+            const maximize = document.querySelector(
+              '[data-right-panel-tabbar] [aria-label="Maximize panel"]',
+            );
             if (!maximize) return false;
             const { x, y, width, height } = maximize.getBoundingClientRect();
             const top = document.elementFromPoint(x + width / 2, y + height / 2);
