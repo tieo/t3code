@@ -3157,7 +3157,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return isOversizedProviderRequest(latestRootProviderFailure(run, turnItems)) ? run : undefined;
   });
 
-  const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
+  const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRunOnce")(
     function* (
       threadId: ThreadId,
       options?: {
@@ -4396,15 +4396,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
-  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    Effect.gen(function* () {
-      let outcome = yield* startNextQueuedRunOnce(...args);
-      if (outcome === "retry") outcome = yield* startNextQueuedRunOnce(args[0]);
-      while (outcome === "oversized-hold") {
-        outcome = yield* startNextQueuedRunOnce(args[0]);
-      }
-      return outcome === "started";
-    });
+  const startNextQueuedRun = Effect.fn("Orchestrator.startNextQueuedRun")(function* (
+    ...[threadId, options]: Parameters<typeof startNextQueuedRunOnce>
+  ) {
+    let outcome = yield* startNextQueuedRunOnce(threadId, options);
+    if (outcome === "retry") outcome = yield* startNextQueuedRunOnce(threadId);
+    while (outcome === "oversized-hold") {
+      outcome = yield* startNextQueuedRunOnce(threadId);
+    }
+    return outcome === "started";
+  });
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
     threadId: ThreadId,
