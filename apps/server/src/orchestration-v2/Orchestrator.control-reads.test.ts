@@ -3373,6 +3373,33 @@ it.effect("acknowledges only the exact automatic job receipt while it is queued"
       .pipe(Effect.flip);
     const before = yield* projections.getThreadProjection(threadId);
     assert.equal(before.runs.find((candidate) => candidate.id === queued.id)?.status, "queued");
+    for (const [state, patch] of [
+      ["held", { queueHeld: true, queueHeldAt: run.requestedAt }],
+      ["starting", { status: "starting" as const }],
+    ] as const) {
+      yield* projections.apply({
+        id: EventId.make(`${queued.id}:${state}`),
+        type: "run.updated",
+        threadId,
+        occurredAt: run.requestedAt,
+        payload: { ...queued, ...patch },
+      });
+      const refused = yield* orchestrator
+        .dispatch({ ...ack, commandId: CommandId.make(`acknowledge-job:${state}`) })
+        .pipe(Effect.flip);
+      assert.equal(refused._tag, "OrchestratorDispatchError");
+      const unchanged = (yield* projections.getThreadProjection(threadId)).runs.find(
+        (candidate) => candidate.id === queued.id,
+      );
+      assert.deepInclude(unchanged, patch);
+    }
+    yield* projections.apply({
+      id: EventId.make(`${queued.id}:released`),
+      type: "run.updated",
+      threadId,
+      occurredAt: run.requestedAt,
+      payload: queued,
+    });
     yield* orchestrator.dispatch(ack);
     yield* orchestrator.dispatch(ack);
     const after = yield* projections.getThreadProjection(threadId);
