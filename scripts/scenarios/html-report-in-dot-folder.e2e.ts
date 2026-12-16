@@ -16,7 +16,9 @@ test(
 
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill("report.html");
-    await screen.getByRole("option", "report.html", { exact: false }).tap();
+    await expect(screen.getByRole("option", "report.html", { exact: false })).toBeVisible();
+    await browser.keyboard.press("Enter");
+    await expect(screen.getByPlaceholder("Search files…")).not.toBeVisible();
 
     const report = browser.frameLocator('iframe[title=".reports/report.html"]');
     try {
