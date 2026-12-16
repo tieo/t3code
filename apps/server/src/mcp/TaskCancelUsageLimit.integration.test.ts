@@ -13,6 +13,7 @@ import {
   ProviderTurnId,
   ThreadId,
   type OrchestrationV2DomainEvent,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -61,9 +62,10 @@ const makeAdapter = (
   cwd: string,
   turns: Array<StartedTurn>,
   interrupt: () => Effect.Effect<void>,
+  seatId = instanceId,
 ) => {
   const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
-    instanceId,
+    instanceId: seatId,
     driver,
     getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
@@ -72,13 +74,13 @@ const makeAdapter = (
         const now = yield* DateTime.now;
         const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
         return {
-          instanceId,
+          instanceId: seatId,
           driver,
           providerSessionId: input.providerSessionId,
           providerSession: {
             id: input.providerSessionId,
             driver,
-            providerInstanceId: instanceId,
+            providerInstanceId: seatId,
             status: "ready",
             cwd,
             model: modelSelection.model,
@@ -90,9 +92,9 @@ const makeAdapter = (
           events: Stream.fromQueue(events),
           ensureThread: ({ threadId }) =>
             Effect.succeed({
-              id: ProviderThreadId.make(`provider-thread:${threadId}`),
+              id: ProviderThreadId.make(`provider-thread:${seatId}:${threadId}`),
               driver,
-              providerInstanceId: instanceId,
+              providerInstanceId: seatId,
               providerSessionId: input.providerSessionId,
               appThreadId: threadId,
               ownerNodeId: null,
@@ -141,8 +143,27 @@ const makeAdapter = (
 const makeLayer = (
   adapter: ProviderAdapter.ProviderAdapterV2["Service"],
   sweeps: Map<string, Effect.Effect<void>>,
+  seats?: ReadonlyArray<{
+    readonly adapter: ProviderAdapter.ProviderAdapterV2["Service"];
+    readonly provider: ServerProvider;
+    readonly seatGroup: string;
+  }>,
 ) => {
-  const layerAdapters = ProviderAdapterRegistry.layerSingle(adapter);
+  const layerAdapters = ProviderAdapterRegistry.layerFromAdapters([
+    adapter,
+    ...(seats ?? []).filter((seat) => seat.adapter !== adapter).map((seat) => seat.adapter),
+  ]);
+  const layerSettings = ServerSettings.layerTest({
+    autoResumeLimitedThreads: seats === undefined,
+    moveLimitedThreads: seats !== undefined,
+    limitWaitForResetMinutes: 0,
+    providerInstances: Object.fromEntries(
+      (seats ?? []).map(({ adapter, seatGroup }) => [
+        adapter.instanceId,
+        { driver: "claudeAgent" as const, seatGroup },
+      ]),
+    ),
+  });
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "task-cancel-usage-limit" },
     layerAdapters,
@@ -152,7 +173,7 @@ const makeLayer = (
     layerOrchestrator,
     ThreadManagementService.layer.pipe(
       Layer.provide(layerOrchestrator),
-      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerSettings),
       Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
     ),
   );
@@ -167,7 +188,7 @@ const makeLayer = (
             }),
         }),
         ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-        ServerSettings.layerTest({ autoResumeLimitedThreads: true }),
+        layerSettings,
         Layer.mock(InfoItems.InfoItems)({
           listLive: () => Effect.succeed({ items: [] } as never),
         }),
@@ -186,7 +207,7 @@ const makeLayer = (
       Layer.mergeAll(
         layerAdapters,
         Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([]),
+          getProviders: Effect.succeed(seats?.map(({ provider }) => provider) ?? []),
           streamChanges: Stream.never,
         }),
         Layer.mock(ProjectService.ProjectService)({}),
@@ -727,4 +748,163 @@ it.effect("task_status from another thread names the thread that owns the task",
       assert.include(failure.message, parentThreadId);
     }),
   ),
+);
+
+it.effect.each([
+  { group: "personal", fallback: true },
+  { group: "personal", fallback: false },
+  { group: "work", fallback: true },
+  { group: "work", fallback: false },
+] as const)("Auto Seat recovery for $group with own-group room: $fallback", ({ group, fallback }) =>
+  Effect.gen(function* () {
+    const cwd = yield* checkpointWorkspace("auto-seat-recovery");
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
+    const turns: Array<StartedTurn> = [];
+    const source = makeAdapter(cwd, turns, () => Effect.void);
+    const matching = makeAdapter(
+      cwd,
+      turns,
+      () => Effect.void,
+      ProviderInstanceId.make("same-group"),
+    );
+    const outside = makeAdapter(
+      cwd,
+      turns,
+      () => Effect.void,
+      ProviderInstanceId.make("other-group"),
+    );
+    const seat = (
+      adapter: ProviderAdapter.ProviderAdapterV2["Service"],
+      seatGroup: string,
+      usedPercent: number,
+    ) => ({
+      adapter,
+      seatGroup,
+      provider: {
+        instanceId: adapter.instanceId,
+        driver,
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: DateTime.formatIso(now),
+        models: [
+          { slug: modelSelection.model, name: "Claude Test", isCustom: false, capabilities: null },
+        ],
+        slashCommands: [],
+        skills: [],
+        usageLimits: {
+          checkedAt: DateTime.formatIso(now),
+          windows: [
+            { id: "session", kind: "session", label: "Session", usedPercent, resetsAt: resetAt },
+          ],
+        },
+      } satisfies ServerProvider,
+    });
+    const sweeps = new Map<string, Effect.Effect<void>>();
+    const layerTest = makeLayer(source, sweeps, [
+      seat(source, group, 100),
+      seat(outside, group === "work" ? "personal" : "work", 10),
+      seat(matching, group, fallback ? 25 : 100),
+    ]);
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = ThreadId.make("thread:auto-seat-recovery");
+      const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
+        orchestrator.streamDomainEvents.pipe(
+          Stream.filter(predicate),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-auto-seat-thread"),
+        threadId,
+        projectId: ProjectId.make("project:auto-seat-recovery"),
+        title: "Auto Seat recovery",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: cwd,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const running = yield* watch(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("start-auto-seat"),
+        threadId,
+        messageId: MessageId.make("message:start-auto-seat"),
+        text: "Synthetic fixture",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* worker.drain();
+      yield* Fiber.join(running);
+
+      const initial = turns[0]!;
+      const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+      const failed = yield* watch(
+        (event) =>
+          event.type === "run.updated" &&
+          event.payload.id === initial.turn.runId &&
+          event.payload.status === "failed",
+      );
+      yield* Queue.offer(initial.events, {
+        type: "provider_turn.updated",
+        driver,
+        providerTurn: { ...turn, status: "failed", completedAt: now },
+      });
+      yield* Queue.offer(initial.events, {
+        type: "turn.terminal",
+        driver,
+        providerThreadId: turn.providerThreadId,
+        providerTurnId: turn.id,
+        runOrdinal: initial.turn.runOrdinal,
+        failureItemOrdinal: 1,
+        status: "failed",
+        failure: {
+          class: "usage_limit",
+          message: "Synthetic quota limit.",
+          code: null,
+          retryable: null,
+          resetAt,
+        },
+        threadDisposition: "reusable",
+      });
+      yield* Fiber.join(failed);
+      yield* worker.drain();
+      const sweep = sweeps.get("usage-limit-recovery")!;
+      yield* sweep;
+      yield* worker.drain();
+      yield* sweep;
+      yield* worker.drain();
+
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(
+        turns.map(({ turn }) => [turn.threadId, turn.providerThread.providerInstanceId]),
+        fallback
+          ? [
+              [threadId, source.instanceId],
+              [threadId, matching.instanceId],
+            ]
+          : [[threadId, source.instanceId]],
+      );
+      assert.deepEqual(
+        projection.messages
+          .filter((message) => message.id.startsWith("seat-move-resume"))
+          .map((message) => message.id),
+        fallback ? [MessageId.make(`seat-move-resume:${threadId}:${initial.turn.runId}`)] : [],
+      );
+    }).pipe(Effect.provide(layerTest));
+  }),
 );
