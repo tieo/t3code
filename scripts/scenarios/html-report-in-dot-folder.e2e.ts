@@ -6,6 +6,7 @@ test(
   "An explicitly opened HTML report in a dot-prefixed folder renders its contents",
   WEB,
   async ({ t3, app, screen, browser }) => {
+    await browser.setViewport({ width: 1440, height: 900 });
     const project = await t3.project("demo", {
       ".reports/report.html": "<!doctype html><html><body><h1>Quarterly report</h1></body></html>",
     });
@@ -17,9 +18,27 @@ test(
     await screen.getByPlaceholder("Search files…").fill("report.html");
     await screen.getByRole("option", "report.html", { exact: false }).tap();
 
-    const document = browser.frameLocator('iframe[title=".reports/report.html"]');
+    const report = browser.frameLocator('iframe[title=".reports/report.html"]');
     try {
-      await expect(document.locator("body")).toContainText("Quarterly report");
+      await expect(report.locator("body")).toContainText("Quarterly report");
+      const toolbarsVisible = () =>
+        browser.evaluate(() =>
+          ["[data-right-panel-tabbar]", "[data-surface-subheader]"].map(
+            (selector) => Boolean(document.querySelector(selector)?.getClientRects().length),
+          ),
+        );
+      await expect.poll(toolbarsVisible).toEqual([true, true]);
+
+      await screen.getByRole("button", "Maximize panel").tap();
+      await expect.poll(toolbarsVisible).toEqual([false, false]);
+      await expect(report.locator("body")).toContainText("Quarterly report");
+      const restore = screen.getByRole("button", "Restore panel size");
+      await expect(restore).toBeVisible();
+      await app.screenshot("report-preview-maximized");
+
+      await restore.tap();
+      await expect.poll(toolbarsVisible).toEqual([true, true]);
+      await expect(report.locator("body")).toContainText("Quarterly report");
     } finally {
       await app.screenshot("report-preview");
     }
