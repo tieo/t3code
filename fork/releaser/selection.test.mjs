@@ -26,6 +26,14 @@ test("normal releases gate on affected checks and full validation is explicit", 
   NodeAssert.throws(() => releaseProfile("fast", true), /--full/);
 });
 
+test("desktop placement requires a matching, known release image", () => {
+  const image = "a".repeat(64);
+  NodeAssert.equal(selection.matchingReleaseImage(image, image), true);
+  NodeAssert.equal(selection.matchingReleaseImage(image, "b".repeat(64)), false);
+  NodeAssert.equal(selection.matchingReleaseImage(undefined, undefined), false);
+  NodeAssert.equal(selection.matchingReleaseImage("unknown", "unknown"), false);
+});
+
 test("publication requires archive and gate receipts for the same revision and image", () => {
   const sha = "a".repeat(40);
   const imageId = "b".repeat(64);
