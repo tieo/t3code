@@ -3,7 +3,7 @@ import { useGT } from "gt-react";
 import { PencilLineIcon } from "lucide-react";
 
 import { sessionEditorModeKey, useSessionEditorMode } from "../../state/sessionEditorMode";
-import { Button } from "../ui/button";
+import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function SessionEditorButton(props: {
@@ -17,17 +17,19 @@ export function SessionEditorButton(props: {
   return (
     <SharedTooltipTrigger
       render={
-        <Button
-          variant={active ? "secondary" : "ghost"}
-          size="icon-sm"
+        <Toggle
+          className="shrink-0 [-webkit-app-region:no-drag]"
+          variant="ghost"
+          size="sm"
           aria-label={gt`Edit session`}
-          aria-pressed={active}
-          onClick={() => toggle(key)}
-        />
+          pressed={active}
+          onPressedChange={() => toggle(key)}
+        >
+          <PencilLineIcon className="size-4" aria-hidden />
+        </Toggle>
       }
       label={gt`Edit session`}
-    >
-      <PencilLineIcon aria-hidden />
-    </SharedTooltipTrigger>
+      side="bottom"
+    />
   );
 }
