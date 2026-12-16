@@ -2,6 +2,7 @@ import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
   isHostPath,
   isNetworkPath,
+  isWslSharePath,
   isWindowsAbsolutePath,
   stripSlashPrefixedWindowsDrive,
   workspaceRelativeFilePath,
@@ -502,7 +503,10 @@ export function parseMarkdownSandboxFileLink(href: string): FilePathPosition | n
 }
 
 export function parseMarkdownFileLink(href: string): FilePathPosition | null {
-  const normalized = normalizeMarkdownLinkDestination(href);
+  const destination = normalizeMarkdownLinkDestination(href);
+  const normalized = /^\/\/wsl(?:\.localhost|\$)\//i.test(destination)
+    ? `file:${destination}`
+    : destination;
   if (normalized.length === 0 || normalized.startsWith("#") || normalized.startsWith("//")) {
     return null;
   }
@@ -1123,8 +1127,10 @@ function resolveParsedFileLinkTarget(
   const pathWithPosition = formatFilePathPosition(target);
   if (!isRelativeFilePath(pathWithPosition)) {
     // Opening a network path makes Windows sign in to its host with the user's
-    // NTLM credentials, so only the project's own share becomes a file link.
-    return isNetworkPath(target.path) && workspaceRelativeFilePath(target.path, cwd) === null
+    // NTLM credentials. The file server resolves WSL links against its own distro.
+    return isNetworkPath(target.path) &&
+      !isWslSharePath(target.path) &&
+      workspaceRelativeFilePath(target.path, cwd) === null
       ? null
       : pathWithPosition;
   }
