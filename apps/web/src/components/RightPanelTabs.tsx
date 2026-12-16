@@ -1997,7 +1997,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div
         className={cn(
           "flex min-h-0 flex-1 flex-col",
-          props.contentOnly && "[&_[data-surface-subheader]]:hidden",
+          props.contentOnly &&
+            "[&_:is([data-surface-subheader],[data-file-explorer-companion])]:hidden",
         )}
         data-right-panel-surface-content
       >
