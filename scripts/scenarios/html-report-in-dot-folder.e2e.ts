@@ -56,6 +56,27 @@ test(
       await expect(explorer).toBeVisible();
       await expect.poll(toolbarsVisible).toEqual([true, true]);
       await expect(report.locator("body")).toContainText("Quarterly report");
+      await screen.getByRole("button", "Open file in preview browser").tap();
+      const address = screen.getByRole("textbox", "Search or enter URL");
+      await expect(address).toBeVisible();
+      const canvasBounds = () =>
+        browser.evaluate(() => {
+          const canvas = document.querySelector("[data-server-browser-surface] canvas");
+          if (!canvas) return null;
+          const { x, y, width, height } = canvas.getBoundingClientRect();
+          return [x, y, width, height];
+        });
+      await expect.poll(canvasBounds).not.toBeNull();
+      const browserSplit = await canvasBounds();
+
+      await screen.getByRole("button", "Maximize panel").tap();
+      await expect.poll(canvasBounds).toEqual([0, 0, 1440, 900]);
+      await expect(address).not.toBeVisible();
+      await app.screenshot("preview-browser-maximized");
+
+      await screen.getByRole("button", "Restore panel size").tap();
+      await expect(address).toBeVisible();
+      await expect.poll(canvasBounds).toEqual(browserSplit);
     } finally {
       await app.screenshot("report-preview");
     }
