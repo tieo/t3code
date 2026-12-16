@@ -93,7 +93,20 @@ test(
 
       await address.hover();
       await screen.getByRole("button", "Open in system browser").hover();
-      await expect(screen.getByRole("tooltip")).toContainText("Open in system browser");
+      await expect(browser.locator('[data-slot="tooltip-viewport"]')).toContainText(
+        "Open in system browser",
+      );
+      await expect
+        .poll(() =>
+          browser.evaluate(() => {
+            const maximize = document.querySelector('[aria-label="Maximize panel"]');
+            if (!maximize) return false;
+            const { x, y, width, height } = maximize.getBoundingClientRect();
+            const top = document.elementFromPoint(x + width / 2, y + height / 2);
+            return top !== null && maximize.contains(top);
+          }),
+        )
+        .toBe(true);
 
       await screen.getByRole("button", "Maximize panel").tap();
       await expect.poll(canvasBounds).toEqual([0, 0, 1440, 900]);
