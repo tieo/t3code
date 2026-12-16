@@ -9359,9 +9359,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     "keeps oversized requests queued %s a buffered provider wake held after it completes",
     (queuedWhen) =>
       Effect.gen(function* () {
-        const dispatcher = yield* queueTestThread(ThreadId.make("runtime-layer-oversized-wake"));
+        const dispatcher = yield* queueTestThread(
+          ThreadId.make(`runtime-layer-oversized-wake-${queuedWhen}`),
+        );
         const witness = yield* queueTestThread(
-          ThreadId.make("runtime-layer-oversized-wake-witness"),
+          ThreadId.make(`runtime-layer-oversized-wake-witness-${queuedWhen}`),
         );
         yield* dispatcher.send("active", "agent", true);
         if (queuedWhen === "before") yield* dispatcher.send("queued", "agent", false);
