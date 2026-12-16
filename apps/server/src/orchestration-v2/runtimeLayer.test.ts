@@ -4870,7 +4870,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         );
         yield* Effect.yieldNow;
         // The provider fails the turn; every waiting message is held behind it.
-        const failAtProvider = Effect.fn("failAtProvider")(function* (runId: RunId) {
+        const failAtProvider = Effect.fn("failAtProvider")(function* (
+          runId: RunId,
+          oversizedFailure = oversized,
+        ) {
           const run = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
             (candidate) => candidate.id === runId,
           )!;
@@ -4903,10 +4906,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   updatedAt: now,
                   failure: {
                     class: "provider_error",
-                    message: oversized
+                    message: oversizedFailure
                       ? "Claude stopped: an image in the conversation could not be processed."
                       : "Provider failed.",
-                    code: oversized ? "api_error_413" : "provider_failed",
+                    code: oversizedFailure ? "api_error_413" : "provider_failed",
                     retryable: null,
                   },
                 },
@@ -4926,7 +4929,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           // The hold and its retry notice land in one write.
           if (endedBy === "oversized queued") {
             yield* Queue.take(heldRuns);
-          } else if (!oversized) {
+          } else if (!oversizedFailure) {
             while ((yield* Queue.take(noticedRunIds)) !== runId) {}
           }
           return { now, projection: yield* orchestrator.getThreadProjection(threadId) };
@@ -5003,6 +5006,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           for (const run of projection.runs.slice(1)) {
             assert.include(run, { status: "queued", queueHeld: true, queueHoldReason: "failure" });
             assert.isUndefined(run.queueRetryAt);
+          }
+          if (endedBy === "oversized later") {
+            const freshMessageId = MessageId.make(`${threadId}:fresh`);
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${threadId}:fresh`),
+              threadId,
+              messageId: freshMessageId,
+              text: "Start a fresh session",
+              attachments: [],
+              createdBy: "agent",
+              creationSource: "mcp",
+              dispatchMode: { type: "start_immediately" },
+              freshContext: true,
+            });
+            const fresh = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+              (run) => run.userMessageId === freshMessageId,
+            )!;
+            assert.include(fresh, { status: "starting", freshContext: true });
+            const { now } = yield* failAtProvider(fresh.id, false);
+            const retry = Option.getOrThrow(
+              yield* outbox.get(`effect:queue.failure-retry:${fresh.id}`),
+            );
+            assert.equal(
+              DateTime.toEpochMillis(DateTime.makeUnsafe(retry.availableAt)) -
+                DateTime.toEpochMillis(now),
+              60_000,
+            );
           }
           return;
         }
