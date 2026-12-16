@@ -1165,6 +1165,10 @@ export interface ProjectionStoreV2Shape {
   readonly getHeldQueuedRuns: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2Run>, ProjectionStoreV2Error>;
+  readonly getLastPromptRun: (
+    threadId: ThreadId,
+    providerThreadId: ProviderThreadId,
+  ) => Effect.Effect<OrchestrationV2Run | undefined, ProjectionStoreV2Error>;
   readonly getRecoveryThreadIds: (
     kind: ProjectionRecoveryKind,
     projects?: {
@@ -8726,6 +8730,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
 
+    const getLastPromptRun: ProjectionStoreV2Shape["getLastPromptRun"] = (
+      threadId,
+      providerThreadId,
+    ) =>
+      sql<PayloadRow>`
+        SELECT run.payload_json
+        FROM orchestration_v2_projection_runs AS run
+        LEFT JOIN orchestration_v2_projection_messages AS message
+          ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+        WHERE run.thread_id = ${threadId} AND run.provider_thread_id = ${providerThreadId}
+          AND run.status IN ('completed', 'failed', 'interrupted')
+          AND NOT (
+            json_extract(message.payload_json, '$.createdBy') IS 'agent'
+            AND json_extract(message.payload_json, '$.creationSource') IS 'provider'
+            AND json_type(message.payload_json, '$.notification') IS 'object'
+            AND json_type(message.payload_json, '$.delegatedCompletion') IS NULL
+          )
+        ORDER BY run.ordinal DESC
+        LIMIT 1
+      `.pipe(
+        Effect.flatMap(decodeRows(decodeRunPayload, threadId)),
+        Effect.map((runs) => runs[0]),
+        Effect.mapError(controlReadError(threadId)),
+      );
+
     const getMessageCount: ProjectionStoreV2Shape["getMessageCount"] = (threadId) =>
       sql<{
         count: number;
@@ -13112,6 +13141,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRun: readOnReader(getRun),
       canStartQueuedRun: readOnReader(canStartQueuedRun),
       getHeldQueuedRuns: readOnReader(getHeldQueuedRuns),
+      getLastPromptRun: readOnReader(getLastPromptRun),
       getPendingNativeUserInputs: readOnReader(getPendingNativeUserInputs),
       hasUnpairedRunInterruptRequest: readOnReader(hasUnpairedRunInterruptRequest),
       hasRunInterruptRequest: readOnReader(hasRunInterruptRequest),
