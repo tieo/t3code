@@ -19,16 +19,20 @@ export interface PendingChanges {
 
 export const NO_CHANGES: PendingChanges = { edits: new Map(), deletes: new Set(), inserts: [] };
 
-export const changeCount = (changes: PendingChanges) =>
-  [...changes.edits.keys()].filter((id) => !changes.deletes.has(id)).length +
-  changes.deletes.size +
-  changes.inserts.length;
+export function changeCount({ edits, deletes, inserts }: PendingChanges) {
+  let count = edits.size + deletes.size + inserts.length;
+  const smaller = edits.size < deletes.size ? edits : deletes;
+  const larger = smaller === edits ? deletes : edits;
+  for (const id of smaller.keys()) if (larger.has(id)) count--;
+  return count;
+}
 
 /** Rows that go with the rows the user deleted: a tool call and its result leave together. */
 export function goingUuids(
   rows: ReadonlyArray<SessionEditorRow>,
   changes: PendingChanges,
 ): ReadonlySet<string> {
+  if (!changes.deletes.size) return changes.deletes;
   const pair = new Map(rows.map((row) => [row.uuid, row.pairUuid] as const));
   const going = new Set<string>();
   for (const uuid of changes.deletes) {

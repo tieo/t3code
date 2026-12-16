@@ -77,7 +77,7 @@ class LineSplitter {
   }
 }
 
-async function forEachLine(
+export async function forEachLine(
   path: string,
   onLine: (line: Uint8Array, index: number) => void | Promise<void>,
   onEndsWithNewline?: (endsWithNewline: boolean) => void,

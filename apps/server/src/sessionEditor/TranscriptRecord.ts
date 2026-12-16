@@ -62,22 +62,38 @@ export function planTranscriptRecord(input: {
     const message = messageFromHistoryTurnItem(item);
     if (message) known.set(message.id, message);
   }
-  const candidates = [...known.values()]
-    .filter((message) => message.role !== "system" && itemByMessage.has(message.id))
-    .toSorted((a, b) => itemByMessage.get(a.id)!.ordinal - itemByMessage.get(b.id)!.ordinal);
+  const orderedCandidates = () =>
+    [...known.values()]
+      .filter((message) => message.role !== "system" && itemByMessage.has(message.id))
+      .toSorted((a, b) => itemByMessage.get(a.id)!.ordinal - itemByMessage.get(b.id)!.ordinal);
+  let candidates: ReturnType<typeof orderedCandidates> | undefined;
   // The provider file holds what the agent was sent, which can lead the message T3 shows with a
   // note T3 added (a message that came through T3's tools); that lead stays on an edit.
   const find = (uuid: string, claim: boolean) => {
     const original = input.originals.get(uuid);
     if (original === undefined) return undefined;
     const target = byId.get(uuid);
-    const open =
-      target && isMessageItem(target)
-        ? candidates.filter((candidate) => candidate.id === target.messageId)
-        : candidates.filter((candidate) => !claimed.has(candidate.id));
-    const message =
-      open.find((candidate) => candidate.text === original) ??
-      open.find((candidate) => candidate.text !== "" && original.endsWith(candidate.text));
+    let message: OrchestrationV2ConversationMessage | undefined;
+    if (target && isMessageItem(target)) {
+      message = known.get(target.messageId);
+      if (
+        !message ||
+        message.role === "system" ||
+        !original.endsWith(message.text) ||
+        (message.text === "" && original !== "")
+      )
+        return undefined;
+    } else {
+      candidates ??= orderedCandidates();
+      message =
+        candidates.find((candidate) => !claimed.has(candidate.id) && candidate.text === original) ??
+        candidates.find(
+          (candidate) =>
+            !claimed.has(candidate.id) &&
+            candidate.text !== "" &&
+            original.endsWith(candidate.text),
+        );
+    }
     if (message !== undefined && claim) claimed.add(message.id);
     return message === undefined
       ? undefined
@@ -214,9 +230,10 @@ export function planTranscriptRecord(input: {
   }
   if (insertedAfter.size) {
     // Preserve the gaps reserved at run boundaries. Move only collisions within the run.
+    const removed = new Set(deletedTurnItemIds);
     const next = new Map<string | null, number>();
     for (const item of input.items.toSorted((a, b) => a.ordinal - b.ordinal)) {
-      if (deletedTurnItemIds.includes(item.id)) continue;
+      if (removed.has(item.id)) continue;
       let position = Math.max(item.ordinal, next.get(item.runId) ?? 0);
       if (position !== item.ordinal)
         changedItems.set(item.id, { ...(changedItems.get(item.id) ?? item), ordinal: position });
@@ -336,22 +353,39 @@ const make = Effect.gen(function* () {
       const base = { threadId: input.threadId, occurredAt: nowDate } as const;
       const events: Array<OrchestrationV2DomainEvent> = [];
       const newEvent = () => ids.allocate.event({ threadId: input.threadId, commandId });
-      // A returning provider may already have the unedited turns. Sending just the
-      // switch delta would leave that provider's earlier copy in the conversation.
-      for (const thread of state.providerThreads) {
-        if (
-          thread.id === input.rewrittenProviderId ||
-          thread.ownerNodeId !== null ||
-          thread.appThreadId !== input.threadId
-        )
-          continue;
+      // Each provider-thread.updated selects its provider in both projections. Publish the
+      // active one last so marking returning providers stale keeps History on the edited file.
+      const active = state.providerThreads.find(
+        (thread) => thread.id === state.thread.activeProviderThreadId,
+      );
+      const updates = state.providerThreads.filter(
+        (thread) =>
+          thread !== active &&
+          thread.id !== input.rewrittenProviderId &&
+          !thread.pendingTranscriptEdit &&
+          thread.ownerNodeId === null &&
+          thread.appThreadId === input.threadId,
+      );
+      if (
+        active &&
+        active.appThreadId === input.threadId &&
+        active.ownerNodeId === null &&
+        (updates.length ||
+          (active.id !== input.rewrittenProviderId && !active.pendingTranscriptEdit))
+      )
+        updates.push(active);
+      for (const thread of updates) {
         events.push({
           ...base,
           id: yield* newEvent(),
           type: "provider-thread.updated",
           driver: thread.driver,
           providerInstanceId: thread.providerInstanceId,
-          payload: { ...thread, pendingTranscriptEdit: true, updatedAt: nowDate },
+          payload: {
+            ...thread,
+            ...(thread.id === input.rewrittenProviderId ? {} : { pendingTranscriptEdit: true }),
+            updatedAt: nowDate,
+          },
         });
       }
       for (const payload of plan.messages) {

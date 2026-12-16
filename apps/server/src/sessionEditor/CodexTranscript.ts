@@ -126,7 +126,6 @@ interface Parsed {
   readonly rows: ReadonlyArray<EditorRow>;
   /** line index of a row's `response_item` (or compaction) for each row id */
   readonly rowItem: ReadonlyMap<string, { readonly line: number; readonly sub: number | null }>;
-  readonly infos: ReadonlyMap<string, ItemInfo>;
   readonly unreadableLines: number;
 }
 
@@ -143,7 +142,6 @@ function parseAll(records: ReadonlyArray<JsonRecord | null>): Parsed {
   });
   const rows: Array<EditorRow> = [];
   const rowItem = new Map<string, { line: number; sub: number | null }>();
-  const infos = new Map<string, ItemInfo>();
   const push = (
     id: string,
     info: ItemInfo,
@@ -161,7 +159,6 @@ function parseAll(records: ReadonlyArray<JsonRecord | null>): Parsed {
       signed: info.signed,
     });
     rowItem.set(id, at);
-    infos.set(id, info);
   };
   records.forEach((record, index) => {
     if (record === null) return;
@@ -192,7 +189,6 @@ function parseAll(records: ReadonlyArray<JsonRecord | null>): Parsed {
     records,
     rows,
     rowItem,
-    infos,
     unreadableLines: records.filter((record) => record === null).length,
   };
 }
@@ -396,21 +392,9 @@ export const codexTranscript: ProviderTranscript = {
     const mainRows = parsed.rows.filter(
       (row) => parsed.rowItem.get(row.id)?.sub === null && row.kind !== "compaction",
     );
-    let grew = true;
-    while (grew) {
-      grew = false;
-      mainRows.forEach((row, position) => {
-        const next = mainRows[position + 1];
-        if (
-          row.kind === "reasoning" &&
-          next !== undefined &&
-          deleteRows.has(next.id) &&
-          !deleteRows.has(row.id)
-        ) {
-          deleteRows.add(row.id);
-          grew = true;
-        }
-      });
+    for (let i = mainRows.length - 2; i >= 0; i--) {
+      const row = mainRows[i]!;
+      if (row.kind === "reasoning" && deleteRows.has(mainRows[i + 1]!.id)) deleteRows.add(row.id);
     }
 
     const droppedLines = new Set<number>();
