@@ -106,7 +106,8 @@ an isolated smoke test before it is eligible for publication.
 Use `--profile safe` for changes that need the full gate up front, such as a
 migration, permission change, or recovery change. `--full` is an alias.
 `--check-base <ref>` selects an explicit ancestor for the affected checks.
-Use `--dry-run` to exercise a profile without publishing.
+Use `--dry-run` to exercise a profile without publishing. Use `--check-mem <GiB>`
+when the prepublication checks need a larger reservation than the archive.
 
 The release logs are under `~/scratch/fork-release/logs/` on the worker.
 Post-publication validation checks the published revision and proof

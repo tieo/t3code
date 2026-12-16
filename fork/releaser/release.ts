@@ -1124,6 +1124,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     "mem",
     values.has("connector") ? "2" : profile === "fast" ? "4" : "8",
   );
+  const checkMem = values.has("validate-only") ? mem : stringFlag(values, "check-mem", mem);
   const dryRun = values.get("dry-run") === true;
   if (values.has("validate-only") && profile !== "safe") {
     throw new Error("Post-publication validation requires the safe profile");
@@ -1160,7 +1161,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             "--mem",
             archiveOnly
               ? stringFlag(values, "mem", "5")
-              : (validationKey && validationKeyMem(validationKey)) || mem,
+              : (validationKey && validationKeyMem(validationKey)) || checkMem,
             "--cpu",
             String(archiveOnly || profile === "fast" ? 4 : BUILD_CPUS),
             "--label",
