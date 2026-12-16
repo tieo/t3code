@@ -99,14 +99,13 @@ export function AgendaScreen() {
   const [selected, setSelected] = useState<"project" | "all">("project");
   const { scope, options } = agendaSwitch(m, current, selected);
   useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaHost);
-  useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaDigest);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
   const reset = () => {
     setExpanded(null);
   };
-  const { items, subtitle, host, digest, known } = agendaMenu(
+  const { items, subtitle, host, known } = agendaMenu(
     m,
     zenReading,
     useAtomValue(workspaceConnections.environmentsAtom),
@@ -117,6 +116,12 @@ export function AgendaScreen() {
     zenReading.setAgendaHost(null);
     setSelected(value);
   };
+  const [paneWidth, setPaneWidth] = useState(0);
+  const { fontScale } = useWindowDimensions();
+  const inlineScope = !!current && !host && paneWidth >= 48 * 4 + 32 + 224 * fontScale;
+  const switcher = current ? (
+    <SegmentedControl options={options} selected={scope} onSelect={selectScope} />
+  ) : null;
   const search = (text: string) => {
     reset();
     setQuery(text);
@@ -140,9 +145,14 @@ export function AgendaScreen() {
     navigation.dispatch(StackActions.push("AgendaReview", { keys, scope, current }));
   const active = visible.find((row) => row.key === expanded);
   return (
-    <View className="flex-1" style={{ backgroundColor: colors.bg }}>
+    <View
+      onLayout={(e) => setPaneWidth(e.nativeEvent.layout.width)}
+      className="flex-1"
+      style={{ backgroundColor: colors.bg }}
+    >
       <AppBar
         title={gt`Agenda`}
+        titleContent={inlineScope ? switcher : null}
         subtitle={subtitle}
         search={{
           value: query,
@@ -176,11 +186,7 @@ export function AgendaScreen() {
             : []
         }
       />
-      {current && (
-        <View className="px-4 py-1">
-          <SegmentedControl options={options} selected={scope} onSelect={selectScope} />
-        </View>
-      )}
+      {!inlineScope && switcher && <View className="px-4 py-1">{switcher}</View>}
       {data.unavailable
         .filter(
           ({ environmentId }) =>
@@ -192,7 +198,7 @@ export function AgendaScreen() {
         ))}
       <LegendList
         renderScrollComponent={NativeScrollView}
-        key={JSON.stringify([scope, host, digest])}
+        key={JSON.stringify([scope, host])}
         data={visible}
         extraData={expanded}
         keyExtractor={(row) => row.key}
@@ -248,30 +254,20 @@ export function AgendaScreen() {
               >
                 <SymbolView
                   name={
-                    digest
-                      ? open
-                        ? "chevron.down"
-                        : "chevron.right"
-                      : ZEN_TYPE_ICONS[
-                          row.kind === "request"
-                            ? "owed"
-                            : row.kind === "held"
-                              ? "status"
-                              : row.kind
-                        ]
+                    ZEN_TYPE_ICONS[
+                      row.kind === "request" ? "owed" : row.kind === "held" ? "status" : row.kind
+                    ]
                   }
                   size={16}
                   tintColor={color}
                 />
                 <View className="flex-1">
                   <Text numberOfLines={open ? 0 : 2}>{row.text}</Text>
-                  {!open &&
-                    (!digest || index === 0 || agendaSection(visible[index - 1]!) !== section) &&
-                    (row.waitingFor || detail.context || detail.changes[0]) && (
-                      <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 13 }}>
-                        {row.waitingFor ?? detail.context ?? detail.changes[0]}
-                      </Text>
-                    )}
+                  {!open && detail.secondary && (
+                    <Text numberOfLines={1} style={{ color: colors.muted, fontSize: 13 }}>
+                      {detail.secondary}
+                    </Text>
+                  )}
                 </View>
                 <Text style={{ color: colors.muted, fontSize: 12 }}>
                   {age((now - Date.parse(row.at)) / 60000)}

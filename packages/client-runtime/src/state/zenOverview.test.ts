@@ -980,7 +980,6 @@ it("keeps a native edit made before storage responds and retains the other draft
   );
   const pinned = { environmentId: env, projectId: ProjectId.make("pinned") };
   store.setAgendaScope(pinned);
-  store.setAgendaDigest(true);
   store.setAgendaHost(env);
   store.choose("machine", "Rear");
   initial.resolve(
@@ -993,7 +992,6 @@ it("keeps a native edit made before storage responds and retains the other draft
     cursor: { key: "machine", later: ["guide"] },
     choices: { machine: "Rear", guide: "Measure" },
     agendaScope: pinned,
-    agendaDigest: true,
     agendaHost: env,
   });
 });
@@ -1317,6 +1315,29 @@ it("Agenda keeps runtime gates separate from ordinary replies and rejects unveri
   expect(agendaSecret(cards[0]!)).toEqual({ environmentId: env, itemId: retained.itemId });
   expect(agendaSecret({ ...cards[0]!, available: false })).toBeNull();
   const detail = agendaDetail(cards[1]!, Date.parse(NOW), "en");
+  expect(
+    agendaDetail(
+      {
+        ...cards[1]!,
+        text: "Build ready",
+        waitingFor: " Build ready ",
+        progress: "Verify package",
+      },
+      Date.parse(NOW),
+    ).secondary,
+  ).toBe("Verify package");
+  expect(
+    agendaDetail(
+      {
+        ...cards[1]!,
+        text: "Build ready",
+        waitingFor: " Build ready ",
+        progress: null,
+        context: "Build ready",
+      },
+      Date.parse(NOW),
+    ).secondary,
+  ).toBeUndefined();
   expect(detail.eta).toMatch(/^~/);
   expect(detail.tick).toBe(zenItems.find((item) => item.infoItem?.itemId === status.itemId)?.tick);
   expect(

@@ -967,7 +967,6 @@ type AgendaSelection =
 interface ZenReading {
   readonly agendaScope?: AgendaSelection;
   readonly agendaHost?: EnvironmentId | null;
-  readonly agendaDigest?: boolean;
   readonly replies?: Readonly<Record<string, string>>;
   readonly delivery?: Readonly<Record<string, { option: string; state: "unconfirmed" | "failed" }>>;
   readonly viewed?: readonly string[];
@@ -1032,7 +1031,6 @@ export function createZenReadingStore(
     snapshot: () => value,
     setAgendaHost: (agendaHost: EnvironmentId | null) =>
       change((state) => ({ ...state, agendaHost })),
-    setAgendaDigest: (agendaDigest: boolean) => change((state) => ({ ...state, agendaDigest })),
     setAgendaScope: (agendaScope: AgendaSelection) =>
       change((state) => ({ ...state, agendaScope })),
     reply: (key: string, text: string) =>
