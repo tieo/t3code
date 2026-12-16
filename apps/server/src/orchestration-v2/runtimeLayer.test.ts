@@ -4795,7 +4795,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect.each(["no", "Stop", "Stop retrying", "restart continuation"] as const)(
+  it.effect.each(["no", "Stop", "Stop retrying", "restart continuation", "oversized queued", "oversized later"] as const)(
     "retries a queue a provider failure held after 1, 5 and 15 minutes (ended by: %s)",
     (endedBy) =>
       Effect.gen(function* () {
@@ -4825,7 +4825,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           branch: null,
           worktreePath: process.cwd(),
         });
-        for (const index of [0, 1, 2, 3, 4]) {
+        const oversized = endedBy === "oversized queued" || endedBy === "oversized later";
+        const initialMessages = endedBy === "oversized later" ? [0] : [0, 1, 2, 3, 4];
+        for (const index of initialMessages) {
           yield* orchestrator.dispatch({
             type: "message.dispatch",
             createdBy: "user",
@@ -4841,6 +4843,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         }
         const noticedRunIds = yield* Queue.unbounded<RunId | null>();
         const startedRunIds = yield* Queue.unbounded<RunId>();
+        const heldRuns = yield* Queue.unbounded<RunId>();
         const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
         yield* eventSink.stream({ threadId, afterSequence }).pipe(
           Stream.runForEach((stored) =>
@@ -4849,7 +4852,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               : stored.event.type === "turn-item.updated" &&
                   stored.event.payload.type === "system_notice"
                 ? Queue.offer(noticedRunIds, stored.event.runId ?? null)
-                : Effect.void,
+                : oversized && stored.event.type === "run.updated" &&
+                    stored.event.payload.status === "queued" && stored.event.payload.queueHeld === true
+                  ? Queue.offer(heldRuns, stored.event.payload.id)
+                  : Effect.void,
           ),
           Effect.forkScoped,
         );
@@ -4888,8 +4894,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   updatedAt: now,
                   failure: {
                     class: "provider_error",
-                    message: "Provider failed.",
-                    code: "provider_failed",
+                    message: oversized
+                      ? "Claude stopped: an image in the conversation could not be processed."
+                      : "Provider failed.",
+                    code: oversized ? "api_error_413" : "provider_failed",
                     retryable: null,
                   },
                 },
@@ -4907,7 +4915,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
             ],
           });
           // The hold and its retry notice land in one write.
-          while ((yield* Queue.take(noticedRunIds)) !== runId) {}
+          if (endedBy === "oversized queued") {
+            yield* Queue.take(heldRuns);
+          } else if (!oversized) {
+            while ((yield* Queue.take(noticedRunIds)) !== runId) {}
+          }
           return { now, projection: yield* orchestrator.getThreadProjection(threadId) };
         });
         const noticeTitles = (
@@ -4943,6 +4955,33 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 },
               })),
           });
+        }
+        if (oversized) {
+          yield* failAtProvider(failedRunId);
+          assert.isTrue(
+            Option.isNone(yield* outbox.get(`effect:queue.failure-retry:${failedRunId}`)),
+          );
+          for (const source of ["server", "mcp"] as const) {
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`${threadId}:incoming:${source}`),
+              threadId,
+              messageId: MessageId.make(`${threadId}:incoming:${source}`),
+              text: "Automatic follow-up",
+              attachments: [],
+              createdBy: "agent",
+              creationSource: source,
+              dispatchMode: { type: "start_immediately" },
+            });
+          }
+          yield* orchestrator.retryFailureHold(threadId, failedRunId);
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.lengthOf(projection.runs, initialMessages.length + 2);
+          for (const run of projection.runs.slice(1)) {
+            assert.include(run, { status: "queued", queueHeld: true, queueHoldReason: "failure" });
+            assert.isUndefined(run.queueRetryAt);
+          }
+          return;
         }
         for (const [index, minutes] of [1, 5, 15].entries()) {
           const { now, projection } = yield* failAtProvider(failedRunId);
