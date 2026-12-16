@@ -51,6 +51,23 @@ const REQUEST_TOO_LARGE_REASON = /\b(?:Request Entity|Payload|Content) Too Large
 const REQUEST_TOO_LARGE_MESSAGE =
   "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.";
 
+export function isOversizedProviderRequest(
+  failure:
+    | { readonly code?: string | null; readonly message?: string | undefined }
+    | null
+    | undefined,
+): boolean {
+  const { code, message } = failure ?? {};
+  return (
+    code === "api_error_413" ||
+    code === "413" ||
+    (message !== undefined &&
+      (message === REQUEST_TOO_LARGE_MESSAGE ||
+        REQUEST_TOO_LARGE_STATUS.test(message) ||
+        REQUEST_TOO_LARGE_REASON.test(message)))
+  );
+}
+
 const PROVIDER_FAILURE_CATEGORIES: Partial<
   Record<string, { readonly summary: string; readonly guidance: string }>
 > = {
@@ -367,14 +384,12 @@ export function makeProviderFailure(input: {
   readonly verificationUrl?: unknown;
 }): OrchestrationV2ProviderFailure {
   const curated = curatedCauseMessages(input.cause);
-  const requestTooLarge =
-    input.message !== undefined &&
-    (REQUEST_TOO_LARGE_STATUS.test(input.message) || REQUEST_TOO_LARGE_REASON.test(input.message));
+  const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
+  const requestTooLarge = isOversizedProviderRequest({ code: rawCode, message: input.message });
   const rawMessage = requestTooLarge
     ? REQUEST_TOO_LARGE_MESSAGE
     : (input.message ?? curated.known ?? curated.category ?? DEFAULT_PROVIDER_FAILURE_MESSAGE);
   const message = boundedText(rawMessage, MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
-  const rawCode = input.code ?? stringField(input.cause, "code") ?? null;
   const code =
     rawCode === null ? null : boundedText(rawCode, MAX_PROVIDER_FAILURE_CODE_LENGTH) || null;
   const verificationUrl = Option.getOrUndefined(decodeVerificationUrl(input.verificationUrl));

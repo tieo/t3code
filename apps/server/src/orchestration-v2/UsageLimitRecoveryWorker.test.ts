@@ -233,6 +233,71 @@ describe("seatMoveCommands", () => {
     }
   });
 
+  it("can pick the gateway outside the model order when both Sol seats are limited", () => {
+    const sol = { ...source.models[0]!, slug: "gpt-6.2-sol" };
+    const gemini = { ...source.models[0]!, slug: "gemini-web-auto", isCustom: true };
+    const codex = ProviderDriverKind.make("codex");
+    const failedSeat = provider("sol-primary", [window(100)], { driver: codex, models: [sol] });
+    const otherSol = provider("sol-alternate", [window(20)], { driver: codex, models: [sol] });
+    const gateway = provider("gateway", null, { models: [gemini], modelAllowlist: [gemini.slug] });
+    const providers = [failedSeat, otherSol, gateway];
+    const personal = new Map(providers.map((seat) => [seat.instanceId, "personal"]));
+    const limitContext = context({
+      failedInstanceId: failedSeat.instanceId,
+      failedModel: sol.slug,
+      currentModelSelection: { instanceId: failedSeat.instanceId, model: sol.slug },
+      limitedInstances: [
+        { instanceId: otherSol.instanceId, model: sol.slug, resetAt: thread.usageLimitResetAt! },
+      ],
+      runtimeMode: "full-access",
+    });
+    const rule = {
+      ...moveOn,
+      chain: [
+        {
+          driver: ProviderDriverKind.make("claudeAgent"),
+          model: "claude-opus-5-5",
+          seatGroup: "personal",
+        },
+        {
+          driver: ProviderDriverKind.make("antigravity"),
+          model: "claude-opus-5-5",
+          seatGroup: "personal",
+        },
+        { driver: codex, model: sol.slug, seatGroup: "personal" },
+        {
+          driver: ProviderDriverKind.make("antigravity"),
+          model: "gemini-4-neon",
+          seatGroup: "personal",
+        },
+      ],
+      tryOtherSeats: true,
+    };
+    assert.deepStrictEqual(
+      switchTarget(seatMoveCommands(thread, limitContext, providers, nowMs, personal, rule)),
+      { instanceId: gateway.instanceId, model: gemini.slug },
+    );
+    assert.isNull(
+      seatMoveCommands(thread, limitContext, providers, nowMs, personal, {
+        ...rule,
+        tryOtherSeats: false,
+      }),
+    );
+    assert.deepStrictEqual(
+      switchTarget(
+        seatMoveCommands(
+          thread,
+          { ...limitContext, limitedInstances: [] },
+          providers,
+          nowMs,
+          personal,
+          rule,
+        ),
+      ),
+      { instanceId: otherSol.instanceId, model: sol.slug },
+    );
+  });
+
   it("moves only between instances of the failed instance's group", () => {
     const providers = [source, provider("claude-b", [window(10)])];
     // A seat without a group never moves, nor takes a thread.
