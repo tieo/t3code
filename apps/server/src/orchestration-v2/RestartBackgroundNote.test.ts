@@ -50,7 +50,10 @@ it("recovers an older follow-up task through an untagged fallback chain", () => 
   const taskId = NodeId.make("node:job-follow-up");
   const job = run(16, claudeThread, { delegatedTaskId: taskId, status: "failed" });
   const switched = run(17, codexThread, { manualContinuationOfRunId: job.id, status: "failed" });
-  const retried = run(18, claudeThread, { manualContinuationOfRunId: switched.id, status: "failed" });
+  const retried = run(18, claudeThread, {
+    manualContinuationOfRunId: switched.id,
+    status: "failed",
+  });
   const other = run(19, claudeThread, {
     delegatedTaskId: NodeId.make("node:separate-follow-up"),
     manualContinuationOfRunId: retried.id,
