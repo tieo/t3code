@@ -3559,6 +3559,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               storedProviderThread.nativeThreadRef !== null)
           ? undefined
           : storedProviderThread;
+      if (
+        options?.userStarted !== true &&
+        !freshContext &&
+        targetProviderThread !== undefined &&
+        !isBufferedProviderNotification(queuedMessage) &&
+        (failedRun === null ||
+          failedRun.providerThreadId !== targetProviderThread.id ||
+          isProviderWakeRun(projection, failedRun)) &&
+        (yield* oversizedPromptRun(threadId, targetProviderThread.id))?.modelSelection.model ===
+          modelSelection.model
+      ) {
+        yield* writeSystemEvents([
+          {
+            type: "run.updated",
+            threadId,
+            runId: storedQueuedRun.id,
+            providerInstanceId: storedQueuedRun.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...withoutQueueRetry(storedQueuedRun),
+              queueHeld: true,
+              queueHoldReason: "failure",
+              queueHeldAt: now,
+            },
+          },
+        ]);
+        return "oversized-hold" as const;
+      }
       const queuedProviderThread: OrchestrationV2ProviderThread = targetProviderThread ?? {
         id: idAllocator.derive.providerThread({
           driver: targetAdapter.driver,
@@ -4365,13 +4393,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    startNextQueuedRunOnce(...args).pipe(
-      Effect.flatMap((outcome) =>
-        outcome === "retry"
-          ? startNextQueuedRunOnce(args[0]).pipe(Effect.map((next) => next === "started"))
-          : Effect.succeed(outcome === "started"),
-      ),
-    );
+    Effect.gen(function* () {
+      let outcome = yield* startNextQueuedRunOnce(...args);
+      if (outcome === "retry") outcome = yield* startNextQueuedRunOnce(args[0]);
+      while (outcome === "oversized-hold") {
+        outcome = yield* startNextQueuedRunOnce(args[0]);
+      }
+      return outcome === "started";
+    });
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -4517,7 +4546,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const freshMessage =
         completed.freshContext === true && sessions.size > 0
-          ? (yield* projectionStore.getMessagesById(threadId, [completed.userMessageId]))[0]
+          ? (yield* projectionStore.getMessagesById(threadId, [completed.userMessageId])).get(
+              completed.userMessageId,
+            )
           : undefined;
       const blockedSessions = new Set<ProviderThreadId>();
       if (freshMessage === undefined || freshMessage.scheduledTaskId !== undefined) {
@@ -10208,7 +10239,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.manualContinuationOfRunId !== undefined ||
         command.restartContinuationOfRunId !== undefined ||
         isBufferedProviderNotification({ ...command, delegatedCompletion }) ||
-        latestRun === undefined
+        latestRun === null
       ) {
         return undefined;
       }
