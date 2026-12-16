@@ -4623,8 +4623,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               : stored.event.type === "turn-item.updated" &&
                   stored.event.payload.type === "system_notice"
                 ? Queue.offer(noticedRunIds, stored.event.runId ?? null)
-                : oversized && stored.event.type === "run.updated" &&
-                    stored.event.payload.status === "queued" && stored.event.payload.queueHeld === true
+                : oversized &&
+                    stored.event.type === "run.updated" &&
+                    stored.event.payload.status === "queued" &&
+                    stored.event.payload.queueHeld === true
                   ? Queue.offer(heldRuns, stored.event.payload.id)
                   : Effect.void,
           ),
