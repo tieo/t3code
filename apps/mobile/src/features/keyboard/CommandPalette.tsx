@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
@@ -394,8 +395,11 @@ export function CommandPalette(props: {
       {
         key: "zenOverview",
         kind: "action",
-        title: gt({ context: "command, opens the overview of every session" })`Zen overview`,
-        searchTerms: ["results", "requests", "needs you", "owed", "status", "eta"],
+        title:
+          Platform.OS === "android"
+            ? gt`Agenda`
+            : gt({ context: "command, opens the overview of every session" })`Zen overview`,
+        searchTerms: ["zen", "results", "requests", "needs you", "owed", "status", "eta"],
         run: openZenOverview,
       },
       {

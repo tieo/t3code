@@ -16,7 +16,8 @@ import {
 } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Pressable, View } from "react-native";
+import { AgendaScreen } from "./AgendaScreen";
+import { Platform, Pressable, View } from "react-native";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -81,7 +82,7 @@ function NavigationAction(props: { label: string; onPress: () => void; disabled?
       accessibilityState={{ disabled: Boolean(props.disabled) }}
       disabled={props.disabled}
       onPress={props.onPress}
-      className="min-h-12 min-w-12 items-center justify-center px-2 active:opacity-60"
+      className="min-h-12 android:min-h-[48px] min-w-12 android:min-w-[48px] items-center justify-center px-2 active:opacity-60"
     >
       <Text
         textRole="footnote"
@@ -96,6 +97,11 @@ function NavigationAction(props: { label: string; onPress: () => void; disabled?
 }
 
 export function ZenOverviewRouteScreen() {
+  const [agenda, setAgenda] = useState(Platform.OS === "android");
+  return agenda ? <AgendaScreen zen={() => setAgenda(false)} /> : <ZenScreen />;
+}
+
+function ZenScreen() {
   const gt = useGT();
   const navigation = useNavigation();
   const fromChat = useNavigationState((state) => {

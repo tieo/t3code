@@ -122,7 +122,7 @@ function OptionButtons(props: {
             else review.onReview(choice.key);
           }
         }}
-        className="min-h-12 flex-1 items-center justify-center rounded-xl px-3 active:opacity-70"
+        className="min-h-12 android:min-h-[48px] flex-1 items-center justify-center rounded-xl px-3 active:opacity-70"
         style={{ backgroundColor: review.colors.mint, opacity: disabled ? 0.4 : 1 }}
       >
         <Text
@@ -300,9 +300,12 @@ function ActControls(props: { readonly item: ZenRowItem }) {
 }
 
 /** A sign-in that closed unanswered: ask the session for it again, or let it go. */
-function LapsedSecretControls(props: { readonly item: ZenRowItem }) {
+export function LapsedSecretControls(props: {
+  readonly info: Pick<NonNullable<ZenRowItem["infoItem"]>, "environmentId" | "itemId">;
+  readonly topic: string;
+}) {
   const gt = useGT();
-  const info = props.item.infoItem!;
+  const { info } = props;
   const canAct = useEnvironmentScope(info.environmentId, AuthOrchestrationOperateScope);
   const retry = useAtomCommand(serverEnvironment.retryInfoSecret, {
     label: "info item retry sign-in",
@@ -314,7 +317,7 @@ function LapsedSecretControls(props: { readonly item: ZenRowItem }) {
   });
   return (
     <OptionButtons
-      topic={props.item.key}
+      topic={props.topic}
       disabled={!canAct}
       options={[
         {
@@ -430,7 +433,9 @@ export function ZenRowControls(props: {
     case "question":
       return <QuestionControls item={item} thread={props.thread} />;
     case "secret":
-      return item.infoItem === undefined ? null : <LapsedSecretControls item={item} />;
+      return item.infoItem === undefined ? null : (
+        <LapsedSecretControls topic={item.key} info={item.infoItem} />
+      );
     default:
       return null;
   }

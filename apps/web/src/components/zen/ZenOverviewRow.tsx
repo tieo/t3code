@@ -207,7 +207,7 @@ type InlineAnswer = NonNullable<OrchestrationV2PendingRuntimeRequestSummary["inl
  * An approval's command and its options, answered as the thread's own approval panel does. It
  * reads the thread's shell, so a list of waiting sessions opens no thread's detail.
  */
-function RowApproval({
+export function RowApproval({
   thread,
   requestId,
   detail,
@@ -272,7 +272,7 @@ function RowApproval({
  * A question with one choice to pick shows its options; any other, one answered by a message
  * included, opens in Zen's card or the thread.
  */
-function RowQuestion({
+export function RowQuestion({
   thread,
   requestId,
   answer,
@@ -358,7 +358,11 @@ function RowQuestion({
 }
 
 /** A sign-in that closed unanswered: ask the session for it again, or let it go. */
-function RowLapsedSecret({ item }: { item: ClientInfoItem }) {
+export function RowLapsedSecret({
+  item,
+}: {
+  item: Pick<ClientInfoItem, "environmentId" | "itemId">;
+}) {
   const gt = useGT();
   const canAct = useEnvironmentScope(item.environmentId, AuthOrchestrationOperateScope);
   const retry = useAtomCommand(serverEnvironment.retryInfoSecret, { reportFailure: false });

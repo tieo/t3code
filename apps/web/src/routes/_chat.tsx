@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useGT } from "gt-react";
 import { XIcon } from "lucide-react";
 
+import { Agenda } from "../components/agenda/Agenda";
 import { ThreadRouteView } from "../components/ThreadRouteView";
 import { GlobalVoiceInputIndicator } from "../components/chat/GlobalVoiceInputIndicator";
 import { ConversationPresentationContext } from "../components/chat/ConversationPresentationContext";
@@ -41,6 +42,7 @@ function ChatRouteLayout() {
         <Outlet />
       )}
       {modalOpen ? <Outlet /> : null}
+      <Agenda current={shownTarget?.kind === "server" ? shownTarget.threadRef : null} />
       {zenVoiceOpen ? (
         <section
           data-zen=""

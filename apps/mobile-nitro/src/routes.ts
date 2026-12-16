@@ -1,3 +1,7 @@
+import type {
+  AgendaReviewParams,
+  AgendaSuggestionsParams,
+} from "@t3tools/client-runtime/state/agenda";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
 import type {
@@ -151,6 +155,8 @@ export type DetailRoutes = AddProjectRoutes & {
   };
   /** Every session in the section its strongest item puts it in, opened from the thread list. */
   ZenOverview: undefined;
+  AgendaReview: AgendaReviewParams;
+  AgendaSuggestions: AgendaSuggestionsParams;
   /** How one session's eta moved, opened from its row in the Zen overview. */
   ZenEtaHistory: {
     readonly environmentId: EnvironmentId;

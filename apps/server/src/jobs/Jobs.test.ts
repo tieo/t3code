@@ -8,7 +8,7 @@ import * as NodeURL from "node:url";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { InfoItemId, ThreadId } from "@t3tools/contracts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -16,6 +16,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
@@ -241,16 +242,20 @@ it.effect(
         const one = yield* start("Build");
         const two = yield* start("Test");
         assert.deepEqual(yield* active, [{ text: "Build" }]);
+        const infos = yield* InfoItems.InfoItems;
+        const initial = yield* infos.subscribeAgenda().pipe(Stream.take(1), Stream.runCollect);
+        const running = Array.from(initial).flatMap((page) => page.items);
+        assert.deepEqual(running.map((row) => row.text).sort(), ["Build", "Test"]);
         return [one, two] as const;
       }).pipe(Effect.provide(layer));
-      const finish = (outputPath: string, exitCode: number) =>
+      const finish = (outputPath: string, exitCode: number, timedOut = false) =>
         NodeFS.writeFileSync(
           NodePath.join(NodePath.dirname(outputPath), JOB_FILES.status),
           JSON.stringify({
             endedAt: "1970-01-01T00:00:00.000Z",
             exitCode,
             stopped: false,
-            timedOut: false,
+            timedOut,
           }),
         );
       finish(first.outputPath, 0);
@@ -271,7 +276,58 @@ it.effect(
         yield* jobs.sweep;
         yield* jobs.sweep;
         assert.deepEqual(yield* active, [{ text: "Deployment" }]);
+        const delivered = yield* infos.subscribeAgenda().pipe(Stream.take(1), Stream.runCollect);
+        const rows = Array.from(delivered).flatMap((page) => page.items);
+        assert.strictEqual(
+          rows.find((row) => row.id === "info:job:" + first.jobId)?.kind,
+          "result",
+        );
+        assert.strictEqual(
+          rows.find((row) => row.id === "info:job:" + second.jobId)?.kind,
+          "failure",
+        );
+        assert.isFalse(
+          rows.some((row) => row.text === "Quiet check" || row.text.includes("private")),
+        );
+        const receipt = InfoItemId.make("info:job:" + first.jobId);
+        yield* infos.markSeen([receipt]);
+        const remaining = Array.from(
+          yield* infos.subscribeAgenda().pipe(Stream.take(1), Stream.runCollect),
+        ).flatMap((p) => p.items);
+        assert.isFalse(remaining.some((r) => r.id === receipt));
+        assert.isTrue(
+          remaining.some((r) => r.id === "info:job:" + second.jobId && r.exitCode === 1),
+        );
         assert.lengthOf(dispatched, 2);
+        const retry = () =>
+          jobs.start({ threadId, command: "true", cwd: stateDir, label: "Build" });
+        const expired = yield* retry();
+        finish(expired.outputPath, 124, true);
+        yield* jobs.sweep;
+        const fallback = yield* retry();
+        const attempts = () =>
+          infos.subscribeAgenda().pipe(
+            Stream.take(1),
+            Stream.runCollect,
+            Effect.map((pages) =>
+              Array.from(pages)
+                .flatMap((page) => page.items)
+                .filter((row) => row.text === "Build")
+                .map((row) => [row.id, row.jobState]),
+            ),
+          );
+        const timeout = ["info:job:" + expired.jobId, "timed_out"];
+        assert.sameDeepMembers(yield* attempts(), [
+          timeout,
+          ["info:job:" + fallback.jobId, "running"],
+        ]);
+        finish(fallback.outputPath, 0);
+        yield* jobs.sweep;
+        assert.sameDeepMembers(yield* attempts(), [
+          timeout,
+          ["info:job:" + fallback.jobId, "exited"],
+        ]);
+        assert.lengthOf(dispatched, 4);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -461,7 +517,7 @@ it.live("removes ended jobs and their folders after seven days", () =>
     const sql = yield* SqlClient.SqlClient;
     yield* Effect.gen(function* () {
       const jobs = yield* Jobs.Jobs;
-      const old = yield* jobs.start({ threadId, command: "true", cwd: stateDir });
+      const old = yield* jobs.start({ threadId, command: "true", cwd: stateDir, label: "Export" });
       const recent = yield* jobs.start({ threadId, command: "true", cwd: stateDir });
       yield* sweepWhenEnded(jobs, NodePath.dirname(old.outputPath));
       yield* sweepWhenEnded(jobs, NodePath.dirname(recent.outputPath));
@@ -471,6 +527,26 @@ it.live("removes ended jobs and their folders after seven days", () =>
       yield* sql`UPDATE t3_jobs SET ended_at = ${daysAgo(6)} WHERE job_id = ${recent.jobId}`;
       yield* jobs.sweep;
       assert.isFalse(NodeFS.existsSync(NodePath.dirname(old.outputPath)));
+      const infos = yield* InfoItems.InfoItems;
+      const id = InfoItemId.make("info:job:" + old.jobId);
+      const receipt = infos.subscribeAgenda().pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.map((pages) =>
+          Array.from(pages)
+            .flatMap((page) => page.items)
+            .filter((item) => item.id === id),
+        ),
+      );
+      assert.deepEqual(
+        (yield* receipt).map((item) => [item.kind, item.exitCode]),
+        [["result", 0]],
+      );
+      assert.equal(yield* infos.markSeen([id]), 1);
+      assert.isEmpty(yield* receipt);
+      yield* sql`UPDATE agenda_jobs SET ended_at = ${daysAgo(31)} WHERE item_id = ${id}`;
+      yield* infos.prune();
+      assert.isEmpty(yield* sql`SELECT item_id FROM agenda_jobs WHERE item_id = ${id}`);
       assert.isTrue(NodeFS.existsSync(NodePath.dirname(recent.outputPath)));
       const rows = yield* sql<{ readonly job_id: string }>`SELECT job_id FROM t3_jobs`;
       assert.deepEqual(

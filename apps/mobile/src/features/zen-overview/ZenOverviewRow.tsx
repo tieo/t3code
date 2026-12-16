@@ -73,7 +73,7 @@ export function useTypeLabel() {
 }
 
 /** How far an item got: stored, on a device, read, answered or acted on. */
-function Tick(props: { readonly tick: ZenTick }) {
+export function Tick(props: { readonly tick: ZenTick }) {
   const gt = useGT();
   const label = {
     stored: gt({ context: "info item state" })`Stored`,
@@ -405,7 +405,7 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
         accessibilityHint={ended === null ? gt`Opens the session` : undefined}
         disabled={ended !== null}
         onPress={props.onOpen}
-        className="min-h-12 flex-row items-center gap-3 active:opacity-60"
+        className="min-h-12 android:min-h-[48px] flex-row items-center gap-3 active:opacity-60"
       >
         <SymbolView name="folder" size={17} tintColor={colors.muted} />
         <View className="min-w-0 flex-1">
@@ -538,7 +538,7 @@ export function ZenOverviewRow(props: ZenOverviewRowProps) {
             accessibilityRole="button"
             accessibilityState={{ expanded }}
             onPress={() => setExpanded(!expanded)}
-            className="min-h-12 flex-row items-center gap-2 active:opacity-60"
+            className="min-h-12 android:min-h-[48px] flex-row items-center gap-2 active:opacity-60"
           >
             <Text
               textRole="footnote"

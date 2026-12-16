@@ -7,7 +7,6 @@ import {
   InfoItemsError,
   type InfoItemId,
   type InfoItemsAnswerInput,
-  cardAnswerText,
   OrchestrationDispatchCommandError,
   ProviderInstanceId,
   ServerSettingsError,
@@ -172,10 +171,11 @@ import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./orchestration-v2/ThreadLaunchService.ts";
+import * as AttachmentClaims from "./orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
-import { explainDecision } from "./infoItems/InfoReactor.ts";
+import { deliverAnswer, explainDecision } from "./infoItems/InfoReactor.ts";
 import type * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as InfoItems from "./infoItems/InfoItems.ts";
 import * as OpenItems from "./openItems/OpenItems.ts";
@@ -2153,50 +2153,62 @@ export const layerWsRpc = (
       // The pick reaches the agent as the user's reply, after any turn it is in, under a line
       // naming the question it answers: the agent sees the words next to the card they settle.
       const answerInfoItem = Effect.fn("InfoItems.answer")(function* (input: InfoItemsAnswerInput) {
+        if (input.retryDelivery) {
+          if (
+            input.option !== undefined ||
+            input.reply !== undefined ||
+            input.note !== undefined ||
+            input.uploads !== undefined
+          )
+            return yield* new InfoItems.InfoItemRefusedError({
+              reason: "Retry uses the stored answer.",
+            });
+          const [pending] = yield* infoItems.pendingAnswers(input.itemId);
+          if (!pending) return { updated: 0 };
+          yield* deliverAnswer(infoItems, orchestrationEngine, pending);
+          return { updated: 1 };
+        }
         const choice =
-          input.reply !== undefined && input.option === undefined
+          input.reply !== undefined && input.option === undefined && input.note === undefined
             ? { reply: input.reply }
             : input.option !== undefined && input.reply === undefined
-              ? { option: input.option }
+              ? { option: input.option, ...(input.note === undefined ? {} : { note: input.note }) }
               : null;
         if (choice === null) {
           return yield* new InfoItems.InfoItemRefusedError({
             reason: "Answer with one of the options or with a reply, not both or neither.",
           });
         }
-        const { threadId, question, about, words } = yield* infoItems.answer(input.itemId, choice);
-        if (threadId !== null) {
-          // The open item's title is a courtesy to the reader: an unreadable list names no item.
-          const findOpenItem = (state: "open" | "closed", itemId: NonNullable<typeof about>) =>
-            openItems.list({ state, itemId, summary: true }).pipe(Effect.map(([item]) => item));
-          const openItem =
-            about === null
-              ? undefined
-              : yield* findOpenItem("open", about).pipe(
-                  Effect.filterOrElse(
-                    (found) => found !== undefined,
-                    () => findOpenItem("closed", about),
+        if (input.uploads) {
+          const uploads = input.uploads;
+          if (
+            !uploads.attachments.every(
+              (a) =>
+                (a.type === "image" || a.type === "file") &&
+                AttachmentClaims.attachmentIsPendingUpload(a),
+            )
+          )
+            return yield* new InfoItems.InfoItemRefusedError({
+              reason: "An answer requires pending uploads.",
+            });
+          yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const claimed = yield* restore(AttachmentClaims.claimPendingAttachments(uploads));
+              yield* infoItems
+                .answer(input.itemId, choice, {
+                  threadId: uploads.threadId,
+                  attachments: claimed.attachments,
+                })
+                .pipe(
+                  Effect.tapError(() =>
+                    AttachmentClaims.releaseClaimedAttachments(claimed.claimedPaths),
                   ),
-                  Effect.orElseSucceed(() => undefined),
                 );
-          yield* orchestrationEngine.dispatch({
-            type: "message.dispatch",
-            commandId: yield* serverCommandId("info-answer"),
-            threadId,
-            messageId: MessageId.make(`message:info-answer:${input.itemId}`),
-            text: cardAnswerText(
-              {
-                question,
-                ...(about === null ? {} : { openItem: { id: about, title: openItem?.text } }),
-              },
-              words,
-            ),
-            attachments: [],
-            dispatchMode: { type: "queue_after_active" },
-            createdBy: "user",
-            creationSource: "server",
-          });
-        }
+            }),
+          ).pipe(Effect.provide(intakeContext));
+        } else yield* infoItems.answer(input.itemId, choice);
+        const [pending] = yield* infoItems.pendingAnswers(input.itemId);
+        if (pending) yield* deliverAnswer(infoItems, orchestrationEngine, pending);
         return { updated: 1 };
       });
       // The session is asked once: the message's command id is the item's, so a second tap or
@@ -3419,6 +3431,24 @@ export const layerWsRpc = (
           openItems.close(input).pipe(Effect.mapError(toOpenItemsError)),
         [WS_METHODS.openItemsReopen]: (input) =>
           openItems.reopen(input).pipe(Effect.mapError(toOpenItemsError)),
+        [WS_METHODS.agendaCandidateWatch]: (scope) =>
+          Stream.unwrap(
+            serverEnvironment.getEnvironmentId.pipe(
+              Effect.map((id) => infoItems.watchCandidates(id, scope)),
+            ),
+          ),
+        [WS_METHODS.agendaCandidateRead]: (input) =>
+          serverEnvironment.getEnvironmentId.pipe(
+            Effect.flatMap((id) => infoItems.readCandidates(id, input)),
+          ),
+        [WS_METHODS.agendaCandidateDecide]: (input) =>
+          serverEnvironment.getEnvironmentId.pipe(
+            Effect.flatMap((id) => infoItems.decideCandidate(id, input)),
+          ),
+        [WS_METHODS.agendaSource]: (input) =>
+          infoItems.agendaSource(input).pipe(Effect.mapError(toInfoItemsError)),
+        [WS_METHODS.agendaSubscribe]: (input) =>
+          infoItems.subscribeAgenda(input).pipe(Stream.mapError(toInfoItemsError)),
         [WS_METHODS.infoItemsSubscribe]: (_input) =>
           infoItems.subscribeLive().pipe(Stream.mapError(toInfoItemsError)),
         [WS_METHODS.infoItemsMarkDelivered]: (input) =>

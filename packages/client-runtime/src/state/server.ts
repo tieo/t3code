@@ -10,6 +10,7 @@ import {
   applyInfoItemsEvent,
   type DesktopUpdateChannel,
   type EnvironmentId,
+  type AgendaItem,
   type InfoItemsListResult,
   type ProviderInstanceId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
@@ -2234,6 +2235,27 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:scheduled-tasks:live",
       tag: WS_METHODS.scheduledTasksSubscribe,
     }),
+    agendaCandidateLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:agenda:candidate-activity",
+      tag: WS_METHODS.agendaCandidateWatch,
+      idleTtlMs: 0,
+    }),
+    agendaLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:agenda:live",
+      tag: WS_METHODS.agendaSubscribe,
+      transform: (events) =>
+        events.pipe(
+          Stream.mapAccum(
+            () => new Map<string, AgendaItem>(),
+            (items, page) => {
+              if (page.reset) items.clear();
+              for (const id of page.removed) items.delete(id);
+              for (const item of page.items) items.set(item.id, item);
+              return [items, page.complete ? [Array.from(items.values())] : []] as const;
+            },
+          ),
+        ),
+    }),
     openItemsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:open-items:live",
       tag: WS_METHODS.openItemsSubscribe,
@@ -2650,6 +2672,18 @@ export function createServerEnvironmentAtoms<R, E>(
     markInfoItemsDone: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:info-items:done",
       tag: WS_METHODS.infoItemsMarkDone,
+    }),
+    agendaCandidateRead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:candidates",
+      tag: WS_METHODS.agendaCandidateRead,
+    }),
+    agendaCandidateDecide: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:confirm",
+      tag: WS_METHODS.agendaCandidateDecide,
+    }),
+    agendaSource: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:agenda:source",
+      tag: WS_METHODS.agendaSource,
     }),
     explainInfoItem: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:info-items:explain",
