@@ -49,6 +49,7 @@ import {
   sessionEditorRead,
   sessionEditorReadEntry,
 } from "../../state/sessionEditor";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -59,7 +60,7 @@ import { MemoryTab } from "./MemoryTab";
 import { MessagesTab } from "./MessagesTab";
 import { PendingApplyBar } from "./PendingApplyBar";
 import type { ApplyMode, PendingApplyRefusal } from "./pendingApplyBar.logic";
-import { EditorRow, TextField } from "./SessionEditorRow";
+import { createFieldDraft, EditorRow, TextField } from "./SessionEditorRow";
 import {
   changeCount,
   goingUuids,
@@ -96,9 +97,8 @@ type Field = {
   readonly insertKey?: string;
   readonly kind: "edit" | "insert";
   readonly uuid: string;
-  readonly text: string;
+  readonly draft: ReturnType<typeof createFieldDraft>;
   readonly loading: boolean;
-  readonly role: "user" | "assistant";
   readonly original: string | null;
 };
 
@@ -157,7 +157,7 @@ export function SessionEditorView(props: {
   const [field, setField] = useState<Field | null>(saved?.field ?? null);
   const [working, setWorking] = useState(false);
   const [route, setRoute] = useState<"in_place" | "fallback" | null>(saved?.route ?? null);
-  const request = useRef(0);
+  const request = useRef<AbortController | null>(null);
   const pendingRequest = useRef(0);
   const ownArm = useRef<string | null>(saved?.ownArm ?? null);
   const fieldRequest = useRef(0);
@@ -203,14 +203,27 @@ export function SessionEditorView(props: {
     };
   };
 
+  // A refresh started before an edit must never replace that draft's revision or fingerprints.
+  const stillEditing = useStableCallback(
+    (original: Field | null, staged: typeof changes) => field === original && changes === staged,
+  );
   const load = async (before?: number, applied = false) => {
-    const mine = ++request.current;
-    const result = await read({
-      environmentId,
-      input: before === undefined ? { threadId } : { threadId, before },
-    });
-    if (mine !== request.current) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    const { signal } = controller;
+    const readPage = (cursor?: number) =>
+      read(
+        {
+          environmentId,
+          input: cursor === undefined ? { threadId } : { threadId, before: cursor },
+        },
+        { signal },
+      );
+    const result = await readPage(before);
+    if (signal.aborted) return;
     setLoadingMore(false);
+    if (!applied && before === undefined && !stillEditing(field, changes)) return;
     if (result._tag !== "Success") return setError(describeFailure(result));
     if (before !== undefined && loaded?.revision !== result.value.revision)
       return setError({ reason: "conflict", detail: gt`Changed meanwhile` });
@@ -232,12 +245,10 @@ export function SessionEditorView(props: {
               ids.delete(row.uuid);
         };
         verified(incoming.rows);
+        const pages = [incoming.rows];
         while (ids.size && incoming.nextBefore !== null) {
-          const next = await read({
-            environmentId,
-            input: { threadId, before: incoming.nextBefore },
-          });
-          if (mine !== request.current) return;
+          const next = await readPage(incoming.nextBefore);
+          if (signal.aborted || !stillEditing(field, changes)) return;
           if (next._tag !== "Success") return setError(describeFailure(next));
           if (
             next.value.revision !== incoming.revision ||
@@ -245,9 +256,11 @@ export function SessionEditorView(props: {
           )
             break;
           verified(next.value.rows);
-          incoming = { ...next.value, rows: [...incoming.rows, ...next.value.rows] };
+          pages.push(next.value.rows);
+          incoming = next.value;
         }
         if (ids.size) return setError({ reason: "conflict", detail: gt`Changed meanwhile` });
+        if (pages.length > 1) incoming = { ...incoming, rows: pages.flat() };
       }
     }
     if (incoming.route) setRoute(incoming.route);
@@ -327,16 +340,21 @@ export function SessionEditorView(props: {
       kind: "edit" as const,
       detached: detached ?? !row.messageId,
       uuid: row.uuid,
-      role: row.kind === "user" ? ("user" as const) : ("assistant" as const),
     };
-    setField({ ...value, text: draft ?? row.text, original: row.text, loading: row.textTruncated });
+    const role = row.kind === "user" ? "user" : "assistant";
+    setField({
+      ...value,
+      draft: createFieldDraft(draft ?? row.text, role),
+      original: row.text,
+      loading: row.textTruncated,
+    });
     if (!row.textTruncated) return;
     const full = await readEntry({ environmentId, input: { threadId, uuid: row.uuid } });
     if (mine !== fieldRequest.current) return;
     if (full._tag === "Success")
       setField({
         ...value,
-        text: draft ?? full.value.text,
+        draft: createFieldDraft(draft ?? full.value.text, role),
         original: full.value.text,
         loading: false,
       });
@@ -352,8 +370,7 @@ export function SessionEditorView(props: {
       uuid: insert.afterUuid,
       insertKey: insert.key,
       detached: true,
-      role: insert.role,
-      text: insert.text,
+      draft: createFieldDraft(insert.text, insert.role),
       loading: false,
       original: insert.text,
     });
@@ -647,7 +664,6 @@ export function SessionEditorView(props: {
       editedText={changes.edits.get(row.uuid)}
       inserts={changes.inserts.filter((insert) => insert.afterUuid === row.uuid)}
       field={field?.uuid === row.uuid && !field.detached ? field : null}
-      onDraft={(text, role) => setField((current) => current && { ...current, text, role })}
       onFocusRow={() => {
         focusedRef.current = row.uuid;
         setFocusedUuid(row.uuid);
@@ -660,9 +676,8 @@ export function SessionEditorView(props: {
           kind: "insert",
           detached: !row.messageId,
           uuid: row.uuid,
-          text: "",
+          draft: createFieldDraft("", "user"),
           loading: false,
-          role: "user",
           original: null,
         })
       }
@@ -893,12 +908,8 @@ export function SessionEditorView(props: {
             <div className="mx-auto w-full max-w-(--chat-content-max-width) p-2">
               <TextField
                 key={field.loading ? "loading" : "ready"}
-                initialText={field.text}
-                role={field.role}
+                draft={field.draft}
                 withRole={field.kind === "insert"}
-                onDraft={(text, role) =>
-                  setField((current) => current && { ...current, text, role })
-                }
                 loading={field.loading || locked}
                 onCommit={commitField}
                 onCancel={cancelField}

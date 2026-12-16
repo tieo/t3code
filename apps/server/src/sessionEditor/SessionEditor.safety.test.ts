@@ -11,6 +11,7 @@ import * as NodePath from "node:path";
 import * as ServerConfig from "../config.ts";
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import { codexRollout } from "./fixtures/codexRollout.ts";
@@ -51,35 +52,42 @@ const editorLayer = (
   detachFails: boolean,
   driver: string,
   withoutFile = false,
+  timeline = { sequence: 1, text: "hello" },
 ) => {
+  const state = {
+    runs: [],
+    thread: { activeProviderThreadId: "pt1" },
+    messages: withoutFile ? [{ id: "m1", role: "user", text: "hello" }] : [],
+    turnItems: withoutFile
+      ? [
+          {
+            id: "item1",
+            type: "user_message",
+            threadId,
+            messageId: "m1",
+            ordinal: 1,
+            text: "hello",
+          },
+        ]
+      : [],
+    providerThreads: [
+      {
+        appThreadId: threadId,
+        id: "pt1",
+        driver,
+        providerSessionId: "ps1",
+        nativeThreadRef: withoutFile ? null : { nativeId: "native1" },
+      },
+    ],
+  };
   const projection = {
     getThreadRecords: () =>
       Effect.succeed({
-        runs: [],
-        thread: { activeProviderThreadId: "pt1" },
-        messages: withoutFile ? [{ id: "m1", role: "user", text: "hello" }] : [],
-        turnItems: withoutFile
-          ? [
-              {
-                id: "item1",
-                type: "user_message",
-                threadId,
-                messageId: "m1",
-                ordinal: 1,
-                text: "hello",
-              },
-            ]
-          : [],
-        providerThreads: [
-          {
-            appThreadId: threadId,
-            id: "pt1",
-            driver,
-            providerSessionId: "ps1",
-            nativeThreadRef: withoutFile ? null : { nativeId: "native1" },
-          },
-        ],
+        ...state,
+        messages: state.messages.map((message) => ({ ...message, text: timeline.text })),
       }),
+    getTurnItem: ({ itemId }: { itemId: string }) =>
+      Effect.succeed(state.turnItems.find((item) => item.id === itemId) ?? null),
   };
   const sessions = {
     detach: (input: { providerSessionId: string }) =>
@@ -91,6 +99,9 @@ const editorLayer = (
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(ProjectionStore.ProjectionStoreV2, projection as never),
+        Layer.succeed(EventSink.EventSinkV2, {
+          latestSequence: () => Effect.succeed(timeline.sequence),
+        } as never),
         Layer.succeed(ProviderSessionManager.ProviderSessionManagerV2, sessions as never),
         Layer.succeed(HostProcess.HomeDirectory, home),
         ThreadCommandExecutor.layer,
@@ -180,6 +191,20 @@ it.effect.each(BUILT_IN_DRIVERS.map((driver) => driver.driverKind))(
     }).pipe(Effect.provide(editorLayer(NodeOS.tmpdir(), [], false, driver, true))),
 );
 
+it.effect("a new projection sequence invalidates an unchanged providerless preview", () => {
+  const timeline = { sequence: 1, text: "first" };
+  return Effect.gen(function* () {
+    const editor = yield* SessionEditor.SessionEditor;
+    const original = yield* editor.read({ threadId });
+    expect(original.rows[0]?.text).toBe("first");
+    timeline.sequence++;
+    timeline.text = "second";
+    const changed = yield* editor.read({ threadId });
+    expect(changed.rows[0]?.text).toBe("second");
+    expect(changed.revision).not.toBe(original.revision);
+  }).pipe(Effect.provide(editorLayer(NodeOS.tmpdir(), [], false, "codex", true, timeline)));
+});
+
 it.effect("an armed edit cannot follow a line id onto different content at turn end", () =>
   Effect.gen(function* () {
     const { home, path } = yield* Effect.promise(() => setup("claudeAgent"));
@@ -204,11 +229,11 @@ it.effect("an armed edit cannot follow a line id onto different content at turn 
   }),
 );
 
-it("refuses a saved conversation cut off between whole records", async () => {
+it("preserves Unicode line separators in snapshots and rejects missing records", async () => {
   const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "editor-copy-"));
   try {
     const file = NodePath.join(folder, "copy");
-    const empty = { lineage: "a", messages: [], items: [] };
+    const empty = { lineage: "a\u2028\u2029b", messages: [], items: [] };
     await writeSnapshot(folder, "copy", empty);
     expect(await readSnapshot(file)).toEqual(empty);
     await NodeFSP.writeFile(file, JSON.stringify({ lineage: "a", messages: 1, items: 0 }) + "\n");
