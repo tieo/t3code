@@ -424,7 +424,16 @@ describe("seatMoveCommands", () => {
       currentModelSelection: { instanceId: selected, model: "claude-opus" },
       deadInstances: [selected],
     });
-    assert.isNull(seatMoveCommands(thread, moved, [source, provider(selected, [window(10)])], nowMs, groups, moveOn));
+    assert.isNull(
+      seatMoveCommands(
+        thread,
+        moved,
+        [source, provider(selected, [window(10)])],
+        nowMs,
+        groups,
+        moveOn,
+      ),
+    );
   });
 
   it("waits on its own seat while the reset is within the wait window", () => {
