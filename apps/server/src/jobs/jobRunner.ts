@@ -230,7 +230,9 @@ const shellCommand = (spec: JobSpec): [string, ReadonlyArray<string>] => {
         "if ! git rev-parse --show-toplevel >/dev/null; then",
         '  echo "Capacity jobs require a Git worktree." >&2; exit 2',
         "fi",
-        'if ! host=$(heavy-host --mem "$1" --not "$2"); then',
+        toolchain === undefined
+          ? 'if ! host=$(heavy-host --mem "$1" --not "$2"); then'
+          : 'if ! host=$(heavy-host --mem "$1" --not "$2" --require-command t3-toolchain); then',
         '  host="$3"',
         "fi",
         'case "$host" in ""|[![:alnum:]]*|*[![:alnum:].-]*)',

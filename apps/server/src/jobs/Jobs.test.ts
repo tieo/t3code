@@ -431,7 +431,12 @@ it.skipIf(NodePath.sep !== "/")("keeps a capacity preparation receipt off worklo
     NodeChildProcess.execFileSync("git", ["init", "--quiet", dir]);
     NodeFS.writeFileSync(
       NodePath.join(dir, "heavy-host"),
-      `#!${process.execPath}\nconsole.log("build-host");\n`,
+      [
+        `#!${process.execPath}`,
+        "const args = process.argv.slice(2);",
+        "const required = args.indexOf('--require-command');",
+        'console.log(required >= 0 && args[required + 1] === "t3-toolchain" ? "build-host" : "no-toolchain-host");',
+      ].join("\n"),
       { mode: 0o700 },
     );
     NodeFS.writeFileSync(
@@ -441,6 +446,7 @@ it.skipIf(NodePath.sep !== "/")("keeps a capacity preparation receipt off worklo
         "const fs = require('node:fs');",
         "const args = process.argv.slice(2);",
         "const read = (flag) => args[args.indexOf(flag) + 1];",
+        "if (read('--host') !== 'build-host') process.exit(2);",
         "if (!args.includes('--toolchain') || !args.includes('--toolchain-receipt-fd')) process.exit(2);",
         `const receipt = ${JSON.stringify(toolchainReceipt)};`,
         "receipt.preset = read('--toolchain');",

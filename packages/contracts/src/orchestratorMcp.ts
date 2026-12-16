@@ -1501,7 +1501,7 @@ export const OrchestratorMcpJobStartInput = Schema.Struct({
   }),
   cwd: TrimmedNonEmptyString.annotate({ description: "Absolute directory to run it in." }),
   toolchainPreset: Schema.optional(
-    Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/u)).annotate({
+    Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9-]{0,63}$/u)).annotate({
       description: "Named toolchain preset advertised by the selected worker.",
     }),
   ),
