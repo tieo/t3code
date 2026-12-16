@@ -1,7 +1,9 @@
 // A user's requests and questions that are still owed an answer, tracked across threads so a
 // compaction or a hand-off between sessions cannot lose them. Plain rows, not orchestration events:
 // nothing replays them; clients follow the open ones through `subscribeOpen`.
+import * as NodeCrypto from "node:crypto";
 import {
+  type EnvironmentId,
   MessageId,
   OpenItemId,
   OpenItemKind,
@@ -63,6 +65,16 @@ export class OpenItemWaitInPastError extends Schema.TaggedError<OpenItemWaitInPa
 ) {
   override get message(): string {
     return `waitUntil ${this.waitUntil} is not a real time in the future.`;
+  }
+}
+
+export class HandoffConflict extends Schema.TaggedError<HandoffConflict>()("HandoffConflict", {
+  reason: Schema.Literals(["changed", "unscoped"]),
+}) {
+  override get message(): string {
+    return this.reason === "changed"
+      ? "This delivery already records a different request or update."
+      : "An earlier request has this message ID without a verified destination.";
   }
 }
 
@@ -204,6 +216,7 @@ export class OpenItems extends Context.Service<
     readonly recordSend: (input: {
       readonly senderThreadId: ThreadId;
       readonly targetThreadId: ThreadId;
+      readonly targetEnvironmentId?: EnvironmentId | undefined;
       readonly messageId: MessageId;
       readonly message: string;
       readonly openItem?:
@@ -215,7 +228,7 @@ export class OpenItems extends Context.Service<
         | { readonly itemId: OpenItemId };
     }) => Effect.Effect<
       { readonly openItemId?: OpenItemId },
-      OpenItemNotFoundError | OpenItemClosedError | OpenItemsStorageError
+      OpenItemNotFoundError | OpenItemClosedError | OpenItemsStorageError | HandoffConflict
     >;
   }
 >()("t3/openItems/OpenItems") {}
@@ -305,6 +318,17 @@ const make = Effect.gen(function* () {
         AND NOT EXISTS (SELECT 1 FROM open_item_notes n WHERE n.item_id = open_items.item_id)
     `,
   ]).pipe(Effect.mapError(storageError("upgrade the table of")));
+
+  yield* Effect.all([
+    sql`CREATE TABLE IF NOT EXISTS agenda_handoffs (
+      destination TEXT NOT NULL, thread_id TEXT NOT NULL, message_id TEXT NOT NULL,
+      item_id TEXT NOT NULL, digest TEXT NOT NULL,
+      PRIMARY KEY(destination, thread_id, message_id)
+    ) WITHOUT ROWID`,
+    sql`CREATE INDEX IF NOT EXISTS agenda_handoffs_item ON agenda_handoffs(item_id,message_id)`,
+    sql`CREATE INDEX IF NOT EXISTS open_items_delivery ON open_items(delivery_message_id)
+        WHERE delivery_message_id IS NOT NULL`,
+  ]).pipe(Effect.mapError(storageError("prepare handoff receipts for")));
 
   // Every note an item takes also goes to its history, which keeps the last few.
   const recordNote = (itemId: OpenItemId, at: string, byThreadId: ThreadId | null, note: string) =>
@@ -463,7 +487,7 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const create = Effect.fn("OpenItems.create")(
+  const insertRequest = Effect.fn("Agenda.insertRequest")(
     function* (input: Parameters<OpenItems["Service"]["create"]>[0]) {
       const itemId = OpenItemId.make(`open-item:${yield* random.uuidV4()}`);
       const createdAt = yield* now;
@@ -478,11 +502,18 @@ const make = Effect.gen(function* () {
         source_thread_id: input.sourceMessageId ? input.askerThreadId : null,
         created_at: createdAt,
       })}`;
-      yield* changed;
       return { itemId, createdAt };
     },
     Effect.mapError(storageError("create")),
   );
+
+  const create = Effect.fn("Agenda.createRequest")(function* (
+    input: Parameters<typeof insertRequest>[0],
+  ) {
+    const created = yield* insertRequest(input);
+    yield* changed;
+    return created;
+  });
 
   const progress = Effect.fn("OpenItems.progress")(function* ({
     itemId,
@@ -588,29 +619,68 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("list")),
   );
 
-  const recordSend = Effect.fn("OpenItems.recordSend")(
+  const recordSend = Effect.fn("Agenda.recordHandoff")(
     function* (input: Parameters<OpenItems["Service"]["recordSend"]>[0]) {
-      if (input.openItem === undefined) return {};
-      if ("itemId" in input.openItem) {
-        const { itemId } = input.openItem;
-        // The wait is the item owner's to state, so a message about the item leaves it.
-        const updatedAt = yield* now;
-        const note = cut(input.message, SEND_NOTE_LENGTH);
-        yield* recordProgress(itemId, updatedAt, input.senderThreadId, note, noColumns);
-        yield* changed;
-        return { openItemId: itemId };
-      }
-      const { itemId } = yield* create({
-        text: input.openItem.text,
-        kind: input.openItem.kind ?? "request",
-        askerThreadId: input.senderThreadId,
-        blockedOnThreadId: input.targetThreadId,
-        sourceMessageId: input.openItem.sourceMessageId,
-        deliveryMessageId: input.messageId,
-      });
-      return { openItemId: itemId };
+      const work = input.openItem;
+      if (!work) return {};
+      const { senderThreadId, targetThreadId, messageId, message } = input;
+      const destination = JSON.stringify(input.targetEnvironmentId ?? null);
+      const digest = NodeCrypto.createHash("sha256")
+        .update(
+          JSON.stringify([
+            senderThreadId,
+            message,
+            "itemId" in work
+              ? [work.itemId]
+              : [work.text, work.kind ?? "request", work.sourceMessageId ?? null],
+          ]),
+        )
+        .digest("hex");
+      const result = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const [receipt] = yield* sql<{ item_id: OpenItemId; digest: string }>`
+          SELECT item_id,digest FROM agenda_handoffs WHERE destination=${destination}
+          AND thread_id=${targetThreadId} AND message_id=${messageId}`;
+          if (receipt) {
+            if (receipt.digest !== digest) return yield* new HandoffConflict({ reason: "changed" });
+            return { id: receipt.item_id, replay: true };
+          }
+          // Older sends lack a host and an immutable destination. A moved owner cannot establish either.
+          const [legacy] =
+            yield* sql`SELECT 1 FROM open_items o WHERE delivery_message_id=${messageId}
+          AND NOT EXISTS (SELECT 1 FROM agenda_handoffs h WHERE h.item_id=o.item_id AND h.message_id=o.delivery_message_id)
+          LIMIT 1`;
+          if (legacy) return yield* new HandoffConflict({ reason: "unscoped" });
+          let id: OpenItemId;
+          if ("itemId" in work) {
+            id = work.itemId;
+            yield* recordProgress(
+              id,
+              yield* now,
+              senderThreadId,
+              cut(message, SEND_NOTE_LENGTH),
+              noColumns,
+            );
+          } else {
+            id = (yield* insertRequest({
+              text: work.text,
+              kind: work.kind ?? "request",
+              askerThreadId: senderThreadId,
+              blockedOnThreadId: targetThreadId,
+              sourceMessageId: work.sourceMessageId,
+              deliveryMessageId: messageId,
+            })).itemId;
+          }
+          yield* sql`INSERT INTO agenda_handoffs (destination,thread_id,message_id,item_id,digest)
+          VALUES (${destination},${targetThreadId},${messageId},${id},${digest})`;
+          return { id, replay: false };
+        }),
+      );
+      if (!result.replay) yield* changed;
+      return { openItemId: result.id };
     },
     Effect.mapError((error) =>
+      error._tag === "HandoffConflict" ||
       error._tag === "OpenItemsStorageError" ||
       error._tag === "OpenItemNotFoundError" ||
       error._tag === "OpenItemClosedError"

@@ -1,6 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   MessageId,
   OpenItemId,
   OrchestratorMcpOpenItemProgressInput,
@@ -182,7 +186,7 @@ it.layer(layer)("OpenItems", (it) => {
   it.effect("records a send's new item, and progress only on the item a send names", () =>
     Effect.gen(function* () {
       const openItems = yield* OpenItems.OpenItems;
-      const sent = yield* openItems.recordSend({
+      const delivery = {
         senderThreadId: asker,
         targetThreadId: worker,
         messageId: MessageId.make("message-ask"),
@@ -191,7 +195,13 @@ it.layer(layer)("OpenItems", (it) => {
           text: "rename the button to Cancel",
           sourceMessageId: MessageId.make("original"),
         },
-      });
+      };
+      const sent = yield* openItems.recordSend(delivery);
+      assert.deepStrictEqual(yield* openItems.recordSend(delivery), sent);
+      const conflict = yield* Effect.flip(
+        openItems.recordSend({ ...delivery, message: "different" }),
+      );
+      assert.strictEqual(conflict._tag, "HandoffConflict");
       const itemId = sent.openItemId;
       if (itemId === undefined) return assert.fail("the send recorded no item");
       const second = yield* openItems.create({
@@ -256,6 +266,18 @@ it.layer(layer)("OpenItems", (it) => {
       assert.strictEqual(progressed[1]?.itemId, second.itemId);
       assert.strictEqual(progressed[1]?.lastNote, null);
 
+      const remote = yield* openItems.recordSend({
+        ...delivery,
+        targetEnvironmentId: EnvironmentId.make("other"),
+      });
+      assert.notStrictEqual(remote.openItemId, itemId);
+      assert.deepStrictEqual(
+        yield* openItems.recordSend({
+          ...delivery,
+          targetEnvironmentId: EnvironmentId.make("other"),
+        }),
+        remote,
+      );
       const missing = yield* Effect.flip(
         openItems.recordSend({
           senderThreadId: worker,
@@ -461,3 +483,70 @@ it.layer(layer)("OpenItems", (it) => {
     }),
   );
 });
+
+it.effect("Agenda commits a handoff and its request together and replays after restart", () =>
+  Effect.gen(function* () {
+    const dir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+      prefix: "agenda-handoff-",
+    });
+    const database = SqlitePersistence.layerFromPath(
+      (yield* Path.Path).join(dir, "statev2.sqlite"),
+    );
+    const services = OpenItems.layer.pipe(
+      Layer.provideMerge(Layer.merge(database, NodeCrypto.layer)),
+    );
+    const delivery = {
+      senderThreadId: asker,
+      targetThreadId: worker,
+      messageId: MessageId.make("delivery"),
+      message: "Track this",
+      openItem: { text: "Check output" },
+    };
+    const first = yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const work = yield* OpenItems.OpenItems;
+      yield* sql`CREATE TRIGGER fail_receipt BEFORE INSERT ON agenda_handoffs BEGIN SELECT RAISE(ABORT,'test failure'); END`;
+      yield* Effect.flip(work.recordSend(delivery));
+      assert.lengthOf(yield* work.list({ state: "open" }), 0);
+      yield* sql`DROP TRIGGER fail_receipt`;
+      const [one, two] = yield* Effect.all([work.recordSend(delivery), work.recordSend(delivery)], {
+        concurrency: 2,
+      });
+      assert.deepStrictEqual(one, two);
+      const itemId = one.openItemId;
+      if (!itemId) return assert.fail("no request");
+      yield* work.progress({
+        itemId,
+        byThreadId: worker,
+        note: "checking",
+        waitingFor: "approval",
+      });
+      const reply = {
+        ...delivery,
+        messageId: MessageId.make("reply"),
+        openItem: { itemId },
+        message: "ready",
+      };
+      yield* work.recordSend(reply);
+      yield* work.moveThread({ from: worker, to: other });
+      return { itemId, reply };
+    }).pipe(Effect.provide(Layer.fresh(services)));
+    yield* Effect.gen(function* () {
+      const work = yield* OpenItems.OpenItems;
+      const sql = yield* SqlClient.SqlClient;
+      const { itemId, reply } = first;
+      assert.deepStrictEqual(yield* work.recordSend(delivery), { openItemId: itemId });
+      assert.deepStrictEqual(yield* work.recordSend(reply), { openItemId: itemId });
+      const items = yield* work.list({ state: "open" });
+      assert.lengthOf(items, 1);
+      assert.strictEqual(items[0]?.waitingFor, "approval");
+      assert.strictEqual(items[0]?.blockedOnThreadId, other);
+      assert.lengthOf(yield* sql`SELECT * FROM open_item_notes WHERE item_id=${itemId}`, 2);
+      yield* work.close({ itemId, resolution: "done" });
+      assert.deepStrictEqual(yield* work.recordSend(delivery), { openItemId: itemId });
+      yield* sql`DELETE FROM agenda_handoffs`;
+      assert.strictEqual((yield* Effect.flip(work.recordSend(delivery)))._tag, "HandoffConflict");
+      assert.lengthOf(yield* work.list({ state: "open" }), 0);
+    }).pipe(Effect.provide(Layer.fresh(services)));
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
