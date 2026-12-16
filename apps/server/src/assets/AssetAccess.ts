@@ -667,6 +667,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         yield* HostProcess.HomeDirectory,
       );
       if (!path.isAbsolute(requestedPath)) {
+        if (isNetworkPath(requestedPath)) {
+          return yield* new AssetWorkspaceAssetNotFoundError({
+            resource: input.resource,
+            checkedPath: requestedPath,
+          });
+        }
         if (!input.workspaceRoot) {
           return yield* new AssetWorkspaceContextNotFoundError({ resource: input.resource });
         }
@@ -737,6 +743,12 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
         imageDimensions = finalized.imageDimensions;
         fileRevision = finalized.fileRevision;
         break;
+      }
+      if (isNetworkPath(hostPath)) {
+        return yield* new AssetWorkspaceAssetNotFoundError({
+          resource: input.resource,
+          checkedPath: hostPath,
+        });
       }
       const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(draftWorkspaceRoot).pipe(
         Effect.mapError(
