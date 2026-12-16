@@ -213,8 +213,11 @@ const makeImporter = Effect.fn(function* (
   const events = yield* EventStore.EventStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const published: Array<ApplicationStoredEvent> = [];
+  let interceptTransactions = false;
   const withTransaction: typeof sql.withTransaction = (effect) =>
-    beforeTransaction.pipe(Effect.andThen(sql.withTransaction(effect)));
+    interceptTransactions
+      ? beforeTransaction.pipe(Effect.andThen(sql.withTransaction(effect)))
+      : sql.withTransaction(effect);
   const importSql = new Proxy(sql, {
     get: (target, key, receiver) =>
       key === "withTransaction" ? withTransaction : Reflect.get(target, key, receiver),
@@ -296,6 +299,7 @@ const makeImporter = Effect.fn(function* (
       ),
     ),
   );
+  interceptTransactions = true;
   const importer = Context.get(context, AgentSessionImporter.AgentSessionImporter);
   const runWith = (
     input: Omit<AgentSessionImportInput, "projectId">,
