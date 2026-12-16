@@ -292,6 +292,16 @@ export function restorePlan(
   };
 }
 
+export function pendingEditIds(thread: OrchestrationV2ProviderThread, plan: TranscriptRecordPlan) {
+  const ids = new Set(thread.pendingTranscriptEdit ? thread.pendingTranscriptEditItemIds : []);
+  for (const item of plan.items) {
+    if ("editedAt" in item && item.editedAt) ids.add(item.id);
+    else ids.delete(item.id);
+  }
+  for (const id of plan.deletedTurnItemIds) ids.delete(id);
+  return ids;
+}
+
 interface RecordInput {
   readonly threadId: ThreadId;
   readonly plan: TranscriptRecordPlan;
@@ -363,7 +373,6 @@ const make = Effect.gen(function* () {
         (thread) =>
           thread !== active &&
           thread.id !== input.rewrittenProviderId &&
-          !thread.pendingTranscriptEdit &&
           thread.ownerNodeId === null &&
           thread.appThreadId === input.threadId,
       );
@@ -371,8 +380,7 @@ const make = Effect.gen(function* () {
         active &&
         active.appThreadId === input.threadId &&
         active.ownerNodeId === null &&
-        (updates.length ||
-          (active.id !== input.rewrittenProviderId && !active.pendingTranscriptEdit))
+        (updates.length || active.id !== input.rewrittenProviderId)
       )
         updates.push(active);
       for (const thread of updates) {
@@ -384,7 +392,12 @@ const make = Effect.gen(function* () {
           providerInstanceId: thread.providerInstanceId,
           payload: {
             ...thread,
-            ...(thread.id === input.rewrittenProviderId ? {} : { pendingTranscriptEdit: true }),
+            ...(thread.id === input.rewrittenProviderId
+              ? {}
+              : {
+                  pendingTranscriptEdit: true,
+                  pendingTranscriptEditItemIds: [...pendingEditIds(thread, plan)],
+                }),
             updatedAt: nowDate,
           },
         });
@@ -414,14 +427,8 @@ const make = Effect.gen(function* () {
       yield* sink.write({ commandId, events });
       return payload;
     },
-    (effect, input) =>
-      effect.pipe(
-        Effect.catch((cause) =>
-          Effect.logError("session-editor.record-failed", { threadId: input.threadId, cause }).pipe(
-            Effect.as(null),
-          ),
-        ),
-      ),
+    // The writer surfaces the failed transaction with its recovery copy and reports it once.
+    (effect) => effect.pipe(Effect.orElseSucceed(() => null)),
   );
 
   return SessionEditorRecord.of({ prepare, record });

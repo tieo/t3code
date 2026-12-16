@@ -14,13 +14,16 @@ import * as NodePath from "node:path";
 import {
   handoffCoverage,
   historicalMessage,
-  historyCost,
-  limitCommandOutput,
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
+import { quoteSlashCommands } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import { turnItemsSinceContextBoundary } from "../orchestration-v2/contextBoundary.ts";
 import { forEachLine } from "./transcriptEdit.ts";
-import type { TranscriptRecordPlan, TranscriptSnapshot } from "./TranscriptRecord.ts";
+import {
+  pendingEditIds,
+  type TranscriptRecordPlan,
+  type TranscriptSnapshot,
+} from "./TranscriptRecord.ts";
 
 // Individual tool results can be large. Encode one record at a time so a whole
 // conversation never has to fit in a single JavaScript string.
@@ -235,13 +238,16 @@ export async function writeSnapshot(folder: string, id: string, value: Transcrip
 export function measureHandoff(
   state: EditorProjection,
   plan: TranscriptRecordPlan,
+  providerThread: EditorProjection["providerThreads"][number],
   budget: number,
 ) {
+  const required = pendingEditIds(providerThread, plan);
+  if (!required.size) return { missingEdit: false, bytes: 0, budget };
   const items = new Map(state.turnItems.map((item) => [item.id, item]));
   for (const id of plan.deletedTurnItemIds) items.delete(id);
   for (const item of plan.items) items.set(item.id, item);
   const runs = state.runs.filter((run) => run.status !== "rolled_back" && run.status !== "queued");
-  const kept = new Set(runs.map((run) => run.id));
+  const kept = new Map(runs.map((run) => [run.id, run.status]));
   const { boundary, turnItems } = turnItemsSinceContextBoundary({
     runs,
     turnItems: [...items.values()]
@@ -253,7 +259,29 @@ export function measureHandoff(
     items: turnItems,
     coveredRunOrdinals: { from: Math.max(1, boundary), to: Math.max(1, runs.at(-1)?.ordinal ?? 1) },
   });
-  const messages = turnItems.flatMap((item) => historicalMessage(limitCommandOutput(item)) ?? []);
-  const selected = selectHistory({ messages, coverage, budget });
-  return { omitted: selected.omittedItems, bytes: historyCost(messages, selected.context), budget };
+  const messages = turnItems.flatMap((item) => {
+    if (!required.has(item.id)) return [];
+    const message = historicalMessage(item);
+    if (!message) return [];
+    return [
+      {
+        ...message,
+        text: quoteSlashCommands(message.text),
+        ...(item.runId === null ? {} : { runStatus: kept.get(item.runId) }),
+        requiredForEdit: true as const,
+      },
+    ];
+  });
+  const selected = selectHistory({
+    messages,
+    coverage: `Context handoff (full_thread_summary):\n${coverage}`,
+    omittedItems: turnItems.length - messages.length,
+    omittedItemIds: turnItems.filter((item) => !required.has(item.id)).map((item) => item.id),
+    budget,
+  });
+  return {
+    missingEdit: selected.missingEdit,
+    bytes: selected.requiredBytes,
+    budget,
+  };
 }

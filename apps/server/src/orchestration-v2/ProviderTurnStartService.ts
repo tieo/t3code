@@ -2193,6 +2193,9 @@ export const layer: Layer.Layer<
               isIncludedRun(source) ? Math.max(largest, source.ordinal) : largest,
             from,
           );
+          const includedRunIds = new Set(
+            projection.runs.filter(isIncludedRun).map((source) => source.id),
+          );
           const handoff = yield* contextHandoffService.prepareProviderHandoff({
             threadId: projection.thread.id,
             targetRunId: run.id,
@@ -2204,6 +2207,9 @@ export const layer: Layer.Layer<
             coveredRunOrdinals: { from, to },
             strategy: "full_thread_summary",
             runs: projection.runs,
+            ...(editedHistory
+              ? { requiredEditIds: new Set(providerThread.pendingTranscriptEditItemIds) }
+              : {}),
             items: [
               ...(boundary === 0
                 ? yield* ContextHandoffService.readInheritedHandoffItems(
@@ -2212,11 +2218,7 @@ export const layer: Layer.Layer<
                   )
                 : []),
               ...history.filter((item) =>
-                item.runId === null
-                  ? boundary === 0
-                  : projection.runs.some(
-                      (source) => source.id === item.runId && isIncludedRun(source),
-                    ),
+                item.runId === null ? boundary === 0 : includedRunIds.has(item.runId),
               ),
             ],
             createdAt,
@@ -2814,6 +2816,7 @@ export const layer: Layer.Layer<
               nativeThreadRef: null,
               nativeConversationHeadRef: null,
               pendingTranscriptEdit: false,
+              pendingTranscriptEditItemIds: [],
             },
             // A fresh session that never loaded the broken history needs no replacement.
             ...(opensFreshSession && resumed._tag === "Failure"
@@ -2917,7 +2920,9 @@ export const layer: Layer.Layer<
       }
       const runningProviderThread: OrchestrationV2ProviderThread = {
         ...loadedProviderThread,
-        ...(editedHistory ? { pendingTranscriptEdit: false } : {}),
+        ...(editedHistory
+          ? { pendingTranscriptEdit: false, pendingTranscriptEditItemIds: [] }
+          : {}),
         contextUsage: handoffUsage,
         id: providerThread.id,
         driver: session.driver,
