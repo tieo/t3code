@@ -5,11 +5,11 @@ import {
   type HostFilterOption,
 } from "@t3tools/client-runtime/state/host-filter";
 import type { EnvironmentId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import {
   CheckIcon,
   CloudOffIcon,
-  FolderIcon,
+  EyeOffIcon,
   ListFilterIcon,
   RefreshCwIcon,
   ServerIcon,
@@ -151,37 +151,69 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
         ),
       ),
     ].join(", ");
-  const chosenValues = new Set([
-    ...props.chosenHostIds.map(hostValue),
-    ...props.chosenProjects.map((project) => projectValue(project.projectKey)),
+  // Every row starts checked: a checked row is shown, so one click hides a host or project.
+  const allHostIds = props.hosts.map((host) => host.environmentId);
+  const allProjectKeys = props.projects.map((project) => project.projectKey);
+  const shownHostIds = props.chosenHostIds.length === 0 ? allHostIds : props.chosenHostIds;
+  const shownProjectKeys =
+    props.chosenProjects.length === 0
+      ? allProjectKeys
+      : props.chosenProjects.map((project) => project.projectKey);
+  const shownValues = new Set([
+    ...shownHostIds.map(hostValue),
+    ...shownProjectKeys.map(projectValue),
   ]);
-  const selected = allItems.filter((item) => chosenValues.has(item.value));
+  const selected = allItems.filter((item) => shownValues.has(item.value));
+  // A facet showing every value is stored as no filter; one that would show nothing keeps its last value.
   const apply = (items: ReadonlyArray<FilterItem>) => {
     const hosts = items.flatMap((item) => (item.kind === "host" ? [item.host.environmentId] : []));
     const projects = items.flatMap((item) =>
       item.kind === "project" ? [item.project.projectKey] : [],
     );
+    const nextHosts = hosts.length === allHostIds.length ? [] : hosts;
+    const nextProjects = projects.length === allProjectKeys.length ? [] : projects;
     if (
-      hosts.length !== props.chosenHostIds.length ||
-      hosts.some((id, index) => id !== props.chosenHostIds[index])
+      hosts.length > 0 &&
+      (nextHosts.length !== props.chosenHostIds.length ||
+        nextHosts.some((id, index) => id !== props.chosenHostIds[index]))
     ) {
-      props.onHostsChange(hosts);
+      props.onHostsChange(nextHosts);
     }
     if (
-      projects.length !== props.chosenProjects.length ||
-      projects.some((key, index) => key !== props.chosenProjects[index]?.projectKey)
+      projects.length > 0 &&
+      (nextProjects.length !== props.chosenProjects.length ||
+        nextProjects.some((key, index) => key !== props.chosenProjects[index]?.projectKey))
     ) {
-      props.onProjectsChange(projects);
+      props.onProjectsChange(nextProjects);
     }
   };
-  // "Only" narrows the item's own facet to it and leaves the other facet as it is.
-  const only = (item: FilterItem) =>
+  const isSoleShown = (item: FilterItem) =>
+    item.kind === "host"
+      ? shownHostIds.length === 1 && shownHostIds[0] === item.host.environmentId
+      : shownProjectKeys.length === 1 && shownProjectKeys[0] === item.project.projectKey;
+  // "Only" narrows the item's own facet to it; on the one value left shown it brings back the facet's
+  // every value. The other facet stays as it is.
+  const only = (item: FilterItem) => {
+    if (isSoleShown(item)) {
+      if (item.kind === "host") props.onHostsChange([]);
+      else props.onProjectsChange([]);
+      return;
+    }
     apply([...selected.filter((candidate) => candidate.kind !== item.kind), item]);
-  const activeCount = selected.length;
+  };
+  const hiddenHostCount = props.hosts.length - shownHostIds.length;
+  const hiddenProjectCount = props.projects.length - shownProjectKeys.length;
+  const activeCount = hiddenHostCount + hiddenProjectCount;
+  const hosts = hiddenHostCount;
+  const projects = hiddenProjectCount;
   const triggerLabel =
     activeCount === 0
       ? gt`Filter threads`
-      : gt`Filtered by ${{ values: selected.map((item) => item.label).join(", ") }}`;
+      : projects === 0
+        ? gt`Hiding ${plural({ hosts }, { one: part`${{ hosts }} host`, other: part`${{ hosts }} hosts` })}`
+        : hosts === 0
+          ? gt`Hiding ${plural({ projects }, { one: part`${{ projects }} project`, other: part`${{ projects }} projects` })}`
+          : gt`Hiding ${plural({ hosts }, { one: part`${{ hosts }} host`, other: part`${{ hosts }} hosts` })} and ${plural({ projects }, { one: part`${{ projects }} project`, other: part`${{ projects }} projects` })}`;
 
   return (
     <Combobox<FilterItem, true>
@@ -246,7 +278,8 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
                   <SidebarFilterRow
                     key={item.value}
                     item={item}
-                    isChosen={chosenValues.has(item.value)}
+                    isChosen={shownValues.has(item.value)}
+                    isSoleShown={isSoleShown(item)}
                     hostsLabel={
                       item.kind !== "project"
                         ? null
@@ -271,8 +304,15 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
           <span>{gt({ context: "filter key hint" })`only`}</span>
           <span className="flex-1" />
           {activeCount > 0 ? (
-            <Button size="xs" variant="ghost-muted" onClick={() => apply([])}>
-              {gt`Clear`}
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => {
+                props.onHostsChange([]);
+                props.onProjectsChange([]);
+              }}
+            >
+              {gt`Show all`}
             </Button>
           ) : null}
         </div>
@@ -284,12 +324,19 @@ export function SidebarFilterMenu(props: SidebarFilterProps) {
 function SidebarFilterRow(props: {
   item: FilterItem;
   isChosen: boolean;
+  isSoleShown: boolean;
   hostsLabel: string | null;
   onOnly: () => void;
   onContextMenu: (event: MouseEvent<HTMLElement>) => void;
 }) {
   const gt = useGT();
   const { item } = props;
+  // What a click does comes first; the wording is a placeholder the user words.
+  const onlyLabel = props.isSoleShown
+    ? item.kind === "host"
+      ? gt`Show all hosts`
+      : gt`Show all projects`
+    : gt`Show only ${{ value: item.label }}`;
   const meta =
     item.kind === "host" ? (
       isHostReachable(item.host.connectionState) ? null : (
@@ -340,20 +387,28 @@ function SidebarFilterRow(props: {
           {meta}
         </span>
       ) : null}
-      <Button
-        size="micro"
-        variant="outline"
-        tabIndex={-1}
-        className="hidden shrink-0 group-data-highlighted/filter-row:inline-flex"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          props.onOnly();
-        }}
+      <SharedTooltipTrigger
+        label={onlyLabel}
+        render={
+          <Button
+            size="micro"
+            variant="outline"
+            tabIndex={-1}
+            aria-label={onlyLabel}
+            className="hidden shrink-0 group-data-highlighted/filter-row:inline-flex"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              props.onOnly();
+            }}
+          />
+        }
       >
-        {gt({ context: "filter to only this value" })`Only`}
-      </Button>
+        {props.isSoleShown
+          ? gt({ context: "filter: show every value again" })`All`
+          : gt({ context: "filter to only this value" })`Only`}
+      </SharedTooltipTrigger>
     </ComboboxItem>
   );
 }
@@ -378,64 +433,44 @@ function HostStateLabel(props: { host: HostFilterOption }) {
   }
 }
 
-/** The active filter on the sidebar itself: one chip per facet, each removable. */
+/** The active filter on the sidebar itself: one chip per facet naming what it hides, each removable. */
 export function SidebarActiveFilters(props: {
-  hosts: ReadonlyArray<HostFilterOption>;
-  projects: ReadonlyArray<SidebarProjectSnapshot>;
+  hiddenHosts: ReadonlyArray<HostFilterOption>;
+  hiddenProjects: ReadonlyArray<SidebarProjectSnapshot>;
   onClearHosts: () => void;
   onClearProjects: () => void;
   onClearAll: () => void;
   onOpen: () => void;
 }) {
   const gt = useGT();
-  if (props.hosts.length === 0 && props.projects.length === 0) return null;
-  const anyUnreachable = props.hosts.some((host) => !isHostReachable(host.connectionState));
+  if (props.hiddenHosts.length === 0 && props.hiddenProjects.length === 0) return null;
   return (
     <div className="flex flex-wrap items-center gap-1 pt-1.5" role="group" aria-label={gt`Filter`}>
-      {props.hosts.length > 0 ? (
+      {props.hiddenHosts.length > 0 ? (
         <FilterChip
-          icon={
-            anyUnreachable ? (
-              <CloudOffIcon className="size-3.5" />
-            ) : (
-              <ServerIcon className="size-3.5" />
-            )
-          }
-          facet={props.hosts.length === 1 ? gt`Host` : gt`Hosts`}
-          values={props.hosts.map((host) => host.label)}
-          muted={anyUnreachable}
+          icon={<EyeOffIcon className="size-3.5" />}
+          facet={props.hiddenHosts.length === 1 ? gt`Hidden host` : gt`Hidden hosts`}
+          values={props.hiddenHosts.map((host) => host.label)}
+          muted
           removeLabel={gt`Show all hosts`}
           onOpen={props.onOpen}
           onRemove={props.onClearHosts}
         />
       ) : null}
-      {props.projects.length > 0 ? (
+      {props.hiddenProjects.length > 0 ? (
         <FilterChip
-          icon={
-            props.projects.length === 1 ? (
-              <ProjectFavicon
-                project={props.projects[0]!}
-                fallbackProjects={groupIconFallbacks(
-                  props.projects[0]!.memberProjects,
-                  props.projects[0]!,
-                )}
-                className="size-3.5"
-              />
-            ) : (
-              <FolderIcon className="size-3.5" />
-            )
-          }
-          facet={props.projects.length === 1 ? gt`Project` : gt`Projects`}
-          values={props.projects.map((project) => project.displayName)}
-          muted={false}
+          icon={<EyeOffIcon className="size-3.5" />}
+          facet={props.hiddenProjects.length === 1 ? gt`Hidden project` : gt`Hidden projects`}
+          values={props.hiddenProjects.map((project) => project.displayName)}
+          muted
           removeLabel={gt`Show all projects`}
           onOpen={props.onOpen}
           onRemove={props.onClearProjects}
         />
       ) : null}
-      {props.hosts.length > 0 && props.projects.length > 0 ? (
+      {props.hiddenHosts.length > 0 && props.hiddenProjects.length > 0 ? (
         <Button size="xs" variant="ghost-muted" onClick={props.onClearAll}>
-          {gt`Clear`}
+          {gt`Show all`}
         </Button>
       ) : null}
     </div>

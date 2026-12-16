@@ -16,7 +16,8 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
   return {
     projectExpandedById: {},
     projectOrder: [],
-    sidebarProjectScopeKeys: [],
+    sidebarHiddenProjectKeys: [],
+    sidebarProjectScopeKeysToMigrate: [],
     sidebarHiddenHostIds: [],
     sidebarHostScopeIdsToMigrate: [],
     threadLastVisitedAtById: {},
@@ -88,7 +89,8 @@ describe("parsePersistedState", () => {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
-      sidebarProjectScopeKeys: [],
+      sidebarHiddenProjectKeys: [],
+      sidebarProjectScopeKeysToMigrate: [],
       sidebarHiddenHostIds: [],
       sidebarHostScopeIdsToMigrate: [],
       pullRequestMergeMethod: "merge",
@@ -156,15 +158,35 @@ describe("uiStateStore persistence", () => {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
-      sidebarProjectScopeKeys: [],
-      sidebarProjectScopeKey: null,
+      sidebarHiddenProjectKeys: [],
       sidebarHiddenHostIds: ["laptop"],
-      sidebarHostScopeIds: [],
       pullRequestMergeMethod: "merge",
     });
     expect(parsePersistedState(persisted)).toEqual({
       ...state,
     });
+  });
+
+  it("preserves pending filters through a reload before the lists arrive", () => {
+    const pending = parsePersistedState({
+      sidebarProjectScopeKeys: ["web"],
+      sidebarHostScopeIds: ["studio"],
+    });
+    persistState(pending);
+    const persisted = JSON.parse(
+      localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}",
+    ) as PersistedUiState;
+    expect(parsePersistedState(persisted)).toEqual(pending);
+  });
+
+  it("keeps a saved choice of projects to migrate once the projects load", () => {
+    const parsed = parsePersistedState({ sidebarProjectScopeKeys: ["web"] });
+    expect(parsed.sidebarHiddenProjectKeys).toEqual([]);
+    expect(parsed.sidebarProjectScopeKeysToMigrate).toEqual(["web"]);
+    // An older single choice migrates the same way.
+    expect(
+      parsePersistedState({ sidebarProjectScopeKey: "docs" }).sidebarProjectScopeKeysToMigrate,
+    ).toEqual(["docs"]);
   });
 
   it("keeps a saved choice of hosts to migrate once the known hosts load", () => {

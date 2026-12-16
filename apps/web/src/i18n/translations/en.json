@@ -21454,16 +21454,61 @@
   "90a349d827d1dcf5": "Discard draft",
   "8d4d8703385830cb": "Hosts",
   "f90f0350d232b28f": "Filter threads",
-  "8f773b67e4b0b24e": ["Filtered by ", ["values"]],
+  "07d0a28930b85c97": [
+    "Hiding ",
+    [
+      "hosts",
+      "plural",
+      {
+        "one": [["hosts"], " host"],
+        "other": [["hosts"], " hosts"]
+      }
+    ]
+  ],
+  "4b7aa9e59f974133": [
+    "Hiding ",
+    [
+      "projects",
+      "plural",
+      {
+        "one": [["projects"], " project"],
+        "other": [["projects"], " projects"]
+      }
+    ]
+  ],
+  "e6c97da74e7be7c4": [
+    "Hiding ",
+    [
+      "hosts",
+      "plural",
+      {
+        "one": [["hosts"], " host"],
+        "other": [["hosts"], " hosts"]
+      }
+    ],
+    " and ",
+    [
+      "projects",
+      "plural",
+      {
+        "one": [["projects"], " project"],
+        "other": [["projects"], " projects"]
+      }
+    ]
+  ],
   "35de6c93d32746da": "Filter hosts and projects",
   "7d9a44ad34b0fa86": "Filter hosts and projects...",
   "9072c4dd23c30d70": "No matching hosts or projects.",
   "d05b4fa596ad7d3e": "toggle",
   "1595800797b062fa": "only",
-  "3ec5fb24a1d31358": "Clear",
+  "cea0442d41c44127": ["Show only ", ["value"]],
+  "201cb466f2173130": "All",
   "b341aa2a30dcec74": "Only",
   "929542200fbf35bf": "Filter",
-  "7a94b9df115fc804": "Host",
+  "4805c132fc367932": "Hidden host",
+  "9cad03cf640282f8": "Hidden hosts",
+  "ea739933f46d6765": "Hidden project",
+  "33c60a4eaa144f7f": "Hidden projects",
   "0e9238442ff279f0": ["Change filter: ", ["facet"], " ", ["values"]],
   "ee787f631bae158a": [["facet"], ": ", ["values"]],
   "438c592908180e75": ["Retry ", ["host"], " now"],
@@ -22948,6 +22993,7 @@
   "f036d2d614fc72f3": ", waiting to send",
   "9a962ce0ad8f5908": ["Open the Zen overview: ", ["count"], " need you or are new"],
   "c2869005535a86fc": "Open the Zen overview",
+  "7a94b9df115fc804": "Host",
   "4793864ee3d4fb8e": "Filter hosts",
   "5f4e6e86d7f659a2": "Needs you",
   "1158620590ecc010": "New results",

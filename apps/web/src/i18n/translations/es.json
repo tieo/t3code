@@ -21713,16 +21713,61 @@
   "90a349d827d1dcf5": "Descartar borrador",
   "8d4d8703385830cb": "Hosts",
   "f90f0350d232b28f": "Filtrar hilos",
-  "8f773b67e4b0b24e": ["Filtrado por ", ["values"]],
+  "07d0a28930b85c97": [
+    "Ocultando ",
+    [
+      "hosts",
+      "plural",
+      {
+        "one": [["hosts"], " host"],
+        "other": [["hosts"], " hosts"]
+      }
+    ]
+  ],
+  "4b7aa9e59f974133": [
+    "Ocultando ",
+    [
+      "projects",
+      "plural",
+      {
+        "one": [["projects"], " proyecto"],
+        "other": [["projects"], " proyectos"]
+      }
+    ]
+  ],
+  "e6c97da74e7be7c4": [
+    "Ocultando ",
+    [
+      "hosts",
+      "plural",
+      {
+        "one": [["hosts"], " host"],
+        "other": [["hosts"], " hosts"]
+      }
+    ],
+    " y ",
+    [
+      "projects",
+      "plural",
+      {
+        "one": [["projects"], " proyecto"],
+        "other": [["projects"], " proyectos"]
+      }
+    ]
+  ],
   "35de6c93d32746da": "Filtrar hosts y proyectos",
   "7d9a44ad34b0fa86": "Filtrar hosts y proyectos…",
   "9072c4dd23c30d70": "No hay hosts ni proyectos que coincidan.",
   "d05b4fa596ad7d3e": "alternar",
   "1595800797b062fa": "solo este",
-  "3ec5fb24a1d31358": "Borrar",
+  "cea0442d41c44127": ["Mostrar solo ", ["value"]],
+  "201cb466f2173130": "Todos",
   "b341aa2a30dcec74": "Solo",
   "929542200fbf35bf": "Filtrar",
-  "7a94b9df115fc804": "Host",
+  "4805c132fc367932": "Host oculto",
+  "9cad03cf640282f8": "Hosts ocultos",
+  "ea739933f46d6765": "Proyecto oculto",
+  "33c60a4eaa144f7f": "Proyectos ocultos",
   "0e9238442ff279f0": ["Cambiar filtro: ", ["facet"], " ", ["values"]],
   "ee787f631bae158a": [["facet"], ": ", ["values"]],
   "438c592908180e75": ["Reintentar ", ["host"], " ahora"],
@@ -23232,6 +23277,7 @@
   "f036d2d614fc72f3": ", esperando para enviar",
   "9a962ce0ad8f5908": ["Abrir el resumen de Zen: ", ["count"], " te necesitan o son nuevas"],
   "c2869005535a86fc": "Abrir el resumen de Zen",
+  "7a94b9df115fc804": "Host",
   "4793864ee3d4fb8e": "Filtrar hosts",
   "5f4e6e86d7f659a2": "Te necesitan",
   "1158620590ecc010": "Resultados nuevos",

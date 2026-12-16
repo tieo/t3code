@@ -77,7 +77,11 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
-import { unreachableShownHosts } from "@t3tools/client-runtime/state/host-filter";
+import {
+  hideAllBut,
+  savedHiddenFilter,
+  unreachableShownHosts,
+} from "@t3tools/client-runtime/state/host-filter";
 
 import { ChevronDownIcon, PlusIcon } from "lucide-react";
 import {
@@ -1049,8 +1053,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const environmentMachineById = useEnvironmentMachines();
   const projectGroupsRef = useRef(projectGroups);
-  const persistedProjectScopeKeys = useUiStateStore((store) => store.sidebarProjectScopeKeys);
-  const setPersistedProjectScopeKeys = useUiStateStore((store) => store.setSidebarProjectScopeKeys);
+  const hiddenProjectKeys = useUiStateStore((store) => store.sidebarHiddenProjectKeys);
+  const projectKeysToMigrate = useUiStateStore((store) => store.sidebarProjectScopeKeysToMigrate);
+  const setHiddenProjectKeys = useUiStateStore((store) => store.setSidebarHiddenProjectKeys);
   const hostScope = useHostScope();
   const setPersistedHostScopeIds = hostScope.setChosen;
   const allProjectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
@@ -1118,7 +1123,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // The viewport outlives the scope and does not anchor, so a new list starts at the top.
   const setProjectScopeKeys = (keys: readonly string[]) => {
     clearSelection();
-    setPersistedProjectScopeKeys(keys);
+    setHiddenProjectKeys(hideAllBut(keys, hiddenProjectKeys, listedProjectKeys));
     scrollSidebarToTop(sidebarContentRef.current);
   };
   const setHostScopeIds = (environmentIds: readonly EnvironmentId[]) => {
@@ -1128,7 +1133,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const clearThreadFilter = () => {
     clearSelection();
-    setPersistedProjectScopeKeys([]);
+    setHiddenProjectKeys([]);
     setPersistedHostScopeIds([]);
     scrollSidebarToTop(sidebarContentRef.current);
   };
@@ -1136,15 +1141,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
   const scopeGroups = pickableProjectGroups(projectGroups);
-  const archivedProjectKeys = new Set(
-    projectGroups.filter((project) => project.archived).map((project) => project.projectKey),
+  const projectsLoaded = allProjectSnapshotsReady && allProjectConfigsReady;
+  const resolveProjectKeys = (keys: readonly string[]) =>
+    resolveSidebarProjectScopeKeys({
+      groups: projectGroups,
+      keys,
+      settings: projectGroupingSettings,
+      canClearMissingScope: projectsLoaded,
+    });
+  const listedProjectKeys = scopeGroups.map((project) => project.projectKey);
+  const savedProjectFilter = savedHiddenFilter(
+    {
+      hidden: resolveProjectKeys(hiddenProjectKeys),
+      toMigrate: resolveProjectKeys(projectKeysToMigrate),
+    },
+    listedProjectKeys,
   );
-  const chosenProjectScopeKeys = resolveSidebarProjectScopeKeys({
-    groups: projectGroups,
-    keys: persistedProjectScopeKeys,
-    settings: projectGroupingSettings,
-    canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
-  }).filter((key) => !archivedProjectKeys.has(key));
+  const migratedProjectKeys = projectsLoaded ? savedProjectFilter.migrated : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a saved choice of projects becomes hidden projects only against the project list, which loads after the store
+  useEffect(() => {
+    if (migratedProjectKeys !== null) setHiddenProjectKeys(migratedProjectKeys);
+  }, [migratedProjectKeys, setHiddenProjectKeys]);
+  const chosenProjectScopeKeys = savedProjectFilter.shown;
   const chosenProjectGroups = scopeGroups.filter((project) =>
     chosenProjectScopeKeys.includes(project.projectKey),
   );
@@ -3397,8 +3415,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               zenOverview={<ZenOverviewButton />}
             />
             <SidebarActiveFilters
-              hosts={hostScopeOptions}
-              projects={scopedProjectGroups}
+              hiddenHosts={
+                hostScopeIds.length === 0
+                  ? []
+                  : hostScope.options.filter(
+                      (option) => !hostScopeIds.includes(option.environmentId),
+                    )
+              }
+              hiddenProjects={
+                scopedProjectGroups.length === 0
+                  ? []
+                  : scopeGroups.filter(
+                      (project) => !chosenProjectScopeKeys.includes(project.projectKey),
+                    )
+              }
               onClearHosts={() => setHostScopeIds([])}
               onClearProjects={() => setProjectScopeKeys([])}
               onClearAll={clearThreadFilter}

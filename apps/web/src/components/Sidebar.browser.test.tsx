@@ -56,6 +56,7 @@ import { useThreadSelectionStore } from "../threadSelectionStore";
 import { useUiStateStore } from "../uiStateStore";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
+import { setSidebarFilterMenuOpen } from "./sidebar/SidebarFilterMenu";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { sidebarLayoutCardHeightRem, SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
@@ -1278,6 +1279,7 @@ describe("sidebar host filter", () => {
       routeDraftId: null,
       routeThreadRef: null,
     });
+    stack.defer(() => setSidebarFilterMenuOpen(false));
     useUiStateStore.getState().setSidebarHiddenHostIds([server]);
     stack.defer(() => useUiStateStore.getState().setSidebarHiddenHostIds([]));
     await using screen = await render(
@@ -1294,11 +1296,151 @@ describe("sidebar host filter", () => {
     await expect.element(screen.getByText("Server thread")).toBeVisible();
 
     await userEvent.click(screen.getByLabelText("Filter threads"));
-    await userEvent.click(page.getByRole("option", { name: "studio", exact: false }));
+    // Every host starts checked; clicking one hides it.
+    await userEvent.click(page.getByRole("option").getByText("laptop", { exact: true }).first());
     expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([laptop]);
     await expect.element(screen.getByText("Server thread")).toBeVisible();
     await expect.element(screen.getByText("Orphan thread")).toBeVisible();
     expect(screen.getByText("threads unknown", { exact: false }).query()).toBeNull();
+  });
+
+  const excludeSetup = (stack: DisposableStack) => {
+    stack.defer(() => setSidebarFilterMenuOpen(false));
+    const studio = EnvironmentId.make("studio");
+    const laptop = EnvironmentId.make("laptop");
+    const spare = EnvironmentId.make("spare");
+    const web = { ...project("web"), environmentId: studio };
+    const docs = { ...project("docs"), environmentId: studio };
+    const laptopApp = { ...project("laptop-app"), environmentId: laptop };
+    vi.mocked(useProjects).mockReturnValue([web, docs, laptopApp]);
+    const thread = (environmentId: EnvironmentId, projectId: ProjectId, title: string) =>
+      makeThreadFixture({ environmentId, id: ThreadId.make(title), projectId, title });
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      thread(studio, web.id, "Web thread"),
+      thread(studio, docs.id, "Docs thread"),
+      thread(laptop, laptopApp.id, "Laptop thread"),
+    ]);
+    const hosts = [
+      {
+        environmentId: laptop,
+        label: "laptop",
+        connectionState: "connected" as const,
+        isPinned: false,
+      },
+      {
+        environmentId: spare,
+        label: "spare",
+        connectionState: "connected" as const,
+        isPinned: false,
+      },
+      {
+        environmentId: studio,
+        label: "studio",
+        connectionState: "connected" as const,
+        isPinned: false,
+      },
+    ];
+    vi.mocked(useHostFilterOptions).mockReturnValue(hosts);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: studio, projectId: web.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    stack.defer(() => {
+      useUiStateStore.getState().setSidebarHiddenHostIds([]);
+      useUiStateStore.getState().setSidebarHiddenProjectKeys([]);
+    });
+    return { studio, laptop, spare, web, docs, laptopApp, hosts };
+  };
+  // An option's name also holds its Only button's label, so it is matched from the start.
+  const option = (name: string) =>
+    page.getByRole("option", { name: new RegExp(`^${name}(?: |$)`) });
+  const expectChecked = (name: string, checked: boolean) =>
+    expect.element(option(name)).toHaveAttribute("aria-selected", String(checked));
+
+  it("starts with every host checked: a click hides one, Only keeps one, and All brings them back", async () => {
+    using stack = new DisposableStack();
+    const { laptop, spare, hosts } = excludeSetup(stack);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("Laptop thread")).toBeVisible();
+    await userEvent.click(screen.getByLabelText("Filter threads"));
+    for (const name of ["studio", "laptop", "spare"]) await expectChecked(name, true);
+
+    await userEvent.click(option("laptop"));
+    expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([laptop]);
+    await expectChecked("laptop", false);
+    await expect.poll(() => screen.getByText("Laptop thread").query()).toBeNull();
+    await expect.element(screen.getByLabelText("Hiding 1 host")).toBeInTheDocument();
+
+    await userEvent.hover(option("studio"));
+    await userEvent.click(page.getByRole("button", { name: "Show only studio" }));
+    expect([...useUiStateStore.getState().sidebarHiddenHostIds].toSorted()).toEqual(
+      [laptop, spare].toSorted(),
+    );
+    await expectChecked("studio", true);
+    await expectChecked("spare", false);
+
+    // On the one host left shown, the same button brings every host back.
+    await userEvent.hover(option("studio"));
+    await userEvent.click(page.getByRole("option").getByRole("button", { name: "Show all hosts" }));
+    expect(useUiStateStore.getState().sidebarHiddenHostIds).toEqual([]);
+    for (const name of ["studio", "laptop", "spare"]) await expectChecked(name, true);
+    await userEvent.keyboard("{Escape}");
+
+    // A host added later shows on its own: only the hidden hosts are stored.
+    await act(() => useUiStateStore.getState().setSidebarHiddenHostIds([spare]));
+    const newbox = EnvironmentId.make("newbox");
+    vi.mocked(useHostFilterOptions).mockReturnValue([
+      ...hosts,
+      { environmentId: newbox, label: "newbox", connectionState: "connected", isPinned: false },
+    ]);
+    await screen.rerender(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await userEvent.click(screen.getByLabelText("Hiding 1 host"));
+    await expectChecked("newbox", true);
+    await expectChecked("studio", true);
+  });
+
+  it("hides a project with one click and shows a project added later", async () => {
+    using stack = new DisposableStack();
+    const { docs, web, laptopApp } = excludeSetup(stack);
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await expect.element(screen.getByText("Docs thread")).toBeVisible();
+    await userEvent.click(screen.getByLabelText("Filter threads"));
+    for (const name of ["web", "docs", "laptop-app"]) await expectChecked(name, true);
+
+    await userEvent.click(option("docs"));
+    expect(useUiStateStore.getState().sidebarHiddenProjectKeys).toHaveLength(1);
+    await expectChecked("docs", false);
+    await expect.poll(() => screen.getByText("Docs thread").query()).toBeNull();
+    await expect.element(screen.getByText("Web thread")).toBeVisible();
+    await expect.element(screen.getByLabelText("Hiding 1 project")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+
+    const extra = { ...project("extra"), environmentId: web.environmentId };
+    vi.mocked(useProjects).mockReturnValue([web, docs, laptopApp, extra]);
+    await screen.rerender(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    await userEvent.click(screen.getByLabelText("Hiding 1 project"));
+    await expectChecked("extra", true);
   });
 
   it("keeps an open thread the filter hides listed and marked, without changing the filter", async () => {

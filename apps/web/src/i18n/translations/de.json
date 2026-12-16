@@ -21805,16 +21805,59 @@
   "90a349d827d1dcf5": "Entwurf verwerfen",
   "8d4d8703385830cb": "Hosts",
   "f90f0350d232b28f": "Threads filtern",
-  "8f773b67e4b0b24e": ["Gefiltert nach ", ["values"]],
+  "07d0a28930b85c97": [
+    [
+      "hosts",
+      "plural",
+      {
+        "one": [["hosts"], " Host ausgeblendet"],
+        "other": [["hosts"], " Hosts ausgeblendet"]
+      }
+    ]
+  ],
+  "4b7aa9e59f974133": [
+    [
+      "projects",
+      "plural",
+      {
+        "one": [["projects"], " Projekt ausgeblendet"],
+        "other": [["projects"], " Projekte ausgeblendet"]
+      }
+    ]
+  ],
+  "e6c97da74e7be7c4": [
+    [
+      "hosts",
+      "plural",
+      {
+        "one": [["hosts"], " Host"],
+        "other": [["hosts"], " Hosts"]
+      }
+    ],
+    " und ",
+    [
+      "projects",
+      "plural",
+      {
+        "one": [["projects"], " Projekt"],
+        "other": [["projects"], " Projekte"]
+      }
+    ],
+    " ausgeblendet"
+  ],
   "35de6c93d32746da": "Hosts und Projekte filtern",
   "7d9a44ad34b0fa86": "Hosts und Projekte filtern…",
   "9072c4dd23c30d70": "Keine passenden Hosts oder Projekte.",
   "d05b4fa596ad7d3e": "umschalten",
   "1595800797b062fa": "nur dieses",
-  "3ec5fb24a1d31358": "Zurücksetzen",
+  "cea0442d41c44127": ["Nur ", ["value"], " anzeigen"],
+  "201cb466f2173130": "Alle",
   "b341aa2a30dcec74": "Nur",
   "929542200fbf35bf": "Filtern",
-  "7a94b9df115fc804": "Host",
+  "4805c132fc367932": "Ausgeblendeter Host",
+  "9cad03cf640282f8": "Ausgeblendete Hosts",
+  "ea739933f46d6765": "Ausgeblendetes Projekt",
+  "33c60a4eaa144f7f": "Ausgeblendete Projekte",
   "0e9238442ff279f0": ["Filter ändern: ", ["facet"], " ", ["values"]],
   "ee787f631bae158a": [["facet"], ": ", ["values"]],
   "438c592908180e75": [["host"], " jetzt erneut versuchen"],
@@ -23318,6 +23361,7 @@
   "f036d2d614fc72f3": ", wartet auf Senden",
   "9a962ce0ad8f5908": ["Zen-Übersicht öffnen: ", ["count"], " brauchen dich oder sind neu"],
   "c2869005535a86fc": "Zen-Übersicht öffnen",
+  "7a94b9df115fc804": "Host",
   "4793864ee3d4fb8e": "Hosts filtern",
   "5f4e6e86d7f659a2": "Braucht dich",
   "1158620590ecc010": "Neue Ergebnisse",

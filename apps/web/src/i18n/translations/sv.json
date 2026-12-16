@@ -21605,16 +21605,61 @@
   "90a349d827d1dcf5": "Kasta utkast",
   "8d4d8703385830cb": "Värdar",
   "f90f0350d232b28f": "Filtrera trådar",
-  "8f773b67e4b0b24e": ["Filtrerat efter ", ["values"]],
+  "07d0a28930b85c97": [
+    "Döljer ",
+    [
+      "hosts",
+      "plural",
+      {
+        "one": [["hosts"], " värd"],
+        "other": [["hosts"], " värdar"]
+      }
+    ]
+  ],
+  "4b7aa9e59f974133": [
+    "Döljer ",
+    [
+      "projects",
+      "plural",
+      {
+        "one": [["projects"], " projekt"],
+        "other": [["projects"], " projekt"]
+      }
+    ]
+  ],
+  "e6c97da74e7be7c4": [
+    "Döljer ",
+    [
+      "hosts",
+      "plural",
+      {
+        "one": [["hosts"], " värd"],
+        "other": [["hosts"], " värdar"]
+      }
+    ],
+    " och ",
+    [
+      "projects",
+      "plural",
+      {
+        "one": [["projects"], " projekt"],
+        "other": [["projects"], " projekt"]
+      }
+    ]
+  ],
   "35de6c93d32746da": "Filtrera värdar och projekt",
   "7d9a44ad34b0fa86": "Filtrera värdar och projekt…",
   "9072c4dd23c30d70": "Inga matchande värdar eller projekt.",
   "d05b4fa596ad7d3e": "växla",
   "1595800797b062fa": "bara denna",
-  "3ec5fb24a1d31358": "Rensa",
+  "cea0442d41c44127": ["Visa bara ", ["value"]],
+  "201cb466f2173130": "Alla",
   "b341aa2a30dcec74": "Bara",
   "929542200fbf35bf": "Filtrera",
-  "7a94b9df115fc804": "Värd",
+  "4805c132fc367932": "Dold värd",
+  "9cad03cf640282f8": "Dolda värdar",
+  "ea739933f46d6765": "Dolt projekt",
+  "33c60a4eaa144f7f": "Dolda projekt",
   "0e9238442ff279f0": ["Ändra filter: ", ["facet"], " ", ["values"]],
   "ee787f631bae158a": [["facet"], ": ", ["values"]],
   "438c592908180e75": ["Försök igen med ", ["host"], " nu"],
@@ -23083,6 +23128,7 @@
   "f036d2d614fc72f3": ", väntar på att skickas",
   "9a962ce0ad8f5908": ["Öppna Zen-översikten. Behöver dig eller är nya: ", ["count"]],
   "c2869005535a86fc": "Öppna Zen-översikten",
+  "7a94b9df115fc804": "Värd",
   "4793864ee3d4fb8e": "Filtrera värdar",
   "5f4e6e86d7f659a2": "Behöver dig",
   "1158620590ecc010": "Nya resultat",

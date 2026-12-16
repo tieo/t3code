@@ -21736,16 +21736,61 @@
   "90a349d827d1dcf5": "Descartar rascunho",
   "8d4d8703385830cb": "Hosts",
   "f90f0350d232b28f": "Filtrar threads",
-  "8f773b67e4b0b24e": ["Filtrado por ", ["values"]],
+  "07d0a28930b85c97": [
+    "Ocultando ",
+    [
+      "hosts",
+      "plural",
+      {
+        "one": [["hosts"], " host"],
+        "other": [["hosts"], " hosts"]
+      }
+    ]
+  ],
+  "4b7aa9e59f974133": [
+    "Ocultando ",
+    [
+      "projects",
+      "plural",
+      {
+        "one": [["projects"], " projeto"],
+        "other": [["projects"], " projetos"]
+      }
+    ]
+  ],
+  "e6c97da74e7be7c4": [
+    "Ocultando ",
+    [
+      "hosts",
+      "plural",
+      {
+        "one": [["hosts"], " host"],
+        "other": [["hosts"], " hosts"]
+      }
+    ],
+    " e ",
+    [
+      "projects",
+      "plural",
+      {
+        "one": [["projects"], " projeto"],
+        "other": [["projects"], " projetos"]
+      }
+    ]
+  ],
   "35de6c93d32746da": "Filtrar hosts e projetos",
   "7d9a44ad34b0fa86": "Filtrar hosts e projetos…",
   "9072c4dd23c30d70": "Nenhum host ou projeto correspondente.",
   "d05b4fa596ad7d3e": "alternar",
   "1595800797b062fa": "só este",
-  "3ec5fb24a1d31358": "Limpar",
+  "cea0442d41c44127": ["Mostrar apenas ", ["value"]],
+  "201cb466f2173130": "Todos",
   "b341aa2a30dcec74": "Só",
   "929542200fbf35bf": "Filtrar",
-  "7a94b9df115fc804": "Host",
+  "4805c132fc367932": "Host oculto",
+  "9cad03cf640282f8": "Hosts ocultos",
+  "ea739933f46d6765": "Projeto oculto",
+  "33c60a4eaa144f7f": "Projetos ocultos",
   "0e9238442ff279f0": ["Alterar filtro: ", ["facet"], " ", ["values"]],
   "ee787f631bae158a": [["facet"], ": ", ["values"]],
   "438c592908180e75": ["Tentar ", ["host"], " agora"],
@@ -23249,6 +23294,7 @@
   "f036d2d614fc72f3": ", aguardando envio",
   "9a962ce0ad8f5908": ["Abrir a visão geral do Zen. Precisam de você ou são novos: ", ["count"]],
   "c2869005535a86fc": "Abrir a visão geral do Zen",
+  "7a94b9df115fc804": "Host",
   "4793864ee3d4fb8e": "Filtrar hosts",
   "5f4e6e86d7f659a2": "Precisam de você",
   "1158620590ecc010": "Novos resultados",
