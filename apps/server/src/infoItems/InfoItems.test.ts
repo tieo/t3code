@@ -857,6 +857,18 @@ it.layer(layer)("InfoItems", (it) => {
         const [remoteRequest] = yield* snapshot();
         assert.strictEqual(remoteRequest?.id, sent.openItemId);
         assert.deepStrictEqual(remoteRequest?.remoteBlocker, peer);
+        if (!sent.openItemId) return assert.fail("remote request missing");
+        const response = { kind: "result" as const, text: "Export ready", about: sent.openItemId };
+        const attach = (id: ThreadId) =>
+          infos.tell({
+            threadId: id,
+            input: response,
+            actor: { by: `thread:${id}`, mayChangeAny: false },
+          });
+        const rejected = yield* Effect.flip(attach(successor));
+        assert.strictEqual(rejected._tag, "InfoItemRefusedError");
+        const accepted = yield* attach(threadId);
+        assert.strictEqual(accepted.answers, sent.openItemId);
         assert.strictEqual(status.eta, eta);
       }),
   );

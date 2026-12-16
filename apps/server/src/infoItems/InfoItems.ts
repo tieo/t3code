@@ -1,6 +1,7 @@
 // What agents tell the user through `tell_user`, and what became of it: delivered to a client,
 // seen on screen, done. Plain rows like open items, not orchestration events. A read is recorded
 // here and never wakes an agent; agents see it in the results of their next calls.
+import { mayAnswerAbout } from "./aboutAccess.ts";
 import { installAgendaSchema } from "../agenda/Schema.ts";
 import { makeCandidateReview } from "../agenda/Review.ts";
 import { installAgendaChanges } from "../agenda/Changes.ts";
@@ -738,16 +739,6 @@ const make = Effect.gen(function* () {
         });
       }
       const key = isStatus && threadId !== null ? statusKey(threadId) : input.key;
-      if (input.about !== undefined && input.ended !== true) {
-        const [item] = yield* openItems
-          .list({ state: "open", itemId: input.about, summary: true })
-          .pipe(Effect.mapError(storageError("read the open item for")));
-        if (item === undefined) {
-          return yield* new InfoItemRefusedError({
-            reason: `about ${input.about} is no open item. Check \`open_item_list\`, or leave about out.`,
-          });
-        }
-      }
       const itemId = InfoItemId.make(`info:${yield* random.uuidV4()}`);
       const given =
         input.eta === undefined ? undefined : (openItemWaitUntilInstant(input.eta) ?? undefined);
@@ -755,6 +746,36 @@ const make = Effect.gen(function* () {
       // still leave one live slot.
       const { previous, eta, repeatedJob } = yield* sql.withTransaction(
         Effect.gen(function* () {
+          if (input.about !== undefined && input.ended !== true) {
+            const [item] = yield* sql<{ askerThreadId: ThreadId; ownerThreadId: ThreadId }>`
+              SELECT asker_thread_id AS "askerThreadId",COALESCE(blocked_on_thread_id,asker_thread_id) AS "ownerThreadId"
+              FROM open_items WHERE item_id=${input.about} AND closed_at IS NULL`;
+            if (!item)
+              return yield* new InfoItemRefusedError({
+                reason: `about ${input.about} is no open item. Check \`open_item_list\`, or leave about out.`,
+              });
+            if (
+              threadId !== null &&
+              threadId !== item.askerThreadId &&
+              threadId !== item.ownerThreadId
+            ) {
+              const rows = yield* sql<{ thread_id: ThreadId; project_id: string }>`
+                SELECT thread_id,project_id FROM orchestration_v2_projection_threads
+                WHERE thread_id IN (${threadId},${item.askerThreadId},${item.ownerThreadId})
+                AND deleted_at IS NULL`;
+              if (
+                !mayAnswerAbout({
+                  callerThreadId: threadId,
+                  item,
+                  projectOf: (id) => rows.find((r) => r.thread_id === id)?.project_id ?? null,
+                })
+              ) {
+                return yield* new InfoItemRefusedError({
+                  reason: `about ${input.about} belongs to another project. Leave about out, or ask its own thread.`,
+                });
+              }
+            }
+          }
           const previous = key === undefined ? undefined : yield* liveKeyRow(key);
           if (previous !== undefined && !caller.mayChangeAny && ownerOf(previous) !== caller.by) {
             return yield* refusedForOwner();
