@@ -29,8 +29,13 @@ const MAX_QUEUE_MINUTES = 90;
 const QUEUE_GAVE_UP = 75;
 
 const REQUEUE = "FORK_VALIDATION_REQUEUE";
-const { archiveFromReceipts, releaseProfile, smallValidationKey, validationKeyMem } =
-  NodeModule.createRequire(import.meta.url)("./selection.cjs");
+const {
+  archiveFromReceipts,
+  matchingReleaseImage,
+  releaseProfile,
+  smallValidationKey,
+  validationKeyMem,
+} = NodeModule.createRequire(import.meta.url)("./selection.cjs");
 
 interface BuildResult {
   readonly imageId: string;
@@ -618,6 +623,68 @@ function ensureImage(values: Map<string, string | true>): void {
   ]);
 }
 
+function releaseImage(packageJson: string, webPackageJson: string) {
+  const pkg = JSON.parse(packageJson);
+  const webPkg = JSON.parse(webPackageJson);
+  const buildArgs = {
+    NODE_VERSION: String(pkg.engines.node),
+    PNPM_VERSION: String(pkg.packageManager).replace(/^pnpm@/, ""),
+    PLAYWRIGHT_VERSION: String(webPkg.devDependencies.playwright),
+  };
+  const imageHash = NodeCrypto.createHash("sha256")
+    .update(NodeFS.readFileSync(NodePath.join(HERE, "Containerfile")))
+    .update(JSON.stringify(buildArgs))
+    .digest("hex")
+    .slice(0, 16);
+  return { image: `localhost/fork-release-build:${imageHash}`, imageHash, buildArgs };
+}
+
+function cachedReleaseImage(
+  host: string,
+  podman: string,
+  image: string,
+): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    NodeChildProcess.execFile(
+      "ssh",
+      [
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=3",
+        host,
+        podman,
+        "image",
+        "inspect",
+        "--format",
+        "'{{.Id}}'",
+        image,
+      ],
+      { timeout: 8000, maxBuffer: 4096 },
+      (error, stdout) => resolve(error === null ? stdout.trim() : undefined),
+    );
+  });
+}
+
+async function alternateArchiveImage(
+  host: string,
+  archiveHost: string,
+  sha: string,
+): Promise<string | undefined> {
+  let image: string;
+  try {
+    const packageAt = (file: string) => read("git", ["show", `${sha}:${file}`], HERE);
+    image = releaseImage(packageAt("package.json"), packageAt("apps/web/package.json")).image;
+  } catch {
+    return undefined;
+  }
+  const [checkImage, desktopImage] = await Promise.all([
+    cachedReleaseImage(host, "podman", image),
+    cachedReleaseImage(archiveHost, "/etc/t3-build/bin/podman", image),
+  ]);
+  return matchingReleaseImage(checkImage, desktopImage) ? desktopImage : undefined;
+}
+
 function build(values: Map<string, string | true>): void {
   const sha = stringFlag(values, "sha");
   const root = NodePath.join(NodeOS.homedir(), "scratch/fork-release");
@@ -653,23 +720,15 @@ function build(values: Map<string, string | true>): void {
   const brand = base.includes("-nightly.") ? "nightly" : "production";
   log(`${sha} is ${tag} (base ${base}, brand ${brand})`);
 
-  const pkg = JSON.parse(NodeFS.readFileSync(NodePath.join(worktree, "package.json"), "utf8"));
-  const webPkg = JSON.parse(
+  const { image, imageHash, buildArgs } = releaseImage(
+    NodeFS.readFileSync(NodePath.join(worktree, "package.json"), "utf8"),
     NodeFS.readFileSync(NodePath.join(worktree, "apps/web/package.json"), "utf8"),
   );
-  const buildArgs = {
-    NODE_VERSION: String(pkg.engines.node),
-    PNPM_VERSION: String(pkg.packageManager).replace(/^pnpm@/, ""),
-    PLAYWRIGHT_VERSION: String(webPkg.devDependencies.playwright),
-  };
-  const containerfile = NodePath.join(HERE, "Containerfile");
-  const imageHash = NodeCrypto.createHash("sha256")
-    .update(NodeFS.readFileSync(containerfile))
-    .update(JSON.stringify(buildArgs))
-    .digest("hex")
-    .slice(0, 16);
-  const image = `localhost/fork-release-build:${imageHash}`;
-  if (NodeChildProcess.spawnSync("podman", ["image", "exists", image]).status !== 0) {
+  const requiredImage = values.get("required-image");
+  if (
+    requiredImage === undefined &&
+    NodeChildProcess.spawnSync("podman", ["image", "exists", image]).status !== 0
+  ) {
     NodeFS.mkdirSync(cache, { recursive: true });
     run("flock", [
       NodePath.join(cache, `image-${imageHash}.lock`),
@@ -688,6 +747,9 @@ function build(values: Map<string, string | true>): void {
   const imageId = read("podman", ["image", "inspect", "--format", "{{.Id}}", image]);
   if (!/^(?:sha256:)?[a-f0-9]{64}$/.test(imageId)) {
     throw new Error("Missing release image ID");
+  }
+  if (requiredImage !== undefined && imageId !== requiredImage) {
+    throw new Error("Archive worker image changed before the build");
   }
   for (const dir of ["pnpm-store", "cargo-registry", "cargo-git"]) {
     NodeFS.mkdirSync(NodePath.join(cache, dir), { recursive: true });
@@ -999,7 +1061,14 @@ async function releaseInUnit(values: Map<string, string | true>): Promise<number
     const passed = [...values].flatMap(([name, value]) =>
       name === "rev" ? [] : value === true ? [`--${name}`] : [`--${name}`, value],
     );
-    const inherited = ["PATH", "HOME", "T3CODE_THREAD_ID", "PASEO_AGENT_ID", "FORK_RELEASE_HOST"]
+    const inherited = [
+      "PATH",
+      "HOME",
+      "T3CODE_THREAD_ID",
+      "PASEO_AGENT_ID",
+      "FORK_RELEASE_HOST",
+      "FORK_RELEASE_ARCHIVE_HOST",
+    ]
       .filter((name) => process.env[name])
       .map((name) => `--setenv=${name}=${process.env[name]}`);
     run("systemd-run", [
@@ -1072,7 +1141,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
   log(`Releasing ${sha} on ${host}${dryRun ? " (dry run)" : ""}`);
 
   const node = heavyHostNode(host);
-  const worker = async (archiveOnly: boolean) => {
+  const worker = async (archiveOnly: boolean, workerHost = host, requiredImage?: string) => {
     const stage = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
     return await (async () => {
       NodeFS.mkdirSync(NodePath.join(stage, "tool"));
@@ -1087,7 +1156,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           "remote-run",
           [
             "--host",
-            host,
+            workerHost,
             "--mem",
             archiveOnly
               ? stringFlag(values, "mem", "5")
@@ -1099,7 +1168,15 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             "--queue-minutes",
             String(MAX_QUEUE_MINUTES),
             "--",
-            node,
+            ...(requiredImage !== undefined
+              ? [
+                  "bash",
+                  "-ec",
+                  'export PATH=/etc/t3-build/bin:$PATH; exec "$@"',
+                  "--",
+                  "/etc/t3-build/bin/node",
+                ]
+              : [node]),
             "tool/release.ts",
             "build",
             "--sha",
@@ -1109,6 +1186,7 @@ async function release(values: Map<string, string | true>, validationKey?: strin
             profile,
             ...(checkBase ? ["--check-base", checkBase] : []),
             ...(archiveOnly ? ["--archive-only"] : []),
+            ...(requiredImage ? ["--required-image", requiredImage] : []),
             ...(values.has("validate-only") ? ["--validate-only"] : []),
           ],
           { cwd: stage, env, stdio: ["ignore", "pipe", "inherit"] },
@@ -1119,14 +1197,14 @@ async function release(values: Map<string, string | true>, validationKey?: strin
           process.stdout.write(chunk);
         });
         child.on("error", reject);
-        child.on("exit", (code) =>
+        child.on("close", (code) =>
           code === 0
             ? resolve(text)
             : reject(
                 new Error(
                   code === QUEUE_GAVE_UP
-                    ? `${host}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
-                    : `Build on ${host} exited with ${code}`,
+                    ? `${workerHost}'s heavy-queue had no room for ${MAX_QUEUE_MINUTES} minutes; nothing was built`
+                    : `Build on ${workerHost} exited with ${code}`,
                 ),
               ),
         );
@@ -1143,21 +1221,69 @@ async function release(values: Map<string, string | true>, validationKey?: strin
     }
     return;
   }
-  const [checked, archived] = await Promise.allSettled([worker(false), worker(true)]);
+  const archiveCandidate = values.has("archive-host")
+    ? stringFlag(values, "archive-host")
+    : process.env.FORK_RELEASE_ARCHIVE_HOST;
+  const buildArchive = async () => {
+    if (
+      archiveCandidate &&
+      archiveCandidate !== host &&
+      profile === "fast" &&
+      !values.has("keep-archive-on-host")
+    ) {
+      const image = await alternateArchiveImage(host, archiveCandidate, sha);
+      if (image !== undefined) {
+        log(`Trying the release archive on ${archiveCandidate} with the matching cached image.`);
+        try {
+          return {
+            archiveHost: archiveCandidate,
+            output: await worker(true, archiveCandidate, image),
+          };
+        } catch (error) {
+          log(
+            `Archive on ${archiveCandidate} stopped: ${error instanceof Error ? error.message : String(error)}. Building on ${host}.`,
+          );
+        }
+      } else {
+        log(`No matching cached image on ${archiveCandidate}. Building the archive on ${host}.`);
+      }
+    }
+    return { archiveHost: host, output: await worker(true) };
+  };
+  const [checked, archived] = await Promise.allSettled([worker(false), buildArchive()]);
   if (checked.status === "rejected") throw checked.reason;
   if (archived.status === "rejected") throw archived.reason;
   const gateLine = checked.value.split("\n").find((line) => line.startsWith(GATE_PREFIX));
-  const line = archived.value.split("\n").find((line) => line.startsWith(RESULT_PREFIX));
-  if (!line || !gateLine) throw new Error(`Release on ${host} did not return both receipts`);
-  const result: BuildResult = JSON.parse(line.slice(RESULT_PREFIX.length));
+  if (!gateLine) throw new Error(`Release on ${host} did not return a gate receipt`);
   const gate: { sha: string; imageId: string; validationKey?: string } = JSON.parse(
     gateLine.slice(GATE_PREFIX.length),
   );
+  const readArchiveReceipt = (output: string): BuildResult => {
+    const line = output.split("\n").find((entry) => entry.startsWith(RESULT_PREFIX));
+    if (!line) throw new Error("Release worker did not return an archive receipt");
+    return JSON.parse(line.slice(RESULT_PREFIX.length));
+  };
+  let { archiveHost } = archived.value;
+  let result = readArchiveReceipt(archived.value.output);
+  if (
+    archiveHost !== host &&
+    gate.sha === sha &&
+    result.sha === sha &&
+    gate.imageId !== result.imageId
+  ) {
+    log(`Release image changed on ${host}. Building the archive there.`);
+    archiveHost = host;
+    result = readArchiveReceipt(await worker(true));
+  }
   const archiveName: string = archiveFromReceipts(sha, gate, result);
 
   const local = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "fork-release-"));
   try {
-    run("scp", ["-q", ...result.files.map((f) => `${host}:${result.outDir}/${f}`), `${local}/`]);
+    run("scp", [
+      "-q",
+      ...result.files.map((f) => `${archiveHost}:${result.outDir}/${f}`),
+      `${local}/`,
+    ]);
     const sums = NodeFS.readFileSync(NodePath.join(local, "SHA256SUMS"), "utf8")
       .trim()
       .split("\n")

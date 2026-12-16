@@ -9,6 +9,14 @@ function releaseProfile(profile, full) {
   return value;
 }
 
+function matchingReleaseImage(checkImage, archiveImage) {
+  return (
+    typeof checkImage === "string" &&
+    /^(?:sha256:)?[a-f0-9]{64}$/.test(checkImage) &&
+    checkImage === archiveImage
+  );
+}
+
 function archiveFromReceipts(sha, gate, archive) {
   const name = `t3-${archive.version}-linux-x64.tar.gz`;
   const tagPrefix = `fork-v${archive.version}-`;
@@ -16,8 +24,7 @@ function archiveFromReceipts(sha, gate, archive) {
   if (
     archive.sha !== sha ||
     gate.sha !== sha ||
-    !/^(?:sha256:)?[a-f0-9]{64}$/.test(archive.imageId) ||
-    archive.imageId !== gate.imageId ||
+    !matchingReleaseImage(gate.imageId, archive.imageId) ||
     !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(archive.version) ||
     !/^[a-f0-9]{7,40}$/.test(tagCommit) ||
     !sha.startsWith(tagCommit) ||
@@ -103,6 +110,7 @@ function validationKeyMem(key) {
 
 module.exports = {
   archiveFromReceipts,
+  matchingReleaseImage,
   releaseProfile,
   selectSuites,
   validationSuites,
