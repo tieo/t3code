@@ -229,6 +229,7 @@ export function WorkspaceTitlebarControls(props: {
   readonly rightPanelOpen: boolean;
   readonly animationsActive: boolean;
   readonly maximized: boolean;
+  readonly floatingRestore?: boolean;
   readonly onToggleMaximized: () => void;
   readonly maximizeShortcutLabel: string | null;
   readonly children: ReactNode;
@@ -277,6 +278,8 @@ export function WorkspaceTitlebarControls(props: {
             props.rightPanelOpen
               ? "pointer-events-auto opacity-100"
               : "pointer-events-none absolute right-full mr-1 opacity-0",
+            props.floatingRestore &&
+              "rounded-md border border-border bg-background opacity-75 shadow-xs hover:opacity-100 focus-within:opacity-100",
           )}
           inert={!props.rightPanelOpen}
         >
