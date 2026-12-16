@@ -360,7 +360,12 @@ export function agendaDetail(row: AgendaRow, now: number, locale?: string) {
       line !== row.text &&
       lines.indexOf(line) === index,
   );
+  const headline = row.text.trim();
+  const secondary = [row.waitingFor, row.progress, row.context].find(
+    (line) => line?.trim() && line.trim() !== headline && line.trim() !== original?.trim(),
+  );
   return {
+    secondary,
     original,
     eta: eta ? formatEta({ eta, etaKind: row.etaKind ?? "estimate", locale, now }) : null,
     tick: row.deliveryFailures === null ? row.cardState : undefined,
@@ -392,22 +397,12 @@ export function agendaMenu(
   environments: readonly Host[],
   reset: () => void,
 ) {
-  const { agendaHost: host = null, agendaDigest: digest = false } = storage.snapshot();
+  const { agendaHost: host = null } = storage.snapshot();
   const hosts = agendaHosts(environments);
   const hostLabel = hosts.find((h) => h.id === host)?.title;
   const unavailable = m(msg("Unavailable"));
-  const items = [
-    ...[false, true].map((value) => ({
-      id: value ? "digest" : "next",
-      icon: value ? "list.bullet" : "person",
-      title: value ? m(msg("Work digest")) : m(msg("Who acts next")),
-      selected: value === digest,
-      onPress: () => {
-        reset();
-        storage.setAgendaDigest(value);
-      },
-    })),
-    ...(hosts.length > 1 || host
+  const items =
+    hosts.length > 1 || host
       ? [{ id: null, title: m(msg("All environments")) }, ...hosts].map((h) => ({
           id: JSON.stringify(["host", h.id]),
           title: h.title,
@@ -418,11 +413,9 @@ export function agendaMenu(
             storage.setAgendaHost(h.id);
           },
         }))
-      : []),
-  ];
+      : [];
   return {
     items,
-    digest,
     host,
     known: !host || !!hostLabel,
     subtitle: host ? (hostLabel ?? unavailable) : "",
