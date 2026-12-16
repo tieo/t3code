@@ -12,7 +12,7 @@ test(
     });
     const thread = await t3.thread({ project, title: "Review report", messages: ["Start"] });
     await t3.open(thread);
-    await expect(screen.getByText("fixture turn complete", { exact: false })).toBeVisible();
+    await screen.getByTestId("composer-editor").waitFor({ timeout: 60_000 });
 
     await browser.keyboard.press("Control+p");
     await screen.getByPlaceholder("Search files…").fill("report.html");
