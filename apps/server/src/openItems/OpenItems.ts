@@ -180,6 +180,7 @@ export class OpenItems extends Context.Service<
       readonly to: ThreadId;
     }) => Effect.Effect<number, OpenItemsStorageError>;
     /** The open items now, then again whenever they change, bounded for clients. */
+    readonly subscribeChanges: () => ReturnType<typeof PubSub.subscribe<void>>;
     readonly subscribeOpen: () => Stream.Stream<OpenItemsListResult, OpenItemsStorageError>;
     /**
      * Open items oldest first, all of them; closed items newest closed first, up to `limit`.
@@ -283,6 +284,9 @@ const make = Effect.gen(function* () {
     hasColumn("delivery_message_id")
       ? Effect.void
       : sql`ALTER TABLE open_items ADD COLUMN delivery_message_id TEXT`,
+    hasColumn("source_thread_id")
+      ? Effect.void
+      : sql`ALTER TABLE open_items ADD COLUMN source_thread_id TEXT`,
     hasColumn("wait_until") ? Effect.void : sql`ALTER TABLE open_items ADD COLUMN wait_until TEXT`,
     hasColumn("waiting_for")
       ? Effect.void
@@ -471,6 +475,7 @@ const make = Effect.gen(function* () {
         blocked_on_thread_id: input.blockedOnThreadId ?? null,
         source_message_id: input.sourceMessageId ?? null,
         delivery_message_id: input.deliveryMessageId ?? null,
+        source_thread_id: input.sourceMessageId ? input.askerThreadId : null,
         created_at: createdAt,
       })}`;
       yield* changed;
@@ -624,7 +629,8 @@ const make = Effect.gen(function* () {
               AND (asker_thread_id = ${from} OR blocked_on_thread_id = ${from})
           `;
           yield* sql`
-            UPDATE open_items SET asker_thread_id = ${to}
+            UPDATE open_items SET asker_thread_id = ${to},
+             source_thread_id=CASE WHEN source_message_id IS NOT NULL THEN COALESCE(source_thread_id,asker_thread_id) END
             WHERE closed_at IS NULL AND asker_thread_id = ${from}
           `;
           yield* sql`
@@ -663,6 +669,7 @@ const make = Effect.gen(function* () {
     reopen,
     list,
     moveThread,
+    subscribeChanges: Effect.fn("OpenItems.subscribeChanges")(() => PubSub.subscribe(changes)),
     subscribeOpen,
     recordSend,
   });

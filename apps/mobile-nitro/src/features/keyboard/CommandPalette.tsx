@@ -1,3 +1,4 @@
+import { Platform } from "nitro-ui-core";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
@@ -449,7 +450,9 @@ function CommandPaletteContent() {
         key: "zenOverview",
         kind: "action",
         title: m(
-          msg({ context: "command, opens the Zen overview of every session" })`Zen overview`,
+          Platform.OS === "android"
+            ? msg("Agenda")
+            : msg({ context: "command, opens the Zen overview of every session" })`Zen overview`,
         ),
         searchTerms: ["zen", "sessions", "needs you", "results"],
         run: () => openAppLink({ kind: "zen" }),

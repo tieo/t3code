@@ -108,6 +108,9 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.openItemsReopen]: AuthOrchestrationOperateScope,
   [WS_METHODS.infoItemsMarkDelivered]: AuthOrchestrationOperateScope,
   [WS_METHODS.infoItemsMarkSeen]: AuthOrchestrationOperateScope,
+  [WS_METHODS.agendaCandidateWatch]: AuthOrchestrationReadScope,
+  [WS_METHODS.agendaCandidateRead]: AuthOrchestrationReadScope,
+  [WS_METHODS.agendaCandidateDecide]: AuthOrchestrationOperateScope,
   [WS_METHODS.infoItemsMarkDone]: AuthOrchestrationOperateScope,
   [WS_METHODS.infoItemsExplain]: AuthOrchestrationOperateScope,
   [WS_METHODS.infoItemsAnswer]: AuthOrchestrationOperateScope,
@@ -160,6 +163,8 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.agendaCandidateDecide)
+    return [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)

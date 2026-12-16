@@ -12,7 +12,6 @@ import { WorkspaceBrandTitle } from "./WorkspaceBrandTitle";
 import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import { useThreadSearchHistory } from "../../home/useThreadSearchHistory";
 import { openZenOverview } from "../../zen-overview/zen-overview-navigation";
-import { useZenActionCount } from "../../zen-overview/useZenOverview";
 import {
   workspaceListFilterIcon,
   type WorkspaceListHeaderProps,
@@ -27,7 +26,6 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
   const homeFocused = useNavigationState((state) => state.routes[state.index]?.name === "Home");
   const listFocused = homeFocused && (workspace === null || threadsSelected === true);
   const connectionState = useWorkspaceConnectionState();
-  const zenCount = useZenActionCount();
   const { search, sidebar } = props;
   const onSearchQueryChange = search.onChangeText;
   const searchInputRef = useRef<TextInputInstance>(null);
@@ -97,7 +95,7 @@ export function WorkspaceListHeader(props: WorkspaceListHeaderProps) {
       trailing={
         connectionState.hasConnections ? (
           <AndroidHeaderIconButton
-            accessibilityLabel={gt`Zen overview, ${{ count: zenCount }} waiting`}
+            accessibilityLabel={gt`Agenda`}
             icon="water.waves"
             iconScale={20 / 24}
             onPress={openZenOverview}

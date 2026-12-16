@@ -31,6 +31,7 @@ import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.
 import type { DetailRoutes } from "../../routes.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
+import { AgendaScreen } from "./AgendaScreen.tsx";
 import { zenReading } from "./zenReading.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -271,6 +272,11 @@ function TopicLink({ row, select }: Rows["row"]) {
 }
 
 export function ZenOverviewScreen() {
+  const [agenda, setAgenda] = useState(Platform.OS === "android");
+  return agenda ? <AgendaScreen zen={() => setAgenda(false)} /> : <ZenScreen />;
+}
+
+function ZenScreen() {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right", "bottom");

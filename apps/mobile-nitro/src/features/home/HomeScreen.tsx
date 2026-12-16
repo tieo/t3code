@@ -1697,7 +1697,11 @@ function ChatsContent() {
             {
               id: "zen-overview",
               title: m(
-                msg({ context: "button, opens the Zen overview of every session" })`Zen overview`,
+                Platform.OS === "android"
+                  ? msg("Agenda")
+                  : msg({
+                      context: "button, opens the Zen overview of every session",
+                    })`Zen overview`,
               ),
               systemImage: "square.grid.2x2",
             },

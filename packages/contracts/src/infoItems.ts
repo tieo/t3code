@@ -1,6 +1,15 @@
+import { ChatAttachment, PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "./chatAttachment.ts";
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, NonBlankString, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  IsoDateTime,
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  NonBlankString,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { OpenItemId, openItemWaitUntilInstant } from "./orchestratorMcp.ts";
 
 /**
@@ -316,8 +325,18 @@ export type InfoItemsMarkInput = typeof InfoItemsMarkInput.Type;
 
 /** A decision is answered by one of its `option`s or by the user's own `reply`, never both. */
 export const InfoItemsAnswerInput = Schema.Struct({
+  retryDelivery: Schema.optional(Schema.Literal(true)),
+  uploads: Schema.optional(
+    Schema.Struct({
+      threadId: ThreadId,
+      attachments: Schema.Array(ChatAttachment).check(
+        Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
+      ),
+    }),
+  ),
   itemId: InfoItemId,
   option: Schema.optional(Schema.String),
+  note: Schema.optional(NonBlankString.check(Schema.isMaxLength(4_000))),
   reply: Schema.optional(NonBlankString.check(Schema.isMaxLength(4_000))),
 });
 export type InfoItemsAnswerInput = typeof InfoItemsAnswerInput.Type;
@@ -362,3 +381,127 @@ export type InfoMissRatesResult = typeof InfoMissRatesResult.Type;
 export class InfoItemsError extends Schema.TaggedError<InfoItemsError>()("InfoItemsError", {
   message: Schema.String,
 }) {}
+
+// Readers opt in to kinds their page decoder accepts.
+export const AgendaSubscribeInput = Schema.Struct({
+  includeLapsedSecrets: Schema.optional(Schema.Boolean),
+  includeHeldRuns: Schema.optional(Schema.Boolean),
+});
+export type AgendaSubscribeInput = typeof AgendaSubscribeInput.Type;
+export const AgendaItem = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals([
+    "request",
+    "decide",
+    "act",
+    "result",
+    "failure",
+    "status",
+    "secret",
+    "held",
+  ]),
+  cardState: Schema.optional(InfoItemState),
+  eta: Schema.optional(IsoDateTime),
+  etaKind: Schema.optional(InfoItemEtaKind),
+  text: Schema.String,
+  at: IsoDateTime,
+  threadId: Schema.NullOr(ThreadId),
+  projectId: Schema.NullOr(ProjectId),
+  title: Schema.NullOr(Schema.String),
+  options: Schema.NullOr(Schema.Array(Schema.String)),
+  url: Schema.NullOr(Schema.String),
+  step: Schema.NullOr(InfoItemStep),
+  visuals: Schema.Array(
+    Schema.Struct({ attachmentId: Schema.String, title: Schema.String, height: Schema.Number }),
+  ),
+  jobState: Schema.NullOr(Schema.Literals(["running", "exited", "failed", "lost", "timed_out"])),
+  exitCode: Schema.NullOr(Schema.Number),
+  deliveryFailures: Schema.NullOr(Schema.Number),
+  requestState: Schema.NullOr(Schema.Literals(["open", "closed", "missing"])),
+  progressAt: Schema.NullOr(IsoDateTime),
+  waitUntil: Schema.NullOr(IsoDateTime),
+  sourceRevision: Schema.NullOr(Schema.Number),
+  original: Schema.NullOr(Schema.String),
+  requestId: Schema.NullOr(OpenItemId),
+  requestThreadId: Schema.NullOr(ThreadId),
+  messageId: Schema.NullOr(MessageId),
+  context: Schema.NullOr(Schema.String),
+  progress: Schema.NullOr(Schema.String),
+  waitingFor: Schema.NullOr(Schema.String),
+});
+export type AgendaItem = typeof AgendaItem.Type;
+
+export const AgendaPage = Schema.Struct({
+  sequence: Schema.Number,
+  reset: Schema.Boolean,
+  complete: Schema.Boolean,
+  items: Schema.Array(AgendaItem),
+  removed: Schema.Array(Schema.String),
+});
+export type AgendaPage = typeof AgendaPage.Type;
+
+export const AgendaSourceInput = Schema.Struct({
+  sourceRevision: Schema.NullOr(Schema.Number),
+  requestId: OpenItemId,
+  threadId: ThreadId,
+  messageId: MessageId,
+});
+export type AgendaSourceInput = typeof AgendaSourceInput.Type;
+
+export const AgendaCandidateScope = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: Schema.NullOr(ProjectId),
+  threadId: Schema.NullOr(ThreadId),
+});
+const AgendaCandidateRef = Schema.Struct({
+  environmentId: EnvironmentId,
+  projectId: ProjectId,
+  threadId: ThreadId,
+  messageId: MessageId,
+  sequence: Schema.Int,
+  start: Schema.Int,
+  extractorVersion: Schema.Int,
+});
+export type AgendaCandidateRef = typeof AgendaCandidateRef.Type;
+const AgendaCandidateCursor = Schema.Struct({
+  ...AgendaCandidateRef.fields,
+  window: AgendaCandidateScope,
+});
+export const AgendaCandidateRead = Schema.Struct({
+  scope: AgendaCandidateScope,
+  after: Schema.optional(AgendaCandidateCursor),
+  targetAfter: Schema.optional(OpenItemId),
+  metadataOnly: Schema.optional(Schema.Boolean),
+  ref: Schema.optional(AgendaCandidateRef),
+});
+export type AgendaCandidateRead = typeof AgendaCandidateRead.Type;
+const AgendaCandidate = Schema.Struct({
+  ref: AgendaCandidateRef,
+  threadTitle: Schema.String,
+  kind: Schema.Literals(["request", "instruction", "promise"]),
+  version: Schema.Int,
+  state: Schema.Literals(["pending", "created", "attached", "dismissed"]),
+  target: Schema.NullOr(OpenItemId),
+  at: IsoDateTime,
+});
+export const AgendaCandidatePage = Schema.Struct({
+  items: Schema.Array(AgendaCandidate),
+  next: Schema.NullOr(AgendaCandidateCursor),
+  source: Schema.NullOr(Schema.String),
+  targetNext: Schema.NullOr(OpenItemId),
+  linkedText: Schema.NullOr(Schema.String),
+  targets: Schema.Array(Schema.Struct({ itemId: OpenItemId, text: Schema.String })),
+});
+export type AgendaCandidatePage = typeof AgendaCandidatePage.Type;
+export const AgendaCandidateDecision = Schema.Struct({
+  ref: AgendaCandidateRef,
+  version: Schema.Int,
+  action: Schema.Literals(["attach", "create", "dismiss", "undo", "drop-created"]),
+  target: Schema.optional(OpenItemId),
+});
+export type AgendaCandidateDecision = typeof AgendaCandidateDecision.Type;
+export const AgendaCandidateReceipt = Schema.Struct({
+  version: Schema.Int,
+  target: Schema.NullOr(OpenItemId),
+});
+export type AgendaCandidateReceipt = typeof AgendaCandidateReceipt.Type;
