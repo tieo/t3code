@@ -87,7 +87,12 @@ already running. `--foreground` runs it in the calling process instead.
 
 `--host` (or `FORK_RELEASE_HOST`) names the SSH host that runs the release
 workers through `heavy-queue`. The archive and checks use separate checkouts of
-the requested commit in the same Ubuntu 24.04 release image. The publisher
+the requested commit in the same Ubuntu 24.04 release image. Fast releases can use a separate archive worker through `--archive-host` or
+`FORK_RELEASE_ARCHIVE_HOST`. The worker needs managed Node and Podman in
+`/etc/t3-build/bin`, the same cached build image as the check host, and room
+for the existing archive reservation. Checks stay on the selected release host.
+The archive falls back there if the alternate worker cannot complete it or the
+image changes. Pass `--keep-archive-on-host` to override a configured archive host. The publisher
 requires both receipts, matches the commit and image, and verifies the archive
 checksum. The archive includes the resource monitor and fork tools and runs in
 an isolated smoke test before it is eligible for publication.
