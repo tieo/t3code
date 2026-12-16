@@ -74,6 +74,14 @@ it("reports an oversized provider request as not retryable instead of the gatewa
       "This thread's request is too large for the provider (HTTP 413), so retrying fails the same way. Start a fresh session with /clear, or continue in a new thread.",
     );
   }
+  const structured = makeProviderFailure({
+    code: "api_error_413",
+    message: "Claude stopped: an image in the conversation could not be processed.",
+    class: "provider_error",
+  });
+  assert.equal(structured.retryable, false);
+  assert.match(structured.message, /HTTP 413/);
+
   for (const message of [
     "Request too large for gpt-4o on tokens per min (TPM): Limit 30000, Requested 41300.",
     "Rate limited after 413 requests.",
