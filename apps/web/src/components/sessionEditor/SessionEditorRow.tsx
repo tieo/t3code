@@ -96,6 +96,7 @@ export function EditorRow(props: EditorRowProps) {
             key={props.field.loading ? "loading" : "ready"}
             draft={props.field.draft}
             loading={props.field.loading}
+            locked={!!props.locked}
             onCommit={(_role, text) => props.onFieldCommit(own ? "user" : "assistant", text)}
             onCancel={props.onFieldCancel}
           />
@@ -232,6 +233,7 @@ export function EditorRow(props: EditorRowProps) {
           <TextField
             draft={props.field.draft}
             loading={false}
+            locked={!!props.locked}
             withRole
             onCommit={props.onFieldCommit}
             onCancel={props.onFieldCancel}
@@ -277,12 +279,14 @@ function Action({
 export function TextField({
   draft,
   loading,
+  locked,
   withRole,
   onCommit,
   onCancel,
 }: {
   readonly draft: ReturnType<typeof createFieldDraft>;
   readonly loading: boolean;
+  readonly locked: boolean;
   readonly withRole?: boolean;
   readonly onCommit: (role: "user" | "assistant", text: string) => void;
   readonly onCancel: () => void;
@@ -297,7 +301,7 @@ export function TextField({
       <textarea
         autoFocus
         aria-label={withRole ? gt`Insert` : gt`Edit`}
-        disabled={loading}
+        disabled={loading || locked}
         className="field-sizing-content max-h-[35dvh] min-h-24 w-full resize-y rounded-md bg-transparent p-1 text-sm outline-none"
         value={text}
         onChange={(event) => draft.setState({ text: event.target.value })}
@@ -336,13 +340,13 @@ export function TextField({
             </Button>
           </div>
         ) : null}
-        <Button variant="ghost" size="compact" onClick={onCancel}>
+        <Button variant="ghost" size="compact" disabled={locked} onClick={onCancel}>
           <XIcon aria-hidden />
           {gt`Cancel`}
         </Button>
         <Button
           size="compact"
-          disabled={loading || (withRole && !text.trim())}
+          disabled={locked || loading || (withRole && !text.trim())}
           onClick={() => onCommit(role, text)}
         >
           <CheckIcon aria-hidden />

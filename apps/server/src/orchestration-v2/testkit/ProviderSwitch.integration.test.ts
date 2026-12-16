@@ -2324,6 +2324,25 @@ describe("orchestration v2 provider switching", () => {
           if (attempts.startsWith("edited")) {
             yield* Effect.gen(function* () {
               const editor = yield* SessionEditor.SessionEditor;
+              const original = yield* orchestrator.getThreadProjection(threadId);
+              const prior = original.turnItems.find((item) => item.type === "assistant_message")!;
+              yield* (yield* EventSink.EventSinkV2).write({
+                events: [
+                  {
+                    id: EventId.make("editor:large-prior-activity"),
+                    type: "turn-item.updated",
+                    threadId,
+                    occurredAt: original.thread.createdAt,
+                    payload: {
+                      ...prior,
+                      id: TurnItemId.make("editor:large-prior-activity"),
+                      ordinal: prior.ordinal + 1,
+                      type: "command_execution",
+                      input: "x".repeat(75_000),
+                    },
+                  },
+                ],
+              });
               const page = yield* editor.read({ threadId });
               const user = page.rows.find((row) => row.kind === "user")!;
               assert.equal(user.text, "Request 1");
@@ -2337,9 +2356,15 @@ describe("orchestration v2 provider switching", () => {
                 .pipe(Effect.flip);
               assert.equal(oversized.reason, "over-budget");
               assert.isEmpty((yield* editor.read({ threadId })).copies);
-              const applied = yield* editor.apply({
+              const saved = yield* editor.apply({
                 threadId,
                 revision: page.revision,
+                operations: [{ _tag: "edit", uuid: user.uuid, text: "First edit" }],
+              });
+              assert.equal(saved.revision, (yield* editor.read({ threadId })).revision);
+              const applied = yield* editor.apply({
+                threadId,
+                revision: saved.revision,
                 operations: [
                   { _tag: "edit", uuid: user.uuid, text: "Updated request" },
                   { _tag: "delete", uuid: response.uuid },
@@ -2360,6 +2385,13 @@ describe("orchestration v2 provider switching", () => {
                 threadId,
                 revision: updated.revision,
                 copyId: applied.copy.id,
+              });
+              const revised = yield* editor.read({ threadId });
+              assert.equal(revised.rows.find((row) => row.uuid === user.uuid)?.text, "First edit");
+              yield* editor.putBack({
+                threadId,
+                revision: revised.revision,
+                copyId: saved.copy.id,
               });
               const restored = yield* editor.read({ threadId });
               assert.deepEqual(

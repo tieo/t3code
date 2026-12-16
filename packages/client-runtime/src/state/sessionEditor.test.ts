@@ -120,6 +120,9 @@ it("can cancel a native lookup, retry a missing row and edit the full message fr
       };
     if (method === WS_METHODS.sessionEditorGetPendingApply)
       return { turnRunning: true, pending: null };
+    if (method === WS_METHODS.sessionEditorArmApply)
+      return { armId: "arm", fired: false, refusedReason: null };
+    if (method === WS_METHODS.sessionEditorDisarmApply) return { disarmed: true };
     if (method === WS_METHODS.sessionEditorReadEntry) return { text: "full".repeat(900) };
     throw new Error(method);
   });
@@ -139,7 +142,24 @@ it("can cancel a native lookup, retry a missing row and edit the full message fr
     expect(view().menu.map((action) => action.id)).toContain("insert-agent");
     view().input!.onChange("revised");
     expect(view().menu).toHaveLength(0);
+    const saving = editor.save();
     editor.save();
+    await saving;
+    expect(
+      rpc.mock.calls.filter(([method]) => method === WS_METHODS.sessionEditorArmApply),
+    ).toEqual([
+      [
+        WS_METHODS.sessionEditorArmApply,
+        {
+          threadId: "thread",
+          revision: "r",
+          expectedArmId: null,
+          mode: "after_turn",
+          operations: [{ _tag: "edit", uuid: "row", text: "revised", expected: "original" }],
+        },
+      ],
+    ]);
+    await editor.cancel();
     expect(registry.get(editor.atom)?.changes.current.edits.get("row")).toBe("revised");
     expect(view().actions.map((a) => a.label)).toContain("After this turn");
     view()

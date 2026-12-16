@@ -390,51 +390,70 @@ export function createNativeSessionEditor<R, E>(
         });
       }
     };
-    const save = () => {
-      const current = read();
-      if (!current?.field) return;
-      const { field } = current;
-      if (field.insert && !field.text.trim()) return;
-      change(
-        field.insertKey
-          ? { type: "reviseInsert", key: field.insertKey, role: field.role, text: field.text }
-          : field.insert
-            ? { type: "insert", afterUuid: field.uuid, role: field.role, text: field.text }
-            : { type: "edit", uuid: field.uuid, text: field.text, original: field.original },
-      );
-    };
     const close = () => {
       registry.set(atom, null);
       drafts.get(key)?.();
       drafts.delete(key);
     };
-    const apply = (mode: "now" | "after_turn") => {
+    const apply = (mode: "now" | "after_turn", edit?: Extract<EditorAction, { type: "edit" }>) => {
       const current = read();
-      if (
-        !current?.page ||
-        current.field ||
-        current.pending ||
-        !changeCount(current.changes.current)
-      )
-        return;
-      const operations = guardedOperations(current.changes.current, current.targets);
+      if (!current?.page || (current.field && !edit) || current.pending || current.busy) return;
+      const changes = edit ? editorReducer(current.changes, edit) : current.changes;
+      if (!changeCount(changes.current)) return;
+      const operations = guardedOperations(changes.current, current.targets);
       const input = { threadId, revision: current.page.revision, operations };
       if (!current.running)
         return run(
-          () => runAtomCommand(registry, commands.sessionEditorApply, { environmentId, input }),
+          () =>
+            runAtomCommand(
+              registry,
+              commands.sessionEditorApply,
+              { environmentId, input },
+              { reportFailure: false },
+            ),
           close,
         );
       return run(
         () =>
-          runAtomCommand(registry, commands.sessionEditorArmApply, {
-            environmentId,
-            input: { ...input, mode, expectedArmId: null },
-          }),
+          runAtomCommand(
+            registry,
+            commands.sessionEditorArmApply,
+            {
+              environmentId,
+              input: { ...input, mode, expectedArmId: null },
+            },
+            { reportFailure: false },
+          ),
         (result) => {
           if (result.fired) close();
-          else update({ pending: result.armId, ownArm: result.armId, error: result.refusedReason });
+          else
+            update({
+              field: null,
+              changes,
+              pending: result.armId,
+              ownArm: result.armId,
+              error: result.refusedReason,
+            });
         },
       );
+    };
+    const save = () => {
+      const current = read();
+      if (!current?.field || current.busy || current.pending) return;
+      const { field } = current;
+      if (field.insert && !field.text.trim()) return;
+      const action: EditorAction = field.insertKey
+        ? { type: "reviseInsert", key: field.insertKey, role: field.role, text: field.text }
+        : field.insert
+          ? { type: "insert", afterUuid: field.uuid, role: field.role, text: field.text }
+          : { type: "edit", uuid: field.uuid, text: field.text, original: field.original };
+      if (
+        action.type === "edit" &&
+        action.text !== action.original &&
+        !changeCount(current.changes.current)
+      )
+        return apply("after_turn", action);
+      change(action);
     };
     const cancel = () => {
       const armId = read()?.pending;
@@ -567,10 +586,15 @@ export function createNativeSessionEditor<R, E>(
       if (revision)
         return run(
           () =>
-            runAtomCommand(registry, commands.sessionEditorPutBack, {
-              environmentId,
-              input: { threadId, revision, copyId },
-            }),
+            runAtomCommand(
+              registry,
+              commands.sessionEditorPutBack,
+              {
+                environmentId,
+                input: { threadId, revision, copyId },
+              },
+              { reportFailure: false },
+            ),
           close,
         );
     };

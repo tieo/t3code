@@ -1415,6 +1415,8 @@ export type OrchestrationV2ProviderGoal = typeof OrchestrationV2ProviderGoal.Typ
 export const OrchestrationV2ProviderThread = Schema.Struct({
   /** The next turn must seed a fresh native conversation from the edited timeline. */
   pendingTranscriptEdit: Schema.optional(Schema.Boolean),
+  /** Changed text still owed to this provider on its next fresh start. */
+  pendingTranscriptEditItemIds: Schema.optional(Schema.Array(TurnItemId)),
   id: ProviderThreadId,
   driver: ProviderDriverKind,
   providerInstanceId: ProviderInstanceId,
@@ -1452,6 +1454,7 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
 export type OrchestrationV2ProviderThread = typeof OrchestrationV2ProviderThread.Type;
 
 export const OrchestrationV2HistoricalMessage = Schema.Struct({
+  requiredForEdit: Schema.optional(Schema.Literal(true)),
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   runStatus: Schema.optional(Schema.String),
