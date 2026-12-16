@@ -86,7 +86,7 @@ import type {
 
 import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import { rebaseOwnAssetUrl } from "../assets/AssetAccess.ts";
+import { ASSET_ROUTE_PREFIX, rebaseOwnAssetUrl } from "../assets/AssetAccess.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import { resolveLocalOrigin } from "../startupAccess.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
@@ -1501,7 +1501,10 @@ const make = Effect.gen(function* () {
         requestAuth(tab, event.requestId, event.authChallenge),
       );
     // Desktop tabs keep the desktop shell's own handling of HTTP auth.
-    await installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop });
+    await installPdfDocumentNavigation(cdp, {
+      handleAuthRequests: !desktop,
+      ...(localOrigin === null ? {} : { localAssetPrefix: `${localOrigin}${ASSET_ROUTE_PREFIX}/` }),
+    });
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await presentAsChrome(cdp, host);
