@@ -846,6 +846,7 @@ function codexReplayPreamble(input: {
 function withConfigReadBeforeTurnStart(
   entries: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>,
   threadName = CODEX_TEST_THREAD_TITLE,
+  reasoningEffort?: string,
 ): Array<CodexReplay.CodexAppServerReplayEntry> {
   const result: Array<CodexReplay.CodexAppServerReplayEntry> = [];
   let offset = 0;
@@ -894,7 +895,11 @@ function withConfigReadBeforeTurnStart(
         exchanges.push([
           "config/read",
           { cwd: params.cwd, includeLayers: false },
-          { config: {}, origins: {} },
+          {
+            config:
+              reasoningEffort === undefined ? {} : { model_reasoning_effort: reasoningEffort },
+            origins: {},
+          },
         ]);
       }
       for (const [method, requestParams, response] of exchanges) {
@@ -928,11 +933,22 @@ function withConfigReadBeforeTurnStart(
   return result;
 }
 
+type CodexReplayWithConfig = CodexReplay.CodexAppServerReplayTranscript & {
+  readonly configuredReasoningEffort?: string;
+};
+
 function withConfigReads(
-  transcript: CodexReplay.CodexAppServerReplayTranscript,
+  transcript: CodexReplayWithConfig,
   threadName?: string,
 ): CodexReplay.CodexAppServerReplayTranscript {
-  return { ...transcript, entries: withConfigReadBeforeTurnStart(transcript.entries, threadName) };
+  return {
+    ...transcript,
+    entries: withConfigReadBeforeTurnStart(
+      transcript.entries,
+      threadName,
+      transcript.configuredReasoningEffort,
+    ),
+  };
 }
 
 function makeCodexReplayTranscript(input: {
@@ -1584,7 +1600,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   });
 
   const makeCodexReplayHarness = (
-    transcript: CodexReplay.CodexAppServerReplayTranscript,
+    transcript: CodexReplayWithConfig,
     onEvent: (event: ProviderAdapter.ProviderAdapterV2Event) => Effect.Effect<unknown> = () =>
       Effect.void,
     onRequest: (method: string, params: unknown) => Effect.Effect<void> = () => Effect.void,
@@ -1740,6 +1756,64 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         awaitTerminal: (count: number) => changes.until(() => terminalEvents().length >= count),
       };
     });
+
+  it.effect("submits and reports medium when cold Codex config defaults to low", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "cold-effort-thread";
+      const nativeTurnId = "cold-effort-turn";
+      const receipts: Array<string | undefined> = [];
+      const harness = yield* makeCodexReplayHarness({
+        ...makeCodexReplayTranscript({
+          scenario: "cold-effort-floor",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId,
+              nativeTurnId,
+              prompt: "work",
+              effort: "medium",
+            }),
+            {
+              type: "emit_inbound",
+              label: "turn/completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+        configuredReasoningEffort: "low",
+      });
+      yield* harness.runtime.startTurn({
+        ...makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("cold-effort-attempt"),
+          text: "work",
+        }),
+        reportReasoningDispatch: ({ resolved }) =>
+          Effect.sync(() => {
+            receipts.push(resolved);
+          }),
+      });
+      yield* harness.firstTerminal;
+      assert.deepEqual(receipts, ["medium"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
 
   it.effect.each([
     { serverName: "t3-code", asked: true, expected: { own: true } },

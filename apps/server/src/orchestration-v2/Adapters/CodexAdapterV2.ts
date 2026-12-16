@@ -65,7 +65,7 @@ import {
   dynamicToolTitle,
 } from "@t3tools/shared/toolActivity";
 import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3tools/shared/model";
-import { allowedReasoningEffort } from "@t3tools/shared/reasoningDefault";
+import { allowedReasoningEffort, isLowReasoning } from "@t3tools/shared/reasoningDefault";
 import { appendGeneratedImageEmbeds } from "@t3tools/shared/generatedImageMarkdown";
 import { parseSemver } from "@t3tools/shared/semver";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -1019,6 +1019,7 @@ function codexCyberAccess(
 function codexReasoningEffort(
   models: ReadonlyArray<ServerProviderModel>,
   modelSelection: ModelSelection,
+  configuredEffort?: string,
 ): string | undefined {
   const descriptor = models
     .find((candidate) => candidate.slug === modelSelection.model)
@@ -1026,7 +1027,8 @@ function codexReasoningEffort(
   return allowedReasoningEffort(
     modelSelection.model,
     getModelSelectionStringOptionValue(modelSelection, "reasoningEffort") ??
-      (descriptor?.type === "select" ? descriptor.currentValue : undefined),
+      (descriptor?.type === "select" ? descriptor.currentValue : undefined) ??
+      (isLowReasoning(configuredEffort) ? configuredEffort : undefined),
     descriptor?.type === "select" ? descriptor.options : undefined,
   );
 }
@@ -1049,11 +1051,16 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
     readonly configuredReasoningSummary?: CodexSchema.V2TurnStartParams__ReasoningSummary;
+    readonly configuredReasoningEffort?: string | undefined;
   }) {
     const { approvalPolicy, approvalsReviewer, sandboxPolicy } = yield* codexTurnPermissions(
       input.runtimePolicy,
     );
-    const selectedEffort = codexReasoningEffort(input.models ?? [], input.modelSelection);
+    const selectedEffort = codexReasoningEffort(
+      input.models ?? [],
+      input.modelSelection,
+      input.configuredReasoningEffort,
+    );
     const effort =
       selectedEffort === undefined ? undefined : yield* decodeTurnReasoningEffort(selectedEffort);
     // ChatGPT subscription sharing rejects service tiers.
@@ -8940,6 +8947,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
               userInstructions: yield* userInstructionsFor(threadId, turnInput),
               ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
+              configuredReasoningEffort: config?.model_reasoning_effort ?? undefined,
             });
             const pendingTurn = { turnInput, hasPrompt: codexInput.length > 0, startSent: false };
             yield* Ref.update(pendingRootTurns, (current) => {
