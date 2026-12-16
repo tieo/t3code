@@ -456,7 +456,7 @@ async function steps(values: Map<string, string | true>): Promise<void> {
   NodeFS.mkdirSync(logDir, { recursive: true });
 
   if (!values.has("archive-only")) {
-    // The checks and every suite run to the end, so one run lists every failure before the build.
+    // Keep suite diagnostics together when changed checks report other failures.
     const failures: Array<string> = [];
     const suites = releaseSuites(cwd);
     if (values.has("validate-only")) {
@@ -507,6 +507,9 @@ async function steps(values: Map<string, string | true>): Promise<void> {
           (step) => `check:changed: ${step} (${checkLog})`,
         ),
       );
+      if (steps.some((step) => step.startsWith("format: FAIL"))) {
+        throw new Error(`Release gate failed before workspace suites:\n${failures.join("\n")}`);
+      }
     }
     log(`Check our changes against the base done in ${elapsed(checkStart)}`);
 
