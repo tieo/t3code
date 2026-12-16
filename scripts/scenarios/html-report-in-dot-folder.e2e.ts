@@ -35,6 +35,17 @@ test(
       await expect(explorer).toBeVisible();
       await expect.poll(toolbarsVisible).toEqual([true, true]);
 
+      await expect
+        .poll(() =>
+          browser.evaluate(() => {
+            const bar = document.querySelector("[data-right-panel-tabbar]");
+            const tabs = bar?.querySelector("[data-right-panel-tab-list]");
+            const maximize = bar?.querySelector('[aria-label="Maximize panel"]');
+            if (!tabs || !maximize) return false;
+            return tabs.getBoundingClientRect().right <= maximize.getBoundingClientRect().left;
+          }),
+        )
+        .toBe(true);
       await screen.getByRole("button", "Maximize panel").tap();
       await expect.poll(toolbarsVisible).toEqual([false, false]);
       await expect(explorer).not.toBeVisible();

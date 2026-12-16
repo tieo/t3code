@@ -229,6 +229,7 @@ export function WorkspaceTitlebarControls(props: {
   readonly rightPanelOpen: boolean;
   readonly animationsActive: boolean;
   readonly maximized: boolean;
+  readonly docked?: boolean;
   readonly floatingRestore?: boolean;
   readonly onToggleMaximized: () => void;
   readonly maximizeShortcutLabel: string | null;
@@ -262,7 +263,7 @@ export function WorkspaceTitlebarControls(props: {
       ref={controlsRef}
       className={cn(
         "pointer-events-none fixed top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]",
-        mobileSidebarSheetMounted && "hidden",
+        (mobileSidebarSheetMounted || props.docked) && "hidden",
       )}
       data-workspace-titlebar-controls
     >
@@ -278,8 +279,7 @@ export function WorkspaceTitlebarControls(props: {
             props.rightPanelOpen
               ? "pointer-events-auto opacity-100"
               : "pointer-events-none absolute right-full mr-1 opacity-0",
-            props.floatingRestore &&
-              "rounded-md border border-border bg-background opacity-75 shadow-xs hover:opacity-100 focus-within:opacity-100",
+            props.floatingRestore && "rounded-md border border-border bg-background shadow-xs",
           )}
           inert={!props.rightPanelOpen}
         >
