@@ -87,7 +87,6 @@ export function AgendaScreen() {
   const [selected, setSelected] = useState<"project" | "all">("project");
   const { scope, options } = agendaSwitch(m, current, selected);
   useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaHost);
-  useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaDigest);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(100);
@@ -95,7 +94,7 @@ export function AgendaScreen() {
     setExpanded(null);
     setLimit(100);
   };
-  const { items, subtitle, host, digest, known } = agendaMenu(
+  const { items, subtitle, host, known } = agendaMenu(
     m,
     zenReading,
     useAtomValue(workspaceConnections.environmentsAtom),
@@ -153,7 +152,7 @@ export function AgendaScreen() {
         </View>
       )}
       <ScrollPage
-        key={JSON.stringify([scope, host, digest])}
+        key={JSON.stringify([scope, host])}
         paddingBottom={insets.bottom + 88}
         paddingHorizontal={14}
       >
@@ -230,17 +229,9 @@ export function AgendaScreen() {
               >
                 <Icon
                   name={
-                    digest
-                      ? open
-                        ? "chevron.down"
-                        : "chevron.right"
-                      : TYPE_ICON[
-                          row.kind === "request"
-                            ? "owed"
-                            : row.kind === "held"
-                              ? "status"
-                              : row.kind
-                        ]
+                    TYPE_ICON[
+                      row.kind === "request" ? "owed" : row.kind === "held" ? "status" : row.kind
+                    ]
                   }
                   size={16}
                   color={color}
@@ -253,13 +244,11 @@ export function AgendaScreen() {
                   >
                     {row.text}
                   </Text>
-                  {!open &&
-                    (!digest || index === 0 || agendaSection(visible[index - 1]!) !== section) &&
-                    (row.waitingFor || detail.context || detail.changes[0]) && (
-                      <Text color={theme.secondary} fontSize={13} numberOfLines={1}>
-                        {row.waitingFor ?? detail.context ?? detail.changes[0]}
-                      </Text>
-                    )}
+                  {!open && detail.secondary && (
+                    <Text color={theme.secondary} fontSize={13} numberOfLines={1}>
+                      {detail.secondary}
+                    </Text>
+                  )}
                 </View>
                 <Text fontSize={12} color={theme.secondary}>
                   {formatAge(Math.max(0, Math.floor((now - Date.parse(row.at)) / 60000)), m)}
