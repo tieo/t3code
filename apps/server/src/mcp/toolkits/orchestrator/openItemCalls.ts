@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
-import * as OpenItems from "../../../openItems/OpenItems.ts";
+import * as Requests from "../../../agenda/Requests.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { assertThreadExists } from "../../threadAccess.ts";
 
@@ -21,10 +21,10 @@ export const openItemFailureCode = {
 
 export const openItemFailure = (
   error:
-    | OpenItems.OpenItemNotFoundError
-    | OpenItems.OpenItemClosedError
-    | OpenItems.OpenItemWaitInPastError
-    | OpenItems.OpenItemsStorageError,
+    | Requests.OpenItemNotFoundError
+    | Requests.OpenItemClosedError
+    | Requests.OpenItemWaitInPastError
+    | Requests.OpenItemsStorageError,
 ) => new OrchestratorMcpFailure({ code: openItemFailureCode[error._tag], message: error.message });
 
 /** The thread a call names, or the calling thread when it names none. */
@@ -44,23 +44,23 @@ const threadOrCaller = Effect.fnUntraced(function* (threadId: ThreadId | undefin
 const assertOwner = (owner: ThreadId | undefined) =>
   owner === undefined ? Effect.void : assertThreadExists(owner);
 
-export const createItem = Effect.fn("OpenItems.mcp.create")(function* (
+export const createItem = Effect.fn("Requests.mcp.create")(function* (
   input: OrchestratorMcpOpenItemCreateInput,
 ) {
   const askerThreadId = yield* threadOrCaller(input.askerThreadId, "askerThreadId");
   yield* assertOwner(input.blockedOnThreadId);
-  const openItems = yield* OpenItems.OpenItems;
+  const openItems = yield* Requests.Requests;
   return yield* openItems
     .create({ ...input, askerThreadId })
     .pipe(Effect.mapError(openItemFailure));
 });
 
-export const progressItem = Effect.fn("OpenItems.mcp.progress")(function* (
+export const progressItem = Effect.fn("Requests.mcp.progress")(function* (
   input: OrchestratorMcpOpenItemProgressInput,
 ) {
   const byThreadId = yield* threadOrCaller(input.byThreadId, "byThreadId");
   yield* assertOwner(input.blockedOnThreadId);
-  const openItems = yield* OpenItems.OpenItems;
+  const openItems = yield* Requests.Requests;
   return yield* openItems.progress({ ...input, byThreadId }).pipe(Effect.mapError(openItemFailure));
 });
 

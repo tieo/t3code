@@ -51,7 +51,7 @@ import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
 import * as AgentSessionImporter from "./AgentSessionImporter.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
-import * as OpenItems from "../openItems/OpenItems.ts";
+import * as Requests from "../agenda/Requests.ts";
 
 const projectId = ProjectId.make("agent-session-import-project");
 const timestamp = "2026-09-01T10:00:00.000Z";
@@ -893,7 +893,7 @@ const archivingOrchestrator = (commands: Array<string>, refuseOnce = new Set<Thr
   );
 
 const withOpenItems = Layer.provideMerge(
-  OpenItems.layer.pipe(Layer.provide(NodeCrypto.layer)),
+  Requests.layer.pipe(Layer.provide(NodeCrypto.layer)),
   persistence,
 );
 
@@ -904,7 +904,7 @@ it.effect(
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const sink = yield* EventSink.EventSinkV2;
       const ids = yield* IdAllocator.IdAllocatorV2;
-      const openItems = yield* OpenItems.OpenItems;
+      const openItems = yield* Requests.Requests;
       const sessionId = "c3dfeba2-b2b8-5e5b-9212-5019d561662f";
       const oldest = yield* seedImportThread({
         instanceId: CLAUDE_MODEL_SELECTION.instanceId,
@@ -1001,7 +1001,7 @@ it.effect(
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-09-20T00:00:00.000Z"));
       const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const openItems = yield* OpenItems.OpenItems;
+      const openItems = yield* Requests.Requests;
       const sessionId = "b2e343c7-061f-5525-be3e-d57ffeaa27b7";
       // T3 started it a month ago and it has sat idle since; a copy imported later ran yesterday.
       const idleT3Thread = yield* seedImportThread({

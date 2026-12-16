@@ -22,7 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "vite-plus/test";
 
-import * as InfoItems from "../infoItems/InfoItems.ts";
+import * as Notices from "../agenda/Notices.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -1354,7 +1354,7 @@ it("requestSecret cancels its card when a steering restart supersedes the reques
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
         Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
-        Layer.mock(InfoItems.InfoItems)({
+        Layer.mock(Notices.Notices)({
           recordLapsedSecret: (input) => Effect.sync(() => void lapsed.push(input.label)),
           endLapsedSecrets: () => Effect.void,
         }),

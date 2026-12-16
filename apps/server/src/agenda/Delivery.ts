@@ -37,7 +37,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import * as InfoItems from "./InfoItems.ts";
+import * as Notices from "./Notices.ts";
 import { limitKey, spentLimits } from "./limitEta.ts";
 import {
   afterCheck,
@@ -60,7 +60,7 @@ const PRUNE_EVERY = "1 hour";
 
 interface OverdueOfThread {
   readonly slots: Array<InfoItem>;
-  readonly owed: Array<InfoItems.OwedOverdue>;
+  readonly owed: Array<Notices.OwedOverdue>;
 }
 
 /** Keep one stored line per wait so a queued reminder can drop resolved items. */
@@ -77,23 +77,23 @@ function overdueLines(due: OverdueOfThread): Array<string> {
   ];
 }
 
-export class InfoReactor extends Context.Service<
-  InfoReactor,
+export class Delivery extends Context.Service<
+  Delivery,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
     /** What passes without an event: phone steps past their eta, overdue alerts, spent limits. */
     readonly sweep: () => Effect.Effect<
       void,
-      InfoItems.InfoItemsStorageError | InfoItems.InfoItemRefusedError
+      Notices.InfoItemsStorageError | Notices.InfoItemRefusedError
     >;
   }
->()("t3/infoItems/InfoReactor") {}
+>()("t3/agenda/Delivery") {}
 
-export const explainDecision = Effect.fn("InfoReactor.explainDecision")(function* (
+export const explainDecision = Effect.fn("Delivery.explainDecision")(function* (
   itemId: InfoItemId,
 ) {
-  const infos = yield* InfoItems.InfoItems;
+  const infos = yield* Notices.Notices;
   const prompt = yield* infos.decisionPrompt(itemId);
   const { textGenerationModelSelection } = yield* (yield* ServerSettings.ServerSettingsService)
     .getSettings;
@@ -109,15 +109,15 @@ export const explainDecision = Effect.fn("InfoReactor.explainDecision")(function
     .pipe(Effect.timeout("30 seconds"));
   const text = result.transcription.trim();
   if (!text)
-    return yield* new InfoItems.InfoItemRefusedError({
+    return yield* new Notices.InfoItemRefusedError({
       reason: "The model returned no explanation.",
     });
   return { text, model: (result.ranOn ?? textGenerationModelSelection).model };
 }, Effect.scoped);
 
 // The command receipt and message identity survive a restart between dispatch and acknowledgement.
-export const deliverAnswer = Effect.fn("InfoReactor.deliverAnswer")(function* (
-  infos: InfoItems.InfoItems["Service"],
+export const deliverAnswer = Effect.fn("Delivery.deliverAnswer")(function* (
+  infos: Notices.Notices["Service"],
   engine: Orchestrator.OrchestratorV2["Service"],
   answer: {
     itemId: InfoItemId;
@@ -150,7 +150,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const events = yield* OrchestrationEventStore;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const infos = yield* InfoItems.InfoItems;
+  const infos = yield* Notices.Notices;
   const textGeneration = yield* TextGeneration.TextGeneration;
   const settings = yield* ServerSettings.ServerSettingsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
@@ -173,7 +173,7 @@ const make = Effect.gen(function* () {
       }),
   );
 
-  const shadowCheck = Effect.fn("InfoReactor.shadowCheck")(function* (
+  const shadowCheck = Effect.fn("Delivery.shadowCheck")(function* (
     runId: string,
     lastMessage: string,
   ) {
@@ -244,7 +244,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const handle: InfoReactor["Service"]["handle"] = Effect.fnUntraced(
+  const handle: Delivery["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type === "thread.archived" || event.type === "thread.deleted") {
         return yield* infos.endThread(
@@ -378,7 +378,7 @@ const make = Effect.gen(function* () {
           commandId: CommandId.make(`server:info-overdue:${threadId}:${stamp}`),
           threadId,
           messageId,
-          text: InfoItems.reminderText(lines, due.owed.length > 0),
+          text: Notices.reminderText(lines, due.owed.length > 0),
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
           createdBy: "agent",
@@ -453,7 +453,7 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const sweep = Effect.fn("InfoReactor.sweep")(function* () {
+  const sweep = Effect.fn("Delivery.sweep")(function* () {
     yield* Effect.forEach(
       yield* infos.pendingAnswers(),
       (answer) =>
@@ -470,7 +470,7 @@ const make = Effect.gen(function* () {
     yield* syncLimits(yield* registry.getProviders);
   });
 
-  const start: InfoReactor["Service"]["start"] = Effect.fn("InfoReactor.start")(function* () {
+  const start: Delivery["Service"]["start"] = Effect.fn("Delivery.start")(function* () {
     const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
     yield* forkParked(
       Stream.runForEach(
@@ -536,7 +536,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return { start, handle, sweep } satisfies InfoReactor["Service"];
+  return { start, handle, sweep } satisfies Delivery["Service"];
 });
 
-export const layer = Layer.effect(InfoReactor, make);
+export const layer = Layer.effect(Delivery, make);

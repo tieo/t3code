@@ -1,6 +1,5 @@
-// A user's requests and questions that are still owed an answer, tracked across threads so a
-// compaction or a hand-off between sessions cannot lose them. Plain rows, not orchestration events:
-// nothing replays them; clients follow the open ones through `subscribeOpen`.
+// Agenda adopts the original request IDs and history in place. Legacy readers and new
+// commands must observe the same wait, progress and resolution after each commit.
 import * as Hex from "effect/encoding/Hex";
 import {
   AgendaRemoteBlocker,
@@ -147,8 +146,8 @@ const toItem = ({
   ...(closedAt === null ? {} : { closedAt }),
 });
 
-export class OpenItems extends Context.Service<
-  OpenItems,
+export class Requests extends Context.Service<
+  Requests,
   {
     readonly create: (input: {
       readonly text: string;
@@ -236,7 +235,7 @@ export class OpenItems extends Context.Service<
       OpenItemNotFoundError | OpenItemClosedError | OpenItemsStorageError | HandoffConflict
     >;
   }
->()("t3/openItems/OpenItems") {}
+>()("t3/agenda/Requests") {}
 
 function liveItem(item: OrchestratorMcpOpenItem): OrchestratorMcpOpenItem {
   // Counted in code points, so a cut never splits a surrogate pair.
@@ -359,7 +358,7 @@ const make = Effect.gen(function* () {
       `,
     ]);
 
-  const withEarlierNotes = Effect.fn("OpenItems.withEarlierNotes")(function* (
+  const withEarlierNotes = Effect.fn("Requests.withEarlierNotes")(function* (
     items: ReadonlyArray<OrchestratorMcpOpenItem>,
   ) {
     const noted = items.filter((item) => item.lastNote !== null).map((item) => item.itemId);
@@ -383,7 +382,7 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const withWaitHistory = Effect.fn("OpenItems.withWaitHistory")(function* (
+  const withWaitHistory = Effect.fn("Requests.withWaitHistory")(function* (
     items: ReadonlyArray<OrchestratorMcpOpenItem>,
   ) {
     const open = items.filter((item) => item.state === "open").map((item) => item.itemId);
@@ -501,7 +500,7 @@ const make = Effect.gen(function* () {
 
   const insertRequest = Effect.fn("Agenda.insertRequest")(
     function* (
-      input: Parameters<OpenItems["Service"]["create"]>[0] & {
+      input: Parameters<Requests["Service"]["create"]>[0] & {
         remoteBlocker?: typeof AgendaRemoteBlocker.Type | undefined;
       },
     ) {
@@ -532,14 +531,14 @@ const make = Effect.gen(function* () {
     return created;
   });
 
-  const progress = Effect.fn("OpenItems.progress")(function* ({
+  const progress = Effect.fn("Requests.progress")(function* ({
     itemId,
     note,
     byThreadId,
     blockedOnThreadId,
     waitUntil,
     waitingFor,
-  }: Parameters<OpenItems["Service"]["progress"]>[0]) {
+  }: Parameters<Requests["Service"]["progress"]>[0]) {
     const updatedAt = yield* now;
     const waitUntilAt = waitUntil === undefined ? null : openItemWaitUntilInstant(waitUntil);
     if (waitUntil !== undefined && (waitUntilAt === null || waitUntilAt <= updatedAt)) {
@@ -563,11 +562,11 @@ const make = Effect.gen(function* () {
     return { updatedAt };
   });
 
-  const close = Effect.fn("OpenItems.close")(function* ({
+  const close = Effect.fn("Requests.close")(function* ({
     itemId,
     resolution,
     note,
-  }: Parameters<OpenItems["Service"]["close"]>[0]) {
+  }: Parameters<Requests["Service"]["close"]>[0]) {
     const closedAt = yield* now;
     // A closing note is the item's last word, so it shows where a list reads its notes.
     yield* sql
@@ -595,9 +594,9 @@ const make = Effect.gen(function* () {
     return item;
   });
 
-  const reopen = Effect.fn("OpenItems.reopen")(function* ({
+  const reopen = Effect.fn("Requests.reopen")(function* ({
     itemId,
-  }: Parameters<OpenItems["Service"]["reopen"]>[0]) {
+  }: Parameters<Requests["Service"]["reopen"]>[0]) {
     yield* sql`
       UPDATE open_items SET resolution = NULL, closed_at = NULL WHERE item_id = ${itemId}
     `.pipe(Effect.mapError(storageError("reopen")));
@@ -609,7 +608,7 @@ const make = Effect.gen(function* () {
     return item;
   });
 
-  const list = Effect.fn("OpenItems.list")(
+  const list = Effect.fn("Requests.list")(
     function* ({
       state,
       threadId,
@@ -618,7 +617,7 @@ const make = Effect.gen(function* () {
       itemId,
       itemIds,
       summary,
-    }: Parameters<OpenItems["Service"]["list"]>[0]) {
+    }: Parameters<Requests["Service"]["list"]>[0]) {
       if (itemIds?.length === 0) return [];
       const read = summary ? selectCurrent : earlierNotes === false ? selectLast : select;
       return yield* read(
@@ -639,7 +638,7 @@ const make = Effect.gen(function* () {
   );
 
   const recordSend = Effect.fn("Agenda.recordHandoff")(
-    function* (input: Parameters<OpenItems["Service"]["recordSend"]>[0]) {
+    function* (input: Parameters<Requests["Service"]["recordSend"]>[0]) {
       const work = input.openItem;
       if (!work) return {};
       const { senderThreadId, targetThreadId, messageId, message } = input;
@@ -715,8 +714,8 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const moveThread = Effect.fn("OpenItems.moveThread")(
-    function* ({ from, to }: Parameters<OpenItems["Service"]["moveThread"]>[0]) {
+  const moveThread = Effect.fn("Requests.moveThread")(
+    function* ({ from, to }: Parameters<Requests["Service"]["moveThread"]>[0]) {
       const moved = yield* sql.withTransaction(
         Effect.gen(function* () {
           const rows = yield* sql<{ readonly count: number }>`
@@ -758,17 +757,17 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  return OpenItems.of({
+  return Requests.of({
     create,
     progress,
     close,
     reopen,
     list,
     moveThread,
-    subscribeChanges: Effect.fn("OpenItems.subscribeChanges")(() => PubSub.subscribe(changes)),
+    subscribeChanges: Effect.fn("Requests.subscribeChanges")(() => PubSub.subscribe(changes)),
     subscribeOpen,
     recordSend,
   });
 });
 
-export const layer = Layer.effect(OpenItems, make);
+export const layer = Layer.effect(Requests, make);

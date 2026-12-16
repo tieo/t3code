@@ -66,9 +66,9 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 
-import * as InfoItems from "../../../infoItems/InfoItems.ts";
+import * as Notices from "../../../agenda/Notices.ts";
 import * as Jobs from "../../../jobs/Jobs.ts";
-import * as OpenItems from "../../../openItems/OpenItems.ts";
+import * as Requests from "../../../agenda/Requests.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
@@ -93,16 +93,16 @@ const linkingDependencies = [
   PeerLinks.PeerLinks,
 ];
 /** A send there may record a follow-up to a remote task; a send here may record open items. */
-const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation, OpenItems.OpenItems];
+const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation, Requests.Requests];
 const openItemDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
-  OpenItems.OpenItems,
+  Requests.Requests,
 ];
 const infoItemDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
-  InfoItems.InfoItems,
+  Notices.Notices,
 ];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
@@ -315,7 +315,7 @@ const OpenItemListTool = Tool.make("open_item_list", {
   success: OrchestratorMcpOpenItemListResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
-  dependencies: [...openItemDependencies, InfoItems.InfoItems],
+  dependencies: [...openItemDependencies, Notices.Notices],
 })
   .annotate(Tool.Title, "List open items")
   .annotate(Tool.Readonly, true)

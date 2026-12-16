@@ -25,7 +25,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as InfoItems from "../infoItems/InfoItems.ts";
+import * as Notices from "../agenda/Notices.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { hydrateCachedProvider } from "../provider/providerStatusCache.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -43,7 +43,7 @@ import { tellUserRefusal } from "@t3tools/contracts";
 import { delegateLimitHold } from "./DelegatedLimitWait.ts";
 import { seatFailureCommands, seatMoveCommands } from "./UsageLimitRecoveryWorker.ts";
 
-const noInfoItems = Layer.mock(InfoItems.InfoItems)({
+const noInfoItems = Layer.mock(Notices.Notices)({
   listLive: () => Effect.succeed({ items: [] } as never),
 });
 
@@ -1637,7 +1637,7 @@ const delegateSweep = (input: {
           Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
             getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:test")),
           } as never),
-          Layer.mock(InfoItems.InfoItems)({
+          Layer.mock(Notices.Notices)({
             listLive: () =>
               Effect.succeed({
                 items: (input.liveHoldKeys ?? []).map((key) => ({ key, source: "t3" })),
@@ -2395,7 +2395,7 @@ describe("a thread whose seat cannot run it", () => {
             Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
               getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:test")),
             } as never),
-            Layer.mock(InfoItems.InfoItems)({
+            Layer.mock(Notices.Notices)({
               listLive: () => Effect.succeed({ items: [] } as never),
               tell: (tellInput) =>
                 Effect.sync(() => {

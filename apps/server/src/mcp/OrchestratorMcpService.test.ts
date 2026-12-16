@@ -70,7 +70,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { buildUnavailableProviderSnapshot } from "../provider/unavailableProviderSnapshot.ts";
 import * as ProjectService from "../project/ProjectService.ts";
-import * as InfoItems from "../infoItems/InfoItems.ts";
+import * as Notices from "../agenda/Notices.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -1626,7 +1626,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const statuses = yield* Ref.make<ReadonlyArray<string>>([]);
         const lapsed = yield* Ref.make<ReadonlyArray<string>>([]);
         const dependencies = Layer.mergeAll(
-          Layer.mock(InfoItems.InfoItems)({
+          Layer.mock(Notices.Notices)({
             recordLapsedSecret: (input) =>
               Ref.update(lapsed, (labels) => [...labels, `${input.threadId}:${input.label}`]),
           }),

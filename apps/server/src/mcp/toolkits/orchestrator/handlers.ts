@@ -16,9 +16,9 @@ import { infoItemList, infoMissRates, tellUser } from "./infoItemCalls.ts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
-import * as InfoItems from "../../../infoItems/InfoItems.ts";
+import * as Notices from "../../../agenda/Notices.ts";
 import * as Jobs from "../../../jobs/Jobs.ts";
-import * as OpenItems from "../../../openItems/OpenItems.ts";
+import * as Requests from "../../../agenda/Requests.ts";
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
@@ -54,7 +54,7 @@ const recordSend = Effect.fnUntraced(function* (
   openItem: OrchestratorMcpThreadSendInput["openItem"],
   targetEnvironmentId?: EnvironmentId,
 ) {
-  const openItems = yield* OpenItems.OpenItems;
+  const openItems = yield* Requests.Requests;
   const recorded = yield* openItems
     .recordSend({
       senderThreadId,
@@ -270,19 +270,19 @@ const handlers = {
   open_item_close: McpToolAccess.writes(
     (input) =>
       Effect.gen(function* () {
-        const openItems = yield* OpenItems.OpenItems;
+        const openItems = yield* Requests.Requests;
         return yield* openItems.close(input).pipe(Effect.mapError(openItemFailure));
       }),
     { linkedCallers: "allowed" },
   ),
   open_item_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
-      const openItems = yield* OpenItems.OpenItems;
+      const openItems = yield* Requests.Requests;
       const items = yield* openItems
         .list({ ...input, state: input.state ?? "open" })
         .pipe(Effect.mapError(openItemFailure));
       // Whether the user saw an answer reads here, so a read never has to wake the agent.
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const told = yield* infos
         .statesAbout(items.map((item) => item.itemId))
         .pipe(

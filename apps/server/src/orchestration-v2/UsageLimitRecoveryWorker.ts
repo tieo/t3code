@@ -27,7 +27,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as InfoItems from "../infoItems/InfoItems.ts";
+import * as Notices from "../agenda/Notices.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -653,7 +653,7 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
-  const infos = yield* InfoItems.InfoItems;
+  const infos = yield* Notices.Notices;
   const hubPools = yield* HubPoolReadings;
   // The link in a hold item names this environment; without it the item is left out.
   const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);

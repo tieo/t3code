@@ -9,7 +9,7 @@ import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as OpenItems from "../openItems/OpenItems.ts";
+import * as Requests from "./Requests.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { OrchestrationEventStore } from "../persistence/OrchestrationEventStore.ts";
@@ -17,8 +17,8 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import * as InfoItems from "./InfoItems.ts";
-import * as InfoReactor from "./InfoReactor.ts";
+import * as Notices from "./Notices.ts";
+import * as Delivery from "./Delivery.ts";
 
 const live = ThreadId.make("thread-live");
 const archived = ThreadId.make("thread-archived");
@@ -35,11 +35,11 @@ const setup = Effect.fnUntraced(function* (failures: number) {
   const busy = yield* Ref.make(false);
   const failing = yield* Ref.make(failures);
   const attempts = yield* Ref.make(0);
-  const stores = InfoItems.layer.pipe(
-    Layer.provideMerge(OpenItems.layer),
+  const stores = Notices.layer.pipe(
+    Layer.provideMerge(Requests.layer),
     Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
   );
-  const reactor = InfoReactor.layer.pipe(
+  const reactor = Delivery.layer.pipe(
     Layer.provideMerge(stores),
     Layer.provide(
       Layer.mergeAll(
@@ -89,8 +89,8 @@ it.effect("one unreadable answer never prevents another answer from reaching its
     const { sent, reactor } = yield* setup(0);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const infos = yield* InfoItems.InfoItems;
-      const reactions = yield* InfoReactor.InfoReactor;
+      const infos = yield* Notices.Notices;
+      const reactions = yield* Delivery.Delivery;
       const { itemId } = yield* infos.tell({
         threadId: live,
         input: { kind: "decide", text: "Which build?", options: ["Signed", "Debug"] },
@@ -122,8 +122,8 @@ it.effect("a committed answer survives a failed dispatch and is delivered once o
   Effect.gen(function* () {
     const { sent, reactor } = yield* setup(1);
     yield* Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
-      const reactions = yield* InfoReactor.InfoReactor;
+      const infos = yield* Notices.Notices;
+      const reactions = yield* Delivery.Delivery;
       const { itemId } = yield* infos.tell({
         threadId: live,
         input: { kind: "decide", text: "Which build?", options: ["Signed", "Debug"] },
@@ -146,9 +146,9 @@ it.effect("a sweep sends each session one alert for all its overdue waits, claim
   Effect.gen(function* () {
     const { sent, reactor } = yield* setup(1);
     yield* Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
-      const openItems = yield* OpenItems.OpenItems;
-      const reactions = yield* InfoReactor.InfoReactor;
+      const infos = yield* Notices.Notices;
+      const openItems = yield* Requests.Requests;
+      const reactions = yield* Delivery.Delivery;
       for (const key of ["deploy:a", "deploy:b"]) {
         yield* infos.tell({
           threadId: live,
@@ -229,8 +229,8 @@ it.effect(
     Effect.gen(function* () {
       const { sent, attempts, reactor } = yield* setup(99);
       yield* Effect.gen(function* () {
-        const infos = yield* InfoItems.InfoItems;
-        const reactions = yield* InfoReactor.InfoReactor;
+        const infos = yield* Notices.Notices;
+        const reactions = yield* Delivery.Delivery;
         yield* infos.tell({
           threadId: live,
           input: { kind: "status", text: "Deploying", eta: yield* inMinutes(5) },
@@ -268,8 +268,8 @@ it.effect(
     Effect.gen(function* () {
       const { reactor } = yield* setup(0);
       yield* Effect.gen(function* () {
-        const infos = yield* InfoItems.InfoItems;
-        const reactions = yield* InfoReactor.InfoReactor;
+        const infos = yield* Notices.Notices;
+        const reactions = yield* Delivery.Delivery;
         const on = (type: "thread.archived" | "thread.unarchived" | "thread.deleted") =>
           reactions.handle({ type, threadId: live } as unknown as OrchestrationV2DomainEvent);
         const shown = infos
@@ -327,9 +327,9 @@ it.effect("a busy session defers status reminders without delaying its open requ
   Effect.gen(function* () {
     const { sent, reactor, busy } = yield* setup(0);
     yield* Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
-      const requests = yield* OpenItems.OpenItems;
-      const reactions = yield* InfoReactor.InfoReactor;
+      const infos = yield* Notices.Notices;
+      const requests = yield* Requests.Requests;
+      const reactions = yield* Delivery.Delivery;
       const request = yield* requests.create({
         text: "Check delivery",
         kind: "request",
@@ -388,8 +388,8 @@ it.effect("only the completed delegate's stale status retires before a reminder"
     const { sent, reactor } = yield* setup(0);
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const infos = yield* InfoItems.InfoItems;
-      const reactions = yield* InfoReactor.InfoReactor;
+      const infos = yield* Notices.Notices;
+      const reactions = yield* Delivery.Delivery;
       yield* sql`CREATE TABLE IF NOT EXISTS t3_jobs (thread_id TEXT, ended_at TEXT, wake TEXT)`;
       const eta = yield* inMinutes(5);
       const start = yield* inMinutes(-1);
@@ -398,7 +398,7 @@ it.effect("only the completed delegate's stale status retires before a reminder"
         const child = ThreadId.make("thread:delegated-task:" + name);
         const request =
           name === "request"
-            ? yield* (yield* OpenItems.OpenItems).create({
+            ? yield* (yield* Requests.Requests).create({
                 text: "Check delivery",
                 kind: "request",
                 askerThreadId: asker,

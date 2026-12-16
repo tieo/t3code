@@ -13,7 +13,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as InfoItems from "../infoItems/InfoItems.ts";
+import * as Notices from "../agenda/Notices.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as NetworkProbe from "./NetworkProbe.ts";
@@ -127,7 +127,7 @@ const makeHarness = (input: {
               { instanceId: ProviderInstanceId.make("claude-a"), driver: "claudeAgent" },
             ] as never),
           }),
-          Layer.mock(InfoItems.InfoItems)({
+          Layer.mock(Notices.Notices)({
             tell: ((tell: { threadId: string | null; input: { kind: string; text: string } }) =>
               Effect.sync(() => {
                 infos.push({

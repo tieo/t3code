@@ -21,7 +21,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { afterAll } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
-import * as InfoItems from "../infoItems/InfoItems.ts";
+import * as Notices from "../agenda/Notices.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -58,7 +58,7 @@ const jobsLayer = (input: {
   readonly dispatchFails?: boolean;
 }) =>
   Jobs.layer.pipe(
-    Layer.provideMerge(InfoItems.layerProvided),
+    Layer.provideMerge(Notices.layerProvided),
     Layer.provide(
       Layer.mergeAll(
         Layer.succeed(ServerConfig.ServerConfig, { stateDir: input.stateDir } as never),
@@ -251,7 +251,7 @@ it.effect(
         const one = yield* start("Build");
         const two = yield* start("Test");
         assert.deepEqual(yield* active, [{ text: "Build" }]);
-        const infos = yield* InfoItems.InfoItems;
+        const infos = yield* Notices.Notices;
         const initial = yield* infos.subscribeAgenda().pipe(Stream.take(1), Stream.runCollect);
         const running = Array.from(initial).flatMap((page) => page.items);
         assert.isFalse(running.some((row) => row.id.startsWith("info:job:")));
@@ -272,7 +272,7 @@ it.effect(
         const jobs = yield* Jobs.Jobs;
         yield* jobs.sweep;
         assert.deepEqual(yield* active, [{ text: "Test" }]);
-        const infos = yield* InfoItems.InfoItems;
+        const infos = yield* Notices.Notices;
         const repeated = yield* infos.tell({
           threadId,
           input: { kind: "status", text: "Test", eta: "2099-01-01T00:00:00.000Z" },
@@ -522,7 +522,7 @@ it.live("removes ended jobs and their folders after seven days", () =>
       yield* sql`UPDATE t3_jobs SET ended_at = ${daysAgo(6)} WHERE job_id = ${recent.jobId}`;
       yield* jobs.sweep;
       assert.isFalse(NodeFS.existsSync(NodePath.dirname(old.outputPath)));
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const id = InfoItemId.make("info:job:" + old.jobId);
       const receipt = infos.subscribeAgenda().pipe(
         Stream.take(1),

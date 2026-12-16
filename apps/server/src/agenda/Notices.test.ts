@@ -4,7 +4,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { extractAgenda } from "../agenda/Extraction.ts";
+import { extractAgenda } from "./Extraction.ts";
 import { EnvironmentId, ProjectId, MessageId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -15,27 +15,27 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as OpenItems from "../openItems/OpenItems.ts";
+import * as Requests from "./Requests.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as InfoItems from "./InfoItems.ts";
+import * as Notices from "./Notices.ts";
 
 const asker = ThreadId.make("thread-asker");
 const worker = ThreadId.make("thread-worker");
 
-const layer = InfoItems.layer.pipe(
-  Layer.provideMerge(OpenItems.layer),
+const layer = Notices.layer.pipe(
+  Layer.provideMerge(Requests.layer),
   Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
 );
 
 /** What a sweep alerts: listed, then claimed as its alert went out. */
 const takeOverdue = Effect.gen(function* () {
-  const infos = yield* InfoItems.InfoItems;
+  const infos = yield* Notices.Notices;
   const { slots } = yield* infos.overdue();
   yield* infos.claimOverdue({ slots: slots.map((item) => item.itemId), owed: [] });
   return slots;
 });
 const takeOwedOverdue = Effect.gen(function* () {
-  const infos = yield* InfoItems.InfoItems;
+  const infos = yield* Notices.Notices;
   const { owed } = yield* infos.overdue();
   yield* infos.claimOverdue({ slots: [], owed });
   return owed;
@@ -45,10 +45,10 @@ const nowIso = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 const inMinutes = (minutes: number) =>
   DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
 
-it.layer(layer)("InfoItems", (it) => {
+it.layer(layer)("Notices", (it) => {
   it.effect("Agenda resolves one exact user message only while its thread is accessible", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const sql = yield* SqlClient.SqlClient;
       const threadId = ThreadId.make("agenda-source");
       const messageId = MessageId.make("agenda-message");
@@ -59,7 +59,7 @@ it.layer(layer)("InfoItems", (it) => {
       yield* sql`INSERT INTO orchestration_v2_projection_messages
       (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
       VALUES (${messageId},${threadId},'user',0,${at},${at},${JSON.stringify({ text: "a".repeat(1500) })})`;
-      const open = yield* OpenItems.OpenItems;
+      const open = yield* Requests.Requests;
       const { itemId: requestId } = yield* open.create({
         text: "Verify",
         kind: "request",
@@ -90,8 +90,8 @@ it.layer(layer)("InfoItems", (it) => {
     "Agenda pages every request and keeps standalone choices and unseen closed receipts",
     () =>
       Effect.gen(function* () {
-        const infos = yield* InfoItems.InfoItems;
-        const open = yield* OpenItems.OpenItems;
+        const infos = yield* Notices.Notices;
+        const open = yield* Requests.Requests;
         const sql = yield* SqlClient.SqlClient;
         yield* sql`INSERT INTO open_items (item_id,text,kind,asker_thread_id,created_at)
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<205)
@@ -130,7 +130,7 @@ it.layer(layer)("InfoItems", (it) => {
     "keeps background receipts in activity and only surfaces relevant results to catch up",
     () =>
       Effect.gen(function* () {
-        const infos = yield* InfoItems.InfoItems;
+        const infos = yield* Notices.Notices;
         const sql = yield* SqlClient.SqlClient;
         const threadId = ThreadId.make("agenda-activity-overflow");
         const at = yield* nowIso;
@@ -191,8 +191,8 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("reads only the requested live decision without answering it", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
-      const request = yield* (yield* OpenItems.OpenItems).create({
+      const infos = yield* Notices.Notices;
+      const request = yield* (yield* Requests.Requests).create({
         text: "Move the waiting jobs",
         kind: "request",
         askerThreadId: asker,
@@ -221,7 +221,7 @@ it.layer(layer)("InfoItems", (it) => {
       assert.notInclude(prompt, "Separate decision");
       yield* infos.decisionPrompt(itemId);
       yield* infos.markDone([itemId, separate.itemId]);
-      yield* (yield* OpenItems.OpenItems).close({ itemId: request.itemId, resolution: "done" });
+      yield* (yield* Requests.Requests).close({ itemId: request.itemId, resolution: "done" });
       const closed = yield* Effect.result(infos.decisionPrompt(itemId));
       assert.strictEqual(closed._tag === "Failure" && closed.failure._tag, "InfoItemRefusedError");
     }),
@@ -229,8 +229,8 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("a result lands on its request and goes stored, delivered, seen", () =>
     Effect.gen(function* () {
-      const openItems = yield* OpenItems.OpenItems;
-      const infos = yield* InfoItems.InfoItems;
+      const openItems = yield* Requests.Requests;
+      const infos = yield* Notices.Notices;
       const requestText = "find what the server was doing";
       const request = yield* openItems.create({
         text: requestText,
@@ -272,7 +272,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("refuses a result about an item that is closed or unknown", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const refused = yield* infos
         .tell({
           threadId: worker,
@@ -285,7 +285,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("one slot per key: a newer item replaces the older and keeps its eta history", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const first = yield* infos.tell({
         threadId: worker,
         input: {
@@ -337,7 +337,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("a state T3 knows the end of takes that end, marked known", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const resetsAt = yield* inMinutes(300);
       const told = yield* infos.tell({
         threadId: worker,
@@ -358,7 +358,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("estimates the end of a keyed state from how long it took before", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       for (const minutes of [20, 40]) {
         yield* infos.tell({
           threadId: worker,
@@ -386,7 +386,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("a slot past its eta is overdue once, and that is a felt miss", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       yield* infos.tell({
         threadId: worker,
         input: { kind: "result", key: "seat:work", text: "Resets", eta: yield* inMinutes(5) },
@@ -415,8 +415,8 @@ it.layer(layer)("InfoItems", (it) => {
   it.effect("a wait already overdue when overdue alerts began never alerts or counts", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const openItems = yield* OpenItems.OpenItems;
-      const infos = yield* InfoItems.InfoItems;
+      const openItems = yield* Requests.Requests;
+      const infos = yield* Notices.Notices;
       const owner = ThreadId.make("thread-before-baseline");
       const slot = yield* infos.tell({
         threadId: owner,
@@ -458,8 +458,8 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("a turn that ends without telling shows on the requests its thread owns", () =>
     Effect.gen(function* () {
-      const openItems = yield* OpenItems.OpenItems;
-      const infos = yield* InfoItems.InfoItems;
+      const openItems = yield* Requests.Requests;
+      const infos = yield* Notices.Notices;
       const owner = ThreadId.make("thread-owner");
       yield* openItems.create({
         text: "release the fork",
@@ -490,7 +490,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("inferred items show only for a model whose misses crossed the line", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const thread = ThreadId.make("thread-model-c");
       const turn = (index: number, told: boolean) =>
         infos.recordTurnEnd({
@@ -540,7 +540,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("a decision is done once answered, with the option kept", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const told = yield* infos.tell({
         threadId: worker,
         input: {
@@ -568,7 +568,7 @@ it.layer(layer)("InfoItems", (it) => {
     "an overdue slot alerts once: a later step without an eta never carries the past one",
     () =>
       Effect.gen(function* () {
-        const infos = yield* InfoItems.InfoItems;
+        const infos = yield* Notices.Notices;
         yield* infos.tell({
           threadId: worker,
           input: { kind: "result", key: "crawl:once", text: "Crawling", eta: yield* inMinutes(5) },
@@ -590,7 +590,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("an end T3 estimated itself never alerts or counts against the model", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       for (const minutes of [10, 20]) {
         yield* infos.tell({
           threadId: worker,
@@ -619,7 +619,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("an answer comes back with the question it settled and the words as given", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const told = yield* infos.tell({
         threadId: worker,
         input: {
@@ -651,7 +651,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("a decision answered from two devices at once is answered once", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const told = yield* infos.tell({
         threadId: worker,
         input: { kind: "decide", text: "Ship?", options: ["Now", "Later"] },
@@ -674,7 +674,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("a dismissed limit slot stays dismissed until its reset changes", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const resetAt = yield* inMinutes(120);
       assert.isTrue(yield* infos.limitSlotNeeded("limit:seat-x", resetAt));
       yield* infos.tell({
@@ -692,7 +692,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("old ended items and turns are pruned, the latest per key and thread kept", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const thread = ThreadId.make("thread-prune");
       for (let index = 1; index <= 12; index += 1) {
         yield* infos.tell({
@@ -727,8 +727,8 @@ it.layer(layer)("InfoItems", (it) => {
     "Agenda retains the card identities and separates delivery, waiting and verification",
     () =>
       Effect.gen(function* () {
-        const infos = yield* InfoItems.InfoItems;
-        const open = yield* OpenItems.OpenItems;
+        const infos = yield* Notices.Notices;
+        const open = yield* Requests.Requests;
         const threadId = ThreadId.make("parity-owner");
         const snapshot = (includeLapsedSecrets = true, owner = threadId) =>
           infos.subscribeAgenda({ includeLapsedSecrets }).pipe(
@@ -876,7 +876,7 @@ it.layer(layer)("InfoItems", (it) => {
   it.effect("Agenda separates explicit queue holds from unmarked and released runs", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const at = yield* nowIso;
       const threadId = ThreadId.make("held-owner");
       yield* sql`INSERT INTO orchestration_v2_projection_threads
@@ -926,8 +926,8 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("Agenda follows a request change and retires only that identity", () =>
     Effect.gen(function* () {
-      const open = yield* OpenItems.OpenItems;
-      const infos = yield* InfoItems.InfoItems;
+      const open = yield* Requests.Requests;
+      const infos = yield* Notices.Notices;
       const ready = yield* Deferred.make<void>();
       const changed = yield* Deferred.make<void>();
       const events = yield* Effect.forkChild(
@@ -957,7 +957,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("a subscriber gets the list once, then only what changed", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const subscribed = yield* Deferred.make<void>();
       const events = yield* Effect.forkChild(
         infos.subscribeLive().pipe(
@@ -986,7 +986,7 @@ it.layer(layer)("InfoItems", (it) => {
   );
   it.effect("a keyed result retires only its own current status", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const session = ThreadId.make("keyed-session");
       const other = ThreadId.make("keyed-other");
       const key = "probe-pasted-image";
@@ -1012,7 +1012,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("a status belongs to its session: the newer replaces the older, ended clears it", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const session = ThreadId.make("thread-status");
       const other = ThreadId.make("thread-status-other");
       const refused = yield* infos
@@ -1065,7 +1065,7 @@ it.layer(layer)("InfoItems", (it) => {
     "a phone step stays until its session ends it, moves on, archives or passes its eta",
     () =>
       Effect.gen(function* () {
-        const infos = yield* InfoItems.InfoItems;
+        const infos = yield* Notices.Notices;
         const session = ThreadId.make("thread-phone");
         const other = ThreadId.make("thread-phone-other");
         const phoneStepsOf = (threadId: ThreadId) =>
@@ -1169,7 +1169,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("a status past its own eta alerts its session once", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const session = ThreadId.make("thread-status-overdue");
       yield* infos.tell({
         threadId: session,
@@ -1193,7 +1193,7 @@ it.layer(layer)("InfoItems", (it) => {
     "a sign-in card that lapsed stays as a secret item until the next one is answered",
     () =>
       Effect.gen(function* () {
-        const infos = yield* InfoItems.InfoItems;
+        const infos = yield* Notices.Notices;
         const session = ThreadId.make("thread-secret");
         const secretsOf = (threadId: ThreadId) =>
           infos
@@ -1243,7 +1243,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("an open item past its waitUntil alerts its owner once per waitUntil", () =>
     Effect.gen(function* () {
-      const openItems = yield* OpenItems.OpenItems;
+      const openItems = yield* Requests.Requests;
       const owner = ThreadId.make("thread-owed");
       const request = yield* openItems.create({
         text: "display how long it will take",
@@ -1290,7 +1290,7 @@ it.layer(layer)("InfoItems", (it) => {
     "a decision carries a key like any card: a newer one replaces it, ended withdraws it",
     () =>
       Effect.gen(function* () {
-        const infos = yield* InfoItems.InfoItems;
+        const infos = yield* Notices.Notices;
         const ask = (text: string) =>
           infos.tell({
             threadId: worker,
@@ -1331,7 +1331,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("ended with an itemId withdraws a decision that has no key", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const told = yield* infos.tell({
         threadId: worker,
         input: { kind: "decide", text: "Build it?", options: ["Yes", "No"] },
@@ -1354,7 +1354,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("an agent withdraws or replaces only what its own thread made", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const mine = { by: `thread:${worker}`, mayChangeAny: false };
       const theirs = { by: `thread:${asker}`, mayChangeAny: false };
       const told = yield* infos.tell({
@@ -1397,8 +1397,8 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("closing a request leaves its Zen answer readable and withdraws obsolete cards", () =>
     Effect.gen(function* () {
-      const openItems = yield* OpenItems.OpenItems;
-      const infos = yield* InfoItems.InfoItems;
+      const openItems = yield* Requests.Requests;
+      const infos = yield* Notices.Notices;
       const requestText = "build the editor";
       const request = yield* openItems.create({
         text: requestText,
@@ -1452,7 +1452,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("archiving or deleting the thread that asked withdraws its decision", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const session = ThreadId.make("thread-decider");
       const told = yield* infos.tell({
         threadId: session,
@@ -1482,7 +1482,7 @@ it.layer(layer)("InfoItems", (it) => {
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        const infos = yield* InfoItems.InfoItems;
+        const infos = yield* Notices.Notices;
         const at = yield* nowIso;
         const root = ThreadId.make("archived-root");
         const child = ThreadId.make("delegated-child");
@@ -1524,8 +1524,8 @@ it.layer(layer)("InfoItems", (it) => {
   it.effect("matches request images by context and attachment in the asking thread", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const infos = yield* InfoItems.InfoItems;
-      const requests = yield* OpenItems.OpenItems;
+      const infos = yield* Notices.Notices;
+      const requests = yield* Requests.Requests;
       const at = yield* nowIso;
       for (const id of [asker, worker]) {
         const payload = JSON.stringify({
@@ -1568,7 +1568,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("a keyed decision leaves the list once answered", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const told = yield* infos.tell({
         threadId: worker,
         input: { kind: "decide", key: "decide:answered", text: "Ship?", options: ["Yes", "No"] },
@@ -1582,7 +1582,7 @@ it.layer(layer)("InfoItems", (it) => {
 
   it.effect("the user's withdrawal comes back, unless a newer card took the key", () =>
     Effect.gen(function* () {
-      const infos = yield* InfoItems.InfoItems;
+      const infos = yield* Notices.Notices;
       const user = { by: "user", mayChangeAny: true };
       const told = yield* infos.tell({
         threadId: worker,
@@ -1618,7 +1618,7 @@ it.layer(layer)("InfoItems", (it) => {
 // Its own store: moving the clock a day on would make other tests' slots overdue.
 it.effect("result checks stop at a daily cap per model, counted beside its miss rate", () =>
   Effect.gen(function* () {
-    const infos = yield* InfoItems.InfoItems;
+    const infos = yield* Notices.Notices;
     const thread = ThreadId.make("thread-model-cap");
     const untold = (index: number) =>
       infos.recordTurnEnd({
@@ -1628,7 +1628,7 @@ it.effect("result checks stop at a daily cap per model, counted beside its miss 
         told: false,
         lastMessage: "Done.",
       });
-    const cap = InfoItems.RESULT_CHECKS_PER_DAY;
+    const cap = Notices.RESULT_CHECKS_PER_DAY;
     const claimed: Array<boolean> = [];
     for (let index = 0; index <= cap; index += 1) {
       yield* untold(index);
@@ -1640,8 +1640,8 @@ it.effect("result checks stop at a daily cap per model, counted beside its miss 
     assert.strictEqual(rate?.checksToday, cap);
     assert.strictEqual(rate?.checksPerDay, cap);
     // A full day of checks stays within the daily budget and uses most of it.
-    assert.isAtMost(rate?.checkCostTodayUsd ?? Infinity, InfoItems.RESULT_CHECK_BUDGET_USD);
-    assert.isAbove(rate?.checkCostTodayUsd ?? 0, InfoItems.RESULT_CHECK_BUDGET_USD * 0.95);
+    assert.isAtMost(rate?.checkCostTodayUsd ?? Infinity, Notices.RESULT_CHECK_BUDGET_USD);
+    assert.isAbove(rate?.checkCostTodayUsd ?? 0, Notices.RESULT_CHECK_BUDGET_USD * 0.95);
     // A turn is checked once, however often it is claimed.
     assert.strictEqual(yield* infos.claimCheck("run-cap-0"), false);
 
@@ -1658,7 +1658,7 @@ it.effect("result checks stop at a daily cap per model, counted beside its miss 
 
 it.effect("each result check records the model that ran it, shown beside the miss rate", () =>
   Effect.gen(function* () {
-    const infos = yield* InfoItems.InfoItems;
+    const infos = yield* Notices.Notices;
     const thread = ThreadId.make("thread-model-fallback");
     for (const [index, model] of ["gpt-6-luna", "claude-haiku-5-5", "claude-haiku-5-5"].entries()) {
       const runId = `run-fallback-${index}`;
@@ -1683,7 +1683,7 @@ it.effect("each result check records the model that ran it, shown beside the mis
 // Their own stores: moving the clock days on would make other tests' slots overdue.
 it.effect("a status a day past its eta is withdrawn, a fresher one stays", () =>
   Effect.gen(function* () {
-    const infos = yield* InfoItems.InfoItems;
+    const infos = yield* Notices.Notices;
     const slow = ThreadId.make("thread-slow-status");
     const fresh = ThreadId.make("thread-fresh-status");
     yield* infos.tell({
@@ -1720,7 +1720,7 @@ it.effect("a status a day past its eta is withdrawn, a fresher one stays", () =>
 
 it.effect("a decision nobody answered for 7 days shows as old and is never removed", () =>
   Effect.gen(function* () {
-    const infos = yield* InfoItems.InfoItems;
+    const infos = yield* Notices.Notices;
     const told = yield* infos.tell({
       threadId: worker,
       input: { kind: "decide", text: "Still wanted?", options: ["Yes", "No"] },
@@ -1740,7 +1740,7 @@ it.effect("a decision nobody answered for 7 days shows as old and is never remov
 
 it.effect("newer routine reports cannot evict a decision or an answer while it is being read", () =>
   Effect.gen(function* () {
-    const infos = yield* InfoItems.InfoItems;
+    const infos = yield* Notices.Notices;
     const decision = yield* infos.tell({
       threadId: worker,
       input: { kind: "decide", text: "Which version?", options: ["A", "B"] },
@@ -1778,13 +1778,13 @@ it.effect(
       const database = SqlitePersistence.layerFromPath(
         (yield* Path.Path).join(directory, "statev2.sqlite"),
       );
-      const services = InfoItems.layer.pipe(
-        Layer.provideMerge(OpenItems.layer),
+      const services = Notices.layer.pipe(
+        Layer.provideMerge(Requests.layer),
         Layer.provideMerge(Layer.merge(database, NodeCrypto.layer)),
       );
       const { scope, ref, create, a } = yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        const infos = yield* InfoItems.InfoItems;
+        const infos = yield* Notices.Notices;
 
         const at = yield* nowIso;
         const environmentId = EnvironmentId.make("local");
@@ -1849,8 +1849,8 @@ it.effect(
       }).pipe(Effect.provide(Layer.fresh(services)));
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        const infos = yield* InfoItems.InfoItems;
-        const open = yield* OpenItems.OpenItems;
+        const infos = yield* Notices.Notices;
+        const open = yield* Requests.Requests;
         const { readCandidates: read, decideCandidate: decide } = infos;
         const { environmentId } = scope;
         const at = yield* nowIso;
