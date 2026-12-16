@@ -17,6 +17,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { createStore, useStore } from "zustand";
 
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
@@ -24,11 +25,14 @@ import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { PendingInsert } from "@t3tools/client-runtime/state/sessionEditorChanges";
 
+// The field survives virtualization and thread navigation. Only its text control subscribes while typing.
+export const createFieldDraft = (text: string, role: "user" | "assistant") =>
+  createStore(() => ({ text, role }));
+
 export interface EditorRowProps {
   readonly row: Row;
   readonly children?: ReactNode;
   readonly locked?: boolean;
-  readonly onDraft: (text: string, role: "user" | "assistant") => void;
   readonly focused: boolean;
   readonly picked: boolean;
   readonly going: boolean;
@@ -38,9 +42,8 @@ export interface EditorRowProps {
   /** The open text field of this row, or of an insert after it. */
   readonly field: {
     readonly kind: "edit" | "insert";
-    readonly text: string;
+    readonly draft: ReturnType<typeof createFieldDraft>;
     readonly loading: boolean;
-    readonly role: "user" | "assistant";
   } | null;
   readonly onFocusRow: () => void;
   readonly onPick: (shift: boolean) => void;
@@ -91,9 +94,7 @@ export function EditorRow(props: EditorRowProps) {
         {props.field?.kind === "edit" ? (
           <TextField
             key={props.field.loading ? "loading" : "ready"}
-            initialText={props.field.text}
-            role={props.field.role}
-            onDraft={props.onDraft}
+            draft={props.field.draft}
             loading={props.field.loading}
             onCommit={(_role, text) => props.onFieldCommit(own ? "user" : "assistant", text)}
             onCancel={props.onFieldCancel}
@@ -229,9 +230,7 @@ export function EditorRow(props: EditorRowProps) {
       {props.field?.kind === "insert" ? (
         <div className="mx-auto mt-2 w-full max-w-(--chat-content-max-width)">
           <TextField
-            initialText={props.field.text}
-            role={props.field.role}
-            onDraft={props.onDraft}
+            draft={props.field.draft}
             loading={false}
             withRole
             onCommit={props.onFieldCommit}
@@ -276,24 +275,20 @@ function Action({
 }
 
 export function TextField({
-  initialText,
-  role,
-  onDraft,
+  draft,
   loading,
   withRole,
   onCommit,
   onCancel,
 }: {
-  readonly initialText: string;
-  readonly role: "user" | "assistant";
-  readonly onDraft: EditorRowProps["onDraft"];
+  readonly draft: ReturnType<typeof createFieldDraft>;
   readonly loading: boolean;
   readonly withRole?: boolean;
   readonly onCommit: (role: "user" | "assistant", text: string) => void;
   readonly onCancel: () => void;
 }) {
   const gt = useGT();
-  const text = initialText;
+  const { text, role } = useStore(draft);
   return (
     <div
       className="flex w-full flex-col gap-2 rounded-xl border bg-card p-2"
@@ -305,7 +300,7 @@ export function TextField({
         disabled={loading}
         className="field-sizing-content max-h-[35dvh] min-h-24 w-full resize-y rounded-md bg-transparent p-1 text-sm outline-none"
         value={text}
-        onChange={(event) => onDraft(event.target.value, role)}
+        onChange={(event) => draft.setState({ text: event.target.value })}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
           if (event.key === "Escape") {
@@ -326,7 +321,7 @@ export function TextField({
               size="icon-xs"
               aria-label={gt`User`}
               aria-pressed={role === "user"}
-              onClick={() => onDraft(text, "user")}
+              onClick={() => draft.setState({ role: "user" })}
             >
               <UserIcon aria-hidden />
             </Button>
@@ -335,7 +330,7 @@ export function TextField({
               size="icon-xs"
               aria-label={gt`Agent`}
               aria-pressed={role === "assistant"}
-              onClick={() => onDraft(text, "assistant")}
+              onClick={() => draft.setState({ role: "assistant" })}
             >
               <BotIcon aria-hidden />
             </Button>

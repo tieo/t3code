@@ -168,7 +168,7 @@ export function createNativeSessionEditor<R, E>(
         next.file ||
         next.newFile ||
         next.pending ||
-        toOperations(next.changes.current).length;
+        changeCount(next.changes.current);
       if (dirty && !drafts.has(key)) drafts.set(key, registry.mount(atom));
       registry.set(atom, next);
       if (!dirty) {
@@ -228,11 +228,7 @@ export function createNativeSessionEditor<R, E>(
           if (!current) return;
           let recovered;
           let failure = pending?.reason ?? null;
-          if (
-            current.page &&
-            pending?.operations &&
-            !toOperations(current.changes.current).length
-          ) {
+          if (current.page && pending?.operations && !changeCount(current.changes.current)) {
             const targets = new Map(current.targets);
             for (const row of current.page.rows) targets.set(row.uuid, row);
             update({ busy: true, cancelRead });
@@ -359,7 +355,7 @@ export function createNativeSessionEditor<R, E>(
             if (
               current?.page &&
               !current.pending &&
-              toOperations(current.changes.current).length &&
+              changeCount(current.changes.current) &&
               current.page.revision !== page.revision
             ) {
               registry.set(atom, {
@@ -654,7 +650,7 @@ export function sessionEditorControls(
       add(m(msg("Cancel")), () => editor.update({ confirm: null }));
     } else add(label, () => editor.update({ confirm: id }), "text", id);
   };
-  const ops = toOperations(changes.current);
+  const count = changeCount(changes.current);
   const lines: string[] = [];
   let input: { value: string; onChange: (text: string) => void } | null = null;
   if (state.busy) {
@@ -670,8 +666,8 @@ export function sessionEditorControls(
     confirm(m(msg("Discard changes")), "discard", editor.close);
   } else if (!row && !state.pending && !panel) {
     add(m(msg("Retry")), () => editor.open(state.messageId, m), "primary");
-    if (ops.length) {
-      add(m(msg("Changes")) + " (" + ops.length + ")", () => editor.update({ panel: "changes" }));
+    if (count) {
+      add(m(msg("Changes")) + " (" + count + ")", () => editor.update({ panel: "changes" }));
       add(m(msg("Discard changes")), () => editor.update({ confirm: "discard" }), "danger");
     } else add(m(msg("Close")), editor.close);
   } else if (state.pending) {
@@ -687,7 +683,7 @@ export function sessionEditorControls(
     )
       add(m(msg("Save change")), editor.save, "primary");
     add(m(msg("Cancel")), () => {
-      if (!panel && !ops.length) editor.close();
+      if (!panel && !count) editor.close();
       else editor.update({ field: null });
     });
   } else if (state.newFile) {
@@ -829,34 +825,34 @@ export function sessionEditorControls(
       else {
         const draft = changes.current.edits.get(row.uuid);
         if (draft !== undefined) lines.push(draft.length > 200 ? draft.slice(0, 200) + "…" : draft);
-        if (row.editable !== false && !ops.length)
+        if (row.editable !== false && !count)
           add(m(msg("Edit")), () => editor.edit(row), "secondary");
       }
     }
     if (changes.past.length && !state.running)
       add(m(msg("Undo")), () => editor.change({ type: "undo" }));
-    if (ops.length) {
+    if (count) {
       if (
         page?.route === "fallback" ||
-        ops.some(
+        toOperations(changes.current).some(
           (operation) =>
             state.targets.get(operation._tag === "insert" ? operation.afterUuid : operation.uuid)
               ?.portable,
         )
       )
         lines.push(m(msg("New chat")));
-      add(m(msg("Changes")) + " (" + ops.length + ")", () => editor.update({ panel: "changes" }));
+      add(m(msg("Changes")) + " (" + count + ")", () => editor.update({ panel: "changes" }));
       if (state.running) {
         add(m(msg("After this turn")), () => editor.apply("after_turn"), "primary");
         add(m(msg("Stop and apply")), () => editor.apply("now"), "danger");
       } else add(m(msg("Apply")), () => editor.apply("now"), "primary");
     }
 
-    if (!ops.length) add(m(msg("Close")), editor.close);
+    if (!count) add(m(msg("Close")), editor.close);
   }
   if (row && !panel && !state.pending && !state.confirm && canSwitchMessage(state)) {
     if (!changes.current.deletes.has(row.uuid)) {
-      if (!field && row.editable !== false && ops.length)
+      if (!field && row.editable !== false && count)
         more("edit", m(msg("Edit")), () => editor.edit(row));
       const insert = (role: "user" | "assistant") =>
         editor.update({
@@ -874,11 +870,11 @@ export function sessionEditorControls(
     }
     more("memory", m(msg("Memory")), editor.listMemory);
     more("messages", m(msg("Messages")), () => editor.listMessages());
-    if (!ops.length && page?.copies.length && !state.running)
+    if (!count && page?.copies.length && !state.running)
       more("history", m(msg("History")), () => editor.update({ panel: "history" }));
     if (changes.past.length && state.running)
       more("undo", m(msg("Undo")), () => editor.change({ type: "undo" }));
-    if (ops.length)
+    if (count)
       more(
         "discard",
         m(msg("Discard changes")),
