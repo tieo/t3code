@@ -197,7 +197,7 @@ const makeImporter = Effect.fn(function* (
   candidates:
     | ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>
     | ((folder: string) => ReadonlyArray<AgentSessionScanner.AgentSessionRecentThread>),
-  beforeTransaction: Effect.Effect<void> = Effect.void,
+  beforeWrite: Effect.Effect<void> = Effect.void,
   getAdapter?: ProviderAdapterRegistry.ProviderAdapterRegistryV2Shape["get"],
   threadCommands?: ThreadCommandExecutor.ThreadCommandExecutor["Service"],
   settings: Layer.Layer<
@@ -213,16 +213,10 @@ const makeImporter = Effect.fn(function* (
   const events = yield* EventStore.EventStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const published: Array<ApplicationStoredEvent> = [];
-  const withTransaction: typeof sql.withTransaction = (effect) =>
-    beforeTransaction.pipe(Effect.andThen(sql.withTransaction(effect)));
-  const importSql = new Proxy(sql, {
-    get: (target, key, receiver) =>
-      key === "withTransaction" ? withTransaction : Reflect.get(target, key, receiver),
-  });
   const sinkLayer = Layer.fresh(EventSink.layer).pipe(
     Layer.provide(
       Layer.mergeAll(
-        Layer.succeed(SqlClient.SqlClient, importSql),
+        Layer.succeed(SqlClient.SqlClient, sql),
         Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
         Layer.succeed(EventStore.EventStoreV2, {
           ...events,
@@ -237,6 +231,10 @@ const makeImporter = Effect.fn(function* (
         }),
       ),
     ),
+    Layer.updateService(EventSink.EventSinkV2, (sink) => ({
+      ...sink,
+      write: (input) => beforeWrite.pipe(Effect.andThen(sink.write(input))),
+    })),
   );
   const context = yield* Layer.build(
     AgentSessionImporter.layer.pipe(
