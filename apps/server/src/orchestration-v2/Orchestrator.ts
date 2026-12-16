@@ -235,7 +235,10 @@ import {
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import {
+  isOversizedProviderRequest,
+  makeProviderFailure,
+} from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { asStartRetryItem, settleStartRetryItem, startRetryItemId } from "./StartRetry.ts";
@@ -3294,10 +3297,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         options?.latestRunEnded === true && failedRun?.status === "failed"
           ? failedRun.id
           : options?.failedRunId;
-      const failureClass =
+      const failure =
         failedRun && failedRunId !== undefined && failedRun.id === failedRunId
-          ? latestRootProviderFailure(failedRun, projection.turnItems)?.class
+          ? latestRootProviderFailure(failedRun, projection.turnItems)
           : undefined;
+      const failureClass = failure?.class;
       const worktreeMissing =
         endedRunId !== undefined &&
         failedRun?.id === endedRunId &&
@@ -3340,7 +3344,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A provider failure is often brief: the queue retries on its own a few times first.
         // The command read keeps only recent runs; the count needs every failed one before.
         const retry =
-          providerFailed && holdReason === "failure" && failedRun !== null && heldNow.length > 0
+          providerFailed &&
+          holdReason === "failure" &&
+          !isOversizedProviderRequest(failure) &&
+          failedRun !== null &&
+          heldNow.length > 0
             ? trailingProviderFailures(
                 yield* projectionStore.getThreadRecords(threadId, ["runs", "turnItems"], {
                   turnItemTypes: ["error"],
@@ -4695,15 +4703,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     failedRunId: RunId,
   ) {
     const held = yield* projectionStore.getHeldQueuedRuns(threadId);
-    const { thread, runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+    const { thread, runs, turnItems } = yield* projectionStore.getThreadRecords(
+      threadId,
+      ["runs", "turnItems"],
+      { turnItemRunIds: [failedRunId], turnItemTypes: ["error"], turnItemStatuses: ["failed"] },
+    );
     // A newer run decides instead, and a newer failure keeps its own schedule.
-    if (latestExecutedRun(runs)?.id !== failedRunId) return;
+    const source = latestExecutedRun(runs);
+    if (source?.id !== failedRunId) return;
     const now = yield* DateTime.now;
     // Stop or "Stop retrying" took the schedule off the queue; it waits for the user then. A
     // queue that now waits on something else, or a thread put away, drops the stale schedule.
     if (
       held.length === 0 ||
       held.some((run) => run.queueHoldReason !== "failure" || run.queueRetryAt === undefined) ||
+      isOversizedProviderRequest(latestRootProviderFailure(source, turnItems)) ||
       thread.archivedAt !== null ||
       thread.deletedAt !== null
     ) {
@@ -10191,9 +10205,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    // A message for the seat and model the thread's last run stopped on waits behind that
-    // limit instead of failing on the spent seat, and behind messages it still holds.
-    const limitedRunToQueueBehind = yield* Effect.gen(function* () {
+    const failedRunToQueueBehind = yield* Effect.gen(function* () {
       if (
         activeRun !== undefined ||
         worktreeMissingRun !== undefined ||
@@ -10218,20 +10230,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return undefined;
       }
       const failure = latestRootProviderFailure(latestRun, projection.turnItems);
+      const sentByPerson = command.createdBy === "user" && command.scheduledTaskId === undefined;
+      if (!sentByPerson && isOversizedProviderRequest(failure)) {
+        return { run: latestRun, reason: "failure" as const };
+      }
       if (failure?.class !== "usage_limit" || failure.resetAt == null) return undefined;
       const resetAhead = Date.parse(failure.resetAt) > DateTime.toEpochMillis(yield* DateTime.now);
       const earlierHeld = projection.runs.some(
         (run) =>
           run.status === "queued" && run.queueHeld === true && run.queueHoldReason === "usageLimit",
       );
-      const sentByPerson = command.createdBy === "user" && command.scheduledTaskId === undefined;
       // A person retries the seat before its reset; after it, earlier messages still go first.
       return (sentByPerson ? !resetAhead && earlierHeld : resetAhead || earlierHeld)
-        ? { run: latestRun, resetAt: failure.resetAt }
+        ? { run: latestRun, resetAt: failure.resetAt, reason: "usageLimit" as const }
         : undefined;
     });
+    const limitedRunToQueueBehind =
+      failedRunToQueueBehind?.reason === "usageLimit" ? failedRunToQueueBehind : undefined;
     const queueBehindRun =
-      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? limitedRunToQueueBehind?.run;
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? failedRunToQueueBehind?.run;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -10463,8 +10480,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedHoldFields =
         worktreeMissingRun !== undefined
           ? { queueHeld: true as const, queueHoldReason: "failure" as const, queueHeldAt: now }
-          : limitedRunToQueueBehind !== undefined
-            ? { queueHeld: true as const, queueHoldReason: "usageLimit" as const, queueHeldAt: now }
+          : failedRunToQueueBehind !== undefined
+            ? {
+                queueHeld: true as const,
+                queueHoldReason: failedRunToQueueBehind.reason,
+                queueHeldAt: now,
+              }
             : // A steer the restart cut off waits behind whatever the restart resumes, and startup
               // recovery or that resumed run's completion releases it; the provider's history
               // already said it never got the steer, or could not say.
