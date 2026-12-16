@@ -30,7 +30,6 @@ export interface SidebarThreadHeaderProps {
   searchResultCount: number;
   activeSearchResultIndex: number;
   onClearSearch: () => void;
-  workspaceActions?: ReactNode;
 }
 
 export function SidebarThreadHeader({
@@ -49,7 +48,6 @@ export function SidebarThreadHeader({
   searchResultCount,
   activeSearchResultIndex,
   onClearSearch,
-  workspaceActions,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
   const history = useSearchQueryHistoryStore();
@@ -120,7 +118,6 @@ export function SidebarThreadHeader({
         ) : null}
       </div>
       <div className="flex shrink-0 items-center">
-        {workspaceActions}
         {hasProjects ? projectScope : null}
         <SidebarHeaderIconButton
           label={gt`New thread`}

@@ -103,8 +103,7 @@ function NavigationAction(props: { label: string; onPress: () => void; disabled?
 }
 
 export function ZenOverviewRouteScreen() {
-  const [agenda, setAgenda] = useState(Platform.OS === "android");
-  return agenda ? <AgendaScreen zen={() => setAgenda(false)} /> : <ZenScreen />;
+  return Platform.OS === "android" ? <AgendaScreen /> : <ZenScreen />;
 }
 
 function ZenScreen() {

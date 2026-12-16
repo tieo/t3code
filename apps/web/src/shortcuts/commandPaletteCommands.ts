@@ -16,7 +16,7 @@ import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "..
 import { type CommandHandler, type CommandScopeOptions, registerCommands } from "./dispatcher";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteTarget } from "../threadRoutes";
-import { getMainAppHref, isZenPage } from "../components/sidebar/mainAppLocation";
+import { toggleAgenda } from "../components/agenda/agendaStore";
 
 function consume(event: KeyboardEvent): void {
   event.preventDefault();
@@ -117,15 +117,13 @@ export function installCommandPaletteCommands(
         consume(event);
         if (event.repeat) return;
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
-        if (isZenPage(router.state.location.pathname))
-          void router.navigate({ href: getMainAppHref() });
-        else void router.navigate({ to: "/zen" });
+        toggleAgenda();
       },
       "zen.overview": (event) => {
         consume(event);
         if (event.repeat) return;
         dispatchCommandPalette({ _tag: "SetOpen", open: false });
-        void router.navigate({ to: "/zen/overview" });
+        toggleAgenda();
       },
       "commandPalette.toggle": toggleOverlay("commandPalette.toggle"),
       "filePicker.toggle": toggleOverlay("filePicker.toggle"),

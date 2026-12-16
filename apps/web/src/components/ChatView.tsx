@@ -1,7 +1,5 @@
 import { ChatConversation } from "./chat/ChatConversation";
-import { PanelRightOpenIcon } from "lucide-react";
-import { Button } from "./ui/button";
-import { LocalZenPanel } from "./zen/LocalZenPanel";
+import { AgendaButton } from "./agenda/AgendaButton";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -315,7 +313,7 @@ import { useKnownTerminalSessions, useThreadRunningTerminalIds } from "../state/
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { filesystemEnvironment } from "../state/filesystem";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
-import { useEnvironmentScope } from "~/state/session";
+import { useEnvironmentScope, useEnvironmentScopeDenied } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
@@ -617,14 +615,8 @@ export default function ChatView(props: ChatViewProps) {
   const handleNewThread = useNewThreadHandler();
   const routeThreadRef = scopeThreadRef(environmentId, threadId);
   const routeThreadKey = scopedThreadKey(routeThreadRef);
-  const [localZenThreadKey, setLocalZenThreadKey] = useState<string | null>(null);
   const [conversationThreadKey, setConversationThreadKey] = useState<string | null>(null);
-  const localZenButtonRef = useRef<HTMLButtonElement>(null);
-  const localZenOpen = localZenThreadKey === routeThreadKey;
-  const closeLocalZen = () => {
-    setLocalZenThreadKey(null);
-    localZenButtonRef.current?.focus({ preventScroll: true });
-  };
+  const deniedOperate = useEnvironmentScopeDenied(environmentId, AuthOrchestrationOperateScope);
   const currentRouteThreadKeyRef = useRef<string | null>(routeThreadKey);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed route thread key to a ref that async handlers check before applying results
   useLayoutEffect(() => {
@@ -4055,19 +4047,8 @@ export default function ChatView(props: ChatViewProps) {
     ) : null;
   const panelToggleControls = (
     <div className="flex h-full shrink-0 items-center gap-1">
-      {canOperateThread ? null : conversationControl}
-      {!embedded && isServerThread && activeThreadShell && !rightPanelMaximized ? (
-        <Button
-          ref={localZenButtonRef}
-          size="icon-sm"
-          variant="ghost-muted"
-          aria-label={gt`Catch up`}
-          aria-expanded={localZenOpen}
-          onClick={localZenOpen ? closeLocalZen : () => setLocalZenThreadKey(routeThreadKey)}
-        >
-          <PanelRightOpenIcon />
-        </Button>
-      ) : null}
+      {deniedOperate ? conversationControl : null}
+      {!embedded && !rightPanelMaximized ? <AgendaButton /> : null}
       <PanelLayoutControls
         {...panelToggleControlProps}
         showThreadPanelControl={!inlineRightPanelOwnsTitleBar}
@@ -4822,15 +4803,6 @@ export default function ChatView(props: ChatViewProps) {
               </>
             )}
           </ThreadFindCanvas>
-          {!embedded && isServerThread && activeThreadShell ? (
-            <LocalZenPanel
-              key={routeThreadKey}
-              thread={activeThreadShell}
-              open={localZenOpen}
-              canRefresh={canOperateThread && activeThreadShell.archivedAt === null}
-              onClose={closeLocalZen}
-            />
-          ) : null}
         </div>
 
         {embedded ? null : (

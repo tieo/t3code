@@ -59,7 +59,7 @@ export function ThreadHeader(props: {
   if (!props.draft) {
     actions.push({
       accessibilityLabel: Platform.OS === "android" ? gt`Agenda` : gt`Opens the Zen overview`,
-      icon: "water.waves",
+      icon: Platform.OS === "android" ? "checklist" : "water.waves",
       iconScale: 20 / 24,
       separateBackground: false,
       onPress: openZenOverview,

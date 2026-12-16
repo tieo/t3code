@@ -1,3 +1,4 @@
+import { AgendaButton } from "../components/agenda/AgendaButton";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -100,7 +101,11 @@ function DraftStartError({ onRetry }: { readonly onRetry: () => void }) {
       role="main"
       className="h-dvh min-h-0 overflow-hidden overscroll-y-none"
     >
-      {isElectron ? <WorkspacePageHeader electron /> : null}
+      <WorkspacePageHeader electron={isElectron} className="justify-end">
+        <div className="[-webkit-app-region:no-drag]">
+          <AgendaButton />
+        </div>
+      </WorkspacePageHeader>
       <Empty className="flex-1">
         <EmptyHeader className="max-w-md">
           <EmptyTitle>

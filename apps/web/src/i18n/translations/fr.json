@@ -6754,8 +6754,6 @@
   "c239ef746faef305": "Utiliser T3 Code dans une autre app (MCP)",
   "c4a57796810f295b": "Ouvrir les workflows",
   "cb786d50180baabf": "Ouvrir l’utilisation",
-  "1c876492b76c9bd4": "Ouvrir l’assistant",
-  "456fe953b6d4e04f": "Vue d’ensemble de Zen",
   "43bf8f748f083289": "Activer la zone de travail suivante",
   "b67bb846c01caafa": "Activer la zone de travail précédente",
   "534ca1f3a56c84db": "Ouvrir les paramètres",
@@ -23208,9 +23206,6 @@
   "4793864ee3d4fb8e": "Filtrer les hôtes",
   "18eab7222eabdf28": "usage quota rate limit fallback model order chain provider switch continue",
   "8bb424e9f3a01fd4": "Zen",
-  "0e0bb4f7ea55661a": "Ouvrir Zen",
-  "e40230cf696cc222": "Zen : basculer",
-  "d4f22b2c8d99a2c5": "Zen : Vue d’ensemble",
   "e8df527f9bcfdf0c": "Réponse envoyée",
   "44bb3fd2005f9a8a": "Message envoyé",
   "f1840c2f6e1464c7": "Marqué comme lu",
@@ -24134,7 +24129,6 @@
   "d783c50f8d5f6df0": ["Examiner ", ["count"]],
   "a375dcd0b23c850d": "Aperçu",
   "fe1c1f28d52ecb5c": "Vos messages",
-  "dbc38e57e69444f9": "Suggestions pour ce fil",
   "dabdac6c4b90eb8c": "Engagement",
   "ee2435ba9a874611": "Instruction",
   "e99415bce01b1962": "Créée",
@@ -24147,5 +24141,6 @@
   "2d7bbf4481705a0a": "Demande existante",
   "6d2b2af0d224f363": "Autres demandes",
   "b134cdbafad69479": "Lier la demande",
-  "6ff7b6a1f0fc27ba": "Annuler et abandonner la demande"
+  "6ff7b6a1f0fc27ba": "Annuler et abandonner la demande",
+  "2221ccd92ca41111": "Afficher ou masquer Agenda"
 }

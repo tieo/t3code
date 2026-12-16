@@ -1,3 +1,4 @@
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { useFormattingLocale as useLocale } from "../../i18n/formattingLocale";
 import { LapsedSecretControls, ZenRowControls } from "./ZenRowControls";
 import type { ZenRowItem } from "@t3tools/client-runtime/state/zen-overview";
@@ -27,6 +28,9 @@ import {
   type AgendaRow,
   agendaLabels,
   agendaMenu,
+  agendaSwitch,
+  agendaScopes,
+  agendaHosts,
   filterAgenda,
   agendaSection,
   agendaSections,
@@ -74,7 +78,7 @@ const agendaAtom = createAgendaAtom(
   serverEnvironment,
   environmentSession,
 );
-export function AgendaScreen({ zen }: { zen: () => void }) {
+export function AgendaScreen() {
   const typeLabel = useTypeLabel();
   const gt = useGT(),
     colors = useZenColors(),
@@ -92,7 +96,8 @@ export function AgendaScreen({ zen }: { zen: () => void }) {
       : null;
   const locale = useLocale();
   const data = useAtomValue(agendaAtom);
-  useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaScope);
+  const [selected, setSelected] = useState<"project" | "all">("project");
+  const { scope, options } = agendaSwitch(m, current, selected);
   useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaHost);
   useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaDigest);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -101,14 +106,17 @@ export function AgendaScreen({ zen }: { zen: () => void }) {
   const reset = () => {
     setExpanded(null);
   };
-  const { items, subtitle, scope, host, digest, known } = agendaMenu(
+  const { items, subtitle, host, digest, known } = agendaMenu(
     m,
     zenReading,
-    current,
-    useProjects(),
     useAtomValue(workspaceConnections.environmentsAtom),
     reset,
   );
+  const selectScope = (value: "project" | "all") => {
+    reset();
+    zenReading.setAgendaHost(null);
+    setSelected(value);
+  };
   const search = (text: string) => {
     reset();
     setQuery(text);
@@ -156,7 +164,7 @@ export function AgendaScreen({ zen }: { zen: () => void }) {
                     StackActions.push("AgendaSuggestions", { scope, current, host }),
                   ),
               },
-              { id: "zen", title: gt`Open Zen`, icon: "water.waves", onPress: zen },
+
               ...items,
             ],
           },
@@ -168,9 +176,20 @@ export function AgendaScreen({ zen }: { zen: () => void }) {
             : []
         }
       />
-      {data.unavailable.map(({ environmentId, host }) => (
-        <Text key={environmentId} className="px-4 py-2">{gt`Unavailable: ${{ host }}`}</Text>
-      ))}
+      {current && (
+        <View className="px-4 py-1">
+          <SegmentedControl options={options} selected={scope} onSelect={selectScope} />
+        </View>
+      )}
+      {data.unavailable
+        .filter(
+          ({ environmentId }) =>
+            (scope === "all" || current?.environmentId === environmentId) &&
+            (!host || host === environmentId),
+        )
+        .map(({ environmentId, host }) => (
+          <Text key={environmentId} className="px-4 py-2">{gt`Unavailable: ${{ host }}`}</Text>
+        ))}
       <LegendList
         renderScrollComponent={NativeScrollView}
         key={JSON.stringify([scope, host, digest])}
@@ -488,6 +507,8 @@ function AgendaVisual({ row }: { row: AgendaRow }) {
 }
 
 export function AgendaReviewScreen({ route }: StaticScreenProps<AgendaReviewParams>) {
+  const [details, setDetails] = useState<string | null>(null);
+
   const { keys, scope, current } = route.params;
   const typeLabel = useTypeLabel();
   const gt = useGT(),
@@ -527,7 +548,7 @@ export function AgendaReviewScreen({ route }: StaticScreenProps<AgendaReviewPara
   return (
     <View className="flex-1" style={{ backgroundColor: colors.bg }}>
       <AppBar
-        title={row?.text ?? gt`Unavailable`}
+        title={row?.title ?? gt`Unavailable`}
         onBack={() => navigation.goBack()}
         menus={[{ title: gt`More`, icon: "ellipsis", items }]}
       />
@@ -542,24 +563,36 @@ export function AgendaReviewScreen({ route }: StaticScreenProps<AgendaReviewPara
               {detail.tick && <Tick tick={detail.tick} />}
               {owner && <Text style={{ color: colors.muted }}>{owner.title}</Text>}
               {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
-              {detail.context && <Text>{detail.context}</Text>}
-              {detail.changes.length > 0 && (
-                <Text className="font-t3-medium">{gt`What changed?`}</Text>
-              )}
-              {detail.changes.map((line) => (
-                <Text key={line}>{line}</Text>
-              ))}
-              {detail.original && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ expanded: details === row.key }}
+                className="min-h-12 justify-center"
+                onPress={() => setDetails(details === row.key ? null : row.key)}
+              >
+                <Text style={{ color: colors.zen }}>{gt`Details`}</Text>
+              </Pressable>
+              {details === row.key && (
                 <>
-                  <Text className="font-t3-medium">{gt`Original request`}</Text>
-                  <Text>{detail.original}</Text>
+                  {detail.context && <Text>{detail.context}</Text>}
+                  {detail.changes.length > 0 && (
+                    <Text className="font-t3-medium">{gt`What changed?`}</Text>
+                  )}
+                  {detail.changes.map((line) => (
+                    <Text key={line}>{line}</Text>
+                  ))}
+                  {detail.original && (
+                    <>
+                      <Text className="font-t3-medium">{gt`Original request`}</Text>
+                      <Text>{detail.original}</Text>
+                    </>
+                  )}
+                  {source(row, true) && row.messageId && (
+                    <SourceExcerpt
+                      key={JSON.stringify([row.key, row.sourceRevision, row.messageId])}
+                      row={row}
+                    />
+                  )}
                 </>
-              )}
-              {source(row, true) && row.messageId && (
-                <SourceExcerpt
-                  key={JSON.stringify([row.key, row.sourceRevision, row.messageId])}
-                  row={row}
-                />
               )}
             </View>
           )}
@@ -634,14 +667,12 @@ export function AgendaSuggestionsScreen({ route }: StaticScreenProps<AgendaSugge
   }, [session, feeds, data.hosts, detailPage]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a native pop releases the excerpt and cancels pending reads
   useEffect(() => (detailPage ? session.close : undefined), [detailPage, session]);
-  const subtitle = agendaMenu(
-    m,
-    zenReading,
-    params.current,
-    projects,
-    environments,
-    () => {},
-  ).subtitle;
+  const subtitle = [
+    m(agendaScopes[params.scope === "all" ? "all" : "project"]),
+    params.host ? agendaHosts(environments).find((h) => h.id === params.host)?.title : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const controls = suggestionControls(
     m,
     session,
