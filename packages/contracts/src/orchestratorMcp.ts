@@ -1340,7 +1340,13 @@ export const OrchestratorMcpDeleteScheduledTaskResult = Schema.Struct({
 export type OrchestratorMcpDeleteScheduledTaskResult =
   typeof OrchestratorMcpDeleteScheduledTaskResult.Type;
 
+export const AgendaRemoteBlocker = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+});
+
 export const OrchestratorMcpOpenItem = Schema.Struct({
+  remoteBlocker: Schema.optional(AgendaRemoteBlocker),
   itemId: OpenItemId,
   text: Schema.String,
   kind: OpenItemKind,

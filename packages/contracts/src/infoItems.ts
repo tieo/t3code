@@ -10,7 +10,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { OpenItemId, openItemWaitUntilInstant } from "./orchestratorMcp.ts";
+import { AgendaRemoteBlocker, OpenItemId, openItemWaitUntilInstant } from "./orchestratorMcp.ts";
 
 /**
  * Info items: what an agent tells the user through `tell_user`, and what T3 keeps for the user
@@ -389,6 +389,7 @@ export const AgendaSubscribeInput = Schema.Struct({
 });
 export type AgendaSubscribeInput = typeof AgendaSubscribeInput.Type;
 export const AgendaItem = Schema.Struct({
+  remoteBlocker: Schema.optional(AgendaRemoteBlocker),
   id: Schema.String,
   kind: Schema.Literals([
     "request",

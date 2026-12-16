@@ -844,6 +844,19 @@ it.layer(layer)("InfoItems", (it) => {
         assert.strictEqual(transferred[0]?.requestState, "open");
         yield* open.close({ itemId: about, resolution: "done" });
         assert.deepStrictEqual(yield* snapshot(true, successor), []);
+        const peer = { environmentId: EnvironmentId.make("east"), threadId: successor };
+        const sent = yield* open.recordSend({
+          senderThreadId: threadId,
+          targetThreadId: peer.threadId,
+          targetEnvironmentId: peer.environmentId,
+          messageId: MessageId.make("cross-host"),
+          message: "Check the separate export",
+          openItem: { text: "Verify the separate export" },
+        });
+        assert.deepStrictEqual(yield* snapshot(true, successor), []);
+        const [remoteRequest] = yield* snapshot();
+        assert.strictEqual(remoteRequest?.id, sent.openItemId);
+        assert.deepStrictEqual(remoteRequest?.remoteBlocker, peer);
         assert.strictEqual(status.eta, eta);
       }),
   );

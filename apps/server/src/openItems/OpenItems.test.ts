@@ -271,6 +271,27 @@ it.layer(layer)("OpenItems", (it) => {
         targetEnvironmentId: EnvironmentId.make("other"),
       });
       assert.notStrictEqual(remote.openItemId, itemId);
+      assert.isFalse(
+        (yield* openItems.list({ state: "open", threadId: worker })).some(
+          (row) => row.itemId === remote.openItemId,
+        ),
+      );
+      const [delegated] = yield* openItems.list({ state: "open", itemId: remote.openItemId });
+      assert.deepStrictEqual(delegated?.remoteBlocker, {
+        environmentId: "other",
+        threadId: worker,
+      });
+      assert.isNull(delegated?.blockedOnThreadId);
+      if (!remote.openItemId) return assert.fail("remote handoff missing");
+      yield* openItems.progress({
+        itemId: remote.openItemId,
+        byThreadId: asker,
+        note: "return to local work",
+        blockedOnThreadId: other,
+      });
+      const [returned] = yield* openItems.list({ state: "open", itemId: remote.openItemId });
+      assert.strictEqual(returned?.blockedOnThreadId, other);
+      assert.isUndefined(returned?.remoteBlocker);
       assert.deepStrictEqual(
         yield* openItems.recordSend({
           ...delivery,

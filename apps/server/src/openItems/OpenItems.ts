@@ -1,8 +1,9 @@
 // A user's requests and questions that are still owed an answer, tracked across threads so a
 // compaction or a hand-off between sessions cannot lose them. Plain rows, not orchestration events:
 // nothing replays them; clients follow the open ones through `subscribeOpen`.
-import * as NodeCrypto from "node:crypto";
+import * as Hex from "effect/encoding/Hex";
 import {
+  AgendaRemoteBlocker,
   type EnvironmentId,
   MessageId,
   OpenItemId,
@@ -87,7 +88,9 @@ export class OpenItemsStorageError extends Schema.TaggedError<OpenItemsStorageEr
   }
 }
 
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const OpenItemRow = Schema.Struct({
+  remoteBlocker: Schema.NullOr(Schema.fromJsonString(AgendaRemoteBlocker)),
   itemId: OpenItemId,
   text: Schema.String,
   kind: OpenItemKind,
@@ -124,6 +127,7 @@ const decodeWaitRows = Schema.decodeUnknownEffect(Schema.Array(WaitRow));
 const cut = (text: string, length: number) => Array.from(text).slice(0, length).join("");
 
 const toItem = ({
+  remoteBlocker,
   sourceMessageId,
   deliveryMessageId,
   resolution,
@@ -133,6 +137,7 @@ const toItem = ({
   ...row
 }: typeof OpenItemRow.Type): OrchestratorMcpOpenItem => ({
   ...row,
+  ...(remoteBlocker === null ? {} : { remoteBlocker }),
   ...(sourceMessageId === null ? {} : { sourceMessageId }),
   ...(deliveryMessageId === null ? {} : { deliveryMessageId }),
   ...(waitUntil === null ? {} : { waitUntil }),
@@ -248,6 +253,10 @@ const sameLiveList = (left: OpenItemsListResult, right: OpenItemsListResult) =>
     const other = right.items[index]!;
     return (
       item.itemId === other.itemId &&
+      item.askerThreadId === other.askerThreadId &&
+      item.blockedOnThreadId === other.blockedOnThreadId &&
+      item.remoteBlocker?.threadId === other.remoteBlocker?.threadId &&
+      item.remoteBlocker?.environmentId === other.remoteBlocker?.environmentId &&
       item.lastProgressAt === other.lastProgressAt &&
       item.lastNote === other.lastNote &&
       item.waitUntil === other.waitUntil &&
@@ -294,6 +303,9 @@ const make = Effect.gen(function* () {
   );
   const hasColumn = (column: string) => columns.some(({ name }) => name === column);
   yield* Effect.all([
+    hasColumn("remote_blocker")
+      ? Effect.void
+      : sql`ALTER TABLE open_items ADD COLUMN remote_blocker TEXT`,
     hasColumn("delivery_message_id")
       ? Effect.void
       : sql`ALTER TABLE open_items ADD COLUMN delivery_message_id TEXT`,
@@ -402,7 +414,7 @@ const make = Effect.gen(function* () {
   ) =>
     sql`
       SELECT item_id AS "itemId", text, kind, asker_thread_id AS "askerThreadId",
-        blocked_on_thread_id AS "blockedOnThreadId", created_at AS "createdAt",
+        remote_blocker AS "remoteBlocker",blocked_on_thread_id AS "blockedOnThreadId", created_at AS "createdAt",
         CASE WHEN EXISTS (
           SELECT 1 FROM orchestration_v2_projection_messages AS m
           WHERE m.message_id = source_message_id AND m.thread_id = asker_thread_id
@@ -488,7 +500,11 @@ const make = Effect.gen(function* () {
     );
 
   const insertRequest = Effect.fn("Agenda.insertRequest")(
-    function* (input: Parameters<OpenItems["Service"]["create"]>[0]) {
+    function* (
+      input: Parameters<OpenItems["Service"]["create"]>[0] & {
+        remoteBlocker?: typeof AgendaRemoteBlocker.Type | undefined;
+      },
+    ) {
       const itemId = OpenItemId.make(`open-item:${yield* random.uuidV4()}`);
       const createdAt = yield* now;
       yield* sql`INSERT INTO open_items ${sql.insert({
@@ -497,6 +513,7 @@ const make = Effect.gen(function* () {
         kind: input.kind,
         asker_thread_id: input.askerThreadId,
         blocked_on_thread_id: input.blockedOnThreadId ?? null,
+        remote_blocker: input.remoteBlocker ? encodeJson(input.remoteBlocker) : null,
         source_message_id: input.sourceMessageId ?? null,
         delivery_message_id: input.deliveryMessageId ?? null,
         source_thread_id: input.sourceMessageId ? input.askerThreadId : null,
@@ -533,7 +550,9 @@ const make = Effect.gen(function* () {
       updatedAt,
       byThreadId,
       note,
-      sql`, blocked_on_thread_id = COALESCE(${blockedOnThreadId ?? null}, blocked_on_thread_id)`,
+      blockedOnThreadId === undefined
+        ? noColumns
+        : sql`, blocked_on_thread_id = ${blockedOnThreadId}, remote_blocker = NULL`,
       { waitUntil: waitUntilAt, waitingFor: waitingFor ?? null },
     ).pipe(
       Effect.catchTags({
@@ -624,18 +643,18 @@ const make = Effect.gen(function* () {
       const work = input.openItem;
       if (!work) return {};
       const { senderThreadId, targetThreadId, messageId, message } = input;
-      const destination = JSON.stringify(input.targetEnvironmentId ?? null);
-      const digest = NodeCrypto.createHash("sha256")
-        .update(
-          JSON.stringify([
-            senderThreadId,
-            message,
-            "itemId" in work
-              ? [work.itemId]
-              : [work.text, work.kind ?? "request", work.sourceMessageId ?? null],
-          ]),
-        )
-        .digest("hex");
+      const destination = encodeJson(input.targetEnvironmentId ?? null);
+      const payload = encodeJson([
+        senderThreadId,
+        message,
+        "itemId" in work
+          ? [work.itemId]
+          : [work.text, work.kind ?? "request", work.sourceMessageId ?? null],
+      ]);
+      const digest = yield* Effect.tryPromise({
+        try: () => crypto.subtle.digest("SHA-256", new TextEncoder().encode(payload)),
+        catch: storageError("fingerprint handoffs for"),
+      }).pipe(Effect.map((bytes) => Hex.encode(new Uint8Array(bytes))));
       const result = yield* sql.withTransaction(
         Effect.gen(function* () {
           const [receipt] = yield* sql<{ item_id: OpenItemId; digest: string }>`
@@ -666,7 +685,14 @@ const make = Effect.gen(function* () {
               text: work.text,
               kind: work.kind ?? "request",
               askerThreadId: senderThreadId,
-              blockedOnThreadId: targetThreadId,
+              ...(input.targetEnvironmentId === undefined
+                ? { blockedOnThreadId: targetThreadId }
+                : {
+                    remoteBlocker: {
+                      environmentId: input.targetEnvironmentId,
+                      threadId: targetThreadId,
+                    },
+                  }),
               sourceMessageId: work.sourceMessageId,
               deliveryMessageId: messageId,
             })).itemId;
