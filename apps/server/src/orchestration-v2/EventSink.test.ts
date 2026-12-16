@@ -15,7 +15,7 @@ import * as Effect from "effect/Effect";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
-import * as OpenItems from "../openItems/OpenItems.ts";
+import * as Requests from "../agenda/Requests.ts";
 import { extractAgenda, extractionLimit } from "../agenda/Extraction.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
@@ -386,7 +386,7 @@ it.effect("Agenda commits spans and cursor together across failure, retry and re
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const dir = yield* fs.makeTempDirectoryScoped({ prefix: "agenda-extraction-" });
-    const db = Layer.merge(services, OpenItems.layer).pipe(
+    const db = Layer.merge(services, Requests.layer).pipe(
       Layer.provideMerge(Sqlite.layerFromPath(path.join(dir, "statev2.sqlite"))),
       Layer.provide(NodeCrypto.layer),
     );
@@ -416,7 +416,7 @@ it.effect("Agenda commits spans and cursor together across failure, retry and re
     const { stored, itemId } = yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const sink = yield* EventSink.EventSinkV2;
-      const open = yield* OpenItems.OpenItems;
+      const open = yield* Requests.Requests;
       yield* sql`CREATE TRIGGER reject_span BEFORE INSERT ON agenda_intake BEGIN SELECT RAISE(ABORT,'manifest failure'); END`;
       yield* sink.write({ events: [event] }).pipe(Effect.flip);
       assert.lengthOf(yield* sql`SELECT * FROM agenda_extraction_progress`, 0);
@@ -434,7 +434,7 @@ it.effect("Agenda commits spans and cursor together across failure, retry and re
     yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const sink = yield* EventSink.EventSinkV2;
-      const open = yield* OpenItems.OpenItems;
+      const open = yield* Requests.Requests;
       yield* captureAgendaSource(sql, stored);
       const [progress] = yield* sql`SELECT * FROM agenda_extraction_progress`;
       assert.strictEqual(progress?.last_sequence, stored.sequence);

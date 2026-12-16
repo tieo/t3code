@@ -195,8 +195,8 @@ import * as ResourceAttribution from "../src/resourceTelemetry/ResourceAttributi
 import * as ResourceTelemetry from "../src/resourceTelemetry/ResourceTelemetry.ts";
 import * as ReviewService from "../src/review/ReviewService.ts";
 import * as ScheduledTasks from "../src/scheduledTasks/ScheduledTaskService.ts";
-import * as InfoItems from "../src/infoItems/InfoItems.ts";
-import * as OpenItems from "../src/openItems/OpenItems.ts";
+import * as Notices from "../src/agenda/Notices.ts";
+import * as Requests from "../src/agenda/Requests.ts";
 import * as SecretCheck from "../src/secrets/SecretCheck.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
 import * as ServerLifecycleEvents from "../src/serverLifecycleEvents.ts";
@@ -1397,8 +1397,8 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         }),
         Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
         // Real stores: the info items stream is measured below.
-        InfoItems.layerProvided.pipe(
-          Layer.provideMerge(OpenItems.layer),
+        Notices.layerProvided.pipe(
+          Layer.provideMerge(Requests.layer),
           Layer.provide(layerCoreServices),
         ),
         Workflows.layerDisabled,
@@ -2728,7 +2728,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
 
       // Info items: one device's live stream while an agent tells three results. After the
       // snapshot each new item should cost one item on the wire, not the whole list again.
-      const infoItems = Context.get(serviceContext, InfoItems.InfoItems);
+      const infoItems = Context.get(serviceContext, Notices.Notices);
       const wsInfo = yield* openWs();
       const infoEvents = yield* Queue.unbounded<InfoItemsLiveEvent>();
       yield* wsInfo.client[WS_METHODS.infoItemsSubscribe]({}).pipe(

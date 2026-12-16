@@ -44,7 +44,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
-import * as OpenItems from "../openItems/OpenItems.ts";
+import * as Requests from "../agenda/Requests.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
@@ -924,7 +924,7 @@ export const repairSessionThreads = Effect.fn("AgentSessionImporter.repairSessio
     const sql = yield* SqlClient.SqlClient;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const openItems = yield* OpenItems.OpenItems;
+    const openItems = yield* Requests.Requests;
     // A fork-only table, kept out of the numbered migrations so upstream's numbering never collides.
     yield* sql`
       CREATE TABLE IF NOT EXISTS session_thread_repairs (

@@ -13,7 +13,7 @@ import * as Stream from "effect/Stream";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type * as OpenItems from "../openItems/OpenItems.ts";
+import type * as Requests from "./Requests.ts";
 import { extractionLimit } from "./Extraction.ts";
 
 const stale = new InfoItemsError({ message: "Agenda candidate changed or unavailable." });
@@ -24,7 +24,7 @@ type Item = AgendaCandidatePage["items"][number];
 
 export function makeCandidateReview(
   sql: SqlClient.SqlClient,
-  open: OpenItems.OpenItems["Service"],
+  open: Requests.Requests["Service"],
   sources: PubSub.PubSub<void>,
 ) {
   const watchCandidates = (environment: EnvironmentId, scope: AgendaCandidateRead["scope"]) =>

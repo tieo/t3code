@@ -16,8 +16,8 @@ import * as ToolCallPolicy from "./orchestration-v2/ToolCallPolicy.ts";
 import * as LinkedViews from "./views/LinkedViews.ts";
 import * as WebPush from "./webPush/WebPush.ts";
 import * as TurnEndCheckReactor from "./orchestration-v2/TurnEndCheckReactor.ts";
-import * as InfoItems from "./infoItems/InfoItems.ts";
-import * as InfoReactor from "./infoItems/InfoReactor.ts";
+import * as Notices from "./agenda/Notices.ts";
+import * as Delivery from "./agenda/Delivery.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
 // Effect wraps this raw Node HTTP server after its startup and write-error guards attach.
@@ -830,11 +830,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
-      yield* (yield* InfoReactor.InfoReactor).start();
+      yield* (yield* Delivery.Delivery).start();
     }),
   ).pipe(
-    Layer.provide(InfoReactor.layer),
-    Layer.provide(InfoItems.layerProvided),
+    Layer.provide(Delivery.layer),
+    Layer.provide(Notices.layerProvided),
     Layer.provide(ProjectionStoreV2.layer),
   ),
   Layer.effectDiscard(
@@ -1052,7 +1052,7 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     // Only agents and the CLI start jobs; its sweeper finishes jobs earlier servers started.
-    Layer.provide(Jobs.layer.pipe(Layer.provide(InfoItems.layerProvided))),
+    Layer.provide(Jobs.layer.pipe(Layer.provide(Notices.layerProvided))),
     Layer.provide(ProjectionStoreV2.layer),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.

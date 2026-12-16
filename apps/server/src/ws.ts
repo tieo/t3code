@@ -175,10 +175,10 @@ import * as AttachmentClaims from "./orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts";
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
-import { deliverAnswer, explainDecision } from "./infoItems/InfoReactor.ts";
+import { deliverAnswer, explainDecision } from "./agenda/Delivery.ts";
 import type * as TextGeneration from "./textGeneration/TextGeneration.ts";
-import * as InfoItems from "./infoItems/InfoItems.ts";
-import * as OpenItems from "./openItems/OpenItems.ts";
+import * as Notices from "./agenda/Notices.ts";
+import * as Requests from "./agenda/Requests.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -2093,12 +2093,12 @@ export const layerWsRpc = (
       const threadViewers = yield* ThreadViewers.ThreadViewers;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
-      const openItems = yield* OpenItems.OpenItems;
+      const openItems = yield* Requests.Requests;
       const toOpenItemsError = (error: { readonly message: string }) =>
         new OpenItemsError({ message: error.message });
-      const infoItems = yield* InfoItems.InfoItems;
+      const infoItems = yield* Notices.Notices;
       const decisionContext = yield* Effect.context<
-        | InfoItems.InfoItems
+        | Notices.Notices
         | TextGeneration.TextGeneration
         | ServerSettings.ServerSettingsService
         | FileSystem.FileSystem
@@ -2136,7 +2136,7 @@ export const layerWsRpc = (
         );
       // The pick reaches the agent as the user's reply, after any turn it is in, under a line
       // naming the question it answers: the agent sees the words next to the card they settle.
-      const answerInfoItem = Effect.fn("InfoItems.answer")(function* (input: InfoItemsAnswerInput) {
+      const answerInfoItem = Effect.fn("Notices.answer")(function* (input: InfoItemsAnswerInput) {
         if (input.retryDelivery) {
           if (
             input.option !== undefined ||
@@ -2144,7 +2144,7 @@ export const layerWsRpc = (
             input.note !== undefined ||
             input.uploads !== undefined
           )
-            return yield* new InfoItems.InfoItemRefusedError({
+            return yield* new Notices.InfoItemRefusedError({
               reason: "Retry uses the stored answer.",
             });
           const [pending] = yield* infoItems.pendingAnswers(input.itemId);
@@ -2159,7 +2159,7 @@ export const layerWsRpc = (
               ? { option: input.option, ...(input.note === undefined ? {} : { note: input.note }) }
               : null;
         if (choice === null) {
-          return yield* new InfoItems.InfoItemRefusedError({
+          return yield* new Notices.InfoItemRefusedError({
             reason: "Answer with one of the options or with a reply, not both or neither.",
           });
         }
@@ -2172,7 +2172,7 @@ export const layerWsRpc = (
                 AttachmentClaims.attachmentIsPendingUpload(a),
             )
           )
-            return yield* new InfoItems.InfoItemRefusedError({
+            return yield* new Notices.InfoItemRefusedError({
               reason: "An answer requires pending uploads.",
             });
           yield* Effect.uninterruptibleMask((restore) =>
@@ -2197,7 +2197,7 @@ export const layerWsRpc = (
       });
       // The session is asked once: the message's command id is the item's, so a second tap or
       // device replays the same command instead of sending another.
-      const retryInfoSecret = Effect.fn("InfoItems.retrySecret")(function* (itemId: InfoItemId) {
+      const retryInfoSecret = Effect.fn("Notices.retrySecret")(function* (itemId: InfoItemId) {
         const { threadId, label } = yield* infoItems.secretToRetry(itemId);
         yield* orchestrationEngine.dispatch({
           type: "message.dispatch",

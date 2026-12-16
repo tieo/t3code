@@ -18,21 +18,21 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as OpenItems from "./OpenItems.ts";
+import * as Requests from "./Requests.ts";
 
 const asker = ThreadId.make("thread-asker");
 const worker = ThreadId.make("thread-worker");
 const other = ThreadId.make("thread-other");
 const waiter = ThreadId.make("thread-waiter");
 
-const layer = OpenItems.layer.pipe(
+const layer = Requests.layer.pipe(
   Layer.provideMerge(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
 );
 
-it.layer(layer)("OpenItems", (it) => {
+it.layer(layer)("Requests", (it) => {
   it.effect("tracks an item from creation through progress to its close", () =>
     Effect.gen(function* () {
-      const openItems = yield* OpenItems.OpenItems;
+      const openItems = yield* Requests.Requests;
       const text = "  please fix the sidebar\n";
       const created = yield* openItems.create({
         text,
@@ -145,10 +145,10 @@ it.layer(layer)("OpenItems", (it) => {
 
   it.effect("sends clients a bounded list of open items, each text cut to a bound", () =>
     Effect.gen(function* () {
-      const openItems = yield* OpenItems.OpenItems;
-      for (let index = 0; index <= OpenItems.LIVE_OPEN_LIMIT; index += 1) {
+      const openItems = yield* Requests.Requests;
+      for (let index = 0; index <= Requests.LIVE_OPEN_LIMIT; index += 1) {
         yield* openItems.create({
-          text: index === 0 ? "y".repeat(OpenItems.LIVE_TEXT_LENGTH + 10) : `request ${index}`,
+          text: index === 0 ? "y".repeat(Requests.LIVE_TEXT_LENGTH + 10) : `request ${index}`,
           kind: "request",
           askerThreadId: asker,
         });
@@ -157,12 +157,12 @@ it.layer(layer)("OpenItems", (it) => {
         Effect.gen(function* () {
           const pull = yield* Stream.toPull(openItems.subscribeOpen());
           const [live] = yield* pull;
-          assert.strictEqual(live?.total, OpenItems.LIVE_OPEN_LIMIT + 1);
-          assert.strictEqual(live?.items.length, OpenItems.LIVE_OPEN_LIMIT);
+          assert.strictEqual(live?.total, Requests.LIVE_OPEN_LIMIT + 1);
+          assert.strictEqual(live?.items.length, Requests.LIVE_OPEN_LIMIT);
           // Oldest first: the item waiting longest is never the one left out.
           assert.strictEqual(
             Array.from(live?.items[0]?.text ?? "").length,
-            OpenItems.LIVE_TEXT_LENGTH,
+            Requests.LIVE_TEXT_LENGTH,
           );
           assert.isTrue(live?.items[0]?.text.endsWith("…"));
         }),
@@ -172,7 +172,7 @@ it.layer(layer)("OpenItems", (it) => {
 
   it.effect("refuses progress and closes on an unknown item", () =>
     Effect.gen(function* () {
-      const openItems = yield* OpenItems.OpenItems;
+      const openItems = yield* Requests.Requests;
       const itemId = OpenItemId.make("open-item:missing");
       const progress = yield* Effect.flip(
         openItems.progress({ itemId, note: "x", byThreadId: asker }),
@@ -185,7 +185,7 @@ it.layer(layer)("OpenItems", (it) => {
 
   it.effect("records a send's new item, and progress only on the item a send names", () =>
     Effect.gen(function* () {
-      const openItems = yield* OpenItems.OpenItems;
+      const openItems = yield* Requests.Requests;
       const delivery = {
         senderThreadId: asker,
         targetThreadId: worker,
@@ -327,7 +327,7 @@ it.layer(layer)("OpenItems", (it) => {
 
   it.effect("keeps what an item waits for and the notes before the last", () =>
     Effect.gen(function* () {
-      const openItems = yield* OpenItems.OpenItems;
+      const openItems = yield* Requests.Requests;
       const { itemId } = yield* openItems.create({
         text: "ship the fix",
         kind: "request",
@@ -388,7 +388,7 @@ it.layer(layer)("OpenItems", (it) => {
   );
   it.effect("keeps each replaced wait with when it was stated and replaced, the last few", () =>
     Effect.gen(function* () {
-      const openItems = yield* OpenItems.OpenItems;
+      const openItems = yield* Requests.Requests;
       const owner = ThreadId.make("thread-eta-history");
       const { itemId } = yield* openItems.create({
         text: "ship it",
@@ -469,7 +469,7 @@ it.layer(layer)("OpenItems", (it) => {
         );
       }
 
-      const openItems = yield* OpenItems.OpenItems;
+      const openItems = yield* Requests.Requests;
       const owner = ThreadId.make("thread-closer");
       const { itemId } = yield* openItems.create({
         text: "wait then close",
@@ -513,7 +513,7 @@ it.effect("Agenda commits a handoff and its request together and replays after r
     const database = SqlitePersistence.layerFromPath(
       (yield* Path.Path).join(dir, "statev2.sqlite"),
     );
-    const services = OpenItems.layer.pipe(
+    const services = Requests.layer.pipe(
       Layer.provideMerge(Layer.merge(database, NodeCrypto.layer)),
     );
     const delivery = {
@@ -525,7 +525,7 @@ it.effect("Agenda commits a handoff and its request together and replays after r
     };
     const first = yield* Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      const work = yield* OpenItems.OpenItems;
+      const work = yield* Requests.Requests;
       yield* sql`CREATE TRIGGER fail_receipt BEFORE INSERT ON agenda_handoffs BEGIN SELECT RAISE(ABORT,'test failure'); END`;
       yield* Effect.flip(work.recordSend(delivery));
       assert.lengthOf(yield* work.list({ state: "open" }), 0);
@@ -553,7 +553,7 @@ it.effect("Agenda commits a handoff and its request together and replays after r
       return { itemId, reply };
     }).pipe(Effect.provide(Layer.fresh(services)));
     yield* Effect.gen(function* () {
-      const work = yield* OpenItems.OpenItems;
+      const work = yield* Requests.Requests;
       const sql = yield* SqlClient.SqlClient;
       const { itemId, reply } = first;
       assert.deepStrictEqual(yield* work.recordSend(delivery), { openItemId: itemId });

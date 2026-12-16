@@ -1,10 +1,9 @@
-// What agents tell the user through `tell_user`, and what became of it: delivered to a client,
-// seen on screen, done. Plain rows like open items, not orchestration events. A read is recorded
-// here and never wakes an agent; agents see it in the results of their next calls.
+// Delivery, acknowledgement and a verified request outcome are independent.
+// Compatibility clients and Agenda subscribe to the same committed evidence.
 import { mayAnswerAbout } from "./aboutAccess.ts";
-import { installAgendaSchema } from "../agenda/Schema.ts";
-import { makeCandidateReview } from "../agenda/Review.ts";
-import { installAgendaChanges } from "../agenda/Changes.ts";
+import { installAgendaSchema } from "./Schema.ts";
+import { makeCandidateReview } from "./Review.ts";
+import { installAgendaChanges } from "./Changes.ts";
 import {
   AgendaRemoteBlocker,
   cardAnswerText,
@@ -45,7 +44,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as OpenItems from "../openItems/OpenItems.ts";
+import * as Requests from "./Requests.ts";
 
 /** Clients get the whole live list again on each change, so it is bounded. */
 const LIVE_INFO_LIMIT = 200;
@@ -280,8 +279,8 @@ export interface TellInput {
   readonly actor?: InfoItemActor | undefined;
 }
 
-export class InfoItems extends Context.Service<
-  InfoItems,
+export class Notices extends Context.Service<
+  Notices,
   {
     readonly tell: (input: TellInput) => Effect.Effect<
       {
@@ -494,12 +493,12 @@ export class InfoItems extends Context.Service<
       InfoItemsStorageError
     >;
   }
->()("t3/infoItems/InfoItems") {}
+>()("t3/agenda/Notices") {}
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const random = yield* SecureRandom.SecureRandom;
-  const openItems = yield* OpenItems.OpenItems;
+  const openItems = yield* Requests.Requests;
   const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
   const storageError = (operation: string) => (cause: unknown) =>
     new InfoItemsStorageError({ operation, cause });
@@ -665,7 +664,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const withdraw = Effect.fn("InfoItems.withdraw")(
+  const withdraw = Effect.fn("Notices.withdraw")(
     function* (itemId: InfoItemId, actor: InfoItemActor) {
       const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`, sql`is_end = 0`]));
       if (row === undefined) {
@@ -689,7 +688,7 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const restore = Effect.fn("InfoItems.restore")(
+  const restore = Effect.fn("Notices.restore")(
     function* (itemId: InfoItemId) {
       const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`, sql`is_end = 0`]));
       if (row === undefined || row.withdrawnAt === null) {
@@ -719,7 +718,7 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  const tell = Effect.fn("InfoItems.tell")(
+  const tell = Effect.fn("Notices.tell")(
     function* ({ threadId, input, knownEta, model, source, actor }: TellInput) {
       const at = yield* now;
       const refusal = tellUserRefusal(input, at);
@@ -900,7 +899,7 @@ const make = Effect.gen(function* () {
       SchemaError: (cause) => Effect.fail(storageError("store")(cause)),
     }),
   );
-  const endKey = Effect.fn("InfoItems.endKey")(
+  const endKey = Effect.fn("Notices.endKey")(
     function* (key: string, by = "user") {
       const at = yield* now;
       const rows = yield* sql`
@@ -913,7 +912,7 @@ const make = Effect.gen(function* () {
   );
 
   const mark = (operation: string, column: "delivered_at" | "seen_at" | "done_at") =>
-    Effect.fn(`InfoItems.${operation}`)(
+    Effect.fn(`Notices.${operation}`)(
       function* (itemIds: ReadonlyArray<InfoItemId>) {
         if (itemIds.length === 0) return 0;
         const at = yield* now;
@@ -935,7 +934,7 @@ const make = Effect.gen(function* () {
     );
   const markDelivered = mark("markDelivered", "delivered_at");
   const markCardSeen = mark("markSeen", "seen_at");
-  const markSeen = Effect.fn("InfoItems.markSeen")(function* (ids: ReadonlyArray<InfoItemId>) {
+  const markSeen = Effect.fn("Notices.markSeen")(function* (ids: ReadonlyArray<InfoItemId>) {
     const jobIds = ids.filter((id) => id.startsWith("info:job:"));
     if (!jobIds.length) return yield* markCardSeen(ids);
     const receipts = yield* sql<{
@@ -966,7 +965,7 @@ const make = Effect.gen(function* () {
               AND (owner.archived_at IS NOT NULL OR owner.deleted_at IS NOT NULL)
           )`,
   ]);
-  const agendaSource = Effect.fn("InfoItems.agendaSource")(function* ({
+  const agendaSource = Effect.fn("Notices.agendaSource")(function* ({
     requestId,
     threadId,
     messageId,
@@ -994,7 +993,7 @@ const make = Effect.gen(function* () {
   const decodeVisuals = Schema.decodeUnknownEffect(
     Schema.fromJsonString(AgendaItem.fields.visuals),
   );
-  const agendaRows = Effect.fn("InfoItems.agendaRows")(
+  const agendaRows = Effect.fn("Notices.agendaRows")(
     function* (after: number | null) {
       const [watermark] = yield* sql<{
         sequence: number;
@@ -1149,7 +1148,7 @@ const make = Effect.gen(function* () {
   const deliveryFiles = Schema.fromJsonString(Schema.Array(ChatAttachment));
   const encodeDeliveryFiles = Schema.encodeEffect(deliveryFiles);
   const decodeDeliveryFiles = Schema.decodeUnknownEffect(deliveryFiles);
-  const pendingAnswers = Effect.fn("InfoItems.pendingAnswers")(function* (itemId?: InfoItemId) {
+  const pendingAnswers = Effect.fn("Notices.pendingAnswers")(function* (itemId?: InfoItemId) {
     const rows = yield* sql<{
       itemId: InfoItemId;
       threadId: ThreadId;
@@ -1174,7 +1173,7 @@ const make = Effect.gen(function* () {
     }
     return pending;
   });
-  const settleDelivery = Effect.fn("InfoItems.settleDelivery")(function* (
+  const settleDelivery = Effect.fn("Notices.settleDelivery")(function* (
     id: InfoItemId,
     delivered: boolean,
   ) {
@@ -1185,7 +1184,7 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(storageError("record answer delivery")));
     yield* PubSub.publish(sources, undefined);
   });
-  const answer = Effect.fn("InfoItems.answer")(
+  const answer = Effect.fn("Notices.answer")(
     function* (
       itemId: InfoItemId,
       choice: { readonly option: string; readonly note?: string } | { readonly reply: string },
@@ -1334,7 +1333,7 @@ const make = Effect.gen(function* () {
     if (next.showing !== row.showing) yield* changed;
   });
 
-  const missRates = Effect.fn("InfoItems.missRates")(
+  const missRates = Effect.fn("Notices.missRates")(
     function* () {
       const rows = yield* rateRows();
       return rows.map(({ lowSince: _lowSince, ...row }) => row);
@@ -1342,7 +1341,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("rate")),
   );
 
-  const claimCheck = Effect.fn("InfoItems.claimCheck")(
+  const claimCheck = Effect.fn("Notices.claimCheck")(
     function* (runId: string) {
       const at = yield* now;
       const dayAgo = DateTime.formatIso(DateTime.subtract(DateTime.makeUnsafe(at), { hours: 24 }));
@@ -1359,14 +1358,14 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("claim a result check in")),
   );
 
-  const recordCheckModel = Effect.fn("InfoItems.recordCheckModel")(
+  const recordCheckModel = Effect.fn("Notices.recordCheckModel")(
     function* (input: { readonly runId: string; readonly model: string }) {
       yield* sql`UPDATE info_turns SET check_model = ${input.model} WHERE run_id = ${input.runId}`;
     },
     Effect.mapError(storageError("record a check model in")),
   );
 
-  const notAResult = Effect.fn("InfoItems.notAResult")(
+  const notAResult = Effect.fn("Notices.notAResult")(
     function* (itemId: InfoItemId) {
       const at = yield* now;
       const [row] = yield* sql<{ readonly runId: string | null; readonly model: string | null }>`
@@ -1384,8 +1383,8 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("mark no result in")),
   );
 
-  const recordTurnEnd = Effect.fn("InfoItems.recordTurnEnd")(
-    function* (input: Parameters<InfoItems["Service"]["recordTurnEnd"]>[0]) {
+  const recordTurnEnd = Effect.fn("Notices.recordTurnEnd")(
+    function* (input: Parameters<Notices["Service"]["recordTurnEnd"]>[0]) {
       const at = yield* now;
       // `latest` marks each thread's newest turn, so the live list reads it by index.
       yield* sql.withTransaction(
@@ -1416,8 +1415,8 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("record a turn in")),
   );
 
-  const recordLabel = Effect.fn("InfoItems.recordLabel")(
-    function* (input: Parameters<InfoItems["Service"]["recordLabel"]>[0]) {
+  const recordLabel = Effect.fn("Notices.recordLabel")(
+    function* (input: Parameters<Notices["Service"]["recordLabel"]>[0]) {
       const [turn] = yield* sql<{ readonly threadId: ThreadId; readonly model: string }>`
         UPDATE info_turns SET label = ${input.label} WHERE run_id = ${input.runId} AND told = 0
         RETURNING thread_id AS "threadId", model
@@ -1455,7 +1454,7 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  const recordFeltMiss = Effect.fn("InfoItems.recordFeltMiss")(
+  const recordFeltMiss = Effect.fn("Notices.recordFeltMiss")(
     function* (model: string, reason: string) {
       yield* sql`INSERT INTO info_felt_misses ${sql.insert({ model, at: yield* now, reason })}`;
       yield* reconsider(model);
@@ -1463,7 +1462,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("record a felt miss in")),
   );
 
-  const previousTurnUntold = Effect.fn("InfoItems.previousTurnUntold")(
+  const previousTurnUntold = Effect.fn("Notices.previousTurnUntold")(
     function* (threadId: ThreadId, runId: string) {
       const [row] = yield* sql<{ readonly model: string; readonly told: number }>`
         SELECT model, told FROM info_turns WHERE thread_id = ${threadId} AND run_id != ${runId}
@@ -1477,8 +1476,8 @@ const make = Effect.gen(function* () {
   const openStatus = sql`(about_item_id IS NULL OR EXISTS
     (SELECT 1 FROM open_items o WHERE o.item_id = info_items.about_item_id AND o.closed_at IS NULL))`;
   // Keep the membership across restarts. A reminder can queue longer than the wait it quotes.
-  const rememberReminder = Effect.fn("InfoItems.rememberReminder")(
-    function* (...[thread, id, parts]: Parameters<InfoItems["Service"]["rememberReminder"]>) {
+  const rememberReminder = Effect.fn("Notices.rememberReminder")(
+    function* (...[thread, id, parts]: Parameters<Notices["Service"]["rememberReminder"]>) {
       const at = yield* now;
       yield* sql`INSERT OR IGNORE INTO info_reminder_parts
         SELECT ${id}, j.key, ${thread}, json_extract(j.value,'$.itemId'),
@@ -1487,8 +1486,8 @@ const make = Effect.gen(function* () {
     },
     Effect.mapError(storageError("record queued reminder")),
   );
-  const currentReminder = Effect.fn("InfoItems.currentReminder")(
-    function* (...[thread, id, text]: Parameters<InfoItems["Service"]["currentReminder"]>) {
+  const currentReminder = Effect.fn("Notices.currentReminder")(
+    function* (...[thread, id, text]: Parameters<Notices["Service"]["currentReminder"]>) {
       const rows = yield* sql<{ line: string; live: number; owed: number }>`
         SELECT p.line, p.wait_until IS NOT NULL AS owed, CASE WHEN p.wait_until IS NULL THEN EXISTS (
           SELECT 1 FROM info_items WHERE item_id = p.item_id AND thread_id = p.thread_id
@@ -1520,7 +1519,7 @@ const make = Effect.gen(function* () {
       Effect.mapError(storageError("check overdue status")),
     );
 
-  const overdue = Effect.fn("InfoItems.overdue")(
+  const overdue = Effect.fn("Notices.overdue")(
     function* () {
       const at = yield* now;
       const slots = yield* selectRows(
@@ -1553,8 +1552,8 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("read overdue")),
   );
 
-  const claimOverdue = Effect.fn("InfoItems.claimOverdue")(
-    function* (input: Parameters<InfoItems["Service"]["claimOverdue"]>[0]) {
+  const claimOverdue = Effect.fn("Notices.claimOverdue")(
+    function* (input: Parameters<Notices["Service"]["claimOverdue"]>[0]) {
       const at = yield* now;
       // Claimed in one statement each, so two sweeps never count the same wait twice.
       const claimed =
@@ -1580,7 +1579,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("claim overdue in")),
   );
 
-  const recordLapsedSecret = Effect.fn("InfoItems.recordLapsedSecret")(
+  const recordLapsedSecret = Effect.fn("Notices.recordLapsedSecret")(
     function* (input: {
       readonly threadId: ThreadId;
       readonly label: string;
@@ -1610,7 +1609,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("record a lapsed sign-in in")),
   );
 
-  const endLapsedSecrets = Effect.fn("InfoItems.endLapsedSecrets")(
+  const endLapsedSecrets = Effect.fn("Notices.endLapsedSecrets")(
     function* (threadId: ThreadId) {
       const at = yield* now;
       const rows = yield* sql`
@@ -1624,7 +1623,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("end lapsed sign-ins in")),
   );
 
-  const secretToRetry = Effect.fn("InfoItems.secretToRetry")(
+  const secretToRetry = Effect.fn("Notices.secretToRetry")(
     function* (itemId: InfoItemId) {
       const [row] = yield* selectRows(sql.and([sql`item_id = ${itemId}`]));
       if (row === undefined || row.kind !== "secret" || row.threadId === null) {
@@ -1659,7 +1658,7 @@ const make = Effect.gen(function* () {
     if (rows.length > 0) yield* changed;
   });
 
-  const retireCompletedDelegateStatus = Effect.fn("InfoItems.retireCompletedDelegateStatus")(
+  const retireCompletedDelegateStatus = Effect.fn("Notices.retireCompletedDelegateStatus")(
     function* (itemId: InfoItemId) {
       // The jobs service owns this optional table. Without it there is no proof of idle work.
       if (!(yield* sql`SELECT 1 FROM sqlite_master WHERE type='table' AND name='t3_jobs'`).length)
@@ -1701,7 +1700,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("retire completed delegate status in")),
   );
 
-  const endPastPhoneSteps = Effect.fn("InfoItems.endPastPhoneSteps")(
+  const endPastPhoneSteps = Effect.fn("Notices.endPastPhoneSteps")(
     function* () {
       const at = yield* now;
       yield* endWhere(sql.and([sql`step = 'phone'`, sql`eta IS NOT NULL`, sql`eta < ${at}`]));
@@ -1709,7 +1708,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("end past phone steps in")),
   );
 
-  const endThread = Effect.fn("InfoItems.endThread")(
+  const endThread = Effect.fn("Notices.endThread")(
     function* (threadId: ThreadId, reason: "archived" | "deleted") {
       if (reason === "deleted") yield* keepEnded(sql.and([sql`thread_id = ${threadId}`]));
       yield* endWhere(
@@ -1724,7 +1723,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("end the items of a session in")),
   );
 
-  const restoreThread = Effect.fn("InfoItems.restoreThread")(
+  const restoreThread = Effect.fn("Notices.restoreThread")(
     function* (threadId: ThreadId) {
       const at = yield* now;
       // Done and ended both still read the archive's time: nothing answered or ended it since.
@@ -1756,7 +1755,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("restore the items of a session in")),
   );
 
-  const statesAbout = Effect.fn("InfoItems.statesAbout")(
+  const statesAbout = Effect.fn("Notices.statesAbout")(
     function* (itemIds: ReadonlyArray<OpenItemId>) {
       const byItem = new Map<
         OpenItemId,
@@ -1778,7 +1777,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("read states in")),
   );
 
-  const listLive = Effect.fn("InfoItems.listLive")(
+  const listLive = Effect.fn("Notices.listLive")(
     function* () {
       const at = yield* now;
       const seenKept = DateTime.formatIso(
@@ -1901,7 +1900,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("list")),
   );
 
-  const listHistory = Effect.fn("InfoItems.listHistory")(
+  const listHistory = Effect.fn("Notices.listHistory")(
     function* () {
       const at = yield* now;
       const cutoff = DateTime.formatIso(
@@ -1937,7 +1936,7 @@ const make = Effect.gen(function* () {
   );
 
   let lastOldCount = 0;
-  const syncJobStatuses = Effect.fn("InfoItems.syncJobStatuses")(
+  const syncJobStatuses = Effect.fn("Notices.syncJobStatuses")(
     function* () {
       const at = yield* now;
       const updated = yield* sql.withTransaction(
@@ -1968,7 +1967,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("sync job statuses in")),
   );
 
-  const sweepStale = Effect.fn("InfoItems.sweepStale")(
+  const sweepStale = Effect.fn("Notices.sweepStale")(
     function* () {
       const at = yield* now;
       const staleBefore = DateTime.formatIso(
@@ -2059,7 +2058,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const limitSlotNeeded = Effect.fn("InfoItems.limitSlotNeeded")(
+  const limitSlotNeeded = Effect.fn("Notices.limitSlotNeeded")(
     function* (key: string, eta: string) {
       // The newest row of the key, live or dismissed: a dismissal holds until the reset moves.
       const [row] = yield* sql<{ readonly eta: string | null }>`
@@ -2070,7 +2069,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("read a slot in")),
   );
 
-  const prune = Effect.fn("InfoItems.prune")(
+  const prune = Effect.fn("Notices.prune")(
     function* () {
       const at = yield* now;
       const cutoff = DateTime.formatIso(
@@ -2111,7 +2110,7 @@ const make = Effect.gen(function* () {
     Effect.mapError(storageError("prune")),
   );
 
-  const decisionPrompt = Effect.fn("InfoItems.decisionPrompt")(function* (itemId: InfoItemId) {
+  const decisionPrompt = Effect.fn("Notices.decisionPrompt")(function* (itemId: InfoItemId) {
     const item = (yield* listLive()).items.find((entry) => entry.itemId === itemId);
     if (!item || item.kind !== "decide" || item.state === "done" || !item.threadId) {
       return yield* new InfoItemRefusedError({ reason: "This decision is no longer available." });
@@ -2143,7 +2142,7 @@ const make = Effect.gen(function* () {
     ].join("\n");
   });
 
-  return InfoItems.of({
+  return Notices.of({
     decisionPrompt,
     tell,
     endKey,
@@ -2159,7 +2158,7 @@ const make = Effect.gen(function* () {
     notAResult,
     listLive,
     ...makeCandidateReview(sql, openItems, sources),
-    notifyAgenda: Effect.fn("InfoItems.notifyAgenda")(() => PubSub.publish(sources, undefined)),
+    notifyAgenda: Effect.fn("Notices.notifyAgenda")(() => PubSub.publish(sources, undefined)),
     pendingAnswers,
     settleDelivery,
     agendaSource,
@@ -2190,7 +2189,7 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(InfoItems, make);
+export const layer = Layer.effect(Notices, make);
 
 /** One reference for every place that provides it, so agents, clients and reactors share one instance. */
-export const layerProvided = layer.pipe(Layer.provide(OpenItems.layer));
+export const layerProvided = layer.pipe(Layer.provide(Requests.layer));

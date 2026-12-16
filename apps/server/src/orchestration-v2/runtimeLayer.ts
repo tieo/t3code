@@ -73,8 +73,8 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
-import * as InfoItems from "../infoItems/InfoItems.ts";
-import * as OpenItems from "../openItems/OpenItems.ts";
+import * as Notices from "../agenda/Notices.ts";
+import * as Requests from "../agenda/Requests.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -272,7 +272,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerCheckpointServiceProvided,
-      InfoItems.layerProvided,
+      Notices.layerProvided,
       CommandPolicy.layer,
       layerStores,
       layerEventSink,
@@ -488,8 +488,8 @@ export const layerProduction = Layer.mergeAll(
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
   // The same reference as the orchestrator toolkit's, so agents and clients share one instance.
-  OpenItems.layer,
-  InfoItems.layerProvided,
+  Requests.layer,
+  Notices.layerProvided,
   layerSecretRequestsProvided,
   layerFeedbackStoreProvided,
   GuestShareService.layer.pipe(
@@ -501,7 +501,7 @@ export const layerProduction = Layer.mergeAll(
         ProjectionStore.layer,
         layerThreadManagementProvided,
         layerOrchestratorProvided,
-        InfoItems.layerProvided,
+        Notices.layerProvided,
         NetworkRecoveryStore.layer,
         NetworkProbe.layer,
       ),
@@ -513,7 +513,7 @@ export const layerProduction = Layer.mergeAll(
         ProjectionStore.layer,
         layerThreadManagementProvided,
         layerOrchestratorProvided,
-        InfoItems.layerProvided,
+        Notices.layerProvided,
       ),
     ),
   ),
@@ -525,9 +525,7 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(Layer.merge(layerSessionEditor, layerOrchestratorProvided)),
   ),
   AgentSessionImporter.layerSessionThreadRepair.pipe(
-    Layer.provide(
-      Layer.mergeAll(ProjectionStore.layer, layerOrchestratorProvided, OpenItems.layer),
-    ),
+    Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerOrchestratorProvided, Requests.layer)),
   ),
   // Terminal launch restores through it, so turn start still runs setup.
   layerThreadWorktreeRestore,

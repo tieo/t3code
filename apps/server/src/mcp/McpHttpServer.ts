@@ -41,8 +41,8 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
-import * as InfoItems from "../infoItems/InfoItems.ts";
-import * as OpenItems from "../openItems/OpenItems.ts";
+import * as Notices from "../agenda/Notices.ts";
+import * as Requests from "../agenda/Requests.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -1725,8 +1725,8 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 ).pipe(
   Layer.provide(OrchestratorMcpService.layer),
   Layer.provide(ThreadMetadataMcpService.layer),
-  Layer.provide(InfoItems.layerProvided),
-  Layer.provide(OpenItems.layer),
+  Layer.provide(Notices.layerProvided),
+  Layer.provide(Requests.layer),
 );
 
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);

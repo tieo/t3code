@@ -171,7 +171,7 @@ import {
   threadNotFound,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
-import * as InfoItems from "../infoItems/InfoItems.ts";
+import * as Notices from "../agenda/Notices.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -1687,7 +1687,7 @@ const make = Effect.gen(function* () {
   });
   const secretRequests = yield* SecretRequests.SecretRequests;
   // Optional so hosts without the info store still serve request_secret.
-  const infoItems = yield* Effect.serviceOption(InfoItems.InfoItems);
+  const infoItems = yield* Effect.serviceOption(Notices.Notices);
 
   const requireCapability = (scope: McpInvocationScope) =>
     scope.capabilities.has("orchestration")

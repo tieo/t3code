@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as OpenItems from "../../../openItems/OpenItems.ts";
+import * as Requests from "../../../agenda/Requests.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
@@ -16,7 +16,7 @@ const owner = ThreadId.make("thread-owner");
 const nobody = ThreadId.make("thread-nobody");
 
 const layer = Layer.mergeAll(
-  OpenItems.layer.pipe(
+  Requests.layer.pipe(
     Layer.provide(Layer.mergeAll(SqlitePersistence.layerMemory, NodeCrypto.layer)),
   ),
   Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -67,7 +67,7 @@ it.layer(layer)("open item calls", (it) => {
       const refusedSend = yield* Effect.flip(assertNewItemOwner({ text: "fix the icon" }, nobody));
       assert.strictEqual(refusedSend.code, "thread_not_found");
 
-      const openItems = yield* OpenItems.OpenItems;
+      const openItems = yield* Requests.Requests;
       assert.deepStrictEqual(
         (yield* openItems.list({ state: "open", threadId: caller })).map(
           (item) => item.blockedOnThreadId,
