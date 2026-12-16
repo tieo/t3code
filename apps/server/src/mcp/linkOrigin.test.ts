@@ -317,17 +317,20 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const threadId = yield* usersOwnThread;
       const otherThreadId = yield* launch(claudeCode, "An unrelated thread");
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("start:receipt-owner"),
-        messageId: MessageId.make("message:receipt-owner"),
-        threadId,
-        text: "Check the build.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
+      const start = (id: ThreadId, name: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`start:${name}`),
+          messageId: MessageId.make(`message:${name}`),
+          threadId: id,
+          text: "Check the build.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      yield* start(threadId, "receipt-owner");
+      yield* start(otherThreadId, "other-receipt-caller");
       const jobId = "t3job-000000000033";
       const receiptMessageId = MessageId.make(`message:t3-job:${jobId}`);
       const detail = "The build finished.";
