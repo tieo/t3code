@@ -25,6 +25,7 @@ import {
   ArrowUpRightIcon,
   SearchIcon,
   MonitorIcon,
+  LightbulbIcon,
   PlayIcon,
   ChevronDownIcon,
   CircleCheckIcon,
@@ -48,7 +49,7 @@ import { openThreadFindOnQuery } from "../chat/threadFindStore";
 import { AgendaReview, AgendaAction, AgendaDelivery } from "./AgendaReview";
 import { Input } from "../ui/input";
 import { CandidateReview } from "./CandidateReview";
-import { Menu, MenuItem, MenuTrigger, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
+import { Menu, MenuTrigger, MenuPopup, MenuRadioGroup, MenuRadioItem } from "../ui/menu";
 import { Button } from "../ui/button";
 
 const agendaAtom = createAgendaAtom(
@@ -94,7 +95,6 @@ function AgendaPanel({ current, draft }: AgendaProps) {
   const scope = selectedScope === "project" && project ? "project" : "all";
   const filter = scope === "project" && project ? project : "all";
   const { visible: scoped, source } = agendaView(data.rows, filter, current, shells, data.hosts);
-  const digest = useAgenda((s) => s.digest);
   const query = useAgenda((s) => s.query);
   const host = useAgenda((s) => s.host);
   const hosts = agendaHosts(environments);
@@ -170,110 +170,99 @@ function AgendaPanel({ current, draft }: AgendaProps) {
       className="fixed inset-0 z-[51] flex h-dvh min-w-0 flex-col border-l bg-background text-foreground md:relative md:z-auto md:w-(--agenda-width) md:shrink-0"
     >
       <div inert={!!reviewRow || !!suggestions} className="flex min-h-0 flex-1 flex-col">
-        <header className="flex items-center gap-1 border-b px-2 py-2 wco:pr-(--workspace-native-controls-inset) [-webkit-app-region:no-drag]">
-          <h2 className="mr-auto text-sm font-medium outline-none" ref={heading} tabIndex={-1}>
-            <Menu>
-              <MenuTrigger>
-                <span className="flex items-center gap-1">
-                  {gt`Agenda`}
-                  <ChevronDownIcon className="size-3" />
-                </span>
-              </MenuTrigger>
-              <MenuPopup>
-                <MenuRadioGroup
-                  value={digest ? "digest" : "next"}
-                  onValueChange={(value) => {
-                    useAgenda.setState({ digest: value === "digest" });
-                    reset();
-                  }}
-                >
-                  <MenuRadioItem closeOnClick value="next">{gt`Who acts next`}</MenuRadioItem>
-                  <MenuRadioItem closeOnClick value="digest">{gt`Work digest`}</MenuRadioItem>
-                </MenuRadioGroup>
-                {activeKey && (
-                  <MenuItem onClick={() => setCandidateKey(activeKey)}>{gt`Suggestions`}</MenuItem>
-                )}
-              </MenuPopup>
-            </Menu>
-          </h2>
-          {(hosts.length > 1 || host) && (
-            <Menu>
-              <MenuTrigger
-                render={
-                  <Button
-                    size="icon-sm"
-                    variant={host ? "secondary" : "ghost"}
-                    aria-label={gt`Environment`}
-                  />
-                }
+        <header className="flex flex-wrap items-center justify-between gap-1 border-b p-1.5 wco:pr-(--workspace-native-controls-inset) [-webkit-app-region:no-drag]">
+          <h2 className="sr-only" ref={heading} tabIndex={-1}>{gt`Agenda`}</h2>
+          <div className="flex items-center gap-0.5">
+            {activeKey && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={gt`Suggestions`}
+                title={gt`Suggestions`}
+                onClick={() => setCandidateKey(activeKey)}
               >
-                <MonitorIcon />
-              </MenuTrigger>
-              <MenuPopup>
-                <MenuRadioGroup
-                  value={host ?? ""}
-                  onValueChange={(value) => {
-                    useAgenda.setState({ host: value || null });
-                    reset();
-                  }}
+                <LightbulbIcon />
+              </Button>
+            )}
+            {(hosts.length > 1 || host) && (
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant={host ? "secondary" : "ghost"}
+                      aria-label={gt`Environment`}
+                    />
+                  }
                 >
-                  <MenuRadioItem closeOnClick value="">{gt`All environments`}</MenuRadioItem>
-                  {hosts.map((h) => (
-                    <MenuRadioItem closeOnClick key={h.id} value={h.id}>
-                      {h.title}
-                    </MenuRadioItem>
-                  ))}
-                </MenuRadioGroup>
-              </MenuPopup>
-            </Menu>
-          )}
-          {ready.length > 0 && (
+                  <MonitorIcon />
+                </MenuTrigger>
+                <MenuPopup>
+                  <MenuRadioGroup
+                    value={host ?? ""}
+                    onValueChange={(value) => {
+                      useAgenda.setState({ host: value || null });
+                      reset();
+                    }}
+                  >
+                    <MenuRadioItem closeOnClick value="">{gt`All environments`}</MenuRadioItem>
+                    {hosts.map((h) => (
+                      <MenuRadioItem closeOnClick key={h.id} value={h.id}>
+                        {h.title}
+                      </MenuRadioItem>
+                    ))}
+                  </MenuRadioGroup>
+                </MenuPopup>
+              </Menu>
+            )}
+            {ready.length > 0 && (
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label={gt`Review ${{ count: ready.length }}`}
+                onClick={(event) => {
+                  trigger.current = event.currentTarget;
+                  setReview({ keys: ready.map((row) => row.key), index: 0 });
+                }}
+              >
+                <PlayIcon />
+                {ready.length}
+              </Button>
+            )}
             <Button
-              size="sm"
-              variant="secondary"
-              aria-label={gt`Review ${{ count: ready.length }}`}
-              onClick={(event) => {
-                trigger.current = event.currentTarget;
-                setReview({ keys: ready.map((row) => row.key), index: 0 });
+              ref={search}
+              size="icon-sm"
+              variant="ghost"
+              aria-label={gt`Search`}
+              aria-pressed={query !== null}
+              onClick={() => {
+                useAgenda.setState({ query: query === null ? "" : null });
+                reset();
               }}
             >
-              <PlayIcon />
-              {ready.length}
+              <SearchIcon />
             </Button>
-          )}
-          <Button
-            ref={search}
-            size="icon-sm"
-            variant="ghost"
-            aria-label={gt`Search`}
-            aria-pressed={query !== null}
-            onClick={() => {
-              useAgenda.setState({ query: query === null ? "" : null });
-              reset();
-            }}
-          >
-            <SearchIcon />
-          </Button>
-          <Button size="icon-sm" variant="ghost" aria-label={gt`Close`} onClick={close}>
-            <XIcon />
-          </Button>
+            <Button size="icon-sm" variant="ghost" aria-label={gt`Close`} onClick={close}>
+              <XIcon />
+            </Button>
+          </div>
+          <div className="ml-auto">
+            <ToggleGroup
+              aria-label={gt`Scope`}
+              value={[scope]}
+              onValueChange={([next]) => {
+                if (next !== "project" && next !== "all") return;
+                useAgenda.setState({ scope: next, host: null });
+                reset();
+              }}
+            >
+              <ToggleGroupItem value="project" disabled={!project}>
+                {m(agendaScopes.project)}
+              </ToggleGroupItem>
+              <ToggleGroupItem value="all">{m(agendaScopes.all)}</ToggleGroupItem>
+            </ToggleGroup>
+          </div>
         </header>
-        <div className="flex justify-end border-b px-2 py-1.5">
-          <ToggleGroup
-            aria-label={gt`Scope`}
-            value={[scope]}
-            onValueChange={([next]) => {
-              if (next !== "project" && next !== "all") return;
-              useAgenda.setState({ scope: next, host: null });
-              reset();
-            }}
-          >
-            <ToggleGroupItem value="project" disabled={!project}>
-              {m(agendaScopes.project)}
-            </ToggleGroupItem>
-            <ToggleGroupItem value="all">{m(agendaScopes.all)}</ToggleGroupItem>
-          </ToggleGroup>
-        </div>
         {query !== null && (
           <div className="border-b p-2">
             <Input
@@ -354,22 +343,14 @@ function AgendaPanel({ current, draft }: AgendaProps) {
                         aria-expanded={open}
                         onClick={() => setExpanded(open ? null : row.key)}
                       >
-                        {digest ? (
-                          <ChevronDownIcon
-                            className={
-                              open ? "mt-1 size-4 shrink-0" : "mt-1 size-4 shrink-0 -rotate-90"
-                            }
-                          />
-                        ) : (
-                          <Icon className={`mt-1 size-4 shrink-0 ${colors[i]}`} />
-                        )}
+                        <Icon className={`mt-1 size-4 shrink-0 ${colors[i]}`} />{" "}
                         <span className="min-w-0 flex-1">
                           <span className={open ? "whitespace-pre-wrap" : "line-clamp-2"}>
                             {row.text}
                           </span>
-                          {!open && (!digest || i === 0) && (
+                          {!open && detail.secondary && (
                             <span className="line-clamp-1 text-xs text-muted-foreground">
-                              {row.waitingFor ?? detail.context ?? detail.changes[0]}
+                              {detail.secondary}
                             </span>
                           )}
                         </span>
