@@ -27,16 +27,30 @@ test(
             Boolean(document.querySelector(selector)?.getClientRects().length),
           ),
         );
+      const explorer = screen.getByRole("complementary", "File explorer");
+      await expect(explorer).toBeVisible();
       await expect.poll(toolbarsVisible).toEqual([true, true]);
 
       await screen.getByRole("button", "Maximize panel").tap();
       await expect.poll(toolbarsVisible).toEqual([false, false]);
+      await expect(explorer).not.toBeVisible();
+      await expect
+        .poll(() =>
+          browser.evaluate(() => {
+            const frame = document.querySelector('iframe[title=".reports/report.html"]');
+            if (!frame) return null;
+            const { x, y, width, height } = frame.getBoundingClientRect();
+            return [x, y, width, height];
+          }),
+        )
+        .toEqual([0, 0, 1440, 900]);
       await expect(report.locator("body")).toContainText("Quarterly report");
       const restore = screen.getByRole("button", "Restore panel size");
       await expect(restore).toBeVisible();
       await app.screenshot("report-preview-maximized");
 
       await restore.tap();
+      await expect(explorer).toBeVisible();
       await expect.poll(toolbarsVisible).toEqual([true, true]);
       await expect(report.locator("body")).toContainText("Quarterly report");
     } finally {
