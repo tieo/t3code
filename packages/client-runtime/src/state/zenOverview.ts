@@ -959,7 +959,16 @@ export function zenMove(
   return { key: action === "later" && next === current ? null : next.key, later: [...deferred] };
 }
 
+type AgendaSelection =
+  | "all"
+  | "project"
+  | "thread"
+  | Pick<EnvironmentThreadShell, "environmentId" | "projectId">;
 interface ZenReading {
+  readonly agendaScope?: AgendaSelection;
+  readonly agendaHost?: EnvironmentId | null;
+  readonly agendaDigest?: boolean;
+  readonly replies?: Readonly<Record<string, string>>;
   readonly delivery?: Readonly<Record<string, { option: string; state: "unconfirmed" | "failed" }>>;
   readonly viewed?: readonly string[];
   readonly cursor: ZenCursor;
@@ -1021,6 +1030,18 @@ export function createZenReadingStore(
       };
     },
     snapshot: () => value,
+    setAgendaHost: (agendaHost: EnvironmentId | null) =>
+      change((state) => ({ ...state, agendaHost })),
+    setAgendaDigest: (agendaDigest: boolean) => change((state) => ({ ...state, agendaDigest })),
+    setAgendaScope: (agendaScope: AgendaSelection) =>
+      change((state) => ({ ...state, agendaScope })),
+    reply: (key: string, text: string) =>
+      change((state) => {
+        const replies = { ...state.replies };
+        if (text === "") delete replies[key];
+        else replies[key] = text;
+        return { ...state, replies };
+      }),
     move: (cursor: ZenCursor) => change((state) => ({ ...state, cursor })),
     viewed: (key: string) =>
       change((state) => ({

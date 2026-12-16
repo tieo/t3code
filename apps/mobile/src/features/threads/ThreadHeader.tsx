@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
@@ -57,7 +58,7 @@ export function ThreadHeader(props: {
   const actions: AppBarAction[] = [];
   if (!props.draft) {
     actions.push({
-      accessibilityLabel: gt`Opens the Zen overview`,
+      accessibilityLabel: Platform.OS === "android" ? gt`Agenda` : gt`Opens the Zen overview`,
       icon: "water.waves",
       iconScale: 20 / 24,
       separateBackground: false,

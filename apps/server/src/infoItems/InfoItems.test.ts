@@ -1,6 +1,11 @@
+import * as Option from "effect/Option";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ThreadId } from "@t3tools/contracts";
+import { extractAgenda } from "../agenda/Extraction.ts";
+import { EnvironmentId, ProjectId, MessageId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -41,6 +46,86 @@ const inMinutes = (minutes: number) =>
   DateTime.now.pipe(Effect.map((now) => DateTime.formatIso(DateTime.add(now, { minutes }))));
 
 it.layer(layer)("InfoItems", (it) => {
+  it.effect("Agenda resolves one exact user message only while its thread is accessible", () =>
+    Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("agenda-source");
+      const messageId = MessageId.make("agenda-message");
+      const at = yield* nowIso;
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+      (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+      VALUES (${threadId},'project','Agenda','codex','default','default',${at},${at},'{}')`;
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+      (message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+      VALUES (${messageId},${threadId},'user',0,${at},${at},${JSON.stringify({ text: "a".repeat(1500) })})`;
+      const open = yield* OpenItems.OpenItems;
+      const { itemId: requestId } = yield* open.create({
+        text: "Verify",
+        kind: "request",
+        askerThreadId: threadId,
+        sourceMessageId: messageId,
+      });
+      const input = { requestId, threadId, messageId, sourceRevision: null };
+      assert.strictEqual((yield* infos.agendaSource(input))?.length, 1200);
+      assert.isNull(yield* infos.agendaSource({ ...input, threadId: worker }));
+      assert.isNull(yield* infos.agendaSource({ ...input, messageId: MessageId.make("other") }));
+      yield* open.moveThread({ from: threadId, to: worker });
+      assert.strictEqual((yield* infos.agendaSource(input))?.length, 1200);
+      assert.isNull(yield* infos.agendaSource({ ...input, threadId: worker }));
+      yield* sql`INSERT INTO agenda_intake (thread_id,message_id,role,sequence,created_at,revision)
+        VALUES (${threadId},${messageId},'user',42,${at},${at})`;
+      assert.isNull(yield* infos.agendaSource(input));
+      assert.strictEqual(
+        (yield* infos.agendaSource({ ...input, sourceRevision: 42 }))?.length,
+        1200,
+      );
+      yield* sql`UPDATE orchestration_v2_projection_threads SET deleted_at=${at} WHERE thread_id=${threadId}`;
+      assert.isNull(yield* infos.agendaSource({ ...input, sourceRevision: 42 }));
+      yield* open.close({ itemId: requestId, resolution: "done" });
+    }),
+  );
+
+  it.effect(
+    "Agenda pages every request and keeps standalone choices and unseen closed receipts",
+    () =>
+      Effect.gen(function* () {
+        const infos = yield* InfoItems.InfoItems;
+        const open = yield* OpenItems.OpenItems;
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO open_items (item_id,text,kind,asker_thread_id,created_at)
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<205)
+        SELECT 'open-item:agenda-'||i,'Study '||i,'request',${asker},'2026-01-01T00:00:00Z' FROM n`;
+        const request = yield* open.create({
+          text: "Verify build",
+          kind: "request",
+          askerThreadId: asker,
+        });
+        const decision = yield* infos.tell({
+          threadId: asker,
+          input: { kind: "decide", text: "Build or plan?", options: ["Build", "Plan"] },
+        });
+        const result = yield* infos.tell({
+          threadId: asker,
+          input: { kind: "result", text: "Verified", about: request.itemId },
+        });
+        yield* open.close({ itemId: request.itemId, resolution: "done" });
+        const pages = yield* infos.subscribeAgenda().pipe(
+          Stream.takeUntil((page) => page.complete),
+          Stream.runCollect,
+        );
+        const rows = Array.from(pages).flatMap((page) => page.items);
+        assert.isTrue(Array.from(pages).length > 1);
+        assert.isTrue(rows.some((row) => row.id === "open-item:agenda-205"));
+        assert.isTrue(rows.some((row) => row.id === decision.itemId));
+        assert.strictEqual(rows.find((row) => row.id === result.itemId)?.original, "Verify build");
+        assert.isFalse(rows.some((row) => row.id === request.itemId));
+        yield* infos.markSeen([result.itemId]);
+        yield* infos.markDone([decision.itemId]);
+        yield* sql`DELETE FROM open_items WHERE item_id LIKE 'open-item:agenda-%'`;
+      }),
+  );
+
   it.effect("reads only the requested live decision without answering it", () =>
     Effect.gen(function* () {
       const infos = yield* InfoItems.InfoItems;
@@ -480,6 +565,10 @@ it.layer(layer)("InfoItems", (it) => {
           options: ["Tonight", "Later"],
         },
       });
+      const refused = yield* infos
+        .answer(told.itemId, { option: "Tonight" }, { threadId: asker, attachments: [] })
+        .pipe(Effect.flip);
+      assert.strictEqual(refused._tag, "InfoItemRefusedError");
       const picked = yield* infos.answer(told.itemId, { option: "Tonight" });
       assert.deepStrictEqual(picked, {
         threadId: worker,
@@ -568,6 +657,213 @@ it.layer(layer)("InfoItems", (it) => {
         live.map((item) => item.text),
         ["Step 12"],
       );
+    }),
+  );
+
+  it.effect(
+    "Agenda retains the card identities and separates delivery, waiting and verification",
+    () =>
+      Effect.gen(function* () {
+        const infos = yield* InfoItems.InfoItems;
+        const open = yield* OpenItems.OpenItems;
+        const threadId = ThreadId.make("parity-owner");
+        const snapshot = (includeLapsedSecrets = true, owner = threadId) =>
+          infos.subscribeAgenda({ includeLapsedSecrets }).pipe(
+            Stream.takeUntil((page) => page.complete),
+            Stream.runCollect,
+            Effect.map((pages) =>
+              Array.from(pages)
+                .flatMap((page) => page.items)
+                .filter((item) => item.threadId === owner),
+            ),
+          );
+        const { itemId: about } = yield* open.create({
+          text: "Verify export",
+          kind: "request",
+          askerThreadId: asker,
+          blockedOnThreadId: threadId,
+        });
+        const waitUntil = yield* inMinutes(45);
+        yield* open.progress({
+          itemId: about,
+          byThreadId: threadId,
+          note: "Paused pending approval",
+          waitUntil,
+        });
+        const eta = yield* inMinutes(15);
+        const status = yield* infos.tell({
+          threadId,
+          input: { kind: "status", text: "Verify export", eta, etaKind: "known" },
+        });
+        const decision = yield* infos.tell({
+          threadId,
+          input: { kind: "decide", text: "Which output?", options: ["PDF", "HTML"], about },
+        });
+        const action = yield* infos.tell({
+          threadId,
+          input: { kind: "act", text: "Verify export", url: "https://example.org/export" },
+        });
+        const receipt = yield* infos.tell({
+          threadId,
+          input: { kind: "result", text: "Export created", about, zenContext: "Requested export" },
+        });
+        const failure = yield* infos.tell({
+          threadId,
+          input: { kind: "failure", text: "Preview failed", zenContext: "Preview requested" },
+        });
+        yield* infos.recordLapsedSecret({ threadId, label: "Resume sign-in" });
+        yield* infos.markDelivered([action.itemId, receipt.itemId]);
+        yield* infos.markSeen([decision.itemId]);
+        const cards = (yield* infos.listLive()).items.filter((item) => item.threadId === threadId);
+        assert.lengthOf(cards, 6);
+        const legacy = yield* snapshot(false);
+        assert.isFalse(legacy.some((row) => row.kind === "secret"));
+        assert.lengthOf(legacy, 6);
+        const rows = yield* snapshot();
+        assert.deepStrictEqual(
+          rows.map((row) => row.id).sort(),
+          [about, ...cards.map((item) => item.itemId)].sort(),
+        );
+        for (const card of cards) {
+          const row = rows.find((item) => item.id === card.itemId)!;
+          assert.strictEqual(row.kind, card.kind);
+          assert.strictEqual(row.cardState, card.state);
+          assert.deepStrictEqual(row.options, card.options ?? null);
+          assert.strictEqual(row.url, card.url ?? null);
+          assert.strictEqual(row.eta, card.eta);
+          assert.strictEqual(row.etaKind, card.etaKind);
+        }
+        const request = rows.find((row) => row.id === about)!;
+        assert.strictEqual(request.waitUntil, waitUntil);
+        assert.strictEqual(request.progress, "Paused pending approval");
+        assert.isNull(request.messageId);
+        yield* infos.markSeen([receipt.itemId]);
+        const remaining = yield* snapshot();
+        assert.isFalse(remaining.some((row) => row.id === receipt.itemId));
+        assert.strictEqual(remaining.find((row) => row.id === about)?.requestState, "open");
+        assert.isTrue(remaining.some((row) => row.id === failure.itemId));
+        yield* infos.endLapsedSecrets(threadId);
+        yield* infos.markSeen([failure.itemId]);
+        yield* infos.markDone([action.itemId]);
+        yield* infos.answer(decision.itemId, { option: "PDF" });
+        const attempt = () =>
+          snapshot().pipe(Effect.map((items) => items.find((row) => row.id === decision.itemId)));
+        assert.strictEqual((yield* attempt())?.deliveryFailures, 0);
+        yield* infos.settleDelivery(decision.itemId, false);
+        assert.strictEqual((yield* attempt())?.deliveryFailures, 1);
+        yield* infos.settleDelivery(decision.itemId, true);
+        assert.isUndefined(yield* attempt());
+        const answered = (yield* infos.listLive()).items.find(
+          (card) => card.itemId === decision.itemId,
+        );
+        assert.strictEqual(answered?.answer, "PDF");
+        yield* infos.tell({ threadId, input: { kind: "status", text: "Finished", ended: true } });
+        assert.deepStrictEqual(
+          (yield* snapshot()).map((row) => row.id),
+          [about],
+        );
+        const successor = ThreadId.make("parity-successor");
+        yield* open.progress({
+          itemId: about,
+          byThreadId: threadId,
+          blockedOnThreadId: successor,
+          note: "Review approved PDF before publishing",
+          waitUntil,
+          waitingFor: "User release",
+        });
+        assert.deepStrictEqual(yield* snapshot(), []);
+        const transferred = yield* snapshot(true, successor);
+        assert.lengthOf(transferred, 1);
+        assert.strictEqual(transferred[0]?.threadId, successor);
+        assert.strictEqual(transferred[0]?.requestThreadId, asker);
+        assert.strictEqual(transferred[0]?.waitingFor, "User release");
+        assert.strictEqual(transferred[0]?.waitUntil, waitUntil);
+        assert.strictEqual(transferred[0]?.requestState, "open");
+        yield* open.close({ itemId: about, resolution: "done" });
+        assert.deepStrictEqual(yield* snapshot(true, successor), []);
+        assert.strictEqual(status.eta, eta);
+      }),
+  );
+
+  it.effect("Agenda separates explicit queue holds from unmarked and released runs", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const infos = yield* InfoItems.InfoItems;
+      const at = yield* nowIso;
+      const threadId = ThreadId.make("held-owner");
+      yield* sql`INSERT INTO orchestration_v2_projection_threads
+        (thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+        VALUES (${threadId},'project','Paused export','codex','default','default',${at},${at},'{}')`;
+      const snapshot = () =>
+        infos.subscribeAgenda({ includeHeldRuns: true }).pipe(
+          Stream.takeUntil((p) => p.complete),
+          Stream.runCollect,
+          Effect.map((pages) =>
+            Array.from(pages)
+              .flatMap((page) => page.items)
+              .filter((item) => item.threadId === threadId),
+          ),
+        );
+      for (const [id, n, fields] of [
+        ["pending", 1, {}],
+        ["hold", 2, { queueHeld: true, queueHeldAt: at, queueHoldReason: "stop" }],
+      ] as const) {
+        yield* sql`INSERT INTO orchestration_v2_projection_runs(run_id,thread_id,ordinal,provider,provider_instance_id,status,requested_at,payload_json)
+        VALUES (${id},${threadId},${n},'codex','codex','queued',${at},${JSON.stringify(fields)})`;
+      }
+      const held = yield* snapshot();
+      assert.deepStrictEqual(
+        held.map((item) => [item.id, item.kind, item.text]),
+        [["held:hold", "held", "Paused export"]],
+      );
+      const ready = yield* Deferred.make<void>();
+      const changes = yield* Effect.forkChild(
+        infos.subscribeAgenda({ includeHeldRuns: true }).pipe(
+          Stream.tap((page) => (page.complete ? Deferred.succeed(ready, undefined) : Effect.void)),
+          Stream.filter((page) => !page.reset),
+          Stream.take(1),
+          Stream.runCollect,
+        ),
+      );
+      yield* Deferred.await(ready);
+      yield* infos.notifyAgenda();
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json='{"queueHeld":false}' WHERE run_id='hold'`;
+      yield* infos.notifyAgenda();
+      const [removed] = yield* Fiber.join(changes);
+      assert.deepStrictEqual(removed?.removed, ["held:hold"]);
+      assert.deepStrictEqual(yield* snapshot(), []);
+      yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE thread_id=${threadId}`;
+    }),
+  );
+
+  it.effect("Agenda follows a request change and retires only that identity", () =>
+    Effect.gen(function* () {
+      const open = yield* OpenItems.OpenItems;
+      const infos = yield* InfoItems.InfoItems;
+      const ready = yield* Deferred.make<void>();
+      const changed = yield* Deferred.make<void>();
+      const events = yield* Effect.forkChild(
+        infos.subscribeAgenda().pipe(
+          Stream.tap((page) => Deferred.succeed(page.reset ? ready : changed, undefined)),
+          Stream.take(3),
+          Stream.runCollect,
+        ),
+      );
+      yield* Deferred.await(ready);
+      const { itemId } = yield* open.create({
+        text: "Verify deployment",
+        kind: "request",
+        askerThreadId: asker,
+      });
+      yield* Deferred.await(changed);
+      yield* open.close({ itemId, resolution: "done" });
+      const [, added, removed] = yield* Fiber.join(events);
+      assert.deepStrictEqual(
+        added?.items.map((item) => item.id),
+        [itemId],
+      );
+      assert.deepStrictEqual(removed?.removed, [itemId]);
+      assert.isFalse(removed?.reset);
     }),
   );
 
@@ -1382,4 +1678,236 @@ it.effect("newer routine reports cannot evict a decision or an answer while it i
     assert.strictEqual(reading?.state, "seen");
     assert.strictEqual(reading?.zenContext, "Did the retry pass?");
   }).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "Agenda reviews only a current scoped span and commits one reversible decision per version",
+  () =>
+    Effect.gen(function* () {
+      const directory = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+        prefix: "candidate-review-",
+      });
+      const database = SqlitePersistence.layerFromPath(
+        (yield* Path.Path).join(directory, "statev2.sqlite"),
+      );
+      const services = InfoItems.layer.pipe(
+        Layer.provideMerge(OpenItems.layer),
+        Layer.provideMerge(Layer.merge(database, NodeCrypto.layer)),
+      );
+      const { scope, ref, create, a } = yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const infos = yield* InfoItems.InfoItems;
+
+        const at = yield* nowIso;
+        const environmentId = EnvironmentId.make("local");
+        const scope = { environmentId, projectId: ProjectId.make("project"), threadId: asker };
+        const messageId = MessageId.make("source");
+        const text = "🧪. Fix app.ts. Keep drafts.";
+        yield* sql`INSERT INTO projection_projects(project_id,title,workspace_root,created_at,updated_at,scripts_json) VALUES ('project','Same','/a',${at},${at},'[]'),('second','Same','/b',${at},${at},'[]')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+ VALUES (${asker},'project','Agenda','codex','default','default',${at},${at},'{}')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+ VALUES (${messageId},${asker},'user',0,${at},${at},${JSON.stringify({ text })})`;
+        yield* sql`INSERT INTO agenda_intake(thread_id,message_id,role,sequence,created_at,revision,extractor_version,extraction_json)
+ VALUES (${asker},${messageId},'user',42,${at},${at},1,${JSON.stringify(extractAgenda("user", text))})`;
+        const { readCandidates: read, decideCandidate: decide } = infos;
+        const page = yield* read(environmentId, { scope });
+        assert.lengthOf(page.items, 2);
+        const ref = page.items[0]!.ref;
+        assert.isNull(page.source);
+        const mismatched = { ...ref, extractorVersion: ref.extractorVersion + 1 };
+        yield* read(environmentId, { scope, ref: mismatched }).pipe(Effect.flip);
+        yield* decide(environmentId, { ref: mismatched, version: 0, action: "create" }).pipe(
+          Effect.flip,
+        );
+        assert.strictEqual((yield* read(environmentId, { scope, ref })).source, "Fix app.ts.");
+        for (const invalid of [
+          { ...scope, threadId: worker },
+          { ...scope, projectId: ProjectId.make("other") },
+          { ...scope, environmentId: EnvironmentId.make("other") },
+        ]) {
+          yield* read(environmentId, { scope: invalid, ref }).pipe(Effect.flip);
+          yield* read(environmentId, { scope: invalid, after: { ...ref, window: scope } }).pipe(
+            Effect.flip,
+          );
+        }
+        assert.isNull((yield* read(environmentId, { scope, ref, metadataOnly: true })).source);
+        const ready = yield* Deferred.make<void>();
+        const events = yield* Effect.forkChild(
+          infos.watchCandidates(environmentId, scope).pipe(
+            Stream.tap(() => Deferred.succeed(ready, undefined)),
+            Stream.take(2),
+            Stream.runCollect,
+          ),
+        );
+        yield* Deferred.await(ready);
+        yield* infos.notifyAgenda();
+        yield* sql`INSERT INTO agenda_intake(thread_id,message_id,role,sequence,created_at,revision,extractor_version,extraction_json)
+        VALUES (${worker},'unrelated','user',400,${at},${at},1,${JSON.stringify(extractAgenda("user", text))})`;
+        yield* infos.notifyAgenda();
+        const create = { ref, version: 0, action: "create" } as const;
+        yield* sql`CREATE TRIGGER reject_review BEFORE INSERT ON agenda_reviews BEGIN SELECT RAISE(ABORT,'no receipt'); END`;
+        yield* decide(environmentId, create).pipe(Effect.flip);
+        assert.lengthOf(yield* sql`SELECT * FROM open_items`, 0);
+        yield* sql`DROP TRIGGER reject_review`;
+        const [a, b] = yield* Effect.all(
+          [decide(environmentId, create), decide(environmentId, create)],
+          { concurrency: 2 },
+        );
+        assert.deepStrictEqual(a, b);
+        assert.deepStrictEqual(yield* Fiber.join(events), [1, 2]);
+        yield* sql`DELETE FROM agenda_intake WHERE thread_id=${worker}`;
+        return { scope, ref, create, a };
+      }).pipe(Effect.provide(Layer.fresh(services)));
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const infos = yield* InfoItems.InfoItems;
+        const open = yield* OpenItems.OpenItems;
+        const { readCandidates: read, decideCandidate: decide } = infos;
+        const { environmentId } = scope;
+        const at = yield* nowIso;
+        assert.deepStrictEqual(yield* decide(environmentId, create), a);
+        const pointer = {
+          threadId: asker,
+          messageId: ref.messageId,
+          requestId: a.target!,
+          sourceRevision: ref.sequence,
+        };
+        assert.strictEqual(yield* infos.agendaSource(pointer), "Fix app.ts.");
+        assert.lengthOf(yield* sql`SELECT * FROM open_items`, 1);
+        yield* decide(environmentId, { ...create, action: "dismiss" }).pipe(Effect.flip);
+        yield* decide(environmentId, { ref, version: 1, action: "drop-created" });
+        assert.lengthOf(yield* sql`SELECT * FROM open_items WHERE closed_at IS NULL`, 0);
+        yield* decide(environmentId, create).pipe(Effect.flip);
+        const { itemId } = yield* open.create({
+          text: "Existing",
+          kind: "request",
+          askerThreadId: asker,
+        });
+        const other = yield* open.create({
+          text: "Unrelated",
+          kind: "request",
+          askerThreadId: worker,
+        });
+        yield* decide(environmentId, {
+          ref,
+          version: 2,
+          action: "attach",
+          target: other.itemId,
+        }).pipe(Effect.flip);
+        yield* decide(environmentId, { ref, version: 2, action: "attach", target: itemId });
+        yield* decide(environmentId, { ref, version: 3, action: "undo" });
+        assert.lengthOf(yield* sql`SELECT * FROM open_items WHERE closed_at IS NULL`, 2);
+        yield* decide(environmentId, { ref, version: 4, action: "dismiss" });
+        yield* decide(environmentId, { ref, version: 5, action: "undo" });
+        yield* sql`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<25)
+      INSERT INTO open_items(item_id,text,kind,asker_thread_id,created_at)
+      SELECT 'open-item:batch'||i,'Task '||i,'request',${asker},${at} FROM n`;
+        const firstTargets = yield* read(environmentId, { scope, ref });
+        assert.lengthOf(firstTargets.targets, 20);
+        const older = yield* read(environmentId, {
+          scope,
+          ref,
+          targetAfter: firstTargets.targetNext!,
+        });
+        assert.lengthOf(older.targets, 6);
+        assert.strictEqual(
+          new Set([...older.targets, ...firstTargets.targets].map((t) => t.itemId)).size,
+          26,
+        );
+        yield* read(environmentId, { scope, ref, targetAfter: other.itemId }).pipe(Effect.flip);
+        const second = (yield* read(environmentId, { scope })).items[1]!.ref;
+        const sibling = yield* decide(environmentId, { ref: second, version: 0, action: "create" });
+        yield* sql`UPDATE open_items SET last_progress_at=${at} WHERE item_id=${sibling.target!}`;
+        yield* decide(environmentId, { ref: second, version: 1, action: "drop-created" }).pipe(
+          Effect.flip,
+        );
+        yield* sql`UPDATE agenda_intake SET sequence=43`;
+        assert.isNull(yield* infos.agendaSource({ ...pointer, sourceRevision: 43 }));
+        yield* decide(environmentId, { ref, version: 6, action: "create" }).pipe(Effect.flip);
+        yield* read(environmentId, { scope, ref }).pipe(Effect.flip);
+        assert.strictEqual((yield* read(environmentId, { scope })).items[0]?.version, 0);
+        yield* sql`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<205)
+      INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+      SELECT 'page:'||i,${asker},'assistant',0,${at},${at},'{"text":"I will check."}' FROM n`;
+        yield* sql`INSERT INTO agenda_intake(thread_id,message_id,role,sequence,created_at,revision,extractor_version,extraction_json)
+      SELECT thread_id,message_id,role,100+row_number() OVER(ORDER BY message_id),created_at,updated_at,1,${JSON.stringify(extractAgenda("assistant", "I will check."))} FROM orchestration_v2_projection_messages WHERE message_id LIKE 'page:%'`;
+        const seen = new Set<string>();
+        let page = yield* read(environmentId, { scope });
+        for (let i = 0; i < 12; i++) {
+          assert.isNull(page.source);
+          for (const row of page.items) seen.add(row.ref.sequence + "." + row.ref.start);
+          if (!page.next) break;
+          page = yield* read(environmentId, { scope, after: page.next });
+        }
+        assert.isNull(page.next);
+        assert.strictEqual(seen.size, 207);
+        yield* sql`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json)
+ VALUES (${worker},'second','Agenda','codex','default','default',${at},${at},'{}')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json)
+ VALUES ('external',${worker},'user',0,${at},${at},'{"text":"Check the other project."}')`;
+        yield* sql`INSERT INTO agenda_intake(thread_id,message_id,role,sequence,created_at,revision,extractor_version,extraction_json)
+ VALUES (${worker},'external','user',500,${at},${at},1,${JSON.stringify(extractAgenda("user", "Check the other project."))})`;
+        const project = { ...scope, threadId: null };
+        const all = { ...project, projectId: null };
+        const global = yield* read(environmentId, { scope: all });
+        const local = yield* read(environmentId, { scope: project });
+        assert.lengthOf(global.items, 20);
+        assert.strictEqual(global.items[0]?.ref.threadId, worker);
+        assert.strictEqual(global.items[0]?.ref.projectId, "second");
+        assert.deepStrictEqual(global.items[1]?.ref, local.items[0]?.ref);
+        assert.isNull(global.source);
+        assert.lengthOf(global.targets, 0);
+        const remote = global.items[0]!.ref;
+        yield* read(environmentId, { scope: all, ref: remote }).pipe(Effect.flip);
+        assert.strictEqual(
+          (yield* read(environmentId, { scope: remote, ref: remote })).source,
+          "Check the other project.",
+        );
+        yield* read(environmentId, { scope: project, after: global.next! }).pipe(Effect.flip);
+        yield* read(environmentId, { scope, after: local.next! }).pipe(Effect.flip);
+        yield* read(environmentId, { scope: all, after: local.next! }).pipe(Effect.flip);
+        yield* read(environmentId, { scope: { ...scope, projectId: null } }).pipe(Effect.flip);
+        const revision = Effect.fn("test.scopeRevision")(function* (
+          window: typeof all | typeof project,
+        ) {
+          return yield* infos
+            .watchCandidates(environmentId, window)
+            .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
+        });
+        const beforeAll = yield* revision(all);
+        const beforeProject = yield* revision(project);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET title='Renamed' WHERE thread_id=${worker}`;
+        assert.strictEqual(yield* revision(project), beforeProject);
+        assert.strictEqual(yield* revision(all), beforeAll + 1);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET project_id='project' WHERE thread_id=${worker}`;
+        assert.strictEqual(yield* revision(project), beforeProject + 1);
+        yield* read(environmentId, { scope: remote, ref: remote }).pipe(Effect.flip);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET project_id='second' WHERE thread_id=${worker}`;
+        assert.strictEqual(yield* revision(project), beforeProject + 2);
+        yield* sql`UPDATE projection_projects SET deleted_at=${at} WHERE project_id='second'`;
+        yield* decide(environmentId, { ref: remote, version: 0, action: "create" }).pipe(
+          Effect.flip,
+        );
+        assert.deepStrictEqual((yield* read(environmentId, { scope: all })).items, local.items);
+        const subscribed = yield* Deferred.make<void>();
+        const rejected = yield* Effect.forkChild(
+          infos.watchCandidates(environmentId, scope).pipe(
+            Stream.tap(() => Deferred.succeed(subscribed, undefined)),
+            Stream.runDrain,
+            Effect.flip,
+          ),
+        );
+        yield* Deferred.await(subscribed);
+        yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at=${at}`;
+        yield* infos.notifyAgenda();
+        assert.strictEqual((yield* Fiber.join(rejected))._tag, "InfoItemsError");
+        yield* decide(environmentId, {
+          ref: page.items[0]!.ref,
+          version: 0,
+          action: "create",
+        }).pipe(Effect.flip);
+        yield* read(environmentId, { scope }).pipe(Effect.flip);
+      }).pipe(Effect.provide(Layer.fresh(services)));
+    }).pipe(Effect.provide(NodeServices.layer)),
 );

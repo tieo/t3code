@@ -137,7 +137,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     var(--sidebar-content-inset) + 0.5rem - (var(--workspace-titlebar-control-size) - 1rem) / 2
   );
   --workspace-controls-left: calc(env(safe-area-inset-left) + var(--workspace-controls-left-inset));
-  --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
+  --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem + var(--agenda-width, 0px));
   --workspace-native-controls-inset: 0px;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --chat-content-max-width: 46rem;
@@ -166,13 +166,20 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@media (width >= 48rem) {
+  :root:has([data-agenda-panel]) {
+    --agenda-width: min(35vw, 27rem);
+  }
+}
+
 .wco {
   --native-titlebar-height: env(titlebar-area-height, 0px);
   --workspace-topbar-height: max(40px, env(titlebar-area-height, 52px));
   --workspace-controls-top: env(titlebar-area-y, 0px);
   --workspace-controls-left: calc(env(titlebar-area-x, 0px) + var(--workspace-controls-left-inset));
   --workspace-controls-right: calc(
-    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
+    100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem +
+      var(--agenda-width, 0px)
   );
   --workspace-native-controls-inset: calc(
     100vw - env(titlebar-area-width, 100vw) - env(titlebar-area-x, 0px) + 0.75rem
@@ -1202,6 +1209,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    to the safe area. */
 @utility pt-safe {
   padding-top: max(env(safe-area-inset-top), 0px);
+}
+@utility mb-safe {
+  margin-bottom: env(safe-area-inset-bottom);
 }
 @utility pb-safe {
   padding-bottom: max(env(safe-area-inset-bottom), 0px);

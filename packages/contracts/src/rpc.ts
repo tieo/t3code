@@ -562,6 +562,14 @@ import {
   InfoItemsAnswerInput,
   InfoItemsError,
   InfoItemsItemInput,
+  AgendaPage,
+  AgendaSubscribeInput,
+  AgendaCandidateScope,
+  AgendaCandidateRead,
+  AgendaCandidatePage,
+  AgendaCandidateDecision,
+  AgendaCandidateReceipt,
+  AgendaSourceInput,
   InfoItemsLiveEvent,
   InfoItemsMarkInput,
   InfoItemsSubscribeInput,
@@ -793,6 +801,11 @@ export const WS_METHODS = {
   openItemsSubscribe: "openItems.subscribe",
   openItemsClose: "openItems.close",
   openItemsReopen: "openItems.reopen",
+  agendaCandidateWatch: "agenda.candidateWatch",
+  agendaCandidateRead: "agenda.candidateRead",
+  agendaCandidateDecide: "agenda.candidateDecide",
+  agendaSource: "agenda.source",
+  agendaSubscribe: "agenda.subscribe",
   infoItemsSubscribe: "infoItems.subscribe",
   infoItemsMarkDelivered: "infoItems.markDelivered",
   infoItemsMarkSeen: "infoItems.markSeen",
@@ -2920,6 +2933,35 @@ const WsOpenItemsReopenRpc = Rpc.make(WS_METHODS.openItemsReopen, {
 
 const infoItemsError = Schema.Union([InfoItemsError, EnvironmentAuthorizationError]);
 
+const WsAgendaCandidateWatchRpc = Rpc.make(WS_METHODS.agendaCandidateWatch, {
+  payload: AgendaCandidateScope,
+  success: Schema.Int,
+  stream: true,
+  error: infoItemsError,
+});
+const WsAgendaCandidateReadRpc = Rpc.make(WS_METHODS.agendaCandidateRead, {
+  payload: AgendaCandidateRead,
+  success: AgendaCandidatePage,
+  error: infoItemsError,
+});
+const WsAgendaCandidateDecideRpc = Rpc.make(WS_METHODS.agendaCandidateDecide, {
+  payload: AgendaCandidateDecision,
+  success: AgendaCandidateReceipt,
+  error: infoItemsError,
+});
+const WsAgendaSourceRpc = Rpc.make(WS_METHODS.agendaSource, {
+  payload: AgendaSourceInput,
+  success: Schema.NullOr(Schema.String),
+  error: infoItemsError,
+});
+
+const WsAgendaSubscribeRpc = Rpc.make(WS_METHODS.agendaSubscribe, {
+  payload: AgendaSubscribeInput,
+  success: AgendaPage,
+  error: infoItemsError,
+  stream: true,
+});
+
 const WsInfoItemsSubscribeRpc = Rpc.make(WS_METHODS.infoItemsSubscribe, {
   payload: InfoItemsSubscribeInput,
   success: InfoItemsLiveEvent,
@@ -3194,6 +3236,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsOpenItemsSubscribeRpc,
   WsOpenItemsCloseRpc,
   WsOpenItemsReopenRpc,
+  WsAgendaCandidateWatchRpc,
+  WsAgendaCandidateReadRpc,
+  WsAgendaCandidateDecideRpc,
+  WsAgendaSourceRpc,
+  WsAgendaSubscribeRpc,
   WsInfoItemsSubscribeRpc,
   WsInfoItemsMarkDeliveredRpc,
   WsInfoItemsMarkSeenRpc,

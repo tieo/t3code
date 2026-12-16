@@ -1,3 +1,4 @@
+import { Platform } from "nitro-ui-core";
 import { msg } from "gt-i18n";
 import { createStackNavigator } from "nitro-ui-navigation";
 
@@ -54,6 +55,7 @@ import { WorkflowsScreen } from "../features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "../features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "../features/workflows/WorkflowStepScreen.tsx";
 import { ZenEtaHistorySheet } from "../features/zen/ZenEtaHistorySheet.tsx";
+import { AgendaReviewScreen, AgendaSuggestionsScreen } from "../features/zen/AgendaScreen.tsx";
 import { ZenOverviewScreen } from "../features/zen/ZenOverviewScreen.tsx";
 import type { MessageResolver } from "../i18n/messages.ts";
 import type { DetailRoutes } from "../routes.ts";
@@ -281,11 +283,19 @@ export function detailScreens(m: MessageResolver) {
         getId={({ params }) => `${params.environmentId}:${params.runId}`}
         options={({ route }) => ({ title: route.params.title })}
       />
+      <DetailStack.Screen name="AgendaSuggestions" component={AgendaSuggestionsScreen} />
+      <DetailStack.Screen name="AgendaReview" component={AgendaReviewScreen} />
       <DetailStack.Screen
         name="ZenOverview"
         component={ZenOverviewScreen}
         getId={() => "ZenOverview"}
-        options={{ title: m(msg({ context: "screen title, the Zen overview" })`Zen`) }}
+        options={{
+          title: m(
+            Platform.OS === "android"
+              ? msg("Agenda")
+              : msg({ context: "screen title, the Zen overview" })`Zen`,
+          ),
+        }}
       />
       <DetailStack.Screen
         name="ZenEtaHistory"

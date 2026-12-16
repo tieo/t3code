@@ -1,4 +1,7 @@
 import {
+  type AgendaCandidateRead,
+  type AgendaCandidateDecision,
+  MessageId,
   EnvironmentId,
   type InfoItemId,
   OpenItemId,
@@ -6,9 +9,29 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import { mFallback } from "gt-i18n";
+import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
+import {
+  createAgendaAtom,
+  createCandidateSession,
+  suggestionControls,
+  agendaDetail,
+  agendaSecret,
+  agendaVisualIndex,
+  agendaAnswer,
+  agendaSubmission,
+  reviewQueue,
+  reviewStep,
+  agendaView,
+  filterAgenda,
+  agendaProjectOptions,
+  agendaHosts,
+  agendaCandidateScopes,
+  type AgendaRow,
+} from "./agenda.ts";
 import type { ClientInfoItem } from "./infoItems.ts";
 import {
   createZenOverviewDeriver,
@@ -68,11 +91,11 @@ function thread(id: string, patch: Partial<ZenOverviewThread> = {}): ZenOverview
   };
 }
 
-const request = (kind: "user_input" | "command_approval", createdAt: string, extra = {}) => ({
+const request = (kind: "user_input" | "command", createdAt: string, extra = {}) => ({
   source: {
     pendingRuntimeRequest: {
       id: RuntimeRequestId.make(`request-${createdAt}`),
-      kind: kind as never,
+      kind,
       createdAt: DateTime.makeUnsafe(createdAt),
       ...extra,
     },
@@ -136,7 +159,7 @@ function mockWorld() {
     thread("refund"),
     thread("release", {
       hasPendingApprovals: true,
-      ...request("command_approval", at("14:11"), { prompt: "Run a command" }),
+      ...request("command", at("14:11"), { prompt: "Run a command" }),
     }),
     thread("zen11", {
       hasPendingUserInput: true,
@@ -955,6 +978,10 @@ it("keeps a native edit made before storage responds and retains the other draft
     () => initial.promise,
     async (text) => written.resolve(text),
   );
+  const pinned = { environmentId: env, projectId: ProjectId.make("pinned") };
+  store.setAgendaScope(pinned);
+  store.setAgendaDigest(true);
+  store.setAgendaHost(env);
   store.choose("machine", "Rear");
   initial.resolve(
     JSON.stringify({
@@ -965,6 +992,9 @@ it("keeps a native edit made before storage responds and retains the other draft
   expect(JSON.parse(await written.promise)).toEqual({
     cursor: { key: "machine", later: ["guide"] },
     choices: { machine: "Rear", guide: "Measure" },
+    agendaScope: pinned,
+    agendaDigest: true,
+    agendaHost: env,
   });
 });
 
@@ -1053,4 +1083,375 @@ it("omits 173 routine reports and keeps a consequential result without a trackin
   expect(zenFocus(topics([answer, info("work", { kind: "decide" })]), cursor)?.top?.type).toBe(
     "decide",
   );
+});
+
+it("Agenda keeps an unlinked choice and filters by environment plus source, even for repeated IDs", () => {
+  const a = thread("same"),
+    b = thread("sibling"),
+    c = thread("same", { environmentId: EnvironmentId.make("other") });
+  const rows = [a, b, c].map((shell): AgendaRow => ({
+    key: JSON.stringify([shell.environmentId, shell.id]),
+    id: shell.id,
+    environmentId: shell.environmentId,
+    host: "Fixture",
+    available: true,
+    kind: "decide",
+    at: NOW,
+    threadId: shell.id,
+    projectId: shell.projectId,
+    title: shell.title,
+    text: "Study build or plan?",
+    options: null,
+    url: null,
+    step: null,
+    requestState: null,
+    deliveryFailures: null,
+    jobState: null,
+    exitCode: null,
+    visuals: [],
+    sourceRevision: null,
+    progressAt: null,
+    waitUntil: null,
+    requestId: null,
+    requestThreadId: null,
+    messageId: null,
+    original: null,
+    progress: null,
+    context: null,
+    waitingFor: null,
+  }));
+  const current = { environmentId: env, threadId: a.id };
+  const view = (scope: "all" | "project" | "thread") => agendaView(rows, scope, current, [a, b]);
+  expect(view("all").visible).toEqual(rows);
+  expect(filterAgenda(rows, c.environmentId, "  pLaN ")).toEqual([rows[2]]);
+  expect(filterAgenda(rows, env, "missing")).toEqual([]);
+  const projects = agendaProjectOptions(
+    [a, c].map((t) => ({ environmentId: t.environmentId, id: t.projectId, title: "Shared" })),
+    [a, c].map((t) => ({
+      environmentId: t.environmentId,
+      environmentLabel: "Fixture",
+      isEnabled: true,
+    })),
+  );
+  const hosts = agendaHosts(
+    [a, c].map((t) => ({
+      environmentId: t.environmentId,
+      environmentLabel: "Fixture",
+      isEnabled: true,
+    })),
+  );
+  expect(agendaCandidateScopes(hosts, "all", null, null).map((f) => f.scope)).toEqual(
+    [a, c].map((t) => ({ environmentId: t.environmentId, projectId: null, threadId: null })),
+  );
+  expect(agendaCandidateScopes(hosts, "thread", a, null).map((f) => f.scope)).toEqual([
+    { environmentId: env, threadId: a.id, projectId: a.projectId },
+  ]);
+  expect(agendaCandidateScopes(hosts, "project", a, c.environmentId)).toEqual([]);
+  expect(agendaCandidateScopes(hosts, "project", null, null)).toEqual([]);
+  expect(agendaCandidateScopes(hosts, projects[1]!.scope, a, null)).toEqual([
+    { title: hosts[1]!.title, scope: { ...projects[1]!.scope, threadId: null } },
+  ]);
+  expect(projects[0]!.id).not.toBe(projects[1]!.id);
+  expect(projects[0]!.title).not.toBe(projects[1]!.title);
+  expect(agendaView(rows, projects[1]!.scope, null, [a, b, c]).visible).toEqual([rows[2]]);
+  expect(view("project").visible).toEqual(rows.slice(0, 2));
+  expect(view("thread").visible).toEqual(rows.slice(0, 1));
+  expect(
+    agendaView(rows, { environmentId: c.environmentId, projectId: c.projectId }, current, [a, b, c])
+      .visible,
+  ).toEqual([rows[2]]);
+  expect(view("all").source(rows[2]!)).toBeNull();
+  expect(view("all").source({ ...rows[0]!, available: false })).toBeNull();
+  expect(view("thread").visible[0]).toBe(rows[0]);
+  const transferred = { ...rows[0]!, requestThreadId: b.id };
+  expect(view("thread").source(transferred, true)).toBeNull();
+  expect(view("project").source(transferred, true)).toBe(b);
+  expect(view("all").source({ ...transferred, requestThreadId: a.id }, true)).toBe(a);
+  const decision = { ...rows[0]!, options: ["A", "B"] };
+  expect(
+    agendaSubmission({ ...decision, kind: "failure", deliveryFailures: 5 }, "B", "a later draft"),
+  ).toEqual({
+    itemId: decision.id,
+    retryDelivery: true,
+  });
+  expect(
+    agendaSubmission({ ...decision, kind: "status", deliveryFailures: 0 }, "A", "other"),
+  ).toBeNull();
+  expect(
+    agendaSubmission(
+      { ...decision, kind: "failure", deliveryFailures: 1, available: false },
+      "A",
+      "",
+    ),
+  ).toBeNull();
+  const visual = {
+    ...decision,
+    visuals: ["B", "A"].map((title) => ({ title, attachmentId: title, height: 300 })),
+  };
+  expect(agendaVisualIndex(visual)).toBe(1);
+  expect(agendaVisualIndex(visual, "B")).toBe(0);
+  expect(agendaVisualIndex(visual, "unrelated")).toBe(-1);
+  expect(agendaVisualIndex({ ...visual, available: false })).toBe(-1);
+  expect(agendaAnswer(decision, "A", "  first ")).toEqual({
+    itemId: decision.id,
+    option: "A",
+    note: "  first ",
+  });
+  expect(agendaAnswer(decision, undefined, "  first ")).toEqual({
+    itemId: decision.id,
+    reply: "  first ",
+  });
+  const multiline = "  First line\nSecond line  ".padEnd(4000);
+  expect(agendaAnswer(decision, undefined, multiline)?.reply).toBe(multiline);
+  expect(agendaAnswer(decision, "A", multiline)?.note).toBe(multiline);
+  expect(agendaAnswer(decision, "A", multiline + "x")).toBeNull();
+  expect(agendaAnswer(decision, undefined, " ")).toBeNull();
+  expect(agendaAnswer(decision, "C", "")).toBeNull();
+  expect(agendaAnswer({ ...decision, requestState: "closed" }, "A", "")).toBeNull();
+  expect(
+    reviewQueue([decision, rows[1]!, { ...rows[2]!, available: false }], rows[1]!.key),
+  ).toEqual([rows[1]!.key, decision.key]);
+  const receipt = { ...rows[2]!, kind: "result" as const };
+  const keys = reviewQueue([decision, rows[1]!, receipt], decision.key);
+  expect(keys).toEqual([decision.key, rows[1]!.key, receipt.key]);
+  const remaining = [decision, { ...rows[1]!, available: false }, receipt];
+  expect(reviewStep(remaining, keys, 0, 1)).toBe(2);
+  expect(reviewStep(remaining, keys, 2, -1)).toBe(0);
+  expect(reviewStep([receipt], keys, 2, -1)).toBeNull();
+  expect(reviewStep(remaining, keys, 2, 1)).toBeNull();
+});
+
+it("Agenda identifies unavailable connections independently when their host labels match", () => {
+  const registry = AtomRegistry.make();
+  const environments = ["one", "two"].map((id) => ({
+    environmentId: EnvironmentId.make(id),
+    environmentLabel: "same",
+    isEnabled: true,
+    connectionState: "offline" as const,
+  }));
+  const atom = createAgendaAtom(
+    Atom.make(environments),
+    {
+      agendaLive: () => {
+        throw new Error("offline");
+      },
+    },
+    { sessionStateAtom: () => Atom.make(AsyncResult.initial()) },
+  );
+  expect(registry.get(atom).unavailable.map((source) => source.environmentId)).toEqual([
+    "one",
+    "two",
+  ]);
+  registry.dispose();
+});
+
+it("Agenda keeps runtime gates separate from ordinary replies and rejects unverified hosts", () => {
+  const shell = thread("runtime", {
+    hasPendingUserInput: true,
+    ...request("user_input", at("09:10"), {
+      prompt: "Continue?",
+      userOnly: true,
+      inlineAnswer: { kind: "pick", live: true, questionId: "wrong", options: [] },
+    }),
+  });
+  const approval = thread("second", {
+    hasPendingApprovals: true,
+    ...request("command", at("09:11"), {
+      prompt: "Allow?",
+      inlineAnswer: { kind: "approval", live: true },
+    }),
+  });
+  const shells = [shell, approval, thread("missing", { hasPendingUserInput: true })];
+  const hosts = new Map([[env, "local"]]);
+  const all = agendaView([], "all", null, shells, hosts).visible;
+  expect(all.map((r) => r.kind)).toEqual(["approval", "secret"]);
+  expect(all[1]?.runtime?.inlineAnswer).toBeUndefined();
+  const task = {
+    kind: "command" as const,
+    taskId: "auth",
+    description: "Finish sign-in",
+    needsUserAction: true as const,
+    needsUserActionAt: NOW,
+  };
+  const marked = {
+    ...shell,
+    pendingBackgroundTasks: [task, { kind: "monitor" as const, taskId: "quiet" }],
+  };
+  const actions = agendaView([], "all", null, [marked], hosts).visible;
+  expect(actions.map((row) => row.kind)).toEqual(["act", "secret"]);
+  expect(actions[0]?.text).toBe("Finish sign-in");
+  expect(actions[0]?.runtime?.requestId).toBeUndefined();
+  expect(agendaSubmission(actions[0]!, undefined, "yes")).toBeNull();
+  expect(agendaView([], "all", null, [{ ...marked, archivedAt: NOW }], hosts).visible).toEqual([]);
+  expect(
+    agendaView([], "all", null, [{ ...marked, pendingBackgroundTasks: [] }], hosts).visible,
+  ).toHaveLength(1);
+  const retained = info(shell.id, { kind: "secret", text: "Continue?", source: "t3" });
+  const status = info(shell.id, {
+    kind: "status",
+    text: "Continue?",
+    eta: at("15:12"),
+    etaKind: "estimate",
+  });
+  const zen = derive({ threads: shells, infoItems: [retained, status], openItems: [] });
+  const zenItems = zen.sections.flatMap((section) => section.rows.flatMap((row) => row.items));
+  const unverified = zenItems.filter((item) => !item.requestId && !item.infoItem);
+  expect(unverified.map((item) => item.type)).toEqual(["question"]);
+  const { runtime, ...base } = all[1]!;
+  expect(runtime?.type).toBe("secret");
+  const cards = [retained, status].map((card): AgendaRow => ({
+    ...base,
+    kind: card.kind,
+    id: card.itemId,
+    key: JSON.stringify([env, card.itemId]),
+    cardState: card.state,
+    eta: card.eta,
+    etaKind: card.etaKind,
+  }));
+  const visible = agendaView(cards, "all", null, shells, hosts).visible;
+  expect(visible.map((row) => row.id).sort()).toEqual(
+    zenItems.flatMap((item) => item.requestId ?? item.infoItem?.itemId ?? []).sort(),
+  );
+  expect(new Set(visible.map((row) => row.key)).size).toBe(4);
+  expect(agendaSecret(all[1]!)).toBeNull();
+  expect(agendaSecret(cards[0]!)).toEqual({ environmentId: env, itemId: retained.itemId });
+  expect(agendaSecret({ ...cards[0]!, available: false })).toBeNull();
+  const detail = agendaDetail(cards[1]!, Date.parse(NOW), "en");
+  expect(detail.eta).toMatch(/^~/);
+  expect(detail.tick).toBe(zenItems.find((item) => item.infoItem?.itemId === status.itemId)?.tick);
+  expect(
+    agendaDetail({ ...cards[1]!, cardState: "done", deliveryFailures: 1 }, Date.parse(NOW)).tick,
+  ).toBeUndefined();
+  expect(all.map((row) => agendaSubmission(row, undefined, "ok"))).toEqual([null, null]);
+  expect(agendaView([], "all", null, shells, new Map()).visible).toEqual([]);
+  expect(
+    agendaView([], "thread", { environmentId: env, threadId: shell.id }, shells, hosts).visible,
+  ).toEqual([all[1]]);
+});
+
+it("keeps live suggestion windows across native stack transitions and isolates equal peer refs", async () => {
+  const second = EnvironmentId.make("second");
+  const feeds = [env, second].map((environmentId) => ({
+    title: "Fixture",
+    scope: { environmentId, projectId: null, threadId: null },
+  }));
+  const events = new Map<EnvironmentId, (value: number | null) => void>();
+  const reads: AgendaCandidateRead[] = [];
+  const writes: AgendaCandidateDecision[] = [];
+  let version = 0;
+  const ref = {
+    environmentId: env,
+    threadId: ThreadId.make("thread"),
+    projectId: ProjectId.make("project"),
+    sequence: 101,
+    start: 0,
+    messageId: MessageId.make("same"),
+    extractorVersion: 1,
+  };
+  const target = OpenItemId.make("target");
+  const session = createCandidateSession({
+    watch(scope, next) {
+      events.set(scope.environmentId, next);
+      next(0);
+      return () => events.delete(scope.environmentId);
+    },
+    async read(input) {
+      reads.push(input);
+      const { environmentId } = input.scope;
+      const current = { ...ref, environmentId, sequence: input.after ? 100 : 101 };
+      return {
+        items: [
+          {
+            ref: current,
+            at: "2026-01-01T00:00:00.000Z",
+            threadTitle: "Fixture",
+            kind: "request",
+            state: version === 1 ? "attached" : "pending",
+            version,
+            target: null,
+          },
+        ],
+        next: input.ref || input.after ? null : { ...current, window: input.scope },
+        source: input.ref && !input.metadataOnly ? environmentId : null,
+        targets: input.ref ? [{ itemId: target, text: "Target" }] : [],
+        targetNext: null,
+        linkedText: null,
+      };
+    },
+    async decide(input) {
+      writes.push(input);
+      events.get(env)?.(++version);
+      return true;
+    },
+  });
+  const available = new Map([
+    [env, "Fixture"],
+    [second, "Fixture"],
+  ]);
+  session.sync(feeds, available);
+  await session.settled();
+  expect(events.size).toBe(2);
+  expect(reads).toHaveLength(2);
+  expect(reads.every((r) => !r.ref)).toBe(true);
+  await session.more(env);
+  expect(session.snapshot().pages.get(env)?.items).toHaveLength(2);
+  await session.open(ref);
+  expect(reads.at(-1)?.scope).toEqual({
+    environmentId: env,
+    projectId: ref.projectId,
+    threadId: ref.threadId,
+  });
+  expect(session.snapshot().detail?.source).toBe(env);
+  const render = (write: boolean) =>
+    suggestionControls(
+      mFallback,
+      session,
+      session.snapshot(),
+      feeds,
+      available,
+      new Map(),
+      true,
+      write,
+      () => {
+        throw new Error("unexpected navigation");
+      },
+      () => "now",
+    );
+  expect(render(false).some((c) => c.press)).toBe(false);
+  expect(render(true).map((c) => c.key)).toEqual([
+    "kind",
+    "source",
+    "create",
+    "dismiss",
+    "targets",
+    "target:" + target,
+  ]);
+  render(true).at(-1)?.press?.();
+  expect(render(true).at(-1)?.title).toBe("Link request");
+  session.sync(feeds, new Map([[env, "Fixture"]]));
+  events.get(env)?.(0);
+  await session.settled();
+  expect(events.size).toBe(1);
+  expect(session.snapshot().target).toBe(target);
+  expect(reads).toHaveLength(4);
+  await Promise.all([session.apply("attach"), session.apply("attach")]);
+  await session.settled();
+  expect(writes).toEqual([{ ref, target, version: 0, action: "attach" }]);
+  expect(session.snapshot().detail?.items[0]?.state).toBe("attached");
+  expect(render(true).at(-1)?.key).toBe("undo");
+  expect(reads.filter((r) => r.after)).toHaveLength(2);
+  expect(reads.filter((r) => r.scope.environmentId === second)).toHaveLength(1);
+  expect(reads.filter((r) => r.ref && !r.metadataOnly)).toHaveLength(1);
+  const count = reads.length;
+  session.close();
+  session.sync(feeds, new Map([[env, "Fixture"]]));
+  await session.settled();
+  expect(reads).toHaveLength(count);
+  expect(session.snapshot().pages.get(env)?.items).toHaveLength(2);
+  const late = session.open(ref);
+  session.sync(feeds, new Map());
+  await late;
+  expect(session.snapshot().detail).toBeNull();
+  expect(events.size).toBe(0);
+  session.dispose();
 });

@@ -19,6 +19,7 @@ export function ComposerEditor({
   contentInsetVertical = 0,
   singleLineCentered: _singleLineCentered,
   placeholderHint: _placeholderHint,
+  maxInputChars,
   enterBehavior: _enterBehavior,
   readResetGeneration: _readResetGeneration,
   readOnly = false,
@@ -47,6 +48,7 @@ export function ComposerEditor({
       <TextInput
         ref={inputRef}
         {...props}
+        maxLength={maxInputChars}
         editable={(props.editable ?? true) && !readOnly}
         selection={selection}
         onSelectionChange={(event) => props.onSelectionChange?.(event.nativeEvent.selection)}

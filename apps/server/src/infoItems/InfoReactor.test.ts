@@ -12,6 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as OpenItems from "../openItems/OpenItems.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { OrchestrationEventStore } from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -42,6 +43,7 @@ const setup = Effect.fnUntraced(function* (failures: number) {
     Layer.provideMerge(stores),
     Layer.provide(
       Layer.mergeAll(
+        Layer.mock(OrchestrationEventStore)({}),
         Layer.mock(Orchestrator.OrchestratorV2)({
           dispatch: (command) =>
             Effect.gen(function* () {
@@ -82,6 +84,64 @@ const setup = Effect.fnUntraced(function* (failures: number) {
   return { sent, attempts, reactor, busy };
 });
 
+it.effect("one unreadable answer never prevents another answer from reaching its thread", () =>
+  Effect.gen(function* () {
+    const { sent, reactor } = yield* setup(0);
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const infos = yield* InfoItems.InfoItems;
+      const reactions = yield* InfoReactor.InfoReactor;
+      const { itemId } = yield* infos.tell({
+        threadId: live,
+        input: { kind: "decide", text: "Which build?", options: ["Signed", "Debug"] },
+      });
+      yield* infos.answer(itemId, { option: "Debug" });
+      yield* sql`UPDATE info_answer_outbox SET attachments_json='invalid' WHERE item_id=${itemId}`;
+      const other = yield* infos.tell({
+        threadId: asker,
+        input: { kind: "decide", text: "When?", options: ["Now", "Tomorrow"] },
+      });
+      yield* infos.answer(other.itemId, { option: "Now" });
+      yield* reactions.sweep();
+      assert.deepStrictEqual(
+        (yield* Ref.get(sent)).map((message) => message.threadId),
+        [asker],
+      );
+      const [broken] = yield* sql<{
+        failures: number;
+      }>`SELECT failures FROM info_answer_outbox WHERE item_id=${itemId}`;
+      assert.strictEqual(broken?.failures, 1);
+      assert.isTrue(yield* Effect.isFailure(infos.pendingAnswers(itemId)));
+      yield* reactions.sweep();
+      assert.strictEqual((yield* Ref.get(sent)).length, 1);
+    }).pipe(Effect.provide(reactor));
+  }),
+);
+
+it.effect("a committed answer survives a failed dispatch and is delivered once on recovery", () =>
+  Effect.gen(function* () {
+    const { sent, reactor } = yield* setup(1);
+    yield* Effect.gen(function* () {
+      const infos = yield* InfoItems.InfoItems;
+      const reactions = yield* InfoReactor.InfoReactor;
+      const { itemId } = yield* infos.tell({
+        threadId: live,
+        input: { kind: "decide", text: "Which build?", options: ["Signed", "Debug"] },
+      });
+      yield* infos.answer(itemId, { option: "Debug", note: "  run first  " });
+      yield* reactions.sweep();
+      assert.strictEqual((yield* Ref.get(sent)).length, 0);
+      assert.strictEqual((yield* infos.pendingAnswers()).length, 1);
+      yield* reactions.sweep();
+      yield* reactions.sweep();
+      const messages = yield* Ref.get(sent);
+      assert.strictEqual(messages.length, 1);
+      assert.strictEqual(messages[0]?.messageId, `message:info-answer:${itemId}`);
+      assert.isTrue(messages[0]?.text.endsWith("Debug\n  run first  "));
+      assert.deepStrictEqual(yield* infos.pendingAnswers(), []);
+    }).pipe(Effect.provide(reactor));
+  }),
+);
 it.effect("a sweep sends each session one alert for all its overdue waits, claimed once sent", () =>
   Effect.gen(function* () {
     const { sent, reactor } = yield* setup(1);
