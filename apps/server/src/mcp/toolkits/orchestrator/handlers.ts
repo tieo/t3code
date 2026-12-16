@@ -3,6 +3,7 @@ import {
   type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendResult,
   type ThreadId,
+  type EnvironmentId,
 } from "@t3tools/contracts";
 import {
   assertNewItemOwner,
@@ -51,12 +52,14 @@ const recordSend = Effect.fnUntraced(function* (
   input: { readonly threadId: ThreadId; readonly message: string },
   sent: OrchestratorMcpThreadSendResult,
   openItem: OrchestratorMcpThreadSendInput["openItem"],
+  targetEnvironmentId?: EnvironmentId,
 ) {
   const openItems = yield* OpenItems.OpenItems;
   const recorded = yield* openItems
     .recordSend({
       senderThreadId,
       targetThreadId: input.threadId,
+      targetEnvironmentId,
       messageId: sent.messageId,
       message: input.message,
       ...(openItem === undefined ? {} : { openItem }),
@@ -66,7 +69,7 @@ const recordSend = Effect.fnUntraced(function* (
         (error) =>
           new OrchestratorMcpFailure({
             code: openItemFailureCode[error._tag],
-            message: `The message was sent as ${sent.messageId}, but its open item was not recorded: ${error.message} Do not send it again.${openItem !== undefined && "text" in openItem ? " Track it with `open_item_create`." : ""}`,
+            message: `The message was sent as ${sent.messageId}, but its open item was not recorded: ${error.message} Do not send it again.${error._tag !== "HandoffConflict" && openItem !== undefined && "text" in openItem ? " Track it with `open_item_create`." : ""}`,
             messageId: sent.messageId,
           }),
       ),
@@ -387,7 +390,7 @@ const handlers = {
         const sender = scope.thread?.threadId;
         // Only the item the send names is recorded, here where this thread asks.
         if (sender === undefined || input.openItem === undefined) return followed;
-        return yield* recordSend(sender, input, followed, input.openItem);
+        return yield* recordSend(sender, input, followed, input.openItem, environmentId);
       }),
   ),
   t3_thread_wait: McpToolAccess.reads((input) =>

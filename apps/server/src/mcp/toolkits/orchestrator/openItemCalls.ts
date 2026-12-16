@@ -12,6 +12,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { assertThreadExists } from "../../threadAccess.ts";
 
 export const openItemFailureCode = {
+  HandoffConflict: "invalid_request",
   OpenItemNotFoundError: "open_item_not_found",
   OpenItemClosedError: "invalid_request",
   OpenItemWaitInPastError: "invalid_request",
