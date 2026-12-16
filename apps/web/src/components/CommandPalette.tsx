@@ -89,7 +89,6 @@ import {
   TextSearchIcon,
   UserPlusIcon,
   PencilLineIcon,
-  WavesIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { sessionEditorModeKey, useSessionEditorMode } from "../state/sessionEditorMode";
@@ -143,7 +142,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
-import { useWorkspaceAssistant } from "../hooks/useWorkspaceAssistant";
+import { toggleAgenda } from "./agenda/agendaStore";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -554,7 +553,6 @@ function OpenCommandPaletteDialog(props: {
   });
   const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
   const startTriage = useStartTriage();
-  const openWorkspaceAssistant = useWorkspaceAssistant();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,
   });
@@ -2123,49 +2121,25 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  if (openWorkspaceAssistant) {
-    actionItems.push({
-      kind: "action",
-      value: "action:workspace-assistant",
-      searchTerms: ["assistant", "workspace", "catch up"],
-      title: gt`Open assistant`,
-      icon: <BotIcon className={ITEM_ICON_CLASS} />,
-      run: openWorkspaceAssistant,
-    });
-  }
-
   actionItems.push({
     kind: "action",
-    value: "action:zen-overview",
+    value: "action:agenda",
     searchTerms: [
-      "zen overview",
+      "agenda",
+      "catch up",
+      "zen",
       "overview",
       "sessions",
       "requests",
       "results",
       "status",
-      "needs you",
-      "owed",
-      "running",
+      "waiting",
+      "approvals",
     ],
-    title: gt`Zen overview`,
+    title: gt`Agenda`,
     icon: <LayoutGridIcon className={ITEM_ICON_CLASS} />,
     shortcutCommand: "zen.overview",
-    run: async () => {
-      await navigate({ to: "/zen/overview" });
-    },
-  });
-
-  actionItems.push({
-    kind: "action",
-    value: "action:zen",
-    searchTerms: ["zen", "focus", "inbox", "waiting", "questions", "approvals", "answer"],
-    title: gt`Open Zen`,
-    icon: <WavesIcon className={ITEM_ICON_CLASS} />,
-    shortcutCommand: "zen.toggle",
-    run: async () => {
-      await navigate({ to: "/zen" });
-    },
+    run: async () => toggleAgenda(),
   });
 
   for (const direction of [1, -1] as const) {

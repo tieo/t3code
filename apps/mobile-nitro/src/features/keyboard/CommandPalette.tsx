@@ -114,7 +114,7 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   environments: "desktopcomputer",
   scheduledTasks: "clock",
   usage: "chart.bar.xaxis",
-  zenOverview: "square.grid.2x2",
+  zenOverview: Platform.OS === "android" ? "checklist" : "square.grid.2x2",
   archive: "archivebox",
   triage: "stethoscope",
   agents: "person.2",

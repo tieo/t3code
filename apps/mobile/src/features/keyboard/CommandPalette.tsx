@@ -104,7 +104,7 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   appearance: "paintbrush",
   environments: "desktopcomputer",
   usage: "chart.bar.xaxis",
-  zenOverview: "water.waves",
+  zenOverview: Platform.OS === "android" ? "checklist" : "water.waves",
   archive: "archivebox",
   files: "doc.text",
   agents: "person.2",

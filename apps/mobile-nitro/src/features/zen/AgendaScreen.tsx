@@ -1,3 +1,4 @@
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { RuntimeRequestControls, LapsedSecretControls, Tick } from "./ZenOverviewRow.tsx";
 import type { ZenRowItem } from "@t3tools/client-runtime/state/zen-overview";
 import { useAtomValue } from "@effect/atom-react";
@@ -17,6 +18,9 @@ import {
   type AgendaRow,
   agendaLabels,
   agendaMenu,
+  agendaSwitch,
+  agendaScopes,
+  agendaHosts,
   filterAgenda,
   agendaSection,
   agendaSections,
@@ -61,7 +65,7 @@ const agendaAtom = createAgendaAtom(
   serverEnvironment,
   environmentSession,
 );
-export function AgendaScreen({ zen }: { zen: () => void }) {
+export function AgendaScreen() {
   const m = useMessages(),
     theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>(),
@@ -80,7 +84,8 @@ export function AgendaScreen({ zen }: { zen: () => void }) {
   });
   const locale = useLocale();
   const data = useAtomValue(agendaAtom);
-  useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaScope);
+  const [selected, setSelected] = useState<"project" | "all">("project");
+  const { scope, options } = agendaSwitch(m, current, selected);
   useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaHost);
   useSyncExternalStore(zenReading.subscribe, () => zenReading.snapshot().agendaDigest);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -90,14 +95,17 @@ export function AgendaScreen({ zen }: { zen: () => void }) {
     setExpanded(null);
     setLimit(100);
   };
-  const { items, subtitle, scope, host, digest, known } = agendaMenu(
+  const { items, subtitle, host, digest, known } = agendaMenu(
     m,
     zenReading,
-    current,
-    useAtomValue(environmentProjects.projectsAtom),
     useAtomValue(workspaceConnections.environmentsAtom),
     reset,
   );
+  const selectScope = (value: "project" | "all") => {
+    reset();
+    zenReading.setAgendaHost(null);
+    setSelected(value);
+  };
   const search = (text: string) => {
     reset();
     setQuery(text);
@@ -133,25 +141,33 @@ export function AgendaScreen({ zen }: { zen: () => void }) {
           ],
         }}
         actions={{
-          items: [
-            ...(keys.length
-              ? [{ id: "review", title: m(msg("Review")), systemImage: "play.fill" }]
-              : []),
-            { id: "zen", title: m(msg("Zen")), systemImage: "water.waves" },
-          ],
-          onSelect: (id) => (id === "review" ? review() : zen()),
+          items: keys.length
+            ? [{ id: "review", title: m(msg("Review")), systemImage: "play.fill" }]
+            : [],
+          onSelect: review,
         }}
       />
+      {current && (
+        <View layout={{ paddingHorizontal: 14, paddingVertical: 6 }}>
+          <SegmentedControl options={options} selected={scope} onSelect={selectScope} />
+        </View>
+      )}
       <ScrollPage
         key={JSON.stringify([scope, host, digest])}
         paddingBottom={insets.bottom + 88}
         paddingHorizontal={14}
       >
-        {data.unavailable.map(({ environmentId, host }) => (
-          <Text key={environmentId} color={theme.warningForeground}>
-            {m(msg`Unavailable: ${{ host }}`)}
-          </Text>
-        ))}
+        {data.unavailable
+          .filter(
+            ({ environmentId }) =>
+              (scope === "all" || current?.environmentId === environmentId) &&
+              (!host || host === environmentId),
+          )
+          .map(({ environmentId, host }) => (
+            <Text key={environmentId} color={theme.warningForeground}>
+              {m(msg`Unavailable: ${{ host }}`)}
+            </Text>
+          ))}
         {!visible.length && (
           <Text color={theme.secondary}>
             {data.known && known ? m(msg("No items")) : m(msg("Unavailable"))}
@@ -509,6 +525,8 @@ function AgendaVisual({ row }: { row: AgendaRow }) {
 }
 
 export function AgendaReviewScreen() {
+  const [details, setDetails] = useState<string | null>(null);
+
   const { keys, scope, current } = useRoute().params as DetailRoutes["AgendaReview"];
   const m = useMessages(),
     theme = useTheme();
@@ -552,7 +570,7 @@ export function AgendaReviewScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
-        title={{ text: row?.text ?? m(msg("Unavailable")) }}
+        title={{ text: row?.title ?? m(msg("Unavailable")) }}
         menu={{ title: m(msg("More")), items }}
       />
       <Fragment key={row?.key ?? "missing"}>
@@ -569,26 +587,36 @@ export function AgendaReviewScreen() {
               {detail.tick && <Tick tick={detail.tick} />}
               {owner && <Text color={theme.secondary}>{owner.title}</Text>}
               {owner && row.visuals.length > 0 && <AgendaVisual row={row} />}
-              {detail.context && <Text color={theme.foreground}>{detail.context}</Text>}
-              {detail.changes.length > 0 && (
-                <Text color={theme.secondary}>{m(msg("What changed?"))}</Text>
-              )}
-              {detail.changes.map((line) => (
-                <Text key={line} color={theme.foreground}>
-                  {line}
-                </Text>
-              ))}
-              {detail.original && (
+              <Pressable
+                layout={{ minHeight: 48, justifyContent: "center" }}
+                onPress={() => setDetails(details === row.key ? null : row.key)}
+              >
+                <Text color={theme.primary}>{m(msg("Details"))}</Text>
+              </Pressable>
+              {details === row.key && (
                 <>
-                  <Text color={theme.secondary}>{m(msg("Original request"))}</Text>
-                  <Text color={theme.foreground}>{detail.original}</Text>
+                  {detail.context && <Text color={theme.foreground}>{detail.context}</Text>}
+                  {detail.changes.length > 0 && (
+                    <Text color={theme.secondary}>{m(msg("What changed?"))}</Text>
+                  )}
+                  {detail.changes.map((line) => (
+                    <Text key={line} color={theme.foreground}>
+                      {line}
+                    </Text>
+                  ))}
+                  {detail.original && (
+                    <>
+                      <Text color={theme.secondary}>{m(msg("Original request"))}</Text>
+                      <Text color={theme.foreground}>{detail.original}</Text>
+                    </>
+                  )}
+                  {source(row, true) && row.messageId && (
+                    <SourceExcerpt
+                      key={JSON.stringify([row.key, row.sourceRevision, row.messageId])}
+                      row={row}
+                    />
+                  )}
                 </>
-              )}
-              {source(row, true) && row.messageId && (
-                <SourceExcerpt
-                  key={JSON.stringify([row.key, row.sourceRevision, row.messageId])}
-                  row={row}
-                />
               )}
             </View>
           )}
@@ -658,14 +686,12 @@ export function AgendaSuggestionsScreen() {
     if (!detailPage) session.sync(feeds, data.hosts);
   }, [session, feeds, data.hosts, detailPage]);
   useEffect(() => (detailPage ? session.close : undefined), [detailPage, session]);
-  const subtitle = agendaMenu(
-    m,
-    zenReading,
-    params.current,
-    projects,
-    environments,
-    () => {},
-  ).subtitle;
+  const subtitle = [
+    m(agendaScopes[params.scope === "all" ? "all" : "project"]),
+    params.host ? agendaHosts(environments).find((h) => h.id === params.host)?.title : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const controls = suggestionControls(
     m,
     session,

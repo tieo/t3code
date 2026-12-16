@@ -1,3 +1,4 @@
+import { useComposerDraftStore } from "../composerDraftStore";
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import { useGT } from "gt-react";
@@ -29,6 +30,9 @@ function ChatRouteLayout() {
   const { shownTarget, modalOpen, zenVoiceOpen } = useShownThreadRouteTarget(
     conversationThread !== null,
   );
+  const draft = useComposerDraftStore((s) =>
+    shownTarget?.kind === "draft" ? s.getDraftSession(shownTarget.draftId) : null,
+  );
   return (
     <ConversationPresentationContext value={{ holdSession, zenHost }}>
       {shownTarget?.kind === "server" && !modalOpen && !zenVoiceOpen ? (
@@ -42,7 +46,10 @@ function ChatRouteLayout() {
         <Outlet />
       )}
       {modalOpen ? <Outlet /> : null}
-      <Agenda current={shownTarget?.kind === "server" ? shownTarget.threadRef : null} />
+      <Agenda
+        draft={draft}
+        current={shownTarget?.kind === "server" ? shownTarget.threadRef : null}
+      />
       {zenVoiceOpen ? (
         <section
           data-zen=""
