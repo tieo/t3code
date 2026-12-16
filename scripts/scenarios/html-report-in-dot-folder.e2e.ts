@@ -67,33 +67,29 @@ test(
           const { x, y, width, height } = canvas.getBoundingClientRect();
           return [x, y, width, height];
         });
-      await expect.poll(canvasBounds).not.toBeNull();
+      const reportPainted = () =>
+        browser.evaluate(() => {
+          const canvas = document.querySelector<HTMLCanvasElement>(
+            "[data-server-browser-surface] canvas",
+          );
+          const pixel = canvas?.getContext("2d")?.getImageData(5, 5, 1, 1).data;
+          if (!pixel) return false;
+          return [224, 238, 250].every((channel, index) => Math.abs(pixel[index]! - channel) <= 5);
+        });
+      await expect.poll(reportPainted, { timeout: 45_000 }).toBe(true);
+      await expect(screen.getByRole("button", "Refresh", { exact: true })).toBeVisible();
       const browserSplit = await canvasBounds();
 
       await screen.getByRole("button", "Maximize panel").tap();
       await expect.poll(canvasBounds).toEqual([0, 0, 1440, 900]);
       await expect(address).not.toBeVisible();
-      await expect
-        .poll(
-          () =>
-            browser.evaluate(() => {
-              const canvas = document.querySelector<HTMLCanvasElement>(
-                "[data-server-browser-surface] canvas",
-              );
-              const pixel = canvas?.getContext("2d")?.getImageData(5, 5, 1, 1).data;
-              if (!pixel) return false;
-              return [224, 238, 250].every(
-                (channel, index) => Math.abs(pixel[index]! - channel) <= 5,
-              );
-            }),
-          { timeout: 45_000 },
-        )
-        .toBe(true);
+      await expect.poll(reportPainted, { timeout: 45_000 }).toBe(true);
       await app.screenshot("preview-browser-maximized");
 
       await screen.getByRole("button", "Restore panel size").tap();
       await expect(address).toBeVisible();
       await expect.poll(canvasBounds).toEqual(browserSplit);
+      await expect.poll(reportPainted).toBe(true);
     } finally {
       await app.screenshot("report-preview");
     }
