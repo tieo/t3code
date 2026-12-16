@@ -91,6 +91,10 @@ test(
       await expect(screen.getByRole("button", "Refresh", { exact: true })).toBeVisible();
       const browserSplit = await canvasBounds();
 
+      await address.hover();
+      await screen.getByRole("button", "Open in system browser").hover();
+      await expect(screen.getByRole("tooltip")).toContainText("Open in system browser");
+
       await screen.getByRole("button", "Maximize panel").tap();
       await expect.poll(canvasBounds).toEqual([0, 0, 1440, 900]);
       await expect(address).not.toBeVisible();
