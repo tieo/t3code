@@ -4789,6 +4789,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               (run) => run.userMessageId === freshMessageId,
             )!;
             assert.include(fresh, { status: "starting", freshContext: true });
+            yield* orchestrator.dispatch({
+              type: "queue.resume",
+              commandId: CommandId.make(`${threadId}:resume-fresh-queue`),
+              threadId,
+            });
             const { now } = yield* failAtProvider(fresh.id, false);
             const retry = Option.getOrThrow(
               yield* outbox.get(`effect:queue.failure-retry:${fresh.id}`),
