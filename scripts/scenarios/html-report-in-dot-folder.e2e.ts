@@ -8,7 +8,8 @@ test(
   async ({ t3, app, screen, browser }) => {
     await browser.setViewport({ width: 1440, height: 900 });
     const project = await t3.project("demo", {
-      ".reports/report.html": "<!doctype html><html><body><h1>Quarterly report</h1></body></html>",
+      ".reports/report.html":
+        '<!doctype html><html><body style="background:#e0eefa"><h1>Quarterly report</h1></body></html>',
     });
     const thread = await t3.thread({
       project,
@@ -72,6 +73,22 @@ test(
       await screen.getByRole("button", "Maximize panel").tap();
       await expect.poll(canvasBounds).toEqual([0, 0, 1440, 900]);
       await expect(address).not.toBeVisible();
+      await expect
+        .poll(
+          () =>
+            browser.evaluate(() => {
+              const canvas = document.querySelector<HTMLCanvasElement>(
+                "[data-server-browser-surface] canvas",
+              );
+              const pixel = canvas?.getContext("2d")?.getImageData(5, 5, 1, 1).data;
+              if (!pixel) return false;
+              return [224, 238, 250].every(
+                (channel, index) => Math.abs(pixel[index]! - channel) <= 5,
+              );
+            }),
+          { timeout: 45_000 },
+        )
+        .toBe(true);
       await app.screenshot("preview-browser-maximized");
 
       await screen.getByRole("button", "Restore panel size").tap();
