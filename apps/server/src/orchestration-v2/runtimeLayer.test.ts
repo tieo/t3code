@@ -5139,7 +5139,13 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           attachments: [],
           modelSelection,
           ...(bufferedWake
-            ? { notification: { source: { kind: "background_task" }, outcome: "updated" } as const }
+            ? {
+                notification: {
+                  source: { kind: "background_task" },
+                  outcome: "updated",
+                  summary: "Background activity updated",
+                } as const,
+              }
             : {}),
           dispatchMode: { type: start ? "start_immediately" : "queue_after_active" },
         });
