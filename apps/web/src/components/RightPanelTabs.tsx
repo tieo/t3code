@@ -144,6 +144,7 @@ export interface RightPanelTabsProps {
   ref?: Ref<RightPanelTabsHandle>;
   mode: PreviewPanelMode;
   maximized?: boolean;
+  contentOnly?: boolean;
   open?: boolean;
   restoreFocusOnUnmount?: (origin: HTMLElement | null) => HTMLElement | null;
   keybindings: ResolvedKeybindingsConfig;
@@ -1738,6 +1739,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         className={cn(
           "flex h-[var(--workspace-topbar-height)] min-h-[var(--workspace-topbar-height)] shrink-0 items-center gap-1 pl-2",
           props.mode === "inline" && !props.layoutControls ? "pr-28" : "pr-3",
+          props.contentOnly && "hidden",
           ownsDesktopTitleBar && "drag-region",
           ownsDesktopTitleBar && "wco:pr-(--workspace-native-controls-inset)",
           isElectron &&
@@ -1968,7 +1970,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+      <div
+        className={cn(
+          "flex min-h-0 flex-1 flex-col",
+          props.contentOnly && "[&_[data-surface-subheader]]:hidden",
+        )}
+        data-right-panel-surface-content
+      >
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             open={props.open ?? true}
