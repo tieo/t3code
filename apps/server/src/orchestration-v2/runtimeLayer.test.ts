@@ -5122,17 +5122,25 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         branch: null,
         worktreePath: process.cwd(),
       });
-      const send = (key: string, createdBy: "user" | "agent", start: boolean) =>
+      const send = (
+        key: string,
+        createdBy: "user" | "agent",
+        start: boolean,
+        bufferedWake = false,
+      ) =>
         orchestrator.dispatch({
           type: "message.dispatch",
           createdBy,
-          creationSource: createdBy === "user" ? "web" : "server",
+          creationSource: bufferedWake ? "provider" : createdBy === "user" ? "web" : "server",
           commandId: CommandId.make(`${threadId}:message:${key}`),
           threadId,
           messageId: MessageId.make(`${threadId}:message:${key}`),
           text: key,
           attachments: [],
           modelSelection,
+          ...(bufferedWake
+            ? { notification: { source: { kind: "background_task" }, outcome: "updated" } as const }
+            : {}),
           dispatchMode: { type: start ? "start_immediately" : "queue_after_active" },
         });
       const runFor = (key: string) =>
@@ -5175,6 +5183,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         status: "completed" | "failed",
         revision = "",
         patch: Partial<OrchestrationV2Run> = {},
+        failureCode = "provider_failed",
       ) =>
         Effect.gen(function* () {
           const run = yield* runFor(key);
@@ -5211,7 +5220,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                         failure: {
                           class: "provider_error" as const,
                           message: "Provider failed.",
-                          code: "provider_failed",
+                          code: failureCode,
                           retryable: null,
                         },
                       },
@@ -5248,6 +5257,27 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         });
       return { send, runFor, end, startedRunIds, releasedAfter, awaitHeld };
     });
+
+  it.effect("keeps oversized requests held after a buffered provider wake completes", () =>
+    Effect.gen(function* () {
+      const dispatcher = yield* queueTestThread(ThreadId.make("runtime-layer-oversized-wake"));
+      const witness = yield* queueTestThread(ThreadId.make("runtime-layer-oversized-wake-witness"));
+      yield* dispatcher.send("active", "agent", true);
+      yield* dispatcher.send("queued", "agent", false);
+      yield* dispatcher.end("active", "failed", "", {}, "api_error_413");
+      yield* dispatcher.awaitHeld("queued");
+      yield* dispatcher.send("wake", "agent", true, true);
+      assert.equal((yield* dispatcher.runFor("wake")).status, "starting");
+      yield* witness.send("active", "agent", true);
+      yield* witness.send("queued", "agent", false);
+      yield* dispatcher.end("wake", "completed");
+      yield* witness.end("active", "completed");
+      assert.equal(yield* Queue.take(witness.startedRunIds), (yield* witness.runFor("queued")).id);
+      assert.include(yield* dispatcher.runFor("queued"), { status: "queued", queueHeld: true });
+      yield* dispatcher.send("later", "agent", true);
+      assert.include(yield* dispatcher.runFor("later"), { status: "queued", queueHeld: true });
+    }),
+  );
 
   it.effect("keeps held agent messages while the thread's worktree setup is unresolved", () =>
     Effect.gen(function* () {
