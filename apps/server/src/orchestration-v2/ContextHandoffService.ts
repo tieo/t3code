@@ -25,6 +25,7 @@ import {
   renderHistory,
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
+import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
@@ -86,6 +87,7 @@ export interface ContextHandoffServiceV2Shape {
       OrchestrationV2ContextHandoff["strategy"],
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
+    readonly requiredEditIds?: ReadonlySet<string>;
     readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
@@ -525,6 +527,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         OrchestrationV2ContextHandoff["strategy"],
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
+      readonly requiredEditIds?: ReadonlySet<string>;
       readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
       readonly createdAt: DateTime.Utc;
     }) {
@@ -560,6 +563,9 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             : [
                 {
                   ...message,
+                  ...(input.requiredEditIds?.has(item.id)
+                    ? { requiredForEdit: true as const }
+                    : {}),
                   ...(item.runId === null ? {} : { runStatus: runStatuses.get(item.runId) }),
                 },
               ];
@@ -567,6 +573,14 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         coverage,
         budget: historyBudget,
       });
+      if (selected.missingEdit)
+        return yield* new ContextHandoffPrepareError({
+          threadId: input.threadId,
+          targetRunId: input.targetRunId,
+          fromProviderThreadIds: Array.from(input.fromProviderThreadIds),
+          toProviderThreadId: input.toProviderThreadId,
+          cause: new ContextHandoffBudgetError(),
+        });
       return {
         id: handoffId,
         transferId: input.transferId,

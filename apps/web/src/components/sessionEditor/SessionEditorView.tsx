@@ -156,6 +156,7 @@ export function SessionEditorView(props: {
   const [state, dispatch] = useReducer(editorReducer, saved?.state ?? NO_EDITOR_CHANGES);
   const [field, setField] = useState<Field | null>(saved?.field ?? null);
   const [working, setWorking] = useState(false);
+  const submitting = useRef(false);
   const [route, setRoute] = useState<"in_place" | "fallback" | null>(saved?.route ?? null);
   const request = useRef<AbortController | null>(null);
   const pendingRequest = useRef(0);
@@ -380,26 +381,6 @@ export function SessionEditorView(props: {
     setField(null);
     if (field && !field.detached) focusRow(field.uuid);
   };
-  const commitField = (role: "user" | "assistant", text: string) => {
-    if (!field || field.loading || locked) return;
-    if (field.kind === "edit") {
-      dispatch({
-        type: "edit",
-        uuid: field.uuid,
-        text,
-        original: field.original,
-      });
-    } else {
-      if (!text.trim()) return;
-      dispatch(
-        field.insertKey
-          ? { type: "reviseInsert", key: field.insertKey, role, text }
-          : { type: "insert", afterUuid: field.uuid, role, text },
-      );
-    }
-    cancelField();
-  };
-
   const pick = (uuid: string, shift: boolean) => {
     const anchor = anchorRef.current;
     setPicked((current) => {
@@ -425,6 +406,7 @@ export function SessionEditorView(props: {
     dispatch({ type: "clear" });
     setPicked(new Set());
     setPanel(null);
+    if (field) cancelField();
     setLoaded(null);
     await load(undefined, true);
   };
@@ -480,8 +462,8 @@ export function SessionEditorView(props: {
       (operation) =>
         rowByUuid.get(operation._tag === "insert" ? operation.afterUuid : operation.uuid)?.portable,
     );
-  const armChanges = async (mode: ApplyMode) => {
-    if (!loaded || !count || locked || field || missingTarget) return;
+  const armChanges = async (mode: ApplyMode, batch = operations) => {
+    if (!loaded || !batch.length || locked || missingTarget) return;
     pendingRequest.current++;
     setWorking(true);
     setArmRefusal(null);
@@ -491,7 +473,7 @@ export function SessionEditorView(props: {
         threadId,
         mode,
         revision: loaded.revision,
-        operations,
+        operations: batch,
         expectedArmId: waiting?.armId ?? null,
       },
     });
@@ -505,18 +487,24 @@ export function SessionEditorView(props: {
         mode,
         state: "refused",
         reason: refusedReason,
-        operationCount: count,
+        operationCount: batch.length,
+        operations: batch,
       });
       return setError({ reason: "failed", detail: refusedReason });
     }
     if (fired) return afterApply();
+    if (field && batch[0]?._tag === "edit") {
+      dispatch({ type: "edit", uuid: field.uuid, text: batch[0].text, original: field.original });
+      cancelField();
+    }
     ownArm.current = armId;
     setWaiting({
       armId,
       mode,
       state: "armed",
       reason: null,
-      operationCount: count,
+      operationCount: batch.length,
+      operations: batch,
     });
   };
   const cancelArmed = async () => {
@@ -580,19 +568,54 @@ export function SessionEditorView(props: {
       start: { entryId: message.messageId, occurrence: 0 },
     });
   };
-  const applyChanges = async () => {
-    if (!loaded || !count || locked || field || missingTarget) return;
-    if (waiting?.state === "refused") return armChanges("now");
-    pendingRequest.current++;
-    setWorking(true);
-    const result = await apply({
-      environmentId,
-      input: { threadId, revision: loaded.revision, operations },
-    });
-    setWorking(false);
-    if (result._tag !== "Success") return setError(describeFailure(result));
-    await afterApply();
+  const applyChanges = async (batch = operations) => {
+    if (!loaded || !batch.length || locked || missingTarget || submitting.current) return;
+    submitting.current = true;
+    try {
+      if (field && (props.running ?? turnRunning)) return await armChanges("after_turn", batch);
+      if (waiting?.state === "refused") return await armChanges("now", batch);
+      pendingRequest.current++;
+      setWorking(true);
+      setError(null);
+      const result = await apply({
+        environmentId,
+        input: { threadId, revision: loaded.revision, operations: batch },
+      });
+      if (result._tag !== "Success") return setError(describeFailure(result));
+      await afterApply();
+    } finally {
+      submitting.current = false;
+      setWorking(false);
+    }
   };
+  const commitField = (role: "user" | "assistant", text: string) => {
+    if (!field || field.loading || locked) return;
+    if (field.kind === "edit") {
+      const edit = {
+        type: "edit" as const,
+        uuid: field.uuid,
+        text,
+        original: field.original,
+      };
+      // An existing batch stays under review. A standalone Save owns just this field.
+      if (!count && !waiting) {
+        if (text === field.original) return cancelField();
+        const batch = guardedOperations(editorReducer(state, edit).current, rowByUuid);
+        void applyChanges(batch);
+        return;
+      }
+      dispatch(edit);
+    } else {
+      if (!text.trim()) return;
+      dispatch(
+        field.insertKey
+          ? { type: "reviseInsert", key: field.insertKey, role, text }
+          : { type: "insert", afterUuid: field.uuid, role, text },
+      );
+    }
+    cancelField();
+  };
+
   const restoreCopy = async (copy: SessionEditorCopy) => {
     if (locked || field || count || waiting || !loaded || (props.running ?? turnRunning)) return;
     setWorking(true);
@@ -706,7 +729,7 @@ export function SessionEditorView(props: {
     );
   };
 
-  const pendingCount = count || waiting?.operationCount || 0;
+  const pendingCount = count || waiting?.operationCount || (working && field ? 1 : 0);
   const reviewing = panel === "changes" && pendingCount > 0;
   const hasCopies = !!loaded?.copies.length;
   const expanded =
@@ -874,7 +897,7 @@ export function SessionEditorView(props: {
               <PendingApplyBar
                 pendingCount={pendingCount}
                 reviewing={reviewing}
-                {...(pendingCount && !field?.detached
+                {...(pendingCount && !field
                   ? { onReview: () => setPanel(reviewing ? null : "changes") }
                   : {})}
                 canCancelRefusal={waiting?.state === "refused"}
@@ -882,7 +905,11 @@ export function SessionEditorView(props: {
                 armed={armed}
                 applying={working || waiting?.state === "firing"}
                 refusal={refusal}
-                route={portable ? "fallback" : "in_place"}
+                route={
+                  portable || (field && rowByUuid.get(field.uuid)?.portable)
+                    ? "fallback"
+                    : "in_place"
+                }
                 disabled={!!field || !count || missingTarget}
                 onApply={() => void applyChanges()}
                 onArm={(mode) => void armChanges(mode)}
@@ -910,7 +937,8 @@ export function SessionEditorView(props: {
                 key={field.loading ? "loading" : "ready"}
                 draft={field.draft}
                 withRole={field.kind === "insert"}
-                loading={field.loading || locked}
+                loading={field.loading}
+                locked={locked}
                 onCommit={commitField}
                 onCancel={cancelField}
               />

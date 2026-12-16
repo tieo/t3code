@@ -179,8 +179,9 @@ it("edits, deletes, undoes and applies from the rows, and marks rows the agent n
   await rowOf(screen, "Third message").getByRole("button", { name: "Edit" }).click();
   await screen.getByRole("textbox", { name: "Edit" }).fill("Third, changed");
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
-  await expect.element(screen.getByText("Third, changed")).toBeVisible();
-  await expect.element(screen.getByText("Changed")).toBeVisible();
+  await expect.element(screen.getByRole("textbox", { name: "Edit" })).not.toBeInTheDocument();
+  await expect.element(screen.getByTestId("changes-bar")).not.toBeInTheDocument();
+  await vi.waitFor(() => expect(calls.applied).toHaveLength(1));
 
   // Escape cancels the field first
   await screen.getByText("Second answer").hover();
@@ -195,8 +196,6 @@ it("edits, deletes, undoes and applies from the rows, and marks rows the agent n
   await rowOf(screen, "Second answer").getByRole("button", { name: "Undo" }).click();
   await expect.element(screen.getByText("Going")).not.toBeInTheDocument();
 
-  // Apply sends the edit alone
-  await screen.getByRole("button", { name: "Apply" }).click();
   await vi.waitFor(() => expect(calls.applied).toHaveLength(1));
   expect(calls.applied[0]).toMatchObject({
     revision: "r1",
@@ -388,8 +387,9 @@ it("keeps the original guard when a reconnect read finishes after editing starts
         },
       }),
     );
-    await userEvent.keyboard("{Control>}{Enter}{/Control}");
-    await screen.getByRole("button", { name: "Apply" }).click();
+    expect(calls.applied).toHaveLength(0);
+    await screen.getByRole("button", { name: "Save" }).click();
+    await vi.waitFor(() => expect(calls.applied).toHaveLength(1));
     expect(calls.applied[0]).toMatchObject({
       revision: "r1",
       operations: [{ uuid: "u3", expected: "original-u3", text: "my draft" }],
