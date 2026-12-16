@@ -12,7 +12,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { RowLapsedSecret, RowApproval, RowQuestion } from "../zen/ZenOverviewRow";
 import { ZenMockPane } from "../zen/ZenMockPane";
-import { PaperclipIcon, XIcon } from "lucide-react";
+import { InfoIcon, PaperclipIcon, XIcon } from "lucide-react";
 import {
   getProviderAttachmentLimitError,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
@@ -52,27 +52,30 @@ import { useOpenItemUrl } from "../infoItems/InfoItemParts";
 import { Button } from "../ui/button";
 import { ZenDock } from "../zen/ZenDock";
 import { ZenOption } from "../zen/ZenOption";
-import { readOptionLabel } from "../zen/zen.logic";
+import { readDecisionQuestion, readOptionLabel } from "../zen/zen.logic";
 import { editZenDraft, sendZenDraft, useReading } from "../zen/zenReading";
 
 export function AgendaReview({
   row,
+  source,
   go,
   back,
   previous,
   next,
 }: {
   row: AgendaRow;
+  source: React.ReactNode;
   go: (thread: ReturnType<typeof scopeThreadRef>) => void;
   back: () => void;
   previous: (() => void) | undefined;
   next: () => void;
 }) {
   const gt = useGT();
-  const header = useRef<HTMLButtonElement>(null);
+  const header = useRef<HTMLHeadingElement>(null);
+  const decision = row.kind === "decide" ? readDecisionQuestion(row.text) : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus the newly mounted question after queue navigation
   useEffect(() => {
-    header.current?.focus();
+    header.current?.focus({ preventScroll: true });
   }, []);
   const [menu, setMenu] = useState(false);
   const [full, setFull] = useState(false);
@@ -121,17 +124,18 @@ export function AgendaReview({
         <Button size="icon-sm" variant="ghost" aria-label={gt`Back`} onClick={leave}>
           <ArrowLeftIcon />
         </Button>
-        <button
-          ref={header}
-          type="button"
-          className="min-w-0 flex-1 text-left text-sm font-medium [overflow-wrap:anywhere]"
+        <div className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
+          {row.title} · {row.host}
+        </div>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={gt`Details`}
           aria-expanded={full}
           onClick={() => setFull(!full)}
         >
-          <span className={full ? "block max-h-[28dvh] overflow-auto" : "line-clamp-2"}>
-            {row.text}
-          </span>
-        </button>
+          <InfoIcon />
+        </Button>
         {visual && (
           <Button
             size="icon-sm"
@@ -160,7 +164,48 @@ export function AgendaReview({
           <Button variant="ghost" onClick={back}>{gt`Queue`}</Button>
         </div>
       )}
-      {showing && row.threadId && visual && (
+      <div
+        className={
+          phone && showing && !full
+            ? "max-h-[25dvh] overflow-y-auto p-3"
+            : "min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+        }
+      >
+        <h2
+          ref={header}
+          tabIndex={-1}
+          className="text-sm font-medium whitespace-pre-wrap [overflow-wrap:anywhere] outline-none"
+        >
+          {decision?.heading ?? row.text}
+        </h2>
+        {full && (
+          <div className="space-y-3 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {decision?.summary && <p>{decision.summary}</p>}
+            {detail.tick && <InfoTick state={detail.tick} />}
+            {detail.eta}
+            {detail.context && <p>{detail.context}</p>}
+            {detail.changes.length > 0 && (
+              <>
+                <strong>{gt`What changed?`}</strong>
+                <ul className="list-disc pl-4">
+                  {detail.changes.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {detail.original && (
+              <>
+                <strong>{gt`Original request`}</strong>
+                <blockquote className="border-l-2 pl-2">{detail.original}</blockquote>
+              </>
+            )}
+
+            {source}
+          </div>
+        )}
+      </div>
+      {showing && (!phone || !full) && row.threadId && visual && (
         <div className="flex min-h-0 flex-1 flex-col bg-background md:fixed md:inset-0 md:right-(--agenda-width) md:z-50">
           <ZenMockPane
             key={visual.attachmentId}
@@ -179,31 +224,6 @@ export function AgendaReview({
           />
         </div>
       )}
-      <div
-        hidden={phone && showing}
-        className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
-      >
-        <p className="text-muted-foreground">
-          {row.title} · {row.host} {detail.tick && <InfoTick state={detail.tick} />} {detail.eta}
-        </p>
-        {detail.context && <p>{detail.context}</p>}
-        {detail.changes.length > 0 && (
-          <>
-            <strong>{gt`What changed?`}</strong>
-            <ul className="list-disc pl-4">
-              {detail.changes.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-          </>
-        )}
-        {detail.original && (
-          <>
-            <strong>{gt`Original request`}</strong>
-            <blockquote className="border-l-2 pl-2">{detail.original}</blockquote>
-          </>
-        )}
-      </div>
       {secret ? (
         <RowLapsedSecret key={row.key} item={secret} />
       ) : row.runtime && row.threadId ? (
@@ -300,7 +320,7 @@ function AnswerDock({
     offerSetup: true,
   });
   const input = agendaAnswer(row, draft?.option, reply);
-  const [folded, setFolded] = useState(false);
+
   const options = row.options ?? [];
   function pick(value: string) {
     const clear = draft?.option === value;
@@ -358,16 +378,6 @@ function AnswerDock({
       className="flex max-h-[60%] min-h-0 flex-col gap-2 border-t p-3 mb-safe"
     >
       {options.length > 0 && (
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-expanded={!folded}
-          onClick={() => setFolded(!folded)}
-        >
-          {gt`Options`} ({options.length})
-        </Button>
-      )}
-      {!folded && (
         <div
           className="min-h-0 space-y-1 overflow-y-auto overscroll-contain"
           onKeyDown={(event) => {
