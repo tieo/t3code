@@ -42,6 +42,7 @@ import {
   type JobStatus,
   processIdentity,
 } from "./jobRunner.ts";
+import type { ToolchainReceipt } from "./toolchainReceipt.ts";
 
 /** Output beyond this keeps its first and last halves; the wake quotes its end. */
 const JOB_OUTPUT_CAP_BYTES = 8 * 1024 * 1024;
@@ -96,6 +97,7 @@ export interface JobsShape {
     readonly threadId: ThreadId;
     readonly command: string;
     readonly cwd: string;
+    readonly toolchainPreset?: string | undefined;
     readonly placement?: "local" | "capacity" | undefined;
     readonly memoryGiB?: number | undefined;
     readonly label?: string | undefined;
@@ -106,6 +108,7 @@ export interface JobsShape {
     {
       readonly jobId: T3JobId;
       readonly outputPath: string;
+      readonly toolchainReceiptPath?: string;
       readonly maxRunMinutes: number;
       readonly executionMinutes?: number;
     },
@@ -237,6 +240,7 @@ const jobWakeText = (input: {
   readonly durationMs: number;
   readonly outputPath: string;
   readonly tail: string;
+  readonly toolchainLine?: string;
 }) => {
   const tail =
     input.state === "exited" && input.exitCode === 0 ? successTail(input.tail) : input.tail;
@@ -255,6 +259,7 @@ const jobWakeText = (input: {
             : "ended without reporting its result (its runner died, for example in an out-of-memory kill or a reboot)";
   return [
     `T3 job ${name} ${how} after ${formatDuration(input.durationMs)}. Full output: ${input.outputPath}`,
+    ...(input.toolchainLine === undefined ? [] : [input.toolchainLine]),
     ...(tail.length === 0 ? [] : ["Last lines:", "```", tail, "```"]),
   ].join("\n");
 };
@@ -328,6 +333,12 @@ const make = Effect.gen(function* () {
         detail: `Thread ${input.threadId} does not exist or is archived, so nothing would read the job's result.`,
       });
     const maxRunMinutes = input.maxRunMinutes ?? T3_JOB_DEFAULT_MAX_RUN_MINUTES;
+    if (input.toolchainPreset !== undefined && platform !== "linux") {
+      return yield* new JobsError({
+        reason: "invalid",
+        detail: "Named toolchain presets require a Linux worker with t3-toolchain installed.",
+      });
+    }
     const localHost = NodeOS.hostname().split(".")[0]!.toLowerCase();
     const queueHost = environment.T3CODE_JOB_REMOTE_QUEUE_HOST?.trim();
     const excludedHosts = [
@@ -377,6 +388,14 @@ const make = Effect.gen(function* () {
       cwd: input.cwd,
       maxRunMs: maxRunMinutes * 60_000,
       outputCapBytes: JOB_OUTPUT_CAP_BYTES,
+      ...(input.toolchainPreset === undefined
+        ? {}
+        : {
+            toolchain: {
+              preset: input.toolchainPreset,
+              attempt: NodeCrypto.randomBytes(16).toString("hex"),
+            },
+          }),
       ...(executionMinutes !== undefined && queueHost !== undefined
         ? {
             capacity: {
@@ -434,6 +453,9 @@ const make = Effect.gen(function* () {
     return {
       jobId,
       outputPath: NodePath.join(dir, JOB_FILES.output),
+      ...(spec.toolchain === undefined
+        ? {}
+        : { toolchainReceiptPath: NodePath.join(dir, JOB_FILES.toolchain) }),
       maxRunMinutes,
       ...(executionMinutes === undefined ? {} : { executionMinutes }),
     };
@@ -474,11 +496,12 @@ const make = Effect.gen(function* () {
 
   const finish = (
     row: JobRow,
-    update: { state: JobState; exitCode: number | null; endedAt: string },
+    update: { state: JobState; exitCode: number | null; endedAt: string; allowQuiet?: boolean },
   ) =>
     sql`UPDATE t3_jobs SET state = ${update.state}, exit_code = ${update.exitCode},
         ended_at = ${update.endedAt},
         wake = CASE WHEN receipt_only_on_success = 1 AND ${update.state} = 'exited'
+          AND ${update.allowQuiet !== false ? 1 : 0} = 1
           THEN 'none' ELSE wake END
       WHERE job_id = ${row.job_id} AND state = 'running'`.pipe(
       Effect.mapError(storageError("update")),
@@ -500,7 +523,12 @@ const make = Effect.gen(function* () {
           : status.exitCode === 0
             ? "exited"
             : "failed";
-      return yield* finish(row, { state, exitCode: status.exitCode, endedAt: status.endedAt });
+      return yield* finish(row, {
+        state,
+        exitCode: status.exitCode,
+        endedAt: status.endedAt,
+        allowQuiet: status.toolchainState === undefined || status.toolchainState === "ready",
+      });
     }
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     const createdMs = epochMillis(row.created_at);
@@ -531,6 +559,19 @@ const make = Effect.gen(function* () {
 
   const dispatchWake = Effect.fn("Jobs.dispatchWake")(function* (row: JobRow) {
     const outputPath = NodePath.join(row.dir, JOB_FILES.output);
+    const toolchain = readJson<JobSpec>(NodePath.join(row.dir, JOB_FILES.spec))?.toolchain;
+    const receiptPath = NodePath.join(row.dir, JOB_FILES.toolchain);
+    const receipt = toolchain === undefined ? undefined : readJson<ToolchainReceipt>(receiptPath);
+    const toolchainState =
+      toolchain === undefined
+        ? undefined
+        : readJson<JobStatus>(NodePath.join(row.dir, JOB_FILES.status))?.toolchainState;
+    const toolchainLine =
+      toolchain === undefined
+        ? undefined
+        : receipt !== undefined
+          ? `Toolchain ${toolchain.preset} preparation ${receipt.status === "ready" ? "verified" : "rejected"}. Receipt: ${receiptPath}`
+          : `Toolchain ${toolchain.preset} preparation unverified (${toolchainState ?? "missing"} receipt).`;
     const text = jobWakeText({
       jobId: row.job_id,
       label: row.label,
@@ -539,6 +580,7 @@ const make = Effect.gen(function* () {
       durationMs: epochMillis(row.ended_at ?? row.created_at) - epochMillis(row.created_at),
       outputPath,
       tail: outputTail(outputPath),
+      ...(toolchainLine === undefined ? {} : { toolchainLine }),
     });
     const thread = yield* projections
       .findThread(ThreadId.make(row.thread_id))

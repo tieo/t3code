@@ -26,6 +26,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as Jobs from "./Jobs.ts";
 import { CappedOutput, JOB_FILES, runJob, windowsTreeKill } from "./jobRunner.ts";
+import { decodeToolchainReceipt, type ToolchainReceipt } from "./toolchainReceipt.ts";
 
 const threadId = ThreadId.make("thread:jobs");
 const runnerUrl = NodeURL.pathToFileURL(NodePath.join(import.meta.dirname, "jobRunner.ts")).href;
@@ -348,6 +349,146 @@ it.live("stops a command at its time limit and its whole process group with it",
     assert.include(NodeFS.readFileSync(NodePath.join(dir, JOB_FILES.output), "utf8"), "started");
   }),
 );
+
+const toolchain = { preset: "workspace", attempt: "a".repeat(32) };
+const toolchainReceipt: ToolchainReceipt = {
+  ...toolchain,
+  version: 1,
+  status: "ready",
+  worker: "build-host",
+  cwd: "/tmp/staged",
+  presetRevision: "r1",
+  gitRevision: "b".repeat(40),
+  manifestSha256: "c".repeat(64),
+  tools: [{ name: "pnpm", version: "12.26.0", provenance: "project" }],
+  error: null,
+};
+
+const receiptLine = (receipt: unknown) => `${JSON.stringify(receipt)}\n`;
+
+it.live("reports an unverified toolchain even for a receipt-only successful command", () =>
+  Effect.gen(function* () {
+    const stateDir = tempDir();
+    const dispatched: Array<Dispatched> = [];
+    try {
+      yield* Effect.gen(function* () {
+        const jobs = yield* Jobs.Jobs;
+        const started = yield* jobs.start({
+          threadId,
+          command: "true",
+          cwd: stateDir,
+          toolchainPreset: "workspace",
+          receiptOnlyOnSuccess: true,
+        });
+        const dir = NodePath.dirname(started.outputPath);
+        const spec = JSON.parse(NodeFS.readFileSync(NodePath.join(dir, JOB_FILES.spec), "utf8"));
+        assert.match(spec.toolchain.attempt, /^[a-f0-9]{32}$/u);
+        NodeFS.writeFileSync(
+          NodePath.join(dir, JOB_FILES.status),
+          JSON.stringify({
+            exitCode: 0,
+            endedAt: DateTime.formatIso(yield* DateTime.now),
+            toolchainState: "missing",
+          }),
+        );
+        yield* jobs.sweep;
+      }).pipe(Effect.provide(jobsLayer({ stateDir, dispatched, launches: false })));
+      const wake = dispatched[0];
+      assert.equal(wake?.type, "message.dispatch");
+      if (wake?.type === "message.dispatch") {
+        assert.include(wake.text, "finished with exit code 0");
+        assert.include(wake.text, "Toolchain workspace preparation unverified (missing receipt).");
+      }
+    } finally {
+      NodeFS.rmSync(stateDir, { recursive: true, force: true });
+    }
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it("accepts only a single bounded receipt bound to this attempt", () => {
+  const ready = Buffer.from(receiptLine(toolchainReceipt));
+  assert.deepEqual(decodeToolchainReceipt(ready, toolchain), toolchainReceipt);
+  assert.isUndefined(decodeToolchainReceipt(ready, { ...toolchain, attempt: "b".repeat(32) }));
+  assert.isUndefined(decodeToolchainReceipt(Buffer.concat([ready, ready]), toolchain));
+  assert.isUndefined(decodeToolchainReceipt(Buffer.alloc(8193, 10), toolchain));
+  assert.isUndefined(
+    decodeToolchainReceipt(
+      Buffer.from(receiptLine({ ...toolchainReceipt, PATH: "private" })),
+      toolchain,
+    ),
+  );
+  const rejected: ToolchainReceipt = {
+    ...toolchainReceipt,
+    status: "rejected",
+    error: { code: "version_mismatch", message: "Expected the project version." },
+  };
+  assert.deepEqual(decodeToolchainReceipt(Buffer.from(receiptLine(rejected)), toolchain), rejected);
+});
+
+it.skipIf(NodePath.sep !== "/")("keeps a capacity preparation receipt off workload output", () => {
+  const dir = tempDir();
+  try {
+    NodeChildProcess.execFileSync("git", ["init", "--quiet", dir]);
+    NodeFS.writeFileSync(
+      NodePath.join(dir, "heavy-host"),
+      `#!${process.execPath}\nconsole.log("build-host");\n`,
+      { mode: 0o700 },
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(dir, "remote-run"),
+      [
+        `#!${process.execPath}`,
+        "const fs = require('node:fs');",
+        "const args = process.argv.slice(2);",
+        "const read = (flag) => args[args.indexOf(flag) + 1];",
+        "if (!args.includes('--toolchain') || !args.includes('--toolchain-receipt-fd')) process.exit(2);",
+        `const receipt = ${JSON.stringify(toolchainReceipt)};`,
+        "receipt.preset = read('--toolchain');",
+        "receipt.attempt = read('--toolchain-attempt');",
+        "const fd = Number(read('--toolchain-receipt-fd'));",
+        'fs.writeFileSync(fd, JSON.stringify(receipt) + "\\n");',
+        "fs.closeSync(fd);",
+        "console.log('workload output');",
+        "process.exitCode = 7;",
+      ].join("\n"),
+      { mode: 0o700 },
+    );
+    NodeFS.writeFileSync(
+      NodePath.join(dir, JOB_FILES.spec),
+      JSON.stringify({
+        platform: "linux",
+        command: "workload",
+        cwd: dir,
+        maxRunMs: 10000,
+        outputCapBytes: 1024,
+        toolchain,
+        capacity: { queueHost: "build-host", excludedHosts: [], memoryGiB: 4 },
+      }),
+    );
+    NodeChildProcess.execFileSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const { runJob } = await import(${JSON.stringify(runnerUrl)}); await runJob(${JSON.stringify(dir)});`,
+      ],
+      { env: { ...process.env, PATH: `${dir}:${process.env.PATH ?? ""}` }, timeout: 15000 },
+    );
+    assert.deepEqual(
+      JSON.parse(NodeFS.readFileSync(NodePath.join(dir, JOB_FILES.toolchain), "utf8")),
+      toolchainReceipt,
+    );
+    assert.equal(
+      NodeFS.readFileSync(NodePath.join(dir, JOB_FILES.output), "utf8"),
+      "workload output\n",
+    );
+    const status = JSON.parse(NodeFS.readFileSync(NodePath.join(dir, JOB_FILES.status), "utf8"));
+    assert.equal(status.toolchainState, "ready");
+    assert.equal(status.exitCode, 7);
+  } finally {
+    NodeFS.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 it("keeps the first and last half of output past its cap", () => {
   const path = NodePath.join(tempDir(), "out.log");

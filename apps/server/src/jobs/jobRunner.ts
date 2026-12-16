@@ -4,12 +4,20 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import type * as NodeStream from "node:stream";
+
+import {
+  decodeToolchainReceipt,
+  MAX_TOOLCHAIN_RECEIPT_BYTES,
+  type JobToolchain,
+} from "./toolchainReceipt.ts";
 
 export const JOB_FILES = {
   spec: "job.json",
   runner: "runner.json",
   output: "output.log",
   status: "status.json",
+  toolchain: "toolchain.json",
   /** The server's stop request: the runner watches for it, so the server never signals a pid. */
   stop: "stop",
 } as const;
@@ -21,6 +29,7 @@ export interface JobSpec {
   readonly cwd: string;
   readonly maxRunMs: number;
   readonly outputCapBytes: number;
+  readonly toolchain?: JobToolchain;
   readonly capacity?: {
     readonly queueHost: string;
     readonly excludedHosts: ReadonlyArray<string>;
@@ -67,6 +76,7 @@ export interface JobStatus {
   readonly outputBytes: number;
   readonly omittedBytes: number;
   readonly error?: string;
+  readonly toolchainState?: "ready" | "rejected" | "missing" | "invalid" | "storage_error";
 }
 
 /** A stopped or timed-out command gets this long after SIGTERM before SIGKILL. */
@@ -141,19 +151,76 @@ export class CappedOutput {
   }
 }
 
-const writeJsonAtomic = (path: string, value: unknown) => {
+const writeJsonAtomic = (path: string, value: unknown, mode?: number) => {
   const pending = `${path}.pending`;
-  NodeFS.writeFileSync(pending, JSON.stringify(value));
+  NodeFS.writeFileSync(pending, JSON.stringify(value), { mode });
   NodeFS.renameSync(pending, path);
 };
 
+function captureToolchainReceipt(
+  stream: NodeStream.Readable,
+  expected: JobToolchain,
+  path: string,
+) {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  let state: NonNullable<JobStatus["toolchainState"]> = "missing";
+  stream.on("data", (chunk: Buffer) => {
+    if (bytes > MAX_TOOLCHAIN_RECEIPT_BYTES) return;
+    bytes += chunk.length;
+    if (bytes <= MAX_TOOLCHAIN_RECEIPT_BYTES) chunks.push(chunk);
+  });
+  stream.on("error", () => {
+    state = "invalid";
+  });
+  stream.on("end", () => {
+    if (bytes === 0 || state === "invalid") return;
+    const receipt =
+      bytes <= MAX_TOOLCHAIN_RECEIPT_BYTES
+        ? decodeToolchainReceipt(Buffer.concat(chunks, bytes), expected)
+        : undefined;
+    if (receipt === undefined) {
+      state = "invalid";
+      return;
+    }
+    try {
+      writeJsonAtomic(path, receipt, 0o600);
+      state = receipt.status;
+    } catch {
+      state = "storage_error";
+    }
+  });
+  return () => state;
+}
+
 const shellCommand = (spec: JobSpec): [string, ReadonlyArray<string>] => {
-  const { command } = spec;
+  const { command, toolchain } = spec;
   if (spec.platform === "win32")
     return [process.env.ComSpec ?? "cmd.exe", ["/d", "/s", "/c", command]];
   // Termux and similar hosts have no /bin/sh, only an `sh` on PATH.
   const shell = NodeFS.existsSync("/bin/sh") ? "/bin/sh" : "sh";
-  if (spec.capacity === undefined) return [shell, ["-c", command]];
+  if (spec.capacity === undefined) {
+    return toolchain === undefined
+      ? [shell, ["-c", command]]
+      : [
+          "/etc/t3-build/bin/t3-toolchain",
+          [
+            "run",
+            "--preset",
+            toolchain.preset,
+            "--cwd",
+            spec.cwd,
+            "--attempt",
+            toolchain.attempt,
+            "--receipt-fd",
+            "3",
+            "--",
+            shell,
+            "-c",
+            command,
+          ],
+        ];
+  }
   const { queueHost, excludedHosts, memoryGiB, executionMinutes } = spec.capacity;
   return [
     shell,
@@ -172,7 +239,9 @@ const shellCommand = (spec: JobSpec): [string, ReadonlyArray<string>] => {
         'case ",$2," in *,"${host%%.*}",*|*,"$host",*)',
         '  echo "Capacity host selection returned an excluded host." >&2; exit 2;;',
         "esac",
-        'exec remote-run --host "$host" --mem "$1" --max-time "$4" -- sh -c "$5"',
+        toolchain === undefined
+          ? 'exec remote-run --host "$host" --mem "$1" --max-time "$4" -- sh -c "$5"'
+          : 'exec remote-run --host "$host" --mem "$1" --max-time "$4" --toolchain "$6" --toolchain-attempt "$7" --toolchain-receipt-fd 3 -- sh -c "$5"',
       ].join("\n"),
       "t3-job-capacity",
       String(memoryGiB),
@@ -180,6 +249,7 @@ const shellCommand = (spec: JobSpec): [string, ReadonlyArray<string>] => {
       queueHost,
       String(executionMinutes ?? spec.maxRunMs / 60_000),
       command,
+      ...(toolchain === undefined ? [] : [toolchain.preset, toolchain.attempt]),
     ],
   ];
 };
@@ -198,9 +268,21 @@ export function runJob(jobDir: string): Promise<JobStatus> {
     const child = NodeChildProcess.spawn(shell, args, {
       cwd: spec.cwd,
       detached: spec.platform !== "win32",
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio:
+        spec.toolchain === undefined
+          ? ["ignore", "pipe", "pipe"]
+          : ["ignore", "pipe", "pipe", "pipe"],
       windowsHide: true,
     });
+    const receiptStream = child.stdio[3] as NodeStream.Readable | null | undefined;
+    const toolchainState =
+      spec.toolchain !== undefined && receiptStream != null
+        ? captureToolchainReceipt(
+            receiptStream,
+            spec.toolchain,
+            NodePath.join(jobDir, JOB_FILES.toolchain),
+          )
+        : undefined;
     let escalation: NodeJS.Timeout | undefined;
     const signalGroup = (signal: NodeJS.Signals) => {
       if (child.pid === undefined) return;
@@ -234,8 +316,8 @@ export function runJob(jobDir: string): Promise<JobStatus> {
       startedAt: new Date().toISOString(),
       ...(identity === undefined ? {} : { identity }),
     } satisfies JobRunnerRecord);
-    child.stdout.on("data", (chunk: Buffer) => output.write(chunk));
-    child.stderr.on("data", (chunk: Buffer) => output.write(chunk));
+    child.stdout?.on("data", (chunk: Buffer) => output.write(chunk));
+    child.stderr?.on("data", (chunk: Buffer) => output.write(chunk));
     const finish = (status: Omit<JobStatus, "endedAt" | "outputBytes" | "omittedBytes">) => {
       clearTimeout(limit);
       stopWatcher.close();
@@ -244,6 +326,7 @@ export function runJob(jobDir: string): Promise<JobStatus> {
       NodeFS.closeSync(fd);
       const ended: JobStatus = {
         ...status,
+        ...(toolchainState === undefined ? {} : { toolchainState: toolchainState() }),
         endedAt: new Date().toISOString(),
         outputBytes: output.bytes,
         omittedBytes,

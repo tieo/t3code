@@ -1500,6 +1500,11 @@ export const OrchestratorMcpJobStartInput = Schema.Struct({
     description: "Shell command, run with sh -c (cmd /c on Windows).",
   }),
   cwd: TrimmedNonEmptyString.annotate({ description: "Absolute directory to run it in." }),
+  toolchainPreset: Schema.optional(
+    Schema.String.check(Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,63}$/u)).annotate({
+      description: "Named toolchain preset advertised by the selected worker.",
+    }),
+  ),
   placement: Schema.optional(
     Schema.Literals(["local", "capacity"]).annotate({
       description:
@@ -1536,6 +1541,7 @@ export type OrchestratorMcpJobStartInput = typeof OrchestratorMcpJobStartInput.T
 export const OrchestratorMcpJobStartResult = Schema.Struct({
   jobId: T3JobId,
   outputPath: TrimmedNonEmptyString,
+  toolchainReceiptPath: Schema.optionalKey(TrimmedNonEmptyString),
   maxRunMinutes: PositiveInt,
   executionMinutes: Schema.optionalKey(PositiveInt),
 });

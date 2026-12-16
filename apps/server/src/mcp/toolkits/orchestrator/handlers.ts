@@ -181,6 +181,7 @@ const handlers = {
           threadId,
           command: input.command,
           cwd: input.cwd,
+          toolchainPreset: input.toolchainPreset,
           receiptOnlyOnSuccess: input.receiptOnlyOnSuccess,
           placement: input.placement,
           memoryGiB: input.memoryGiB,

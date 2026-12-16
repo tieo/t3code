@@ -31,6 +31,10 @@ const runCommand = Command.make("run", {
     Flag.withDescription("Run locally or queue a copy of the worktree on a trusted build host."),
     Flag.optional,
   ),
+  toolchainPreset: Flag.String("toolchain").pipe(
+    Flag.withDescription("Named toolchain preset advertised by the selected worker."),
+    Flag.optional,
+  ),
   memoryGiB: Flag.Int("memory-gib").pipe(
     Flag.withDescription("Memory reservation in GiB for capacity placement. Default: 4."),
     Flag.optional,
@@ -71,6 +75,10 @@ const runCommand = Command.make("run", {
             command: flags.command,
             ...(flags.receiptOnlyOnSuccess ? { receiptOnlyOnSuccess: true } : {}),
             cwd,
+            ...Option.match(flags.toolchainPreset, {
+              onNone: () => ({}),
+              onSome: (toolchainPreset) => ({ toolchainPreset }),
+            }),
             ...(placement === undefined ? {} : { placement }),
             ...(memoryGiB === undefined ? {} : { memoryGiB }),
             ...(executionMinutes === undefined ? {} : { executionMinutes }),
@@ -90,7 +98,10 @@ const runCommand = Command.make("run", {
                 (result.executionMinutes === undefined
                   ? ""
                   : ` Overall limit: ${result.maxRunMinutes} min. Execution limit after admission: ${result.executionMinutes} min.`) +
-                ` Output: ${result.outputPath}`,
+                ` Output: ${result.outputPath}` +
+                (result.toolchainReceiptPath === undefined
+                  ? ""
+                  : ` Toolchain receipt: ${result.toolchainReceiptPath}`),
             );
       }),
     ).pipe(reportThreadErrors),
