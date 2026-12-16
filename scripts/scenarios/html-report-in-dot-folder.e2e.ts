@@ -23,8 +23,8 @@ test(
       await expect(report.locator("body")).toContainText("Quarterly report");
       const toolbarsVisible = () =>
         browser.evaluate(() =>
-          ["[data-right-panel-tabbar]", "[data-surface-subheader]"].map(
-            (selector) => Boolean(document.querySelector(selector)?.getClientRects().length),
+          ["[data-right-panel-tabbar]", "[data-surface-subheader]"].map((selector) =>
+            Boolean(document.querySelector(selector)?.getClientRects().length),
           ),
         );
       await expect.poll(toolbarsVisible).toEqual([true, true]);
