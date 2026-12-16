@@ -3346,6 +3346,42 @@ const jobReceiptCommand = (threadId: ThreadId, index: number) => {
   } as const;
 };
 
+it.effect("acknowledges only the exact automatic job receipt while it is queued", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:acknowledge-job");
+    const { run } = yield* seedActiveThread(threadId, RunId.make("run:acknowledge-job"));
+    const receipt = jobReceiptCommand(threadId, 2);
+    yield* orchestrator.dispatch(receipt);
+    const queued = (yield* projections.getThreadProjection(threadId)).runs.find(
+      (candidate) => candidate.userMessageId === receipt.messageId,
+    )!;
+    const ack = {
+      type: "queued-run.cancel",
+      threadId,
+      runId: queued.id,
+      receiptJobId: "t3job-000000000002",
+      commandId: CommandId.make("acknowledge-job:exact"),
+    } as const;
+    yield* orchestrator
+      .dispatch({
+        ...ack,
+        receiptJobId: "t3job-000000000003",
+        commandId: CommandId.make("acknowledge-job:wrong"),
+      })
+      .pipe(Effect.flip);
+    const before = yield* projections.getThreadProjection(threadId);
+    assert.equal(before.runs.find((candidate) => candidate.id === queued.id)?.status, "queued");
+    yield* orchestrator.dispatch(ack);
+    yield* orchestrator.dispatch(ack);
+    const after = yield* projections.getThreadProjection(threadId);
+    assert.equal(after.runs.find((candidate) => candidate.id === queued.id)?.status, "cancelled");
+    assert.equal(after.runs.find((candidate) => candidate.id === run.id)?.status, "running");
+    assert.isTrue(after.messages.some((message) => message.id === receipt.messageId));
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("recovers queued job receipts without crossing holds or changed settings", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

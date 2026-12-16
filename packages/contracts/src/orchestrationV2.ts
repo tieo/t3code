@@ -4354,6 +4354,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    receiptJobId: Schema.optional(Schema.String.check(Schema.isPattern(/^t3job-[a-f0-9]{12}$/))),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),
