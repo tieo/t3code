@@ -15189,16 +15189,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queuedMessage = projection.messages.find(
       (candidate) => candidate.id === queuedRun.userMessageId,
     );
-    if (
-      command.receiptJobId !== undefined &&
-      (queuedMessage?.id !== `message:t3-job:${command.receiptJobId}` ||
-        queuedJobReceipt(queuedRun, queuedMessage) === undefined)
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Run ${command.runId} is not the queued receipt for ${command.receiptJobId}.`,
-      });
+    const checkpoint = command.receiptCheckpoint;
+    if (checkpoint !== undefined) {
+      if (
+        queuedMessage?.id !== `message:t3-job:${checkpoint.jobId}` ||
+        queuedJobReceipt(queuedRun, queuedMessage) === undefined
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Run ${command.runId} is not the queued receipt for ${checkpoint.jobId}.`,
+        });
+      }
+      const activeRun = yield* projectionStore
+        .getRun(command.threadId, checkpoint.activeRunId)
+        .pipe(mapDispatchError(command));
+      if (activeRun === undefined || !isActiveRun(activeRun)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Run ${checkpoint.activeRunId} is no longer active in this thread.`,
+        });
+      }
     }
     const now = yield* DateTime.now;
     if (queuedMessage?.delegatedCompletion !== undefined) {
@@ -15215,7 +15227,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : {}),
       });
     }
-    yield* emitQueuedRunCancellation({ command, events, projection, run: queuedRun, now });
+    yield* emitQueuedRunCancellation({
+      command,
+      events,
+      projection,
+      run: checkpoint === undefined ? queuedRun : { ...queuedRun, receiptCheckpoint: checkpoint },
+      now,
+    });
     const emitEvent = emit(events, command);
     const guest = queuedMessage?.context?.guest;
     if (guest !== undefined) {

@@ -3367,15 +3367,21 @@ it.effect("acknowledges only the exact automatic job receipt while it is queued"
       type: "queued-run.cancel",
       threadId,
       runId: queued.id,
-      receiptJobId: checkpoint.jobId,
       receiptCheckpoint: checkpoint,
       commandId: CommandId.make("acknowledge-job:exact"),
     } as const;
     yield* orchestrator
       .dispatch({
         ...ack,
-        receiptJobId: "t3job-000000000003",
+        receiptCheckpoint: { ...checkpoint, jobId: "t3job-000000000003" },
         commandId: CommandId.make("acknowledge-job:wrong"),
+      })
+      .pipe(Effect.flip);
+    yield* orchestrator
+      .dispatch({
+        ...ack,
+        receiptCheckpoint: { ...checkpoint, activeRunId: queued.id },
+        commandId: CommandId.make("acknowledge-job:inactive-run"),
       })
       .pipe(Effect.flip);
     const before = yield* projections.getThreadProjection(threadId);
@@ -3413,12 +3419,15 @@ it.effect("acknowledges only the exact automatic job receipt while it is queued"
     assert.equal(after.runs.find((candidate) => candidate.id === queued.id)?.status, "cancelled");
     assert.equal(after.runs.find((candidate) => candidate.id === run.id)?.status, "running");
     assert.isTrue(after.messages.some((message) => message.id === receipt.messageId));
-    assert.deepInclude(after.runs.find((candidate) => candidate.id === queued.id), {
-      receiptCheckpoint: checkpoint,
-    });
-    const recorded = yield* events.readByCommandId({ commandId: ack.commandId }).pipe(
-      Stream.runCollect,
+    assert.deepInclude(
+      after.runs.find((candidate) => candidate.id === queued.id),
+      {
+        receiptCheckpoint: checkpoint,
+      },
     );
+    const recorded = yield* events
+      .readByCommandId({ commandId: ack.commandId })
+      .pipe(Stream.runCollect);
     const disposition = Array.from(recorded).flatMap(({ event }) =>
       event.type === "run.updated" && event.payload.id === queued.id ? [event.payload] : [],
     );

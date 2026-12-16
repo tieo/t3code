@@ -945,6 +945,12 @@ export type OrchestrationV2QueueHoldReason = typeof OrchestrationV2QueueHoldReas
 export const OrchestrationV2FullPickReason = Schema.Literal("model_list");
 export type OrchestrationV2FullPickReason = typeof OrchestrationV2FullPickReason.Type;
 
+const JobReceiptCheckpoint = Schema.Struct({
+  jobId: Schema.String.check(Schema.isPattern(/^t3job-[a-f0-9]{12}$/)),
+  activeRunId: RunId,
+  note: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),
+});
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -970,6 +976,8 @@ export const OrchestrationV2Run = Schema.Struct({
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   checkpointId: Schema.NullOr(CheckpointId),
   contextHandoffId: Schema.NullOr(ContextHandoffId),
+  /** Progress recorded when the active run consumes this queued job's receipt. */
+  receiptCheckpoint: Schema.optionalKey(JobReceiptCheckpoint),
   restartContinuationOfRunId: Schema.optional(RunId),
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
@@ -4354,7 +4362,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
-    receiptJobId: Schema.optional(Schema.String.check(Schema.isPattern(/^t3job-[a-f0-9]{12}$/))),
+    receiptCheckpoint: Schema.optionalKey(JobReceiptCheckpoint),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),
