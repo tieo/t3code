@@ -4795,7 +4795,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect.each(["no", "Stop", "Stop retrying", "restart continuation", "oversized queued", "oversized later"] as const)(
+  it.effect.each([
+    "no",
+    "Stop",
+    "Stop retrying",
+    "restart continuation",
+    "oversized queued",
+    "oversized later",
+  ] as const)(
     "retries a queue a provider failure held after 1, 5 and 15 minutes (ended by: %s)",
     (endedBy) =>
       Effect.gen(function* () {
@@ -4852,8 +4859,10 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               : stored.event.type === "turn-item.updated" &&
                   stored.event.payload.type === "system_notice"
                 ? Queue.offer(noticedRunIds, stored.event.runId ?? null)
-                : oversized && stored.event.type === "run.updated" &&
-                    stored.event.payload.status === "queued" && stored.event.payload.queueHeld === true
+                : oversized &&
+                    stored.event.type === "run.updated" &&
+                    stored.event.payload.status === "queued" &&
+                    stored.event.payload.queueHeld === true
                   ? Queue.offer(heldRuns, stored.event.payload.id)
                   : Effect.void,
           ),
