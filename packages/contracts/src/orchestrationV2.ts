@@ -945,7 +945,7 @@ export type OrchestrationV2QueueHoldReason = typeof OrchestrationV2QueueHoldReas
 export const OrchestrationV2FullPickReason = Schema.Literal("model_list");
 export type OrchestrationV2FullPickReason = typeof OrchestrationV2FullPickReason.Type;
 
-const JobReceiptCheckpoint = Schema.Struct({
+export const JobReceiptCheckpoint = Schema.Struct({
   jobId: Schema.String.check(Schema.isPattern(/^t3job-[a-f0-9]{12}$/)),
   activeRunId: RunId,
   note: TrimmedNonEmptyString.check(Schema.isMaxLength(2000)),

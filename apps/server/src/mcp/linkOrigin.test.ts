@@ -338,7 +338,12 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         threadId,
         text: detail,
         attachments: [],
-        notification: { source: { kind: "command" }, outcome: "completed", summary: detail, detail },
+        notification: {
+          source: { kind: "command" },
+          outcome: "completed",
+          summary: detail,
+          detail,
+        },
         dispatchMode: { type: "queue_after_active" },
         createdBy: "agent",
         creationSource: "server",
@@ -352,7 +357,11 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         action: "acknowledge_job",
         threadId,
         queuedRunId: receipt.id,
-        receiptCheckpoint: { jobId, activeRunId: activeRun.id, note: "The build passed. Verify the archive next." },
+        receiptCheckpoint: {
+          jobId,
+          activeRunId: activeRun.id,
+          note: "The build passed. Verify the archive next.",
+        },
       };
       const owner: McpInvocationContext.McpInvocationScope = {
         environmentId: claudeCode.environmentId,
@@ -363,7 +372,10 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         issuedAt: 0,
       };
       const other = { ...owner, thread: { ...owner.thread!, threadId: otherThreadId } };
-      assert.equal(failureCode(yield* call(trusted, "t3_queue", args)), "thread_credential_required");
+      assert.equal(
+        failureCode(yield* call(trusted, "t3_queue", args)),
+        "thread_credential_required",
+      );
       assert.equal(failureCode(yield* call(other, "t3_queue", args)), "invalid_request");
       assert.equal((yield* projections.getRun(threadId, receipt.id))?.status, "queued");
       const accepted = yield* call(owner, "t3_queue", args);
