@@ -16028,7 +16028,16 @@
   "e05df18a60c4310e": "Política compartilhada",
   "1a242d5421628927": "Controla se o trabalho em segundo plano pode rodar depois que um intervalo inscrito dispara.",
   "77fdf9a4e5c0285d": "Atualiza o status dos branches remotos em segundo plano.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de saúde dos provedores",
   "bae66b38e31db722": "Atualiza a disponibilidade, as versões e o estado de autenticação dos provedores. As atualizações do catálogo de modelos seguem as verificações de atualização dos provedores.",
   "4105164e21ea3baf": "Monitor de energia do host",
@@ -23764,13 +23773,25 @@
   "ad4f257083dbe757": ["Push para este dispositivo de ", ["label"]],
   "68e52f9bd0565c5b": "Alertas de threads neste dispositivo enquanto o T3 Code está fechado.",
   "8c3407d306fdf4f0": "Alertas a enviar",
-  "e955755ca81779ed": ["O último push falhou: ", { "i": 1, "v": "v" }],
+  "e955755ca81779ed": [
+    "O último push falhou: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "73cfee9ec713f76d": "Resposta necessária",
   "cfc3e0a08d83fb25": "Thread concluída",
   "207e779a50f7f7fd": "notificação push celular móvel web push segundo plano fechado",
   "cc457355cf6b28e8": "Outros dispositivos",
   "6009cf0928c3a321": ["Parar push para ", ["label"]],
-  "7888632a130a083d": ["Último push ", { "i": 1, "v": "rt" }],
+  "7888632a130a083d": [
+    "Último push ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
   "9f9747252f83ad90": "Encaminhada",
   "f02186ac429d0a25": ["Por meio de ", ["environment"]],
   "d00ca0d727c9190c": ["Vínculos não compartilhados por meio de ", ["via"]],
@@ -24037,5 +24058,99 @@
   "b134cdbafad69479": "Vincular solicitação",
   "6ff7b6a1f0fc27ba": "Desfazer e descartar solicitação",
   "2221ccd92ca41111": "Mostrar ou ocultar Agenda",
-  "ec7b2f8e5daa88a8": "Every seat is out of usage"
+  "ec7b2f8e5daa88a8": "Every seat is out of usage",
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ],
+    " editada"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ],
+    " excluída"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Resposta",
+        "user": "Mensagem"
+      }
+    ],
+    " inserida no início"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Resposta",
+        "user": "Mensagem"
+      }
+    ],
+    " inserida depois de ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Conversa restaurada para ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ],
+    " volta ao texto anterior"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ],
+    " volta"
+  ],
+  "c3ff30a6f874b083": [
+    "A ",
+    [
+      "role",
+      "select",
+      {
+        "other": "resposta",
+        "user": "mensagem"
+      }
+    ],
+    " inserida some"
+  ],
+  "9846c0b342a3fd6c": ["A restauração para ", ["time"], " é desfeita"],
+  "7b0f8e7797f72fc3": ["Restaura a conversa como estava antes de ", ["time"]]
 }

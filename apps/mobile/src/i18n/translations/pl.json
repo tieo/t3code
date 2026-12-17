@@ -15542,5 +15542,99 @@
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
   "e438445fb55e1387": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Tylko ostateczne odpowiedzi ukrywa też wiadomości agenta sprzed jego ostatecznej odpowiedzi. Zatwierdzenia, pytania i błędy są widoczne zawsze.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Odpowiedź ", ["number"]],
+        "other": ["Krok ", ["number"]],
+        "user": ["Wiadomość ", ["number"]]
+      }
+    ],
+    " edytowano"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Odpowiedź ", ["number"]],
+        "other": ["Krok ", ["number"]],
+        "user": ["Wiadomość ", ["number"]]
+      }
+    ],
+    " usunięto"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Odpowiedź",
+        "user": "Wiadomość"
+      }
+    ],
+    " wstawiono na początku"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Odpowiedź",
+        "user": "Wiadomość"
+      }
+    ],
+    " wstawiono po: ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Odpowiedź ", ["number"]],
+        "other": ["Krok ", ["number"]],
+        "user": ["Wiadomość ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Rozmowę przywrócono do ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Odpowiedź ", ["number"]],
+        "other": ["Krok ", ["number"]],
+        "user": ["Wiadomość ", ["number"]]
+      }
+    ],
+    " wraca do wcześniejszego tekstu"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Odpowiedź ", ["number"]],
+        "other": ["Krok ", ["number"]],
+        "user": ["Wiadomość ", ["number"]]
+      }
+    ],
+    " wraca"
+  ],
+  "c3ff30a6f874b083": [
+    "Wstawiona ",
+    [
+      "role",
+      "select",
+      {
+        "other": "odpowiedź",
+        "user": "wiadomość"
+      }
+    ],
+    " znika"
+  ],
+  "9846c0b342a3fd6c": ["Przywrócenie do ", ["time"], " zostaje cofnięte"],
+  "7b0f8e7797f72fc3": ["Przywraca rozmowę do stanu sprzed ", ["time"]]
 }

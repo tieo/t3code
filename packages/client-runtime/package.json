@@ -8,6 +8,7 @@
     "./state/sessionEditor": "./src/state/sessionEditor.ts",
     "./state/sessionEditorModel": "./src/state/sessionEditorModel.ts",
     "./state/sessionEditorChanges": "./src/state/sessionEditorChanges.ts",
+    "./state/sessionEditorHistory": "./src/state/sessionEditorHistory.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./personal-settings-sync": {

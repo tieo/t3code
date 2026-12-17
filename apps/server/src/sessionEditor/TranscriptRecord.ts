@@ -7,6 +7,8 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2TranscriptEdit,
+  type SessionEditorChangePlace,
+  type SessionEditorCopyChange,
   type SessionEditorOperation,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -307,6 +309,76 @@ export function planTranscriptRecord(input: {
     deleted,
     unmatched,
   };
+}
+
+const CHANGE_TEXT_CAP = 600;
+const cut = (text: string) =>
+  text.length > CHANGE_TEXT_CAP ? `${text.slice(0, CHANGE_TEXT_CAP)}…` : text;
+
+/** Names what a plan changes, by place in the conversation as it was before the change. */
+export function describePlan(
+  before: {
+    readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  },
+  plan: TranscriptRecordPlan,
+): SessionEditorCopyChange[] {
+  const messages = new Map(before.messages.map((message) => [message.id, message]));
+  const ordered = before.items.toSorted((a, b) => a.ordinal - b.ordinal);
+  const places = new Map<string, SessionEditorChangePlace>();
+  const counts = { user: 0, assistant: 0, activity: 0 };
+  for (const item of ordered) {
+    const role =
+      item.type === "user_message"
+        ? "user"
+        : item.type === "assistant_message"
+          ? "assistant"
+          : "activity";
+    places.set(item.id, { role, number: ++counts[role] });
+  }
+  const planned = new Map(plan.messages.map((message) => [message.id, message]));
+  const textIn =
+    (source: ReadonlyMap<string, OrchestrationV2ConversationMessage>) =>
+    (item: OrchestrationV2TurnItem) =>
+      isMessageItem(item)
+        ? (source.get(item.messageId)?.text ?? item.text)
+        : (activityField(item)?.text ?? "");
+  const textOf = textIn(messages);
+  const newTextOf = textIn(planned);
+  const byId = new Map(ordered.map((item) => [String(item.id), item]));
+  const changes: Array<{ readonly at: number; readonly change: SessionEditorCopyChange }> = [];
+  for (const item of plan.items) {
+    const old = byId.get(item.id);
+    if (old) {
+      const was = textOf(old);
+      const now = newTextOf(item);
+      if (was !== now)
+        changes.push({
+          at: old.ordinal,
+          change: { _tag: "edited", place: places.get(old.id)!, before: cut(was), after: cut(now) },
+        });
+    } else if (isMessageItem(item)) {
+      const anchor = byId.get(String(item.id).split(":inserted:")[0] ?? "");
+      changes.push({
+        at: (anchor?.ordinal ?? item.ordinal) + 0.5,
+        change: {
+          _tag: "inserted",
+          role: item.type === "user_message" ? "user" : "assistant",
+          anchor: anchor ? places.get(anchor.id)! : null,
+          after: cut(newTextOf(item)),
+        },
+      });
+    }
+  }
+  for (const id of plan.deletedTurnItemIds) {
+    const old = byId.get(id);
+    if (old)
+      changes.push({
+        at: old.ordinal,
+        change: { _tag: "deleted", place: places.get(old.id)!, before: cut(textOf(old)) },
+      });
+  }
+  return changes.toSorted((a, b) => a.at - b.at).map(({ change }) => change);
 }
 
 export interface TranscriptSnapshot {

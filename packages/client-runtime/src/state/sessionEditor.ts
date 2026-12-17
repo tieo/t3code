@@ -13,6 +13,7 @@ import {
   type ThreadMessageEntry,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { describeChange, describePutBack } from "./sessionEditorHistory.ts";
 import { Atom, type AtomRegistry } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -873,14 +874,24 @@ export function sessionEditorControls(
       if (state.cursor) add(m(msg("Load more")), () => editor.listMessages(true));
     } else if (panel === "history") {
       if (!page?.copies.length) lines.push(m(msg("No saved copies")));
-      for (const copy of page?.copies ?? [])
+      const formatTime = (iso: string) =>
+        DateTime.toDateUtc(DateTime.makeUnsafe(iso)).toLocaleString();
+      const copies = page?.copies ?? [];
+      copies.forEach((copy, index) => {
+        if (state.confirm === copy.id) {
+          const { title, undoes } = describePutBack(copies, index, formatTime, m);
+          lines.push(title, ...(undoes ?? []));
+        }
         confirm(
-          m(msg("Restore")) +
-            " · " +
-            DateTime.toDateUtc(DateTime.makeUnsafe(copy.createdAt)).toLocaleString(),
+          [
+            m(msg("Restore")),
+            formatTime(copy.createdAt),
+            ...(copy.changes ?? []).map((change) => describeChange(change, formatTime, m)),
+          ].join(" · "),
           copy.id,
           () => editor.restore(copy.id),
         );
+      });
     } else {
       for (const [uuid, text] of changes.current.edits) {
         const target = state.targets.get(uuid);

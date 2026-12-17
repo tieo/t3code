@@ -139,7 +139,33 @@ vi.mock(import("../../state/use-atom-command"), () => ({
               ? 1
               : null,
           unparseableLines: 0,
-          copies: [],
+          copies:
+            (input as { threadId: string }).threadId === "history"
+              ? [
+                  {
+                    id: "copy-2",
+                    sizeBytes: 2048,
+                    createdAt: "2026-12-17T12:49:00.000Z",
+                    changes: [
+                      { _tag: "deleted", place: { role: "assistant", number: 2 }, before: "gone" },
+                    ],
+                  },
+                  {
+                    id: "copy-1",
+                    sizeBytes: 2048,
+                    createdAt: "2026-12-17T12:46:00.000Z",
+                    changes: [
+                      {
+                        _tag: "edited",
+                        place: { role: "assistant", number: 2 },
+                        before: "done one. second",
+                        after: "done one, EDITED. second",
+                      },
+                    ],
+                  },
+                  { id: "copy-0", sizeBytes: 3072, createdAt: "2026-12-17T12:40:00.000Z" },
+                ]
+              : [],
         },
       };
     }) as never,
@@ -441,4 +467,16 @@ it("gives the Memory editor the message field's keys", async () => {
   await userEvent.keyboard("{Control>}{Enter}{/Control}");
   await vi.waitFor(() => expect(calls.memory).toHaveLength(2));
   expect(calls.memory[1]).toMatchObject({ fileId: "project/notes.md", text: "remember this" });
+});
+
+it("names in History what each change did, and keeps an older copy's size", async () => {
+  await using screen = await render(view(true, "history"));
+  await screen.getByRole("button", { name: "History", exact: true }).click();
+  const rows = screen.getByTestId("history-row");
+  await expect.element(rows.nth(0).getByText("Reply 2 deleted", { exact: true })).toBeVisible();
+  await expect.element(rows.nth(0).getByText("gone")).toBeVisible();
+  await expect.element(rows.nth(1).getByText("Reply 2 edited", { exact: true })).toBeVisible();
+  await expect.element(rows.nth(1).getByText(", EDITED")).toBeVisible();
+  await expect.element(rows.nth(2).getByText("3 KB", { exact: true })).toBeVisible();
+  await expect.element(rows.nth(0).getByRole("button", { name: "Put back" })).toBeEnabled();
 });

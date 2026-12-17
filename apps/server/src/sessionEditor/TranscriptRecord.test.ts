@@ -17,6 +17,7 @@ import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import {
   activityField,
+  describePlan,
   SessionEditorRecord,
   layer,
   planTranscriptRecord,
@@ -349,4 +350,32 @@ it("restoring one edit only republishes changed records", () => {
   assert.deepEqual(result.messages, [messages[1]!]);
   assert.deepEqual(result.items, [items[1]!]);
   assert.equal(result.edited, 1);
+});
+
+describe("describePlan", () => {
+  it("names each change by its place in the conversation before it", () => {
+    const changes = describePlan(
+      { messages, items },
+      plan([
+        { _tag: "edit", uuid: "a-1", text: "Noted: MANGO." },
+        { _tag: "delete", uuid: "u-2" },
+        { _tag: "insert", afterUuid: "u-1", role: "assistant", text: "added" },
+      ]),
+    );
+    assert.deepStrictEqual(changes, [
+      {
+        _tag: "inserted",
+        role: "assistant",
+        anchor: { role: "user", number: 1 },
+        after: "added",
+      },
+      {
+        _tag: "edited",
+        place: { role: "assistant", number: 1 },
+        before: "Noted: PINEAPPLE.",
+        after: "Noted: MANGO.",
+      },
+      { _tag: "deleted", place: { role: "user", number: 2 }, before: "unrelated" },
+    ]);
+  });
 });

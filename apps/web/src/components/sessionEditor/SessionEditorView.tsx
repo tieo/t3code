@@ -60,6 +60,7 @@ import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { FileEffects, type FileSelection } from "./FileEffects";
+import { HistoryPanel } from "./HistoryPanel";
 import { MemoryTab } from "./MemoryTab";
 import { MessagesTab } from "./MessagesTab";
 import { PendingApplyBar } from "./PendingApplyBar";
@@ -1235,39 +1236,11 @@ export function SessionEditorView(props: {
               })}
             </div>
           ) : panel === "history" ? (
-            <div className="min-h-0 overflow-y-auto">
-              <div className="border-t px-3 py-2 text-xs text-muted-foreground">
-                {gt`History`} ·{" "}
-                {Math.ceil(
-                  (loaded?.copies ?? []).reduce((sum, copy) => sum + copy.sizeBytes, 0) / 1024,
-                )}{" "}
-                KB
-              </div>
-              {loaded?.copies.map((copy) => (
-                <div
-                  key={copy.id}
-                  className="flex items-center justify-between gap-2 border-t px-3 py-2 text-xs"
-                >
-                  <div>
-                    {new Date(copy.createdAt).toLocaleString()}
-                    <div className="text-muted-foreground">
-                      {Math.ceil(copy.sizeBytes / 1024)} KB
-                    </div>
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    disabled={
-                      locked || !!field || !!count || !!waiting || (props.running ?? turnRunning)
-                    }
-                    onClick={() => void restoreCopy(copy)}
-                  >
-                    <ArchiveRestoreIcon />
-                    {gt`Put back`}
-                  </Button>
-                </div>
-              ))}
-            </div>
+            <HistoryPanel
+              copies={loaded?.copies ?? []}
+              disabled={locked || !!field || !!count || !!waiting || (props.running ?? turnRunning)}
+              onPutBack={(copy) => void restoreCopy(copy)}
+            />
           ) : searching ? (
             <div
               className={compactResults ? "flex min-h-0 flex-col" : "flex h-72 min-h-0 flex-col"}

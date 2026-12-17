@@ -6,6 +6,7 @@ import {
   type SessionEditorApplyInput,
   type SessionEditorApplyResult,
   type SessionEditorCopy,
+  SessionEditorCopyChange,
   type SessionEditorPutBackInput,
   type SessionEditorPutBackResult,
   type SessionEditorReadEntryInput,
@@ -29,6 +30,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
@@ -58,7 +60,7 @@ import {
 } from "./ProviderFileEditor.ts";
 import { type ChangeRoute } from "./FallbackSession.ts";
 import { inspectWrite, planRecovery, makeFileRecovery, type ResolveRoots } from "./FileRecovery.ts";
-import { SessionEditorRecord, restorePlan } from "./TranscriptRecord.ts";
+import { describePlan, SessionEditorRecord, restorePlan } from "./TranscriptRecord.ts";
 import {
   bindTimeline,
   measureHandoff,
@@ -73,6 +75,10 @@ import * as ServerConfig from "../config.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 
 const COPY_SUFFIX = ".editor-copy";
+const CHANGES_SUFFIX = ".changes.json";
+const ChangesJson = Schema.fromJsonString(Schema.Array(SessionEditorCopyChange));
+const encodeChanges = Schema.encodeSync(ChangesJson);
+const decodeChanges = Schema.decodeUnknownOption(ChangesJson);
 
 // A turn that is starting, running or waiting on an approval may still write the transcript.
 const ACTIVE_RUN_STATUSES = ["preparing", "starting", "running", "waiting"] as const;
@@ -267,6 +273,44 @@ const make = Effect.gen(function* () {
   });
   type Location = Effect.Success<ReturnType<typeof locate>>;
 
+  const changesFile = (threadId: ThreadId, copyId: string) =>
+    NodePath.join(copiesDir(threadId), digest(copyId) + CHANGES_SUFFIX);
+  // A copy saved before changes were kept with it has no file; History then shows its time alone.
+  const readChanges = async (threadId: ThreadId, copyId: string) => {
+    const text = await NodeFSP.readFile(changesFile(threadId, copyId), "utf8").catch(
+      (cause: NodeJS.ErrnoException) => {
+        if (cause.code === "ENOENT") return null;
+        throw cause;
+      },
+    );
+    return text === null ? undefined : Option.getOrUndefined(decodeChanges(text));
+  };
+  // The change is already applied when this runs; a failed write leaves its History row unnamed.
+  const keepChanges = (
+    threadId: ThreadId,
+    copyId: string,
+    changes: ReadonlyArray<SessionEditorCopyChange>,
+  ) =>
+    attempt("Keeping the changes for History", async () => {
+      await NodeFSP.mkdir(copiesDir(threadId), { recursive: true, mode: 0o700 });
+      await NodeFSP.writeFile(changesFile(threadId, copyId), encodeChanges(changes), {
+        mode: 0o600,
+      });
+    }).pipe(
+      Effect.catch(() =>
+        Effect.sync(() =>
+          reporting.report({
+            kind: "session-editor",
+            level: "warning",
+            message: "Session edit changes not kept for History",
+            state: true,
+            tags: { action: "save", reason: "failed" },
+            fingerprint: ["session-editor", "history-changes"],
+          }),
+        ),
+      ),
+    );
+
   const listCopies = (threadId: ThreadId, path: string | null) =>
     attempt("Listing copies", async (): Promise<ReadonlyArray<SessionEditorCopy>> => {
       const dir = path === null ? copiesDir(threadId) : NodePath.dirname(path);
@@ -279,12 +323,14 @@ const make = Effect.gen(function* () {
       for (const name of names) {
         if (!name.startsWith(prefix) || !name.endsWith(COPY_SUFFIX)) continue;
         const info = await NodeFSP.stat(NodePath.join(dir, name));
+        const changes = await readChanges(threadId, name);
         copies.push({
           id: name,
           sizeBytes: info.size,
           createdAt: DateTime.formatIso(
             DateTime.makeUnsafe(info.mtimeMs),
           ) as SessionEditorCopy["createdAt"],
+          ...(changes ? { changes } : {}),
         });
       }
       return copies.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -664,6 +710,11 @@ const make = Effect.gen(function* () {
             record,
           )
         : record;
+      yield* keepChanges(
+        threadId,
+        copy.id,
+        describePlan({ messages: location.state.messages, items: location.state.turnItems }, plan),
+      );
       // Editing text preserves timeline order, so its revision needs no second projection read.
       if (portable && operations.length === 1 && operations[0]?._tag === "edit") {
         const item = plan.items[0];
@@ -696,7 +747,10 @@ const make = Effect.gen(function* () {
       if (input.revision !== undefined && input.revision !== revision)
         return yield* failure("conflict", "The conversation changed since it was read.");
       const portable = copyId.startsWith("timeline.");
-      if (!(yield* listCopies(threadId, portable ? null : path)).some((copy) => copy.id === copyId))
+      const restoring = (yield* listCopies(threadId, portable ? null : path)).find(
+        (copy) => copy.id === copyId,
+      );
+      if (!restoring)
         return yield* failure("unknown-entry", "That copy does not belong to this conversation.");
       const snapshot = yield* attempt("Reading the saved conversation", async () => {
         const file = NodePath.join(copiesDir(threadId), portable ? copyId : digest(copyId));
@@ -733,6 +787,7 @@ const make = Effect.gen(function* () {
         );
         if (nativeId) markTranscriptEdited(nativeId);
       }
+      yield* keepChanges(threadId, copy.id, [{ _tag: "putBack", to: restoring.createdAt }]);
       if (!snapshot) return { revision: (yield* status(threadId)).revision! };
       const recorded = yield* transcriptRecord.record({
         threadId,

@@ -13606,5 +13606,99 @@
   "24acaf6376f08666": [["theme"], " 테마"],
   "fc81bc22e1922b68": [["mode"], " 모양"],
   "e438445fb55e1387": "에이전트가 실행하는 명령, 편집, 검색을 숨깁니다. 성공한 항목 숨기기는 실패를 남겨 둡니다. 최종 답변만은 최종 답변 전의 에이전트 메시지도 숨깁니다. 승인, 질문, 오류는 항상 표시됩니다.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["답변 ", ["number"]],
+        "other": ["단계 ", ["number"]],
+        "user": ["메시지 ", ["number"]]
+      }
+    ],
+    " 편집됨"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["답변 ", ["number"]],
+        "other": ["단계 ", ["number"]],
+        "user": ["메시지 ", ["number"]]
+      }
+    ],
+    " 삭제됨"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "답변",
+        "user": "메시지"
+      }
+    ],
+    " 맨 앞에 삽입됨"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "답변",
+        "user": "메시지"
+      }
+    ],
+    " 삽입됨, 위치: ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["답변 ", ["number"]],
+        "other": ["단계 ", ["number"]],
+        "user": ["메시지 ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["대화를 ", ["time"], " 상태로 되돌림"],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["답변 ", ["number"]],
+        "other": ["단계 ", ["number"]],
+        "user": ["메시지 ", ["number"]]
+      }
+    ],
+    "이(가) 이전 텍스트로 돌아갑니다"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["답변 ", ["number"]],
+        "other": ["단계 ", ["number"]],
+        "user": ["메시지 ", ["number"]]
+      }
+    ],
+    "이(가) 다시 나타납니다"
+  ],
+  "c3ff30a6f874b083": [
+    "삽입된 ",
+    [
+      "role",
+      "select",
+      {
+        "other": "답변",
+        "user": "메시지"
+      }
+    ],
+    "이(가) 사라집니다"
+  ],
+  "9846c0b342a3fd6c": [["time"], " 상태로 되돌린 작업이 취소됩니다"],
+  "7b0f8e7797f72fc3": ["대화를 ", ["time"], " 이전 상태로 되돌립니다"]
 }

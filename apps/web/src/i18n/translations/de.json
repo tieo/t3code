@@ -16058,7 +16058,16 @@
   "e05df18a60c4310e": "Gemeinsame Richtlinie",
   "1a242d5421628927": "Steuert, ob Hintergrundarbeit laufen darf, nachdem ein abonniertes Intervall ausgelöst wurde.",
   "77fdf9a4e5c0285d": "Status der Remote-Branches im Hintergrund aktualisieren.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "Sekunde", "other": "Sekunden" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Sekunde",
+        "other": "Sekunden"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall für Anbieterzustand",
   "bae66b38e31db722": "Verfügbarkeit, Versionen und Anmeldestatus der Anbieter aktualisieren. Aktualisierungen des Modellkatalogs folgen den Update-Prüfungen der Anbieter.",
   "4105164e21ea3baf": "Energiemonitor des Hosts",
@@ -23835,13 +23844,25 @@
   "ad4f257083dbe757": ["Push an dieses Gerät von ", ["label"]],
   "68e52f9bd0565c5b": "Thread-Hinweise auf diesem Gerät, während T3 Code geschlossen ist.",
   "8c3407d306fdf4f0": "Gepushte Hinweise",
-  "e955755ca81779ed": ["Letzter Push fehlgeschlagen: ", { "i": 1, "v": "v" }],
+  "e955755ca81779ed": [
+    "Letzter Push fehlgeschlagen: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "73cfee9ec713f76d": "Eingabe nötig",
   "cfc3e0a08d83fb25": "Thread abgeschlossen",
   "207e779a50f7f7fd": "Benachrichtigung Push Handy Mobil Web Push Hintergrund geschlossen",
   "cc457355cf6b28e8": "Andere Geräte",
   "6009cf0928c3a321": ["Push beenden an ", ["label"]],
-  "7888632a130a083d": ["Letzter Push ", { "i": 1, "v": "rt" }],
+  "7888632a130a083d": [
+    "Letzter Push ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
   "9f9747252f83ad90": "Weitergeleitet",
   "f02186ac429d0a25": ["Über ", ["environment"]],
   "d00ca0d727c9190c": ["Verknüpfungen nicht über ", ["via"], " geteilt"],
@@ -24107,5 +24128,99 @@
   "b134cdbafad69479": "Anfrage verknüpfen",
   "6ff7b6a1f0fc27ba": "Rückgängig machen und Anfrage verwerfen",
   "2221ccd92ca41111": "Agenda ein- oder ausblenden",
-  "ec7b2f8e5daa88a8": "Every seat is out of usage"
+  "ec7b2f8e5daa88a8": "Every seat is out of usage",
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Antwort ", ["number"]],
+        "other": ["Schritt ", ["number"]],
+        "user": ["Nachricht ", ["number"]]
+      }
+    ],
+    " bearbeitet"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Antwort ", ["number"]],
+        "other": ["Schritt ", ["number"]],
+        "user": ["Nachricht ", ["number"]]
+      }
+    ],
+    " gelöscht"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Antwort",
+        "user": "Nachricht"
+      }
+    ],
+    " am Anfang eingefügt"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Antwort",
+        "user": "Nachricht"
+      }
+    ],
+    " eingefügt nach ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Antwort ", ["number"]],
+        "other": ["Schritt ", ["number"]],
+        "user": ["Nachricht ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Unterhaltung zurückgesetzt auf ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Antwort ", ["number"]],
+        "other": ["Schritt ", ["number"]],
+        "user": ["Nachricht ", ["number"]]
+      }
+    ],
+    " bekommt den früheren Text zurück"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Antwort ", ["number"]],
+        "other": ["Schritt ", ["number"]],
+        "user": ["Nachricht ", ["number"]]
+      }
+    ],
+    " kommt zurück"
+  ],
+  "c3ff30a6f874b083": [
+    "Die eingefügte ",
+    [
+      "role",
+      "select",
+      {
+        "other": "Antwort",
+        "user": "Nachricht"
+      }
+    ],
+    " verschwindet"
+  ],
+  "9846c0b342a3fd6c": ["Das Zurücksetzen auf ", ["time"], " wird rückgängig gemacht"],
+  "7b0f8e7797f72fc3": ["Setzt die Unterhaltung auf den Stand vor ", ["time"], " zurück"]
 }

@@ -14213,5 +14213,99 @@
   "24acaf6376f08666": [["theme"], " theme"],
   "fc81bc22e1922b68": [["mode"], " appearance"],
   "e438445fb55e1387": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Final answers only also hides the agent's messages before its final reply. Approvals, questions, and errors always show.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Reply ", ["number"]],
+        "other": ["Step ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " edited"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Reply ", ["number"]],
+        "other": ["Step ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " deleted"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Reply",
+        "user": "Message"
+      }
+    ],
+    " inserted at the start"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Reply",
+        "user": "Message"
+      }
+    ],
+    " inserted after ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Reply ", ["number"]],
+        "other": ["Step ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Conversation put back to ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Reply ", ["number"]],
+        "other": ["Step ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " gets its earlier text back"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Reply ", ["number"]],
+        "other": ["Step ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " comes back"
+  ],
+  "c3ff30a6f874b083": [
+    "The inserted ",
+    [
+      "role",
+      "select",
+      {
+        "other": "reply",
+        "user": "message"
+      }
+    ],
+    " goes"
+  ],
+  "9846c0b342a3fd6c": ["The put back to ", ["time"], " is undone"],
+  "7b0f8e7797f72fc3": ["Puts the conversation back as it was before ", ["time"]]
 }

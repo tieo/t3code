@@ -16089,7 +16089,16 @@
   "e05df18a60c4310e": "Politique partagée",
   "1a242d5421628927": "Détermine si le travail en arrière-plan peut s’exécuter après le déclenchement d’un intervalle abonné.",
   "77fdf9a4e5c0285d": "Actualiser l’état des branches distantes en arrière-plan.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "seconde", "other": "secondes" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "seconde",
+        "other": "secondes"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalle de santé des fournisseurs",
   "bae66b38e31db722": "Actualise la disponibilité, les versions et l’état d’authentification des fournisseurs. Les mises à jour du catalogue de modèles suivent les vérifications de mise à jour des fournisseurs.",
   "4105164e21ea3baf": "Moniteur d’alimentation de l’hôte",
@@ -23868,13 +23877,25 @@
   "ad4f257083dbe757": ["Notifications push sur cet appareil depuis ", ["label"]],
   "68e52f9bd0565c5b": "Alertes de fils sur cet appareil quand T3 Code est fermé.",
   "8c3407d306fdf4f0": "Alertes à envoyer",
-  "e955755ca81779ed": ["Échec du dernier push : ", { "i": 1, "v": "v" }],
+  "e955755ca81779ed": [
+    "Échec du dernier push : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "73cfee9ec713f76d": "Réponse requise",
   "cfc3e0a08d83fb25": "Fil terminé",
   "207e779a50f7f7fd": "notification push téléphone mobile web push arrière-plan fermé",
   "cc457355cf6b28e8": "Autres appareils",
   "6009cf0928c3a321": ["Arrêter le push vers ", ["label"]],
-  "7888632a130a083d": ["Dernier push ", { "i": 1, "v": "rt" }],
+  "7888632a130a083d": [
+    "Dernier push ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
   "9f9747252f83ad90": "Transférée",
   "f02186ac429d0a25": ["Via ", ["environment"]],
   "d00ca0d727c9190c": ["Liens non partagés via ", ["via"]],
@@ -24141,5 +24162,99 @@
   "b134cdbafad69479": "Lier la demande",
   "6ff7b6a1f0fc27ba": "Annuler et abandonner la demande",
   "2221ccd92ca41111": "Afficher ou masquer Agenda",
-  "ec7b2f8e5daa88a8": "Every seat is out of usage"
+  "ec7b2f8e5daa88a8": "Every seat is out of usage",
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Réponse ", ["number"]],
+        "other": ["Étape ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " modifié"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Réponse ", ["number"]],
+        "other": ["Étape ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " supprimé"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Réponse",
+        "user": "Message"
+      }
+    ],
+    " inséré au début"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Réponse",
+        "user": "Message"
+      }
+    ],
+    " inséré après ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Réponse ", ["number"]],
+        "other": ["Étape ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Conversation rétablie à ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Réponse ", ["number"]],
+        "other": ["Étape ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " retrouve son texte précédent"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Réponse ", ["number"]],
+        "other": ["Étape ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " revient"
+  ],
+  "c3ff30a6f874b083": [
+    "Le contenu inséré (",
+    [
+      "role",
+      "select",
+      {
+        "other": "réponse",
+        "user": "message"
+      }
+    ],
+    ") disparaît"
+  ],
+  "9846c0b342a3fd6c": ["Le rétablissement à ", ["time"], " est annulé"],
+  "7b0f8e7797f72fc3": ["Rétablit la conversation telle qu'elle était avant ", ["time"]]
 }

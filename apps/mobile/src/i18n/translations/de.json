@@ -14490,5 +14490,99 @@
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
   "e438445fb55e1387": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Nur Endantworten“ blendet auch die Nachrichten des Agenten vor seiner letzten Antwort aus. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Antwort ", ["number"]],
+        "other": ["Schritt ", ["number"]],
+        "user": ["Nachricht ", ["number"]]
+      }
+    ],
+    " bearbeitet"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Antwort ", ["number"]],
+        "other": ["Schritt ", ["number"]],
+        "user": ["Nachricht ", ["number"]]
+      }
+    ],
+    " gelöscht"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Antwort",
+        "user": "Nachricht"
+      }
+    ],
+    " am Anfang eingefügt"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Antwort",
+        "user": "Nachricht"
+      }
+    ],
+    " eingefügt nach ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Antwort ", ["number"]],
+        "other": ["Schritt ", ["number"]],
+        "user": ["Nachricht ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Unterhaltung zurückgesetzt auf ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Antwort ", ["number"]],
+        "other": ["Schritt ", ["number"]],
+        "user": ["Nachricht ", ["number"]]
+      }
+    ],
+    " bekommt den früheren Text zurück"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Antwort ", ["number"]],
+        "other": ["Schritt ", ["number"]],
+        "user": ["Nachricht ", ["number"]]
+      }
+    ],
+    " kommt zurück"
+  ],
+  "c3ff30a6f874b083": [
+    "Die eingefügte ",
+    [
+      "role",
+      "select",
+      {
+        "other": "Antwort",
+        "user": "Nachricht"
+      }
+    ],
+    " verschwindet"
+  ],
+  "9846c0b342a3fd6c": ["Das Zurücksetzen auf ", ["time"], " wird rückgängig gemacht"],
+  "7b0f8e7797f72fc3": ["Setzt die Unterhaltung auf den Stand vor ", ["time"], " zurück"]
 }

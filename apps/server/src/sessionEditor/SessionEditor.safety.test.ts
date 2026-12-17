@@ -394,3 +394,38 @@ it.effect(
       );
     }),
 );
+
+it.effect("History names what each Apply and Put back changed", () =>
+  Effect.gen(function* () {
+    const home = yield* Effect.promise(() =>
+      NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "editor-history-")),
+    );
+    yield* Effect.gen(function* () {
+      const editor = yield* SessionEditor.SessionEditor;
+      const page = yield* editor.read({ threadId });
+      const applied = yield* editor.apply({
+        threadId,
+        revision: page.revision,
+        operations: [{ _tag: "edit", uuid: "item1", text: "changed" }],
+      });
+      const after = yield* editor.read({ threadId });
+      expect(after.copies.find((copy) => copy.id === applied.copy.id)?.changes).toEqual([
+        {
+          _tag: "edited",
+          place: { role: "user", number: 1 },
+          before: "hello",
+          after: "changed",
+        },
+      ]);
+      const putBackTo = after.copies.find((copy) => copy.id === applied.copy.id)!.createdAt;
+      yield* editor.putBack({ threadId, revision: after.revision, copyId: applied.copy.id });
+      const restored = yield* editor.read({ threadId });
+      expect(restored.copies.find((copy) => copy.id !== applied.copy.id)?.changes).toEqual([
+        { _tag: "putBack", to: putBackTo },
+      ]);
+    }).pipe(
+      Effect.provide(editorLayer(home, [], false, "codex", true)),
+      Effect.ensuring(Effect.promise(() => NodeFSP.rm(home, { recursive: true, force: true }))),
+    );
+  }),
+);

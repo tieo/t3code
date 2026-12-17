@@ -43,10 +43,36 @@ export const SessionEditorRow = Schema.Struct({
 });
 export type SessionEditorRow = typeof SessionEditorRow.Type;
 
+/** A message counted by role in conversation order ("Reply 2"); other entries count as steps. */
+export const SessionEditorChangePlace = Schema.Struct({
+  role: Schema.Literals(["user", "assistant", "activity"]),
+  number: NonNegativeInt,
+});
+export type SessionEditorChangePlace = typeof SessionEditorChangePlace.Type;
+
+/** What one Apply or Put back changed, kept beside the copy taken before it. Texts are cut short. */
+export const SessionEditorCopyChange = Schema.Union([
+  Schema.TaggedStruct("edited", {
+    place: SessionEditorChangePlace,
+    before: Schema.String,
+    after: Schema.String,
+  }),
+  Schema.TaggedStruct("deleted", { place: SessionEditorChangePlace, before: Schema.String }),
+  Schema.TaggedStruct("inserted", {
+    role: Schema.Literals(["user", "assistant"]),
+    anchor: Schema.NullOr(SessionEditorChangePlace),
+    after: Schema.String,
+  }),
+  Schema.TaggedStruct("putBack", { to: IsoDateTime }),
+]);
+export type SessionEditorCopyChange = typeof SessionEditorCopyChange.Type;
+
 export const SessionEditorCopy = Schema.Struct({
   id: TrimmedNonEmptyString,
   sizeBytes: NonNegativeInt,
   createdAt: IsoDateTime,
+  /** Absent for a copy saved before changes were kept with it. */
+  changes: Schema.optional(Schema.Array(SessionEditorCopyChange)),
 });
 export type SessionEditorCopy = typeof SessionEditorCopy.Type;
 

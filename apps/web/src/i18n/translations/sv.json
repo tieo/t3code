@@ -15913,7 +15913,16 @@
   "e05df18a60c4310e": "Delad policy",
   "1a242d5421628927": "Styr om bakgrundsarbete får köras efter att ett prenumererat intervall har utlösts.",
   "77fdf9a4e5c0285d": "Uppdatera status för fjärrgrenar i bakgrunden.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "sekund", "other": "sekunder" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "sekund",
+        "other": "sekunder"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervall för leverantörshälsa",
   "bae66b38e31db722": "Uppdatera leverantörernas tillgänglighet, versioner och autentiseringsstatus. Uppdateringar av modellkatalogen följer leverantörens uppdateringskontroller.",
   "4105164e21ea3baf": "Strömövervakning av värd",
@@ -23596,13 +23605,25 @@
   "ad4f257083dbe757": ["Push till den här enheten från ", ["label"]],
   "68e52f9bd0565c5b": "Trådaviseringar på den här enheten medan T3 Code är stängt.",
   "8c3407d306fdf4f0": "Aviseringar att pusha",
-  "e955755ca81779ed": ["Senaste push misslyckades: ", { "i": 1, "v": "v" }],
+  "e955755ca81779ed": [
+    "Senaste push misslyckades: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "73cfee9ec713f76d": "Input behövs",
   "cfc3e0a08d83fb25": "Tråden slutfördes",
   "207e779a50f7f7fd": "avisering push telefon mobil webbpush bakgrund stängd",
   "cc457355cf6b28e8": "Andra enheter",
   "6009cf0928c3a321": ["Sluta pusha till ", ["label"]],
-  "7888632a130a083d": ["Senaste push ", { "i": 1, "v": "rt" }],
+  "7888632a130a083d": [
+    "Senaste push ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
   "9f9747252f83ad90": "Vidarebefordrad",
   "f02186ac429d0a25": ["Via ", ["environment"]],
   "d00ca0d727c9190c": ["Länkar delas inte via ", ["via"]],
@@ -23869,5 +23890,99 @@
   "b134cdbafad69479": "Länka begäran",
   "6ff7b6a1f0fc27ba": "Ångra och avvisa begäran",
   "2221ccd92ca41111": "Visa eller dölj Agenda",
-  "ec7b2f8e5daa88a8": "Every seat is out of usage"
+  "ec7b2f8e5daa88a8": "Every seat is out of usage",
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " redigerat"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " borttaget"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Svar",
+        "user": "Meddelande"
+      }
+    ],
+    " infogat i början"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Svar",
+        "user": "Meddelande"
+      }
+    ],
+    " infogat efter ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Konversationen återställd till ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " får tillbaka sin tidigare text"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " kommer tillbaka"
+  ],
+  "c3ff30a6f874b083": [
+    "Det infogade ",
+    [
+      "role",
+      "select",
+      {
+        "other": "svaret",
+        "user": "meddelandet"
+      }
+    ],
+    " försvinner"
+  ],
+  "9846c0b342a3fd6c": ["Återställningen till ", ["time"], " ångras"],
+  "7b0f8e7797f72fc3": ["Återställer konversationen som den var före ", ["time"]]
 }

@@ -14303,5 +14303,99 @@
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
   "e438445fb55e1387": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Endast slutliga svar döljer även agentens meddelanden före dess slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " redigerat"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " borttaget"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Svar",
+        "user": "Meddelande"
+      }
+    ],
+    " infogat i början"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Svar",
+        "user": "Meddelande"
+      }
+    ],
+    " infogat efter ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Konversationen återställd till ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " får tillbaka sin tidigare text"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Svar ", ["number"]],
+        "other": ["Steg ", ["number"]],
+        "user": ["Meddelande ", ["number"]]
+      }
+    ],
+    " kommer tillbaka"
+  ],
+  "c3ff30a6f874b083": [
+    "Det infogade ",
+    [
+      "role",
+      "select",
+      {
+        "other": "svaret",
+        "user": "meddelandet"
+      }
+    ],
+    " försvinner"
+  ],
+  "9846c0b342a3fd6c": ["Återställningen till ", ["time"], " ångras"],
+  "7b0f8e7797f72fc3": ["Återställer konversationen som den var före ", ["time"]]
 }

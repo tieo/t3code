@@ -15817,7 +15817,16 @@
   "e05df18a60c4310e": "Shared policy",
   "1a242d5421628927": "Controls whether background work may run after a subscribed interval fires.",
   "77fdf9a4e5c0285d": "Refresh remote branch status in the background.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "second", "other": "seconds" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "second",
+        "other": "seconds"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Provider health interval",
   "bae66b38e31db722": "Refresh provider availability, versions, and auth state. Model catalog updates follow Provider update checks.",
   "4105164e21ea3baf": "Host power monitor",
@@ -23455,13 +23464,25 @@
   "ad4f257083dbe757": ["Push to this device from ", ["label"]],
   "68e52f9bd0565c5b": "Thread alerts on this device while T3 Code is closed.",
   "8c3407d306fdf4f0": "Alerts to push",
-  "e955755ca81779ed": ["Last push failed: ", { "i": 1, "v": "v" }],
+  "e955755ca81779ed": [
+    "Last push failed: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "73cfee9ec713f76d": "Input needed",
   "cfc3e0a08d83fb25": "Thread completed",
   "207e779a50f7f7fd": "notification push phone mobile web push background closed",
   "cc457355cf6b28e8": "Other devices",
   "6009cf0928c3a321": ["Stop pushing to ", ["label"]],
-  "7888632a130a083d": ["Last push ", { "i": 1, "v": "rt" }],
+  "7888632a130a083d": [
+    "Last push ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
   "9f9747252f83ad90": "Forwarded",
   "f02186ac429d0a25": ["Through ", ["environment"]],
   "d00ca0d727c9190c": ["Links not shared through ", ["via"]],
@@ -23728,5 +23749,99 @@
   "b134cdbafad69479": "Link request",
   "6ff7b6a1f0fc27ba": "Undo and drop request",
   "2221ccd92ca41111": "Toggle Agenda",
-  "ec7b2f8e5daa88a8": "Every seat is out of usage"
+  "ec7b2f8e5daa88a8": "Every seat is out of usage",
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Reply ", ["number"]],
+        "other": ["Step ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " edited"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Reply ", ["number"]],
+        "other": ["Step ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " deleted"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Reply",
+        "user": "Message"
+      }
+    ],
+    " inserted at the start"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Reply",
+        "user": "Message"
+      }
+    ],
+    " inserted after ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Reply ", ["number"]],
+        "other": ["Step ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Conversation put back to ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Reply ", ["number"]],
+        "other": ["Step ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " gets its earlier text back"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Reply ", ["number"]],
+        "other": ["Step ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " comes back"
+  ],
+  "c3ff30a6f874b083": [
+    "The inserted ",
+    [
+      "role",
+      "select",
+      {
+        "other": "reply",
+        "user": "message"
+      }
+    ],
+    " goes"
+  ],
+  "9846c0b342a3fd6c": ["The put back to ", ["time"], " is undone"],
+  "7b0f8e7797f72fc3": ["Puts the conversation back as it was before ", ["time"]]
 }

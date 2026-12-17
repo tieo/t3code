@@ -15988,7 +15988,16 @@
   "e05df18a60c4310e": "Política compartida",
   "1a242d5421628927": "Controla si el trabajo en segundo plano puede ejecutarse cuando vence un intervalo suscrito.",
   "77fdf9a4e5c0285d": "Actualiza en segundo plano el estado de las ramas remotas.",
-  "f611fca39aa67e8f": [["count", "plural", { "one": "segundo", "other": "segundos" }]],
+  "f611fca39aa67e8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "segundo",
+        "other": "segundos"
+      }
+    ]
+  ],
   "ec045fc4902f8611": "Intervalo de estado de los proveedores",
   "bae66b38e31db722": "Actualiza la disponibilidad, las versiones y el estado de autenticación de los proveedores. Las actualizaciones del catálogo de modelos siguen a las comprobaciones de actualización de proveedores.",
   "4105164e21ea3baf": "Monitor de energía del host",
@@ -23760,13 +23769,25 @@
   "ad4f257083dbe757": ["Notificaciones push en este dispositivo desde ", ["label"]],
   "68e52f9bd0565c5b": "Avisos de hilos en este dispositivo mientras T3 Code está cerrado.",
   "8c3407d306fdf4f0": "Avisos que enviar",
-  "e955755ca81779ed": ["Falló el último push: ", { "i": 1, "v": "v" }],
+  "e955755ca81779ed": [
+    "Falló el último push: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "73cfee9ec713f76d": "Se necesita una respuesta",
   "cfc3e0a08d83fb25": "Hilo completado",
   "207e779a50f7f7fd": "notificación push teléfono móvil web push segundo plano cerrado",
   "cc457355cf6b28e8": "Otros dispositivos",
   "6009cf0928c3a321": ["Dejar de enviar push a ", ["label"]],
-  "7888632a130a083d": ["Último push ", { "i": 1, "v": "rt" }],
+  "7888632a130a083d": [
+    "Último push ",
+    {
+      "i": 1,
+      "v": "rt"
+    }
+  ],
   "9f9747252f83ad90": "Reenviada",
   "f02186ac429d0a25": ["A través de ", ["environment"]],
   "d00ca0d727c9190c": ["Vínculos no compartidos a través de ", ["via"]],
@@ -24033,5 +24054,99 @@
   "b134cdbafad69479": "Vincular solicitud",
   "6ff7b6a1f0fc27ba": "Deshacer y descartar la solicitud",
   "2221ccd92ca41111": "Mostrar u ocultar Agenda",
-  "ec7b2f8e5daa88a8": "Every seat is out of usage"
+  "ec7b2f8e5daa88a8": "Every seat is out of usage",
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Respuesta ", ["number"]],
+        "other": ["Paso ", ["number"]],
+        "user": ["Mensaje ", ["number"]]
+      }
+    ],
+    " editado"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Respuesta ", ["number"]],
+        "other": ["Paso ", ["number"]],
+        "user": ["Mensaje ", ["number"]]
+      }
+    ],
+    " eliminado"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Respuesta",
+        "user": "Mensaje"
+      }
+    ],
+    " insertado al principio"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Respuesta",
+        "user": "Mensaje"
+      }
+    ],
+    " insertado después de ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Respuesta ", ["number"]],
+        "other": ["Paso ", ["number"]],
+        "user": ["Mensaje ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Conversación restaurada a las ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Respuesta ", ["number"]],
+        "other": ["Paso ", ["number"]],
+        "user": ["Mensaje ", ["number"]]
+      }
+    ],
+    " recupera su texto anterior"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Respuesta ", ["number"]],
+        "other": ["Paso ", ["number"]],
+        "user": ["Mensaje ", ["number"]]
+      }
+    ],
+    " vuelve"
+  ],
+  "c3ff30a6f874b083": [
+    "El ",
+    [
+      "role",
+      "select",
+      {
+        "other": "respuesta",
+        "user": "mensaje"
+      }
+    ],
+    " insertado desaparece"
+  ],
+  "9846c0b342a3fd6c": ["Se deshace la restauración a las ", ["time"]],
+  "7b0f8e7797f72fc3": ["Devuelve la conversación a como estaba antes de las ", ["time"]]
 }

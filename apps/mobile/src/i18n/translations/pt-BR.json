@@ -14436,5 +14436,99 @@
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
   "e438445fb55e1387": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. \"Só respostas finais\" também oculta as mensagens do agente antes da resposta final. Aprovações, perguntas e erros sempre aparecem.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ],
+    " editada"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ],
+    " excluída"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Resposta",
+        "user": "Mensagem"
+      }
+    ],
+    " inserida no início"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Resposta",
+        "user": "Mensagem"
+      }
+    ],
+    " inserida depois de ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Conversa restaurada para ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ],
+    " volta ao texto anterior"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Resposta ", ["number"]],
+        "other": ["Etapa ", ["number"]],
+        "user": ["Mensagem ", ["number"]]
+      }
+    ],
+    " volta"
+  ],
+  "c3ff30a6f874b083": [
+    "A ",
+    [
+      "role",
+      "select",
+      {
+        "other": "resposta",
+        "user": "mensagem"
+      }
+    ],
+    " inserida some"
+  ],
+  "9846c0b342a3fd6c": ["A restauração para ", ["time"], " é desfeita"],
+  "7b0f8e7797f72fc3": ["Restaura a conversa como estava antes de ", ["time"]]
 }

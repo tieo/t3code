@@ -13293,5 +13293,99 @@
   "24acaf6376f08666": [["theme"], " 主题"],
   "fc81bc22e1922b68": [["mode"], " 外观"],
   "e438445fb55e1387": "隐藏智能体执行的命令、编辑和搜索。“隐藏成功的调用”仍保留失败项；“仅最终回答”还会隐藏智能体在最终回复之前的消息。审批、提问和错误始终显示。",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["回复 ", ["number"]],
+        "other": ["步骤 ", ["number"]],
+        "user": ["消息 ", ["number"]]
+      }
+    ],
+    "已编辑"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["回复 ", ["number"]],
+        "other": ["步骤 ", ["number"]],
+        "user": ["消息 ", ["number"]]
+      }
+    ],
+    "已删除"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "回复",
+        "user": "消息"
+      }
+    ],
+    "已插入到开头"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "回复",
+        "user": "消息"
+      }
+    ],
+    "已插入，位置：",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["回复 ", ["number"]],
+        "other": ["步骤 ", ["number"]],
+        "user": ["消息 ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["对话已恢复到 ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["回复 ", ["number"]],
+        "other": ["步骤 ", ["number"]],
+        "user": ["消息 ", ["number"]]
+      }
+    ],
+    "恢复为之前的文本"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["回复 ", ["number"]],
+        "other": ["步骤 ", ["number"]],
+        "user": ["消息 ", ["number"]]
+      }
+    ],
+    "恢复"
+  ],
+  "c3ff30a6f874b083": [
+    "插入的",
+    [
+      "role",
+      "select",
+      {
+        "other": "回复",
+        "user": "消息"
+      }
+    ],
+    "将被移除"
+  ],
+  "9846c0b342a3fd6c": ["恢复到 ", ["time"], " 的操作将被撤销"],
+  "7b0f8e7797f72fc3": ["将对话恢复到 ", ["time"], " 之前的状态"]
 }

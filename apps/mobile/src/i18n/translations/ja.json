@@ -13685,5 +13685,99 @@
   "24acaf6376f08666": [["theme"], " テーマ"],
   "fc81bc22e1922b68": [["mode"], " の外観"],
   "e438445fb55e1387": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。「最終的な回答のみ」では、最終的な返答より前のエージェントのメッセージも非表示にします。承認、質問、エラーは常に表示されます。",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["返信 ", ["number"]],
+        "other": ["ステップ ", ["number"]],
+        "user": ["メッセージ ", ["number"]]
+      }
+    ],
+    "を編集"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["返信 ", ["number"]],
+        "other": ["ステップ ", ["number"]],
+        "user": ["メッセージ ", ["number"]]
+      }
+    ],
+    "を削除"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "返信",
+        "user": "メッセージ"
+      }
+    ],
+    "を先頭に挿入"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "返信",
+        "user": "メッセージ"
+      }
+    ],
+    "を挿入。挿入先: ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["返信 ", ["number"]],
+        "other": ["ステップ ", ["number"]],
+        "user": ["メッセージ ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["会話を ", ["time"], " の状態に戻しました"],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["返信 ", ["number"]],
+        "other": ["ステップ ", ["number"]],
+        "user": ["メッセージ ", ["number"]]
+      }
+    ],
+    "は以前のテキストに戻ります"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["返信 ", ["number"]],
+        "other": ["ステップ ", ["number"]],
+        "user": ["メッセージ ", ["number"]]
+      }
+    ],
+    "が戻ります"
+  ],
+  "c3ff30a6f874b083": [
+    "挿入された",
+    [
+      "role",
+      "select",
+      {
+        "other": "返信",
+        "user": "メッセージ"
+      }
+    ],
+    "は削除されます"
+  ],
+  "9846c0b342a3fd6c": [["time"], " への復元が取り消されます"],
+  "7b0f8e7797f72fc3": ["会話を ", ["time"], " より前の状態に戻します"]
 }

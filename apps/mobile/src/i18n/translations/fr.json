@@ -14495,5 +14495,99 @@
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
   "e438445fb55e1387": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Réponses finales uniquement masque aussi les messages de l’agent avant sa réponse finale. Les approbations, questions et erreurs s’affichent toujours.",
-  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."]
+  "aa73008332cd0157": ["Every seat is out of usage. Resumes ", ["date"], "."],
+  "b00774799d154e24": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Réponse ", ["number"]],
+        "other": ["Étape ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " modifié"
+  ],
+  "850ba7b668f73ff1": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Réponse ", ["number"]],
+        "other": ["Étape ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " supprimé"
+  ],
+  "6107e86b083e5d86": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Réponse",
+        "user": "Message"
+      }
+    ],
+    " inséré au début"
+  ],
+  "0faea0a516767696": [
+    [
+      "role",
+      "select",
+      {
+        "other": "Réponse",
+        "user": "Message"
+      }
+    ],
+    " inséré après ",
+    [
+      "anchorRole",
+      "select",
+      {
+        "assistant": ["Réponse ", ["number"]],
+        "other": ["Étape ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ]
+  ],
+  "1e70b4f57691e3cd": ["Conversation rétablie à ", ["time"]],
+  "6b6fc40b4d3ded72": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Réponse ", ["number"]],
+        "other": ["Étape ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " retrouve son texte précédent"
+  ],
+  "7c9ce2a5df4b2c06": [
+    [
+      "role",
+      "select",
+      {
+        "assistant": ["Réponse ", ["number"]],
+        "other": ["Étape ", ["number"]],
+        "user": ["Message ", ["number"]]
+      }
+    ],
+    " revient"
+  ],
+  "c3ff30a6f874b083": [
+    "Le contenu inséré (",
+    [
+      "role",
+      "select",
+      {
+        "other": "réponse",
+        "user": "message"
+      }
+    ],
+    ") disparaît"
+  ],
+  "9846c0b342a3fd6c": ["Le rétablissement à ", ["time"], " est annulé"],
+  "7b0f8e7797f72fc3": ["Rétablit la conversation telle qu'elle était avant ", ["time"]]
 }
