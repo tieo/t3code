@@ -233,6 +233,23 @@ describe("planTranscriptRecord", () => {
     assert.strictEqual(edited.messageId, "m1");
   });
 
+  it("keeps the time of an edited message and its turn, and marks the edit apart", () => {
+    const result = plan([{ _tag: "edit", uuid: "a-1", text: "Noted: MANGO." }]);
+    const message = result.messages[0]!;
+    const edited = result.items[0]!;
+    assert.deepStrictEqual([message.createdAt, message.updatedAt], [at, at]);
+    assert.deepStrictEqual([edited.startedAt, edited.completedAt, edited.updatedAt], [at, at, at]);
+    assert.strictEqual(message.editedAt, "2026-12-10T11:00:00.000Z");
+  });
+
+  it("dates an inserted message at its anchor, so the turn keeps its duration", () => {
+    const result = plan([{ _tag: "insert", afterUuid: "a-1", role: "assistant", text: "added" }]);
+    const message = result.messages[0]!;
+    assert.deepStrictEqual([message.createdAt, message.updatedAt], [at, at]);
+    assert.strictEqual(result.items[0]!.updatedAt, at);
+    assert.strictEqual(message.editedAt, "2026-12-10T11:00:00.000Z");
+  });
+
   it("removes a deleted message and its timeline item", () => {
     const result = plan([{ _tag: "delete", uuid: "a-1" }]);
     assert.deepStrictEqual(result.deletedMessageIds as ReadonlyArray<string>, ["m2"]);

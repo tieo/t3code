@@ -181,11 +181,7 @@ export function planTranscriptRecord(input: {
         const source = byId.get(operation.uuid);
         const field = source && activityField(source);
         if (source && field) {
-          changedItems.set(source.id, {
-            ...field.set(operation.text),
-            editedAt: input.now,
-            updatedAt: DateTime.makeUnsafe(input.now),
-          });
+          changedItems.set(source.id, { ...field.set(operation.text), editedAt: input.now });
           edited++;
           break;
         }
@@ -199,19 +195,11 @@ export function planTranscriptRecord(input: {
           ? operation.text.slice(lead.length)
           : operation.text;
         const item = itemByMessage.get(message.id)!;
-        changedMessages.set(message.id, {
-          ...message,
-          text,
-          editedAt: input.now,
-          updatedAt: DateTime.makeUnsafe(input.now),
-        });
+        // An edit keeps the message's own times: clients show updatedAt as the message time and
+        // measure the turn with it. editedAt alone records the edit.
+        changedMessages.set(message.id, { ...message, text, editedAt: input.now });
         const { textOmitted: _omitted, ...rest } = item;
-        changedItems.set(item.id, {
-          ...rest,
-          text,
-          editedAt: input.now,
-          updatedAt: DateTime.makeUnsafe(input.now),
-        } as MessageItem);
+        changedItems.set(item.id, { ...rest, text, editedAt: input.now } as MessageItem);
         edited += 1;
         break;
       }
@@ -241,7 +229,8 @@ export function planTranscriptRecord(input: {
         }
         ordinal += 1;
         const id = input.newMessageId(ordinal);
-        const at = DateTime.makeUnsafe(input.now);
+        // An inserted message takes its anchor's time, so the turn keeps its duration.
+        const at = anchor.updatedAt;
         changedMessages.set(id, {
           threadId: anchor.threadId,
           runId: anchor.runId,
