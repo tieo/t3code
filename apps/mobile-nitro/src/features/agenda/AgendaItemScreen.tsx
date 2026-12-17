@@ -1,3 +1,8 @@
+import {
+  agendaFirstOpenQuestion,
+  agendaStageOf,
+  type AgendaStageView,
+} from "@t3tools/client-runtime/state/agenda-v3";
 import type {
   AgendaMockV3,
   AgendaAnswerView,
@@ -69,9 +74,9 @@ const STAGE_FIT = 64;
 
 /** The mock a retry answered, else the one the row carries. */
 function retried(
-  environmentId: AgendaDecideView["environmentId"],
+  environmentId: AgendaStageView["environmentId"],
   itemId: string,
-  option: AgendaDecideView["options"][number],
+  option: AgendaStageView["options"][number],
 ): AgendaMockV3 {
   const found = retriedMock(environmentId, itemId, option.id);
   if (!found) return option.mock;
@@ -84,8 +89,74 @@ function retried(
   };
 }
 
+/** A decision: its questions in order, the first open one on the stage. */
 function DecisionBody(props: {
   readonly view: AgendaDecideView;
+  readonly context: string | null;
+  readonly now: number;
+  readonly onAnswered: () => void;
+  readonly onTip: (text: string) => void;
+  readonly swipe: ViewProps["gestureRecognizers"];
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const [chosen, setChosen] = useState<string | null>(null);
+  const { view } = props;
+  const focus =
+    view.questions.find((question) => question.id === chosen) ?? agendaFirstOpenQuestion(view);
+  const stage = agendaStageOf(view, focus);
+  return (
+    <View layout={{ flex: 1 }}>
+      {view.questions.length > 1 && (
+        <View
+          gestureRecognizers={props.swipe}
+          layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 16 }}
+        >
+          {view.questions.map((question) => {
+            const selected = question.id === focus.id;
+            return (
+              <Pressable
+                key={question.id}
+                onPress={() => setChosen(question.id)}
+                layout={{
+                  minHeight: 48,
+                  minWidth: 48,
+                  flexDirection: "row",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 4,
+                }}
+              >
+                <Text
+                  fontSize={15}
+                  fontWeight={selected ? "semibold" : "regular"}
+                  color={selected ? theme.foreground : theme.secondary}
+                >
+                  {String(question.number)}
+                </Text>
+                {question.state !== "open" && (
+                  <Icon name="checkmark" size={14} color={theme.secondary} />
+                )}
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
+      <QuestionBody
+        key={stage.flowKey}
+        view={stage}
+        context={props.context}
+        now={props.now}
+        onAnswered={props.onAnswered}
+        onTip={props.onTip}
+        swipe={props.swipe}
+      />
+    </View>
+  );
+}
+
+function QuestionBody(props: {
+  readonly view: AgendaStageView;
   readonly context: string | null;
   readonly now: number;
   readonly onAnswered: () => void;
@@ -131,7 +202,13 @@ function DecisionBody(props: {
           retrying={mockRetryState(view.environmentId, view.id, option.id).phase === "pending"}
           onRetry={() => {
             const state = mockRetryState(view.environmentId, view.id, option.id);
-            retryDecisionMock(view.environmentId, view.id, option.id, state.phase === "failed");
+            retryDecisionMock(
+              view.environmentId,
+              view.id,
+              view.questionId,
+              option.id,
+              state.phase === "failed",
+            );
           }}
           onZoom={(percent) => setZoom({ percent: clampZoom(percent), fit: false })}
           onEdge={(direction) => {

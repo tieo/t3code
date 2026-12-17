@@ -7,7 +7,7 @@ import {
   type AnswerFlowEvent,
   type AnswerFlowState,
 } from "@t3tools/client-runtime/state/agenda-answer-flow";
-import type { AgendaDecideView } from "@t3tools/client-runtime/state/agenda-v3";
+import { agendaAnswerPrefix, type AgendaStageView } from "@t3tools/client-runtime/state/agenda-v3";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -48,7 +48,7 @@ function reducer(
  * Send posts the answer as a chat message into the deciding thread after a 5 s Undo.
  */
 export function DecisionDock(props: {
-  readonly view: AgendaDecideView;
+  readonly view: AgendaStageView;
   /** The option the flow holds picked, or null, reported after every change. */
   readonly onPick: (optionId: string | null) => void;
   /** A pick or unpick asked from the mock stage; each new `n` is one tap. */
@@ -61,7 +61,7 @@ export function DecisionDock(props: {
   const insets = useSafeArea("bottom");
   const { view } = props;
   const optionIds = view.options.map((option) => option.id);
-  const draftKey = `agenda:${view.key}`;
+  const draftKey = `agenda:${view.flowKey}`;
   const attachments = useDraftAttachments(draftKey);
   const [{ flow, effect }, dispatch] = useReducer(reducer, null, () => ({
     flow: answerFlowStart(optionIds),
@@ -75,7 +75,8 @@ export function DecisionDock(props: {
   const labels = new Map(view.options.map((option) => [option.id, option.label]));
   const post = useCallback(
     async (posted: AnswerFlowEffect) => {
-      const text = answerComposeMessage(labels, posted.pick, posted.note);
+      const composed = answerComposeMessage(labels, posted.pick, posted.note);
+      const text = composed === null ? null : `${agendaAnswerPrefix(view)}${composed}`;
       if (text === null || view.threadId === null)
         return dispatch({
           event: { type: "failed", reason: m(msg("The answer could not be written")) },
@@ -126,11 +127,11 @@ export function DecisionDock(props: {
   }, [flow.phase]);
 
   const dictation = useDictation({
-    ownerKey: `agenda:${view.key}`,
+    ownerKey: `agenda:${view.flowKey}`,
     environmentId: view.environmentId,
     label: m(msg("Agenda answer")),
     read: () => ({
-      ownerKey: `agenda:${view.key}`,
+      ownerKey: `agenda:${view.flowKey}`,
       text: note.current,
       selection: { start: note.current.length, end: note.current.length },
     }),

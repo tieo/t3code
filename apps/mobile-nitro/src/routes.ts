@@ -156,6 +156,8 @@ export type DetailRoutes = AddProjectRoutes & {
   /** One Agenda item in the stream; `key` is its row key, `current` the chat the Agenda opened from. */
   AgendaItem: { readonly key: string; readonly current: ScopedThreadRef | null };
   AgendaSuggestions: AgendaSuggestionsParams;
+  /** The answered decisions of one host, newest first. */
+  AgendaAnswered: { readonly environmentId: EnvironmentId };
   /** An agent's HTML render full screen. */
   HtmlRender: {
     readonly environmentId: EnvironmentId;

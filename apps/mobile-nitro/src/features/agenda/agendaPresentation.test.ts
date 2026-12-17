@@ -61,7 +61,7 @@ describe("agenda list sections", () => {
   it("orders Needs you, In the works, Blocked, Answers and counts decisions and steps", () => {
     const rows = [
       row(1, { kind: "request", section: "in_the_works", state: "in_progress" }),
-      row(2, { kind: "decide", section: "needs_you", decisionOptions: [{ id: "a", label: "A" }] }),
+      row(2, { kind: "decide", section: "needs_you", options: ["A"] }),
       row(3, { kind: "request", section: "blocked", state: "blocked" }),
       row(4, { kind: "answer", section: "answers" }),
       row(5, { kind: "request", section: "needs_you", state: "needs_user" }),

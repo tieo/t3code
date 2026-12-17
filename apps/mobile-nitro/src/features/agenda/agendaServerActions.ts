@@ -96,6 +96,7 @@ export const clearThreadStart = (environmentId: EnvironmentId, itemId: string) =
 export function retryDecisionMock(
   environmentId: EnvironmentId,
   itemId: string,
+  questionId: string,
   optionId: string,
   retry = false,
 ) {
@@ -104,7 +105,7 @@ export function retryDecisionMock(
     const result = unwrap(
       await runAtomCommand(appAtomRegistry, serverEnvironment.agendaRetryDecisionMock, {
         environmentId,
-        input: { itemId, optionId },
+        input: { itemId, questionId, optionId },
       }),
     );
     mocks.set(key, result.mock);

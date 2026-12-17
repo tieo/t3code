@@ -40,6 +40,8 @@ import { firstVisibleKey, scrubIndex, trackPitch } from "./agendaGestures.ts";
 import { useScreenSize } from "../thread/embedWidth.ts";
 import { agendaUi } from "./agendaStore.ts";
 import { PAGE, useAgendaList } from "./useAgenda.ts";
+import { AgendaScan } from "./AgendaScan.tsx";
+import { serverEnvironment } from "../../state/server.ts";
 
 /** Opens a thread, or does nothing when its host does not let this client read it. */
 export function useOpenThread() {
@@ -221,6 +223,9 @@ export function AgendaScreen() {
     menu.host,
   );
   const orb = useAgendaOrb();
+  const [scanning, setScanning] = useState(false);
+  const callHost = current?.environmentId ?? [...data.hosts.keys()][0] ?? null;
+  const canScan = useAtomValue(serverEnvironment.agendaAssistantScanPermission(callHost));
   const open = (key: string) => navigation.push("AgendaItem", { key, current });
   const reviewKey = list.review.keys[0];
   const [offset, setOffset] = useState(0);
@@ -284,10 +289,29 @@ export function AgendaScreen() {
                   host: menu.host,
                 }),
             },
+            {
+              id: "answered",
+              icon: "checkmark.circle",
+              title: m(msg("Answered")),
+              disabled: callHost === null,
+              onPress: () => {
+                if (callHost !== null) navigation.push("AgendaAnswered", { environmentId: callHost });
+              },
+            },
+            {
+              id: "scan",
+              icon: "arrow.clockwise",
+              title: m(msg("Scan sessions")),
+              disabled: callHost === null || !canScan || scanning,
+              onPress: () => setScanning(true),
+            },
             ...menu.items,
           ],
         }}
       />
+      {scanning && callHost !== null && (
+        <AgendaScan environmentId={callHost} onClose={() => setScanning(false)} />
+      )}
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 8 }}>
         <HeaderOrb
           host={current?.environmentId ?? [...data.hosts.keys()][0] ?? null}
