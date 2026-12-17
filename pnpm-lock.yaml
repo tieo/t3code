@@ -1332,6 +1332,9 @@ importers:
       effect-codex-app-server:
         specifier: workspace:*
         version: link:../../packages/effect-codex-app-server
+      fast-check:
+        specifier: 4.11.0
+        version: 4.11.0
       graphql:
         specifier: 16.14.1
         version: 16.14.1

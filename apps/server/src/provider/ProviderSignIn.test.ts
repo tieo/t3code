@@ -13,13 +13,16 @@ import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlo
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as fc from "fast-check";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -53,11 +56,15 @@ interface Script {
   alreadySignedIn?: boolean;
   /** Counts the login flows the provider started. */
   logins?: number;
+  /** Whether the home holds a sign-in; set by a good code and kept across restarts. */
+  signedIn?: boolean;
+  /** Runs once the provider wrote the credentials, before it reports the result. */
+  afterCredentials?: Effect.Effect<void>;
 }
 
 /** A Claude-like sign-in: a code page whose code goes back once, checked by the provider. */
 const makeController = (instanceId: ProviderInstanceId, script: Script) => {
-  let signedIn = script.alreadySignedIn === true;
+  script.signedIn ??= script.alreadySignedIn === true;
   return ProviderAuthFlow.make({
     instanceId,
     credentialBinding: { owner: "provider", key: `home:${instanceId}` },
@@ -65,7 +72,7 @@ const makeController = (instanceId: ProviderInstanceId, script: Script) => {
       { id: "claudeai", name: "Claude subscription", description: null, type: "agent" as const },
     ]),
     defaultMethodId: "claudeai",
-    accountEmail: Effect.sync(() => (signedIn ? script.accountEmail : undefined)),
+    accountEmail: Effect.sync(() => (script.signedIn ? script.accountEmail : undefined)),
     authenticate: (_methodId, context) =>
       Effect.gen(function* () {
         script.logins = (script.logins ?? 0) + 1;
@@ -105,7 +112,8 @@ const makeController = (instanceId: ProviderInstanceId, script: Script) => {
             detail: "Claude Code could not finish sign-in. Start sign-in again.",
           });
         }
-        signedIn = true;
+        script.signedIn = true;
+        if (script.afterCredentials !== undefined) yield* script.afterCredentials;
       }),
     logout: Effect.void,
   });
@@ -135,9 +143,18 @@ const makeHarness = Effect.fn("ProviderSignIn.test.harness")(function* (
     } as never,
   });
   const settings = yield* Effect.provide(ServerSettings.ServerSettingsService, settingsLayer);
-  // Built up front, as the registry builds an instance's controller once.
+  // Built up front, as the registry builds an instance's controller once per build.
+  const buildController = Effect.fn("ProviderSignIn.test.buildController")(function* () {
+    const controllerScope = yield* Scope.make();
+    const controller = yield* (options.makeAuth?.(home) ?? makeController(seat, script)).pipe(
+      Scope.provide(controllerScope),
+    );
+    return { controller, controllerScope };
+  });
+  let built = yield* buildController();
+  yield* Effect.addFinalizer(() => Scope.close(built.controllerScope, Exit.void));
   const controllers = new Map<ProviderInstanceId, ProviderAuthController>([
-    [seat, yield* options.makeAuth?.(home) ?? makeController(seat, script)],
+    [seat, built.controller],
   ]);
   const getInstance = (instanceId: ProviderInstanceId) =>
     Effect.gen(function* () {
@@ -193,7 +210,15 @@ const makeHarness = Effect.fn("ProviderSignIn.test.harness")(function* (
     ),
   );
   const addSeat = service.add({ driver, instanceId: seat, home });
-  return { service, settings, root, home, addSeat, fileSystem };
+  /** What the registry does when it rebuilds the instance: the old controller closes, a new one starts idle. */
+  const restart = Effect.gen(function* () {
+    const previous = built;
+    built = yield* buildController();
+    controllers.set(seat, built.controller);
+    yield* PubSub.publish(registryChanges, undefined);
+    yield* Scope.close(previous.controllerScope, Exit.void);
+  });
+  return { service, settings, root, home, addSeat, fileSystem, restart };
 });
 
 const failureOf = <A, E extends { readonly detail: string }>(effect: Effect.Effect<A, E>) =>
@@ -468,10 +493,205 @@ describe("ProviderSignIn", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.effect("reports signed in when the provider restarts after writing the credentials", () =>
+    Effect.gen(function* () {
+      const written = yield* Deferred.make<void>();
+      const script: Script = {
+        accountEmail: "alex@example.com",
+        // The provider stops before it reports a result, as a rebuilt instance does.
+        afterCredentials: Deferred.succeed(written, undefined).pipe(Effect.andThen(Effect.never)),
+      };
+      const { service, settings, addSeat, restart } = yield* makeHarness({ script });
+      yield* addSeat;
+      const started = yield* startAndShow(service, "alex@example.com");
+      const pending = yield* Effect.forkChild(
+        service.respond({ authId: started.authId, code: GOOD_CODE }),
+      );
+      yield* Deferred.await(written);
+      yield* restart;
+      const answered: ProviderSignInResult = yield* Fiber.join(pending);
+      assert.strictEqual(answered.state, "signed_in");
+      assert.strictEqual(answered.accountEmail, "alex@example.com");
+      assert.isTrue(answered.enabled);
+      assert.strictEqual((yield* settings.getSettings).providerInstances[seat]?.enabled, true);
+      assert.strictEqual((yield* service.status({ authId: started.authId })).state, "signed_in");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("reports a restart before any code as failed, and leaves the seat disabled", () =>
+    Effect.gen(function* () {
+      const { service, settings, addSeat, restart } = yield* makeHarness();
+      yield* addSeat;
+      const started = yield* startAndShow(service, "alex@example.com");
+      yield* restart;
+      const status = yield* service.status({ authId: started.authId });
+      assert.strictEqual(status.state, "failed");
+      assert.match(status.message ?? "", /restarted/);
+      assert.strictEqual((yield* settings.getSettings).providerInstances[seat]?.enabled, false);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("refuses sign-in on an instance that does not exist", () =>
     Effect.gen(function* () {
       const { service } = yield* makeHarness();
       assert.match(yield* failureOf(startAndShow(service)), /no provider instance seat-alex/);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
+});
+
+describe("stepSignIn", () => {
+  const AUTH = "flow-1";
+  const phases = [
+    "idle",
+    "starting",
+    "waiting",
+    "verifying",
+    "succeeded",
+    "failed",
+    "cancelled",
+  ] as const;
+  type Phase = (typeof phases)[number];
+  const own = (phase: Phase): ProviderSignIn.SignInEvent => ({
+    type: "state",
+    state: { flowId: AUTH, phase, message: null },
+  });
+  const lost = (phase: Phase, flowId: string | null = null): ProviderSignIn.SignInEvent => ({
+    type: "state",
+    state: { flowId, phase, message: null },
+  });
+  const timeout: ProviderSignIn.SignInEvent = { type: "timeout" };
+
+  /** Feeds the events in order until one settles the sign-in. */
+  const run = (events: ReadonlyArray<ProviderSignIn.SignInEvent>, expectsAccount = false) => {
+    let progress: ProviderSignIn.SignInProgress = "running";
+    for (const [index, event] of events.entries()) {
+      const step = ProviderSignIn.stepSignIn(AUTH, progress, expectsAccount, event);
+      if (step.type !== "wait") return { step, index };
+      progress = step.progress;
+    }
+    return { step: { type: "wait", progress } as ProviderSignIn.SignInStep, index: events.length };
+  };
+
+  it("settles from the account when the provider restarts after the code, before its result", () => {
+    assert.deepInclude(run([own("waiting"), own("verifying"), lost("idle")]).step, {
+      type: "read_account",
+      confirmed: false,
+      strict: false,
+    });
+  });
+
+  it("keeps the provider's own result when the restart comes after it", () => {
+    assert.deepInclude(
+      run([own("waiting"), own("verifying"), own("succeeded"), lost("idle")]).step,
+      { type: "read_account", confirmed: true },
+    );
+  });
+
+  it("checks for the expected account when a restart comes before the code", () => {
+    assert.deepInclude(run([own("waiting"), lost("idle")], true).step, {
+      type: "read_account",
+      confirmed: false,
+      strict: true,
+    });
+  });
+
+  it("names a newer sign-in that replaced this one before its code", () => {
+    const { step } = run([own("waiting"), lost("waiting")]);
+    assert.strictEqual(step.type, "ended");
+    assert.match(step.type === "ended" ? (step.message ?? "") : "", /replaced/);
+  });
+
+  it("names a restart before the code", () => {
+    const { step } = run([own("waiting"), lost("idle")]);
+    assert.strictEqual(step.type, "ended");
+    assert.match(step.type === "ended" ? (step.message ?? "") : "", /restarted/);
+  });
+
+  it("on timeout, fails before the code and reads the account after it", () => {
+    assert.strictEqual(run([own("waiting"), timeout]).step.type, "ended");
+    assert.deepInclude(run([own("verifying"), timeout]).step, {
+      type: "read_account",
+      confirmed: false,
+    });
+  });
+
+  const event = fc.oneof(
+    fc.constantFrom(...phases).map(own),
+    fc
+      .tuple(fc.constantFrom(...phases), fc.constantFrom(null, "flow-2"))
+      .map(([phase, flowId]) => lost(phase, flowId)),
+    fc.constant(timeout),
+  );
+
+  it("settles every order of events by what happened to this flow", () => {
+    fc.assert(
+      fc.property(fc.array(event, { maxLength: 12 }), fc.boolean(), (events, expectsAccount) => {
+        const { step, index } = run(events, expectsAccount);
+        const before = events.slice(0, index);
+        const wroteCredentials = before.some(
+          (candidate) =>
+            candidate.type === "state" &&
+            candidate.state.flowId === AUTH &&
+            candidate.state.phase === "verifying",
+        );
+        const last = events[index];
+        if (last === undefined) {
+          assert.strictEqual(step.type, "wait");
+          return;
+        }
+        const ownLast = last.type === "state" && last.state.flowId === AUTH;
+        if (ownLast && last.state.phase === "succeeded") {
+          assert.deepInclude(step, { type: "read_account", confirmed: true });
+        } else if (ownLast) {
+          assert.strictEqual(step.type, "ended");
+        } else if (wroteCredentials) {
+          // Lost after the provider may have written credentials: the account decides.
+          assert.deepInclude(step, { type: "read_account", confirmed: false, strict: false });
+        } else if (expectsAccount) {
+          // Only the expected account, absent when the flow started, can settle it as signed in.
+          assert.deepInclude(step, { type: "read_account", confirmed: false, strict: true });
+        } else {
+          assert.strictEqual(step.type, "ended");
+          assert.strictEqual(step.type === "ended" ? step.state : undefined, "failed");
+        }
+      }),
+    );
+  });
+
+  it("ignores this flow's own progress states for the outcome", () => {
+    const filler = fc.constantFrom("idle", "starting", "waiting").map((phase) => own(phase));
+    fc.assert(
+      fc.property(
+        fc.array(event, { maxLength: 8 }),
+        fc.array(fc.tuple(fc.nat(8), filler), { maxLength: 6 }),
+        fc.boolean(),
+        (events, inserts, expectsAccount) => {
+          const padded = [...events];
+          for (const [at, extra] of inserts) padded.splice(Math.min(at, padded.length), 0, extra);
+          assert.deepStrictEqual(
+            run(padded, expectsAccount).step,
+            run(events, expectsAccount).step,
+          );
+        },
+      ),
+    );
+  });
+});
+
+describe("accountVerdict", () => {
+  it("reads the account the instance reports after the sign-in", () => {
+    const verdict = ProviderSignIn.accountVerdict;
+    assert.strictEqual(verdict("a@x.com", { email: "A@x.com", authenticated: true }), "signed_in");
+    assert.strictEqual(
+      verdict("a@x.com", { email: "b@x.com", authenticated: true }),
+      "signed_in_as_other_account",
+    );
+    assert.strictEqual(verdict(null, { email: "b@x.com", authenticated: true }), "signed_in");
+    assert.strictEqual(
+      verdict("a@x.com", { email: undefined, authenticated: true }),
+      "signed_in_account_unknown",
+    );
+    assert.strictEqual(verdict(null, { email: undefined, authenticated: true }), "signed_in");
+    assert.strictEqual(verdict("a@x.com", { email: undefined, authenticated: false }), "failed");
+  });
 });

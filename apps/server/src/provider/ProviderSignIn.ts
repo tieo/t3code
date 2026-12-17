@@ -65,12 +65,6 @@ const MAX_CODE_LENGTH = 16_384;
 // A finished sign-in stays readable this long, so a caller that lost its answer can still read it.
 const KEEP_FINISHED = Duration.hours(1);
 
-const TERMINAL: ReadonlySet<ProviderAuthState["phase"]> = new Set([
-  "succeeded",
-  "failed",
-  "cancelled",
-]);
-
 interface SignInRecord {
   readonly authId: string;
   readonly instanceId: ProviderInstanceId;
@@ -79,6 +73,8 @@ interface SignInRecord {
   readonly expectedEmail: string | null;
   readonly expiresAt: string | null;
   codeSent: boolean;
+  /** How far the flow got, as the watcher saw it. */
+  progress: SignInProgress;
   finishedAt: number | undefined;
   readonly outcome: Deferred.Deferred<ProviderSignInResult>;
 }
@@ -165,6 +161,99 @@ const waitingOn = (
         userCode: null,
       };
   }
+};
+
+/**
+ * How far a sign-in got. From `verifying` on, the provider may have written credentials, so a
+ * flow that ends without its own result is settled from the account the instance then reports.
+ */
+export type SignInProgress = "running" | "verifying";
+
+export type SignInEvent =
+  | {
+      readonly type: "state";
+      readonly state: Pick<ProviderAuthState, "flowId" | "phase" | "message">;
+    }
+  /** Nothing settled the flow within its own timeout and the grace after it. */
+  | { readonly type: "timeout" };
+
+export type SignInStep =
+  | { readonly type: "wait"; readonly progress: SignInProgress }
+  /**
+   * `confirmed`: the provider itself reported success. Otherwise the flow was lost and the
+   * account decides; with `strict` only the expected account counts, and `lost` says why it
+   * failed when the account does not confirm it.
+   */
+  | {
+      readonly type: "read_account";
+      readonly confirmed: boolean;
+      readonly strict: boolean;
+      readonly lost: string | null;
+    }
+  | {
+      readonly type: "ended";
+      readonly state: "failed" | "cancelled";
+      readonly message: string | null;
+    };
+
+const RESTARTED = "The provider restarted or signed out before this sign-in finished. Start again.";
+const REPLACED = "Another sign-in replaced this one before it finished. Start again.";
+const NEVER_SETTLED = "The provider never finished this sign-in. Start again.";
+
+/** A flow that ended without its own result: the account decides where it can. */
+const lostStep = (progress: SignInProgress, expectsAccount: boolean, lost: string): SignInStep =>
+  progress === "verifying"
+    ? { type: "read_account", confirmed: false, strict: false, lost }
+    : // Some providers write credentials before they report verifying. An expected account
+      // was not signed in when the flow started, so finding it now means this flow signed it in.
+      expectsAccount
+      ? { type: "read_account", confirmed: false, strict: true, lost }
+      : { type: "ended", state: "failed", message: lost };
+
+/**
+ * The next step of sign-in `authId` on one event. A state of another flow, or the idle state of
+ * an instance the registry rebuilt, means this flow is gone from the provider.
+ */
+export const stepSignIn = (
+  authId: string,
+  progress: SignInProgress,
+  expectsAccount: boolean,
+  event: SignInEvent,
+): SignInStep => {
+  if (event.type === "timeout") return lostStep(progress, expectsAccount, NEVER_SETTLED);
+  const { state } = event;
+  if (state.flowId !== authId) {
+    // A rebuilt instance starts idle; any other phase belongs to another flow or credential change.
+    return lostStep(progress, expectsAccount, state.phase === "idle" ? RESTARTED : REPLACED);
+  }
+  switch (state.phase) {
+    case "idle":
+    case "starting":
+    case "waiting":
+      return { type: "wait", progress };
+    case "verifying":
+      return { type: "wait", progress: "verifying" };
+    case "succeeded":
+      return { type: "read_account", confirmed: true, strict: false, lost: null };
+    case "failed":
+      return { type: "ended", state: "failed", message: state.message };
+    case "cancelled":
+      return { type: "ended", state: "cancelled", message: state.message };
+  }
+};
+
+/** What the account an instance reports after a sign-in makes of it. */
+export const accountVerdict = (
+  expectedEmail: string | null,
+  account: { readonly email: string | undefined; readonly authenticated: boolean },
+): ProviderSignInState => {
+  if (account.email !== undefined) {
+    return expectedEmail === null || sameEmail(account.email, expectedEmail)
+      ? "signed_in"
+      : "signed_in_as_other_account";
+  }
+  if (!account.authenticated) return "failed";
+  return expectedEmail === null ? "signed_in" : "signed_in_account_unknown";
 };
 
 export const make = Effect.fn("ProviderSignIn.make")(function* (
@@ -267,68 +356,70 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
   const expired = (record: SignInRecord, now: number) =>
     record.expiresAt !== null && now >= Date.parse(record.expiresAt) - 1_000;
 
-  /** The result for a flow still running, or one that ended in failure or cancellation. */
+  /** The result for a flow of this sign-in that is still running. */
   const fromState = Effect.fn("ProviderSignIn.fromState")(function* (
     record: SignInRecord,
     state: ProviderAuthState,
   ) {
     const enabled = yield* instanceEnabled(record.instanceId);
-    const now = yield* Clock.currentTimeMillis;
     const result = (fields: Partial<ProviderSignInResult> & { state: ProviderSignInState }) => ({
       ...base(record, enabled, state.message),
       ...fields,
     });
-    if (state.flowId !== record.authId) {
-      return result({
-        state: expired(record, now) ? "expired" : "failed",
-        message:
-          "This sign-in ended without a result: another sign-in replaced it, or the provider restarted. Start again.",
-      });
-    }
-    switch (state.phase) {
-      case "idle":
-      case "starting":
-        return result({ state: "starting" });
-      case "waiting":
-        return result(waitingOn(state.interaction, state.authorizationUrl));
-      case "verifying":
-        return result({ state: "verifying" });
-      case "cancelled":
-        return result({ state: "cancelled" });
-      case "failed":
-        return result({ state: expired(record, now) ? "expired" : "failed" });
-      case "succeeded":
-        return result({ state: "verifying" });
-    }
+    if (state.phase === "waiting")
+      return result(waitingOn(state.interaction, state.authorizationUrl));
+    return result({ state: record.progress === "verifying" ? "verifying" : "starting" });
   });
 
-  /** Reads the account, holds the instance to the expected one, and settles the outcome. */
+  /** Whether an instance that reports no email is signed in, from its refreshed status. */
+  const readAuthenticated = Effect.fn("ProviderSignIn.readAuthenticated")(function* (
+    instanceId: ProviderInstanceId,
+  ) {
+    const instance = yield* registry.getInstance(instanceId);
+    if (instance === undefined || !instance.enabled) return false;
+    return yield* instance.snapshot.refresh.pipe(
+      Effect.map((provider) => provider.auth.status === "authenticated"),
+      Effect.timeoutOption(EMAIL_WAIT),
+      Effect.map(Option.getOrElse(() => false)),
+      Effect.orElseSucceed(() => false),
+    );
+  });
+
+  /** Settles the outcome from the watcher's last step, holding the instance to the expected account. */
   const finish = Effect.fn("ProviderSignIn.finish")(function* (
     record: SignInRecord,
-    state: ProviderAuthState | undefined,
+    step: Exclude<SignInStep, { type: "wait" }>,
   ) {
     const settleOutcome = Effect.fnUntraced(function* () {
-      if (state === undefined) {
-        return yield* fromState(record, {
-          instanceId: record.instanceId,
-          phase: "idle",
-          flowId: null,
-          authorizationUrl: null,
-          expiresAt: null,
-          message: null,
-        });
+      if (step.type === "ended") {
+        const now = yield* Clock.currentTimeMillis;
+        return {
+          ...base(record, yield* instanceEnabled(record.instanceId), step.message),
+          state: step.state === "failed" && expired(record, now) ? "expired" : step.state,
+        } satisfies ProviderSignInResult;
       }
-      if (state.phase !== "succeeded") return yield* fromState(record, state);
-      const accountEmail = yield* readAccountEmail(record.instanceId);
+      const accountEmail = yield* readAccountEmail(record.instanceId).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      const verdict = accountVerdict(record.expectedEmail, {
+        email: accountEmail,
+        authenticated:
+          step.confirmed ||
+          accountEmail !== undefined ||
+          (yield* readAuthenticated(record.instanceId)),
+      });
+      if (verdict === "failed" || (step.strict && verdict !== "signed_in")) {
+        const now = yield* Clock.currentTimeMillis;
+        return {
+          ...base(
+            record,
+            yield* instanceEnabled(record.instanceId),
+            step.lost ?? "The provider reports no signed-in account. Start again.",
+          ),
+          state: expired(record, now) ? "expired" : "failed",
+        } satisfies ProviderSignInResult;
+      }
       const isDefault = record.instanceId === defaultInstanceIdForDriver(record.driver);
-      const verdict: ProviderSignInState =
-        record.expectedEmail === null
-          ? "signed_in"
-          : accountEmail === undefined
-            ? "signed_in_account_unknown"
-            : sameEmail(accountEmail, record.expectedEmail)
-              ? "signed_in"
-              : "signed_in_as_other_account";
       const change =
         verdict === "signed_in"
           ? setEnabled(record.instanceId, true)
@@ -361,19 +452,32 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
     yield* Deferred.succeed(record.outcome, outcome);
   });
 
+  /** The step a state leads to, keeping how far the flow got on the record. */
+  const advance = (record: SignInRecord, event: SignInEvent) => {
+    const step = stepSignIn(record.authId, record.progress, record.expectedEmail !== null, event);
+    if (step.type === "wait") record.progress = step.progress;
+    return step;
+  };
+
   /** Follows the flow to its end, however the caller fares, and records the outcome. */
   const watch = Effect.fn("ProviderSignIn.watch")(function* (record: SignInRecord) {
     const now = yield* Clock.currentTimeMillis;
     const left = record.expiresAt === null ? 0 : Math.max(0, Date.parse(record.expiresAt) - now);
+    const gone: SignInEvent = {
+      type: "state",
+      state: { flowId: null, phase: "idle", message: null },
+    };
     yield* providerAuth.subscribe({ instanceId: record.instanceId }, record.owner).pipe(
-      Stream.filter((state) => state.flowId !== record.authId || TERMINAL.has(state.phase)),
+      Stream.map((state) => advance(record, { type: "state", state })),
+      Stream.filter((step) => step.type !== "wait"),
       Stream.runHead,
-      Effect.map(Option.getOrUndefined),
+      // A subscription that ends or fails has lost the instance, as a rebuild does.
+      Effect.map(Option.getOrElse(() => advance(record, gone))),
+      Effect.orElseSucceed(() => advance(record, gone)),
       // The flow's own timeout ends it first; this only bounds a provider that never settles it.
       Effect.timeoutOption(Duration.sum(Duration.millis(left), Duration.minutes(2))),
-      Effect.map(Option.getOrUndefined),
-      Effect.orElseSucceed(() => undefined),
-      Effect.flatMap((state) => finish(record, state)),
+      Effect.map(Option.getOrElse(() => advance(record, { type: "timeout" }))),
+      Effect.flatMap((step) => (step.type === "wait" ? Effect.void : finish(record, step))),
       Effect.forkIn(scope),
     );
   });
@@ -399,6 +503,27 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
     return record;
   });
 
+  /**
+   * The result for a state read outside the watcher. A state that ends the flow is the watcher's
+   * to settle, so this answers with its outcome, or with verifying while it reads the account.
+   */
+  const resultOf = Effect.fn("ProviderSignIn.resultOf")(function* (
+    record: SignInRecord,
+    state: ProviderAuthState,
+  ) {
+    const step = stepSignIn(record.authId, record.progress, record.expectedEmail !== null, {
+      type: "state",
+      state,
+    });
+    if (step.type === "wait") return yield* fromState(record, state);
+    const settled = yield* Deferred.await(record.outcome).pipe(Effect.timeoutOption(RESULT_WAIT));
+    if (Option.isSome(settled)) return settled.value;
+    return {
+      ...base(record, yield* instanceEnabled(record.instanceId), "Checking the sign-in."),
+      state: "verifying",
+    } satisfies ProviderSignInResult;
+  });
+
   const current = Effect.fn("ProviderSignIn.current")(function* (record: SignInRecord) {
     const done = yield* outcomeOf(record);
     if (done !== undefined) return done;
@@ -415,7 +540,7 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
         `Provider instance ${record.instanceId} is no longer available.`,
       );
     }
-    return yield* fromState(record, state);
+    return yield* resultOf(record, state);
   });
 
   const prune = Effect.gen(function* () {
@@ -610,6 +735,7 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
             expectedEmail: input.expectEmail,
             expiresAt: null,
             codeSent: false,
+            progress: "running",
             finishedAt: yield* Clock.currentTimeMillis,
             outcome: yield* Deferred.make<ProviderSignInResult>(),
           };
@@ -657,6 +783,7 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
         expectedEmail: input.expectEmail ?? null,
         expiresAt: started.expiresAt,
         codeSent: false,
+        progress: "running",
         finishedAt: undefined,
         outcome: yield* Deferred.make<ProviderSignInResult>(),
       };
@@ -678,12 +805,7 @@ export const make = Effect.fn("ProviderSignIn.make")(function* (
           `The provider showed no sign-in link within ${Duration.format(LINK_WAIT)}, so the sign-in was cancelled.`,
         );
       }
-      const result = yield* fromState(record, shown.value);
-      if (result.state === "failed" || result.state === "expired") {
-        // The flow failed before it asked for anything; the watcher's outcome holds the same.
-        return yield* Deferred.await(record.outcome);
-      }
-      return result;
+      return yield* resultOf(record, shown.value);
     },
     (effect, { instanceId }) =>
       Effect.acquireUseRelease(
